@@ -41,8 +41,27 @@ pub struct StorageProfile {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct VulkanDeviceProfile {
     pub name: String,
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub device_type: String,
+    pub driver_name: Option<String>,
+    pub driver_info: Option<String>,
+    pub api_version: String,
     pub vram_bytes: u64,
+    pub visible_vram_bytes: u64,
     pub pcie_info: Option<String>,
+    pub max_compute_shared_memory_bytes: u32,
+    pub max_workgroup_invocations: u32,
+    pub max_workgroup_size: [u32; 3],
+    pub subgroup_size: u32,
+    pub supported_subgroup_operations: Vec<String>,
+    pub has_shader_int64: bool,
+    pub has_buffer_int64_atomics: bool,
+    pub has_shared_int64_atomics: bool,
+    pub has_vulkan_memory_model: bool,
+    pub has_timeline_semaphores: bool,
+    pub has_buffer_device_address: bool,
+    pub max_storage_buffer_range: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -203,6 +222,7 @@ mod tests {
                     name: "NVIDIA GeForce RTX 4090".to_string(),
                     vram_bytes: 25769803776,
                     pcie_info: Some("PCIe 4.0 x16".to_string()),
+                    ..Default::default()
                 }],
             },
             ..Default::default()

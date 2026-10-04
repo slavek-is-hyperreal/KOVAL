@@ -219,7 +219,14 @@ pub fn process_job(
         &features_joined,
         job.target.as_deref(),
     );
-    let envs = prepare_cargo_envs(&build_config.env, &rustflags, job.target.as_deref());
+    let mut build_env = build_config.env.clone();
+    let hardware_json_path = build_dir.join("hardware.json");
+    if let Ok(serialized) = serde_json::to_string_pretty(&job.hardware) {
+        if std::fs::write(&hardware_json_path, serialized).is_ok() {
+            build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
+        }
+    }
+    let envs = prepare_cargo_envs(&build_env, &rustflags, job.target.as_deref());
 
     let timeout_secs = std::env::var("KOVAL_BUILD_TIMEOUT_SECS")
         .ok()

@@ -12,6 +12,10 @@ pub struct ForgeRule {
     pub require_o_direct: Option<bool>,
     pub min_storage_read_mbs: Option<f64>,
     pub min_gpu_vram_gb: Option<f64>,
+    pub min_gpu_shared_memory_kb: Option<u32>,
+    pub gpu_subgroup_size: Option<u32>,
+    pub require_gpu_features: Option<Vec<String>>,
+    pub require_gpu_driver: Option<String>,
 
     pub min_cpu_base_freq_mhz: Option<u64>,
     pub min_cpu_max_freq_mhz: Option<u64>,
@@ -96,12 +100,69 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
             }
         }
 
-        // 8. GPU VRAM
-        if let Some(min_vram) = rule.min_gpu_vram_gb {
+        // 8. GPU criteria
+        if rule.min_gpu_vram_gb.is_some()
+            || rule.min_gpu_shared_memory_kb.is_some()
+            || rule.gpu_subgroup_size.is_some()
+            || rule.require_gpu_features.is_some()
+            || rule.require_gpu_driver.is_some()
+        {
             let mut has_matching_gpu = false;
             for dev in &hardware.gpu.devices {
-                let vram_gb = (dev.vram_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-                if vram_gb >= min_vram {
+                let mut dev_matches = true;
+
+                if let Some(min_vram) = rule.min_gpu_vram_gb {
+                    let vram_gb = (dev.vram_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+                    if vram_gb < min_vram {
+                        dev_matches = false;
+                    }
+                }
+
+                if let Some(min_shared_kb) = rule.min_gpu_shared_memory_kb {
+                    if (dev.max_compute_shared_memory_bytes / 1024) < min_shared_kb {
+                        dev_matches = false;
+                    }
+                }
+
+                if let Some(req_subgroup) = rule.gpu_subgroup_size {
+                    if dev.subgroup_size != req_subgroup {
+                        dev_matches = false;
+                    }
+                }
+
+                if let Some(ref req_driver) = rule.require_gpu_driver {
+                    let d_name = dev.driver_name.as_deref().unwrap_or("");
+                    let d_info = dev.driver_info.as_deref().unwrap_or("");
+                    if !d_name.to_lowercase().contains(&req_driver.to_lowercase())
+                        && !d_info.to_lowercase().contains(&req_driver.to_lowercase())
+                    {
+                        dev_matches = false;
+                    }
+                }
+
+                if let Some(ref req_features) = rule.require_gpu_features {
+                    for feat in req_features {
+                        let ok = match feat.as_str() {
+                            "shader_int64" => dev.has_shader_int64,
+                            "buffer_int64_atomics" => dev.has_buffer_int64_atomics,
+                            "shared_int64_atomics" => dev.has_shared_int64_atomics,
+                            "vulkan_memory_model" => dev.has_vulkan_memory_model,
+                            "timeline_semaphores" => dev.has_timeline_semaphores,
+                            "buffer_device_address" => dev.has_buffer_device_address,
+                            subgroup_op if subgroup_op.starts_with("subgroup_") => {
+                                let op = subgroup_op.trim_start_matches("subgroup_");
+                                dev.supported_subgroup_operations.iter().any(|s| s.eq_ignore_ascii_case(op))
+                            }
+                            _ => false,
+                        };
+                        if !ok {
+                            dev_matches = false;
+                            break;
+                        }
+                    }
+                }
+
+                if dev_matches {
                     has_matching_gpu = true;
                     break;
                 }
@@ -216,6 +277,7 @@ mod tests {
                     name: "NVIDIA RTX 4090".to_string(),
                     vram_bytes: 25769803776, // 24 GB
                     pcie_info: None,
+                    ..Default::default()
                 }],
             },
             numa: schema::NumaProfile {
@@ -506,5 +568,47 @@ mod tests {
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
         assert!(build.env.get("KOVAL_DB").is_none());
         assert!(build.env.get("KOVAL_ADMIN_TOKEN").is_none());
+    }
+
+    #[test]
+    fn test_forge_gpu_compute_rules() {
+        let mut hardware = get_fixture_hardware();
+        hardware.gpu.devices[0].subgroup_size = 64;
+        hardware.gpu.devices[0].max_compute_shared_memory_bytes = 65536;
+        hardware.gpu.devices[0].has_buffer_int64_atomics = true;
+        hardware.gpu.devices[0].has_shared_int64_atomics = true;
+        hardware.gpu.devices[0].has_shader_int64 = true;
+        hardware.gpu.devices[0].driver_name = Some("radv".to_string());
+        hardware.gpu.devices[0].supported_subgroup_operations = vec!["basic".to_string(), "shuffle".to_string()];
+
+        let config_match = KovalToml {
+            rules: vec![ForgeRule {
+                gpu_subgroup_size: Some(64),
+                min_gpu_shared_memory_kb: Some(64),
+                require_gpu_driver: Some("radv".to_string()),
+                require_gpu_features: Some(vec![
+                    "shader_int64".to_string(),
+                    "buffer_int64_atomics".to_string(),
+                    "shared_int64_atomics".to_string(),
+                    "subgroup_shuffle".to_string(),
+                ]),
+                features: Some(vec!["vulkan-opt".to_string()]),
+                ..Default::default()
+            }],
+        };
+
+        let build = build_config(&hardware, &config_match);
+        assert_eq!(build.features, vec!["vulkan-opt".to_string()]);
+
+        // Mismatched subgroup size (e.g. asking for 32 on 64)
+        let config_mismatch = KovalToml {
+            rules: vec![ForgeRule {
+                gpu_subgroup_size: Some(32),
+                features: Some(vec!["vulkan-opt".to_string()]),
+                ..Default::default()
+            }],
+        };
+        let build_mismatch = build_config(&hardware, &config_mismatch);
+        assert!(build_mismatch.features.is_empty());
     }
 }

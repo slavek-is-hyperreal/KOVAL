@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y \
     gcc-arm-linux-gnueabihf \
     musl-tools \
     llvm \
+    glslang-tools \
+    spirv-tools \
     && rm -rf /var/lib/apt/lists/*
 
 RUN printf '#!/bin/sh\nexec gcc -m32 "$@"\n' > /usr/bin/i686-linux-musl-gcc \
