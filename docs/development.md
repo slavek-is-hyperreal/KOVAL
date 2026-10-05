@@ -76,7 +76,7 @@ pub struct CpuProfile {
 Update the `CpuProfile` constructor under the unit test mod (`test_hardware_profile_roundtrip`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
-Open [probe/src/cpu.rs](file:///my_data/KOVAL/probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
+Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
 
 Update the `collect` constructor to parse the hyperthreading property:
 
@@ -203,6 +203,9 @@ koval config show
   * `create --url <url> --secret <secret>` — Register a new webhook target endpoint with HMAC signing secret.
   * `list` — List registered webhooks for the active token.
   * `delete <id>` — Revoke and deactivate a webhook endpoint by ID.
+* **pgo**: Profile-Guided Optimization workflow.
+  * `instrument <project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` — Submit a PGO instrumentation build job.
+  * `upload <instrument_job_id> <profiles_dir>` — Upload raw `.profraw` profiling traces and trigger optimized recompilation.
 
 ## 6. Adding a New Cross-Compilation Target
 
@@ -221,6 +224,8 @@ pub const SUPPORTED_TARGETS: &[&str] = &[
     "aarch64-unknown-linux-gnu",
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
+    "i686-unknown-linux-musl",
+    "arm-unknown-linux-gnueabihf",
     "your-new-triple-here",   // <-- add here
 ];
 ```
@@ -232,6 +237,8 @@ let linker_bin = match triple {
     "aarch64-unknown-linux-gnu"     => "aarch64-linux-gnu-gcc",
     "armv7-unknown-linux-gnueabihf" => "arm-linux-gnueabihf-gcc",
     "x86_64-unknown-linux-musl"     => "musl-gcc",
+    "i686-unknown-linux-musl"       => "i686-linux-musl-gcc",
+    "arm-unknown-linux-gnueabihf"   => "arm-linux-gnueabihf-gcc",
     "your-new-triple-here"          => "the-apt-linker-binary",  // <-- add here
     _ => return None,
 };

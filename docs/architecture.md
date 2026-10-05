@@ -8,11 +8,12 @@ Welcome to Koval's internal design manual! If you are interested in extending Ko
 
 ## Workspace Structure
 
-Koval is organized as a Cargo workspace containing three distinct, highly focused packages:
+Koval is organized as a Cargo workspace containing four distinct, highly focused packages:
 
 - **schema** (library): A logicless, pure data definition crate. It contains the shared structures for hardware profiles, job requests, and serialization/deserialization schemas. By keeping it logic-free, we ensure both the probe (which runs on lightweight target devices) and the server (which runs on a powerful build host) share a compiled, rigid API contract without pulling in unnecessary runtime dependencies.
-- **probe** (binary): A lightweight system analysis tool designed to run directly on target client devices. Its sole responsibility is to inspect the local machine (CPU flags, RAM capacity, physical disk write/read throughput via `O_DIRECT`, and Vulkan graphics subsystems via dynamic `ash` bindings) and print a clean JSON hardware profile to standard output before exiting.
+- **probe** (binary): A lightweight system analysis tool designed to run directly on target client devices. Its sole responsibility is to inspect the local machine (CPU flags, RAM capacity, physical disk write/read throughput via `O_DIRECT`, memory latency pointer-chasing, NUMA nodes, and Vulkan graphics subsystems via dynamic `ash` bindings) and print a clean JSON hardware profile to standard output before exiting.
 - **server** (binary): A robust web server and asynchronous build engine built with Axum. It handles token authentication, manages build job records in a local SQLite database, operates a backpressured memory queue, matches incoming client hardware characteristics to compilation configurations, and produces optimized target binaries.
+- **cli** (binary): The `koval` administrative command-line utility for managing server configurations, API bearer tokens, job histories, PGO workflow orchestration, and webhook notification subscriptions.
 
 ---
 
@@ -54,12 +55,15 @@ The diagram below shows how a build request flows from a target device running t
 
 ## Database Architecture
 
-Koval uses an embedded SQLite database (configured by `KOVAL_DB`) to manage state persistence. The server relies on four primary tables:
+Koval uses an embedded SQLite database (configured by `KOVAL_DB`) to manage state persistence. The server relies on seven primary tables:
 
 1. **tokens**: Stores API Bearer tokens allowed to trigger compilation jobs. Instead of storing plain text tokens or fast hashes, the database stores standard salt-backed **bcrypt hashes**. It records the creation date, status (active/revoked), and ownership.
-2. **jobs**: Stores the complete record of every compilation request. This table stores the target project name, Git reference, the complete serialized target `HardwareProfile` JSON payload, current status (`queued`, `building`, `done`, `failed`), logs, and file system paths to the completed build archive.
-3. **webhooks**: Stores webhook receiver URLs and HMAC secrets mapped to active client tokens, alongside enabled/disabled state flags, used for secure notifications.
-4. **build_cache**: Maps unique build cache keys (deterministic hashes of hardware profile, git repo, git ref, and target binary name) to their completed `job_id` and timestamp. Used to bypass compilation on exact build duplicate hits.
+2. **jobs**: Stores the complete record of every compilation request. This table stores the target project name, Git reference, the complete serialized target `HardwareProfile` JSON payload, current status (`queued`, `building`, `done`, `failed`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), logs, and file system paths to the completed build archive.
+3. **pgo_profiles**: Tracks uploaded raw execution profiles (`.profraw`), merged `.profdata` file locations, and references to parent instrumented job IDs.
+4. **artifacts**: Stores metadata for compiled binary packages (`tar.gz`), including SHA-256 checksums, byte sizes, and disk paths.
+5. **rate_limit**: Tracks sliding-window request timestamps per authentication token to enforce API throughput quotas.
+6. **webhooks**: Stores webhook receiver URLs and HMAC secrets mapped to active client tokens, alongside enabled/disabled state flags, used for secure notifications.
+7. **build_cache**: Maps unique build cache keys (deterministic hashes of hardware profile, git repo, git ref, and target binary name) to their completed `job_id` and timestamp. Used to bypass compilation on exact build duplicate hits.
 
 ---
 

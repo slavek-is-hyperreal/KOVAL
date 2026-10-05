@@ -38,6 +38,14 @@ All specified criteria in a single rule must be met for the rule to apply (logic
 | `require_o_direct` | Boolean | Whether target file system must support aligned `O_DIRECT`. |
 | `min_storage_read_mbs` | Float | Minimum physical storage read throughput in MB/s. |
 | `min_gpu_vram_gb` | Float | Minimum dedicated VRAM capacity of at least one target GPU in Gigabytes. |
+| `min_gpu_shared_memory_kb` | Integer | Minimum compute shared memory / LDS per workgroup in Kilobytes (e.g. `32`, `64`). |
+| `gpu_subgroup_size` | Integer | Required SIMD wave/subgroup width (e.g. `32` for Wave32, `64` for Wave64 on AMD GCN). |
+| `require_gpu_features` | Array of Strings | Required Vulkan hardware features (e.g. `["shader_int64", "buffer_int64_atomics", "shared_int64_atomics", "vulkan_memory_model", "timeline_semaphores", "buffer_device_address"]`). |
+| `require_gpu_driver` | String | Case-insensitive substring match for Vulkan driver name (e.g. `"radv"`, `"amdvlk"`, `"nvidia"`). |
+| `min_cpu_base_freq_mhz` | Integer | Minimum base CPU frequency in MHz. |
+| `min_cpu_max_freq_mhz` | Integer | Minimum turbo/maximum CPU frequency in MHz. |
+| `min_numa_nodes` | Integer | Minimum number of detected NUMA nodes. |
+| `require_cache_line_size` | Integer | Target CPU cache line size in bytes (typically `64` or `128`). |
 
 ### Compilation Actions (Output Fields)
 If all conditions in the rule match, these actions are collected.
@@ -47,6 +55,19 @@ If all conditions in the rule match, these actions are collected.
 | `rustflags` | Array of Strings | Compiler flags passed as space-separated tokens in the `RUSTFLAGS` environment variable. |
 | `env` | Table (Key-Value) | Custom system environment variables injected into the compiler execution shell. |
 | `features` | Array of Strings | Cargo feature flags enabled during compilation (passed to `--features`). |
+
+### Environment Variable Security & Blocklist
+For operational safety, the build engine strips and ignores any attempts in `env` to override protected infrastructure variables:
+- `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_WEBHOOK_URL`, `KOVAL_WEBHOOK_SECRET`
+- `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_PORT`, `KOVAL_BCRYPT_COST`
+- `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`
+
+### Automated Hardware Context: `KOVAL_HARDWARE_JSON`
+The compilation worker saves the target's complete `hardware.json` into the build workspace and automatically sets the environment variable:
+```bash
+KOVAL_HARDWARE_JSON=/path/to/build/hardware.json
+```
+Your `build.rs` script can parse this file directly using `serde_json` to configure target-specific parameters at compile time without relying solely on static flags.
 
 ---
 

@@ -72,13 +72,21 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
       "sse2",
       "sse4.1"
     ],
-    "cache_topology": "L1:32KB, L2:256KB, L3:12MB",
-    "core_count": 8
+    "cache_topology": "L1d:32K, L1i:32K, L2:512K, L3:16M",
+    "core_count": 8,
+    "cache_line_size": 64,
+    "kernel_version": "6.8.0-31-generic",
+    "cpu_base_freq_mhz": 3600,
+    "cpu_max_freq_mhz": 4200
   },
   "memory": {
     "total_bytes": 17179869184,
     "available_bytes": 12884901888,
-    "bandwidth_mbs": 21500.0
+    "bandwidth_mbs": 21500.0,
+    "latency_ns_l1": 1.15,
+    "latency_ns_l2": 3.42,
+    "latency_ns_l3": 11.20,
+    "latency_ns_ram": 68.50
   },
   "storage": {
     "io_uring": true,
@@ -89,9 +97,31 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
   "gpu": {
     "devices": [
       {
-        "name": "NVIDIA GeForce RTX 4060",
-        "vram_bytes": 8589934592,
-        "pcie_info": "PCIe Link: x8 @ 16.0 GT/s"
+        "name": "AMD Radeon R7 200 Series (RADV BONAIRE)",
+        "vendor_id": 4098,
+        "device_id": 26094,
+        "device_type": "DiscreteGpu",
+        "driver_name": "radv",
+        "api_version": "1.3.275",
+        "vram_bytes": 1073741824,
+        "visible_vram_bytes": 268435456,
+        "subgroup_size": 64,
+        "has_shader_int64": true,
+        "has_buffer_int64_atomics": false,
+        "has_shared_int64_atomics": false,
+        "has_vulkan_memory_model": true,
+        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s"
+      }
+    ]
+  },
+  "numa": {
+    "node_count": 1,
+    "nodes": [
+      {
+        "id": 0,
+        "cpu_list": "0-7",
+        "memory_mb": 16384,
+        "distances": [10]
       }
     ]
   }

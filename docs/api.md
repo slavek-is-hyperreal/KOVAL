@@ -42,22 +42,41 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **hardware** (Object, Required): The exact hardware profile of the target device.
   - **cpu** (Object):
     - **flags** (Array of Strings): Active CPU instruction sets (e.g. `["avx2", "sse4.1"]`).
-    - **cache_topology** (String): CPU cache sizes (e.g. `"L1:32KB,L2:256KB,L3:8MB"`).
+    - **cache_topology** (String): CPU cache sizes (e.g. `"L1d:32K, L1i:32K, L2:512K, L3:16M"`).
     - **core_count** (Integer): Number of logical cores.
+    - **cache_line_size** (Integer or Null): Cache line size in bytes (e.g. `64`).
+    - **kernel_version** (String or Null): Host OS kernel release.
+    - **cpu_base_freq_mhz** (Integer or Null): Nominal base CPU frequency in MHz.
+    - **cpu_max_freq_mhz** (Integer or Null): Peak turbo CPU frequency in MHz.
   - **memory** (Object):
     - **total_bytes** (Integer): Total physical RAM on the device in bytes.
     - **available_bytes** (Integer): Free physical RAM on the device in bytes.
-    - **bandwidth_mbs** (Float): Measured memory bandwidth in MB/s.
+    - **bandwidth_mbs** (Float): Measured memory copy bandwidth in MB/s.
+    - **latency_ns_l1** (Float or Null): Measured L1 data cache access latency in nanoseconds.
+    - **latency_ns_l2** (Float or Null): Measured L2 cache access latency in nanoseconds.
+    - **latency_ns_l3** (Float or Null): Measured L3 cache access latency in nanoseconds.
+    - **latency_ns_ram** (Float or Null): Measured main memory random-access latency in nanoseconds.
   - **storage** (Object):
     - **io_uring** (Boolean): Whether the target kernel supports `io_uring`.
     - **o_direct** (Boolean): Whether the target file system supports aligned `O_DIRECT`.
     - **read_speed_mbs** (Float): Measured read throughput in MB/s.
     - **write_speed_mbs** (Float): Measured write throughput in MB/s.
   - **gpu** (Object):
-    - **devices** (Array of Objects): Enumerated Vulkan/DRI GPU profiles. Each object has:
+    - **devices** (Array of Objects): Enumerated Vulkan GPU profiles. Each object has:
       - **name** (String): Graphics card model name.
+      - **vendor_id** (Integer): PCI vendor ID.
+      - **device_id** (Integer): PCI device ID.
+      - **driver_name** (String or Null): Vulkan driver identifier (e.g. `"radv"`, `"NVIDIA"`).
+      - **api_version** (String): Supported Vulkan API version (e.g. `"1.3.275"`).
       - **vram_bytes** (Integer): Device-local memory capacity in bytes.
-      - **pcie_info** (String or Null): PCIe generation and lane count.
+      - **subgroup_size** (Integer): Native SIMD subgroup width (e.g. `32` or `64`).
+      - **has_shader_int64** (Boolean): 64-bit integer arithmetic support in shaders.
+      - **has_buffer_int64_atomics** (Boolean): 64-bit SSBO atomic operations support.
+      - **has_shared_int64_atomics** (Boolean): 64-bit LDS/shared atomic operations support.
+      - **pcie_info** (String or Null): PCIe generation and link width.
+  - **numa** (Object, Optional):
+    - **node_count** (Integer): Number of NUMA memory nodes.
+    - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
 - **project** (String, Required): URL or path of the target Rust project to build (e.g. `"https://github.com/example/project.git"`).
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`).
 - **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
@@ -66,6 +85,8 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
+  - `i686-unknown-linux-musl`
+  - `arm-unknown-linux-gnueabihf`
   If omitted or `null`, Koval compiles natively for the host architecture.
 - **pgo_phase** (String, Optional): Trigger Profile-Guided Optimization (PGO) phases. Supported values are:
   - `"instrument"`: Inject compilation flags to generate an instrumented binary.
@@ -143,10 +164,12 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **finished_at** (String or Null): ISO 8601 timestamp representing job completion time.
   - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details.
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
+  - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **artifact_sha256** (String or Null): The SHA-256 hash of the generated binary artifact (populated when status is `"done"`).
   ```json
   {
     "status": "done",
+    "job_type": "standard",
     "queued_at": "2026-05-17T17:29:45Z",
     "started_at": "2026-05-17T17:29:48Z",
     "finished_at": "2026-05-17T17:30:00Z",

@@ -180,21 +180,28 @@ docker compose up -d
 ```yaml
 # docker-compose.yml
 services:
-  koval:
-    image: koval-server
+  koval-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: koval-production-server
     ports:
       - "127.0.0.1:8731:8731"
     volumes:
-      - ./data/db:/data/db
-      - ./data/artifacts:/data/artifacts
-      - ./data/repos:/data/repos
+      - koval-db:/koval/db
+      - koval-artifacts:/koval/artifacts
     environment:
-      - KOVAL_QUEUE_CAPACITY=2
-      - KOVAL_RATE_LIMIT=10
       - KOVAL_PORT=8731
-      - KOVAL_DB=/data/db/koval.db
-      - KOVAL_ARTIFACTS_DIR=/data/artifacts
+      - RUST_LOG=info
+
+volumes:
+  koval-db:
+    driver: local
+  koval-artifacts:
+    driver: local
 ```
+
+> **Note on Network Ports**: When running the server binary directly on the host (`cargo run -p server`), it defaults to port `8080`. When running via Docker or docker-compose, it defaults to port `8731` (mapped to `127.0.0.1:8731`). Configure the CLI accordingly.
 
 The Docker image ships with the Rust toolchain, all registered `rustup` targets, and any native dependencies your projects need.
 
@@ -260,7 +267,7 @@ Early development. Build server, agent pipelines, build caching, and webhook eve
 **Core features implemented:**
 - **Build cache**: Remembers compiled output for the exact same hardware profile, Git ref, and binary target, and skips compilation if the compiled artifact still exists on disk.
 - **Webhook notifications**: Automatically sends a signed HMAC-SHA256 event notification to registered endpoints when a build transitions to `done` or `failed`.
-- **Cross-compilation**: Supports compiling to `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, and `x86_64-unknown-linux-musl` target architectures.
+- **Cross-compilation**: Supports compiling to `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl`, and `arm-unknown-linux-gnueabihf` target architectures.
 
 ---
 
