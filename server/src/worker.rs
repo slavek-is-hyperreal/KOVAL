@@ -274,7 +274,14 @@ pub fn process_job(
                             if file_name.starts_with('.') || file_name == "build" {
                                 continue;
                             }
-                            if path.extension().is_none() {
+                            let is_wasm_target = job.target.as_deref() == Some("wasm32-unknown-unknown");
+                            let is_wasm_artifact = is_wasm_target && path.extension().map_or(false, |ext| {
+                                ext == "wasm" || ext == "js" || ext == "wgsl"
+                            });
+
+                            if is_wasm_artifact {
+                                binaries.push(path);
+                            } else if path.extension().is_none() {
                                 #[cfg(unix)]
                                 {
                                     use std::os::unix::fs::PermissionsExt;
@@ -330,7 +337,19 @@ pub fn process_job(
                 }
             }
             BuildMode::SpecificBinary(name) | BuildMode::SinglePackage(name) => {
-                let binary_path = release_dir.join(name);
+                let is_wasm_target = job.target.as_deref() == Some("wasm32-unknown-unknown");
+                let (target_bin_name, binary_path) = if is_wasm_target && !name.ends_with(".wasm") {
+                    let wasm_name = format!("{}.wasm", name);
+                    let p = release_dir.join(&wasm_name);
+                    if p.exists() {
+                        (wasm_name, p)
+                    } else {
+                        (name.clone(), release_dir.join(name))
+                    }
+                } else {
+                    (name.clone(), release_dir.join(name))
+                };
+
                 if !binary_path.exists() {
                     return fail_job(&format!(
                         "Cargo succeeded but binary not found at {}",
@@ -344,7 +363,7 @@ pub fn process_job(
                         &archive_path.to_string_lossy(),
                         "-C",
                         &release_dir.to_string_lossy(),
-                        name,
+                        &target_bin_name,
                     ])
                     .status();
 

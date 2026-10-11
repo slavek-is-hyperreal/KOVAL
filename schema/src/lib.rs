@@ -84,6 +84,30 @@ pub struct NumaProfile {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct BrowserProfile {
+    pub user_agent: String,
+    pub wasm_simd: bool,
+    pub wasm_threads: bool,
+    pub webgpu_supported: bool,
+    #[serde(default)]
+    pub gpu_vendor: Option<String>,
+    #[serde(default)]
+    pub gpu_architecture: Option<String>,
+    #[serde(default)]
+    pub max_compute_workgroup_storage_size: u32,
+    #[serde(default)]
+    pub max_compute_invocations_per_workgroup: u32,
+    #[serde(default)]
+    pub max_storage_buffer_binding_size: u64,
+    #[serde(default)]
+    pub has_subgroups: bool,
+    #[serde(default)]
+    pub detected_wave_size: Option<u32>,
+    #[serde(default)]
+    pub measured_bandwidth_gbs: Option<f64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct HardwareProfile {
     pub cpu: CpuProfile,
     pub memory: MemoryProfile,
@@ -91,6 +115,8 @@ pub struct HardwareProfile {
     pub gpu: GpuProfile,
     #[serde(default)]
     pub numa: NumaProfile,
+    #[serde(default)]
+    pub browser: Option<BrowserProfile>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -569,6 +595,20 @@ mod tests {
                     },
                 ],
             },
+            browser: Some(BrowserProfile {
+                user_agent: "Mozilla/5.0 Chrome/120".to_string(),
+                wasm_simd: true,
+                wasm_threads: true,
+                webgpu_supported: true,
+                gpu_vendor: Some("amd".to_string()),
+                gpu_architecture: Some("gcn-gen2".to_string()),
+                max_compute_workgroup_storage_size: 32768,
+                max_compute_invocations_per_workgroup: 256,
+                max_storage_buffer_binding_size: 134217728,
+                has_subgroups: true,
+                detected_wave_size: Some(64),
+                measured_bandwidth_gbs: Some(85.4),
+            }),
         };
 
         let serialized = serde_json::to_string(&profile).expect("Failed to serialize HardwareProfile");

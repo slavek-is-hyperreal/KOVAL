@@ -297,6 +297,7 @@ mod tests {
                     },
                 ],
             },
+            browser: None,
         }
     }
 

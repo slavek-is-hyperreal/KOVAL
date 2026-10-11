@@ -19,6 +19,7 @@ fn main() {
         storage,
         gpu,
         numa,
+        browser: None,
     };
 
     match serde_json::to_string_pretty(&profile) {

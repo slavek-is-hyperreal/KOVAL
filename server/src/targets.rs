@@ -4,6 +4,7 @@ pub const SUPPORTED_TARGETS: &[&str] = &[
     "x86_64-unknown-linux-musl",
     "i686-unknown-linux-musl",
     "arm-unknown-linux-gnueabihf",
+    "wasm32-unknown-unknown",
 ];
 
 /// Checks if the target triple is supported by Koval.
@@ -60,8 +61,13 @@ mod tests {
     }
 
     #[test]
+    fn test_is_supported_wasm32() {
+        assert!(is_supported("wasm32-unknown-unknown"));
+    }
+
+    #[test]
     fn test_is_supported_unsupported() {
-        assert!(!is_supported("wasm32-unknown-unknown"));
+        assert!(!is_supported("mips-unknown-linux-gnu"));
     }
 
     #[test]

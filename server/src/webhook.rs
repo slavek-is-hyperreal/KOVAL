@@ -33,6 +33,7 @@ pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
     };
 
     let client = match reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
     {
@@ -115,16 +116,19 @@ mod tests {
         let counter_clone = attempts_counter.clone();
 
         // 1. Create a mock Axum server that returns 500 twice then 200
-        let app = Router::new().route("/webhook", post(move || {
-            let current = counter_clone.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if current < 2 {
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR
-                } else {
-                    axum::http::StatusCode::OK
+        let app = Router::new().route(
+            "/webhook",
+            post(move |_req: axum::extract::Request| {
+                let current = counter_clone.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if current < 2 {
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                    } else {
+                        axum::http::StatusCode::OK
+                    }
                 }
-            }
-        }));
+            }),
+        );
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
