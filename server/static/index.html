@@ -845,6 +845,10 @@
                                 <span class="metric-label">CPU Memory State Hash</span>
                                 <span id="cpu-hash" class="metric-value" style="font-size:0.8rem;">--</span>
                             </div>
+                            <div class="metric-card" style="flex-direction:column; align-items:flex-start; gap:0.4rem;">
+                                <span class="metric-label">Evaluated Normal Form (Bend 2 SNF / Kernel)</span>
+                                <pre id="cpu-result-val" style="margin:0; padding:0.5rem; background:rgba(0,0,0,0.4); border-radius:6px; color:#38bdf8; font-family:'JetBrains Mono', monospace; font-size:0.85rem; width:100%; overflow-x:auto;">--</pre>
+                            </div>
                         </div>
 
                         <!-- Tab 3: Comparison & Parity Results -->
@@ -945,6 +949,7 @@
     <script src="koval-browser-probe.js"></script>
     <script src="bend2-in-browser-compiler.js"></script>
     <script src="bend2-webgpu-engine.js"></script>
+    <script src="bend2-official-kernel.js"></script>
 
     <!-- UI Interaction logic -->
     <script>
@@ -1166,6 +1171,16 @@ def main() -> Body:
                 const compilation = Bend2Compiler.compile(code);
                 const taskTree = compilation.taskTree;
 
+                // Also evaluate via canonical BendOfficial kernel (if code is typed Bend 2)
+                let officialResult = null;
+                if (typeof BendOfficial !== 'undefined' && BendOfficial.compileAndRun) {
+                    try {
+                        officialResult = BendOfficial.compileAndRun(code, "main");
+                    } catch (offErr) {
+                        console.info("[BendOfficial] Canonical run notice:", offErr);
+                    }
+                }
+
                 execBadge.innerText = "Running CPU & WebGPU...";
 
                 // 2. Run Genuine CPU Reduction (Task Cube reducer)
@@ -1178,6 +1193,11 @@ def main() -> Body:
                 document.getElementById('cpu-turns').innerText = lastCpuResult.turns;
                 document.getElementById('cpu-interactions').innerText = lastCpuResult.interactions;
                 document.getElementById('cpu-hash').innerText = `0x${lastCpuResult.hash}`;
+                
+                const valElem = document.getElementById('cpu-result-val');
+                if (valElem) {
+                    valElem.innerText = officialResult ? officialResult.result : `TaskTree Root: 0x${taskTree.rootPort.toString(16)}`;
+                }
 
                 // 3. Run Genuine WebGPU Compute Reduction
                 try {

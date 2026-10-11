@@ -114,6 +114,7 @@ async fn main() {
         .route("/koval-browser-probe.js", get(routes::ui::probe_js_handler))
         .route("/bend2-in-browser-compiler.js", get(routes::ui::compiler_js_handler))
         .route("/bend2-webgpu-engine.js", get(routes::ui::webgpu_js_handler))
+        .route("/bend2-official-kernel.js", get(routes::ui::official_kernel_js_handler))
         .route("/jobs", get(routes::jobs::list_jobs_handler))
         .route("/install/:project", get(routes::install::install_script_handler))
         .route("/probe/static/:arch", get(routes::install::static_probe_handler))
