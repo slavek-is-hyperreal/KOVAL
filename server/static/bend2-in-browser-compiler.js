@@ -214,10 +214,14 @@
             this.expect(':');
             const cases = [];
             while (this.match('case')) {
-                const pat = this.next().value;
+                // Read pattern until ':'
+                let pat = '';
+                while (this.peek().value !== ':' && this.peek().type !== 'EOF') {
+                    pat += this.next().value;
+                }
                 this.expect(':');
                 const body = this.parseBody();
-                cases.push({ pat, body });
+                cases.push({ pat: pat.trim(), body });
             }
             return { type: 'MATCH', expr, cases };
         }
