@@ -246,6 +246,7 @@ Not sure where to start? Pick the one that matches what you're trying to do:
 
 - **Running the probe on a target device** → [docs/probe.md](docs/probe.md)
 - **Adding Koval support to your Rust project** → [docs/koval-toml.md](docs/koval-toml.md)
+- **The hardware profile format (authoritative spec, JSON Schema)** → [docs/hardware-profile.md](docs/hardware-profile.md)
 - **Calling the HTTP API from a script** → [docs/api.md](docs/api.md)
 - **Understanding how Koval works internally** → [docs/architecture.md](docs/architecture.md)
 - **Setting up a local dev environment** → [docs/development.md](docs/development.md)
