@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/slavek-is-hyperreal/KOVAL/schema/hardware-profile.v0.schema.json",
+  "title": "Koval Hardware Profile, format version 0",
+  "description": "Normative text: docs/hardware-profile.md. Unknown members are allowed and ignored (additionalProperties is not restricted).",
+  "type": "object",
+  "required": [
+    "cpu",
+    "memory",
+    "storage",
+    "gpu"
+  ],
+  "properties": {
+    "cpu": {
+      "type": "object",
+      "required": [
+        "flags",
+        "cache_topology",
+        "core_count"
+      ],
+      "properties": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cache_topology": {
+          "type": "string"
+        },
+        "core_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cache_line_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "kernel_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpu_base_freq_mhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cpu_max_freq_mhz": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": [
+        "total_bytes",
+        "available_bytes",
+        "bandwidth_mbs"
+      ],
+      "properties": {
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "available_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bandwidth_mbs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "latency_ns_l1": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "latency_ns_l2": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "latency_ns_l3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "latency_ns_ram": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "required": [
+        "io_uring",
+        "o_direct",
+        "read_speed_mbs",
+        "write_speed_mbs"
+      ],
+      "properties": {
+        "io_uring": {
+          "type": "boolean"
+        },
+        "o_direct": {
+          "type": "boolean"
+        },
+        "read_speed_mbs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "write_speed_mbs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "gpu": {
+      "type": "object",
+      "required": [
+        "devices"
+      ],
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "vram_bytes"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "vram_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pcie_info": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "numa": {
+      "type": "object",
+      "required": [
+        "node_count",
+        "nodes"
+      ],
+      "properties": {
+        "node_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "cpu_list",
+              "memory_mb",
+              "distances"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cpu_list": {
+                "type": "string"
+              },
+              "memory_mb": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "distances": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
