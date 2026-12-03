@@ -49,6 +49,20 @@ OxiScript (https://github.com/slavek-is-hyperreal/oxiterm) compiles to Wasm and,
 
 Publish the profile schema (`schema/`) as a versioned, documented JSON format, so other tools can read it. One planned reader is OxiScript's measured CPU/GPU placement (`@place(auto)`), which needs exactly this data (cache sizes, memory bandwidth, Vulkan limits, VRAM).
 
+## Stage 5b: GPU measurements in the hardware profile (proposal 2026-12-03)
+
+A consumer (OxiScript's automatic CPU/GPU placement) needs measured GPU figures, not only the device name and VRAM. Proposed as an **additive** change of format version 0 (new optional members, so old producers and consumers keep working; see `docs/hardware-profile.md` clause 9.1), measured by `koval-probe` per Vulkan device under a hard time limit (a few seconds):
+
+| member (in a Device object) | type | unit | meaning |
+|---|---|---|---|
+| `upload_mibs` | float or null | MiB/s | host-to-device copy of a 64 MiB buffer, median of several runs |
+| `readback_mibs` | float or null | MiB/s | device-to-host copy of the same, including the map |
+| `launch_us` | float or null | microseconds | an empty compute dispatch plus wait, median |
+| `compute_gops` | float or null | 10^9 simple ops/s | a fixed integer kernel (e.g. 3x3 box blur) over a resident 4096x4096 RGBA8 image |
+| `driver_version` | string or null | none | Vulkan `driverInfo`, so a driver update invalidates cached measurements |
+
+Plus a CPU member `simd_mibs` (a fixed SIMD-friendly kernel, all cores). Measured on 2026-12-03 on an AMD R7 260X: upload about 3 GB/s, readback about 1 GB/s (under investigation, possibly the consumer's own readback path), kernel 10 ms for the 4096x4096 blur. Spec text, JSON Schema and `schema/src/lib.rs` change together when this is adopted.
+
 ## Stage 6: measure the claim
 
 README says a tuned binary can be up to 10x faster. Back it with a benchmark: the same programs built generic (x86-64 baseline and x86-64-v3) and with Koval, on at least three machines (an old 32-bit x86, an ARM board, a modern x86 with AVX2). Report medians with confidence intervals, and list the cases where Koval does not help. Generic-level builds plus runtime dispatch capture much of the gain; the benchmark should show where per-machine builds add more.
