@@ -428,6 +428,19 @@ pub fn get_job_details(conn: &Connection, id: &str) -> Result<Option<JobDetails>
     .optional()
 }
 
+/// True if the job exists and the caller owns it, or the caller is an admin.
+/// A missing job and a foreign job are indistinguishable to the caller.
+pub fn job_accessible_to(conn: &Connection, job_id: &str, token_id: i64) -> Result<bool, rusqlite::Error> {
+    let owner: Option<i64> = conn
+        .query_row("SELECT token_id FROM jobs WHERE id = ?1", params![job_id], |row| row.get(0))
+        .optional()?;
+    match owner {
+        None => Ok(false),
+        Some(o) if o == token_id => Ok(true),
+        Some(_) => is_token_admin(conn, token_id),
+    }
+}
+
 pub fn get_job_hardware(conn: &Connection, id: &str) -> Result<Option<HardwareProfile>, rusqlite::Error> {
     let json: Option<String> = conn
         .query_row(

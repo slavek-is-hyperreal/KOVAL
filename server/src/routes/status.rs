@@ -28,14 +28,24 @@ pub async fn status_handler(
     let now = chrono::Utc::now();
     
     // Scoped lock for DB operations
-    {
+    let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
-            Ok(_) => {}
+            Ok(t) => t,
             Err(auth::AuthError::InvalidToken) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
             Err(auth::AuthError::InactiveToken) => return (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
             Err(auth::AuthError::RateLimitExceeded) => return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
             Err(auth::AuthError::DatabaseError(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        }
+    };
+
+    // Only the owning token (or an admin) may see a job; others get the same 404 as for a missing job.
+    {
+        let conn = state.conn.lock().unwrap();
+        match db::job_accessible_to(&conn, &job_id, token.id) {
+            Ok(true) => {}
+            Ok(false) => return (StatusCode::NOT_FOUND, "Job not found").into_response(),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
         }
     }
 
