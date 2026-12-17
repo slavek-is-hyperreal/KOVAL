@@ -71,3 +71,16 @@ Firecracker's minimal microVM configuration and no loadable modules. The
 root filesystem is Debian stable (trixie), built with `mmdebstrap` from the
 signed Debian archive. Both images are hashed and will be signed with the
 server's post-quantum keys (`provenance.md`).
+
+### Current images (2026-12-17)
+
+| Image | Version | SHA-256 |
+|---|---|---|
+| Guest kernel `vmlinux` | Linux 6.18.68 (LTS), signature by Greg Kroah-Hartman `647F 2865 4894 E3BD 4571 99BE 38DB BDC8 6092 693E` verified; config based on Firecracker v1.18.0 `microvm-kernel-ci-x86_64-6.18.config`, no modules, no virtio-net or vsock, `INIT_ON_ALLOC_DEFAULT_ON`; gcc 13.3 | `3c110bd01fd64064ffa554cd6243d4bc7da3e5da7e4dab7da34da48e572d2608` |
+| Root filesystem (squashfs, zstd) | Debian 13.8 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 195 packages (gcc 14.2, clang/lld/llvm 19.1.7, cmake 3.31, git 2.47); trust chain from the bookworm release key | `fa945da8cfc74eb9fec53f69e54a210b5fe872f6d729c1767657c230120f4982` |
+
+Known gaps:
+
+- The rootfs is not bit-reproducible yet, because there is no snapshot.debian.org pin.
+- The kernel keeps PCI and ACPI on (the VM boots with `pci=off`).
+- Neither image is signed yet. They will be signed with the PQ keys once `provenance.md` is implemented.
