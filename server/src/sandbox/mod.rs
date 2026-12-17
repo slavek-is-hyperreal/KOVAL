@@ -56,7 +56,11 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let get = |k: &str| lookup(k).filter(|v| !v.is_empty());
         let mode = mode_from(get("KOVAL_SANDBOX").as_deref())?;
         let num = |k: &str, d: u32, lo: u32, hi: u32| -> Result<u32, String> {
             match get(k) {
@@ -91,6 +95,44 @@ impl Config {
         }
         Ok(cfg)
     }
+}
+
+/// Identifies the guest toolchain for the cache key: SHA-256 of the kernel
+/// and of the root filesystem (which contains the language toolchain).
+/// Hashes are cached per (path, size, mtime), so large images are read once.
+pub fn image_identity(cfg: &Config) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    use std::sync::{Mutex, OnceLock};
+    type Key = (PathBuf, u64, std::time::SystemTime);
+    static CACHE: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut parts = Vec::new();
+    for (label, p) in [("kernel", &cfg.kernel), ("rootfs", &cfg.rootfs)] {
+        let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", p.display(), e))?;
+        let key = (p.clone(), m.len(), m.modified().map_err(|e| e.to_string())?);
+        let cached = cache.lock().unwrap().get(&key).cloned();
+        let digest = match cached {
+            Some(d) => d,
+            None => {
+                let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
+                let mut h = Sha256::new();
+                let mut buf = vec![0u8; 1 << 20];
+                loop {
+                    let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    h.update(&buf[..n]);
+                }
+                let d = format!("{:x}", h.finalize());
+                cache.lock().unwrap().insert(key, d.clone());
+                d
+            }
+        };
+        parts.push(format!("{}={}", label, digest));
+    }
+    Ok(format!("firecracker-vm {}", parts.join(" ")))
 }
 
 /// What to copy out of the guest after a successful build.
@@ -374,6 +416,22 @@ mod tests {
         assert_eq!(mode_from(Some("direct-dev")).unwrap(), Mode::DirectDev);
         assert_eq!(mode_from(Some("host-unsafe-dev")).unwrap(), Mode::HostUnsafeDev);
         assert!(mode_from(Some("host")).is_err());
+    }
+
+    #[test]
+    fn test_config_fails_closed_without_images() {
+        let none = |_: &str| None;
+        let err = Config::from_lookup(none).unwrap_err();
+        assert!(err.contains("sandbox not configured"), "{}", err);
+
+        let direct = |k: &str| (k == "KOVAL_SANDBOX").then(|| "direct-dev".to_string());
+        assert!(Config::from_lookup(direct).is_err(), "direct-dev also needs images");
+
+        let host = |k: &str| (k == "KOVAL_SANDBOX").then(|| "host-unsafe-dev".to_string());
+        assert_eq!(Config::from_lookup(host).unwrap().mode, Mode::HostUnsafeDev);
+
+        let typo = |k: &str| (k == "KOVAL_SANDBOX").then(|| "off".to_string());
+        assert!(Config::from_lookup(typo).is_err(), "unknown modes are refused, not treated as host");
     }
 
     #[test]

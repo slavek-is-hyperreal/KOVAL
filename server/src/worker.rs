@@ -157,6 +157,14 @@ pub fn process_job(
 
     let build_config = forge::build_config(&job.hardware, &config);
 
+    // Where untrusted code runs. Misconfiguration fails the job; there is
+    // never a fallback from the VM to a host build.
+    let sandbox_cfg = match crate::sandbox::Config::from_env() {
+        Ok(c) => c,
+        Err(e) => return fail_job(&e),
+    };
+    let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
+
     // 5. Detect the project and determine build mode
     let backend: &dyn BuildBackend = &RustBackend;
     let detection = match backend.detect(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
@@ -168,6 +176,7 @@ pub fn process_job(
     // 6. Assemble compiler flags (PGO)
     let mut rustflags = build_config.rustflags.clone();
     let mut pgo_profile_sha256: Option<String> = None;
+    let mut pgo_merged: Option<PathBuf> = None;
     if job.job_type == "pgo_instrument" {
         let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
         if !rustflags.is_empty() {
@@ -197,6 +206,7 @@ pub fn process_job(
         };
 
         let merged_path = std::path::PathBuf::from(merged_path_str);
+        pgo_merged = Some(merged_path.clone());
         if !merged_path.exists() {
             return fail_job(&format!("Merged profile data at {} does not exist", merged_path.display()));
         }
@@ -215,7 +225,16 @@ pub fn process_job(
 
     // 5.5. Build cache lookup, keyed on the resolved commit and the
     // effective build configuration (not on mutable request fields).
-    let tool_versions = backend.tool_versions(&build_dir);
+    // In the VM the toolchain is part of the guest image: identify it by the
+    // image digests, never by running rustc inside the untrusted checkout.
+    let tool_versions = if in_vm {
+        match crate::sandbox::image_identity(&sandbox_cfg) {
+            Ok(id) => id,
+            Err(e) => return fail_job(&e),
+        }
+    } else {
+        backend.tool_versions(&build_dir)
+    };
     let cache_key = {
         let input = crate::cache::CacheKeyInput {
             backend: backend.id(),
@@ -253,38 +272,58 @@ pub fn process_job(
         }
     }
 
-    let mut build_env = build_config.env.clone();
-    let hardware_json_path = meta_dir.join("hardware.json");
     // Build scripts see the same normalized profile that the cache key covers:
     // benchmark-noise fields (bandwidth, latency, disk speed) are zeroed.
-    if let Ok(serialized) = serde_json::to_string_pretty(&crate::cache::normalize_hardware(&job.hardware)) {
-        if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
-            build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
-        }
-    }
+    let normalized_hw = serde_json::to_string_pretty(&crate::cache::normalize_hardware(&job.hardware)).ok();
 
     let timeout_secs = std::env::var("KOVAL_BUILD_TIMEOUT_SECS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(3600);
 
-    // 7. Build and package through the backend
+    // 7. Build and package
     let archive_name = format!("{}.tar.gz", job.id);
-    let request = BuildRequest {
-        src: &build_dir,
-        detection: &detection,
-        flags: &rustflags,
-        features: &build_config.features,
-        env: &build_env,
-        target: job.target.as_deref(),
-        artifacts_dir,
-        archive_name: &archive_name,
-        timeout_secs,
-    };
-    let archive_path = match backend.build(&request) {
-        Ok(out) => out.archive_path,
-        Err(BuildError::Failed(msg)) => return fail_job(&msg),
-        Err(BuildError::Internal(msg)) => return Err(msg.into()),
+    let archive_path = if in_vm {
+        let vm = VmJob {
+            job: &job,
+            build_dir: &build_dir,
+            meta_dir: &meta_dir,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: &rustflags,
+            pgo_merged: pgo_merged.as_deref(),
+            hardware_json: normalized_hw.as_deref(),
+            archive: artifacts_dir.join(&archive_name),
+            timeout_secs,
+        };
+        match build_in_vm(&sandbox_cfg, &vm) {
+            Ok(p) => p,
+            Err(msg) => return fail_job(&msg),
+        }
+    } else {
+        let mut build_env = build_config.env.clone();
+        let hardware_json_path = meta_dir.join("hardware.json");
+        if let Some(serialized) = &normalized_hw {
+            if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
+                build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
+            }
+        }
+        let request = BuildRequest {
+            src: &build_dir,
+            detection: &detection,
+            flags: &rustflags,
+            features: &build_config.features,
+            env: &build_env,
+            target: job.target.as_deref(),
+            artifacts_dir,
+            archive_name: &archive_name,
+            timeout_secs,
+        };
+        match backend.build(&request) {
+            Ok(out) => out.archive_path,
+            Err(BuildError::Failed(msg)) => return fail_job(&msg),
+            Err(BuildError::Internal(msg)) => return Err(msg.into()),
+        }
     };
 
     // 8. Calculate SHA256 of the created artifact
@@ -295,6 +334,125 @@ pub fn process_job(
     cleanup_job_dirs(&build_dir, &meta_dir);
     let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
     finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry)
+}
+
+/// Inputs of one sandboxed build.
+struct VmJob<'a> {
+    job: &'a Job,
+    build_dir: &'a Path,
+    meta_dir: &'a Path,
+    detection: &'a crate::backend::Detection,
+    build_config: &'a forge::BuildConfig,
+    rustflags: &'a str,
+    pgo_merged: Option<&'a Path>,
+    hardware_json: Option<&'a str>,
+    archive: PathBuf,
+    timeout_secs: u64,
+}
+
+/// Vendors dependencies (fetch phase), builds in a microVM and packages the
+/// returned artifacts. Every path handed to the guest is a guest path.
+fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, String> {
+    use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, BuildMode};
+    use crate::sandbox::{Collect, VmBuild, GUEST_META, GUEST_VENDOR};
+
+    // 1. Fetch phase: crates.io only, vendored in a bwrap sandbox.
+    let fetch_dir = v.meta_dir.join("fetch");
+    std::fs::create_dir_all(&fetch_dir).map_err(|e| format!("Failed to create fetch directory: {}", e))?;
+    let vendored = crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs())?;
+
+    // 2. Flags and environment with guest paths.
+    let mut flags = v.rustflags.to_string();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        flags = flags.replace(&*p.to_string_lossy(), &format!("{}/merged.profdata", GUEST_META));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    let mut env = v.build_config.env.clone();
+    if let Some(h) = v.hardware_json {
+        let hp = v.meta_dir.join("hardware.json");
+        std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
+        meta_files.push(("hardware.json".to_string(), hp));
+        env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
+    }
+    let env = prepare_cargo_envs(&env, &flags, v.job.target.as_deref());
+
+    // 3. cargo arguments: offline, locked, vendored sources only.
+    let features_joined = v.build_config.features.join(",");
+    let mut args: Vec<String> = prepare_cargo_args(
+        &v.detection.mode,
+        &v.build_config.features,
+        &features_joined,
+        v.job.target.as_deref(),
+    )
+    .into_iter()
+    .map(String::from)
+    .collect();
+    for a in [
+        "--offline".to_string(),
+        "--locked".to_string(),
+        "--config".to_string(),
+        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
+        "--config".to_string(),
+        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
+    ] {
+        args.push(a);
+    }
+    let collect = match &v.detection.mode {
+        BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        _ => Collect::Multi,
+    };
+
+    // 4. Build in the VM, then package what came back.
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            job_id: &v.job.id,
+            src: v.build_dir,
+            vendor: Some(&vendored.vendor_dir),
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target: v.job.target.as_deref(),
+            timeout_secs: v.timeout_secs,
+        },
+    );
+    let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
+    let result = run.and_then(|res| {
+        if res.guest_exit != Some(0) {
+            return Err(format!(
+                "Cargo compilation failed in the sandbox (exit {:?}):\n{}",
+                res.guest_exit,
+                truncate_stderr(&res.guest_log)
+            ));
+        }
+        package_outputs(&res.out_dir, &v.archive)
+    });
+    std::fs::remove_dir_all(&work).ok();
+    result
+}
+
+/// Packs the validated guest outputs (regular files only) into a tar.gz.
+fn package_outputs(out_dir: &Path, archive: &Path) -> Result<PathBuf, String> {
+    let mut names: Vec<String> = std::fs::read_dir(out_dir)
+        .map_err(|e| format!("Failed to read build outputs: {}", e))?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        return Err("Build succeeded but returned no artifacts".to_string());
+    }
+    let archive_s = archive.to_string_lossy().to_string();
+    let out_s = out_dir.to_string_lossy().to_string();
+    let mut tar_args: Vec<&str> = vec!["-czf", &archive_s, "-C", &out_s, "--"];
+    tar_args.extend(names.iter().map(|s| s.as_str()));
+    match run_with_timeout("tar", &tar_args, &HashMap::new(), out_dir, 600) {
+        Ok(o) if o.status.success() => Ok(archive.to_path_buf()),
+        _ => Err("Failed to package build artifacts".to_string()),
+    }
 }
 
 fn sha256_file(path: &Path) -> std::io::Result<String> {

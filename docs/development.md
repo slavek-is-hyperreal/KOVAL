@@ -39,6 +39,7 @@ KOVAL_ARTIFACTS_DIR="artifacts" \
 KOVAL_QUEUE_CAPACITY="10" \
 KOVAL_RATE_LIMIT="20" \
 KOVAL_MAX_CONCURRENT_BUILDS="1" \
+KOVAL_SANDBOX="host-unsafe-dev" \
 cargo run -p server
 ```
 
@@ -51,6 +52,16 @@ Build-related settings:
 | `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
+| `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
+| `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
+| `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
+| `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
+| `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
+
+In sandbox modes, dependencies are vendored first (`cargo vendor` in a
+`bwrap` sandbox; `Cargo.lock` required; crates.io only). The build then runs
+`--offline --locked` inside the VM. The cache key uses the SHA-256 of the
+guest kernel and root filesystem as the toolchain identity.
 
 Build commands start with a cleared environment. Only `PATH`, `HOME`,
 `USER`, `LANG`, `LC_ALL`, `TMPDIR`, the cargo/rustup variables, the TLS CA
