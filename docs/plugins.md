@@ -128,6 +128,11 @@ tests check that a profile without AVX2 never yields AVX2 code.
 
 ## In-process backend trait (step 1)
 
+**Status: done.** `server/src/backend/mod.rs` defines the trait and
+`server/src/backend/rust.rs` holds `RustBackend`. The signatures differ from
+the sketch below (explicit `binary`/`package` in `detect`, `tool_versions`,
+and a `BuildError` enum), see the code.
+
 Before any container work, `worker.rs` is split behind a trait. The
 existing cargo logic moves into `RustBackend` **without behaviour change**,
 and all existing tests must stay green.
