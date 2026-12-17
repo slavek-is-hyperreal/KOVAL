@@ -1,6 +1,7 @@
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use schema::WebhookPayload;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -17,9 +18,167 @@ pub fn generate_signature(secret: &str, body: &[u8]) -> String {
     }
 }
 
+/// Delivery/registration policy. Default is the safe one: https only, no private destinations.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WebhookOptions {
+    /// Permit plain `http://` webhook URLs (env `KOVAL_WEBHOOK_ALLOW_HTTP=1`).
+    pub allow_http: bool,
+    /// Permit loopback/private destinations (env `KOVAL_WEBHOOK_ALLOW_PRIVATE=1`). Tests/dev only.
+    pub allow_private: bool,
+}
+
+impl WebhookOptions {
+    pub fn from_env() -> Self {
+        let on = |k: &str| std::env::var(k).map(|v| v == "1").unwrap_or(false);
+        WebhookOptions {
+            allow_http: on("KOVAL_WEBHOOK_ALLOW_HTTP"),
+            allow_private: on("KOVAL_WEBHOOK_ALLOW_PRIVATE"),
+        }
+    }
+}
+
+fn is_forbidden_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || o[0] == 0
+        || (o[0] == 100 && (o[1] & 0xC0) == 64) // CGNAT 100.64/10
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24
+        || (o[0] == 198 && (o[1] & 0xFE) == 18) // benchmarking 198.18/15
+        || o[0] >= 240 // reserved 240/4
+}
+
+/// True if the address must never be a webhook destination.
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_forbidden_v4(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return true;
+            }
+            let seg = v6.segments();
+            if (seg[0] & 0xFFC0) == 0xFE80 // link-local fe80::/10
+                || (seg[0] & 0xFE00) == 0xFC00 // ULA fc00::/7
+                || (seg[0] & 0xFFC0) == 0xFEC0 // site-local fec0::/10
+                || (seg[0] == 0x2001 && seg[1] == 0x0DB8) // documentation
+            {
+                return true;
+            }
+            let embedded = |hi: u16, lo: u16| {
+                Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
+            };
+            // IPv4-mapped ::ffff:a.b.c.d
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_v4(v4);
+            }
+            // IPv4-compatible ::a.b.c.d
+            if seg[..6].iter().all(|x| *x == 0) {
+                return is_forbidden_v4(embedded(seg[6], seg[7]));
+            }
+            // NAT64 64:ff9b::/96
+            if seg[0] == 0x64 && seg[1] == 0xFF9B && seg[2..6].iter().all(|x| *x == 0) {
+                return is_forbidden_v4(embedded(seg[6], seg[7]));
+            }
+            // 6to4 2002:a.b.c.d::/48
+            if seg[0] == 0x2002 {
+                return is_forbidden_v4(embedded(seg[1], seg[2]));
+            }
+            false
+        }
+    }
+}
+
+fn parse_host_ip(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
+/// Structural URL validation (scheme, userinfo, host, literal-IP destinations).
+/// DNS names are checked at delivery time, after resolution.
+pub fn validate_webhook_url(raw: &str, opts: &WebhookOptions) -> Result<reqwest::Url, String> {
+    if raw.len() > 2048 {
+        return Err("webhook url too long".to_string());
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| "invalid webhook url".to_string())?;
+    match url.scheme() {
+        "https" => {}
+        "http" if opts.allow_http => {}
+        "http" => return Err("webhook url must use https".to_string()),
+        _ => return Err("webhook url scheme must be https".to_string()),
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("webhook url must not contain credentials".to_string());
+    }
+    let host = match url.host_str() {
+        Some(h) if !h.is_empty() => h,
+        _ => return Err("webhook url must contain a host".to_string()),
+    };
+    if !opts.allow_private {
+        if let Some(ip) = parse_host_ip(host) {
+            if is_forbidden_ip(ip) {
+                return Err("webhook destination address is not allowed".to_string());
+            }
+        }
+    }
+    Ok(url)
+}
+
+/// Checks all resolved addresses; any forbidden one rejects the whole set.
+/// Returns the address to pin the connection to.
+pub fn validate_resolved_addrs(addrs: &[SocketAddr], opts: &WebhookOptions) -> Result<SocketAddr, String> {
+    let first = addrs.first().ok_or_else(|| "host did not resolve".to_string())?;
+    if !opts.allow_private && addrs.iter().any(|a| is_forbidden_ip(a.ip())) {
+        return Err("webhook destination address is not allowed".to_string());
+    }
+    Ok(*first)
+}
+
+/// Log-safe form of a URL: scheme and host only (no userinfo, path or query).
+pub fn redact_url(raw: &str) -> String {
+    match reqwest::Url::parse(raw) {
+        Ok(u) => match u.host_str() {
+            Some(h) => format!("{}://{}", u.scheme(), h),
+            None => "<invalid url>".to_string(),
+        },
+        Err(_) => "<invalid url>".to_string(),
+    }
+}
+
+/// Validates the URL, resolves the host, vets every address and builds a client pinned to the
+/// vetted address with redirects disabled.
+async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Client, reqwest::Url), String> {
+    let url = validate_webhook_url(raw, opts)?;
+    let host = url.host_str().ok_or_else(|| "no host".to_string())?.to_string();
+    let port = url.port_or_known_default().ok_or_else(|| "no port".to_string())?;
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    if let Some(ip) = parse_host_ip(&host) {
+        // Literal IP: nothing to resolve; already vetted structurally.
+        validate_resolved_addrs(&[SocketAddr::new(ip, port)], opts)?;
+    } else {
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|_| "dns resolution failed".to_string())?
+            .collect();
+        let pinned = validate_resolved_addrs(&addrs, opts)?;
+        builder = builder.resolve(&host, pinned);
+    }
+    let client = builder.build().map_err(|_| "failed to build http client".to_string())?;
+    Ok((client, url))
+}
+
 /// Asynchronously delivers the WebhookPayload to a list of URLs with HMAC signing and retry backoffs.
-/// Fire-and-forget execution (doesn't block the caller).
+/// Fire-and-forget execution (doesn't block the caller). Policy comes from the environment.
 pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
+    deliver_with_opts(payload, webhooks, WebhookOptions::from_env()).await
+}
+
+pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, String)>, opts: WebhookOptions) {
     if webhooks.is_empty() {
         return;
     }
@@ -32,25 +191,19 @@ pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
         }
     };
 
-    let client = match reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(5))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Failed to build HTTP client for webhooks: {:?}", e);
-            return;
-        }
-    };
-
     for (url, secret) in webhooks {
         let signature = generate_signature(&secret, &payload_bytes);
-        let client_clone = client.clone();
         let payload_bytes_clone = payload_bytes.clone();
-        let url_clone = url.clone();
 
         tokio::spawn(async move {
+            let shown = redact_url(&url);
+            let (client, parsed) = match prepare_client(&url, &opts).await {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Webhook delivery to {} refused: {}", shown, e);
+                    return;
+                }
+            };
             let mut attempts = 0;
             // Backoffs: 0s for 1st attempt, 2s for 2nd attempt, 5s for 3rd attempt
             let backoffs = [Duration::from_secs(0), Duration::from_secs(2), Duration::from_secs(5)];
@@ -61,33 +214,31 @@ pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
                 }
                 attempts += 1;
 
-                let req = client_clone.post(&url_clone)
+                let req = client.post(parsed.clone())
                     .header("Content-Type", "application/json")
                     .header("X-Koval-Signature", format!("sha256={}", signature))
                     .body(payload_bytes_clone.clone());
 
                 match req.send().await {
+                    // The response body is intentionally never read.
                     Ok(resp) if resp.status().is_success() => {
                         return; // Successfully delivered!
                     }
                     Ok(resp) => {
                         eprintln!(
                             "Webhook delivery to {} failed with status: {}, attempt: {}",
-                            url_clone, resp.status(), attempts
+                            shown, resp.status(), attempts
                         );
                     }
                     Err(e) => {
                         eprintln!(
-                            "Webhook delivery error to {}, attempt {}: {:?}",
-                            url_clone, attempts, e
+                            "Webhook delivery error to {}, attempt {}: {}",
+                            shown, attempts, e.without_url()
                         );
                     }
                 }
             }
-            eprintln!(
-                "Webhook delivery to {} failed after 3 attempts.",
-                url_clone
-            );
+            eprintln!("Webhook delivery to {} failed after 3 attempts.", shown);
         });
     }
 }
@@ -148,7 +299,7 @@ mod tests {
         };
 
         let url = format!("http://{}/webhook", addr);
-        deliver(payload, vec![(url, "secret".to_string())]).await;
+        deliver_with_opts(payload, vec![(url, "secret".to_string())], WebhookOptions { allow_http: true, allow_private: true }).await;
 
         // 3. Wait for sleep backoffs to complete (2s + 5s + leeway = 9s max)
         tokio::time::sleep(Duration::from_secs(8)).await;
@@ -172,7 +323,7 @@ mod tests {
         drop(listener);
 
         let url = format!("http://{}/webhook", addr);
-        deliver(payload, vec![(url, "secret".to_string())]).await;
+        deliver_with_opts(payload, vec![(url, "secret".to_string())], WebhookOptions { allow_http: true, allow_private: true }).await;
 
         // Let the spawn execute and fail silently
         tokio::time::sleep(Duration::from_secs(8)).await;
