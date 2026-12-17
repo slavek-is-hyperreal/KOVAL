@@ -1097,6 +1097,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_secure_default_token_generation_case_25() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let conn = db::init_db(":memory:").unwrap();
 
         std::env::set_var("KOVAL_ADMIN_TOKEN", "test-env-token-123");
@@ -1194,5 +1195,69 @@ mod tests {
             "Expected BAD_REQUEST or PAYLOAD_TOO_LARGE, got {:?}",
             status_large
         );
+    }
+
+    // Serializes tests that touch process-wide environment variables.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn tokens_test_app(conn: rusqlite::Connection) -> Router {
+        let (queue, _rx) = JobQueue::new(5);
+        let state = AppState {
+            conn: Arc::new(Mutex::new(conn)),
+            queue: Arc::new(queue),
+            artifacts_dir: PathBuf::from("/tmp/artifacts"),
+            rate_limit_limit: 100,
+        };
+        Router::new()
+            .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
+            .with_state(state)
+    }
+
+    #[tokio::test]
+    async fn admin_is_db_flag_not_literal() {
+        let conn = db::init_db(":memory:").unwrap();
+        {
+            let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            std::env::set_var("KOVAL_ADMIN_TOKEN", "s3cret-long-value-0123");
+            let r = bootstrap_admin_token(&conn);
+            std::env::remove_var("KOVAL_ADMIN_TOKEN");
+            r.unwrap();
+        }
+        let app = tokens_test_app(conn);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/tokens")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer s3cret-long-value-0123")
+            .body(Body::from(r#"{"name":"x"}"#))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn token_equal_to_old_literal_is_not_admin() {
+        let conn = db::init_db(":memory:").unwrap();
+        let h = auth::hash_token("koval_tkn_default_admin").unwrap();
+        db::insert_token(&conn, &h, "Plain", &chrono::Utc::now().to_rfc3339()).unwrap();
+        let app = tokens_test_app(conn);
+        let req = Request::builder()
+            .method("GET")
+            .uri("/tokens")
+            .header(header::AUTHORIZATION, "Bearer koval_tkn_default_admin")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn bootstrap_rejects_known_default_token() {
+        let conn = db::init_db(":memory:").unwrap();
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("KOVAL_ADMIN_TOKEN", "koval_tkn_default_admin");
+        let r = bootstrap_admin_token(&conn);
+        std::env::remove_var("KOVAL_ADMIN_TOKEN");
+        assert!(r.is_err());
     }
 }
