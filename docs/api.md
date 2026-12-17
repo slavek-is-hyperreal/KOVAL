@@ -240,8 +240,10 @@ Registers a new webhook endpoint with a shared HMAC secret.
 - `Content-Type: application/json` (Required)
 
 ##### Request Schema (JSON)
-- **url** (String, Required): Fully qualified webhook destination HTTP/HTTPS URL.
-- **secret** (String, Required): Secret string used for signing payload deliveries.
+- **url** (String, Required): Fully qualified webhook destination URL. Must be `https://` (plain `http://` only if the server sets `KOVAL_WEBHOOK_ALLOW_HTTP=1`), must have no embedded credentials, and must not point at loopback, private, link-local, CGNAT, multicast or other non-public addresses. Hostnames are resolved at delivery time and rejected if any resolved address is non-public; the connection is pinned to the validated address and redirects are not followed. (`KOVAL_WEBHOOK_ALLOW_PRIVATE=1` disables the address check; for development only.)
+- **secret** (String, Required): Secret used for signing deliveries, at least 32 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
+
+At most 10 active webhooks per token.
 
 ##### Response Schema
 - **201 Created**: Webhook successfully registered.
@@ -250,6 +252,7 @@ Registers a new webhook endpoint with a shared HMAC secret.
     "id": 1
   }
   ```
+- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 bytes, or the per-token webhook limit was reached.
 - **401 Unauthorized**: Missing or invalid authentication token.
 
 ##### Example Command
@@ -259,7 +262,7 @@ curl -X POST http://localhost:8080/webhooks \
   -H "Content-Type: application/json" \
   -d '{
     "url": "https://ci.example.com/hooks/koval",
-    "secret": "my_webhook_secret_key_123"
+    "secret": "0123456789abcdef0123456789abcdef0123456789abcdef"
   }'
 ```
 
@@ -325,6 +328,22 @@ curl -X DELETE http://localhost:8080/webhooks/1 \
 #### Webhook Delivery Specification
 
 Whenever a job transitions to `"done"` or `"failed"`, the orchestrator schedules asynchronous HTTP POST deliveries:
+
+##### Headers and Signature Verification
+Each delivery carries:
+* `X-Koval-Timestamp`: Unix time in seconds at which the attempt was signed.
+* `X-Koval-Signature`: `sha256=<hex>`, the HMAC-SHA256 (key = your secret) of the string `"<timestamp>" + "." + <raw request body bytes>`.
+
+Receivers must: (1) reject the request if `|now - timestamp| > 300` seconds (replay protection); (2) recompute the HMAC over the timestamp, a dot and the raw body (not re-serialized JSON); (3) compare with the header value in constant time (e.g. `hmac.compare_digest` in Python, `Mac::verify_slice` in Rust, `crypto.timingSafeEqual` in Node). Retries are re-signed with a fresh timestamp.
+
+```python
+import hmac, hashlib, time
+def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    expected = "sha256=" + hmac.new(secret, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig_header)
+```
 
 ##### Delivery Payload (`WebhookPayload`)
 * **job_id** (String): Unique build job UUID.

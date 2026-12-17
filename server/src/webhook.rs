@@ -6,9 +6,17 @@ use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Generates the HMAC-SHA256 signature for the given webhook body and secret.
-pub fn generate_signature(secret: &str, body: &[u8]) -> String {
+/// Minimum accepted webhook secret length in bytes.
+pub const MIN_SECRET_LEN: usize = 32;
+/// Maximum number of active webhooks per token.
+pub const MAX_WEBHOOKS_PER_TOKEN: usize = 10;
+
+/// Generates the HMAC-SHA256 signature over `"{timestamp}.{body}"` (timestamp = unix seconds,
+/// also sent as `X-Koval-Timestamp`). Returns an empty string only if the MAC cannot be built.
+pub fn generate_signature(secret: &str, timestamp: i64, body: &[u8]) -> String {
     if let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) {
+        mac.update(timestamp.to_string().as_bytes());
+        mac.update(b".");
         mac.update(body);
         let result = mac.finalize();
         let code_bytes = result.into_bytes();
@@ -16,6 +24,19 @@ pub fn generate_signature(secret: &str, body: &[u8]) -> String {
     } else {
         String::new()
     }
+}
+
+/// Registration-time checks: URL structure, secret length and per-token cap.
+/// `existing` is the number of active webhooks the token already has.
+pub fn validate_registration(url: &str, secret: &str, existing: usize, opts: &WebhookOptions) -> Result<(), String> {
+    validate_webhook_url(url, opts)?;
+    if secret.len() < MIN_SECRET_LEN {
+        return Err(format!("webhook secret must be at least {} bytes", MIN_SECRET_LEN));
+    }
+    if existing >= MAX_WEBHOOKS_PER_TOKEN {
+        return Err(format!("at most {} webhooks per token", MAX_WEBHOOKS_PER_TOKEN));
+    }
+    Ok(())
 }
 
 /// Delivery/registration policy. Default is the safe one: https only, no private destinations.
@@ -192,7 +213,6 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
     };
 
     for (url, secret) in webhooks {
-        let signature = generate_signature(&secret, &payload_bytes);
         let payload_bytes_clone = payload_bytes.clone();
 
         tokio::spawn(async move {
@@ -214,8 +234,16 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
                 }
                 attempts += 1;
 
+                // Fresh timestamp per attempt so retries stay inside the receiver's skew window.
+                let ts = chrono::Utc::now().timestamp();
+                let signature = generate_signature(&secret, ts, &payload_bytes_clone);
+                if signature.is_empty() {
+                    eprintln!("Webhook delivery to {} aborted: signing failed", shown);
+                    return;
+                }
                 let req = client.post(parsed.clone())
                     .header("Content-Type", "application/json")
+                    .header("X-Koval-Timestamp", ts.to_string())
                     .header("X-Koval-Signature", format!("sha256={}", signature))
                     .body(payload_bytes_clone.clone());
 
@@ -255,7 +283,7 @@ mod tests {
     fn test_signature_verification() {
         let secret = "test_key";
         let body = b"{\"hello\":\"world\"}";
-        let sig = generate_signature(secret, body);
+        let sig = generate_signature(secret, 1_700_000_000, body);
         
         // Expected value manually verified/standard HMAC-SHA256
         assert!(!sig.is_empty());

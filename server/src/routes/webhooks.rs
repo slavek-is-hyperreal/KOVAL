@@ -35,6 +35,18 @@ pub async fn register_webhook_handler(
 
     let created_at = now.to_rfc3339();
     let conn = state.conn.lock().unwrap();
+    let existing = match db::get_webhooks_for_token(&conn, token.id) {
+        Ok(list) => list.len(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+    };
+    if let Err(msg) = crate::webhook::validate_registration(
+        &payload.url,
+        &payload.secret,
+        existing,
+        &crate::webhook::WebhookOptions::from_env(),
+    ) {
+        return (StatusCode::BAD_REQUEST, msg).into_response();
+    }
     match db::insert_webhook(&conn, token.id, &payload.url, &payload.secret, &created_at) {
         Ok(id) => (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
