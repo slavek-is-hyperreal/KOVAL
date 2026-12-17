@@ -230,6 +230,7 @@ mod tests {
         let router = Router::new()
             .route("/build", post(crate::routes::build::build_handler))
             .route("/probe/static/:arch", get(super::static_probe_handler))
+            .route("/install/:project", get(super::install_script_handler))
             .with_state(state);
 
         (router, rx)
@@ -323,5 +324,72 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::ACCEPTED);
+    }
+
+    async fn get_install(uri: &str, host: &str) -> (StatusCode, String) {
+        let (app, _rx) = build_test_router();
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_project() {
+        for p in [
+            "a%22%3Btouch%20pwn%3B%22",
+            "%24%28id%29",
+            "%60id%60",
+            "a%27b",
+            "a%0Aid",
+            "a%26ref%3Dx",
+        ] {
+            let (st, body) = get_install(&format!("/install/{}", p), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "project {} body {}", p, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_ref() {
+        for r in ["%24%28id%29", "%60id%60", "a%3Bid", "a%27b", "a%0Aid", "a%22b"] {
+            let (st, _) = get_install(&format!("/install/proj?ref={}", r), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "ref {}", r);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_token() {
+        for t in ["%24%28id%29", "%60id%60", "a%3Bid", "a%27b", "a%0Aid", "a%22b", "a%20b"] {
+            let (st, _) = get_install(&format!("/install/proj?token={}", t), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "token {}", t);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_host_header() {
+        for h in ["evil.com\";id;\"", "a$(id)", "a`id`", "a'b", "a b", "a;b"] {
+            let (st, _) = get_install("/install/proj", h).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "host {}", h);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_renders_valid_values_single_quoted() {
+        let (st, body) = get_install(
+            "/install/https%3A%2F%2Fgithub.com%2Fex%2Fp?ref=v1.0&token=abc_123",
+            "localhost:8090",
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(body.contains("PROJECT='https://github.com/ex/p'"), "{}", body);
+        assert!(body.contains("REF='v1.0'"));
+        assert!(body.contains("KOVAL_TOKEN"));
+        assert!(!body.contains("{{"));
     }
 }
