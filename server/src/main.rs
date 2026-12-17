@@ -1271,4 +1271,42 @@ mod tests {
         std::env::remove_var("KOVAL_ADMIN_TOKEN");
         assert!(r.is_err());
     }
+
+    fn test_scratch_dir(name: &str) -> PathBuf {
+        let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("target")
+            .join("test-tmp")
+            .join(format!("{}_{}", name, std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn bootstrap_does_not_log_env_token() {
+        let conn = db::init_db(":memory:").unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let secret = "env-admin-secret-value-0123456789";
+        bootstrap_admin_token_with(&conn, Some(secret.to_string()), None, &mut out).unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(!text.contains(secret), "env token leaked to log output: {}", text);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generated_bootstrap_token_goes_to_0600_file_not_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let conn = db::init_db(":memory:").unwrap();
+        let dir = test_scratch_dir("bootstrap_file");
+        let mut out: Vec<u8> = Vec::new();
+        let token = bootstrap_admin_token_with(&conn, None, Some(&dir), &mut out).unwrap().unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(!text.contains(&token), "generated token leaked to log output");
+        let file = dir.join("admin_token");
+        assert!(text.contains(file.to_string_lossy().as_ref()), "log should name the file");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "token file must not be group/world accessible");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), token);
+        let _ = std::fs::remove_file(&file);
+    }
 }
