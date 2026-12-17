@@ -267,3 +267,39 @@ Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
 **Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
 tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd` and `make-cpp`,
 both 0BSD.
+
+## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
+
+Not implemented yet. Order: this plugin first; remote test builder (B) after
+provenance signatures; signed isolate micro-binaries (C) after that.
+
+- **Detection:** `oxi.toml` takes priority over `Cargo.toml` (an OxiScript
+  project may contain Rust crates), then the C build systems.
+- **Guest image:** Debian 13 + Rust 1.100.1 with `wasm32`, the `oxi` compiler
+  pinned to an `oxiscript-v*` tag (and commit), w2c2 (MIT) from pinned
+  sources, gcc/clang. The crates of the built-in `rust:` modules are vendored
+  when the image is built. A project's own `./crates/*` go through Koval's
+  fetch phase.
+- **Invocation:** `oxi build --json --target <triple> [--cc-flag <f>]...`.
+  - Koval passes only `-m<feature>` flags. No `CFLAGS` from the
+    environment.
+  - `oxi` enforces its own allow-list (`-O<n> -ffp-contract=off
+    -fno-strict-aliasing`, `-m<feature>`; never `-ffast-math`, `-Ofast` or
+    `-funsafe-math-*`).
+  - i686 requires SSE2 (`-msse2 -mfpmath=sse`). **Without SSE2 the build is
+    refused** (x87 is not IEEE-identical), both by Koval and by `oxi`.
+- **Output** (`schema: 1`, JSON on stdout, logs on stderr):
+  - `status`, `exit`, `entry`, `target`, `opt`;
+  - `artifacts[]`: relative `path`, `kind` (wasm|native|report), `sha256`,
+    `bytes`;
+  - `tools`: oxi tag and commit, rustc, w2c2 revision, cc and the first line
+    of `cc --version`, sha256 of the vendored `rust:` Cargo.lock. All of it
+    goes into the cache key;
+  - `flags.cc`: the complete effective list;
+  - `diagnostics`;
+  - `timings`: the only non-deterministic field, never hashed.
+- **Exit codes:** 0 ok, 1 compile errors, 2 usage/environment, 5 policy
+  refusal (3 and 4 are reserved by OxiScript).
+- **Determinism:** honours `SOURCE_DATE_EPOCH`; no absolute paths or
+  timestamps in artifacts. This allows authorisation by build result
+  (compare the hashes of two independent builds).
