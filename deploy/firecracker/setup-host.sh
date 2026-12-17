@@ -20,6 +20,10 @@ umask 022
 [ $# -ge 1 ] || { echo "usage: sudo $0 <firecracker-release-dir> [service-user]" >&2; exit 1; }
 SRC=$1
 SVC=${2:-koval}
+# Job and jail directories hold multi-GB sparse disk images; put them on a
+# large filesystem with KOVAL_DATA_DIR=/path (default /srv/koval).
+DATA=${KOVAL_DATA_DIR:-/srv/koval}
+case "$DATA" in /*) ;; *) echo "KOVAL_DATA_DIR must be absolute" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 FC_SHA=b33f46cd6d88834cf6a4f8d184f08f219809c636236bffd286d233a60602a2ba
@@ -38,18 +42,20 @@ if ! id -u "$SVC" >/dev/null 2>&1; then
 fi
 
 echo "== 3. directories"
-install -d -o root -g root -m 0755 /srv/koval
-install -d -o "$SVC" -g "$(id -gn "$SVC")" -m 0750 /srv/koval/jobs
-install -d -o root -g root -m 0711 /srv/koval/jail
+install -d -o root -g root -m 0755 "$DATA"
+install -d -o "$SVC" -g "$(id -gn "$SVC")" -m 0750 "$DATA/jobs"
+install -d -o root -g root -m 0711 "$DATA/jail"
 
 echo "== 4. helper"
 install -d -o root -g root -m 0755 /usr/local/libexec/koval
 install -o root -g root -m 0755 "$HERE/koval-jail" /usr/local/libexec/koval/koval-jail
 install -d -o root -g root -m 0755 /etc/koval
-if [ "$SVC" != koval ]; then
-    printf 'SERVICE_USER=%s\n' "$SVC" > /etc/koval/jail.conf
-    chown root:root /etc/koval/jail.conf; chmod 0644 /etc/koval/jail.conf
-fi
+{
+    printf 'SERVICE_USER=%s\n' "$SVC"
+    printf 'JOBS_BASE=%s\n' "$DATA/jobs"
+    printf 'CHROOT_BASE=%s\n' "$DATA/jail"
+} > /etc/koval/jail.conf
+chown root:root /etc/koval/jail.conf; chmod 0644 /etc/koval/jail.conf
 
 echo "== 5. sudoers rule"
 TMP_SUDO=$(mktemp)

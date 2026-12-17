@@ -9,7 +9,10 @@ set -uo pipefail
 KERNEL=$(realpath -e "$1"); ROOTFS=$(realpath -e "$2"); SVC=${3:-koval}
 HERE=$(cd "$(dirname "$0")" && pwd)
 HELPER=/usr/local/libexec/koval/koval-jail
-JOBS=/srv/koval/jobs
+JOBS_BASE=/srv/koval/jobs; CHROOT_BASE=/srv/koval/jail
+# shellcheck disable=SC1091
+[ -f /etc/koval/jail.conf ] && . /etc/koval/jail.conf
+JOBS=$JOBS_BASE
 pass=0; fail=0
 ok()  { echo "PASS: $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $*"; fail=$((fail + 1)); }
@@ -36,6 +39,8 @@ rm -f -- "$J"/vmlinux "$J"/rootfs.squashfs "$J"/ctl.img "$J"/out.img "$J"/in.img
 # 3. Hello world through the real sandbox.
 H=22222222-3333-4444-5555-666666666666
 J=$JOBS/$H
+# Leftovers of an earlier self-test run.
+[ -d "$J" ] && [ ! -L "$J" ] && rm -r --one-file-system -- "$J"
 W=$(as_svc mktemp -d -p "$JOBS")
 as_svc mkdir "$W/ctl" "$W/in"
 as_svc cp "$HERE/guest-init.sh" "$W/ctl/init.sh"
@@ -43,8 +48,9 @@ printf '%s' 'echo hello-from-koval > "$OUT/hello.txt"' | as_svc tee "$W/ctl/cmd"
 as_svc mkdir -m 0700 "$J"
 as_svc cp "$KERNEL" "$J/vmlinux"; as_svc cp "$ROOTFS" "$J/rootfs.squashfs"
 as_svc truncate -s 16M "$J/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/ctl" "$J/ctl.img"
-as_svc truncate -s 64M "$J/in.img";  as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J/in.img"
-as_svc truncate -s 64M "$J/out.img"
+# Large sparse images, as real jobs use: copies must stay sparse.
+as_svc truncate -s 8G "$J/in.img";  as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J/in.img"
+as_svc truncate -s 2G "$J/out.img"
 rc=$(jail run $H 60 1 256)
 if [ "$rc" = 0 ]; then
     as_svc mkdir "$W/out" "$W/meta"
@@ -57,7 +63,11 @@ if [ "$rc" = 0 ]; then
 else
     bad "hello world job exit code $rc"
 fi
-[ -z "$(ls /srv/koval/jail/firecracker 2>/dev/null)" ] && ok "jail cleaned up" || bad "jail left behind"
+out_size=$(stat -c %s "$J/out.img"); out_used=$(du -k "$J/out.img" | cut -f1)
+[ "$out_size" = $((2 * 1024 * 1024 * 1024)) ] && [ "$out_used" -lt 262144 ] \
+    && ok "output disk returned sparse with exact size ($out_used KiB used)" \
+    || bad "output disk size $out_size, $out_used KiB used"
+[ -z "$(ls "$CHROOT_BASE/firecracker" 2>/dev/null)" ] && ok "jail cleaned up" || bad "jail left behind"
 [ ! -d /sys/fs/cgroup/koval/$H ] && ok "cgroup cleaned up" || bad "cgroup left behind"
 echo "job files kept for inspection: $J and $W"
 echo "PASS=$pass FAIL=$fail"

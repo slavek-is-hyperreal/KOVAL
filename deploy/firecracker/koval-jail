@@ -104,7 +104,13 @@ for f in "${FILES[@]}"; do
     dst="$JAIL_ROOT/$f"
     # Root creates the destination; the content is streamed by the service user.
     install -o "$JUID" -g "$JGID" -m 0600 /dev/null "$dst"
-    as_service head -c "$((MAX_IMAGE_BYTES + 1))" -- "$JOB_DIR/$f" > "$dst" || die "cannot read $f"
+    # Disk images are sparse (an input disk has gigabytes of empty room for
+    # build output): copy with dd conv=sparse, then restore the exact size.
+    size=$(as_service stat -c %s -- "$JOB_DIR/$f") || die "cannot stat $f"
+    [[ "$size" =~ ^[0-9]+$ ]] && [ "$size" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
+    as_service head -c "$((MAX_IMAGE_BYTES + 1))" -- "$JOB_DIR/$f" \
+        | dd of="$dst" bs=1M conv=sparse,notrunc iflag=fullblock status=none || die "cannot read $f"
+    truncate -s "$size" -- "$dst"
     [ "$(stat -c %s "$dst")" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
 done
 chmod 0400 "$JAIL_ROOT/vmlinux" "$JAIL_ROOT/rootfs.squashfs" "$JAIL_ROOT/ctl.img"
@@ -166,7 +172,9 @@ VM_PID=""
 # service user.
 OUT="$JAIL_ROOT/out.img"
 if [ -f "$OUT" ] && [ ! -L "$OUT" ] && [ "$(stat -c %s "$OUT")" -le "$MAX_IMAGE_BYTES" ]; then
-    as_service sh -c 'cat > "$1"' sh "$JOB_DIR/out.img" < "$OUT" || rc=13
+    out_size=$(stat -c %s -- "$OUT")
+    as_service sh -c 'dd of="$1" bs=1M conv=sparse status=none && truncate -s "$2" -- "$1"' \
+        sh "$JOB_DIR/out.img" "$out_size" < "$OUT" || rc=13
 else
     rc=13
 fi
