@@ -36,13 +36,22 @@ impl BuildWorker {
 
     /// Starts the background build processing loop
     pub fn start(mut self) {
+        let limit = max_concurrent_builds(std::env::var("KOVAL_MAX_CONCURRENT_BUILDS").ok().as_deref());
+        let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
             while let Some(job) = self.receiver.recv().await {
+                // Wait for a free build slot before starting the next job, so
+                // the number of simultaneous builds is bounded.
+                let permit = match slots.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
                 let conn_clone = self.conn.clone();
                 let artifacts_dir_clone = self.artifacts_dir.clone();
-                
+
                 // Process each job in a separate blocking task to ensure it doesn't block tokio executor threads
                 tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
                     if let Err(e) = process_job(&conn_clone, job, &artifacts_dir_clone) {
                         eprintln!("Error processing build job: {:?}", e);
                     }
@@ -50,6 +59,15 @@ impl BuildWorker {
             }
         });
     }
+}
+
+/// Number of builds that may run at the same time (`KOVAL_MAX_CONCURRENT_BUILDS`,
+/// default 1, minimum 1).
+pub fn max_concurrent_builds(value: Option<&str>) -> usize {
+    value
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(1)
 }
 
 pub fn process_job(
@@ -246,7 +264,9 @@ pub fn process_job(
     );
     let mut build_env = build_config.env.clone();
     let hardware_json_path = meta_dir.join("hardware.json");
-    if let Ok(serialized) = serde_json::to_string_pretty(&job.hardware) {
+    // Build scripts see the same normalized profile that the cache key covers:
+    // benchmark-noise fields (bandwidth, latency, disk speed) are zeroed.
+    if let Ok(serialized) = serde_json::to_string_pretty(&crate::cache::normalize_hardware(&job.hardware)) {
         if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
             build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
         }
@@ -343,6 +363,8 @@ pub fn process_job(
                     archive_str,
                     "-C".to_string(),
                     release_str,
+                    // File names come from the build output; never let them be parsed as options.
+                    "--".to_string(),
                 ];
                 for bin in &binaries {
                     let name = bin.file_name()
@@ -352,12 +374,11 @@ pub fn process_job(
                     tar_args.push(name);
                 }
 
-                let tar_status = Command::new("tar")
-                    .args(&tar_args)
-                    .status();
+                let tar_refs: Vec<&str> = tar_args.iter().map(|s| s.as_str()).collect();
+                let tar_status = run_with_timeout("tar", &tar_refs, &HashMap::new(), artifacts_dir, 600);
 
                 match tar_status {
-                    Ok(status) if status.success() => {}
+                    Ok(out) if out.status.success() => {}
                     _ => return fail_job("Failed to compress and package target compilation binaries"),
                 }
             }
@@ -382,18 +403,18 @@ pub fn process_job(
                     ));
                 }
 
-                let tar_status = Command::new("tar")
-                    .args([
-                        "-czf",
-                        &archive_path.to_string_lossy(),
-                        "-C",
-                        &release_dir.to_string_lossy(),
-                        &target_bin_name,
-                    ])
-                    .status();
+                let archive_s = archive_path.to_string_lossy().to_string();
+                let release_s = release_dir.to_string_lossy().to_string();
+                let tar_status = run_with_timeout(
+                    "tar",
+                    &["-czf", &archive_s, "-C", &release_s, "--", &target_bin_name],
+                    &HashMap::new(),
+                    artifacts_dir,
+                    600,
+                );
 
                 match tar_status {
-                    Ok(status) if status.success() => {}
+                    Ok(out) if out.status.success() => {}
                     _ => return fail_job("Failed to compress and package target compilation binary"),
                 }
             }
@@ -638,6 +659,12 @@ const INHERITED_ENV: &[&str] = &[
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
     "CARGO_BUILD_JOBS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "GIT_SSL_CAINFO",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
 ];
 
 pub fn run_with_timeout(
@@ -775,47 +802,39 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     // A shallow `git clone` only contains the default branch tip, and
     // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
     // exactly the requested ref (branch, tag or commit SHA) and detach on it.
-    let git = || {
-        let mut cmd = Command::new("git");
-        cmd.env("GIT_TERMINAL_PROMPT", "0")
-            .args(["-c", "protocol.ext.allow=never"])
-            .arg("-C")
-            .arg(dest);
-        cmd
+    let timeout = fetch_timeout_secs();
+    let dest_str = dest.to_string_lossy().to_string();
+    let mut env = HashMap::new();
+    env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
+    let git = |args: &[&str]| -> bool {
+        let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-C", &dest_str];
+        full.extend_from_slice(args);
+        run_with_timeout("git", &full, &env, dest, timeout)
+            .map(|o| o.status.success())
+            .unwrap_or(false)
     };
 
     std::fs::create_dir_all(dest)
         .map_err(|e| format!("Failed to create build directory: {}", e))?;
 
-    let init_ok = Command::new("git")
-        .args(["init", "-q"])
-        .arg(dest)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !init_ok {
+    if !git(&["init", "-q"]) {
         return Err("Failed to initialise build repository".to_string());
     }
-
-    let fetch_ok = git()
-        .args(["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !fetch_ok {
+    if !git(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
         return Err(format!("Failed to fetch git ref: {}", git_ref));
     }
-
-    let checkout_ok = git()
-        .args(["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !checkout_ok {
+    if !git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]) {
         return Err(format!("Failed to checkout git ref: {}", git_ref));
     }
 
     resolve_head(dest)
+}
+
+fn fetch_timeout_secs() -> u64 {
+    std::env::var("KOVAL_FETCH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(600)
 }
 
 fn resolve_head(dest: &Path) -> Result<String, String> {
@@ -1266,6 +1285,14 @@ mod tests {
         let meta_dir = meta_dir_for("job-x");
         assert!(!meta_dir.starts_with(&build_dir));
         assert!(!build_dir.starts_with(&meta_dir));
+    }
+
+    #[test]
+    fn test_max_concurrent_builds_parsing() {
+        assert_eq!(max_concurrent_builds(None), 1);
+        assert_eq!(max_concurrent_builds(Some("3")), 3);
+        assert_eq!(max_concurrent_builds(Some("0")), 1);
+        assert_eq!(max_concurrent_builds(Some("abc")), 1);
     }
 
     #[test]
