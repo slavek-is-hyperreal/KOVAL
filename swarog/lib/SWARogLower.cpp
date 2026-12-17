@@ -60,6 +60,11 @@ static cl::opt<bool> OptLowerAll(
     "swarog-lower-all",
     cl::desc("Lower every table intrinsic even if the target supports it"),
     cl::init(false));
+static cl::opt<bool> OptGenericOnly(
+    "swarog-generic-only",
+    cl::desc("Never emit native 128-bit SSSE3 intrinsics; use generic IR only "
+             "(also: $SWAROG_GENERIC_ONLY=1)"),
+    cl::init(false));
 static cl::opt<bool> OptVerbose("swarog-verbose",
                                 cl::desc("Print each lowered intrinsic"),
                                 cl::init(false));
@@ -157,6 +162,9 @@ std::string requiredFeature(StringRef N) {
     return "sse";
   if (N.starts_with("xop.") || N.starts_with("fma4."))
     return "xop";
+  if (N.starts_with("aesni.") || N.starts_with("pclmulqdq") ||
+      N.starts_with("sha") || N.starts_with("vgf2p8") || N.starts_with("vaes"))
+    return "unsupported-crypto"; // never in any CPU feature list here
   return "";
 }
 
@@ -280,6 +288,54 @@ Value *lowerPshufb256(Ctx &X) {
   Value *R0 = pshufb128(X, shuf(B, A, A, Lo), shuf(B, S, S, Lo));
   Value *R1 = pshufb128(X, shuf(B, A, A, Hi), shuf(B, S, S, Hi));
   return shuf(B, R0, R1, Cat);
+}
+
+// Rung selection: when the target has SSSE3, split a 256-bit AVX2 operation
+// into two native 128-bit SSSE3 operations (exact, because the AVX2 forms work
+// per 128-bit lane). Returns nullptr if not applicable.
+bool genericOnly() {
+  static bool Env = std::getenv("SWAROG_GENERIC_ONLY") != nullptr;
+  return OptGenericOnly || Env;
+}
+Value *trySplit(Ctx &X, Intrinsic::ID ID) {
+  if (!X.T.has("ssse3") || genericOnly())
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  Value *A = X.arg(0);
+  unsigned N = nelts(A);
+  if (N * eltBits(A) != 256)
+    return nullptr;
+  Function *F = Intrinsic::getDeclaration(&X.M, ID);
+  SmallVector<int, 16> Lo, Hi, Cat;
+  for (unsigned I = 0; I < N / 2; ++I) {
+    Lo.push_back(I);
+    Hi.push_back(N / 2 + I);
+  }
+  for (unsigned I = 0; I < N; ++I)
+    Cat.push_back(I);
+  Value *R[2];
+  for (unsigned H = 0; H < 2; ++H) {
+    SmallVector<Value *, 2> Args;
+    for (unsigned K = 0; K < 2; ++K) {
+      Value *V = X.arg(K);
+      Args.push_back(shuf(B, V, V, H ? Hi : Lo));
+    }
+    R[H] = B.CreateCall(F, Args);
+  }
+  // result element count may differ from the argument's (pmaddubsw: 16 x i16)
+  unsigned RN = nelts(R[0]);
+  SmallVector<int, 16> RCat;
+  for (unsigned I = 0; I < 2 * RN; ++I)
+    RCat.push_back(I);
+  return shuf(B, R[0], R[1], RCat);
+}
+std::function<Value *(Ctx &)> withSplit(Intrinsic::ID ID,
+                                        Value *(*Fallback)(Ctx &)) {
+  return [ID, Fallback](Ctx &X) {
+    if (Value *R = trySplit(X, ID))
+      return R;
+    return Fallback(X);
+  };
 }
 
 Value *lowerPavg(Ctx &X) {
@@ -670,11 +726,14 @@ StringMap<Entry> &table() {
     T[N] = Entry{std::move(F)};
   };
   // AVX2 integer
-  Add("avx2.pmadd.ub.sw", lowerPmaddUbSw);
+  Add("avx2.pmadd.ub.sw", withSplit(Intrinsic::x86_ssse3_pmadd_ub_sw_128, lowerPmaddUbSw));
   Add("ssse3.pmadd.ub.sw.128", lowerPmaddUbSw);
   Add("avx2.pmadd.wd", lowerPmaddWd);
   for (const char *S : {"b", "w", "d"}) {
-    Add((Twine("avx2.psign.") + S).str(), lowerPsign);
+    Intrinsic::ID PS = std::string(S) == "b"   ? Intrinsic::x86_ssse3_psign_b_128
+                       : std::string(S) == "w" ? Intrinsic::x86_ssse3_psign_w_128
+                                               : Intrinsic::x86_ssse3_psign_d_128;
+    Add((Twine("avx2.psign.") + S).str(), withSplit(PS, lowerPsign));
     Add((Twine("ssse3.psign.") + S + ".128").str(), lowerPsign);
   }
   Add("avx2.pshuf.b", lowerPshufb256);
@@ -716,15 +775,30 @@ StringMap<Entry> &table() {
   for (const char *S : {"w", "d", "sw"}) {
     HK Ka = std::string(S) == "sw" ? HK::AddSat : HK::Add;
     HK Ks = std::string(S) == "sw" ? HK::SubSat : HK::Sub;
-    Add((Twine("avx2.phadd.") + S).str(), [Ka](Ctx &X) { return lowerHoriz(X, Ka); });
-    Add((Twine("avx2.phsub.") + S).str(), [Ks](Ctx &X) { return lowerHoriz(X, Ks); });
+    std::string Sf = S;
+    Intrinsic::ID IA = Sf == "w"   ? Intrinsic::x86_ssse3_phadd_w_128
+                       : Sf == "d" ? Intrinsic::x86_ssse3_phadd_d_128
+                                   : Intrinsic::x86_ssse3_phadd_sw_128;
+    Intrinsic::ID IS = Sf == "w"   ? Intrinsic::x86_ssse3_phsub_w_128
+                       : Sf == "d" ? Intrinsic::x86_ssse3_phsub_d_128
+                                   : Intrinsic::x86_ssse3_phsub_sw_128;
+    Add((Twine("avx2.phadd.") + S).str(), [Ka, IA](Ctx &X) {
+      if (Value *R = trySplit(X, IA))
+        return R;
+      return lowerHoriz(X, Ka);
+    });
+    Add((Twine("avx2.phsub.") + S).str(), [Ks, IS](Ctx &X) {
+      if (Value *R = trySplit(X, IS))
+        return R;
+      return lowerHoriz(X, Ks);
+    });
     Add((Twine("ssse3.phadd.") + S + ".128").str(),
         [Ka](Ctx &X) { return lowerHoriz(X, Ka); });
     Add((Twine("ssse3.phsub.") + S + ".128").str(),
         [Ks](Ctx &X) { return lowerHoriz(X, Ks); });
   }
   Add("avx2.psad.bw", lowerPsad);
-  Add("avx2.pmul.hr.sw", lowerPmulhrsw);
+  Add("avx2.pmul.hr.sw", withSplit(Intrinsic::x86_ssse3_pmul_hr_sw_128, lowerPmulhrsw));
   Add("ssse3.pmul.hr.sw.128", lowerPmulhrsw);
   Add("avx2.pblendvb", lowerPblendvb);
   Add("avx2.pmulh.w", [](Ctx &X) { return lowerPmulh(X, false); });
