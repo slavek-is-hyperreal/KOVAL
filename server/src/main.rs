@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub mod auth;
+pub mod backend;
 pub mod db;
 pub mod forge;
 pub mod queue;
