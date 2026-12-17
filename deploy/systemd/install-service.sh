@@ -17,7 +17,8 @@ if [ ! -f /etc/koval/server.env ]; then
 fi
 install -o root -g root -m 0644 "$HERE/koval.service" /etc/systemd/system/koval.service
 systemctl daemon-reload
-systemctl enable --now koval.service
+systemctl enable koval.service
+systemctl restart koval.service
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
 echo "Admin token file (read once, then delete): $D/db/admin_token"
