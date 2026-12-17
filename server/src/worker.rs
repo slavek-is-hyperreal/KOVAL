@@ -591,21 +591,47 @@ pub fn run_cargo_build(
 /// Fetches `git_ref` (branch, tag or commit SHA) of `url` into `dest` and
 /// returns the resolved commit SHA of the checked-out tree.
 pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, String> {
-    let dest_str = dest.to_string_lossy().to_string();
-    let clone_status = Command::new("git")
-        .args(["clone", "--depth=1", url, &dest_str])
-        .status();
-    match clone_status {
-        Ok(status) if status.success() => {}
-        _ => return Err("Failed to git clone project repository".to_string()),
+    // A shallow `git clone` only contains the default branch tip, and
+    // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
+    // exactly the requested ref (branch, tag or commit SHA) and detach on it.
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .args(["-c", "protocol.ext.allow=never"])
+            .arg("-C")
+            .arg(dest);
+        cmd
+    };
+
+    std::fs::create_dir_all(dest)
+        .map_err(|e| format!("Failed to create build directory: {}", e))?;
+
+    let init_ok = Command::new("git")
+        .args(["init", "-q"])
+        .arg(dest)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !init_ok {
+        return Err("Failed to initialise build repository".to_string());
     }
 
-    let checkout_status = Command::new("git")
-        .args(["-C", &dest_str, "checkout", "--", git_ref])
-        .status();
-    match checkout_status {
-        Ok(status) if status.success() => {}
-        _ => return Err(format!("Failed to checkout git ref: {}", git_ref)),
+    let fetch_ok = git()
+        .args(["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !fetch_ok {
+        return Err(format!("Failed to fetch git ref: {}", git_ref));
+    }
+
+    let checkout_ok = git()
+        .args(["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !checkout_ok {
+        return Err(format!("Failed to checkout git ref: {}", git_ref));
     }
 
     resolve_head(dest)
