@@ -20,9 +20,10 @@ UMask=0077
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=full
-ProtectKernelTunables=yes
 ProtectKernelModules=yes
-# Not set: ProtectControlGroups (the root helper runs in this service's mount
+# Not set: ProtectKernelTunables (its read-only overmounts on /proc make
+# the kernel refuse a fresh procfs mount in a user namespace, which the
+# bwrap fetch sandbox needs), ProtectControlGroups (the root helper runs in this service's mount
 # namespace and must create /sys/fs/cgroup/koval/<job>), PrivateDevices
 # (/dev/kvm is needed).
 LockPersonality=yes

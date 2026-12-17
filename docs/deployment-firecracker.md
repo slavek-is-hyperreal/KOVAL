@@ -72,8 +72,10 @@ sudo deploy/systemd/install-service.sh target/release/server
 - The admin token is written once to
   `/vectorlegis_ssd_pool/koval-data/db/admin_token`. Read it, store it, then
   delete the file.
-- `NoNewPrivileges`, `ProtectControlGroups` and `PrivateDevices` are not
-  set, on purpose. The service reaches the root helper through sudo, the
+- `NoNewPrivileges`, `ProtectKernelTunables`, `ProtectControlGroups` and
+  `PrivateDevices` are not set, on purpose. `ProtectKernelTunables`
+  overmounts parts of `/proc`, after which the kernel refuses the fresh
+  procfs mount that the bwrap fetch sandbox needs. The service reaches the root helper through sudo, the
   helper creates per-job cgroups in the service's mount namespace, and VMs
   need `/dev/kvm`.
 
