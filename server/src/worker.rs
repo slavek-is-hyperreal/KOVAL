@@ -66,10 +66,11 @@ pub fn process_job(
     }
 
     // Define temporary build path
-    let build_dir = std::env::temp_dir().join(format!("koval_build_{}", job.id));
-    if build_dir.exists() {
-        std::fs::remove_dir_all(&build_dir).ok();
-    }
+    let build_dir = build_dir_for(&job.id);
+    // Server-written metadata (e.g. hardware.json) lives outside the
+    // untrusted checkout so that repository symlinks cannot redirect writes.
+    let meta_dir = meta_dir_for(&job.id);
+    cleanup_job_dirs(&build_dir, &meta_dir);
 
     // Helper closure to fail the job and update DB
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
@@ -84,7 +85,7 @@ pub fn process_job(
             db::update_job_status(&conn, &job.id, "failed", None, Some(&finished_str), Some(err_msg))?;
         }
 
-        std::fs::remove_dir_all(&build_dir).ok();
+        cleanup_job_dirs(&build_dir, &meta_dir);
 
         // Trigger Webhook Delivery
         let payload = schema::WebhookPayload {
@@ -125,30 +126,22 @@ pub fn process_job(
     };
 
     // 4. Parse koval.toml and evaluate Build Configuration
-    let koval_toml_path = build_dir.join("koval.toml");
-    let config = if koval_toml_path.exists() {
-        match std::fs::read_to_string(&koval_toml_path) {
-            Ok(content) => match toml::from_str::<KovalToml>(&content) {
-                Ok(parsed) => parsed,
-                Err(err) => return fail_job(&format!("Failed to parse koval.toml: {}", err)),
-            },
-            Err(err) => return fail_job(&format!("Failed to read koval.toml: {}", err)),
-        }
-    } else {
-        KovalToml::default()
+    let config = match read_project_file(&build_dir.join("koval.toml")) {
+        Ok(Some(content)) => match toml::from_str::<KovalToml>(&content) {
+            Ok(parsed) => parsed,
+            Err(err) => return fail_job(&format!("Failed to parse koval.toml: {}", err.message())),
+        },
+        Ok(None) => KovalToml::default(),
+        Err(err) => return fail_job(&err),
     };
 
     let build_config = forge::build_config(&job.hardware, &config);
 
     // 5. Parse and determine build mode
-    let cargo_toml_path = build_dir.join("Cargo.toml");
-    if !cargo_toml_path.exists() {
-        return fail_job("Cargo.toml not found in project repository root");
-    }
-
-    let cargo_toml_content = match std::fs::read_to_string(&cargo_toml_path) {
-        Ok(c) => c,
-        Err(err) => return fail_job(&format!("Failed to read Cargo.toml: {}", err)),
+    let cargo_toml_content = match read_project_file(&build_dir.join("Cargo.toml")) {
+        Ok(Some(c)) => c,
+        Ok(None) => return fail_job("Cargo.toml not found in project repository root"),
+        Err(err) => return fail_job(&err),
     };
 
     let build_mode = match detect_build_mode(&cargo_toml_content, job.binary.as_deref(), job.package.as_deref()) {
@@ -238,7 +231,7 @@ pub fn process_job(
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
             if std::fs::copy(&cached_path, &archive_path).is_ok() {
                 let file_size = archive_path.metadata()?.len();
-                std::fs::remove_dir_all(&build_dir).ok();
+                cleanup_job_dirs(&build_dir, &meta_dir);
                 return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None);
             }
         }
@@ -252,9 +245,9 @@ pub fn process_job(
         job.target.as_deref(),
     );
     let mut build_env = build_config.env.clone();
-    let hardware_json_path = build_dir.join("hardware.json");
+    let hardware_json_path = meta_dir.join("hardware.json");
     if let Ok(serialized) = serde_json::to_string_pretty(&job.hardware) {
-        if std::fs::write(&hardware_json_path, serialized).is_ok() {
+        if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
             build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
         }
     }
@@ -411,13 +404,13 @@ pub fn process_job(
         let file_size = archive_path.metadata()?.len();
 
         // 9. Store artifact record (and cache entry), transition to done
-        std::fs::remove_dir_all(&build_dir).ok();
+        cleanup_job_dirs(&build_dir, &meta_dir);
         let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
         return finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry);
     }
 
     // 10. Clean up workspace directory
-    std::fs::remove_dir_all(&build_dir).ok();
+    cleanup_job_dirs(&build_dir, &meta_dir);
     Ok(())
 }
 
@@ -632,6 +625,22 @@ pub fn run_cargo_build(
     run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
 }
 
+/// Environment variables inherited from the server process by build
+/// commands. Everything else (database paths, admin tokens, secrets) is
+/// cleared; per-job variables are passed explicitly via `envs`.
+const INHERITED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "CARGO_BUILD_JOBS",
+];
+
 pub fn run_with_timeout(
     program: &str,
     args: &[&str],
@@ -639,42 +648,73 @@ pub fn run_with_timeout(
     dir: &std::path::Path,
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
+    use tokio::io::AsyncReadExt;
+
     let execute = async {
-        let mut child = match tokio::process::Command::new(program)
-            .args(args)
-            .envs(envs)
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.args(args).env_clear();
+        for key in INHERITED_ENV {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.envs(envs)
             .current_dir(dir)
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => return Err(e),
-        };
+            .kill_on_drop(true);
+        // Own process group, so that a timeout also stops build scripts and
+        // compiler subprocesses, not only the top-level command.
+        #[cfg(unix)]
+        cmd.process_group(0);
+
+        let mut child = cmd.spawn()?;
+
+        // Drain both pipes while waiting; otherwise a child that writes more
+        // than a pipe buffer blocks forever.
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let stdout_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf).await;
+            buf
+        });
+        let stderr_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf).await;
+            buf
+        });
 
         match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), child.wait()).await {
             Ok(Ok(status)) => {
-                let mut stdout_buf = Vec::new();
-                if let Some(mut stdout) = child.stdout.take() {
-                    use tokio::io::AsyncReadExt;
-                    let _ = stdout.read_to_end(&mut stdout_buf).await;
-                }
-                let mut stderr_buf = Vec::new();
-                if let Some(mut stderr) = child.stderr.take() {
-                    use tokio::io::AsyncReadExt;
-                    let _ = stderr.read_to_end(&mut stderr_buf).await;
-                }
-                Ok(std::process::Output {
-                    status,
-                    stdout: stdout_buf,
-                    stderr: stderr_buf,
-                })
+                // A leftover grandchild could keep the pipes open; do not wait forever.
+                let grace = std::time::Duration::from_secs(10);
+                let stdout = tokio::time::timeout(grace, stdout_task)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default();
+                let stderr = tokio::time::timeout(grace, stderr_task)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default();
+                Ok(std::process::Output { status, stdout, stderr })
             }
             Ok(Err(e)) => Err(e),
             Err(_) => {
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", "--", &format!("-{}", pid)])
+                        .status();
+                }
                 let _ = child.kill().await;
                 let _ = child.wait().await;
-                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Cargo compilation timed out"))
+                stdout_task.abort();
+                stderr_task.abort();
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Build command timed out"))
             }
         }
     };
@@ -690,15 +730,31 @@ pub fn run_with_timeout(
     }
 }
 
+const MAX_PROJECT_FILE_BYTES: u64 = 1024 * 1024;
+
 /// Reads a configuration file from the untrusted project checkout.
-/// Returns Ok(None) if it does not exist.
+/// Returns Ok(None) if it does not exist. Symlinks, non-regular files and
+/// oversized files are rejected, so a repository cannot make the server read
+/// files outside the checkout.
 pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
-    if !path.exists() {
-        return Ok(None);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("Failed to read {}", name)),
+    };
+    if !meta.file_type().is_file() {
+        return Err(format!("{} must be a regular file (symlinks are not allowed)", name));
+    }
+    if meta.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(format!("{} is too large", name));
     }
     std::fs::read_to_string(path)
         .map(Some)
-        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))
+        .map_err(|_| format!("Failed to read {}", name))
 }
 
 fn build_dir_for(job_id: &str) -> PathBuf {
@@ -706,7 +762,12 @@ fn build_dir_for(job_id: &str) -> PathBuf {
 }
 
 fn meta_dir_for(job_id: &str) -> PathBuf {
-    build_dir_for(job_id)
+    std::env::temp_dir().join(format!("koval_meta_{}", job_id))
+}
+
+fn cleanup_job_dirs(build_dir: &Path, meta_dir: &Path) {
+    std::fs::remove_dir_all(build_dir).ok();
+    std::fs::remove_dir_all(meta_dir).ok();
 }
 
 /// Fetches `git_ref` (branch, tag or commit SHA) of `url` into `dest` and
@@ -831,7 +892,7 @@ pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
 }
 
 pub fn validate_project_url(url: &str) -> Result<(), String> {
-    if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+    if url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
         Ok(())
     } else {
         Err("Only https:// project URLs are permitted".to_string())
