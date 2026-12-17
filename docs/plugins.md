@@ -173,3 +173,22 @@ The cache key is the SHA-256 of canonical JSON with these fields:
   single input changes.
 - The build phase has no network access.
 - Symlinks and undeclared files in `/out` are rejected.
+
+## Toolchains inside the microVM (planned)
+
+The guest root filesystem (Debian stable) provides only the base system and
+C/C++ tools. Language toolchains come on a separate **read-only toolchain
+drive** for each plugin version:
+
+- **Rust:** a pinned rustup toolchain with its targets (musl, i686, armv6,
+  ...) and `llvm-tools`, checked against the hashes in rustup's signed
+  channel manifest. `llvm-profdata` from `llvm-tools` matches rustc's LLVM,
+  which PGO requires.
+- The drive's digest is part of the cache key. `tool_versions` runs inside
+  the VM, against that drive.
+- **Fetch phase:** a separate VM with egress limited to allow-listed
+  registries. It runs `cargo fetch` / `cargo vendor` and writes the vendored
+  dependencies to the input disk. It reads the repository's
+  `.cargo/config.toml` and `rust-toolchain.toml`, so it must never run on
+  the host.
+- **Build phase:** `cargo build --offline --locked`, with no network.
