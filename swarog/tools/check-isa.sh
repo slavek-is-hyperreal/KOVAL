@@ -21,7 +21,7 @@ case $level in
   x86-64|pentium-m)
     # SSE2 only: no VEX (v*) instructions, no SSE3/SSSE3/SSE4/POPCNT/CRC/F16C, no AVX2 stuff
     bad=$(awk '{ m=$1; if (m ~ /^v/ && m != "verr" && m != "verw") print;
-         else if (m == "andn" || m ~ /^(pshufb|phadd|phsub|pmaddubsw|psign|pmulhrsw|pabs|palignr|haddp|hsubp|lddqu|movddup|movshdup|movsldup|addsubp|pblend|blendv|pmovsx|pmovzx|pminu[dw]|pmaxu[dw]|pmins[b]|pmaxs[b]|pminsd|pmaxsd|pmulld|pmuldq|ptest|round|pextr[bdq]|pinsr[bdq]|insertps|extractps|dpp|mpsadbw|pcmpeqq|pcmpgtq|packusdw|popcnt|crc32|movbe|lzcnt|tzcnt|bextr|pdep|pext|mulx|rorx|sarx|shlx|shrx|bzhi)/) print }' "${TMPDIR:-.}/isa.$$.txt") ;;
+         else if (m ~ /^(andn|bextr|pdep|pext|mulx|rorx|sarx|shlx|shrx|bzhi)$/ || m ~ /^(pshufb|phadd|phsub|pmaddubsw|psign|pmulhrsw|pabs|palignr|haddp|hsubp|lddqu|movddup|movshdup|movsldup|addsubp|pblend|blendv|pmovsx|pmovzx|pminu[dw]|pmaxu[dw]|pmins[b]|pmaxs[b]|pminsd|pmaxsd|pmulld|pmuldq|ptest|round|pextr[bdq]|pinsr[bdq]|insertps|extractps|dpp|mpsadbw|pcmpeqq|pcmpgtq|packusdw|popcnt|crc32|movbe|lzcnt|tzcnt)/) print }' "${TMPDIR:-.}/isa.$$.txt") ;;
   *) echo "unknown level $level"; exit 2 ;;
 esac
 n=$(printf '%s' "$bad" | grep -c .)
