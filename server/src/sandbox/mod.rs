@@ -221,13 +221,25 @@ fn run_ok(program: &str, args: &[&str], dir: &Path, what: &str) -> Result<(), St
     }
 }
 
+/// Absolute path of a system tool. Admin tools such as mkfs.ext4 live in
+/// /usr/sbin, which is often missing from a service user's PATH.
+fn system_tool(name: &str) -> String {
+    for d in ["/usr/sbin", "/sbin", "/usr/bin", "/bin"] {
+        let p = Path::new(d).join(name);
+        if p.is_file() {
+            return p.to_string_lossy().to_string();
+        }
+    }
+    name.to_string()
+}
+
 fn make_ext4(image: &Path, content: &Path, size_bytes: u64, dir: &Path) -> Result<(), String> {
     let f = std::fs::File::create(image).map_err(|e| format!("create {}: {}", image.display(), e))?;
     f.set_len(size_bytes).map_err(|e| format!("size {}: {}", image.display(), e))?;
     drop(f);
     let img = image.to_string_lossy().to_string();
     let src = content.to_string_lossy().to_string();
-    run_ok("mkfs.ext4", &["-q", "-F", "-O", "^has_journal", "-d", &src, &img], dir, "mkfs.ext4")
+    run_ok(&system_tool("mkfs.ext4"), &["-q", "-F", "-O", "^has_journal", "-d", &src, &img], dir, "mkfs.ext4")
 }
 
 /// Copies a directory tree, preserving symlinks as symlinks (they only
@@ -236,7 +248,7 @@ fn copy_tree(from: &Path, to: &Path, dir: &Path) -> Result<(), String> {
     let f = format!("{}/.", from.to_string_lossy());
     let t = to.to_string_lossy().to_string();
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    run_ok("cp", &["-a", "--no-dereference", "--", &f, &t], dir, "copy input tree")
+    run_ok(&system_tool("cp"), &["-a", "--no-dereference", "--", &f, &t], dir, "copy input tree")
 }
 
 /// Runs one build in a microVM and returns the validated outputs.
@@ -343,7 +355,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         meta_out.to_string_lossy().to_string(),
     ];
     let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let ex = run_with_timeout("python3", &refs, &HashMap::new(), work, 600).map_err(|e| format!("extractor: {}", e))?;
+    let ex = run_with_timeout(&system_tool("python3"), &refs, &HashMap::new(), work, 600).map_err(|e| format!("extractor: {}", e))?;
     if !ex.status.success() {
         return Err(format!(
             "build output rejected: {}",
@@ -366,7 +378,7 @@ fn launch_jail(cfg: &Config, job_id: &str, _job_dir: &Path, timeout: u64) -> Res
     let m = cfg.mem_mib.to_string();
     // The helper enforces `timeout` itself; we wait a little longer. We cannot
     // SIGKILL a root process; on our timeout sudo relays SIGTERM to the helper.
-    let out = run_with_timeout("sudo", &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120)
+    let out = run_with_timeout(&system_tool("sudo"), &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120)
         .map_err(|e| format!("sandbox helper: {}", e))?;
     match out.status.code() {
         Some(0) => Ok(()),
@@ -432,6 +444,12 @@ mod tests {
 
         let typo = |k: &str| (k == "KOVAL_SANDBOX").then(|| "off".to_string());
         assert!(Config::from_lookup(typo).is_err(), "unknown modes are refused, not treated as host");
+    }
+
+    #[test]
+    fn test_system_tool_finds_sbin_tools() {
+        let p = system_tool("mkfs.ext4");
+        assert!(p.starts_with('/'), "mkfs.ext4 must resolve to an absolute path, got {}", p);
     }
 
     #[test]
