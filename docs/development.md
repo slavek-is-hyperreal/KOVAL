@@ -38,8 +38,25 @@ KOVAL_PORT="8080" \
 KOVAL_ARTIFACTS_DIR="artifacts" \
 KOVAL_QUEUE_CAPACITY="10" \
 KOVAL_RATE_LIMIT="20" \
+KOVAL_MAX_CONCURRENT_BUILDS="1" \
 cargo run -p server
 ```
+
+Build-related settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
+| `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
+| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
+| `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
+| `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
+
+Build commands start with a cleared environment. Only `PATH`, `HOME`,
+`USER`, `LANG`, `LC_ALL`, `TMPDIR`, the cargo/rustup variables, the TLS CA
+variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `GIT_SSL_CAINFO`) and the proxy
+variables are passed through. Server secrets such as `KOVAL_DB` or
+`KOVAL_ADMIN_TOKEN` are never visible to build scripts.
 
 Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an active admin token (a token row with the `is_admin` flag). If none exists, it bootstraps one:
 
