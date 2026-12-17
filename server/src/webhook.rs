@@ -98,6 +98,7 @@ mod tests {
     use axum::{routing::post, Router};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::net::SocketAddr;
 
     #[test]
     fn test_signature_verification() {
@@ -176,5 +177,119 @@ mod tests {
         // Let the spawn execute and fail silently
         tokio::time::sleep(Duration::from_secs(8)).await;
         // Verify no panics happened
+    }
+
+    fn sample_payload() -> WebhookPayload {
+        WebhookPayload {
+            job_id: "test-uuid".to_string(),
+            status: "done".to_string(),
+            finished_at: None,
+            project: "p".to_string(),
+            sha256: None,
+        }
+    }
+
+    #[test]
+    fn test_forbidden_ip_ranges() {
+        let bad = [
+            "127.0.0.1", "127.1.2.3", "10.0.0.1", "172.16.0.1", "172.31.255.255",
+            "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.255",
+            "0.0.0.0", "0.1.2.3", "224.0.0.1", "255.255.255.255",
+            "::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1",
+            "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "::ffff:169.254.169.254",
+            "::127.0.0.1", "::10.0.0.1",
+        ];
+        for a in bad {
+            let ip: std::net::IpAddr = a.parse().unwrap();
+            assert!(is_forbidden_ip(ip), "{} must be forbidden", a);
+        }
+        let good = ["93.184.216.34", "8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:2800:220:1::1"];
+        for a in good {
+            let ip: std::net::IpAddr = a.parse().unwrap();
+            assert!(!is_forbidden_ip(ip), "{} must be allowed", a);
+        }
+    }
+
+    #[test]
+    fn test_validate_url_rejects_bad_urls() {
+        let o = WebhookOptions::default();
+        for u in [
+            "http://127.0.0.1/", "http://[::ffff:7f00:1]/", "http://169.254.169.254/latest",
+            "https://10.0.0.5/x", "https://[::1]/", "file:///etc/passwd", "ftp://example.com/",
+            "http://example.com/", "https://user:pw@example.com/", "https:///nohost", "not a url",
+        ] {
+            assert!(validate_webhook_url(u, &o).is_err(), "{} must be rejected", u);
+        }
+        assert!(validate_webhook_url("https://example.com/hook?x=1", &o).is_ok());
+        let http_ok = WebhookOptions { allow_http: true, allow_private: false };
+        assert!(validate_webhook_url("http://example.com/hook", &http_ok).is_ok());
+    }
+
+    #[test]
+    fn test_validate_resolved_addrs_rebinding_style() {
+        let o = WebhookOptions::default();
+        let loopback: SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let public: SocketAddr = "93.184.216.34:443".parse().unwrap();
+        assert!(validate_resolved_addrs(&[loopback], &o).is_err());
+        // ANY forbidden address rejects the whole set
+        assert!(validate_resolved_addrs(&[public, loopback], &o).is_err());
+        assert!(validate_resolved_addrs(&[], &o).is_err());
+        assert_eq!(validate_resolved_addrs(&[public], &o).unwrap(), public);
+        let allow = WebhookOptions { allow_http: true, allow_private: true };
+        assert!(validate_resolved_addrs(&[loopback], &allow).is_ok());
+    }
+
+    #[test]
+    fn test_redact_url_hides_path_and_query() {
+        let r = redact_url("https://example.com/secret/path?token=abc");
+        assert_eq!(r, "https://example.com");
+        assert_eq!(redact_url("garbage"), "<invalid url>");
+    }
+
+    #[tokio::test]
+    async fn test_delivery_denied_to_loopback_by_default() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let c = counter.clone();
+        let app = Router::new().route("/webhook", post(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            async { axum::http::StatusCode::OK }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+
+        let opts = WebhookOptions { allow_http: true, allow_private: false };
+        deliver_with_opts(sample_payload(), vec![(format!("http://{}/webhook", addr), "s".repeat(32))], opts).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn test_delivery_does_not_follow_redirect() {
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let hb = hits_b.clone();
+        let app_b = Router::new().route("/target", post(move || {
+            hb.fetch_add(1, Ordering::SeqCst);
+            async { axum::http::StatusCode::OK }
+        }));
+        let lb = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = lb.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(lb, app_b).await.unwrap(); });
+
+        let location = format!("http://{}/target", addr_b);
+        let app_a = Router::new().route("/hook", post(move || {
+            let loc = location.clone();
+            async move {
+                (axum::http::StatusCode::TEMPORARY_REDIRECT, [(axum::http::header::LOCATION, loc)])
+            }
+        }));
+        let la = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_a = la.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(la, app_a).await.unwrap(); });
+
+        let opts = WebhookOptions { allow_http: true, allow_private: true };
+        deliver_with_opts(sample_payload(), vec![(format!("http://{}/hook", addr_a), "s".repeat(32))], opts).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(hits_b.load(Ordering::SeqCst), 0);
     }
 }
