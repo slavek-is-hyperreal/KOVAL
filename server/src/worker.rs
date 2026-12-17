@@ -456,6 +456,7 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
     let mut env = v.build_config.env.clone();
     if let Some(h) = v.hardware_json {
         let hp = v.meta_dir.join("hardware.json");
+        std::fs::create_dir_all(v.meta_dir).map_err(|e| format!("Failed to create metadata directory: {}", e))?;
         std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
         meta_files.push(("hardware.json".to_string(), hp));
         env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
@@ -536,6 +537,7 @@ fn build_c_in_vm(cfg: &crate::sandbox::Config, v: &VmJob, c: &crate::backend::c:
     let mut env = v.build_config.env.clone();
     if let Some(h) = v.hardware_json {
         let hp = v.meta_dir.join("hardware.json");
+        std::fs::create_dir_all(v.meta_dir).map_err(|e| format!("Failed to create metadata directory: {}", e))?;
         std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
         meta_files.push(("hardware.json".to_string(), hp));
         env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
@@ -1447,7 +1449,7 @@ fn main() {
         let root = std::env::temp_dir().join(format!("koval_c_e2e_{}", Uuid::new_v4()));
         cfg.jobs_dir = root.join("jobs");
         let meta = root.join("meta");
-        std::fs::create_dir_all(&meta).unwrap();
+        // Not created here: the worker must create it itself, as for a real job.
         // (fixture, binary, feature names, program, expected output prefix)
         type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str, &'a str);
         let cases: [Case; 2] = [
