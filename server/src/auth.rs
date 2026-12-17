@@ -197,4 +197,59 @@ mod tests {
 
         std::env::remove_var("KOVAL_BCRYPT_COST");
     }
+
+    #[test]
+    fn issued_token_has_lookup_prefix_and_authenticates() {
+        let conn = setup_test_db();
+        let (id, plaintext) = create_token(&conn, "Dev", &Utc::now().to_rfc3339(), false).unwrap();
+        assert!(plaintext.starts_with("koval_"));
+        let t = authenticate_and_rate_limit(&conn, &plaintext, Utc::now(), 100).unwrap();
+        assert_eq!(t.id, id);
+
+        // Same prefix, wrong secret must not authenticate.
+        let mut forged = plaintext.clone();
+        forged.pop();
+        forged.push(if plaintext.ends_with('0') { '1' } else { '0' });
+        assert_eq!(
+            authenticate_and_rate_limit(&conn, &forged, Utc::now(), 100),
+            Err(AuthError::InvalidToken)
+        );
+
+        // Revoked tokens fail.
+        db::revoke_token(&conn, id).unwrap();
+        assert_eq!(
+            authenticate_and_rate_limit(&conn, &plaintext, Utc::now(), 100),
+            Err(AuthError::InvalidToken)
+        );
+    }
+
+    #[test]
+    fn auth_invalid_token_cost_bounded() {
+        let conn = setup_test_db();
+        for i in 0..20 {
+            create_token(&conn, &format!("t{}", i), &Utc::now().to_rfc3339(), false).unwrap();
+        }
+        // Even with a high bcrypt cost configured, invalid tokens must not trigger bcrypt.
+        std::env::set_var("KOVAL_BCRYPT_COST", "12");
+        let start = std::time::Instant::now();
+        for i in 0..50 {
+            let r = authenticate_and_rate_limit(&conn, &format!("koval_nope_{}", i), Utc::now(), 1000);
+            assert_eq!(r, Err(AuthError::InvalidToken));
+        }
+        std::env::remove_var("KOVAL_BCRYPT_COST");
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "invalid-token auth too slow: {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn legacy_bcrypt_token_still_authenticates_and_is_migrated() {
+        let conn = setup_test_db();
+        let raw = "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab";
+        let id = db::insert_token(&conn, &hash_token(raw).unwrap(), "Old", &Utc::now().to_rfc3339()).unwrap();
+        let t1 = authenticate_and_rate_limit(&conn, raw, Utc::now(), 100).unwrap();
+        assert_eq!(t1.id, id);
+        // Second call goes through the prefix lookup path.
+        let t2 = authenticate_and_rate_limit(&conn, raw, Utc::now(), 100).unwrap();
+        assert_eq!(t2.id, id);
+        assert!(db::get_active_legacy_tokens(&conn).unwrap().is_empty());
+    }
 }
