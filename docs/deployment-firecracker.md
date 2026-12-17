@@ -79,6 +79,13 @@ On 2026-12-17 setup was run on the development host with the dedicated
 refusal, helper access limited to `koval`, a hello-world job through the
 jailer, and cleanup of both the jail and the cgroup.
 
+End-to-end on 2026-12-17, as the `koval` user, in `firecracker` (jailed)
+mode: a project depending on `itoa` from crates.io was vendored in the bwrap
+fetch phase and built `--offline --locked` in a jailed microVM. The returned
+binary ran on the host and printed the expected output (test
+`test_build_in_vm_with_vendored_dependency`, 8.7 s). After the self-test
+changes, an 8 GiB sparse input disk is staged in about 1 s (12/12).
+
 ### Current images (2026-12-17)
 
 | Image | Version | SHA-256 |
