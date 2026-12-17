@@ -629,11 +629,21 @@ pub fn run_cargo_build(
     build_dir: &std::path::Path,
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
+    run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
+}
+
+pub fn run_with_timeout(
+    program: &str,
+    args: &[&str],
+    envs: &HashMap<String, String>,
+    dir: &std::path::Path,
+    timeout_secs: u64,
+) -> Result<std::process::Output, std::io::Error> {
     let execute = async {
-        let mut child = match tokio::process::Command::new("cargo")
-            .args(cargo_args)
+        let mut child = match tokio::process::Command::new(program)
+            .args(args)
             .envs(envs)
-            .current_dir(build_dir)
+            .current_dir(dir)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -678,6 +688,25 @@ pub fn run_cargo_build(
             rt.block_on(execute)
         }
     }
+}
+
+/// Reads a configuration file from the untrusted project checkout.
+/// Returns Ok(None) if it does not exist.
+pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    std::fs::read_to_string(path)
+        .map(Some)
+        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))
+}
+
+fn build_dir_for(job_id: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("koval_build_{}", job_id))
+}
+
+fn meta_dir_for(job_id: &str) -> PathBuf {
+    build_dir_for(job_id)
 }
 
 /// Fetches `git_ref` (branch, tag or commit SHA) of `url` into `dest` and
@@ -1114,6 +1143,68 @@ mod tests {
         assert!(lookup_cached_artifact(&conn, "key").is_none());
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_validate_project_url_non_ascii_does_not_panic() {
+        assert!(validate_project_url("ééééé://x").is_err());
+        assert!(validate_project_url("httpsé//example.com").is_err());
+    }
+
+    #[test]
+    fn test_run_with_timeout_large_output_does_not_deadlock() {
+        let dir = std::env::temp_dir();
+        // ~1 MiB on stderr and stdout, far beyond a pipe buffer.
+        let script = "head -c 1048576 /dev/zero | tr '\\0' x >&2; head -c 1048576 /dev/zero | tr '\\0' y";
+        let out = run_with_timeout("sh", &["-c", script], &HashMap::new(), &dir, 20)
+            .expect("command must finish well before the timeout");
+        assert!(out.status.success());
+        assert_eq!(out.stderr.len(), 1048576);
+        assert_eq!(out.stdout.len(), 1048576);
+    }
+
+    #[test]
+    fn test_run_with_timeout_does_not_leak_server_environment() {
+        std::env::set_var("KOVAL_TEST_SERVER_SECRET", "do-not-leak");
+        let dir = std::env::temp_dir();
+        let mut envs = HashMap::new();
+        envs.insert("KOVAL_EXPLICIT".to_string(), "ok".to_string());
+        let out = run_with_timeout(
+            "sh",
+            &["-c", "test -z \"$KOVAL_TEST_SERVER_SECRET\" && test \"$KOVAL_EXPLICIT\" = ok"],
+            &envs,
+            &dir,
+            20,
+        )
+        .unwrap();
+        assert!(out.status.success(), "server environment leaked into build process");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_read_project_file_rejects_symlinks() {
+        use uuid::Uuid;
+        let dir = std::env::temp_dir().join(format!("koval_symlink_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "token = \"s3cr3t\"").unwrap();
+        let link = dir.join("koval.toml");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(read_project_file(&link).is_err(), "symlinked project file must be rejected");
+
+        let regular = dir.join("Cargo.toml");
+        std::fs::write(&regular, "[package]").unwrap();
+        assert_eq!(read_project_file(&regular).unwrap().as_deref(), Some("[package]"));
+        assert_eq!(read_project_file(&dir.join("missing.toml")).unwrap(), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_hardware_metadata_is_written_outside_the_checkout() {
+        let build_dir = build_dir_for("job-x");
+        let meta_dir = meta_dir_for("job-x");
+        assert!(!meta_dir.starts_with(&build_dir));
+        assert!(!build_dir.starts_with(&meta_dir));
     }
 
     #[test]
