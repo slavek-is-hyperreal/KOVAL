@@ -121,6 +121,25 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         )?;
     }
 
+    // Extra CMake arguments of the request, as a JSON array (NULL: none).
+    let has_cmake_args_json = {
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)")?;
+        let mut rows = stmt.query([])?;
+        let mut exists = false;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name == "cmake_args_json" {
+                exists = true;
+                break;
+            }
+        }
+        exists
+    };
+
+    if !has_cmake_args_json {
+        conn.execute("ALTER TABLE jobs ADD COLUMN cmake_args_json TEXT;", [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -375,6 +394,22 @@ pub fn insert_job(
         params![id, token_id, project, git_ref, hardware_json, queued_at, job_type, pgo_source_job_id],
     )?;
     Ok(())
+}
+
+/// Stores the extra CMake arguments of a job (call after `insert_job`).
+pub fn set_job_cmake_args(conn: &Connection, id: &str, args: &[String]) -> Result<(), rusqlite::Error> {
+    let json = serde_json::to_string(args).unwrap_or_else(|_| "[]".to_string());
+    conn.execute("UPDATE jobs SET cmake_args_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+/// The extra CMake arguments stored for a job, `None` when it has none.
+pub fn get_job_cmake_args(conn: &Connection, id: &str) -> Result<Option<Vec<String>>, rusqlite::Error> {
+    let json: Option<String> = conn
+        .query_row("SELECT cmake_args_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    Ok(json.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter(|v| !v.is_empty()))
 }
 
 pub fn get_job_status(conn: &Connection, id: &str) -> Result<Option<JobStatus>, rusqlite::Error> {
@@ -973,5 +1008,32 @@ mod tests {
         // 10. insert_job with invalid job_type value -> constraint violation error
         let err = insert_job(&conn, "job-invalid", token_id, "project", "ref", &hardware, "2026-05-17T16:53:00Z", "invalid_type", None);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_job_cmake_args_roundtrip_and_migration() {
+        let conn = setup_mem_db();
+        let t = insert_token(&conn, "$2b$12$cm", "CM", "2026-05-17T16:53:00Z").unwrap();
+        let hw = HardwareProfile::default();
+        insert_job(&conn, "j1", t, "p", "r", &hw, "2026-05-17T16:53:00Z", "standard", None).unwrap();
+        assert_eq!(get_job_cmake_args(&conn, "j1").unwrap(), None);
+        assert_eq!(get_job_cmake_args(&conn, "missing").unwrap(), None);
+        let args = vec!["-DA=1".to_string(), "-DB:BOOL=OFF".to_string()];
+        set_job_cmake_args(&conn, "j1", &args).unwrap();
+        assert_eq!(get_job_cmake_args(&conn, "j1").unwrap(), Some(args));
+
+        // A database from before the column existed gains it on init.
+        let dir = std::env::temp_dir().join(format!("koval_db_mig_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute("CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL, is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)));", []).unwrap();
+            old.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, token_id INTEGER NOT NULL, project TEXT NOT NULL, git_ref TEXT NOT NULL, hardware_json TEXT NOT NULL, status TEXT NOT NULL, queued_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error_msg TEXT);", []).unwrap();
+        }
+        let migrated = init_db(&path).unwrap();
+        assert_eq!(get_job_cmake_args(&migrated, "none").unwrap(), None);
+        drop(migrated);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

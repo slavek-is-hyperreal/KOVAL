@@ -61,6 +61,16 @@ pub async fn build_handler(
         }
     }
 
+    // 1.55. Validate extra CMake arguments (the backend is not known yet; the
+    //       worker refuses them for projects that are not built with CMake).
+    let cmake_args = match payload.cmake_args.as_deref() {
+        None | Some([]) => None,
+        Some(args) => match crate::backend::c::validate_cmake_args(args) {
+            Ok(v) => Some(v),
+            Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid cmake_args: {}", e)).into_response(),
+        },
+    };
+
     // 1.6. Validate pgo_phase
     let job_type = match payload.pgo_phase.as_deref() {
         None => "standard",
@@ -93,6 +103,7 @@ pub async fn build_handler(
         target: payload.target.clone(),
         job_type: job_type.to_string(),
         pgo_source_job_id: None,
+        cmake_args: cmake_args.clone(),
     };
 
     // 5. Save job state in database
@@ -110,6 +121,11 @@ pub async fn build_handler(
             job.pgo_source_job_id.as_deref(),
         ) {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+        }
+        if let Some(args) = &cmake_args {
+            if let Err(e) = db::set_job_cmake_args(&conn, &job.id, args) {
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+            }
         }
     }
 

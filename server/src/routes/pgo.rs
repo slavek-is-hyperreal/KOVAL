@@ -148,6 +148,12 @@ pub async fn upload_profiles_handler(
 
     // 8. Create and enqueue PGO Optimization Job
     let opt_job_id = uuid::Uuid::new_v4().to_string();
+    // The optimized build must be configured exactly like the instrumented
+    // one, or the profile would not match the code: inherit its CMake args.
+    let inherited_cmake_args = {
+        let conn = state.conn.lock().unwrap();
+        db::get_job_cmake_args(&conn, &instrument_job_id).ok().flatten()
+    };
     let opt_job = Job {
         id: opt_job_id.clone(),
         token_id: token.id,
@@ -159,6 +165,7 @@ pub async fn upload_profiles_handler(
         target: None,
         job_type: "pgo_optimize".to_string(),
         pgo_source_job_id: Some(instrument_job_id.clone()),
+        cmake_args: inherited_cmake_args.clone(),
     };
 
     {
@@ -175,6 +182,9 @@ pub async fn upload_profiles_handler(
             opt_job.pgo_source_job_id.as_deref(),
         ) {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e)).into_response();
+        }
+        if let Some(args) = &inherited_cmake_args {
+            db::set_job_cmake_args(&conn, &opt_job.id, args).ok();
         }
     }
 

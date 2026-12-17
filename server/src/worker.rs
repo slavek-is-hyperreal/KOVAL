@@ -144,6 +144,14 @@ pub fn process_job(
         Err(err) => return fail_job(&err),
     };
 
+    // The commit's committer time, for reproducible timestamps in the build
+    // (SOURCE_DATE_EPOCH). Deterministic per commit, so it is covered by the
+    // commit in the cache key.
+    let source_date_epoch = match commit_epoch(&build_dir) {
+        Ok(t) => t,
+        Err(err) => return fail_job(&err),
+    };
+
     // 4. Parse koval.toml and evaluate Build Configuration
     let config = match read_project_file(&build_dir.join("koval.toml")) {
         Ok(Some(content)) => match toml::from_str::<KovalToml>(&content) {
@@ -203,6 +211,14 @@ pub fn process_job(
         c_flags.finalize();
         c_flags_rules = c_flags.cache_string();
     }
+
+    // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
+    // Refused host-side, before any VM starts, when the project is not built
+    // with CMake (Rust, autotools, make).
+    let cmake_args = match resolve_cmake_args(&detection, &build_dir, job.cmake_args.as_deref().unwrap_or_default()) {
+        Ok(a) => a,
+        Err(e) => return fail_job(&e),
+    };
 
     // 6. Assemble compiler flags (PGO)
     let mut rustflags = build_config.rustflags.clone();
@@ -289,6 +305,7 @@ pub fn process_job(
             target: job.target.as_deref(),
             binary: job.binary.as_deref(),
             package: job.package.as_deref(),
+            cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
         };
         crate::cache::compute_cache_key(&input)
     };
@@ -331,6 +348,8 @@ pub fn process_job(
             build_config: &build_config,
             rustflags: &rustflags,
             c_flags: &c_flags,
+            cmake_args: &cmake_args,
+            source_date_epoch: &source_date_epoch,
             pgo_merged: pgo_merged.as_deref(),
             hardware_json: normalized_hw.as_deref(),
             archive: artifacts_dir.join(&archive_name),
@@ -342,6 +361,7 @@ pub fn process_job(
         }
     } else {
         let mut build_env = build_config.env.clone();
+        build_env.insert("SOURCE_DATE_EPOCH".to_string(), source_date_epoch.clone());
         let hardware_json_path = meta_dir.join("hardware.json");
         if let Some(serialized) = &normalized_hw {
             if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
@@ -400,6 +420,10 @@ struct VmJob<'a> {
     rustflags: &'a str,
     /// Flags of the C/C++ backend (unused by Rust).
     c_flags: &'a crate::backend::c::CFlags,
+    /// Effective extra CMake arguments (C/C++ only; empty otherwise).
+    cmake_args: &'a [String],
+    /// Committer time of the built commit, seconds since the epoch.
+    source_date_epoch: &'a str,
     pgo_merged: Option<&'a Path>,
     hardware_json: Option<&'a str>,
     archive: PathBuf,
@@ -436,7 +460,8 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
         meta_files.push(("hardware.json".to_string(), hp));
         env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
     }
-    let env = prepare_cargo_envs(&env, &flags, v.job.target.as_deref());
+    let mut env = prepare_cargo_envs(&env, &flags, v.job.target.as_deref());
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
 
     // 3. cargo arguments: offline, locked, vendored sources only.
     let features_joined = v.build_config.features.join(",");
@@ -516,8 +541,12 @@ fn build_c_in_vm(cfg: &crate::sandbox::Config, v: &VmJob, c: &crate::backend::c:
         env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
     }
     let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
-    let env = crate::backend::c::guest_env(&env, &flags, pgo)?;
-    let args = vec![c.system.guest_name().to_string()];
+    let mut env = crate::backend::c::guest_env(&env, &flags, pgo)?;
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+    // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
+    // configure step only, as separate words.
+    let mut args = vec![c.system.guest_name().to_string()];
+    args.extend(v.cmake_args.iter().cloned());
     let collect = match &c.binary {
         Some(n) => Collect::Single(n.clone()),
         None => Collect::Multi,
@@ -837,6 +866,42 @@ fn fetch_timeout_secs() -> u64 {
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(600)
+}
+
+/// Effective CMake arguments of a job (koval.toml, then the request's), or the
+/// reason they are refused: Rust projects and non-CMake C projects take none.
+fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
+    match detection {
+        Detection::C(c) => {
+            let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
+            crate::backend::c::effective_cmake_args(c.system, &raw, request_args)
+        }
+        _ if !request_args.is_empty() => {
+            Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
+fn commit_epoch(dest: &Path) -> Result<String, String> {
+    let dest_str = dest.to_string_lossy().to_string();
+    let out = run_with_timeout(
+        "git",
+        &["-c", "protocol.ext.allow=never", "-C", &dest_str, "log", "-1", "--format=%ct", "HEAD"],
+        &HashMap::new(),
+        dest,
+        fetch_timeout_secs(),
+    )
+    .map_err(|e| format!("Failed to run git log: {}", e))?;
+    if !out.status.success() {
+        return Err("Failed to read the commit time of the checked-out commit".to_string());
+    }
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if t.is_empty() || t.len() > 15 || !t.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Unexpected output from git log".to_string());
+    }
+    Ok(t)
 }
 
 fn resolve_head(dest: &Path) -> Result<String, String> {
@@ -1177,6 +1242,7 @@ mod tests {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()));
         let build_config = forge::BuildConfig {
@@ -1193,6 +1259,8 @@ mod tests {
             build_config: &build_config,
             rustflags: "-C opt-level=3",
             c_flags: &Default::default(),
+            cmake_args: &[],
+            source_date_epoch: "1700000000",
             pgo_merged: None,
             hardware_json: Some("{}"),
             archive: archive.clone(),
@@ -1305,6 +1373,7 @@ fn main() {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()));
         let archive = root.join("out.tar.gz");
@@ -1316,6 +1385,8 @@ fn main() {
             build_config: &build_config,
             rustflags: &build_config.rustflags,
             c_flags: &Default::default(),
+            cmake_args: &[],
+            source_date_epoch: "1700000000",
             pgo_merged: None,
             hardware_json: Some("{}"),
             archive: archive.clone(),
@@ -1383,7 +1454,13 @@ fn main() {
             ("cmake-simd", None, &["sse4.2", "avx"], "simd_demo", "simd_demo checksum="),
             ("make-cpp", Some("wordcount"), &[], "wordcount", "wordcount 9"),
         ];
+        // A fixed, recognisable commit time: the guest must see exactly this.
+        const EPOCH: &str = "1234567890";
         for (fixture, binary, features, prog, expect) in cases {
+            // The CMake fixture is built with an extra definition that its
+            // CMakeLists.txt turns into a compile definition the program prints.
+            let cmake_args: Vec<String> =
+                if fixture == "cmake-simd" { vec!["-DKOVAL_TEST_OPT=ON".to_string()] } else { vec![] };
             let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c").join(fixture);
             let (backend, detection) = crate::backend::select(&src, binary, None).unwrap();
             assert_eq!(backend.id(), "c");
@@ -1398,6 +1475,7 @@ fn main() {
                 target: None,
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
+                cmake_args: None,
             };
             let build_config = forge::BuildConfig::default();
             let mut flags = crate::backend::c::CFlags {
@@ -1414,6 +1492,8 @@ fn main() {
                 build_config: &build_config,
                 rustflags: "",
                 c_flags: &flags,
+                cmake_args: &cmake_args,
+                source_date_epoch: EPOCH,
                 pgo_merged: None,
                 hardware_json: Some("{}"),
                 archive: archive.clone(),
@@ -1427,12 +1507,59 @@ fn main() {
             let run = Command::new(x.join(prog)).output().unwrap();
             let text = String::from_utf8_lossy(&run.stdout).to_string();
             assert!(text.starts_with(expect), "output: {}", text);
+            if fixture == "cmake-simd" {
+                // The cmake argument reached the configure step, and
+                // SOURCE_DATE_EPOCH reached the guest environment.
+                assert!(text.contains("koval_test_opt=1\n"), "cmake arg did not reach cmake: {}", text);
+                assert!(text.contains(&format!("source_date_epoch={}\n", EPOCH)), "SOURCE_DATE_EPOCH did not reach the guest: {}", text);
+            }
             eprintln!("C VM build {}: {}", fixture, text.trim());
             if let (Ok(keep), "simd_demo") = (std::env::var("KOVAL_TEST_KEEP_C_BINARY"), prog) {
                 std::fs::copy(x.join(prog), keep).unwrap();
             }
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_resolve_cmake_args_per_build_system() {
+        use crate::backend::c::{CBuildSystem, CDetection};
+        let dir = std::env::temp_dir().join(format!("koval_cmake_args_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let req = vec!["-DB=1".to_string()];
+        let det = |system| Detection::C(CDetection { system, binary: None });
+
+        // No koval.toml: the request's arguments pass through for CMake.
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), req);
+        // koval.toml first, then the request.
+        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), ["-DA=1", "-DB=1"]);
+        // Autotools and make refuse them, whichever source they come from.
+        for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
+            assert!(resolve_cmake_args(&det(sys), &dir, &req).unwrap_err().contains("only supported for CMake"));
+            assert!(resolve_cmake_args(&det(sys), &dir, &[]).is_err()); // from koval.toml
+        }
+        // A Rust job with request arguments is refused; without them it is fine.
+        let rust = Detection::Rust(crate::backend::rust::BuildMode::Workspace);
+        std::fs::remove_file(dir.join("koval.toml")).unwrap();
+        assert!(resolve_cmake_args(&rust, &dir, &req).unwrap_err().contains("only supported for C/C++"));
+        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_commit_epoch_is_the_committer_time_not_now() {
+        let root = std::env::temp_dir().join(format!("koval_epoch_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let sh = |script: &str| {
+            let ok = Command::new("sh").arg("-c").arg(script).current_dir(&root).status().unwrap().success();
+            assert!(ok, "{}", script);
+        };
+        sh("git init -q && git config user.email t@t && git config user.name t && echo x > f && git add f \
+            && GIT_COMMITTER_DATE='2009-02-13T23:31:30Z' GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' git commit -q -m c");
+        assert_eq!(commit_epoch(&root).unwrap(), "1234567890");
+        std::fs::remove_dir_all(&root).ok();
+        assert!(commit_epoch(&root).is_err());
     }
 
     #[test]

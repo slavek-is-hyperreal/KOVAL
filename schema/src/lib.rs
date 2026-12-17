@@ -132,6 +132,10 @@ pub struct JobRequest {
     pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pgo_phase: Option<String>,
+    /// Extra CMake cache definitions (`-DNAME[:TYPE]=VALUE`) for C/C++ CMake
+    /// projects, after those of `koval.toml` `[c] cmake_args`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmake_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -293,6 +297,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
 
         let serialized = serde_json::to_string(&request).expect("Failed to serialize JobRequest");
@@ -335,6 +340,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"binary\""));
@@ -348,6 +354,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"binary\":\"server\""));
@@ -403,6 +410,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"package\""));
@@ -416,6 +424,7 @@ mod tests {
             package: Some("server".to_string()),
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"package\":\"server\""));
@@ -444,6 +453,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_both_none = serde_json::to_string(&req_both_none).unwrap();
         assert!(!serialized_both_none.contains("\"binary\""));
@@ -484,6 +494,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"target\""));
@@ -497,6 +508,7 @@ mod tests {
             package: None,
             target: Some("aarch64-unknown-linux-gnu".to_string()),
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"target\":\"aarch64-unknown-linux-gnu\""));
@@ -667,6 +679,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"pgo_phase\""));
@@ -680,6 +693,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: Some("instrument".to_string()),
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"pgo_phase\":\"instrument\""));
@@ -722,5 +736,20 @@ mod tests {
         }"#;
         let deserialized: JobStatus = serde_json::from_str(old_status_json).unwrap();
         assert_eq!(deserialized.job_type, "standard");
+    }
+
+    #[test]
+    fn test_job_request_cmake_args_serialization() {
+        let mut req: JobRequest = serde_json::from_str(
+            r#"{"hardware":{"cpu":{"flags":[],"cache_topology":"","core_count":1},"memory":{"total_bytes":1,"available_bytes":1,"bandwidth_mbs":1.0},"storage":{"io_uring":false,"o_direct":false,"read_speed_mbs":1.0,"write_speed_mbs":1.0},"gpu":{"devices":[]}},"project":"p","git_ref":"main"}"#,
+        )
+        .unwrap();
+        // Old clients omit the field.
+        assert_eq!(req.cmake_args, None);
+        assert!(!serde_json::to_string(&req).unwrap().contains("cmake_args"));
+        req.cmake_args = Some(vec!["-DA=1".to_string()]);
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"cmake_args\":[\"-DA=1\"]"));
+        assert_eq!(serde_json::from_str::<JobRequest>(&json).unwrap(), req);
     }
 }

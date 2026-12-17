@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 /// Bump when the set or meaning of key fields changes, so that old cache
 /// entries can never be confused with new ones.
-const CACHE_KEY_VERSION: u32 = 2;
+const CACHE_KEY_VERSION: u32 = 3;
 
 /// Everything that determines the bytes of a build artifact.
 ///
@@ -36,6 +36,9 @@ pub struct CacheKeyInput<'a> {
     pub target: Option<&'a str>,
     pub binary: Option<&'a str>,
     pub package: Option<&'a str>,
+    /// Effective extra CMake arguments (koval.toml, then request), in order.
+    /// Empty for everything but CMake projects.
+    pub cmake_args: Vec<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -124,6 +127,7 @@ mod tests {
             target: None,
             binary: None,
             package: None,
+            cmake_args: vec![],
         }
     }
 
@@ -165,12 +169,31 @@ mod tests {
             Box::new(|i| i.binary = Some("server")),
             Box::new(|i| i.binary = Some("")),
             Box::new(|i| i.package = Some("server")),
+            Box::new(|i| i.cmake_args = vec!["-DA=1"]),
         ];
         for (n, f) in variants.iter().enumerate() {
             let mut i = base(hw(&["avx2"], 1.0));
             f(&mut i);
             assert_ne!(k, compute_cache_key(&i), "variant {} did not change the key", n);
         }
+    }
+
+    #[test]
+    fn test_cache_key_depends_on_cmake_args_and_their_order() {
+        let key = |args: Vec<&'static str>| {
+            let mut i = base(hw(&["avx2"], 1.0));
+            i.cmake_args = args;
+            compute_cache_key(&i)
+        };
+        let none = key(vec![]);
+        let a = key(vec!["-DA=1"]);
+        let ab = key(vec!["-DA=1", "-DB=1"]);
+        let ba = key(vec!["-DB=1", "-DA=1"]);
+        assert_ne!(none, a);
+        assert_ne!(a, ab);
+        assert_ne!(ab, ba);
+        assert_eq!(a, key(vec!["-DA=1"]));
+        assert_ne!(a, key(vec!["-DA=0"]));
     }
 
     #[test]

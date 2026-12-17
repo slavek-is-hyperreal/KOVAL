@@ -1184,6 +1184,78 @@ mod tests {
         assert_eq!(job_status.error_msg.unwrap(), "Only https:// project URLs are permitted");
     }
 
+    fn build_payload_with(cmake_args: &str) -> String {
+        format!(
+            r#"{{
+            "project": "https://github.com/example/llama.cpp",
+            "git_ref": "main",
+            "cmake_args": {},
+            "hardware": {{
+                "cpu": {{"flags": ["avx"], "cache_topology": "L1:32KB", "core_count": 4}},
+                "memory": {{"total_bytes": 8589934592, "available_bytes": 4294967296, "bandwidth_mbs": 12000.0}},
+                "storage": {{"io_uring": false, "o_direct": true, "read_speed_mbs": 450.0, "write_speed_mbs": 400.0}},
+                "gpu": {{"devices": []}}
+            }}
+        }}"#,
+            cmake_args
+        )
+    }
+
+    #[tokio::test]
+    async fn test_build_cmake_args_validated_and_carried() {
+        let (app, conn_mutex, _queue, mut rx) = build_test_router();
+        let post = |body: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/build")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::from(body))
+                .unwrap()
+        };
+
+        for bad in [
+            r#"["-DCMAKE_C_COMPILER=gcc"]"#,
+            r#"["-DOK=1", "-DCMAKE_BUILD_TYPE=Debug"]"#,
+            r#"["-DA=b c"]"#,
+            r#"["-DA=1;2"]"#,
+            r#"["-DA=$X"]"#,
+            r#"["-DA=1", "-DA=2"]"#,
+        ] {
+            let res = app.clone().oneshot(post(build_payload_with(bad))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{}", bad);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            assert!(String::from_utf8_lossy(&body).contains("Invalid cmake_args"), "{}", bad);
+        }
+        let too_many: Vec<String> = (0..65).map(|i| format!("-DV{}=1", i)).collect();
+        let res = app
+            .clone()
+            .oneshot(post(build_payload_with(&serde_json::to_string(&too_many).unwrap())))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(rx.try_recv().is_err(), "an invalid request must not enqueue a job");
+
+        // Valid arguments are queued with the job and stored for PGO inheritance.
+        let good = r#"["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL:BOOL=OFF"]"#;
+        let res = app.clone().oneshot(post(build_payload_with(good))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        let job = rx.recv().await.expect("job queued");
+        let expected = vec!["-DBUILD_SHARED_LIBS=OFF".to_string(), "-DLLAMA_OPENSSL:BOOL=OFF".to_string()];
+        assert_eq!(job.cmake_args.as_deref(), Some(expected.as_slice()));
+        {
+            let conn = conn_mutex.lock().unwrap();
+            assert_eq!(db::get_job_cmake_args(&conn, &job.id).unwrap(), Some(expected));
+        }
+
+        // null and an empty list both mean "none".
+        for none in ["[]"] {
+            let res = app.clone().oneshot(post(build_payload_with(none))).await.unwrap();
+            assert_eq!(res.status(), StatusCode::ACCEPTED);
+            assert_eq!(rx.recv().await.unwrap().cmake_args, None);
+        }
+    }
+
     #[tokio::test]
     async fn test_secure_default_token_generation_case_25() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());

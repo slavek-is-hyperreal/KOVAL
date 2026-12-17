@@ -4,7 +4,9 @@
 # input is a NUL-separated file on the read-only control disk, no value is
 # ever parsed by a shell (no eval, no word splitting of inputs):
 #   /run/ctl/env      KEY=VALUE\0...   environment (CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, ...)
-#   /run/ctl/args     system\0         one of: cmake, autotools, make
+#   /run/ctl/args     system\0arg\0... system is one of: cmake, autotools, make;
+#                     the args are extra -D definitions for the cmake configure
+#                     step only (the host refuses them for other systems)
 #   /run/ctl/collect  mode\0name\0...  mode "single" (installed bin/<name>) or "multi"
 # The project is at /run/in/src (read-write copy), server files at /run/in/meta.
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
@@ -18,6 +20,9 @@ mapfile -d '' ARGS < /run/ctl/args
 mapfile -d '' COLLECT < /run/ctl/collect
 
 system=${ARGS[0]:-}
+if [ "$system" != cmake ] && [ "${#ARGS[@]}" -gt 1 ]; then
+    echo "extra arguments are only supported for cmake" >&2; exit 2
+fi
 mode=${COLLECT[0]:-}
 name=${COLLECT[1]:-}
 
@@ -34,7 +39,9 @@ case "$system" in
 cmake)
     gen="Unix Makefiles"
     command -v ninja >/dev/null 2>&1 && gen=Ninja
-    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"
+    # Koval's own definitions come first; the validated extra ones are passed
+    # as separate words and never contain CMAKE_* variables.
+    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" "${ARGS[@]:1}"
     cmake --build "$BUILD" --parallel "$JOBS"
     DESTDIR="$STAGE" cmake --install "$BUILD"
     ;;

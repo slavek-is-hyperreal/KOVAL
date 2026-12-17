@@ -748,6 +748,7 @@ mod tests {
                 target: None,
                 binary: None,
                 package: None,
+                cmake_args: vec![],
             })
         };
         let cfg = project_rule();

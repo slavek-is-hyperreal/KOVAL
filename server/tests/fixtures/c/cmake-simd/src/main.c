@@ -24,5 +24,11 @@ int main(void) {
         sum += (long long)c[i];
     }
     printf("simd_demo checksum=%lld\n", sum);
+#ifdef KOVAL_TEST_OPT
+    printf("koval_test_opt=%d\n", KOVAL_TEST_OPT);
+#endif
+#ifdef KOVAL_SDE
+    printf("source_date_epoch=%s\n", KOVAL_SDE);
+#endif
     return 0;
 }

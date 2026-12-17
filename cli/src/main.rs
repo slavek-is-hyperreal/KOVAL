@@ -306,6 +306,7 @@ fn main() {
                         package: None,
                         target,
                         pgo_phase: Some("instrument".to_string()),
+                        cmake_args: None,
                     };
                     match client.submit_job(&req) {
                         Ok(res) => {
