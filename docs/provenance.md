@@ -89,12 +89,30 @@ key change, not a format change.
 
 ### Libraries
 
-The libraries must be pure Rust (or have audited bindings) under a
-permissive licence. Candidates are RustCrypto `ml-dsa`, `slh-dsa` and `lms-signature`
-(Apache-2.0/MIT) and `aws-lc-rs` (ML-DSA; Apache-2.0/ISC), which offers a
-FIPS-validated core. The choice is made at implementation time, after
-checking maturity. Both signature slots sit behind a `Signer`/`Verifier`
-trait, so the library can be replaced without touching the format.
+Executive Order 14412 defines PQC as NIST-approved FIPS algorithms. It also
+asks the FAR Council to require covered contractors to comply with FIPS,
+including the PQC standards, by 2030-12-31, and NIST to speed up
+Cryptographic Module Validation Program (CMVP) validations. For companies
+that sell to the U.S. government, a **FIPS 140-3 validated module** is
+therefore the safer basis.
+
+- Preferred: `aws-lc-rs` (Apache-2.0/ISC). It is a Rust binding to AWS-LC,
+  whose FIPS module is CMVP-validated and includes ML-DSA and ML-KEM. Check
+  the validated version and certificate scope at implementation time.
+- Fallbacks without validation: RustCrypto `ml-dsa`, `slh-dsa` and
+  `lms-signature` (Apache-2.0/MIT, pure Rust).
+- Both signature slots sit behind a `Signer`/`Verifier` trait, so the
+  module can be swapped without touching the format. The attestation
+  records which module and version produced each signature.
+
+## Cryptographic bill of materials (planned)
+
+EO 14412 §5(d) has CISA define the minimum elements of a cryptographic bill
+of materials (CBOM). A build server can see what goes into a binary.
+Planned: emit a CBOM (CycloneDX `cryptographic-asset` components) per
+artifact, listing crypto libraries and versions resolved from the lockfile.
+Reference it from the provenance predicate. Align the fields with the CISA
+guidance once it is published.
 
 ## Isolation
 

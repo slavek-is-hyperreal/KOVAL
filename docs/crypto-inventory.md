@@ -17,6 +17,17 @@ cryptography is added or changed.
 | Plugin and toolchain images | checksum from the same origin (e.g. Firecracker release SHA256) | supply chain | Verify upstream signatures where they exist (minisign for Zig, PGP for kernel.org); pin digests in configuration |
 | Kernel sources (linux-kernel plugin) | not yet | — | kernel.org tarball + PGP signature check, pinned version |
 
+Regulatory context:
+
+- NSA (2026-12-02): an immediate transition for NSS; prioritise CNSA 2.0;
+  inventory; quantum-resistant firmware and software signatures;
+  cryptographic agility.
+- EO 14412: PQC key establishment by 2030-12-31 and PQC digital signatures
+  by 2031-12-31 for federal HVAs and high-impact systems; FIPS compliance,
+  including PQC, for covered contractors by 2030-12-31 (proposed FAR rule);
+  CBOM guidance from CISA; vulnerability disclosure programmes that include
+  cryptographic issues (see `SECURITY.md`).
+
 Cryptographic agility rules:
 
 - Every stored hash, signature and HMAC carries an algorithm identifier.
