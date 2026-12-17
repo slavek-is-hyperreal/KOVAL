@@ -33,10 +33,7 @@ The diagram below shows how a build request flows from a target device running t
           |                                       |       |
           |                                       |   3. Verify Auth Token (bcrypt verification)
           |                                       |   4. Apply sliding rate limits
-          |                                       |   5. Compute cache key and check build cache
-          |                                       |       | [Cache Hit & File Exists]
-          |                                       |       +--> Skip build, immediately return 202 with cached job ID
-          |                                       |       | [Cache Miss / File Missing]
+          |                                       |   5. Validate request (build cache is checked later by the worker)
           |                                       |   6. Save Job as "queued" in SQLite
           |                                       |   7. Push to Bounded Memory Queue
           |                                       |       |

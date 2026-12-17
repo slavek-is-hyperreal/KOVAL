@@ -1,132 +1,181 @@
-use sha2::{Digest, Sha256};
 use schema::HardwareProfile;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
-/// Computes the unique cache key for a build request based on hardware, project, git reference, binary target, package, and target.
-pub fn compute_cache_key(
-    hardware_json: &str,
-    project: &str,
-    git_ref: &str,
-    binary: Option<&str>,
-    package: Option<&str>,
-    target: Option<&str>,
-) -> String {
-    // Attempt to parse and normalize the hardware json, fallback to the original if parsing fails
-    let normalized_hw_json = if let Ok(mut profile) = serde_json::from_str::<HardwareProfile>(hardware_json) {
-        // Normalize dynamic / benchmarking fields
-        profile.memory.available_bytes = 0;
-        profile.memory.bandwidth_mbs = 0.0;
-        profile.memory.latency_ns_l1 = None;
-        profile.memory.latency_ns_l2 = None;
-        profile.memory.latency_ns_l3 = None;
-        profile.memory.latency_ns_ram = None;
+/// Bump when the set or meaning of key fields changes, so that old cache
+/// entries can never be confused with new ones.
+const CACHE_KEY_VERSION: u32 = 2;
 
-        profile.storage.read_speed_mbs = 0.0;
-        profile.storage.write_speed_mbs = 0.0;
+/// Everything that determines the bytes of a build artifact.
+///
+/// The key is computed by the worker *after* the source has been fetched and
+/// the build configuration has been evaluated, so it is based on the resolved
+/// commit SHA and on the effective compiler configuration rather than on
+/// mutable request fields such as a branch name.
+#[derive(Debug, Clone, Serialize)]
+pub struct CacheKeyInput<'a> {
+    /// Build backend identifier (e.g. "rust").
+    pub backend: &'a str,
+    /// Toolchain version string(s) reported by the backend (e.g. `rustc -vV`).
+    pub tool_versions: &'a str,
+    /// Job type: "standard" or "pgo_optimize". Instrumented builds are never cached.
+    pub job_type: &'a str,
+    /// SHA-256 of the merged PGO profile for `pgo_optimize` jobs.
+    pub pgo_profile_sha256: Option<&'a str>,
+    pub project: &'a str,
+    /// Commit SHA that was actually checked out.
+    pub resolved_commit: &'a str,
+    /// Effective compiler configuration produced by the koval.toml rule engine.
+    pub rustflags: &'a str,
+    pub features: Vec<&'a str>,
+    pub env: BTreeMap<&'a str, &'a str>,
+    /// Hardware profile with noisy benchmark fields removed. The build script
+    /// of the project can read the profile, so it remains part of the key.
+    pub hardware: HardwareProfile,
+    pub target: Option<&'a str>,
+    pub binary: Option<&'a str>,
+    pub package: Option<&'a str>,
+}
 
-        serde_json::to_string(&profile).unwrap_or_else(|_| hardware_json.to_string())
-    } else {
-        hardware_json.to_string()
-    };
+#[derive(Serialize)]
+struct Versioned<'a> {
+    v: u32,
+    #[serde(flatten)]
+    input: &'a CacheKeyInput<'a>,
+}
 
-    let binary_str = match binary {
-        Some(b) => format!("some:{}", b),
-        None => "none".to_string(),
-    };
-    let package_str = match package {
-        Some(p) => format!("some:{}", p),
-        None => "none".to_string(),
-    };
-    let target_str = match target {
-        Some(t) => format!("some:{}", t),
-        None => "none".to_string(),
-    };
-    let concatenated = format!(
-        "{}|{}|{}|{}|{}|{}",
-        normalized_hw_json, project, git_ref, binary_str, package_str, target_str
-    );
-    
+/// Removes measurement fields that change between probe runs on the same
+/// machine. Rule matching on these fields is still reflected in the key via
+/// the effective build configuration (rustflags/features/env).
+pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
+    let mut p = profile.clone();
+    p.memory.available_bytes = 0;
+    p.memory.bandwidth_mbs = 0.0;
+    p.memory.latency_ns_l1 = None;
+    p.memory.latency_ns_l2 = None;
+    p.memory.latency_ns_l3 = None;
+    p.memory.latency_ns_ram = None;
+    p.storage.read_speed_mbs = 0.0;
+    p.storage.write_speed_mbs = 0.0;
+    p
+}
+
+/// Computes the cache key as the SHA-256 of a canonical JSON encoding of the
+/// inputs. Struct fields serialize in declaration order and maps are sorted,
+/// so the encoding is deterministic and unambiguous.
+pub fn compute_cache_key(input: &CacheKeyInput<'_>) -> String {
+    let mut sorted = input.clone();
+    sorted.features.sort_unstable();
+    let encoded = serde_json::to_vec(&Versioned { v: CACHE_KEY_VERSION, input: &sorted })
+        .expect("cache key input is always serializable");
     let mut hasher = Sha256::new();
-    hasher.update(concatenated.as_bytes());
+    hasher.update(&encoded);
     format!("{:x}", hasher.finalize())
+}
+
+/// Only these job types may be stored in or served from the cache.
+/// Instrumented builds embed a per-job profile path and must never be reused.
+pub fn is_cacheable_job_type(job_type: &str) -> bool {
+    matches!(job_type, "standard" | "pgo_optimize")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use schema::{CpuProfile, MemoryProfile, StorageProfile};
 
-    #[test]
-    fn test_cache_key_consistency() {
-        let hw = r#"{"cpu":{"flags":["avx2"]}}"#;
-        let proj = "https://github.com/example/project";
-        let git_ref = "main";
-        
-        let key1 = compute_cache_key(hw, proj, git_ref, None, None, None);
-        let key2 = compute_cache_key(hw, proj, git_ref, None, None, None);
-        assert_eq!(key1, key2);
+    fn hw(flags: &[&str], bandwidth: f64) -> HardwareProfile {
+        HardwareProfile {
+            cpu: CpuProfile {
+                flags: flags.iter().map(|s| s.to_string()).collect(),
+                cache_topology: "L1:32KB".to_string(),
+                core_count: 4,
+                ..Default::default()
+            },
+            memory: MemoryProfile {
+                total_bytes: 8 << 30,
+                available_bytes: 1 << 30,
+                bandwidth_mbs: bandwidth,
+                ..Default::default()
+            },
+            storage: StorageProfile {
+                io_uring: false,
+                o_direct: true,
+                read_speed_mbs: 450.0,
+                write_speed_mbs: 400.0,
+            },
+            ..Default::default()
+        }
+    }
+
+    fn base<'a>(hardware: HardwareProfile) -> CacheKeyInput<'a> {
+        CacheKeyInput {
+            backend: "rust",
+            tool_versions: "rustc 1.0.0",
+            job_type: "standard",
+            pgo_profile_sha256: None,
+            project: "https://example.com/p.git",
+            resolved_commit: "0123456789abcdef0123456789abcdef01234567",
+            rustflags: "-C target-cpu=native",
+            features: vec!["a", "b"],
+            env: BTreeMap::new(),
+            hardware: normalize_hardware(&hardware),
+            target: None,
+            binary: None,
+            package: None,
+        }
     }
 
     #[test]
-    fn test_cache_key_different_hardware() {
-        let hw1 = r#"{"cpu":{"flags":["avx2"]}}"#;
-        let hw2 = r#"{"cpu":{"flags":[]}}"#;
-        let proj = "https://github.com/example/project";
-        let git_ref = "main";
-        
-        let key1 = compute_cache_key(hw1, proj, git_ref, None, None, None);
-        let key2 = compute_cache_key(hw2, proj, git_ref, None, None, None);
-        assert_ne!(key1, key2);
+    fn test_cache_key_deterministic_and_feature_order_independent() {
+        let a = base(hw(&["avx2"], 1.0));
+        let mut b = base(hw(&["avx2"], 1.0));
+        b.features = vec!["b", "a"];
+        assert_eq!(compute_cache_key(&a), compute_cache_key(&b));
     }
 
     #[test]
-    fn test_cache_key_binary_variations() {
-        let hw = r#"{"cpu":{"flags":["avx2"]}}"#;
-        let proj = "https://github.com/example/project";
-        let git_ref = "main";
-        
-        let key_none = compute_cache_key(hw, proj, git_ref, None, None, None);
-        let key_empty = compute_cache_key(hw, proj, git_ref, Some(""), None, None);
-        let key_server = compute_cache_key(hw, proj, git_ref, Some("server"), None, None);
-        
-        assert_ne!(key_none, key_server);
-        assert_ne!(key_empty, key_server);
-        assert_ne!(key_none, key_empty);
+    fn test_cache_key_ignores_benchmark_noise() {
+        let a = base(hw(&["avx2"], 10_000.0));
+        let b = base(hw(&["avx2"], 10_100.0));
+        assert_eq!(compute_cache_key(&a), compute_cache_key(&b));
     }
 
     #[test]
-    fn test_cache_key_package_variations() {
-        let hw = r#"{"cpu":{"flags":["avx2"]}}"#;
-        let proj = "https://github.com/example/project";
-        let git_ref = "main";
-        
-        let key_none = compute_cache_key(hw, proj, git_ref, None, None, None);
-        let key_server = compute_cache_key(hw, proj, git_ref, None, Some("server"), None);
-        assert_ne!(key_none, key_server);
-
-        let key_bin_none = compute_cache_key(hw, proj, git_ref, None, None, None);
-        let key_bin_probe = compute_cache_key(hw, proj, git_ref, Some("probe"), None, None);
-        assert_ne!(key_bin_none, key_bin_probe);
-
-        let key_empty = compute_cache_key(hw, proj, git_ref, None, Some(""), None);
-        assert_ne!(key_none, key_empty);
+    fn test_cache_key_changes_with_every_input() {
+        let k = compute_cache_key(&base(hw(&["avx2"], 1.0)));
+        let variants: Vec<Box<dyn Fn(&mut CacheKeyInput)>> = vec![
+            Box::new(|i| i.backend = "c"),
+            Box::new(|i| i.tool_versions = "rustc 1.0.1"),
+            Box::new(|i| i.job_type = "pgo_optimize"),
+            Box::new(|i| i.pgo_profile_sha256 = Some("ff")),
+            Box::new(|i| i.project = "https://example.com/q.git"),
+            Box::new(|i| i.resolved_commit = "1111111111111111111111111111111111111111"),
+            // A bandwidth-dependent koval.toml rule shows up as different flags.
+            Box::new(|i| i.rustflags = "-C target-cpu=native -C opt-level=3"),
+            Box::new(|i| i.features = vec!["a"]),
+            Box::new(|i| {
+                i.env.insert("FOO", "1");
+            }),
+            Box::new(|i| i.hardware = normalize_hardware(&hw(&[], 1.0))),
+            Box::new(|i| i.target = Some("i686-unknown-linux-musl")),
+            Box::new(|i| i.target = Some("")),
+            Box::new(|i| i.binary = Some("server")),
+            Box::new(|i| i.binary = Some("")),
+            Box::new(|i| i.package = Some("server")),
+        ];
+        for (n, f) in variants.iter().enumerate() {
+            let mut i = base(hw(&["avx2"], 1.0));
+            f(&mut i);
+            assert_ne!(k, compute_cache_key(&i), "variant {} did not change the key", n);
+        }
     }
 
     #[test]
-    fn test_cache_key_target_variations() {
-        let hw = r#"{"cpu":{"flags":["avx2"]}}"#;
-        let proj = "https://github.com/example/project";
-        let git_ref = "main";
-
-        // 11. Same inputs including target: None -> same key
-        let key1 = compute_cache_key(hw, proj, git_ref, None, None, None);
-        let key2 = compute_cache_key(hw, proj, git_ref, None, None, None);
-        assert_eq!(key1, key2);
-
-        // 12. target: None vs target: Some("aarch64-unknown-linux-gnu") -> different keys
-        let key_aarch64 = compute_cache_key(hw, proj, git_ref, None, None, Some("aarch64-unknown-linux-gnu"));
-        assert_ne!(key1, key_aarch64);
-
-        // 13. target: None vs target: Some("") -> different keys
-        let key_empty = compute_cache_key(hw, proj, git_ref, None, None, Some(""));
-        assert_ne!(key1, key_empty);
+    fn test_instrumented_builds_are_not_cacheable() {
+        assert!(is_cacheable_job_type("standard"));
+        assert!(is_cacheable_job_type("pgo_optimize"));
+        assert!(!is_cacheable_job_type("pgo_instrument"));
     }
 }

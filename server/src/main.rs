@@ -434,10 +434,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_e2e_build_cache_behaviors() {
-        let (app, conn_mutex, _queue, _rx) = build_test_router();
+    async fn test_e2e_build_never_returns_existing_job_id() {
+        // The build cache is consulted by the worker after the ref has been
+        // resolved to a commit. The /build route must always create a new job
+        // owned by the caller and never hand out the id of an existing job.
+        let (app, _conn_mutex, _queue, _rx) = build_test_router();
 
-        // 1. Submit initial request
         let payload = r#"{
             "project": "https://github.com/example/cachetest",
             "git_ref": "v1.1",
@@ -449,98 +451,22 @@ mod tests {
             }
         }"#;
 
-        let req1 = Request::builder()
-            .method("POST")
-            .uri("/build")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, "Bearer test_bearer")
-            .body(Body::from(payload))
-            .unwrap();
-
-        let res1 = app.clone().oneshot(req1).await.unwrap();
-        assert_eq!(res1.status(), StatusCode::ACCEPTED);
-
-        let body_bytes = axum::body::to_bytes(res1.into_body(), usize::MAX).await.unwrap();
-        let body_json: Value = serde_json::from_slice(&body_bytes).unwrap();
-        let job_id1 = body_json["id"].as_str().unwrap().to_string();
-
-        // Create the temp artifacts directory
-        let temp_dir = std::env::temp_dir().join("artifacts");
-        std::fs::create_dir_all(&temp_dir).unwrap();
-        let dummy_archive = temp_dir.join(format!("{}.tar.gz", job_id1));
-        std::fs::write(&dummy_archive, b"dummy compiled binaries content").unwrap();
-
-        // Register done state and artifact in DB
-        {
-            let conn = conn_mutex.lock().unwrap();
-            db::update_job_status(&conn, &job_id1, "done", None, Some("2026-05-17T17:00:00Z"), None).unwrap();
-            db::insert_artifact(&conn, &job_id1, &dummy_archive.to_string_lossy(), 100, "dummysha").unwrap();
-
-            // Compute cache key and insert cache entry
-            let hardware = schema::HardwareProfile {
-                cpu: schema::CpuProfile {
-                    flags: vec!["avx2".to_string()],
-                    cache_topology: "L1:32KB".to_string(),
-                    core_count: 4,
-                    ..Default::default()
-                },
-                memory: schema::MemoryProfile {
-                    total_bytes: 8589934592,
-                    available_bytes: 4294967296,
-                    bandwidth_mbs: 12000.0,
-                    ..Default::default()
-                },
-                storage: schema::StorageProfile {
-                    io_uring: false,
-                    o_direct: true,
-                    read_speed_mbs: 450.0,
-                    write_speed_mbs: 400.0,
-                },
-                gpu: schema::GpuProfile { devices: vec![] },
-                ..Default::default()
-            };
-            let hw_str = serde_json::to_string(&hardware).unwrap();
-            let cache_key = crate::cache::compute_cache_key(&hw_str, "https://github.com/example/cachetest", "v1.1", None, None, None);
-            db::insert_cache_entry(&conn, &cache_key, &job_id1, "2026-05-17T17:00:00Z").unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/build")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::from(payload))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::ACCEPTED);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let json: Value = serde_json::from_slice(&body).unwrap();
+            ids.push(json["id"].as_str().unwrap().to_string());
         }
-
-        // 2. Submit identical request -> must hit build cache!
-        let req2 = Request::builder()
-            .method("POST")
-            .uri("/build")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, "Bearer test_bearer")
-            .body(Body::from(payload))
-            .unwrap();
-
-        let res2 = app.clone().oneshot(req2).await.unwrap();
-        assert_eq!(res2.status(), StatusCode::ACCEPTED);
-
-        let body_bytes2 = axum::body::to_bytes(res2.into_body(), usize::MAX).await.unwrap();
-        let body_json2: Value = serde_json::from_slice(&body_bytes2).unwrap();
-        let job_id2 = body_json2["id"].as_str().unwrap().to_string();
-
-        assert_eq!(job_id1, job_id2); // CACHE HIT!
-
-        // 3. Remove physical archive -> must miss cache due to missing file fallback!
-        std::fs::remove_file(&dummy_archive).unwrap();
-
-        let req3 = Request::builder()
-            .method("POST")
-            .uri("/build")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, "Bearer test_bearer")
-            .body(Body::from(payload))
-            .unwrap();
-
-        let res3 = app.clone().oneshot(req3).await.unwrap();
-        assert_eq!(res3.status(), StatusCode::ACCEPTED);
-
-        let body_bytes3 = axum::body::to_bytes(res3.into_body(), usize::MAX).await.unwrap();
-        let body_json3: Value = serde_json::from_slice(&body_bytes3).unwrap();
-        let job_id3 = body_json3["id"].as_str().unwrap().to_string();
-
-        assert_ne!(job_id1, job_id3); // CACHE MISS (file deleted)!
+        assert_ne!(ids[0], ids[1]);
     }
 
     #[tokio::test]
@@ -628,7 +554,7 @@ mod tests {
         let res = app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
-        // 26. Two identical POST /build requests (same hardware, project, git_ref, binary, package) -> cache hit
+        // 26. Two identical POST /build requests -> two distinct jobs (cache is resolved in the worker)
         let payload_cache = r#"{
             "project": "https://github.com/example/cachepkg",
             "git_ref": "v2.0",
@@ -660,40 +586,15 @@ mod tests {
         let dummy_archive = temp_dir.join(format!("{}.tar.gz", job_id1));
         std::fs::write(&dummy_archive, b"dummy compiled binaries content").unwrap();
 
-        // Register done state and artifact in DB, and cache entry
+        // Register done state and artifact in DB
         {
             let conn = conn_mutex.lock().unwrap();
             db::update_job_status(&conn, &job_id1, "done", None, Some("2026-05-17T17:00:00Z"), None).unwrap();
             db::insert_artifact(&conn, &job_id1, &dummy_archive.to_string_lossy(), 100, "dummysha").unwrap();
 
-            let hardware = schema::HardwareProfile {
-                cpu: schema::CpuProfile {
-                    flags: vec!["avx2".to_string()],
-                    cache_topology: "L1:32KB".to_string(),
-                    core_count: 4,
-                    ..Default::default()
-                },
-                memory: schema::MemoryProfile {
-                    total_bytes: 8589934592,
-                    available_bytes: 4294967296,
-                    bandwidth_mbs: 12000.0,
-                    ..Default::default()
-                },
-                storage: schema::StorageProfile {
-                    io_uring: false,
-                    o_direct: true,
-                    read_speed_mbs: 450.0,
-                    write_speed_mbs: 400.0,
-                },
-                gpu: schema::GpuProfile { devices: vec![] },
-                ..Default::default()
-            };
-            let hw_str = serde_json::to_string(&hardware).unwrap();
-            let cache_key = crate::cache::compute_cache_key(&hw_str, "https://github.com/example/cachepkg", "v2.0", None, Some("core"), None);
-            db::insert_cache_entry(&conn, &cache_key, &job_id1, "2026-05-17T17:00:00Z").unwrap();
         }
 
-        // Send second identical request -> cache hit
+        // Send second identical request
         let req2 = Request::builder()
             .method("POST")
             .uri("/build")
@@ -707,7 +608,7 @@ mod tests {
         let json2: Value = serde_json::from_slice(&bytes2).unwrap();
         let job_id2 = json2["id"].as_str().unwrap().to_string();
 
-        assert_eq!(job_id1, job_id2); // CACHE HIT!
+        assert_ne!(job_id1, job_id2); // the route never hands out an existing job id
         std::fs::remove_file(&dummy_archive).unwrap();
     }
 
@@ -1012,7 +913,7 @@ mod tests {
         let json_std: Value = serde_json::from_slice(&bytes_std).unwrap();
         let std_job_id = json_std["id"].as_str().unwrap().to_string();
 
-        // Create standard artifact and populate cache
+        // Create standard artifact
         let temp_dir = std::env::temp_dir().join("artifacts");
         std::fs::create_dir_all(&temp_dir).unwrap();
         let dummy_archive = temp_dir.join(format!("{}.tar.gz", std_job_id));
@@ -1023,31 +924,6 @@ mod tests {
             db::update_job_status(&conn, &std_job_id, "done", None, Some("2026-05-17T17:00:00Z"), None).unwrap();
             db::insert_artifact(&conn, &std_job_id, &dummy_archive.to_string_lossy(), 100, "dummysha").unwrap();
 
-            let hardware = schema::HardwareProfile {
-                cpu: schema::CpuProfile {
-                    flags: vec!["avx2".to_string()],
-                    cache_topology: "L1:32KB".to_string(),
-                    core_count: 4,
-                    ..Default::default()
-                },
-                memory: schema::MemoryProfile {
-                    total_bytes: 8589934592,
-                    available_bytes: 4294967296,
-                    bandwidth_mbs: 12000.0,
-                    ..Default::default()
-                },
-                storage: schema::StorageProfile {
-                    io_uring: false,
-                    o_direct: true,
-                    read_speed_mbs: 450.0,
-                    write_speed_mbs: 400.0,
-                },
-                gpu: schema::GpuProfile { devices: vec![] },
-                ..Default::default()
-            };
-            let hw_str = serde_json::to_string(&hardware).unwrap();
-            let cache_key = crate::cache::compute_cache_key(&hw_str, "https://github.com/example/pgotest", "v1.0", None, None, None);
-            db::insert_cache_entry(&conn, &cache_key, &std_job_id, "2026-05-17T17:00:00Z").unwrap();
         }
 
         // Request instrumented build - must NOT hit cache

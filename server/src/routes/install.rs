@@ -127,48 +127,8 @@ pub async fn forge_install_handler(
         }
     }
 
-    // 2. Build Cache Lookup
-    let hardware_json = serde_json::to_string(&hardware).unwrap_or_default();
-    let cache_key = crate::cache::compute_cache_key(
-        &hardware_json,
-        &params.project,
-        &params.git_ref,
-        params.binary.as_deref(),
-        params.package.as_deref(),
-        None,
-    );
-
-    let mut cache_hit = false;
-    let mut cached_id = String::new();
-    let mut cached_sha = String::new();
-
-    {
-        let conn = state.conn.lock().unwrap();
-        if let Ok(Some(job_id)) = db::get_cache_entry(&conn, &cache_key) {
-            if let Ok(Some(job_status)) = db::get_job_status(&conn, &job_id) {
-                if job_status.status == "done" {
-                    if let Ok(Some((file_path, _, sha256))) = db::get_artifact(&conn, &job_id) {
-                        let path = std::path::Path::new(&file_path);
-                        if path.exists() {
-                            cache_hit = true;
-                            cached_id = job_id;
-                            cached_sha = sha256;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if cache_hit {
-        let download_url = format!("/build/{}/binary", cached_id);
-        let response_body = serde_json::json!({
-            "status": "cached",
-            "download_url": download_url,
-            "sha256": cached_sha
-        });
-        return (StatusCode::OK, Json(response_body)).into_response();
-    }
+    // 2. The build cache is consulted by the worker after the ref has been
+    //    resolved, so a cached result shows up as a job that finishes at once.
 
     // 3. Create job entity (for cache miss)
     let job_id = Uuid::new_v4().to_string();

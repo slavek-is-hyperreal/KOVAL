@@ -119,7 +119,7 @@ pub fn process_job(
     }
 
     // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
-    let _resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
+    let resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
         Ok(sha) => sha,
         Err(err) => return fail_job(&err),
     };
@@ -158,6 +158,7 @@ pub fn process_job(
 
     // 6. Run Cargo Build compilation based on build mode
     let mut rustflags = build_config.rustflags.clone();
+    let mut pgo_profile_sha256: Option<String> = None;
     if job.job_type == "pgo_instrument" {
         let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
         if !rustflags.is_empty() {
@@ -191,11 +192,56 @@ pub fn process_job(
             return fail_job(&format!("Merged profile data at {} does not exist", merged_path.display()));
         }
 
+        pgo_profile_sha256 = match sha256_file(&merged_path) {
+            Ok(h) => Some(h),
+            Err(e) => return fail_job(&format!("Failed to hash merged PGO profile: {}", e)),
+        };
+
         let opt_flags = crate::pgo::optimize_flags(&merged_path);
         if !rustflags.is_empty() {
             rustflags.push(' ');
         }
         rustflags.push_str(&opt_flags.join(" "));
+    }
+
+    // 5.5. Build cache lookup, keyed on the resolved commit and the
+    // effective build configuration (not on mutable request fields).
+    let tool_versions = toolchain_versions(&build_dir);
+    let cache_key = {
+        let input = crate::cache::CacheKeyInput {
+            backend: "rust",
+            tool_versions: &tool_versions,
+            job_type: &job.job_type,
+            pgo_profile_sha256: pgo_profile_sha256.as_deref(),
+            project: &job.project,
+            resolved_commit: &resolved_sha,
+            rustflags: &build_config.rustflags,
+            features: build_config.features.iter().map(|s| s.as_str()).collect(),
+            env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
+            hardware: crate::cache::normalize_hardware(&job.hardware),
+            target: job.target.as_deref(),
+            binary: job.binary.as_deref(),
+            package: job.package.as_deref(),
+        };
+        crate::cache::compute_cache_key(&input)
+    };
+    let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
+
+    if cacheable {
+        let cached = {
+            let conn = conn_mutex.lock().unwrap();
+            lookup_cached_artifact(&conn, &cache_key)
+        };
+        if let Some((cached_path, cached_sha)) = cached {
+            // Serve a copy under this job's own id, so that job ids of other
+            // tokens are never handed out.
+            let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
+            if std::fs::copy(&cached_path, &archive_path).is_ok() {
+                let file_size = archive_path.metadata()?.len();
+                std::fs::remove_dir_all(&build_dir).ok();
+                return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None);
+            }
+        }
     }
 
     let features_joined = build_config.features.join(",");
@@ -361,65 +407,111 @@ pub fn process_job(
         }
 
         // 8. Calculate SHA256 of the created artifact
-        let mut file = File::open(&archive_path)?;
-        let mut sha_hasher = Sha256::new();
-        let mut buffer = [0; 4096];
-        loop {
-            let bytes_read = file.read(&mut buffer)?;
-            if bytes_read == 0 {
-                break;
-            }
-            sha_hasher.update(&buffer[..bytes_read]);
-        }
-        let sha256_hash = format!("{:x}", sha_hasher.finalize());
+        let sha256_hash = sha256_file(&archive_path)?;
         let file_size = archive_path.metadata()?.len();
 
-        // 9. Store artifact record, build cache entry, and transition to done
-        let finished_str = Utc::now().to_rfc3339();
-        let webhooks = {
-            let conn = conn_mutex.lock().unwrap();
-            db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
-        };
-
-        let hardware_json = serde_json::to_string(&job.hardware).unwrap_or_default();
-        let cache_key = crate::cache::compute_cache_key(
-            &hardware_json,
-            &job.project,
-            &job.git_ref,
-            job.binary.as_deref(),
-            job.package.as_deref(),
-            job.target.as_deref(),
-        );
-
-        {
-            let conn = conn_mutex.lock().unwrap();
-            db::insert_artifact(&conn, &job.id, &archive_path.to_string_lossy(), file_size, &sha256_hash)?;
-            db::insert_cache_entry(&conn, &cache_key, &job.id, &finished_str)?;
-            db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
-        }
-
-        // Trigger Webhook Delivery
-        let payload = schema::WebhookPayload {
-            job_id: job.id.clone(),
-            status: "done".to_string(),
-            finished_at: Some(finished_str),
-            project: job.project.clone(),
-            sha256: Some(sha256_hash),
-        };
-
-        if !webhooks.is_empty() {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    crate::webhook::deliver(payload, webhooks).await;
-                });
-            } else {
-                eprintln!("Failed to get Tokio handle for webhook delivery");
-            }
-        }
+        // 9. Store artifact record (and cache entry), transition to done
+        std::fs::remove_dir_all(&build_dir).ok();
+        let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
+        return finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry);
     }
 
     // 10. Clean up workspace directory
     std::fs::remove_dir_all(&build_dir).ok();
+    Ok(())
+}
+
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Toolchain identification for the cache key. Run inside the project
+/// directory so that a `rust-toolchain(.toml)` file is taken into account.
+fn toolchain_versions(project_dir: &Path) -> String {
+    let mut out = String::new();
+    for tool in ["rustc", "cargo"] {
+        let version = Command::new(tool)
+            .arg("-vV")
+            .current_dir(project_dir)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        out.push_str(tool);
+        out.push('=');
+        out.push_str(&version);
+        out.push('\n');
+    }
+    out
+}
+
+/// Returns (artifact path, sha256) of a finished cached build, if any.
+fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String)> {
+    let job_id = db::get_cache_entry(conn, cache_key).ok()??;
+    let status = db::get_job_status(conn, &job_id).ok()??;
+    if status.status != "done" {
+        return None;
+    }
+    let (file_path, _, sha) = db::get_artifact(conn, &job_id).ok()??;
+    let path = PathBuf::from(file_path);
+    if path.is_file() {
+        Some((path, sha))
+    } else {
+        None
+    }
+}
+
+fn finish_job_done(
+    conn_mutex: &Arc<Mutex<Connection>>,
+    job: &Job,
+    archive_path: &Path,
+    file_size: u64,
+    sha256_hash: String,
+    cache_key: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let finished_str = Utc::now().to_rfc3339();
+    let webhooks = {
+        let conn = conn_mutex.lock().unwrap();
+        db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
+    };
+
+    {
+        let conn = conn_mutex.lock().unwrap();
+        db::insert_artifact(&conn, &job.id, &archive_path.to_string_lossy(), file_size, &sha256_hash)?;
+        if let Some(key) = cache_key {
+            db::insert_cache_entry(&conn, key, &job.id, &finished_str)?;
+        }
+        db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
+    }
+
+    let payload = schema::WebhookPayload {
+        job_id: job.id.clone(),
+        status: "done".to_string(),
+        finished_at: Some(finished_str),
+        project: job.project.clone(),
+        sha256: Some(sha256_hash),
+    };
+
+    if !webhooks.is_empty() {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                crate::webhook::deliver(payload, webhooks).await;
+            });
+        } else {
+            eprintln!("Failed to get Tokio handle for webhook delivery");
+        }
+    }
     Ok(())
 }
 
@@ -991,6 +1083,37 @@ mod tests {
         assert!(fetch_source(&url, "no-such-branch", &d4).is_err());
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_lookup_cached_artifact_requires_done_job_and_file() {
+        use uuid::Uuid;
+        let conn = db::init_db(":memory:").unwrap();
+        let token_id = db::insert_token(&conn, "$2b$12$x", "t", "2026-12-17T00:00:00Z").unwrap();
+        let hw = schema::HardwareProfile::default();
+        db::insert_job(&conn, "job-a", token_id, "p", "main", &hw, "2026-12-17T00:00:00Z", "standard", None).unwrap();
+
+        let dir = std::env::temp_dir().join(format!("koval_cache_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("job-a.tar.gz");
+        std::fs::write(&archive, b"artifact").unwrap();
+        db::insert_artifact(&conn, "job-a", &archive.to_string_lossy(), 8, "abc").unwrap();
+        db::insert_cache_entry(&conn, "key", "job-a", "2026-12-17T00:00:00Z").unwrap();
+
+        // Not done yet -> miss.
+        assert!(lookup_cached_artifact(&conn, "key").is_none());
+
+        db::update_job_status(&conn, "job-a", "done", None, Some("2026-12-17T00:01:00Z"), None).unwrap();
+        let (path, sha) = lookup_cached_artifact(&conn, "key").expect("cache hit");
+        assert_eq!(path, archive);
+        assert_eq!(sha, "abc");
+
+        // Unknown key -> miss; missing file -> miss.
+        assert!(lookup_cached_artifact(&conn, "other").is_none());
+        std::fs::remove_file(&archive).unwrap();
+        assert!(lookup_cached_artifact(&conn, "key").is_none());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

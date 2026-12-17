@@ -21,9 +21,11 @@ To ensure fair resource sharing, the API enforces a sliding-window rate limit (t
 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
-- **Cache Key**: A deterministic SHA-256 hash computed from the target `hardware` profile, `project` git URL, `git_ref` revision, optional `package` target name, and optional `binary` target name.
-- **Cache Hit**: If a build request perfectly matches an existing cache key, the server checks the status of the cached job. If it is `done` and the physical `.tar.gz` archive is present on disk, the compilation is bypassed entirely and the server immediately returns `202 Accepted` along with the *cached* `job_id`.
-- **Cache Fallback**: If the cache check succeeds but the physical binary artifact was removed or deleted from the server's filesystem, Koval ignores the cache entry, queues a fresh compilation job, and registers the newly generated artifact upon completion.
+- **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
+- **Cache Key**: SHA-256 of a canonical JSON document containing the build backend, toolchain versions (`rustc -vV`, `cargo -vV` in the project directory), job type, PGO profile hash (for `pgo_optimize`), project URL, the **resolved commit SHA**, the effective `RUSTFLAGS`/features/environment produced by the `koval.toml` rules, the hardware profile without noisy benchmark fields, target, binary and package.
+- **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
+- **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
+- **Cache Fallback**: if the cached archive is missing on disk, the job is built normally and its artifact replaces the cache entry.
 
 ---
 
@@ -577,7 +579,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and either returns an instant cached binary download URL or registers and enqueues a new compilation job.
+Accepts a hardware profile from the client probe and enqueues a build job. If an identical build is cached, the worker finishes the job immediately from the cache.
 
 ##### Request Headers
 - `Authorization: Bearer koval_tkn_default_admin` (Required)
@@ -596,14 +598,6 @@ JSON object representing the `HardwareProfile` collected by the client probe.
   {
     "status": "building",
     "job_id": "9d219895-63e6-4458-ae43-ecdda3afc5f1"
-  }
-  ```
-- **200 OK (Cache Hit)**: Cached build found.
-  ```json
-  {
-    "status": "cached",
-    "download_url": "/build/dc989442-a8a0-4aa5-a59c-43ce508c0ac7/binary",
-    "sha256": "4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e"
   }
   ```
 - **401 Unauthorized**: Missing or invalid Bearer token.
