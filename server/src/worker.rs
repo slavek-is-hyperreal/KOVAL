@@ -113,30 +113,16 @@ pub fn process_job(
         return fail_job(&err);
     }
 
-    // 2. Clone Git Repository
-    let clone_status = Command::new("git")
-        .args(["clone", "--depth=1", &job.project, &build_dir.to_string_lossy()])
-        .status();
-
-    match clone_status {
-        Ok(status) if status.success() => {}
-        _ => return fail_job("Failed to git clone project repository"),
-    }
-
-    // 2.5. Validate git_ref
+    // 2. Validate git_ref before any network access
     if let Err(err) = validate_git_ref(&job.git_ref) {
         return fail_job(&err);
     }
 
-    // 3. Checkout requested branch/commit
-    let checkout_status = Command::new("git")
-        .args(["-C", &build_dir.to_string_lossy(), "checkout", "--", &job.git_ref])
-        .status();
-
-    match checkout_status {
-        Ok(status) if status.success() => {}
-        _ => return fail_job(&format!("Failed to checkout git ref: {}", job.git_ref)),
-    }
+    // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
+    let _resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
+        Ok(sha) => sha,
+        Err(err) => return fail_job(&err),
+    };
 
     // 4. Parse koval.toml and evaluate Build Configuration
     let koval_toml_path = build_dir.join("koval.toml");
@@ -602,6 +588,46 @@ pub fn run_cargo_build(
     }
 }
 
+/// Fetches `git_ref` (branch, tag or commit SHA) of `url` into `dest` and
+/// returns the resolved commit SHA of the checked-out tree.
+pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, String> {
+    let dest_str = dest.to_string_lossy().to_string();
+    let clone_status = Command::new("git")
+        .args(["clone", "--depth=1", url, &dest_str])
+        .status();
+    match clone_status {
+        Ok(status) if status.success() => {}
+        _ => return Err("Failed to git clone project repository".to_string()),
+    }
+
+    let checkout_status = Command::new("git")
+        .args(["-C", &dest_str, "checkout", "--", git_ref])
+        .status();
+    match checkout_status {
+        Ok(status) if status.success() => {}
+        _ => return Err(format!("Failed to checkout git ref: {}", git_ref)),
+    }
+
+    resolve_head(dest)
+}
+
+fn resolve_head(dest: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dest)
+        .args(["rev-parse", "--verify", "HEAD^{commit}"])
+        .output()
+        .map_err(|e| format!("Failed to run git rev-parse: {}", e))?;
+    if !output.status.success() {
+        return Err("Failed to resolve checked-out commit".to_string());
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if sha.len() < 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Unexpected output from git rev-parse".to_string());
+    }
+    Ok(sha)
+}
+
 pub fn truncate_stderr(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().collect();
     let was_truncated_by_lines = lines.len() > 100;
@@ -878,6 +904,67 @@ mod tests {
         assert!(validate_project_url("not-a-url").is_err());
         // Check case-insensitivity
         assert!(validate_project_url("HTTPS://github.com/user/repo").is_ok());
+    }
+
+    fn make_two_branch_repo(root: &std::path::Path) -> (std::path::PathBuf, String, String) {
+        use std::process::Command;
+        let src = root.join("src_repo");
+        std::fs::create_dir_all(&src).unwrap();
+        let git = |args: &[&str]| {
+            let st = Command::new("git").args(args).current_dir(&src).status().unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        let head = || {
+            let out = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&src).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "Test User"]);
+        git(&["config", "user.email", "test@example.com"]);
+        std::fs::write(src.join("file.txt"), b"main 1").unwrap();
+        git(&["add", "file.txt"]);
+        git(&["commit", "-q", "-m", "main 1"]);
+        let first = head();
+        std::fs::write(src.join("file.txt"), b"main 2").unwrap();
+        git(&["commit", "-q", "-am", "main 2"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        std::fs::write(src.join("file.txt"), b"feature").unwrap();
+        git(&["commit", "-q", "-am", "feature"]);
+        let feature = head();
+        git(&["checkout", "-q", "main"]);
+        (src, first, feature)
+    }
+
+    #[test]
+    fn test_fetch_source_resolves_branch_and_commit() {
+        use uuid::Uuid;
+        let root = std::env::temp_dir().join(format!("git_fetch_test_{}", Uuid::new_v4()));
+        let (src, first_sha, feature_sha) = make_two_branch_repo(&root);
+        let url = format!("file://{}", src.to_string_lossy());
+
+        // Default branch by name.
+        let d1 = root.join("d1");
+        let sha = fetch_source(&url, "main", &d1).expect("fetching main must succeed");
+        assert_eq!(std::fs::read_to_string(d1.join("file.txt")).unwrap(), "main 2");
+        assert_eq!(sha.len(), 40);
+
+        // Non-default branch.
+        let d2 = root.join("d2");
+        let sha = fetch_source(&url, "feature", &d2).expect("fetching feature must succeed");
+        assert_eq!(sha, feature_sha);
+        assert_eq!(std::fs::read_to_string(d2.join("file.txt")).unwrap(), "feature");
+
+        // An older commit by full SHA.
+        let d3 = root.join("d3");
+        let sha = fetch_source(&url, &first_sha, &d3).expect("fetching a commit SHA must succeed");
+        assert_eq!(sha, first_sha);
+        assert_eq!(std::fs::read_to_string(d3.join("file.txt")).unwrap(), "main 1");
+
+        // Unknown ref fails cleanly.
+        let d4 = root.join("d4");
+        assert!(fetch_source(&url, "no-such-branch", &d4).is_err());
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
