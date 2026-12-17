@@ -34,6 +34,11 @@ as_svc mkdir -m 0700 "$J"
 for f in vmlinux rootfs.squashfs ctl.img out.img; do as_svc touch "$J/$f"; done
 as_svc ln -s /etc/shadow "$J/in.img"
 [ "$(jail run $U 10 1 128)" = 13 ] && ok "symlink to /etc/shadow refused" || bad "symlink"
+rm -f -- "$J"/in.img
+# A hard link to a root-only file cannot even be created by the service user
+# (fs.protected_hardlinks=1), so the helper never sees one.
+as_svc ln /etc/shadow "$J/in.img" 2>/dev/null && bad "service user could hard-link /etc/shadow" \
+    || ok "hard link to /etc/shadow impossible for the service user"
 rm -f -- "$J"/vmlinux "$J"/rootfs.squashfs "$J"/ctl.img "$J"/out.img "$J"/in.img; rmdir "$J"
 
 # 3. Hello world through the real sandbox.
@@ -51,7 +56,11 @@ as_svc truncate -s 16M "$J/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "
 # Large sparse images, as real jobs use: copies must stay sparse.
 as_svc truncate -s 8G "$J/in.img";  as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J/in.img"
 as_svc truncate -s 2G "$J/out.img"
+t0=$(date +%s)
 rc=$(jail run $H 60 1 256)
+elapsed=$(( $(date +%s) - t0 ))
+[ "$elapsed" -le 20 ] && ok "job with 8 GiB sparse input finished in ${elapsed}s" \
+    || bad "job took ${elapsed}s (sparse copies should take well under 20s)"
 if [ "$rc" = 0 ]; then
     as_svc mkdir "$W/out" "$W/meta"
     if as_svc python3 -I "$HERE/extract-output.py" "$J/out.img" "$W/out" "$W/meta" >/dev/null \
@@ -67,7 +76,8 @@ out_size=$(stat -c %s "$J/out.img"); out_used=$(du -k "$J/out.img" | cut -f1)
 [ "$out_size" = $((2 * 1024 * 1024 * 1024)) ] && [ "$out_used" -lt 262144 ] \
     && ok "output disk returned sparse with exact size ($out_used KiB used)" \
     || bad "output disk size $out_size, $out_used KiB used"
-[ -z "$(ls "$CHROOT_BASE/firecracker" 2>/dev/null)" ] && ok "jail cleaned up" || bad "jail left behind"
+[ -z "$(ls "$CHROOT_BASE/firecracker" 2>/dev/null)" ] && [ -z "$(ls "$CHROOT_BASE/staging" 2>/dev/null)" ] \
+    && ok "jail and staging cleaned up" || bad "jail or staging left behind"
 [ ! -d /sys/fs/cgroup/koval/$H ] && ok "cgroup cleaned up" || bad "cgroup left behind"
 echo "job files kept for inspection: $J and $W"
 echo "PASS=$pass FAIL=$fail"

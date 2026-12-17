@@ -72,6 +72,8 @@ for f in "${FILES[@]}"; do
     as_service test -f "$JOB_DIR/$f" || die "$f missing"
 done
 
+STAGE="$CHROOT_BASE/staging/$JOB_ID"
+
 # Allocate a per-job uid slot; the lock is held for the lifetime of this process.
 mkdir -p "$SLOT_DIR"; chmod 700 "$SLOT_DIR"
 SLOT=""
@@ -93,6 +95,7 @@ cleanup() {
         rm -r --one-file-system -- "$CHROOT_BASE/firecracker/$JOB_ID" || true
     fi
     if [ -d "/sys/fs/cgroup/koval/$JOB_ID" ]; then rmdir "/sys/fs/cgroup/koval/$JOB_ID" 2>/dev/null || true; fi
+    if [ -d "$STAGE" ] && [ ! -L "$STAGE" ]; then rm -r --one-file-system -- "$STAGE" || true; fi
     exit "$rc"
 }
 trap cleanup EXIT
@@ -100,18 +103,30 @@ trap cleanup EXIT
 # Every level must be traversable by the job uid after the jailer drops privileges.
 install -d -o root -g root -m 0711 "$CHROOT_BASE/firecracker" "$CHROOT_BASE/firecracker/$JOB_ID"
 install -d -o "$JUID" -g "$JGID" -m 0700 "$JAIL_ROOT"
+# Fast, sparse-aware staging:
+#  1. root creates an empty staging dir owned by the service user;
+#  2. the service user copies its files in with cp --sparse=always
+#     (SEEK_HOLE: gigabytes of empty disk take no time);
+#  3. root takes the dir back (root:root 0700), so its entries can no longer
+#     change, then checks each entry (regular file, not a symlink, one link,
+#     bounded size) and renames it into the jail (same filesystem).
+# Hard links to other users' files cannot be planted: fs.protected_hardlinks
+# must be 1, checked below.
+[ "$(cat /proc/sys/fs/protected_hardlinks)" = 1 ] || die "fs.protected_hardlinks must be 1"
+[ ! -e "$STAGE" ] || die "staging dir for this job already exists"
+install -d -o root -g root -m 0711 "$CHROOT_BASE/staging"
+install -d -o "$SERVICE_USER" -g root -m 0700 "$STAGE"
 for f in "${FILES[@]}"; do
-    dst="$JAIL_ROOT/$f"
-    # Root creates the destination; the content is streamed by the service user.
-    install -o "$JUID" -g "$JGID" -m 0600 /dev/null "$dst"
-    # Disk images are sparse (an input disk has gigabytes of empty room for
-    # build output): copy with dd conv=sparse, then restore the exact size.
-    size=$(as_service stat -c %s -- "$JOB_DIR/$f") || die "cannot stat $f"
-    [[ "$size" =~ ^[0-9]+$ ]] && [ "$size" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
-    as_service head -c "$((MAX_IMAGE_BYTES + 1))" -- "$JOB_DIR/$f" \
-        | dd of="$dst" bs=1M conv=sparse,notrunc iflag=fullblock status=none || die "cannot read $f"
-    truncate -s "$size" -- "$dst"
-    [ "$(stat -c %s "$dst")" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
+    as_service cp --sparse=always --no-preserve=all -- "$JOB_DIR/$f" "$STAGE/$f" || die "cannot copy $f"
+done
+chown root:root "$STAGE"; chmod 0700 "$STAGE"
+for f in "${FILES[@]}"; do
+    src="$STAGE/$f"
+    [ -f "$src" ] && [ ! -L "$src" ] || die "$f is not a regular file"
+    [ "$(stat -c %h -- "$src")" = 1 ] || die "$f must not be hard-linked"
+    [ "$(stat -c %s -- "$src")" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
+    chown "$JUID:$JGID" -- "$src"; chmod 0600 -- "$src"
+    mv -T -- "$src" "$JAIL_ROOT/$f"
 done
 chmod 0400 "$JAIL_ROOT/vmlinux" "$JAIL_ROOT/rootfs.squashfs" "$JAIL_ROOT/ctl.img"
 
@@ -170,11 +185,15 @@ VM_PID=""
 # Return the output disk (the only data that leaves the VM). Root reads the
 # file inside its own jail; the write into the job directory runs as the
 # service user.
+# Root moves it into the (root-owned) staging dir and hands the file to the
+# service user, who copies it out sparse-aware; root never writes into the
+# job directory.
 OUT="$JAIL_ROOT/out.img"
 if [ -f "$OUT" ] && [ ! -L "$OUT" ] && [ "$(stat -c %s "$OUT")" -le "$MAX_IMAGE_BYTES" ]; then
-    out_size=$(stat -c %s -- "$OUT")
-    as_service sh -c 'dd of="$1" bs=1M conv=sparse status=none && truncate -s "$2" -- "$1"' \
-        sh "$JOB_DIR/out.img" "$out_size" < "$OUT" || rc=13
+    mv -T -- "$OUT" "$STAGE/out.img"
+    chown "$SERVICE_USER:root" -- "$STAGE/out.img"; chmod 0400 -- "$STAGE/out.img"
+    chmod 0711 "$STAGE"
+    as_service cp --sparse=always --no-preserve=all -- "$STAGE/out.img" "$JOB_DIR/out.img" || rc=13
 else
     rc=13
 fi
