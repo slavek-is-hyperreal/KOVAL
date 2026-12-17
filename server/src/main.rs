@@ -60,7 +60,7 @@ pub fn bootstrap_admin_token_with(
 
     let (admin_token, is_generated) = match env_token {
         Some(token) => (token, false),
-        None => (uuid::Uuid::new_v4().to_string(), true),
+        None => (auth::generate_token(), true),
     };
 
     // Persist the secret file first so a failure cannot leave an admin nobody can use.
@@ -77,12 +77,12 @@ pub fn bootstrap_admin_token_with(
         None
     };
 
-    let hashed = auth::hash_token(&admin_token)?;
-    db::insert_admin_token(
+    auth::store_token(
         conn,
-        &hashed,
+        &admin_token,
         "Default Admin Token",
         &chrono::Utc::now().to_rfc3339(),
+        true,
     )?;
 
     if is_generated {
@@ -1197,7 +1197,7 @@ mod tests {
         let conn2 = db::init_db(":memory:").unwrap();
 
         let generated_token = bootstrap_admin_token(&conn2).unwrap().unwrap();
-        assert!(uuid::Uuid::parse_str(&generated_token).is_ok());
+        assert!(generated_token.starts_with("koval_"));
 
         let authenticated_token2 = auth::authenticate_and_rate_limit(
             &conn2,

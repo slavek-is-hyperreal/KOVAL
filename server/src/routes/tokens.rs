@@ -4,7 +4,6 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use uuid::Uuid;
 use schema::{TokenRequest, TokenResponse};
 use crate::auth;
 use crate::db;
@@ -46,17 +45,10 @@ pub async fn create_token_handler(
         Err(r) => return r,
     };
 
-    // Generate new plaintext token as UUID v4
-    let plaintext_token = Uuid::new_v4().to_string();
-    let hashed_token = match auth::hash_token(&plaintext_token) {
-        Ok(h) => h,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to hash token: {:?}", e)).into_response(),
-    };
-
     let created_at = now.to_rfc3339();
     let conn = state.conn.lock().unwrap();
-    match db::insert_token(&conn, &hashed_token, &payload.name, &created_at) {
-        Ok(id) => {
+    match auth::create_token(&conn, &payload.name, &created_at, false) {
+        Ok((id, plaintext_token)) => {
             let response = TokenResponse {
                 id,
                 plaintext_token,

@@ -28,6 +28,14 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
             [],
         )?;
     }
+    // Lookup key so that authentication finds one row instead of scanning all tokens.
+    if !column_exists(conn, "tokens", "token_prefix")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN token_prefix TEXT;", [])?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tokens_prefix ON tokens(token_prefix);",
+        [],
+    )?;
     Ok(())
 }
 
@@ -182,12 +190,68 @@ pub fn insert_token(conn: &Connection, token_hash: &str, name: &str, created_at:
     Ok(conn.last_insert_rowid())
 }
 
-pub fn insert_admin_token(conn: &Connection, token_hash: &str, name: &str, created_at: &str) -> Result<i64, rusqlite::Error> {
+/// Inserts a token with an optional lookup prefix and admin flag.
+pub fn insert_token_ex(
+    conn: &Connection,
+    token_hash: &str,
+    name: &str,
+    created_at: &str,
+    token_prefix: Option<&str>,
+    is_admin: bool,
+) -> Result<i64, rusqlite::Error> {
     conn.execute(
-        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin) VALUES (?1, ?2, ?3, 1, 1)",
-        params![token_hash, name, created_at],
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix) VALUES (?1, ?2, ?3, 1, ?4, ?5)",
+        params![token_hash, name, created_at, is_admin as i64, token_prefix],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+fn token_from_row(row: &rusqlite::Row) -> Result<Token, rusqlite::Error> {
+    Ok(Token {
+        id: row.get(0)?,
+        token_hash: row.get(1)?,
+        name: row.get(2)?,
+        created_at: row.get(3)?,
+        is_active: true,
+    })
+}
+
+/// Active tokens with the given lookup prefix (normally zero or one row).
+pub fn get_active_tokens_by_prefix(conn: &Connection, prefix: &str) -> Result<Vec<Token>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, token_hash, name, created_at FROM tokens WHERE is_active = 1 AND token_prefix = ?1",
+    )?;
+    let rows = stmt.query_map(params![prefix], token_from_row)?;
+    rows.collect()
+}
+
+/// Active tokens created before lookup prefixes existed.
+pub fn get_active_legacy_tokens(conn: &Connection) -> Result<Vec<Token>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, token_hash, name, created_at FROM tokens WHERE is_active = 1 AND token_prefix IS NULL",
+    )?;
+    let rows = stmt.query_map([], token_from_row)?;
+    rows.collect()
+}
+
+/// Sets the lookup prefix of a token and optionally replaces its stored hash.
+pub fn update_token_lookup(
+    conn: &Connection,
+    id: i64,
+    prefix: &str,
+    new_hash: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    match new_hash {
+        Some(h) => conn.execute(
+            "UPDATE tokens SET token_prefix = ?1, token_hash = ?2 WHERE id = ?3",
+            params![prefix, h, id],
+        )?,
+        None => conn.execute(
+            "UPDATE tokens SET token_prefix = ?1 WHERE id = ?2",
+            params![prefix, id],
+        )?,
+    };
+    Ok(())
 }
 
 /// Returns true if the token row exists, is active and carries the admin flag.
@@ -702,7 +766,7 @@ mod tests {
         let plain = insert_token(&conn, "$2b$12$plain", "Plain", "2026-05-17T16:53:00Z").unwrap();
         assert!(!is_token_admin(&conn, plain).unwrap());
         assert!(!has_active_admin(&conn).unwrap());
-        let admin = insert_admin_token(&conn, "$2b$12$admin", "Admin", "2026-05-17T16:53:00Z").unwrap();
+        let admin = insert_token_ex(&conn, "$2b$12$admin", "Admin", "2026-05-17T16:53:00Z", None, true).unwrap();
         assert!(is_token_admin(&conn, admin).unwrap());
         assert!(has_active_admin(&conn).unwrap());
         revoke_token(&conn, admin).unwrap();

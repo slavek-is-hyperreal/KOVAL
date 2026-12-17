@@ -74,6 +74,93 @@ pub fn revoke_known_default_tokens(conn: &Connection) -> Result<usize, AuthError
     Ok(n)
 }
 
+const FAST_HASH_PREFIX: &str = "sha256$";
+
+fn sha256_hex(input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(input.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in digest.iter() {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Fast hash for high-entropy API tokens (random 122+ bit secrets). Not suitable for passwords.
+pub fn hash_token_fast(raw_token: &str) -> String {
+    format!("{}{}", FAST_HASH_PREFIX, sha256_hex(raw_token))
+}
+
+fn verify_stored(raw_token: &str, stored: &str) -> bool {
+    match stored.strip_prefix(FAST_HASH_PREFIX) {
+        Some(hex) => constant_time_eq(sha256_hex(raw_token).as_bytes(), hex.as_bytes()),
+        None => verify(raw_token, stored).unwrap_or(false),
+    }
+}
+
+/// Derives the database lookup key from a presented token.
+/// Tokens of the form `koval_<16 hex>_<secret>` carry their key; any other
+/// string (for example an operator-chosen bootstrap token) maps to a key
+/// derived from its SHA-256 digest.
+pub fn lookup_prefix(raw_token: &str) -> String {
+    if let Some(rest) = raw_token.strip_prefix("koval_") {
+        if let Some((p, secret)) = rest.split_once('_') {
+            if p.len() == 16 && p.bytes().all(|c| c.is_ascii_hexdigit()) && !secret.is_empty() {
+                return p.to_ascii_lowercase();
+            }
+        }
+    }
+    format!("h{}", &sha256_hex(raw_token)[..16])
+}
+
+/// Generates a new random token: `koval_<16 hex lookup id>_<32 hex secret>`.
+pub fn generate_token() -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let secret = uuid::Uuid::new_v4().simple().to_string();
+    format!("koval_{}_{}", &id[..16], secret)
+}
+
+/// Stores an existing plaintext token (hashed, with lookup prefix). Returns the row id.
+pub fn store_token(
+    conn: &Connection,
+    plaintext: &str,
+    name: &str,
+    created_at: &str,
+    is_admin: bool,
+) -> Result<i64, rusqlite::Error> {
+    db::insert_token_ex(
+        conn,
+        &hash_token_fast(plaintext),
+        name,
+        created_at,
+        Some(&lookup_prefix(plaintext)),
+        is_admin,
+    )
+}
+
+/// Generates and stores a new token. Returns (row id, plaintext token).
+pub fn create_token(
+    conn: &Connection,
+    name: &str,
+    created_at: &str,
+    is_admin: bool,
+) -> Result<(i64, String), rusqlite::Error> {
+    let plaintext = generate_token();
+    let id = store_token(conn, &plaintext, name, created_at, is_admin)?;
+    Ok((id, plaintext))
+}
+
 /// Authenticates a token and applies sliding window rate-limiting
 pub fn authenticate_and_rate_limit(
     conn: &Connection,
@@ -81,15 +168,28 @@ pub fn authenticate_and_rate_limit(
     now: DateTime<Utc>,
     limit: usize,
 ) -> Result<Token, AuthError> {
-    // 1. Fetch active tokens
-    let active_tokens = db::get_active_tokens(conn)?;
-
-    // 2. Find matching token using bcrypt
+    // 1. Look up the candidate row by key and verify it (one comparison).
+    let prefix = lookup_prefix(raw_token);
     let mut matched_token: Option<Token> = None;
-    for t in active_tokens {
-        if verify(raw_token, &t.token_hash).unwrap_or(false) {
+    for t in db::get_active_tokens_by_prefix(conn, &prefix)? {
+        if verify_stored(raw_token, &t.token_hash) {
             matched_token = Some(t);
             break;
+        }
+    }
+
+    // 2. Migration path: tokens created before lookup keys existed carry a bcrypt
+    //    hash and no prefix. They are matched by scanning only those rows, and on
+    //    success they receive a prefix (and a fast hash if the token is long enough
+    //    to be high-entropy) so later requests use the indexed path.
+    if matched_token.is_none() {
+        for t in db::get_active_legacy_tokens(conn)? {
+            if verify(raw_token, &t.token_hash).unwrap_or(false) {
+                let upgraded = if raw_token.len() >= 32 { Some(hash_token_fast(raw_token)) } else { None };
+                db::update_token_lookup(conn, t.id, &prefix, upgraded.as_deref())?;
+                matched_token = Some(t);
+                break;
+            }
         }
     }
 
