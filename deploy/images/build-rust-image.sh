@@ -135,9 +135,11 @@ perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYRING" --inclu
   --customize-hook="copy-in $STAGE/etc /" \
   --customize-hook="copy-in $STAGE/usr /" \
   --customize-hook='for f in /usr/bin/aarch64-linux-gnu-gcc /usr/bin/arm-linux-gnueabihf-gcc /usr/bin/musl-gcc /usr/bin/ip /usr/bin/ps; do test -x "$1$f" || { echo "missing $f" >&2; exit 1; }; done' \
-  --customize-hook="dpkg-query --admindir=\"\$1/var/lib/dpkg\" -W -f '\${binary:Package} \${Version} \${Architecture}\\n' > \"$OUT.packages\"" \
+  --customize-hook='dpkg-query --admindir="$1/var/lib/dpkg" -W > "$1/etc/koval/packages.txt"' \
   "trixie" "$OUT.tar" \
   "deb $MIRROR trixie main" "deb $MIRROR trixie-updates main" "deb $SECURITY_MIRROR trixie-security main"
+
+tar -xOf "$OUT.tar" ./etc/koval/packages.txt > "$OUT.packages"
 
 # ---- 5. squashfs (zstd), normalised times ----
 rm -f "$OUT.squashfs"

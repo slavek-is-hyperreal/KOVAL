@@ -999,6 +999,94 @@ mod tests {
         assert!(!build_dir.starts_with(&meta_dir));
     }
 
+    /// Full sandboxed path: vendor a real crates.io dependency, build in a
+    /// microVM (direct-dev launcher), package the artifact. Needs KVM, network
+    /// and images: KOVAL_TEST_FC=1 KOVAL_TEST_NETWORK=1 KOVAL_FC_KERNEL=...
+    /// KOVAL_FC_ROOTFS=<rust plugin image> KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_build_in_vm_with_vendored_dependency() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1")
+            || std::env::var("KOVAL_TEST_NETWORK").ok().as_deref() != Some("1")
+        {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_TEST_NETWORK=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let root = std::env::temp_dir().join(format!("koval_vm_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("src")).unwrap();
+        std::fs::write(
+            src.join("Cargo.toml"),
+            "[package]\nname = \"vmhello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("src/main.rs"),
+            "fn main() { let mut b = itoa::Buffer::new(); println!(\"{}\", b.format(42u32)); }\n",
+        )
+        .unwrap();
+        // Lockfile as cargo would write it (crates.io source + checksum).
+        std::fs::write(
+            src.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n\n[[package]]\nname = \"vmhello\"\nversion = \"0.1.0\"\ndependencies = [\n \"itoa\",\n]\n",
+        )
+        .unwrap();
+        let meta = root.join("meta");
+        std::fs::create_dir_all(&meta).unwrap();
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/vmhello".to_string(),
+            git_ref: "main".to_string(),
+            hardware: schema::HardwareProfile::default(),
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+        };
+        let detection = crate::backend::Detection {
+            mode: crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()),
+        };
+        let build_config = forge::BuildConfig {
+            rustflags: "-C opt-level=3".to_string(),
+            env: HashMap::new(),
+            features: vec![],
+        };
+        let archive = root.join("out.tar.gz");
+        let v = VmJob {
+            job: &job,
+            build_dir: &src,
+            meta_dir: &meta,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: "-C opt-level=3",
+            pgo_merged: None,
+            hardware_json: Some("{}"),
+            archive: archive.clone(),
+            timeout_secs: 900,
+        };
+        let out = build_in_vm(&cfg, &v).expect("sandboxed build");
+        assert_eq!(out, archive);
+        let list = Command::new("tar").args(["-tzf"]).arg(&archive).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "vmhello");
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+        let run = Command::new(x.join("vmhello")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn test_max_concurrent_builds_parsing() {
         assert_eq!(max_concurrent_builds(None), 1);
