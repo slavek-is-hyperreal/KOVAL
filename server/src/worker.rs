@@ -433,10 +433,9 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 fn toolchain_versions(project_dir: &Path) -> String {
     let mut out = String::new();
     for tool in ["rustc", "cargo"] {
-        let version = Command::new(tool)
-            .arg("-vV")
-            .current_dir(project_dir)
-            .output()
+        // Same environment isolation and time limit as the build itself:
+        // a rust-toolchain file in the project may select another toolchain.
+        let version = run_with_timeout(tool, &["-vV"], &HashMap::new(), project_dir, 120)
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -1208,8 +1207,9 @@ mod tests {
 
     #[test]
     fn test_validate_project_url_non_ascii_does_not_panic() {
-        assert!(validate_project_url("ééééé://x").is_err());
-        assert!(validate_project_url("httpsé//example.com").is_err());
+        // Byte 8 falls inside a multi-byte character in both inputs.
+        assert!(validate_project_url("https:/é").is_err());
+        assert!(validate_project_url("aaaaaaaé/repo").is_err());
     }
 
     #[test]
