@@ -31,6 +31,42 @@ runs once per hardware profile, with the probe on the device, and the
 result is cached. A lower rung sometimes wins, for example SWAR on short
 data.
 
+## Principle: mechanical translation, no rewriting by people or AI
+
+SWARog never asks a person or a model to rewrite code. The target-specific
+SIMD code that a project already contains (usually an `#if
+defined(__AVX2__)` branch) is compiled for the weaker target by a
+deterministic translation of each intrinsic. Correctness comes from
+equivalence tests, not review: each translated intrinsic is compared with
+the native instruction, on a machine that has it, over random and edge-case
+inputs.
+
+Two mechanical routes:
+
+1. **Header level (C/C++), available today.** Compile the AVX2 branch
+   although the target has no AVX2, with every `_mm256_*` intrinsic
+   provided by a portable implementation (SIMD Everywhere style). For
+   example, `_mm256_maddubs_epi16` becomes two SSSE3 `_mm_maddubs_epi16`.
+   The work is in forcing the project's `__AVX2__` branch while forcing the
+   intrinsics layer to emulate rather than emit native AVX2.
+2. **Compiler level (LLVM), the target design.**
+   - Generate IR with AVX2 enabled. Most AVX2 intrinsics are already generic
+     vector IR there; only a few dozen remain as `llvm.x86.avx2.*`
+     intrinsics.
+   - A pass rewrites those into target-independent IR from a fixed
+     semantics table.
+   - Then normal codegen for the profile's CPU (e.g. `ivybridge`). LLVM's
+     type legalization performs the ladder automatically: 256-bit integer
+     ops are split into 2×128-bit SSE, and fall back to scalar without SSE.
+   - The same mechanism covers C, C++ and Rust (`core::arch` intrinsics end
+     up as the same IR). It fits Koval's shared LLVM layer.
+
+Measured motivation (`docs/results-llama-cpp-2026-12.md`): on Ivy Bridge both
+the official llama.cpp and Koval's build run the portable
+`ggml_vec_dot_tq2_0_q8_K_generic`, because the hand-written TQ2_0 kernel
+exists only for AVX2/NEON. A mechanically translated AVX2 branch (SSSE3
+`pmaddubsw`) would replace the generic code.
+
 ## Mechanisms
 
 - **C/C++:** inject a portable intrinsics header. SIMD Everywhere
