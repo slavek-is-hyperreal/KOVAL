@@ -42,7 +42,6 @@ pub fn bootstrap_admin_token_with(
     secret_dir: Option<&std::path::Path>,
     out: &mut dyn std::io::Write,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    use std::io::Write as _;
     if env_token.as_deref() == Some(auth::KNOWN_DEFAULT_ADMIN_TOKEN) {
         return Err("KOVAL_ADMIN_TOKEN is set to a publicly known value; choose a different secret".into());
     }
@@ -344,7 +343,7 @@ mod tests {
         // 2. Query status for the newly queued job
         let req_status = Request::builder()
             .method("GET")
-            .uri(&format!("/build/{}/status", job_id))
+            .uri(format!("/build/{}/status", job_id))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::empty())
             .unwrap();
@@ -402,7 +401,7 @@ mod tests {
 
         let req_status = Request::builder()
             .method("GET")
-            .uri(&format!("/build/{}/status", job_id))
+            .uri(format!("/build/{}/status", job_id))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::empty())
             .unwrap();
@@ -445,7 +444,7 @@ mod tests {
 
         let req_status = Request::builder()
             .method("GET")
-            .uri(&format!("/build/{}/status", job_id))
+            .uri(format!("/build/{}/status", job_id))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::empty())
             .unwrap();
@@ -796,9 +795,10 @@ mod tests {
         
         let body_bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let body_str = String::from_utf8(body_bytes.to_vec()).unwrap();
-        assert!(body_str.contains("PROJECT=\"myapp\""));
-        assert!(body_str.contains("REF=\"v1.0.0\""));
-        assert!(body_str.contains("TOKEN=\"test_bearer\""));
+        // Values are rendered as single-quoted shell literals.
+        assert!(body_str.contains("PROJECT='myapp'"));
+        assert!(body_str.contains("REF='v1.0.0'"));
+        assert!(body_str.contains("TOKEN='test_bearer'"));
     }
 
     #[tokio::test]
@@ -1068,7 +1068,7 @@ mod tests {
         // Rejects because not pgo_instrument -> 400
         let req = Request::builder()
             .method("POST")
-            .uri(&format!("/pgo/profiles/{}", job_std_id))
+            .uri(format!("/pgo/profiles/{}", job_std_id))
             .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::from(body_content.clone()))
@@ -1096,7 +1096,7 @@ mod tests {
         // 17. Rejects because not done -> 400 Bad Request
         let req = Request::builder()
             .method("POST")
-            .uri(&format!("/pgo/profiles/{}", job_queued_id))
+            .uri(format!("/pgo/profiles/{}", job_queued_id))
             .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::from(body_content.clone()))
@@ -1120,7 +1120,7 @@ mod tests {
         );
         let req = Request::builder()
             .method("POST")
-            .uri(&format!("/pgo/profiles/{}", job_queued_id))
+            .uri(format!("/pgo/profiles/{}", job_queued_id))
             .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::from(body_invalid_file))
@@ -1247,7 +1247,7 @@ mod tests {
 
         let req = Request::builder()
             .method("POST")
-            .uri(&format!("/pgo/profiles/{}", job_id))
+            .uri(format!("/pgo/profiles/{}", job_id))
             .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::from(multipart_body))
@@ -1259,7 +1259,7 @@ mod tests {
         let large_body = vec![0u8; 51 * 1024 * 1024];
         let req_large = Request::builder()
             .method("POST")
-            .uri(&format!("/pgo/profiles/{}", job_id))
+            .uri(format!("/pgo/profiles/{}", job_id))
             .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
             .header(header::AUTHORIZATION, "Bearer test_bearer")
             .body(Body::from(large_body))

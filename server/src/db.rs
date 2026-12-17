@@ -356,6 +356,7 @@ pub fn update_pgo_merged_path(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn insert_job(
     conn: &Connection,
     id: &str,
@@ -745,8 +746,8 @@ mod tests {
     use schema::{CpuProfile, GpuProfile, MemoryProfile, StorageProfile};
 
     fn setup_mem_db() -> Connection {
-        let conn = init_db(":memory:").expect("Failed to create in-memory database");
-        conn
+        
+        init_db(":memory:").expect("Failed to create in-memory database")
     }
 
     #[test]

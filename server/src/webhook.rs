@@ -395,7 +395,7 @@ mod tests {
         for u in [
             "http://127.0.0.1/", "http://[::ffff:7f00:1]/", "http://169.254.169.254/latest",
             "https://10.0.0.5/x", "https://[::1]/", "file:///etc/passwd", "ftp://example.com/",
-            "http://example.com/", "https://user:pw@example.com/", "https:///nohost", "not a url",
+            "http://example.com/", "https://user:pw@example.com/", "https://", "not a url",
         ] {
             assert!(validate_webhook_url(u, &o).is_err(), "{} must be rejected", u);
         }

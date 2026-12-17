@@ -300,7 +300,7 @@ pub fn process_job(
                                 continue;
                             }
                             let is_wasm_target = job.target.as_deref() == Some("wasm32-unknown-unknown");
-                            let is_wasm_artifact = is_wasm_target && path.extension().map_or(false, |ext| {
+                            let is_wasm_artifact = is_wasm_target && path.extension().is_some_and(|ext| {
                                 ext == "wasm" || ext == "js" || ext == "wgsl"
                             });
 
@@ -546,7 +546,7 @@ pub fn detect_build_mode(
 
         let bin_sections = value.get("bin").and_then(|b| b.as_array());
         let has_multiple_bins = if let Some(bins) = bin_sections {
-            bins.len() >= 1
+            !bins.is_empty()
         } else {
             false
         };
@@ -1057,7 +1057,7 @@ mod tests {
     fn test_pgo_rustflags_injection() {
         let base_flags = "-C target-cpu=native";
         let mut rustflags = base_flags.to_string();
-        let inst_flags = vec!["-C".to_string(), "profile-generate=/tmp/pgo/job1".to_string()];
+        let inst_flags = ["-C".to_string(), "profile-generate=/tmp/pgo/job1".to_string()];
         if !rustflags.is_empty() {
             rustflags.push(' ');
         }
@@ -1065,7 +1065,7 @@ mod tests {
         assert_eq!(rustflags, "-C target-cpu=native -C profile-generate=/tmp/pgo/job1");
 
         let mut rustflags_opt = base_flags.to_string();
-        let opt_flags = vec!["-C".to_string(), "profile-use=/tmp/pgo/job1/merged.profdata".to_string(), "-C".to_string(), "llvm-args=-pgo-warn-missing-function".to_string()];
+        let opt_flags = ["-C".to_string(), "profile-use=/tmp/pgo/job1/merged.profdata".to_string(), "-C".to_string(), "llvm-args=-pgo-warn-missing-function".to_string()];
         if !rustflags_opt.is_empty() {
             rustflags_opt.push(' ');
         }
@@ -1322,7 +1322,7 @@ mod tests {
     fn test_compilation_timeout_case_28() {
         use uuid::Uuid;
         let temp_dir = std::env::temp_dir().join(format!("timeout_test_{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&temp_dir.join("src")).unwrap();
+        std::fs::create_dir_all(temp_dir.join("src")).unwrap();
 
         std::fs::write(
             temp_dir.join("Cargo.toml"),

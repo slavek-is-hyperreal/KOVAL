@@ -9,7 +9,7 @@ pub fn collect() -> GpuProfile {
 
     unsafe {
         if let Ok(entry) = ash::Entry::load() {
-            let app_name = CStr::from_bytes_with_nul(b"KovalProbe\0").unwrap();
+            let app_name = c"KovalProbe";
             let app_info = vk::ApplicationInfo::default()
                 .application_name(app_name)
                 .application_version(1)
@@ -51,8 +51,7 @@ pub fn collect() -> GpuProfile {
                         let mut visible_vram_bytes = 0u64;
 
                         // Memory types define which heaps are device local and/or host visible
-                        for heap_idx in 0..mem_props.memory_heap_count as usize {
-                            let heap = mem_props.memory_heaps[heap_idx];
+                        for heap in mem_props.memory_heaps.iter().take(mem_props.memory_heap_count as usize) {
                             if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
                                 vram_bytes = vram_bytes.max(heap.size);
                             }

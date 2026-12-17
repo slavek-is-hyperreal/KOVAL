@@ -145,7 +145,8 @@ mod tests {
     #[test]
     fn test_cache_key_changes_with_every_input() {
         let k = compute_cache_key(&base(hw(&["avx2"], 1.0)));
-        let variants: Vec<Box<dyn Fn(&mut CacheKeyInput)>> = vec![
+        type Mutation = Box<dyn Fn(&mut CacheKeyInput)>;
+        let variants: Vec<Mutation> = vec![
             Box::new(|i| i.backend = "c"),
             Box::new(|i| i.tool_versions = "rustc 1.0.1"),
             Box::new(|i| i.job_type = "pgo_optimize"),

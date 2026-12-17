@@ -567,8 +567,8 @@ mod tests {
 
         let build = build_config(&hardware, &config);
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
-        assert!(build.env.get("KOVAL_DB").is_none());
-        assert!(build.env.get("KOVAL_ADMIN_TOKEN").is_none());
+        assert!(!build.env.contains_key("KOVAL_DB"));
+        assert!(!build.env.contains_key("KOVAL_ADMIN_TOKEN"));
     }
 
     #[test]
