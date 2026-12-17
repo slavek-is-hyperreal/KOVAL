@@ -14,6 +14,16 @@ D=/vectorlegis_ssd_pool/koval-data
 install -d -o koval -g koval -m 0700 "$D/db" "$D/artifacts" "$D/tmp"
 if [ ! -f /etc/koval/server.env ]; then
     install -o root -g koval -m 0640 "$HERE/server.env.example" /etc/koval/server.env
+else
+    # Add settings that are new in the template; existing values are kept.
+    while IFS= read -r line; do
+        case "$line" in ''|'#'*) continue ;; esac
+        key=${line%%=*}
+        if ! grep -q "^${key}=" /etc/koval/server.env; then
+            printf '%s\n' "$line" >> /etc/koval/server.env
+            echo "server.env: added $key"
+        fi
+    done < "$HERE/server.env.example"
 fi
 install -o root -g root -m 0644 "$HERE/koval.service" /etc/systemd/system/koval.service
 systemctl daemon-reload
