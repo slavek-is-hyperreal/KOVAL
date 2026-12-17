@@ -192,6 +192,15 @@ static SYSROOT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 fn host_sysroot() -> Result<PathBuf, String> {
     SYSROOT
         .get_or_init(|| {
+            // Production: a pinned toolchain directory (the service user has no rustup).
+            if let Some(p) = std::env::var_os("KOVAL_FETCH_SYSROOT").filter(|v| !v.is_empty()) {
+                let p = std::fs::canonicalize(PathBuf::from(p))
+                    .map_err(|_| "KOVAL_FETCH_SYSROOT does not exist".to_string())?;
+                if !p.join("bin/cargo").is_file() {
+                    return Err("KOVAL_FETCH_SYSROOT has no bin/cargo".to_string());
+                }
+                return Ok(p);
+            }
             let out = std::process::Command::new("rustc")
                 .args(["--print", "sysroot"])
                 .env_remove("RUSTUP_TOOLCHAIN")

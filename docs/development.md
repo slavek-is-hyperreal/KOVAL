@@ -57,6 +57,7 @@ Build-related settings:
 | `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
+| `KOVAL_FETCH_SYSROOT` | `rustc --print sysroot` | Pinned toolchain whose `cargo` vendors dependencies in the bwrap fetch phase. Set it for the service user, which has no rustup. |
 
 In sandbox modes, dependencies are vendored first (`cargo vendor` in a
 `bwrap` sandbox; `Cargo.lock` required; crates.io only). The build then runs

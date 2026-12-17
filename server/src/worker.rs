@@ -1012,16 +1012,21 @@ mod tests {
             return;
         }
         use uuid::Uuid;
+        // KOVAL_TEST_FC_MODE=firecracker runs through the jailer: run the test
+        // binary as the service user with KOVAL_FC_JOBS_DIR = the helper's JOBS_BASE.
+        let jailed = std::env::var("KOVAL_TEST_FC_MODE").ok().as_deref() == Some("firecracker");
         let lookup = |k: &str| {
             if k == "KOVAL_SANDBOX" {
-                Some("direct-dev".to_string())
+                Some(if jailed { "firecracker" } else { "direct-dev" }.to_string())
             } else {
                 std::env::var(k).ok()
             }
         };
         let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
         let root = std::env::temp_dir().join(format!("koval_vm_e2e_{}", Uuid::new_v4()));
-        cfg.jobs_dir = root.join("jobs");
+        if !jailed {
+            cfg.jobs_dir = root.join("jobs");
+        }
         let src = root.join("src");
         std::fs::create_dir_all(src.join("src")).unwrap();
         std::fs::write(
