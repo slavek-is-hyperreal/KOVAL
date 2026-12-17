@@ -81,24 +81,19 @@ cp "$M/channel-rust-$RUST_VERSION.toml" "$STAGE/etc/koval/channel-rust-$RUST_VER
 # ---- 3. image metadata files ----
 IMG_TC=/opt/rust/rustup/toolchains/$RUST_VERSION-$HOST_TRIPLE
 cat > "$STAGE/etc/profile.d/koval-rust.sh" <<PROF
-# KOVAL rust plugin: real toolchain binaries, no rustup proxies, no network needed.
+# KOVAL rust plugin: real toolchain binaries (no rustup proxies), no network needed.
+# /usr/local/bin comes first so that llvm-profdata is the toolchain's (Debian's LLVM 19 does not match rustc's LLVM).
 export RUSTUP_HOME=/opt/rust/rustup
 export CARGO_HOME=\${CARGO_HOME:-/opt/rust/cargo}
-export PATH=$IMG_TC/bin:\$PATH
+export PATH=$IMG_TC/bin:/usr/local/bin:\$PATH
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/aarch64-linux-gnu-gcc
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=/usr/bin/arm-linux-gnueabihf-gcc
+export CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABIHF_LINKER=/usr/bin/arm-linux-gnueabihf-gcc
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=/usr/bin/musl-gcc
+export CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_LINKER=/usr/local/bin/i686-linux-musl-gcc
 PROF
 printf '#!/bin/sh\nexec gcc -m32 "$@"\n' > "$STAGE/usr/local/bin/i686-linux-musl-gcc"; chmod 755 "$STAGE/usr/local/bin/i686-linux-musl-gcc"
-cat > "$STAGE/opt/rust/cargo/config.toml" <<'CFG'
-[target.aarch64-unknown-linux-gnu]
-linker = "aarch64-linux-gnu-gcc"
-[target.armv7-unknown-linux-gnueabihf]
-linker = "arm-linux-gnueabihf-gcc"
-[target.arm-unknown-linux-gnueabihf]
-linker = "arm-linux-gnueabihf-gcc"
-[target.x86_64-unknown-linux-musl]
-linker = "musl-gcc"
-[target.i686-unknown-linux-musl]
-linker = "i686-linux-musl-gcc"
-CFG
+ln -s "${LLVM_PROFDATA#"$STAGE"}" "$STAGE/usr/local/bin/llvm-profdata"
 RUSTC_VV=$RUSTC_VV CARGO_VV=$CARGO_VV LLVM_PROFDATA=${LLVM_PROFDATA#"$STAGE"} TARGETS_CSV=$TARGETS_CSV \
   RUST_VERSION=$RUST_VERSION IMG_TC=$IMG_TC python3 -I - > "$STAGE/etc/koval/plugin.json" <<'PY'
 import json, os
@@ -123,7 +118,8 @@ TARFILTER=$(dirname "$MMDEBSTRAP")/tarfilter
 if [ -f "$TARFILTER" ]; then ln -sfn "$TARFILTER" "$SHIM/mmtarfilter"; fi
 export PATH=$SHIM:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 PKGS=bash,coreutils,tar,gzip,xz-utils,ca-certificates,git,build-essential,pkg-config,clang,lld,llvm,cmake
-PKGS+=,gcc-aarch64-linux-gnu,gcc-arm-linux-gnueabihf,musl-tools,iproute2,procps
+PKGS+=,gcc-aarch64-linux-gnu,gcc-arm-linux-gnueabihf,libc6-dev-arm64-cross,libc6-dev-armhf-cross,musl-tools,iproute2,procps
+# (libc6-dev-*-cross are only Recommends of the gcc cross packages; minbase skips Recommends, and linking needs crt1.o/libc)
 [ -z "${EXTRA_PACKAGES:-}" ] || PKGS+=,$EXTRA_PACKAGES
 rm -f "$OUT.tar"
 perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYRING" --include="$PKGS" \
@@ -141,10 +137,10 @@ perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYRING" --inclu
 
 tar -xOf "$OUT.tar" ./etc/koval/packages.txt > "$OUT.packages"
 
-# ---- 5. squashfs (zstd), normalised times ----
+# ---- 5. squashfs (zstd); SOURCE_DATE_EPOCH (exported above) normalises all file and fs times ----
 rm -f "$OUT.squashfs"
 mksquashfs - "$OUT.squashfs" -tar -comp zstd -Xcompression-level 15 -processors 2 \
-  -all-time "$SOURCE_DATE_EPOCH" -mkfs-time "$SOURCE_DATE_EPOCH" -root-uid 0 -root-gid 0 -root-mode 755 -noappend < "$OUT.tar" >/dev/null
+  -root-uid 0 -root-gid 0 -root-mode 755 -noappend < "$OUT.tar" >/dev/null
 sha256sum "$OUT.squashfs" | tee "$OUT.sha256"
 find "$RUSTUP_HOME/toolchains" -path '*lib/rustlib/manifest-*' -type f -printf '%f\n' | sort > "$OUT.toolchain"
 { echo "rust $RUST_VERSION manifest sha256 $MANIFEST_SHA signed by $EXPECTED_FPR"; } >> "$OUT.toolchain"

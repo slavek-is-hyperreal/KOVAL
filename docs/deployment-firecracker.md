@@ -86,7 +86,19 @@ jailer, and cleanup of both the jail and the cgroup.
 | Guest kernel `vmlinux` | Linux 6.18.68 (LTS), signature by Greg Kroah-Hartman `647F 2865 4894 E3BD 4571 99BE 38DB BDC8 6092 693E` verified; config based on Firecracker v1.18.0 `microvm-kernel-ci-x86_64-6.18.config`, no modules, no virtio-net or vsock, `INIT_ON_ALLOC_DEFAULT_ON`; gcc 13.3 | `3c110bd01fd64064ffa554cd6243d4bc7da3e5da7e4dab7da34da48e572d2608` |
 | Root filesystem (squashfs, zstd) | Debian 13.8 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 195 packages (gcc 14.2, clang/lld/llvm 19.1.7, cmake 3.31, git 2.47); trust chain from the bookworm release key | `fa945da8cfc74eb9fec53f69e54a210b5fe872f6d729c1767657c230120f4982` |
 
+| Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `deploy/images/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
+
+The server uses the kernel and the **Rust plugin image**
+(`KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS`). The plain Debian image is the base
+for future plugins.
+
 Known gaps:
+
+- `i686-unknown-linux-musl` links through a `gcc -m32` wrapper, as the
+  Dockerfile does. That is enough for pure Rust; crates that link C code
+  would see glibc headers. A pinned musl cross toolchain is still to do.
+- The Rust release key fingerprint was checked against the key served by
+  static.rust-lang.org only, with no second channel.
 
 - The rootfs is not bit-reproducible yet, because there is no snapshot.debian.org pin.
 - The kernel keeps PCI and ACPI on (the VM boots with `pci=off`).
