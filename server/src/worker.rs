@@ -1333,12 +1333,13 @@ fn main() {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// C backend in a microVM (direct-dev launcher), CMake fixture compiled
-    /// with `-msse4.2 -mavx`, binary run on this host (needs AVX). No network.
+    /// C backend in a microVM (direct-dev launcher): the CMake fixture compiled
+    /// with `-msse4.2 -mavx` and the Makefile C++ fixture; binaries run on this
+    /// host (needs AVX). No network.
     /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS=<any existing file>
     /// KOVAL_FC_ROOTFS_C=<plain Debian build image> KOVAL_FC_BIN=<firecracker>.
     #[test]
-    fn test_build_c_cmake_fixture_in_vm() {
+    fn test_build_c_fixtures_in_vm() {
         if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
             eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
             return;
@@ -1358,54 +1359,61 @@ fn main() {
         let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
         let root = std::env::temp_dir().join(format!("koval_c_e2e_{}", Uuid::new_v4()));
         cfg.jobs_dir = root.join("jobs");
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/cmake-simd");
         let meta = root.join("meta");
         std::fs::create_dir_all(&meta).unwrap();
-        let (backend, detection) = crate::backend::select(&src, None, None).unwrap();
-        assert_eq!(backend.id(), "c");
-        let job = Job {
-            id: Uuid::new_v4().to_string(),
-            token_id: 1,
-            project: "https://example.invalid/simd".to_string(),
-            git_ref: "main".to_string(),
-            hardware: schema::HardwareProfile::default(),
-            binary: None,
-            package: None,
-            target: None,
-            job_type: "standard".to_string(),
-            pgo_source_job_id: None,
-        };
-        let build_config = forge::BuildConfig::default();
-        let mut flags = crate::backend::c::CFlags {
-            cflags: crate::backend::c::c_feature_flags(&["sse4.2", "avx"]),
-            ..Default::default()
-        };
-        flags.finalize();
-        let archive = root.join("out.tar.gz");
-        let v = VmJob {
-            job: &job,
-            build_dir: &src,
-            meta_dir: &meta,
-            detection: &detection,
-            build_config: &build_config,
-            rustflags: "",
-            c_flags: &flags,
-            pgo_merged: None,
-            hardware_json: Some("{}"),
-            archive: archive.clone(),
-            timeout_secs: 900,
-        };
-        let out = build_in_vm(&cfg, &v).expect("sandboxed C build");
-        assert_eq!(out, archive);
-        let x = root.join("x");
-        std::fs::create_dir_all(&x).unwrap();
-        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
-        let run = Command::new(x.join("simd_demo")).output().unwrap();
-        let text = String::from_utf8_lossy(&run.stdout).to_string();
-        assert!(text.starts_with("simd_demo checksum="), "output: {}", text);
-        eprintln!("C VM build output: {}", text.trim());
-        if let Ok(keep) = std::env::var("KOVAL_TEST_KEEP_C_BINARY") {
-            std::fs::copy(x.join("simd_demo"), keep).unwrap();
+        // (fixture, binary, feature names, program, expected output prefix)
+        let cases: [(&str, Option<&str>, &[&str], &str, &str); 2] = [
+            ("cmake-simd", None, &["sse4.2", "avx"], "simd_demo", "simd_demo checksum="),
+            ("make-cpp", Some("wordcount"), &[], "wordcount", "wordcount 9"),
+        ];
+        for (fixture, binary, features, prog, expect) in cases {
+            let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c").join(fixture);
+            let (backend, detection) = crate::backend::select(&src, binary, None).unwrap();
+            assert_eq!(backend.id(), "c");
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/c".to_string(),
+                git_ref: "main".to_string(),
+                hardware: schema::HardwareProfile::default(),
+                binary: binary.map(str::to_string),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+            };
+            let build_config = forge::BuildConfig::default();
+            let mut flags = crate::backend::c::CFlags {
+                cflags: crate::backend::c::c_feature_flags(features),
+                ..Default::default()
+            };
+            flags.finalize();
+            let archive = root.join(format!("{}.tar.gz", fixture));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &meta,
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &flags,
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+            };
+            let out = build_in_vm(&cfg, &v).expect("sandboxed C build");
+            assert_eq!(out, archive);
+            let x = root.join(format!("x-{}", fixture));
+            std::fs::create_dir_all(&x).unwrap();
+            Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+            let run = Command::new(x.join(prog)).output().unwrap();
+            let text = String::from_utf8_lossy(&run.stdout).to_string();
+            assert!(text.starts_with(expect), "output: {}", text);
+            eprintln!("C VM build {}: {}", fixture, text.trim());
+            if let (Ok(keep), "simd_demo") = (std::env::var("KOVAL_TEST_KEEP_C_BINARY"), prog) {
+                std::fs::copy(x.join(prog), keep).unwrap();
+            }
         }
         std::fs::remove_dir_all(&root).ok();
     }

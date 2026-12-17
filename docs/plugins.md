@@ -192,3 +192,78 @@ drive** for each plugin version:
   `.cargo/config.toml` and `rust-toolchain.toml`, so it must never run on
   the host.
 - **Build phase:** `cargo build --offline --locked`, with no network.
+
+## C/C++ backend (done, phase 1: x86_64, microVM only)
+
+Implemented in `server/src/backend/c.rs`, `deploy/firecracker/guest-build-c.sh`
+and `server/src/sandbox/mod.rs`.
+
+**Detection** (in the repository root; the first match wins): `Cargo.toml`
+(Rust backend, even if a `Makefile` also exists) > `CMakeLists.txt` >
+`meson.build` (recognised, **unsupported**: the image has no meson, the job
+fails with a clear message) > `configure` (autotools) > `Makefile`.
+
+**Image.** The guest root filesystem is the plain Debian trixie build image
+(gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19). Set it with
+`KOVAL_FC_ROOTFS_C`; `KOVAL_FC_ROOTFS` stays the Rust image. The cache key
+uses the SHA-256 of the image that was actually booted. The image has no
+ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
+future image has it).
+
+**No network, no fetch phase.** Unlike Rust there is nothing to vendor
+automatically: the project must contain its dependencies (vendored sources,
+git submodules are not fetched). `FetchContent`, `git clone` in a build
+script and package downloads fail inside the VM.
+
+**Guest flow** (`guest-build-c.sh`; all inputs are NUL-separated files on
+the control disk, nothing goes through `eval` or shell parsing):
+
+1. Load `env` (`CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, rule `env`).
+   `CC`/`CXX` default to `gcc`/`g++`, or `clang`/`clang++` for PGO jobs.
+2. `cmake`: `cmake -S src -B /run/in/build -DCMAKE_BUILD_TYPE=Release
+   -DCMAKE_INSTALL_PREFIX=/usr`, `cmake --build`, `DESTDIR=stage cmake
+   --install`. `autotools`: `configure --prefix=/usr` run in
+   `/run/in/build` (out of tree; the script itself is untrusted code that
+   runs in the VM), `make`, `make install DESTDIR=stage`. `make`: build in
+   the disposable source copy, `make install DESTDIR=stage prefix=/usr`;
+   without an `install` target, the executables the build created in the
+   top-level directory are taken.
+3. Collect: with the job's `binary` set, only `stage/usr/bin/<binary>`;
+   otherwise every regular executable in `stage/usr/bin`. Only these files
+   leave the VM, through the strict extractor.
+
+**Flags.** `CFLAGS`, `CXXFLAGS` (C flags first) and `LDFLAGS` come from the
+matching `koval.toml` rules (`cflags`, `cxxflags`, `ldflags`, see
+`docs/koval-toml.md`). Flags are single tokens; whitespace or NUL in a flag
+fails the job. `c_feature_flags(&["sse4.2","avx",...])` maps canonical CPU
+feature names to `-m...` flags plus `-mtune=generic`; it is not wired to the
+hardware profile yet.
+
+**Determinism.** GNU C defaults to `-ffp-contract=fast`, which fuses
+`a*b+c` into FMA and changes results between machines with and without FMA.
+Koval therefore appends `-ffp-contract=off` whenever `-mfma`, `-march=` or
+`-mcpu=` is present and the project did not choose a contraction mode.
+Koval never adds `-ffast-math`, `-Ofast` or similar; a project that adds
+them itself owns the consequences.
+
+**PGO (clang).** `pgo_instrument` adds `-fprofile-instr-generate=<dir>/koval_%m.profraw`
+to compile and link flags; `pgo_optimize` adds
+`-fprofile-instr-use=/run/in/meta/merged.profdata`. Known gap: the server
+merges uploaded `.profraw` files with `crate::pgo::llvm_profdata_path()`,
+which matches **rustc's LLVM (23)**, while the guest clang is **19**. An
+indexed profile written by a newer LLVM may not be readable by clang 19.
+Until the merge step can choose the tool per backend (the job record does
+not store the backend yet), a server that builds only C should set
+`KOVAL_LLVM_PROFDATA` to the guest's `llvm-profdata-19`. gcc PGO
+(`-fprofile-generate` / `-fprofile-use`, `.gcda` files) is a different
+format and is out of scope for phase 1.
+
+**Targets.** Only the native `x86_64-unknown-linux-gnu`; any other `target`
+fails the job. `i686` (Eee PC) would need `gcc-multilib`/`libc6-dev-i386`
+(or a dedicated i686 image) in the C image, `-m32` in the flags and, for
+cmake, a toolchain file; the test binary must then run on a 32-bit userland.
+Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
+
+**Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
+tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd` and `make-cpp`,
+both 0BSD.

@@ -54,6 +54,7 @@ Build-related settings:
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
+| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (plain Debian build image). C jobs fail with a clear message when unset. |
 | `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |

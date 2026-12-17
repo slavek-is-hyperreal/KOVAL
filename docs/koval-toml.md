@@ -199,3 +199,32 @@ MY_APP_VECTORIZED=true \
 MY_APP_CACHE_SIZE=4194304 \
 cargo check --features "avx2-acceleration direct-io-driver"
 ```
+
+---
+
+## C and C++ projects
+
+For a project with a `CMakeLists.txt`, `configure` or `Makefile` (and no
+`Cargo.toml`), the same `[[rules]]` conditions apply, and these output
+fields are used instead of `rustflags`:
+
+| Field Name | Type | Description |
+|---|---|---|
+| `cflags` | Array of Strings | Added to `CFLAGS` and `CXXFLAGS`. |
+| `cxxflags` | Array of Strings | Added to `CXXFLAGS` after `cflags`. |
+| `ldflags` | Array of Strings | Added to `LDFLAGS`. |
+| `env` | Table | Environment for the build (for example `CC = "clang"`). |
+
+Each flag must be one token without whitespace. `-ffp-contract=off` is added
+automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
+`-ffp-contract=` yourself; Koval never adds `-ffast-math`. Build tools read
+`CFLAGS` from the environment, so a plain `Makefile` must use `CFLAGS ?=` or
+`CFLAGS +=` for them to take effect. There is no network in the build:
+vendor your dependencies. See `docs/plugins.md` for the whole flow.
+
+```toml
+[[rules]]
+cpu_flags = ["avx", "sse4.2"]
+cflags = ["-O3", "-mavx", "-msse4.2"]
+ldflags = ["-Wl,-O1"]
+```
