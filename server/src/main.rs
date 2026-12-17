@@ -18,6 +18,7 @@ pub mod cache;
 pub mod targets;
 pub mod pgo;
 pub mod sandbox;
+pub mod fetch;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
