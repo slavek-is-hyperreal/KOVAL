@@ -72,6 +72,13 @@ root filesystem is Debian stable (trixie), built with `mmdebstrap` from the
 signed Debian archive. Both images are hashed and will be signed with the
 server's post-quantum keys (`provenance.md`).
 
+### Status
+
+On 2026-12-17 setup was run on the development host with the dedicated
+`koval` user. `selftest.sh` passed 9/9: refusals, the symlinked-input
+refusal, helper access limited to `koval`, a hello-world job through the
+jailer, and cleanup of both the jail and the cgroup.
+
 ### Current images (2026-12-17)
 
 | Image | Version | SHA-256 |
