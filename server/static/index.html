@@ -1307,7 +1307,13 @@ def main() -> Body:
             const token = sessionStorage.getItem('koval_auth_token');
             if (!token) return;
 
-            const isAdmin = (token === "koval_tkn_default_admin");
+            // Admin rights come from the server; every admin action is also
+            // authorised server-side.
+            let isAdmin = false;
+            const who = await apiRequest('/whoami');
+            if (who && who.ok) {
+                try { isAdmin = (await who.json()).is_admin === true; } catch (e) { isAdmin = false; }
+            }
             if (isAdmin) {
                 document.getElementById('admin-area').style.display = 'block';
                 await loadTokensList();

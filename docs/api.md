@@ -29,6 +29,21 @@ To optimize delivery and avoid redundant CPU resource consumption, Koval automat
 
 ---
 
+
+### `GET /whoami`
+
+Returns the identity of the calling token.
+
+```json
+{ "name": "Default Admin Token", "is_admin": true }
+```
+
+- **200 OK**: token valid.
+- **401 Unauthorized**: missing, invalid or revoked token.
+
+The web UI uses `is_admin` only to decide what to display. Every admin
+operation is authorised again by the server.
+
 ## Endpoint Directory
 
 ### 1. Trigger Hardware-Aware Build

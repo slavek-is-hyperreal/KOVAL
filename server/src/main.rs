@@ -192,6 +192,7 @@ async fn main() {
         .route("/bend2-webgpu-engine.js", get(routes::ui::webgpu_js_handler))
         .route("/bend2-official-kernel.js", get(routes::ui::official_kernel_js_handler))
         .route("/jobs", get(routes::jobs::list_jobs_handler))
+        .route("/whoami", get(routes::whoami::whoami_handler))
         .route("/install/:project", get(routes::install::install_script_handler))
         .route("/probe/static/:arch", get(routes::install::static_probe_handler))
         .route("/forge/install", post(routes::install::forge_install_handler))
@@ -1288,7 +1289,31 @@ mod tests {
         Router::new()
             .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
             .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
+            .route("/whoami", get(routes::whoami::whoami_handler))
             .with_state(state)
+    }
+
+    #[tokio::test]
+    async fn whoami_reports_admin_flag_from_database() {
+        let conn = db::init_db(":memory:").unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let (_, admin) = auth::create_token(&conn, "admin", &now, true).unwrap();
+        let (_, user) = auth::create_token(&conn, "user", &now, false).unwrap();
+        let app = tokens_test_app(conn);
+        for (token, expected) in [(admin, true), (user, false)] {
+            let req = Request::builder()
+                .uri("/whoami")
+                .header(header::AUTHORIZATION, format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let json: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json["is_admin"], Value::Bool(expected));
+        }
+        let req = Request::builder().uri("/whoami").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
