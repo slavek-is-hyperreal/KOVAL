@@ -1362,7 +1362,8 @@ fn main() {
         let meta = root.join("meta");
         std::fs::create_dir_all(&meta).unwrap();
         // (fixture, binary, feature names, program, expected output prefix)
-        let cases: [(&str, Option<&str>, &[&str], &str, &str); 2] = [
+        type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str, &'a str);
+        let cases: [Case; 2] = [
             ("cmake-simd", None, &["sse4.2", "avx"], "simd_demo", "simd_demo checksum="),
             ("make-cpp", Some("wordcount"), &[], "wordcount", "wordcount 9"),
         ];
