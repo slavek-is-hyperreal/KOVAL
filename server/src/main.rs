@@ -185,6 +185,7 @@ async fn main() {
         .route("/build", post(routes::build::build_handler))
         .route("/build/:id/status", get(routes::status::status_handler))
         .route("/build/:id/binary", get(routes::binary::binary_handler))
+        .route("/build/:id/log", get(routes::log::log_handler))
         .route("/webhooks", post(routes::webhooks::register_webhook_handler).get(routes::webhooks::list_webhooks_handler))
         .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
         .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
@@ -252,6 +253,7 @@ mod tests {
         let app = Router::new()
             .route("/build", post(routes::build::build_handler))
             .route("/build/:id/status", get(routes::status::status_handler))
+            .route("/build/:id/log", get(routes::log::log_handler))
             .route("/install/:project", get(routes::install::install_script_handler))
             .route("/probe/static/:arch", get(routes::install::static_probe_handler))
             .route("/forge/install", post(routes::install::forge_install_handler))
@@ -698,6 +700,24 @@ mod tests {
 
         assert_ne!(job_id1, job_id2); // the route never hands out an existing job id
         std::fs::remove_file(&dummy_archive).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_build_log_route_auth_and_path_safety() {
+        let (app, _conn, _queue, _rx) = build_test_router();
+        let no_auth = Request::builder()
+            .uri("/build/5361e122-9288-48fb-882c-a99b9aff6e5b/log")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.clone().oneshot(no_auth).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        for uri in ["/build/..%2F..%2Fetc%2Fpasswd/log", "/build/not-a-job/log", "/build/5361e122-9288-48fb-882c-a99b9aff6e5b/log"] {
+            let req = Request::builder()
+                .uri(uri)
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND, "{}", uri);
+        }
     }
 
     #[tokio::test]
@@ -1541,6 +1561,7 @@ mod tests {
         let app = Router::new()
             .route("/build/:id/status", get(routes::status::status_handler))
             .route("/build/:id/binary", get(routes::binary::binary_handler))
+            .route("/build/:id/log", get(routes::log::log_handler))
             .with_state(state);
 
         // Foreign token: indistinguishable from a missing job.

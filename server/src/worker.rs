@@ -507,7 +507,9 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
         },
     );
     let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
     let result = run.and_then(|res| {
+        save_job_log(artifacts_dir, &v.job.id, &res.guest_log);
         if res.guest_exit != Some(0) {
             return Err(format!(
                 "Cargo compilation failed in the sandbox (exit {:?}):\n{}",
@@ -569,7 +571,9 @@ fn build_c_in_vm(cfg: &crate::sandbox::Config, v: &VmJob, c: &crate::backend::c:
         },
     );
     let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
     let result = run.and_then(|res| {
+        save_job_log(artifacts_dir, &v.job.id, &res.guest_log);
         if res.guest_exit != Some(0) {
             return Err(format!(
                 "C/C++ build failed in the sandbox (exit {:?}):\n{}",
@@ -923,35 +927,45 @@ fn resolve_head(dest: &Path) -> Result<String, String> {
     Ok(sha)
 }
 
+/// Shortens a build log for the job's error message. Keeps the first 20 and
+/// the last 80 lines (compiler errors are at the end), and at most 4096
+/// characters (1024 from the start, 3072 from the end).
 pub fn truncate_stderr(stderr: &str) -> String {
+    const HEAD_LINES: usize = 20;
+    const TAIL_LINES: usize = 80;
+    const HEAD_CHARS: usize = 1024;
+    const TAIL_CHARS: usize = 3072;
+    const MARKER: &str = "[... build log truncated; full log: GET /build/<id>/log ...]";
+
     let lines: Vec<&str> = stderr.lines().collect();
-    let was_truncated_by_lines = lines.len() > 100;
-    
-    let line_truncated_str = if was_truncated_by_lines {
-        lines[..100].join("\n")
+    let (head, tail) = if lines.len() > HEAD_LINES + TAIL_LINES {
+        (lines[..HEAD_LINES].join("\n"), lines[lines.len() - TAIL_LINES..].join("\n"))
     } else {
-        stderr.to_string()
+        (stderr.to_string(), String::new())
     };
-
-    let char_count = line_truncated_str.chars().count();
-    let was_truncated_by_chars = char_count > 4096;
-
-    let final_str = if was_truncated_by_chars {
-        line_truncated_str.chars().take(4096).collect::<String>()
-    } else {
-        line_truncated_str
-    };
-
-    if was_truncated_by_lines || was_truncated_by_chars {
-        let mut truncated = final_str;
-        if !truncated.ends_with('\n') {
-            truncated.push('\n');
-        }
-        truncated.push_str("[... stderr truncated due to size limits ...]\n");
-        truncated
-    } else {
-        final_str
+    let joined = if tail.is_empty() { head.clone() } else { format!("{}\n{}\n{}", head, MARKER, tail) };
+    if joined.chars().count() <= HEAD_CHARS + TAIL_CHARS {
+        return if tail.is_empty() && joined == stderr { joined } else { format!("{}\n", joined) };
     }
+    let all: Vec<char> = joined.chars().collect();
+    let h: String = all[..HEAD_CHARS].iter().collect();
+    let t: String = all[all.len() - TAIL_CHARS..].iter().collect();
+    format!("{}\n{}\n{}\n", h, MARKER, t)
+}
+
+/// Largest build log kept per job (the end is kept).
+const MAX_JOB_LOG_BYTES: usize = 8 * 1024 * 1024;
+
+/// Path of a job's full build log in the artifacts directory.
+pub fn job_log_path(artifacts_dir: &Path, job_id: &str) -> PathBuf {
+    artifacts_dir.join(format!("{}.log", job_id))
+}
+
+/// Stores the full guest build log next to the job's artifact.
+fn save_job_log(artifacts_dir: &Path, job_id: &str, log: &str) {
+    let bytes = log.as_bytes();
+    let start = bytes.len().saturating_sub(MAX_JOB_LOG_BYTES);
+    std::fs::write(job_log_path(artifacts_dir, job_id), &bytes[start..]).ok();
 }
 
 pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
@@ -1644,15 +1658,19 @@ fn main() {
         let short_err = "some error\nline 2";
         assert_eq!(truncate_stderr(short_err), short_err);
 
-        let hundred_and_five_lines = (1..=105).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
-        let truncated_lines = truncate_stderr(&hundred_and_five_lines);
-        assert!(truncated_lines.contains("[... stderr truncated due to size limits ...]"));
-        let line_count = truncated_lines.lines().count();
-        assert_eq!(line_count, 101);
+        // Long logs keep the start and, more importantly, the end.
+        let lines = (1..=105).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
+        let t = truncate_stderr(&lines);
+        assert!(t.contains("build log truncated"));
+        assert!(t.contains("line 1\n"));
+        assert!(t.contains("line 105"), "the last line (where errors are) must be kept");
+        assert!(!t.contains("line 25\n"));
+        assert_eq!(t.lines().count(), 101);
 
-        let long_chars = "a".repeat(5000);
-        let truncated_chars = truncate_stderr(&long_chars);
-        assert!(truncated_chars.contains("[... stderr truncated due to size limits ...]"));
-        assert_eq!(truncated_chars.lines().next().unwrap().len(), 4096);
+        let long_chars = format!("{}END", "a".repeat(5000));
+        let t = truncate_stderr(&long_chars);
+        assert!(t.contains("build log truncated"));
+        assert!(t.trim_end().ends_with("END"));
+        assert!(t.chars().count() < 4096 + 200);
     }
 }

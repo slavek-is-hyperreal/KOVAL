@@ -30,6 +30,13 @@ To optimize delivery and avoid redundant CPU resource consumption, Koval automat
 ---
 
 
+### `GET /build/:id/log`
+
+Returns the full build log of a sandboxed job as `text/plain` (at most the
+last 8 MiB). Same access rule as status and binary: the owning token or an
+admin, otherwise 404. Job error messages hold only the first 20 and the last
+80 lines; this endpoint has everything.
+
 ### `GET /whoami`
 
 Returns the identity of the calling token.

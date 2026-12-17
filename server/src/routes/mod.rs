@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod install;
 pub mod pgo;
 pub mod whoami;
+pub mod log;
 
 #[derive(Clone)]
 pub struct AppState {
