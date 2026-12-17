@@ -205,12 +205,19 @@ async fn main() {
         .with_state(state);
 
     // 7. Bind and run Axum server
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
+    // 127.0.0.1 behind a local TLS-terminating reverse proxy).
+    let bind_ip: std::net::IpAddr = std::env::var("KOVAL_BIND")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap_or_else(|_| panic!("KOVAL_BIND is not an IP address: {}", s)))
+        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let addr = SocketAddr::new(bind_ip, port);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .unwrap_or_else(|_| panic!("Failed to bind to port {}", port));
+        .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
 
-    println!("Koval API listening on http://0.0.0.0:{}...", port);
+    println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app).await.expect("Axum engine runtime failure");
 }
 

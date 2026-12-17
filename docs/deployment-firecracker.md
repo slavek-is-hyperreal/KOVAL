@@ -53,6 +53,30 @@ root entry point: build scripts of untrusted projects, other agents, the
 browser. A bug in the helper would then become root without a password.
 `setup-host.sh` accepts another user name only for special cases.
 
+## Running the server as a service
+
+`deploy/systemd/` holds the unit, an environment template and an installer:
+
+```bash
+cargo build --release -p server
+sudo deploy/systemd/install-service.sh target/release/server
+```
+
+- The service runs as `koval`. Its data lives in
+  `/vectorlegis_ssd_pool/koval-data/{db,artifacts,tmp,jobs}`, and its
+  settings in `/etc/koval/server.env` (`root:koval 0640`, not overwritten
+  on reinstall).
+- It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). Put a
+  TLS-terminating reverse proxy with hybrid post-quantum key exchange in
+  front of it before exposing it to other machines.
+- The admin token is written once to
+  `/vectorlegis_ssd_pool/koval-data/db/admin_token`. Read it, store it, then
+  delete the file.
+- `NoNewPrivileges`, `ProtectControlGroups` and `PrivateDevices` are not
+  set, on purpose. The service reaches the root helper through sudo, the
+  helper creates per-job cgroups in the service's mount namespace, and VMs
+  need `/dev/kvm`.
+
 ## Undo
 
 ```bash
