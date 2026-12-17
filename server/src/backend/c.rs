@@ -292,6 +292,113 @@ pub fn guest_env(base: &HashMap<String, String>, flags: &CFlags, pgo: bool) -> R
     Ok(env)
 }
 
+/// Longest accepted `-D` argument and largest number of them.
+pub const CMAKE_ARG_MAX_BYTES: usize = 256;
+pub const CMAKE_ARGS_MAX: usize = 64;
+
+/// Splits a validated `-DNAME[:TYPE]=VALUE` argument into its variable name,
+/// or says what is wrong with it. Hand-rolled, equivalent to
+/// `^-D[A-Za-z_][A-Za-z0-9_]*(:(BOOL|STRING|PATH|FILEPATH))?=[A-Za-z0-9._+,/:=@-]*$`.
+fn cmake_arg_name(arg: &str) -> Result<&str, String> {
+    let rest = arg.strip_prefix("-D").ok_or("must start with -D")?;
+    let name_len = rest
+        .char_indices()
+        .take_while(|(i, c)| c.is_ascii_alphabetic() || *c == '_' || (*i > 0 && c.is_ascii_digit()))
+        .count();
+    if name_len == 0 {
+        return Err("missing or malformed variable name".to_string());
+    }
+    let name = &rest[..name_len];
+    let rest = &rest[name_len..];
+    let value = if let Some(typed) = rest.strip_prefix(':') {
+        let (ty, value) = typed.split_once('=').ok_or("missing =VALUE")?;
+        if !matches!(ty, "BOOL" | "STRING" | "PATH" | "FILEPATH") {
+            return Err(format!("type must be BOOL, STRING, PATH or FILEPATH, not {:?}", ty));
+        }
+        value
+    } else {
+        rest.strip_prefix('=').ok_or("expected =VALUE after the variable name")?
+    };
+    if let Some(bad) = value
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || ".+_,/:=@-".contains(*c)))
+    {
+        return Err(format!("character {:?} is not allowed in the value (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad));
+    }
+    if name.len() >= 6 && name[..6].eq_ignore_ascii_case("CMAKE_") {
+        return Err("variables starting with CMAKE_ are owned by Koval (compilers, flags, toolchain, prefix, build type)".to_string());
+    }
+    Ok(name)
+}
+
+/// Validates extra CMake cache definitions (`-DNAME[:TYPE]=VALUE`) and returns
+/// them unchanged. Refuses `CMAKE_*` variables, duplicate variables, anything
+/// outside the allowed character set, more than 64 arguments and arguments over
+/// 256 bytes. The error names the offending argument.
+pub fn validate_cmake_args(args: &[String]) -> Result<Vec<String>, String> {
+    if args.len() > CMAKE_ARGS_MAX {
+        return Err(format!("too many cmake_args: {} (at most {})", args.len(), CMAKE_ARGS_MAX));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for a in args {
+        if a.len() > CMAKE_ARG_MAX_BYTES {
+            return Err(format!("invalid cmake arg {:?}: longer than {} bytes", truncate_for_error(a), CMAKE_ARG_MAX_BYTES));
+        }
+        let name = cmake_arg_name(a).map_err(|e| format!("invalid cmake arg {:?}: {}", a, e))?;
+        if seen.contains(&name) {
+            return Err(format!("invalid cmake arg {:?}: variable {} is defined more than once", a, name));
+        }
+        seen.push(name);
+    }
+    Ok(args.to_vec())
+}
+
+fn truncate_for_error(s: &str) -> String {
+    s.chars().take(40).collect::<String>() + "..."
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CTable {
+    #[serde(default)]
+    cmake_args: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CTomlFile {
+    #[serde(default)]
+    c: CTable,
+}
+
+/// `[c] cmake_args` of a `koval.toml` (second parse, like the rule flags;
+/// `forge` ignores the `[c]` table).
+pub fn toml_cmake_args(raw_toml: &str) -> Result<Vec<String>, String> {
+    let f: CTomlFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    Ok(f.c.cmake_args)
+}
+
+/// The CMake arguments a job builds with: `koval.toml` first, then the
+/// request's. The two lists are validated as one, so a request argument that
+/// redefines a variable of the file is a duplicate and refused.
+pub fn merge_cmake_args(from_toml: &[String], from_request: &[String]) -> Result<Vec<String>, String> {
+    validate_cmake_args(from_toml).map_err(|e| format!("koval.toml [c] cmake_args: {}", e))?;
+    validate_cmake_args(from_request).map_err(|e| format!("cmake_args of the request: {}", e))?;
+    let all: Vec<String> = from_toml.iter().chain(from_request.iter()).cloned().collect();
+    validate_cmake_args(&all)
+}
+
+/// Effective CMake arguments of a C/C++ job; refused for build systems that
+/// have no CMake configure step (before any VM is started).
+pub fn effective_cmake_args(system: CBuildSystem, raw_toml: &str, from_request: &[String]) -> Result<Vec<String>, String> {
+    let merged = merge_cmake_args(&toml_cmake_args(raw_toml)?, from_request)?;
+    if system != CBuildSystem::CMake && !merged.is_empty() {
+        return Err(format!(
+            "cmake_args are only supported for CMake projects, but this project builds with {}",
+            system.guest_name()
+        ));
+    }
+    Ok(merged)
+}
+
 /// The C backend builds the native x86_64 target only (phase 1).
 pub fn check_target(target: Option<&str>) -> Result<(), String> {
     match target {
@@ -449,6 +556,111 @@ rustflags = ["-C", "x"]
         assert_eq!(f.cflags, ["-mavx"]);
         assert_eq!(f.cxxflags, ["-std=c++17"]);
         assert_eq!(f.ldflags, ["-Wl,-O1"]);
+    }
+
+    fn sv(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn test_cmake_args_good() {
+        let a = sv(&[
+            "-DBUILD_SHARED_LIBS=OFF",
+            "-DLLAMA_OPENSSL:BOOL=OFF",
+            "-DFOO:STRING=a.b-c_d+e,f/g:h=i@j",
+            "-D_x1:PATH=/usr/lib",
+            "-DEMPTY=",
+            "-DGGML_NATIVE:FILEPATH=x",
+        ]);
+        assert_eq!(validate_cmake_args(&a).unwrap(), a);
+        assert!(validate_cmake_args(&[]).unwrap().is_empty());
+        // A name merely containing CMAKE_ is fine.
+        assert!(validate_cmake_args(&sv(&["-DMY_CMAKE_THING=1", "-DCMAKEFOO=1"])).is_ok());
+    }
+
+    #[test]
+    fn test_cmake_args_refused() {
+        for bad in [
+            "-DCMAKE_C_COMPILER=gcc",
+            "-DCMAKE_TOOLCHAIN_FILE=/x",
+            "-Dcmake_c_flags=-O0",
+            "-DCmake_Build_Type:STRING=Debug",
+            "-DA=b c",
+            "-DA=b;c",
+            "-DA=$HOME",
+            "-DA=`id`",
+            "-DA=\"x\"",
+            "-DA=x\ny",
+            "-DA=a\0b",
+            "-DA:INTERNAL=1",
+            "-DA:BOOL",
+            "-D=1",
+            "-D1A=1",
+            "-D A=1",
+            "-DA B=1",
+            "-UA",
+            "DA=1",
+            "-DA=\u{e9}",
+            "--build",
+        ] {
+            let e = validate_cmake_args(&sv(&[bad])).unwrap_err();
+            assert!(e.contains("invalid cmake arg"), "{:?}: {}", bad, e);
+        }
+        let e = validate_cmake_args(&sv(&["-DOK=1", "-DCMAKE_CXX_FLAGS=-O0"])).unwrap_err();
+        assert!(e.contains("-DCMAKE_CXX_FLAGS=-O0"), "{}", e);
+    }
+
+    #[test]
+    fn test_cmake_args_limits_and_duplicates() {
+        let many: Vec<String> = (0..65).map(|i| format!("-DV{}=1", i)).collect();
+        assert!(validate_cmake_args(&many[..64]).is_ok());
+        assert!(validate_cmake_args(&many).unwrap_err().contains("too many"));
+        let long = format!("-DA={}", "x".repeat(CMAKE_ARG_MAX_BYTES - 4));
+        assert_eq!(long.len(), CMAKE_ARG_MAX_BYTES);
+        assert!(validate_cmake_args(std::slice::from_ref(&long)).is_ok());
+        assert!(validate_cmake_args(&[format!("{}x", long)]).unwrap_err().contains("longer"));
+        let e = validate_cmake_args(&sv(&["-DA=1", "-DB=1", "-DA:BOOL=OFF"])).unwrap_err();
+        assert!(e.contains("-DA:BOOL=OFF") && e.contains("more than once"), "{}", e);
+        // Names are case-sensitive in CMake, so these are two variables.
+        assert!(validate_cmake_args(&sv(&["-DA=1", "-Da=1"])).is_ok());
+    }
+
+    #[test]
+    fn test_cmake_args_toml_and_request_merge() {
+        let raw = "[c]\ncmake_args = [\"-DBUILD_SHARED_LIBS=OFF\", \"-DLLAMA_OPENSSL=OFF\"]\n\n[[rules]]\nmin_cores = 1\n";
+        let t = toml_cmake_args(raw).unwrap();
+        assert_eq!(t, ["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF"]);
+        assert!(toml_cmake_args("").unwrap().is_empty());
+        assert!(toml_cmake_args("[[rules]]\nmin_cores = 1\n").unwrap().is_empty());
+        // forge still parses a file that has a [c] table.
+        assert!(toml::from_str::<KovalToml>(raw).is_ok());
+
+        let merged = effective_cmake_args(CBuildSystem::CMake, raw, &sv(&["-DLLAMA_BUILD_TESTS=OFF"])).unwrap();
+        assert_eq!(merged, ["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_BUILD_TESTS=OFF"]);
+        // The request may not redefine a variable of the file.
+        let e = effective_cmake_args(CBuildSystem::CMake, raw, &sv(&["-DBUILD_SHARED_LIBS:BOOL=ON"])).unwrap_err();
+        assert!(e.contains("BUILD_SHARED_LIBS"), "{}", e);
+        // A bad file entry is attributed to the file, a bad request entry to the request.
+        let e = effective_cmake_args(CBuildSystem::CMake, "[c]\ncmake_args = [\"-DCMAKE_C_FLAGS=x\"]\n", &[]).unwrap_err();
+        assert!(e.contains("koval.toml"), "{}", e);
+        let e = effective_cmake_args(CBuildSystem::CMake, "", &sv(&["-DX=a b"])).unwrap_err();
+        assert!(e.contains("request"), "{}", e);
+        // The limit of 64 counts both sources together.
+        let a: Vec<String> = (0..40).map(|i| format!("-DA{}=1", i)).collect();
+        let b: Vec<String> = (0..40).map(|i| format!("-DB{}=1", i)).collect();
+        assert!(merge_cmake_args(&a, &b).unwrap_err().contains("too many"));
+    }
+
+    #[test]
+    fn test_cmake_args_refused_for_autotools_and_make() {
+        let args = sv(&["-DA=1"]);
+        for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
+            let e = effective_cmake_args(sys, "", &args).unwrap_err();
+            assert!(e.contains("only supported for CMake"), "{}", e);
+            // Also when the arguments come from koval.toml.
+            assert!(effective_cmake_args(sys, "[c]\ncmake_args = [\"-DA=1\"]\n", &[]).is_err());
+            assert!(effective_cmake_args(sys, "", &[]).unwrap().is_empty());
+        }
     }
 
     #[test]
