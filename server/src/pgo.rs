@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn instrument_flags(job_id: &str, base_dir: &Path) -> Vec<String> {
@@ -17,8 +17,36 @@ pub fn optimize_flags(profdata_path: &Path) -> Vec<String> {
     ]
 }
 
+/// Locates an `llvm-profdata` whose LLVM version matches rustc's, because
+/// `.profraw` files are only readable by the same LLVM major version.
+/// Order: `KOVAL_LLVM_PROFDATA`, the rustup `llvm-tools` component of the
+/// active toolchain, then `llvm-profdata` on `PATH`.
+pub fn llvm_profdata_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("KOVAL_LLVM_PROFDATA") {
+        return PathBuf::from(p);
+    }
+    if let Some(p) = rustc_llvm_tools_profdata() {
+        return p;
+    }
+    PathBuf::from("llvm-profdata")
+}
+
+fn rustc_llvm_tools_profdata() -> Option<PathBuf> {
+    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output().ok()?;
+    let version = Command::new("rustc").arg("-vV").output().ok()?;
+    if !sysroot.status.success() || !version.status.success() {
+        return None;
+    }
+    let sysroot = String::from_utf8_lossy(&sysroot.stdout).trim().to_string();
+    let host = String::from_utf8_lossy(&version.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: ").map(|h| h.trim().to_string()))?;
+    let p = Path::new(&sysroot).join("lib/rustlib").join(host).join("bin/llvm-profdata");
+    p.is_file().then_some(p)
+}
+
 pub fn merge_command(profiles_dir: &Path, output_path: &Path) -> Result<Command, std::io::Error> {
-    let mut cmd = Command::new("llvm-profdata");
+    let mut cmd = Command::new(llvm_profdata_path());
     cmd.arg("merge");
 
     let mut has_files = false;
@@ -64,6 +92,28 @@ mod tests {
         assert!(flags.contains(&"llvm-args=-pgo-warn-missing-function".to_string()));
     }
 
+    /// The merge tool must speak the same LLVM major version as rustc,
+    /// otherwise every PGO profile merge fails.
+    #[test]
+    fn test_llvm_profdata_matches_rustc_llvm() {
+        fn llvm_major(text: &str) -> Option<String> {
+            text.split("LLVM version")
+                .nth(1)?
+                .trim_start_matches(|c: char| c == ':' || c.is_whitespace())
+                .split('.')
+                .next()
+                .map(|s| s.to_string())
+        }
+        let rustc = Command::new("rustc").arg("-vV").output().expect("rustc available");
+        let rustc_major = llvm_major(&String::from_utf8_lossy(&rustc.stdout)).expect("rustc reports LLVM version");
+        let tool = Command::new(llvm_profdata_path())
+            .arg("--version")
+            .output()
+            .expect("llvm-profdata must be available (rustup component add llvm-tools)");
+        let tool_major = llvm_major(&String::from_utf8_lossy(&tool.stdout)).expect("llvm-profdata reports LLVM version");
+        assert_eq!(rustc_major, tool_major, "llvm-profdata LLVM major must match rustc's");
+    }
+
     #[test]
     fn test_merge_command() {
         // Create a temporary directory and some dummy .profraw files
@@ -81,7 +131,7 @@ mod tests {
         let output = tmp_dir.join("merged.profdata");
         
         let cmd = merge_command(&tmp_dir, &output).unwrap();
-        assert_eq!(cmd.get_program().to_str().unwrap(), "llvm-profdata");
+        assert!(cmd.get_program().to_str().unwrap().ends_with("llvm-profdata"));
         
         let args: Vec<String> = cmd.get_args().map(|a| a.to_str().unwrap().to_string()).collect();
         assert_eq!(args[0], "merge");

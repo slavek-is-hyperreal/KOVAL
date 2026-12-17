@@ -34,6 +34,9 @@ RUN printf '#!/bin/sh\nexec gcc -m32 "$@"\n' > /usr/bin/i686-linux-musl-gcc \
     && chmod +x /usr/bin/i686-linux-musl-gcc
 
 # Add rustup targets for cross-compilation
+# llvm-profdata must match rustc's LLVM version for PGO profile merging;
+# Debian's "llvm" package does not.
+RUN rustup component add llvm-tools
 RUN rustup target add aarch64-unknown-linux-gnu \
     && rustup target add armv7-unknown-linux-gnueabihf \
     && rustup target add x86_64-unknown-linux-musl \
