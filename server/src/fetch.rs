@@ -288,6 +288,9 @@ pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Res
         return Err(format!("cargo vendor failed: {}", tail.trim()));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
+    // A project without dependencies vendors nothing; the build still gets an
+    // (empty) vendor directory so the guest configuration is uniform.
+    std::fs::create_dir_all(out_dir.join("vendor")).map_err(|e| format!("Cannot create vendor directory: {}", e))?;
     Ok(VendorResult {
         vendor_dir: out_dir.join("vendor"),
         cargo_config: rewrite_source_config(&stdout)?,
@@ -298,6 +301,9 @@ pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Res
 /// Takes the snippet printed by `cargo vendor` and points every vendored
 /// directory at the guest path. Rejects anything but crates.io replacement.
 fn rewrite_source_config(printed: &str) -> Result<String, String> {
+    if printed.trim().is_empty() {
+        return Ok(String::new());
+    }
     let mut out = String::new();
     for line in printed.lines() {
         let t = line.trim();
@@ -318,6 +324,15 @@ fn rewrite_source_config(printed: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_dependencies_means_empty_source_config() {
+        assert_eq!(super::rewrite_source_config("").unwrap(), "");
+        assert_eq!(super::rewrite_source_config("  \n").unwrap(), "");
+        // Something printed that is not a crates.io replacement is still refused.
+        assert!(super::rewrite_source_config("[source.\"git+https://x\"]\ngit = \"https://x\"\n").is_err());
+        assert!(super::rewrite_source_config("[unexpected]\n").is_err());
+    }
+
     use super::*;
 
     const LOCK_OK: &str = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\ndependencies = [\"itoa\"]\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n";
