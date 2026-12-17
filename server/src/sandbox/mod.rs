@@ -1,0 +1,451 @@
+//! Firecracker build sandbox.
+//!
+//! A build runs in a microVM with no network. The host prepares three disk
+//! images (control, input, output). It starts the VM either through the
+//! root-owned `koval-jail` helper (production) or by running Firecracker
+//! directly (development only), and reads results back through the strict
+//! extractor. Building untrusted code on the host is a separate,
+//! development-only mode, and there is never a fallback to it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::worker::run_with_timeout;
+
+/// Guest init (PID 1) and the extractor are shared with the deploy scripts.
+const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh");
+const GUEST_BUILD_RUST: &str = include_str!("../../../deploy/firecracker/guest-build-rust.sh");
+const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
+
+/// Kernel command line. Must stay identical to the one in `koval-jail`.
+pub const BOOT_ARGS: &str = "reboot=k panic=1 pci=off 8250.nr_uarts=0 ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c \"mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh\"";
+
+/// How builds are executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Firecracker through the jailer helper (default).
+    Jail,
+    /// Firecracker without the jailer, as the server's own user. Development only.
+    DirectDev,
+    /// No VM: cargo runs on the host. Development only; never for untrusted code.
+    HostUnsafeDev,
+}
+
+/// `KOVAL_SANDBOX`: unset or `firecracker` (default), `direct-dev`, `host-unsafe-dev`.
+pub fn mode_from(value: Option<&str>) -> Result<Mode, String> {
+    match value.map(str::trim) {
+        None | Some("") | Some("firecracker") => Ok(Mode::Jail),
+        Some("direct-dev") => Ok(Mode::DirectDev),
+        Some("host-unsafe-dev") => Ok(Mode::HostUnsafeDev),
+        Some(other) => Err(format!("unknown KOVAL_SANDBOX value: {}", other)),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub mode: Mode,
+    pub kernel: PathBuf,
+    pub rootfs: PathBuf,
+    /// Per-job directories; in `Jail` mode this must equal the helper's `JOBS_BASE`.
+    pub jobs_dir: PathBuf,
+    pub helper: PathBuf,
+    pub firecracker: PathBuf,
+    pub vcpus: u32,
+    pub mem_mib: u32,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let mode = mode_from(get("KOVAL_SANDBOX").as_deref())?;
+        let num = |k: &str, d: u32, lo: u32, hi: u32| -> Result<u32, String> {
+            match get(k) {
+                None => Ok(d),
+                Some(v) => v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (lo..=hi).contains(n))
+                    .ok_or_else(|| format!("{} must be between {} and {}", k, lo, hi)),
+            }
+        };
+        let cfg = Config {
+            mode,
+            kernel: get("KOVAL_FC_KERNEL").map(PathBuf::from).unwrap_or_default(),
+            rootfs: get("KOVAL_FC_ROOTFS").map(PathBuf::from).unwrap_or_default(),
+            jobs_dir: get("KOVAL_FC_JOBS_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/srv/koval/jobs")),
+            helper: get("KOVAL_JAIL_HELPER")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/usr/local/libexec/koval/koval-jail")),
+            firecracker: get("KOVAL_FC_BIN")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/usr/local/lib/koval/firecracker/firecracker")),
+            vcpus: num("KOVAL_FC_VCPUS", 2, 1, 4)?,
+            mem_mib: num("KOVAL_FC_MEM_MIB", 2048, 128, 8192)?,
+        };
+        if cfg.mode != Mode::HostUnsafeDev {
+            for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
+                if !p.is_file() {
+                    return Err(format!("sandbox not configured: {} must point to an existing file", name));
+                }
+            }
+        }
+        Ok(cfg)
+    }
+}
+
+/// What to copy out of the guest after a successful build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Collect {
+    /// One named binary (`<name>` or `<name>.wasm`).
+    Single(String),
+    /// Every executable (or wasm artifact) in the release directory.
+    Multi,
+}
+
+/// One build to run in a VM.
+pub struct VmBuild<'a> {
+    pub job_id: &'a str,
+    /// Checkout directory (copied into the input disk as `src/`).
+    pub src: &'a Path,
+    /// Vendored dependencies (copied as `vendor/`), if any.
+    pub vendor: Option<&'a Path>,
+    /// Extra server-provided files copied into `meta/` (name, host path).
+    pub meta_files: Vec<(String, PathBuf)>,
+    pub env: &'a HashMap<String, String>,
+    pub cargo_args: &'a [String],
+    pub collect: Collect,
+    pub target: Option<&'a str>,
+    pub timeout_secs: u64,
+}
+
+/// Result of a VM run: the extracted outputs and the guest's report.
+#[derive(Debug)]
+pub struct VmResult {
+    pub out_dir: PathBuf,
+    /// Exit code reported by the guest. Advisory only: it comes from untrusted code.
+    pub guest_exit: Option<i32>,
+    pub guest_log: String,
+}
+
+/// Guest paths of server-provided files.
+pub const GUEST_META: &str = "/run/in/meta";
+pub const GUEST_VENDOR: &str = "/run/in/vendor";
+
+fn nul_join<I: IntoIterator<Item = S>, S: AsRef<str>>(items: I) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for s in items {
+        let s = s.as_ref();
+        if s.contains('\0') {
+            return Err("NUL byte in build argument".to_string());
+        }
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+    }
+    Ok(out)
+}
+
+fn is_valid_env_key(k: &str) -> bool {
+    !k.is_empty()
+        && !k.as_bytes()[0].is_ascii_digit()
+        && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn dir_size(p: &Path) -> u64 {
+    fn walk(p: &Path, acc: &mut u64) {
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for e in rd.flatten() {
+                if let Ok(m) = e.path().symlink_metadata() {
+                    if m.is_dir() {
+                        walk(&e.path(), acc);
+                    } else {
+                        *acc += m.len();
+                    }
+                }
+            }
+        }
+    }
+    let mut acc = 0;
+    walk(p, &mut acc);
+    acc
+}
+
+fn run_ok(program: &str, args: &[&str], dir: &Path, what: &str) -> Result<(), String> {
+    let out = run_with_timeout(program, args, &HashMap::new(), dir, 900)
+        .map_err(|e| format!("{}: {}", what, e))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("{} failed: {}", what, String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+fn make_ext4(image: &Path, content: &Path, size_bytes: u64, dir: &Path) -> Result<(), String> {
+    let f = std::fs::File::create(image).map_err(|e| format!("create {}: {}", image.display(), e))?;
+    f.set_len(size_bytes).map_err(|e| format!("size {}: {}", image.display(), e))?;
+    drop(f);
+    let img = image.to_string_lossy().to_string();
+    let src = content.to_string_lossy().to_string();
+    run_ok("mkfs.ext4", &["-q", "-F", "-O", "^has_journal", "-d", &src, &img], dir, "mkfs.ext4")
+}
+
+/// Copies a directory tree, preserving symlinks as symlinks (they only
+/// matter inside the guest) and never following them.
+fn copy_tree(from: &Path, to: &Path, dir: &Path) -> Result<(), String> {
+    let f = format!("{}/.", from.to_string_lossy());
+    let t = to.to_string_lossy().to_string();
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    run_ok("cp", &["-a", "--no-dereference", "--", &f, &t], dir, "copy input tree")
+}
+
+/// Runs one build in a microVM and returns the validated outputs.
+pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
+    if cfg.mode == Mode::HostUnsafeDev {
+        return Err("run_build called in host mode".to_string());
+    }
+    let job_dir = cfg.jobs_dir.join(b.job_id);
+    let work = job_dir.with_extension("work");
+    for d in [&job_dir, &work] {
+        if d.exists() {
+            std::fs::remove_dir_all(d).map_err(|e| format!("cleanup {}: {}", d.display(), e))?;
+        }
+    }
+    std::fs::create_dir_all(&job_dir).map_err(|e| format!("create job dir: {}", e))?;
+    let result = run_build_inner(cfg, b, &job_dir, &work);
+    // Images are large; outputs were already extracted into `work/out`.
+    for f in ["vmlinux", "rootfs.squashfs", "ctl.img", "in.img", "out.img", "vm.json"] {
+        std::fs::remove_file(job_dir.join(f)).ok();
+    }
+    std::fs::remove_dir(&job_dir).ok();
+    result.map(|mut r| {
+        r.out_dir = work.join("out");
+        r
+    })
+}
+
+fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Result<VmResult, String> {
+    // 1. Control disk: init, build script and NUL-separated inputs.
+    let ctl = work.join("ctl");
+    std::fs::create_dir_all(&ctl).map_err(|e| e.to_string())?;
+    let write = |name: &str, data: &[u8]| -> Result<(), String> {
+        std::fs::write(ctl.join(name), data).map_err(|e| format!("write {}: {}", name, e))
+    };
+    write("init.sh", GUEST_INIT.as_bytes())?;
+    write("build.sh", GUEST_BUILD_RUST.as_bytes())?;
+    write("cmd", b"exec /bin/bash /run/ctl/build.sh")?;
+    let mut env_lines = Vec::new();
+    let mut keys: Vec<&String> = b.env.keys().collect();
+    keys.sort();
+    for k in keys {
+        if !is_valid_env_key(k) {
+            return Err(format!("invalid environment variable name: {:?}", k));
+        }
+        env_lines.push(format!("{}={}", k, b.env[k]));
+    }
+    write("env", &nul_join(&env_lines)?)?;
+    write("args", &nul_join(b.cargo_args)?)?;
+    let (mode, name) = match &b.collect {
+        Collect::Single(n) => ("single", n.as_str()),
+        Collect::Multi => ("multi", ""),
+    };
+    write("collect", &nul_join([mode, name, b.target.unwrap_or("")])?)?;
+
+    // 2. Input disk: src/, vendor/, meta/ with headroom for target/.
+    let input = work.join("in");
+    copy_tree(b.src, &input.join("src"), work)?;
+    if let Some(v) = b.vendor {
+        copy_tree(v, &input.join("vendor"), work)?;
+    }
+    let meta = input.join("meta");
+    std::fs::create_dir_all(&meta).map_err(|e| e.to_string())?;
+    for (name, path) in &b.meta_files {
+        if name.contains('/') || name.starts_with('.') {
+            return Err(format!("invalid meta file name: {}", name));
+        }
+        std::fs::copy(path, meta.join(name)).map_err(|e| format!("copy {}: {}", name, e))?;
+    }
+    let input_size = dir_size(&input) * 2 + 6 * 1024 * 1024 * 1024;
+    make_ext4(&job_dir.join("ctl.img"), &ctl, 16 * 1024 * 1024, work)?;
+    make_ext4(&job_dir.join("in.img"), &input, input_size, work)?;
+    std::fs::remove_dir_all(&input).ok();
+    let out_img = job_dir.join("out.img");
+    std::fs::File::create(&out_img)
+        .and_then(|f| f.set_len(1024 * 1024 * 1024))
+        .map_err(|e| format!("create out.img: {}", e))?;
+
+    // 3. Kernel and root filesystem: hard links when possible.
+    for (src, name) in [(&cfg.kernel, "vmlinux"), (&cfg.rootfs, "rootfs.squashfs")] {
+        let dst = job_dir.join(name);
+        if std::fs::hard_link(src, &dst).is_err() {
+            std::fs::copy(src, &dst).map_err(|e| format!("copy {}: {}", name, e))?;
+        }
+    }
+
+    // 4. Boot.
+    let launch_timeout = b.timeout_secs.max(30);
+    match cfg.mode {
+        Mode::Jail => launch_jail(cfg, b.job_id, job_dir, launch_timeout)?,
+        Mode::DirectDev => launch_direct(cfg, job_dir, launch_timeout)?,
+        Mode::HostUnsafeDev => unreachable!(),
+    }
+
+    // 5. Extract strictly.
+    let out = work.join("out");
+    let meta_out = work.join("meta");
+    let extractor = work.join("extract-output.py");
+    std::fs::write(&extractor, EXTRACTOR).map_err(|e| e.to_string())?;
+    let args = [
+        "-I".to_string(),
+        extractor.to_string_lossy().to_string(),
+        out_img.to_string_lossy().to_string(),
+        out.to_string_lossy().to_string(),
+        meta_out.to_string_lossy().to_string(),
+    ];
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let ex = run_with_timeout("python3", &refs, &HashMap::new(), work, 600).map_err(|e| format!("extractor: {}", e))?;
+    if !ex.status.success() {
+        return Err(format!(
+            "build output rejected: {}",
+            String::from_utf8_lossy(&ex.stderr).trim()
+        ));
+    }
+    let guest_exit = std::fs::read_to_string(meta_out.join("exit_code"))
+        .ok()
+        .and_then(|s| s.trim().parse::<i32>().ok());
+    let guest_log = std::fs::read(meta_out.join("log"))
+        .map(|b| String::from_utf8_lossy(&b).to_string())
+        .unwrap_or_default();
+    Ok(VmResult { out_dir: out, guest_exit, guest_log })
+}
+
+fn launch_jail(cfg: &Config, job_id: &str, _job_dir: &Path, timeout: u64) -> Result<(), String> {
+    let helper = cfg.helper.to_string_lossy().to_string();
+    let t = timeout.to_string();
+    let v = cfg.vcpus.to_string();
+    let m = cfg.mem_mib.to_string();
+    // The helper enforces `timeout` itself; we wait a little longer. We cannot
+    // SIGKILL a root process; on our timeout sudo relays SIGTERM to the helper.
+    let out = run_with_timeout("sudo", &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120)
+        .map_err(|e| format!("sandbox helper: {}", e))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(11) => Err(format!("build timed out after {} s", timeout)),
+        _ => Err(format!(
+            "sandbox helper failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), String> {
+    eprintln!("WARNING: KOVAL_SANDBOX=direct-dev runs Firecracker without the jailer; development use only");
+    let p = |n: &str| job_dir.join(n).to_string_lossy().to_string();
+    let vm = serde_json::json!({
+        "boot-source": {"kernel_image_path": p("vmlinux"), "boot_args": BOOT_ARGS},
+        "drives": [
+            {"drive_id": "rootfs", "path_on_host": p("rootfs.squashfs"), "is_root_device": true, "is_read_only": true},
+            {"drive_id": "ctl", "path_on_host": p("ctl.img"), "is_root_device": false, "is_read_only": true},
+            {"drive_id": "input", "path_on_host": p("in.img"), "is_root_device": false, "is_read_only": false},
+            {"drive_id": "output", "path_on_host": p("out.img"), "is_root_device": false, "is_read_only": false}
+        ],
+        "machine-config": {"vcpu_count": cfg.vcpus, "mem_size_mib": cfg.mem_mib, "smt": false}
+    });
+    let cfg_path = job_dir.join("vm.json");
+    std::fs::write(&cfg_path, vm.to_string()).map_err(|e| e.to_string())?;
+    let fc = cfg.firecracker.to_string_lossy().to_string();
+    let cp = cfg_path.to_string_lossy().to_string();
+    match run_with_timeout(&fc, &["--no-api", "--config-file", &cp, "--level", "Error"], &HashMap::new(), job_dir, timeout) {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!("firecracker exited with {}", out.status)),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(format!("build timed out after {} s", timeout)),
+        Err(e) => Err(format!("firecracker: {}", e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mode_parsing_defaults_to_jail() {
+        assert_eq!(mode_from(None).unwrap(), Mode::Jail);
+        assert_eq!(mode_from(Some("")).unwrap(), Mode::Jail);
+        assert_eq!(mode_from(Some("firecracker")).unwrap(), Mode::Jail);
+        assert_eq!(mode_from(Some("direct-dev")).unwrap(), Mode::DirectDev);
+        assert_eq!(mode_from(Some("host-unsafe-dev")).unwrap(), Mode::HostUnsafeDev);
+        assert!(mode_from(Some("host")).is_err());
+    }
+
+    #[test]
+    fn test_nul_join_rejects_embedded_nul() {
+        assert_eq!(nul_join(["a", "b c"]).unwrap(), b"a\0b c\0".to_vec());
+        assert!(nul_join(["a\0b"]).is_err());
+    }
+
+    #[test]
+    fn test_env_key_validation() {
+        assert!(is_valid_env_key("RUSTFLAGS"));
+        assert!(is_valid_env_key("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER"));
+        assert!(!is_valid_env_key(""));
+        assert!(!is_valid_env_key("1A"));
+        assert!(!is_valid_env_key("A=B"));
+        assert!(!is_valid_env_key("A B"));
+    }
+
+    #[test]
+    fn test_boot_args_match_jail_helper() {
+        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        let line = helper
+            .lines()
+            .find(|l| l.starts_with("BOOT_ARGS="))
+            .expect("BOOT_ARGS in koval-jail");
+        let value = line.trim_start_matches("BOOT_ARGS='").trim_end_matches('\'');
+        assert_eq!(value, BOOT_ARGS.replace("\\\"", "\""));
+    }
+
+    /// End-to-end build in a real microVM (direct mode). Needs KVM and images:
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS=<rust image> KOVAL_FC_BIN=...
+    #[test]
+    fn test_direct_vm_builds_hello_world() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        std::env::set_var("KOVAL_SANDBOX", "direct-dev");
+        let mut cfg = Config::from_env().expect("sandbox config");
+        let root = std::env::temp_dir().join(format!("koval_fc_test_{}", uuid::Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("src")).unwrap();
+        std::fs::write(
+            src.join("Cargo.toml"),
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
+        let env: HashMap<String, String> = [("RUSTFLAGS".to_string(), "-C opt-level=3".to_string())].into();
+        let args: Vec<String> = ["build", "--release", "--offline"].iter().map(|s| s.to_string()).collect();
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let res = run_build(
+            &cfg,
+            &VmBuild {
+                job_id: &job_id,
+                src: &src,
+                vendor: None,
+                meta_files: vec![],
+                env: &env,
+                cargo_args: &args,
+                collect: Collect::Single("hello".to_string()),
+                target: None,
+                timeout_secs: 600,
+            },
+        )
+        .expect("vm build");
+        assert_eq!(res.guest_exit, Some(0), "guest log: {}", res.guest_log);
+        let bin = res.out_dir.join("hello");
+        assert!(bin.is_file(), "binary returned");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "hi\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
