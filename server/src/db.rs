@@ -2,6 +2,35 @@ use rusqlite::{params, Connection, OptionalExtension};
 use schema::{HardwareProfile, JobStatus, Token};
 use std::path::Path;
 
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Adds columns that older databases lack. Safe to run repeatedly.
+pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // Older databases have no admin flag on tokens.
+    if !column_exists(conn, "tokens", "is_admin")? {
+        conn.execute(
+            "ALTER TABLE tokens ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;",
+            [],
+        )?;
+        // The token created by the bootstrap step was the intended administrator.
+        conn.execute(
+            "UPDATE tokens SET is_admin = 1 WHERE name = 'Default Admin Token';",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
     
@@ -19,6 +48,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         );",
         [],
     )?;
+    migrate_tokens_table(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
@@ -150,6 +180,35 @@ pub fn insert_token(conn: &Connection, token_hash: &str, name: &str, created_at:
         params![token_hash, name, created_at],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+pub fn insert_admin_token(conn: &Connection, token_hash: &str, name: &str, created_at: &str) -> Result<i64, rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin) VALUES (?1, ?2, ?3, 1, 1)",
+        params![token_hash, name, created_at],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Returns true if the token row exists, is active and carries the admin flag.
+pub fn is_token_admin(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
+    let v: Option<i64> = conn
+        .query_row(
+            "SELECT is_admin FROM tokens WHERE id = ?1 AND is_active = 1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(v == Some(1))
+}
+
+pub fn has_active_admin(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tokens WHERE is_active = 1 AND is_admin = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(n > 0)
 }
 
 pub fn get_token_by_hash(conn: &Connection, token_hash: &str) -> Result<Option<Token>, rusqlite::Error> {
@@ -635,6 +694,35 @@ mod tests {
         // Verify token is inactive
         let token_after = get_token_by_hash(&conn, &token_hash).unwrap().expect("Token should exist");
         assert!(!token_after.is_active);
+    }
+
+    #[test]
+    fn test_db_admin_flag() {
+        let conn = setup_mem_db();
+        let plain = insert_token(&conn, "$2b$12$plain", "Plain", "2026-05-17T16:53:00Z").unwrap();
+        assert!(!is_token_admin(&conn, plain).unwrap());
+        assert!(!has_active_admin(&conn).unwrap());
+        let admin = insert_admin_token(&conn, "$2b$12$admin", "Admin", "2026-05-17T16:53:00Z").unwrap();
+        assert!(is_token_admin(&conn, admin).unwrap());
+        assert!(has_active_admin(&conn).unwrap());
+        revoke_token(&conn, admin).unwrap();
+        assert!(!is_token_admin(&conn, admin).unwrap());
+        assert!(!has_active_admin(&conn).unwrap());
+    }
+
+    #[test]
+    fn test_migration_adds_admin_flag_to_old_tokens_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL, is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)));",
+            [],
+        ).unwrap();
+        conn.execute("INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES ('h1', 'Default Admin Token', 'x', 1)", []).unwrap();
+        conn.execute("INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES ('h2', 'Dev', 'x', 1)", []).unwrap();
+        migrate_tokens_table(&conn).unwrap();
+        migrate_tokens_table(&conn).unwrap(); // idempotent
+        assert!(is_token_admin(&conn, 1).unwrap());
+        assert!(!is_token_admin(&conn, 2).unwrap());
     }
 
     #[test]

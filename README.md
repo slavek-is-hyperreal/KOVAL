@@ -209,14 +209,14 @@ The Docker image ships with the Rust toolchain, all registered `rustup` targets,
 
 ## Token Management
 
-On first start, Koval prints a default admin token. Set up the configuration for the CLI client tool:
+On first start, Koval bootstraps an admin token: the value of `KOVAL_ADMIN_TOKEN` if set (never printed), otherwise a random token shown once. There is no fixed default token. Set up the configuration for the CLI client tool:
 
 ```bash
 # Configure the koval CLI with target server base URL
 koval config set-server http://localhost:8731
 
 # Authenticate using the bootstrapped admin token
-koval config set-token koval_tkn_default_admin
+koval config set-token <admin-token>
 
 # Verify configuration details
 koval config show

@@ -12,7 +12,7 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 Every request to the Koval API requires an `Authorization` header containing a valid bearer token. If the token is invalid, missing, or revoked, the server returns `401 Unauthorized`.
 
 ```http
-Authorization: Bearer koval_tkn_default_admin
+Authorization: Bearer <token>
 ```
 
 ### Rate Limiting
@@ -37,7 +37,7 @@ To optimize delivery and avoid redundant CPU resource consumption, Koval automat
 Triggers a new background compilation job using a target hardware profile supplied in the request body.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 #### Request Body Schema (JSON)
@@ -110,7 +110,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 #### Example Command
 ```bash
 curl -X POST http://localhost:8080/build \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "hardware": {
@@ -153,7 +153,7 @@ curl -X POST http://localhost:8080/build \
 Retrieves the current execution state, timing, and compilation outcome for a specific build job.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
 - **id** (String, Required): The unique UUID returned by the build initiation endpoint (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
@@ -186,7 +186,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
 #### Example Command
 ```bash
 curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/status \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -197,7 +197,7 @@ curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/sta
 Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
 - **id** (String, Required): The unique UUID of a successfully completed job (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
@@ -217,7 +217,7 @@ When integrating with this endpoint, your deployment script must calculate the S
 ```bash
 # 1. Download packaged binary archive to /tmp/output.tar.gz
 curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/binary \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o /tmp/output.tar.gz
 
 # 2. Check sha256 checksum on Linux
@@ -255,7 +255,7 @@ Registers a new webhook endpoint with a shared HMAC secret.
 ##### Example Command
 ```bash
 curl -X POST http://localhost:8080/webhooks \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "url": "https://ci.example.com/hooks/koval",
@@ -293,7 +293,7 @@ Returns an array of registered webhooks associated with the authenticated Bearer
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/webhooks \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -317,7 +317,7 @@ Deactivates and disables a registered webhook by its identifier.
 ##### Example Command
 ```bash
 curl -X DELETE http://localhost:8080/webhooks/1 \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -363,7 +363,7 @@ Administrative endpoints to manage access tokens for target compilation environm
 
 > [!IMPORTANT]
 > **Administrative Restrictions:** 
-> These endpoints are restricted strictly to personal-use deployments. Plaintext authentication matches must correspond directly to the bootstrapped default administrator token (`koval_tkn_default_admin`). Tokens generated via the API cannot act as administrative roots.
+> These endpoints are restricted strictly to personal-use deployments. The caller must present a token whose record carries the admin flag (the bootstrapped administrator token, taken from `KOVAL_ADMIN_TOKEN` or generated at first start). Tokens generated via the API cannot act as administrative roots.
 
 #### A. Create a Bearer Token
 `POST /tokens`
@@ -371,7 +371,7 @@ Administrative endpoints to manage access tokens for target compilation environm
 Generates and registers a new active client Bearer token.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 ##### Request Schema (JSON)
@@ -395,7 +395,7 @@ Generates and registers a new active client Bearer token.
 ##### Example Command
 ```bash
 curl -X POST http://localhost:8080/tokens \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "prod-build-box-1"
@@ -410,7 +410,7 @@ curl -X POST http://localhost:8080/tokens \
 Lists all registered active tokens in the system.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 ##### Response Schema
 - **200 OK**: Active tokens retrieved. Returns a JSON array of objects:
@@ -435,7 +435,7 @@ Lists all registered active tokens in the system.
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/tokens \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -446,7 +446,7 @@ curl -X GET http://localhost:8080/tokens \
 Revokes/deactivates a registered Bearer token by its ID.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 ##### Path Parameters
 - **id** (Integer, Required): The unique ID of the target token to revoke.
@@ -459,7 +459,7 @@ Revokes/deactivates a registered Bearer token by its ID.
 ##### Example Command
 ```bash
 curl -X DELETE http://localhost:8080/tokens/2 \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -502,7 +502,7 @@ Retrieves the history of the last 50 build jobs submitted by or visible to the a
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/jobs \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -552,7 +552,7 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 
 ##### Example Command
 ```bash
-curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=koval_tkn_default_admin" > install.sh
+curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=$KOVAL_TOKEN" > install.sh
 ```
 
 ---
@@ -582,7 +582,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 Accepts a hardware profile from the client probe and enqueues a build job. If an identical build is cached, the worker finishes the job immediately from the cache.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 ##### Query Parameters
@@ -606,7 +606,7 @@ JSON object representing the `HardwareProfile` collected by the client probe.
 ##### Example Command
 ```bash
 curl -X POST "http://localhost:8080/forge/install?project=%2Fkoval&ref=main" \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d @profile.json
 ```
@@ -648,7 +648,7 @@ Multipart form-data containing one or more files under the field name `profile`.
 ##### Example Command
 ```bash
 curl -X POST http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8 \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -F "profile=@default_123.profraw" \
   -F "profile=@default_456.profraw"
 ```
@@ -677,6 +677,6 @@ Downloads the merged binary profile data (`merged.profdata`) compiled from the r
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o merged.profdata
 ```

@@ -41,16 +41,12 @@ KOVAL_RATE_LIMIT="20" \
 cargo run -p server
 ```
 
-Upon boot, the server checks the `tokens` table in SQLite (`koval.db`). If empty, it automatically bootstraps a default developer API token and prints it to standard output:
+Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an active admin token (a token row with the `is_admin` flag). If none exists, it bootstraps one:
 
-```text
-=======================================================
-  BOOTSTRAPPED DEFAULT DEVELOPER ADMIN TOKEN:
-  Bearer Token: koval_tkn_default_admin
-=======================================================
-```
+- If `KOVAL_ADMIN_TOKEN` is set (at least 16 characters), that value is stored (hashed) as the admin token. It is never printed.
+- Otherwise a random token is generated and shown once on startup.
 
-Keep this token handy; you will use it to authorize curl API commands.
+There is no fixed or default token value. The value `<admin-token>` that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
 
 ---
 
@@ -180,7 +176,7 @@ By default, the CLI reads and writes its settings in `~/.config/koval/config.jso
 koval config set-server http://localhost:8080
 
 # Authenticate using your Bearer token
-koval config set-token koval_tkn_default_admin
+koval config set-token <admin-token>
 
 # Verify the configured settings
 koval config show

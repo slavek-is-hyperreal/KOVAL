@@ -137,7 +137,7 @@ To trigger a custom build utilizing your collected hardware characteristics, red
 ```bash
 # Capture profile and POST to the coordinator to compile the project
 curl -X POST http://localhost:8080/build \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"hardware\": $(./target/release/probe),

@@ -10,11 +10,9 @@ use crate::auth;
 use crate::db;
 use crate::routes::AppState;
 
-pub async fn create_token_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(payload): Json<TokenRequest>,
-) -> Response {
+/// Authenticates the caller and requires the admin flag on the token record.
+#[allow(clippy::result_large_err)]
+fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTime<chrono::Utc>, Response> {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
@@ -22,23 +20,31 @@ pub async fn create_token_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return Err((StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response()),
     };
 
     let now = chrono::Utc::now();
-    
-    // Authenticate admin token via standard bcrypt & rate-limit
-    {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
-            Ok(_) => {}
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
-        }
+    let conn = state.conn.lock().unwrap();
+    let token = match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        Ok(t) => t,
+        Err(e) => return Err((StatusCode::UNAUTHORIZED, e.to_string()).into_response()),
+    };
+    match db::is_token_admin(&conn, token.id) {
+        Ok(true) => Ok(now),
+        Ok(false) => Err((StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response()),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response()),
     }
+}
 
-    if token_str != "koval_tkn_default_admin" {
-        return (StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response();
-    }
+pub async fn create_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<TokenRequest>,
+) -> Response {
+    let now = match require_admin(&state, &headers) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
 
     // Generate new plaintext token as UUID v4
     let plaintext_token = Uuid::new_v4().to_string();
@@ -66,28 +72,8 @@ pub async fn list_tokens_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
-    };
-
-    let now = chrono::Utc::now();
-    
-    {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
-            Ok(_) => {}
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
-        }
-    }
-
-    if token_str != "koval_tkn_default_admin" {
-        return (StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response();
+    if let Err(r) = require_admin(&state, &headers) {
+        return r;
     }
 
     let conn = state.conn.lock().unwrap();
@@ -102,28 +88,8 @@ pub async fn delete_token_handler(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
-    };
-
-    let now = chrono::Utc::now();
-    
-    {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
-            Ok(_) => {}
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
-        }
-    }
-
-    if token_str != "koval_tkn_default_admin" {
-        return (StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response();
+    if let Err(r) = require_admin(&state, &headers) {
+        return r;
     }
 
     let conn = state.conn.lock().unwrap();

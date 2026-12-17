@@ -39,7 +39,7 @@ koval config set-server http://localhost:8080
 
 ### B. Save Developer Bearer Token
 ```bash
-koval config set-token koval_tkn_default_admin
+koval config set-token <admin-token>
 ```
 
 ### C. Display Configuration Settings
@@ -61,7 +61,7 @@ Manage developer Bearer tokens authorized to submit build jobs and manage webhoo
 
 > [!IMPORTANT]
 > **Admin Privileges Limitation:**
-> In accordance with personal-use environment parameters, token management commands strictly require your authenticated Bearer token in the configuration settings to correspond directly to the bootstrapped default admin token (`koval_tkn_default_admin`). Subordinate tokens created via these commands do not possess privileges to query or modify token registries.
+> In accordance with personal-use environment parameters, token management commands strictly require your authenticated Bearer token in the configuration settings to belong to a token carrying the admin flag (the bootstrapped admin token). Subordinate tokens created via these commands do not possess privileges to query or modify token registries.
 
 ### A. Create a New Bearer Token
 ```bash

@@ -56,6 +56,24 @@ pub fn hash_token(raw_token: &str) -> Result<String, BcryptError> {
     hash(raw_token, get_bcrypt_cost())
 }
 
+/// A fixed admin token string that used to be published in the docs.
+/// It is never accepted as the bootstrap token, and any stored token that
+/// matches it is revoked at startup.
+pub const KNOWN_DEFAULT_ADMIN_TOKEN: &str = "koval_tkn_default_admin";
+
+/// Revokes every active token whose plaintext is the publicly known default.
+/// Returns the number of tokens revoked.
+pub fn revoke_known_default_tokens(conn: &Connection) -> Result<usize, AuthError> {
+    let mut n = 0;
+    for t in db::get_active_tokens(conn)? {
+        if verify(KNOWN_DEFAULT_ADMIN_TOKEN, &t.token_hash).unwrap_or(false) {
+            db::revoke_token(conn, t.id)?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// Authenticates a token and applies sliding window rate-limiting
 pub fn authenticate_and_rate_limit(
     conn: &Connection,

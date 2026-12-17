@@ -22,14 +22,25 @@ use crate::routes::AppState;
 use crate::worker::BuildWorker;
 
 pub fn bootstrap_admin_token(conn: &rusqlite::Connection) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let active_tokens = db::get_active_tokens(conn)?;
-    if active_tokens.is_empty() {
-        let (admin_token, is_generated) = match std::env::var("KOVAL_ADMIN_TOKEN") {
-            Ok(token) => (token, false),
-            Err(_) => (uuid::Uuid::new_v4().to_string(), true),
+    let env_token = std::env::var("KOVAL_ADMIN_TOKEN").ok();
+    if env_token.as_deref() == Some(auth::KNOWN_DEFAULT_ADMIN_TOKEN) {
+        return Err("KOVAL_ADMIN_TOKEN is set to a publicly known value; choose a different secret".into());
+    }
+    if let Some(t) = env_token.as_deref() {
+        if t.len() < 16 {
+            return Err("KOVAL_ADMIN_TOKEN must be at least 16 characters".into());
+        }
+    }
+    // A token equal to the old published default must never stay usable.
+    auth::revoke_known_default_tokens(conn)?;
+
+    if !db::has_active_admin(conn)? {
+        let (admin_token, is_generated) = match env_token {
+            Some(token) => (token, false),
+            None => (uuid::Uuid::new_v4().to_string(), true),
         };
         let hashed = auth::hash_token(&admin_token)?;
-        db::insert_token(
+        db::insert_admin_token(
             conn,
             &hashed,
             "Default Admin Token",
