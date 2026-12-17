@@ -1092,6 +1092,146 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// The default hardware rules reach the compiler: a crate built in a
+    /// microVM for an Ivy Bridge profile (AVX, no AVX2) must contain ymm
+    /// instructions and no AVX2-only ones, and must run on this host (which
+    /// is the Ivy Bridge machine). KOVAL_TEST_FC=1, KOVAL_TEST_NETWORK=1 plus the KOVAL_FC_* paths.
+    #[test]
+    fn test_default_hardware_rules_emit_avx_not_avx2_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1")
+            || std::env::var("KOVAL_TEST_NETWORK").ok().as_deref() != Some("1")
+        {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_TEST_NETWORK=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() }
+        };
+        let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let root = std::env::temp_dir().join(format!("koval_hwdef_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("src")).unwrap();
+        std::fs::write(
+            src.join("Cargo.toml"),
+            "[package]\nname = \"hwsum\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n",
+        )
+        .unwrap();
+        // The fetch phase currently rejects crates without any dependency
+        // ("cargo vendor did not print a source replacement"), hence itoa.
+        std::fs::write(
+            src.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"hwsum\"\nversion = \"0.1.0\"\ndependencies = [\n \"itoa\",\n]\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n",
+        )
+        .unwrap();
+        // Lane-wise f32 accumulation: LLVM turns the 8 independent lanes into
+        // one 256-bit add per iteration (needs AVX, not AVX2).
+        std::fs::write(
+            src.join("src/main.rs"),
+            r#"
+#[inline(never)]
+fn lane_sum(data: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    for c in data.chunks_exact(8) {
+        for i in 0..8 {
+            acc[i] += c[i];
+        }
+    }
+    acc.iter().sum()
+}
+fn main() {
+    let n: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1024);
+    let v: Vec<f32> = (0..n).map(|i| (i % 8) as f32).collect();
+    let mut b = itoa::Buffer::new();
+    println!("{}", b.format(lane_sum(&v) as u32));
+}
+"#,
+        )
+        .unwrap();
+        let meta = root.join("meta");
+        std::fs::create_dir_all(&meta).unwrap();
+
+        // The Ivy Bridge profile: the real file when present, else its flags.
+        let profile_path = "/vectorlegis_ssd_pool/KOVAL-scratch/profile-desktop.json";
+        let hardware: schema::HardwareProfile = match std::fs::read_to_string(profile_path) {
+            Ok(t) => serde_json::from_str(&t).unwrap(),
+            Err(_) => {
+                let mut p = schema::HardwareProfile::default();
+                p.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+                p
+            }
+        };
+        let build_config = forge::effective_build_config(
+            &hardware,
+            &KovalToml {
+                rules: vec![forge::ForgeRule {
+                    rustflags: Some(vec!["-C".to_string(), "opt-level=3".to_string()]),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            None,
+        );
+        eprintln!("effective rustflags: {}", build_config.rustflags);
+        assert!(build_config.rustflags.contains("+avx,") && !build_config.rustflags.contains("avx2"));
+
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/hwsum".to_string(),
+            git_ref: "main".to_string(),
+            hardware,
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+        };
+        let detection = crate::backend::Detection {
+            mode: crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()),
+        };
+        let archive = root.join("out.tar.gz");
+        let v = VmJob {
+            job: &job,
+            build_dir: &src,
+            meta_dir: &meta,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: &build_config.rustflags,
+            pgo_merged: None,
+            hardware_json: Some("{}"),
+            archive: archive.clone(),
+            timeout_secs: 900,
+        };
+        build_in_vm(&cfg, &v).expect("sandboxed build");
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+
+        let dis = Command::new("objdump").args(["-d", "--no-show-raw-insn"]).arg(x.join("hwsum")).output().unwrap();
+        let text = String::from_utf8_lossy(&dis.stdout);
+        let ymm = text.lines().filter(|l| l.contains("%ymm")).count();
+        let avx2_only = [
+            "vpbroadcast", "vbroadcasti128", "vperm2i128", "vpermd", "vpermq", "vpgather", "vgather",
+            "vfmadd", "vfmsub", "vfnmadd", "vfnmsub", "vinserti128", "vextracti128", "vpmaskmov",
+            "vpsllv", "vpsrlv", "vpsravd",
+        ];
+        let bad: Vec<&str> = text
+            .lines()
+            .filter(|l| avx2_only.iter().any(|m| l.split_whitespace().any(|w| w.starts_with(m))))
+            .collect();
+        eprintln!("ymm instruction lines: {}; AVX2-only instruction lines: {}", ymm, bad.len());
+        assert!(ymm > 0, "no ymm instructions: the AVX default did not reach the compiler");
+        assert!(bad.is_empty(), "AVX2-only instructions in an Ivy Bridge build: {:?}", &bad[..bad.len().min(5)]);
+
+        // 1024 floats of (i % 8): 128 * (0+1+...+7) = 3584.
+        let run = Command::new(x.join("hwsum")).output().unwrap();
+        eprintln!("run: {}", String::from_utf8_lossy(&run.stdout).trim());
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "3584\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn test_max_concurrent_builds_parsing() {
         assert_eq!(max_concurrent_builds(None), 1);

@@ -56,6 +56,26 @@ If all conditions in the rule match, these actions are collected.
 | `env` | Table (Key-Value) | Custom system environment variables injected into the compiler execution shell. |
 | `features` | Array of Strings | Cargo feature flags enabled during compilation (passed to `--features`). |
 
+### Default hardware rules
+
+A project does not need a `koval.toml` to benefit from the target machine. The server derives CPU features from the hardware profile of the job and passes them to the compiler as one explicit list, for example for an Ivy Bridge CPU (AVX, no AVX2):
+
+```
+RUSTFLAGS="-C target-feature=+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt,+avx,+f16c,+aes,+pclmulqdq"
+```
+
+- **What is applied.** Only features that the probe reports and that are on an allow-list: sse3, ssse3, sse4.1, sse4.2, popcnt, avx, avx2, fma, f16c, bmi1, bmi2, lzcnt, movbe, aes, pclmulqdq, sha, avx512f/bw/cd/dq/vl on x86; neon, crc, aes, sha2, dotprod on aarch64. Unknown flags are ignored, and a feature whose prerequisite is missing (for example `avx2` without `avx`) is dropped. `-C target-cpu=native` is never used, because the build host is not the target machine.
+- **Architecture.** The profile's architecture is inferred from its flags and must match the job's `target` triple (a job without `target` is built for the build host's architecture). Building `aarch64-unknown-linux-gnu` from an x86 profile gets no default flags.
+- **Order.** The defaults come first and the project's own `rustflags` rules are appended after them, so the project's flags win.
+- **Opt out.** Add this to `koval.toml` to build without the defaults:
+
+```toml
+[defaults]
+hardware = false
+```
+
+- **Determinism.** The defaults never change numeric results. Rust does not fuse `a * b + c` into an FMA unless the code calls `mul_add`, and LLVM does not reassociate floating point without fast-math flags, so enabling `fma`, `avx2` or `avx512*` changes speed only. The defaults are part of the effective `RUSTFLAGS`, so they are part of the build cache key: the same commit built for a different CPU is a different artifact.
+
 ### Environment Variable Security & Blocklist
 For operational safety, the build engine strips and ignores any attempts in `env` to override protected infrastructure variables:
 - `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_WEBHOOK_URL`, `KOVAL_WEBHOOK_SECRET`
