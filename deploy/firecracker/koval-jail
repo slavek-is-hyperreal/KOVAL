@@ -1,0 +1,169 @@
+#!/bin/bash
+# koval-jail: run one KOVAL build job in a Firecracker microVM via the jailer.
+#
+# Installed root-owned at /usr/local/libexec/koval/koval-jail and allowed for
+# the KOVAL service user through a single sudoers rule. It is the ONLY code
+# that runs as root. Keep it small and strict:
+#   - it accepts only a job id, a job directory under a fixed base, and
+#     bounded numeric limits;
+#   - it generates the Firecracker configuration itself (no caller-supplied
+#     JSON, no network interfaces);
+#   - each job gets its own uid/gid from a fixed range, its own chroot, its
+#     own cgroup, a new PID namespace and an empty network namespace.
+#
+# Usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>
+#   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
+#   user): vmlinux, rootfs.squashfs, ctl.img, in.img, out.img.
+#   On exit, out.img is copied back to the same directory, owned by the
+#   service user. Exit codes: 0 VM finished, 11 timeout, 2 usage, 13 error.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+readonly CONF=/etc/koval/jail.conf
+# Defaults; jail.conf (root-owned) may override these variables only.
+SERVICE_USER=koval
+JOBS_BASE=/srv/koval/jobs
+CHROOT_BASE=/srv/koval/jail
+FC_DIR=/usr/local/lib/koval/firecracker
+UID_BASE=400000
+UID_COUNT=1000
+MAX_TIMEOUT=7200
+MAX_VCPUS=4
+MAX_MEM_MIB=8192
+MAX_IMAGE_BYTES=$((16 * 1024 * 1024 * 1024))
+if [ -f "$CONF" ]; then
+    [ "$(stat -c '%u %a' "$CONF")" = "0 644" ] || { echo "koval-jail: $CONF must be root-owned, mode 644" >&2; exit 13; }
+    # shellcheck disable=SC1090
+    . "$CONF"
+fi
+readonly FIRECRACKER="$FC_DIR/firecracker"
+readonly JAILER="$FC_DIR/jailer"
+readonly SLOT_DIR=/run/koval-jail
+
+die() { echo "koval-jail: $*" >&2; exit 13; }
+usage() { echo "usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>" >&2; exit 2; }
+
+is_uint_in() { [[ "$1" =~ ^[0-9]{1,6}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+
+[ "$(id -u)" -eq 0 ] || die "must run as root (via sudo)"
+[ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" = "$SERVICE_USER" ] || die "only $SERVICE_USER may use this helper"
+[ $# -eq 5 ] && [ "$1" = run ] || usage
+JOB_ID=$2; TIMEOUT=$3; VCPUS=$4; MEM=$5
+[[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || usage
+is_uint_in "$TIMEOUT" 1 "$MAX_TIMEOUT" || usage
+is_uint_in "$VCPUS" 1 "$MAX_VCPUS" || usage
+is_uint_in "$MEM" 128 "$MAX_MEM_MIB" || usage
+
+SVC_UID=$(id -u "$SERVICE_USER")
+JOB_DIR="$JOBS_BASE/$JOB_ID"
+[ -d "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ] || die "job directory missing"
+[ "$(realpath -e "$JOB_DIR")" = "$JOB_DIR" ] || die "job directory path is not canonical"
+[ "$(stat -c %u "$JOB_DIR")" = "$SVC_UID" ] || die "job directory not owned by $SERVICE_USER"
+
+# Files in the job directory are controlled by the service user. Root never
+# opens them by path: every read and write there runs as the service user, so
+# a swapped-in symlink can only reach what that user can already access.
+FILES=(vmlinux rootfs.squashfs ctl.img in.img out.img)
+as_service() { runuser -u "$SERVICE_USER" -- "$@"; }
+for f in "${FILES[@]}"; do
+    as_service test -f "$JOB_DIR/$f" || die "$f missing"
+done
+
+# Allocate a per-job uid slot; the lock is held for the lifetime of this process.
+mkdir -p "$SLOT_DIR"; chmod 700 "$SLOT_DIR"
+SLOT=""
+for ((i = 0; i < UID_COUNT; i++)); do
+    exec {LOCKFD}>"$SLOT_DIR/slot-$i.lock"
+    if flock -n "$LOCKFD"; then SLOT=$i; break; fi
+    exec {LOCKFD}>&-
+done
+[ -n "$SLOT" ] || die "no free uid slot"
+JUID=$((UID_BASE + SLOT)); JGID=$JUID
+
+# The jailer places the chroot at <base>/<exec-file name>/<id>/root.
+JAIL_ROOT="$CHROOT_BASE/firecracker/$JOB_ID/root"
+cleanup() {
+    rc=$?
+    if [ -n "${VM_PID:-}" ]; then kill -KILL "$VM_PID" 2>/dev/null || true; fi
+    if [ -d "$CHROOT_BASE/firecracker/$JOB_ID" ] && [ ! -L "$CHROOT_BASE/firecracker/$JOB_ID" ]; then
+        rm -r --one-file-system -- "$CHROOT_BASE/firecracker/$JOB_ID" || true
+    fi
+    if [ -d "/sys/fs/cgroup/koval/$JOB_ID" ]; then rmdir "/sys/fs/cgroup/koval/$JOB_ID" 2>/dev/null || true; fi
+    exit "$rc"
+}
+trap cleanup EXIT
+[ ! -e "$CHROOT_BASE/firecracker/$JOB_ID" ] || die "jail for this job already exists"
+mkdir -p "$JAIL_ROOT"
+for f in "${FILES[@]}"; do
+    dst="$JAIL_ROOT/$f"
+    # Root creates the destination; the content is streamed by the service user.
+    install -o "$JUID" -g "$JGID" -m 0600 /dev/null "$dst"
+    as_service head -c "$((MAX_IMAGE_BYTES + 1))" -- "$JOB_DIR/$f" > "$dst" || die "cannot read $f"
+    [ "$(stat -c %s "$dst")" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
+done
+chmod 0400 "$JAIL_ROOT/vmlinux" "$JAIL_ROOT/rootfs.squashfs" "$JAIL_ROOT/ctl.img"
+
+# Fixed VM configuration. Paths are relative to the jail root. No network.
+BOOT_ARGS='reboot=k panic=1 pci=off 8250.nr_uarts=0 ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c "mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh"'
+python3 -I - "$JAIL_ROOT/vm.json" "$VCPUS" "$MEM" "$BOOT_ARGS" <<'PY'
+import json, sys
+path, vcpus, mem, boot = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+cfg = {
+    "boot-source": {"kernel_image_path": "vmlinux", "boot_args": boot},
+    "drives": [
+        {"drive_id": "rootfs", "path_on_host": "rootfs.squashfs", "is_root_device": True, "is_read_only": True},
+        {"drive_id": "ctl", "path_on_host": "ctl.img", "is_root_device": False, "is_read_only": True},
+        {"drive_id": "input", "path_on_host": "in.img", "is_root_device": False, "is_read_only": False},
+        {"drive_id": "output", "path_on_host": "out.img", "is_root_device": False, "is_read_only": False},
+    ],
+    "machine-config": {"vcpu_count": vcpus, "mem_size_mib": mem, "smt": False},
+}
+with open(path, "w") as fh:
+    json.dump(cfg, fh)
+PY
+chown "$JUID:$JGID" "$JAIL_ROOT/vm.json"; chmod 0400 "$JAIL_ROOT/vm.json"
+
+# cgroup v2 limits: CPU proportional to vCPUs, memory = guest RAM + 256 MiB VMM overhead.
+CPU_MAX="$((VCPUS * 100000)) 100000"
+MEM_MAX=$(((MEM + 256) * 1024 * 1024))
+
+# Empty network namespace (only loopback, down) and a new PID namespace.
+# unshare --fork --kill-child keeps one supervising process: killing it kills
+# the jailed Firecracker (PID 1 of the namespace) and everything under it.
+# The jailer's own --new-pid-ns is not used: its parent exits early.
+unshare --net --pid --fork --kill-child --mount-proc -- "$JAILER" \
+    --id "$JOB_ID" \
+    --exec-file "$FIRECRACKER" \
+    --uid "$JUID" --gid "$JGID" \
+    --chroot-base-dir "$CHROOT_BASE" \
+    --cgroup-version 2 --parent-cgroup koval \
+    --cgroup "cpu.max=$CPU_MAX" --cgroup "memory.max=$MEM_MAX" --cgroup "pids.max=64" \
+    --resource-limit "fsize=$MAX_IMAGE_BYTES" --resource-limit "no-file=256" \
+    -- --no-api --config-file vm.json --level Error </dev/null >/dev/null 2>&1 &
+VM_PID=$!
+
+rc=0
+SECONDS=0
+while kill -0 "$VM_PID" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$TIMEOUT" ]; then
+        kill -KILL "$VM_PID" 2>/dev/null || true
+        rc=11
+        break
+    fi
+    sleep 0.5
+done
+wait "$VM_PID" 2>/dev/null || true
+VM_PID=""
+
+# Return the output disk (the only data that leaves the VM). Root reads the
+# file inside its own jail; the write into the job directory runs as the
+# service user.
+OUT="$JAIL_ROOT/out.img"
+if [ -f "$OUT" ] && [ ! -L "$OUT" ] && [ "$(stat -c %s "$OUT")" -le "$MAX_IMAGE_BYTES" ]; then
+    as_service sh -c 'cat > "$1"' sh "$JOB_DIR/out.img" < "$OUT" || rc=13
+else
+    rc=13
+fi
+exit "$rc"
