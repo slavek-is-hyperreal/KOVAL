@@ -185,8 +185,8 @@ pub fn process_job(
         }
     }
     // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
-    // TODO(merge with default-rules): add `hwdefaults::cpu_features` through
-    // `backend::c::c_feature_flags` here, and read cflags/ldflags from forge.
+    // Default hardware rules first (the same CPU features as for Rust), then
+    // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
     if is_c {
@@ -198,6 +198,8 @@ pub fn process_job(
             Ok(f) => f,
             Err(e) => return fail_job(&e),
         };
+        let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
+        c_flags.cflags.splice(0..0, defaults);
         c_flags.finalize();
         c_flags_rules = c_flags.cache_string();
     }
@@ -372,6 +374,20 @@ pub fn process_job(
     cleanup_job_dirs(&build_dir, &meta_dir);
     let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
     finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry)
+}
+
+/// `-m...` flags for the C/C++ backend from the default hardware rules
+/// (empty when the project opts out or the target is another architecture).
+fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalToml, target: Option<&str>) -> Vec<String> {
+    if !config.defaults.hardware {
+        return Vec::new();
+    }
+    let features = crate::hwdefaults::cpu_features(profile, target);
+    if features.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<&str> = features.iter().map(|f| f.name()).collect();
+    crate::backend::c::c_feature_flags(&names)
 }
 
 /// Inputs of one sandboxed build.
@@ -1417,6 +1433,23 @@ fn main() {
             }
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_c_default_flags_follow_profile_and_opt_out() {
+        let mut p = schema::HardwareProfile::default();
+        p.cpu.flags = ["sse2", "lm", "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "avx", "f16c"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let on = KovalToml::default();
+        let flags = c_default_flags(&p, &on, None);
+        assert!(flags.contains(&"-mavx".to_string()), "{:?}", flags);
+        assert!(flags.contains(&"-msse4.2".to_string()), "{:?}", flags);
+        assert!(!flags.iter().any(|f| f == "-mavx2" || f == "-mfma"), "{:?}", flags);
+        assert!(c_default_flags(&p, &on, Some("aarch64-unknown-linux-gnu")).is_empty());
+        let off: KovalToml = toml::from_str("[defaults]\nhardware = false\n").unwrap();
+        assert!(c_default_flags(&p, &off, None).is_empty());
     }
 
     #[test]
