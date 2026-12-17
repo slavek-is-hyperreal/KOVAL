@@ -19,7 +19,7 @@ The SLSA predicate records:
 - start and finish times, and the cache status (built, or served from
   cache with the id of the original build).
 
-The subject is the SHA-256 and SHA-512 of each artifact file.
+The subject is the SHA-384 and SHA-512 digest of each artifact file (CNSA 2.0 hash functions). A SHA-256 digest is kept only as a non-security identifier for existing clients.
 
 ## Signatures: post-quantum from the start
 
@@ -35,14 +35,27 @@ Background:
 - Separate research, which both companies and NIST describe as impractical,
   studies lattice schemes, including ML-DSA.
 
+The NSA press release asks NSS owners to prioritise **CNSA 2.0**, to
+inventory cryptographic dependencies, to prioritise quantum-resistant
+**firmware and software signatures**, and to ensure **cryptographic
+agility**. It does not name the affected algorithms either.
+
+For signatures, CNSA 2.0 specifies ML-DSA-87 for general use and LMS/XMSS
+for software and firmware signing. SLH-DSA is a NIST standard but is not
+part of CNSA 2.0.
+
 Decision: Koval uses **no classical-only signatures**. Each attestation
 carries a **composite of two post-quantum signatures built on different
-mathematics**. Both must verify.
+mathematics**. The verifier policy decides which of them are required.
 
 | Slot | Algorithm | Standard | Why |
 |---|---|---|---|
-| 1 | ML-DSA-87 | FIPS 204 | Lattice-based, the highest parameter set, small signatures, fast |
-| 2 | SLH-DSA-SHA2-256s | FIPS 205 | Hash-based; its security rests only on SHA-2, so a lattice break does not affect it |
+| 1 (always) | ML-DSA-87 | FIPS 204, CNSA 2.0 | Lattice-based, the CNSA 2.0 parameter set, small signatures, fast |
+| 2 (default) | SLH-DSA-SHA2-256s | FIPS 205 | Hash-based and stateless; its security rests only on SHA-2, so a lattice break does not affect it. Safe to use as a software key on a busy server |
+| 2 (CNSA 2.0 strict) | LMS (HSS), SHA-256/192 or SHA-256 | SP 800-208, CNSA 2.0 | Hash-based. It is **stateful**: reusing a one-time key breaks it, and SP 800-208 expects keys to be generated and used inside a hardware module. Offered only with an HSM that keeps the state |
+
+Default policy: slots 1 and 2 (SLH-DSA). A CNSA 2.0 strict deployment
+switches slot 2 to LMS on an HSM. That is a policy and key change only.
 
 The SLH-DSA-256s signature is about 29 KB. That is acceptable for
 attestations, which are produced once per build.
@@ -77,7 +90,7 @@ key change, not a format change.
 ### Libraries
 
 The libraries must be pure Rust (or have audited bindings) under a
-permissive licence. Candidates are RustCrypto `ml-dsa` and `slh-dsa`
+permissive licence. Candidates are RustCrypto `ml-dsa`, `slh-dsa` and `lms-signature`
 (Apache-2.0/MIT) and `aws-lc-rs` (ML-DSA; Apache-2.0/ISC), which offers a
 FIPS-validated core. The choice is made at implementation time, after
 checking maturity. Both signature slots sit behind a `Signer`/`Verifier`
