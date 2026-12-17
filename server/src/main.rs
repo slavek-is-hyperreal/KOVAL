@@ -21,8 +21,28 @@ use crate::queue::JobQueue;
 use crate::routes::AppState;
 use crate::worker::BuildWorker;
 
+/// Name of the file (inside the database directory) that receives a generated bootstrap token.
+pub const ADMIN_TOKEN_FILE: &str = "admin_token";
+
+/// Convenience wrapper: reads `KOVAL_ADMIN_TOKEN` from the environment and writes
+/// status lines to stdout. A generated token is not written anywhere (no directory).
 pub fn bootstrap_admin_token(conn: &rusqlite::Connection) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let env_token = std::env::var("KOVAL_ADMIN_TOKEN").ok();
+    bootstrap_admin_token_with(conn, env_token, None, &mut std::io::stdout())
+}
+
+/// Ensures an active admin token exists.
+///
+/// - An env-provided token is stored hashed and never written to `out`.
+/// - A generated token is written once to `<secret_dir>/admin_token` with mode 0600
+///   (when `secret_dir` is given); `out` only receives the file path.
+pub fn bootstrap_admin_token_with(
+    conn: &rusqlite::Connection,
+    env_token: Option<String>,
+    secret_dir: Option<&std::path::Path>,
+    out: &mut dyn std::io::Write,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    use std::io::Write as _;
     if env_token.as_deref() == Some(auth::KNOWN_DEFAULT_ADMIN_TOKEN) {
         return Err("KOVAL_ADMIN_TOKEN is set to a publicly known value; choose a different secret".into());
     }
@@ -34,37 +54,72 @@ pub fn bootstrap_admin_token(conn: &rusqlite::Connection) -> Result<Option<Strin
     // A token equal to the old published default must never stay usable.
     auth::revoke_known_default_tokens(conn)?;
 
-    if !db::has_active_admin(conn)? {
-        let (admin_token, is_generated) = match env_token {
-            Some(token) => (token, false),
-            None => (uuid::Uuid::new_v4().to_string(), true),
-        };
-        let hashed = auth::hash_token(&admin_token)?;
-        db::insert_admin_token(
-            conn,
-            &hashed,
-            "Default Admin Token",
-            &chrono::Utc::now().to_rfc3339(),
-        )?;
-        
-        if is_generated {
-            eprintln!("=======================================================");
-            eprintln!("  WARNING: KOVAL_ADMIN_TOKEN is not set.");
-            eprintln!("  A random bootstrap admin token has been generated:");
-            eprintln!("  Bearer Token: {}", admin_token);
-            eprintln!("  Please configure a secure KOVAL_ADMIN_TOKEN environment variable");
-            eprintln!("  and rotate this token immediately in production.");
-            eprintln!("=======================================================");
-        } else {
-            println!("=======================================================");
-            println!("  BOOTSTRAPPED DEFAULT DEVELOPER ADMIN TOKEN FROM ENV:");
-            println!("  Bearer Token: {}", admin_token);
-            println!("=======================================================");
-        }
-        Ok(Some(admin_token))
-    } else {
-        Ok(None)
+    if db::has_active_admin(conn)? {
+        return Ok(None);
     }
+
+    let (admin_token, is_generated) = match env_token {
+        Some(token) => (token, false),
+        None => (uuid::Uuid::new_v4().to_string(), true),
+    };
+
+    // Persist the secret file first so a failure cannot leave an admin nobody can use.
+    let token_file = if is_generated {
+        match secret_dir {
+            Some(dir) => {
+                let path = dir.join(ADMIN_TOKEN_FILE);
+                write_secret_file(&path, &admin_token)?;
+                Some(path)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let hashed = auth::hash_token(&admin_token)?;
+    db::insert_admin_token(
+        conn,
+        &hashed,
+        "Default Admin Token",
+        &chrono::Utc::now().to_rfc3339(),
+    )?;
+
+    if is_generated {
+        writeln!(out, "Admin bootstrap: KOVAL_ADMIN_TOKEN is not set; a random admin token was generated.")?;
+        match token_file {
+            Some(path) => {
+                writeln!(out, "Admin bootstrap: token written once to {} (mode 0600). Read it, store it safely, then delete the file.", path.display())?;
+            }
+            None => {
+                writeln!(out, "Admin bootstrap: no secret directory available; the generated token was not persisted.")?;
+            }
+        }
+    } else {
+        writeln!(out, "Admin bootstrap: admin token created from KOVAL_ADMIN_TOKEN.")?;
+    }
+    Ok(Some(admin_token))
+}
+
+/// Writes `secret` to `path`, replacing any existing file, readable by the owner only.
+fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // mode() only applies on creation; tighten a pre-existing file as well.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    writeln!(f, "{}", secret)?;
+    f.sync_all()
 }
 
 #[tokio::main]
@@ -91,7 +146,18 @@ async fn main() {
     let conn = db::init_db(&db_path).expect("Failed to initialize database");
     
     // 3. Bootstrap default developer token if table is empty
-    let _ = bootstrap_admin_token(&conn).expect("Failed to bootstrap default admin token");
+    let secret_dir = std::path::Path::new(&db_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let _ = bootstrap_admin_token_with(
+        &conn,
+        std::env::var("KOVAL_ADMIN_TOKEN").ok(),
+        Some(&secret_dir),
+        &mut std::io::stdout(),
+    )
+    .expect("Failed to bootstrap default admin token");
 
     let shared_conn = Arc::new(Mutex::new(conn));
 

@@ -44,7 +44,7 @@ cargo run -p server
 Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an active admin token (a token row with the `is_admin` flag). If none exists, it bootstraps one:
 
 - If `KOVAL_ADMIN_TOKEN` is set (at least 16 characters), that value is stored (hashed) as the admin token. It is never printed.
-- Otherwise a random token is generated and shown once on startup.
+- Otherwise a random token is generated and written once to `admin_token` in the database directory (mode 0600). The startup log prints only the file path, never the token. Read it, store it safely, then delete the file.
 
 There is no fixed or default token value. The value `<admin-token>` that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
 
