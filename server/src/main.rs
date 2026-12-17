@@ -1287,7 +1287,32 @@ mod tests {
         };
         Router::new()
             .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
+            .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
             .with_state(state)
+    }
+
+    #[tokio::test]
+    async fn non_admin_token_cannot_manage_tokens() {
+        let conn = db::init_db(":memory:").unwrap();
+        let (_, user_token) =
+            auth::create_token(&conn, "regular user", &chrono::Utc::now().to_rfc3339(), false).unwrap();
+        let app = tokens_test_app(conn);
+        let bearer = format!("Bearer {}", user_token);
+        for (method, uri, body) in [
+            ("POST", "/tokens", r#"{"name":"x"}"#),
+            ("GET", "/tokens", ""),
+            ("DELETE", "/tokens/1", ""),
+        ] {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, bearer.as_str())
+                .body(Body::from(body))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{} {} must require admin", method, uri);
+        }
     }
 
     #[tokio::test]
