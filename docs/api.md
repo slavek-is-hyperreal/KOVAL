@@ -564,12 +564,24 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 
 ##### Query Parameters
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
-- **token** (String, Optional): Bearer token passed down to the script to authorize internal callbacks.
+- **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
+
+##### Input validation
+All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
+- **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`.
+- **ref**: same rules as git refs for builds (`[A-Za-z0-9._/-]`, max 256, no leading `-`, no `..`).
+- **token**: up to 512 chars from `[A-Za-z0-9._~+/=-]`.
+- **Host header**: `host[:port]` (`[A-Za-z0-9.:\[\]-]`, max 255). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
 
 ##### Response Schema
 - **200 OK**: Returns shell installer script as `text/x-shellscript`.
 
 ##### Example Command
+```bash
+curl -s "http://localhost:8080/install/%2Fkoval?ref=main" | KOVAL_TOKEN="$KOVAL_TOKEN" sh
+```
+
+Legacy form (token in the URL, not recommended):
 ```bash
 curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=$KOVAL_TOKEN" > install.sh
 ```

@@ -26,32 +26,137 @@ pub struct ForgeInstallParams {
     pub package: Option<String>,
 }
 
-pub async fn install_script_handler(
-    Path(project): Path<String>,
-    Query(params): Query<InstallParams>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let host = headers
-        .get(axum::http::header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("localhost:8090");
-    
+/// Wrap a value in single quotes for a POSIX shell, escaping embedded quotes.
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Percent-encode everything except RFC 3986 unreserved characters.
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub fn validate_install_project(project: &str) -> Result<(), &'static str> {
+    if project.is_empty() || project.len() > 2048 {
+        return Err("Invalid project: length");
+    }
+    if !project
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | ':' | '/' | '@' | '+' | '-'))
+    {
+        return Err("Invalid project: character not allowed");
+    }
+    Ok(())
+}
+
+pub fn validate_install_token(token: &str) -> Result<(), &'static str> {
+    if token.len() > 512 {
+        return Err("Invalid token: too long");
+    }
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | '-'))
+    {
+        return Err("Invalid token: character not allowed");
+    }
+    Ok(())
+}
+
+/// Validate a `host[:port]` string (also bracketed IPv6 literals).
+pub fn validate_host(host: &str) -> Result<(), &'static str> {
+    if host.is_empty() || host.len() > 255 {
+        return Err("Invalid host: length");
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+    {
+        return Err("Invalid host: character not allowed");
+    }
+    Ok(())
+}
+
+/// Determine the base URL used inside the script. A configured public URL
+/// (KOVAL_PUBLIC_URL, `http(s)://host[:port]`) takes precedence over the Host header.
+pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -> Result<String, &'static str> {
+    if let Some(u) = public_url.map(str::trim).filter(|u| !u.is_empty()) {
+        let u = u.trim_end_matches('/');
+        let rest = u
+            .strip_prefix("https://")
+            .or_else(|| u.strip_prefix("http://"))
+            .ok_or("Invalid configured public URL")?;
+        validate_host(rest).map_err(|_| "Invalid configured public URL")?;
+        return Ok(u.to_string());
+    }
+    let host = host_header.unwrap_or("localhost:8090");
+    validate_host(host)?;
     let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("0.0.0.0") {
         "http"
     } else {
         "https"
     };
-    let server_url = format!("{}://{}", scheme, host);
+    Ok(format!("{}://{}", scheme, host))
+}
+
+/// Validate all inputs and render the installer template. Every substituted value
+/// is emitted as a single-quoted shell literal (`{{X}}` placeholders include quotes);
+/// `{{PROJECT_Q}}`/`{{REF_Q}}` are percent-encoded values for use in a query string.
+pub fn render_install_script(
+    template: &str,
+    server_url: &str,
+    project: &str,
+    git_ref: &str,
+    token: &str,
+) -> Result<String, String> {
+    validate_install_project(project).map_err(String::from)?;
+    crate::worker::validate_git_ref(git_ref)?;
+    validate_install_token(token).map_err(String::from)?;
+    // server_url is built from validated parts, but re-check the charset defensively.
+    let host_part = server_url
+        .strip_prefix("https://")
+        .or_else(|| server_url.strip_prefix("http://"))
+        .ok_or_else(|| "Invalid server url".to_string())?;
+    validate_host(host_part).map_err(String::from)?;
+
+    Ok(template
+        .replace("{{SERVER_URL}}", &shell_quote(server_url))
+        .replace("{{PROJECT_Q}}", &percent_encode(project))
+        .replace("{{REF_Q}}", &percent_encode(git_ref))
+        .replace("{{PROJECT}}", &shell_quote(project))
+        .replace("{{REF}}", &shell_quote(git_ref))
+        .replace("{{TOKEN}}", &shell_quote(token)))
+}
+
+pub async fn install_script_handler(
+    Path(project): Path<String>,
+    Query(params): Query<InstallParams>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let public_url = std::env::var("KOVAL_PUBLIC_URL").ok();
+    let server_url = match resolve_server_url(host, public_url.as_deref()) {
+        Ok(u) => u,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
     let template = include_str!("../assets/install.sh");
 
     let git_ref = params.git_ref.unwrap_or_else(|| "main".to_string());
     let token = params.token.unwrap_or_default();
 
-    let rendered = template
-        .replace("{{SERVER_URL}}", &server_url)
-        .replace("{{PROJECT}}", &project)
-        .replace("{{REF}}", &git_ref)
-        .replace("{{TOKEN}}", &token);
+    let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
 
     (
         [
@@ -60,6 +165,7 @@ pub async fn install_script_handler(
         ],
         rendered,
     )
+        .into_response()
 }
 
 // WARNING: The static probe binaries embedded here (probe_i686 and probe_armv6) must be pre-compiled
@@ -391,5 +497,62 @@ mod tests {
         assert!(body.contains("REF='v1.0'"));
         assert!(body.contains("KOVAL_TOKEN"));
         assert!(!body.contains("{{"));
+    }
+
+    const TPL: &str = include_str!("../assets/install.sh");
+
+    fn sh_syntax_ok(script: &str) -> bool {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sh")
+            .arg("-n")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        child.wait().unwrap().success()
+    }
+
+    #[test]
+    fn render_rejects_shell_metacharacters() {
+        for bad in ["a\"b", "a$(id)", "a`id`", "a;b", "a'b", "a\nb", "a b", "a\\b"] {
+            assert!(render_install_script(TPL, "https://h", bad, "main", "").is_err(), "project {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", bad, "").is_err(), "ref {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", "main", bad).is_err(), "token {:?}", bad);
+        }
+        assert!(render_install_script(TPL, "https://h\";id", "p", "main", "").is_err());
+    }
+
+    #[test]
+    fn render_valid_passes_sh_syntax_check() {
+        let s = render_install_script(
+            TPL,
+            "https://koval.example.com:8443",
+            "https://github.com/ex/p+q.git",
+            "release/v1.0",
+            "tok_AbC-1.2~3+/=",
+        )
+        .unwrap();
+        assert!(s.contains("PROJECT='https://github.com/ex/p+q.git'"));
+        assert!(s.contains("project=https%3A%2F%2Fgithub.com%2Fex%2Fp%2Bq.git"));
+        assert!(!s.contains("{{"));
+        assert!(sh_syntax_ok(&s));
+    }
+
+    #[test]
+    fn shell_quote_escapes_single_quotes() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn resolve_server_url_prefers_public_url_and_validates_host() {
+        assert_eq!(resolve_server_url(Some("evil.com"), Some("https://koval.example.com/")).unwrap(), "https://koval.example.com");
+        assert!(resolve_server_url(Some("a"), Some("ftp://x")).is_err());
+        assert!(resolve_server_url(Some("a;id"), None).is_err());
+        assert_eq!(resolve_server_url(Some("localhost:8090"), None).unwrap(), "http://localhost:8090");
+        assert_eq!(resolve_server_url(Some("k.example.com"), None).unwrap(), "https://k.example.com");
     }
 }
