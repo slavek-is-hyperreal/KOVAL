@@ -37,12 +37,21 @@ The helper never trusts the caller:
    v1.18.0, installs them under `/usr/local/lib/koval/firecracker/`, creates
    `/srv/koval/{jobs,jail}`, installs the helper and one sudoers line, and
    enables `koval-cgroup.service`.
-3. Check: `sudo -u <service-user> sudo -n /usr/local/libexec/koval/koval-jail run 00000000-0000-0000-0000-000000000000 1 1 128`
-   must fail with `job directory missing`.
+3. Run the self-test:
+   ```bash
+   sudo deploy/firecracker/selftest.sh <guest vmlinux> <guest rootfs.squashfs>
+   ```
+   It checks that malformed arguments, a missing job and a symlinked input
+   are refused, and that other users cannot call the helper. It then runs
+   one hello-world job end to end and confirms that the jail and the cgroup
+   are cleaned up.
 
-For a development machine, pass your own user as `service-user`. Then
-`/etc/koval/jail.conf` contains `SERVICE_USER=<you>`. Production should use
-the dedicated `koval` system user.
+**Use the dedicated `koval` user, also on a development machine.** The
+service user can run the helper as root without a password. If that user
+were your own login account, every process running as you could reach that
+root entry point: build scripts of untrusted projects, other agents, the
+browser. A bug in the helper would then become root without a password.
+`setup-host.sh` accepts another user name only for special cases.
 
 ## Undo
 
