@@ -13,5 +13,6 @@ echo $? > $M/exit_code
 cd /
 tar --format=posix --numeric-owner -cf /dev/vdd -C "$W" koval-out -C $M exit_code log 2>>$M/log
 sync
-reboot -f
+# Minimal images (Debian minbase) have no reboot binary; fall back to sysrq.
+reboot -f 2>/dev/null || { echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger; }
 sleep 60
