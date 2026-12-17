@@ -1375,4 +1375,48 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), token);
         let _ = std::fs::remove_file(&file);
     }
+
+    async fn get_status(app: &Router, uri: &str, bearer: &str) -> StatusCode {
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", bearer))
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn status_and_binary_denied_for_other_token() {
+        let conn = db::init_db(":memory:").unwrap();
+        let ts = chrono::Utc::now().to_rfc3339();
+        let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
+        db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
+        db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+        let hw = schema::HardwareProfile { ..Default::default() };
+        db::insert_job(&conn, "job-own-1", owner, "https://example.com/r", "main", &hw, &ts, "standard", None).unwrap();
+        let artifact = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        db::insert_artifact(&conn, "job-own-1", &artifact, 1, "abc").unwrap();
+
+        let (queue, _rx) = JobQueue::new(5);
+        let state = AppState {
+            conn: Arc::new(Mutex::new(conn)),
+            queue: Arc::new(queue),
+            artifacts_dir: PathBuf::from("/tmp/artifacts"),
+            rate_limit_limit: 100,
+        };
+        let app = Router::new()
+            .route("/build/:id/status", get(routes::status::status_handler))
+            .route("/build/:id/binary", get(routes::binary::binary_handler))
+            .with_state(state);
+
+        // Foreign token: indistinguishable from a missing job.
+        assert_eq!(get_status(&app, "/build/job-own-1/status", "other_bearer").await, StatusCode::NOT_FOUND);
+        assert_eq!(get_status(&app, "/build/job-own-1/binary", "other_bearer").await, StatusCode::NOT_FOUND);
+        // Owner and admin keep access.
+        assert_eq!(get_status(&app, "/build/job-own-1/status", "owner_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, "/build/job-own-1/binary", "owner_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, "/build/job-own-1/status", "admin_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, "/build/job-own-1/binary", "admin_bearer").await, StatusCode::OK);
+    }
 }
