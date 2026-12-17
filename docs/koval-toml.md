@@ -228,3 +228,45 @@ cpu_flags = ["avx", "sse4.2"]
 cflags = ["-O3", "-mavx", "-msse4.2"]
 ldflags = ["-Wl,-O1"]
 ```
+
+### CMake options: `[c] cmake_args`
+
+The guest runs a fixed `cmake` command. To pass project options (the
+`-D...` cache definitions a project documents, for example
+`-DBUILD_SHARED_LIBS=OFF`), list them in the `[c]` table:
+
+```toml
+[c]
+cmake_args = ["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_BUILD_TESTS=OFF"]
+```
+
+Upstream projects usually have no `koval.toml`; send the same list as the
+`cmake_args` field of the `POST /build` request instead (see `docs/api.md`).
+The two lists are joined, the file's first. Rules, enforced by the server
+before any build starts:
+
+- Each entry is one `-DNAME[:TYPE]=VALUE` with `TYPE` one of `BOOL`,
+  `STRING`, `PATH`, `FILEPATH`. `NAME` is `[A-Za-z_][A-Za-z0-9_]*`; `VALUE`
+  may only use `A-Z a-z 0-9 . _ + , / : = @ -` (no spaces, `;`, `$`, quotes).
+- At most 64 entries, each at most 256 bytes.
+- Variables starting with `CMAKE_` (any case) are refused: Koval owns the
+  compilers, flags, toolchain files, project includes, install prefix and
+  build type. Use `cflags`/`cxxflags`/`ldflags` for flags.
+- A variable may be defined once; a request entry that redefines a variable
+  of `koval.toml` is refused as a duplicate.
+- Only CMake projects take them. For autotools, a plain Makefile or a Rust
+  project, the job fails with an error before the VM starts.
+- The arguments are part of the build cache key, in order. A PGO optimize job
+  inherits the arguments of its instrumented job.
+
+### Reproducible timestamps: `SOURCE_DATE_EPOCH`
+
+Every build (C/C++ and Rust) runs with `SOURCE_DATE_EPOCH` set to the
+committer time of the built commit, never to the current time, so the value is
+the same for every build of a commit. Build tools that honour it (compilers
+for `__DATE__`, `tar`, many CMake projects) then produce stable timestamps.
+
+Example: ggml's CMake turns `GGML_NATIVE` (which adds `-march=native`) off when
+`SOURCE_DATE_EPOCH` is defined. For such projects Koval's `-m` flags (from the
+default hardware rules or your `cflags`) decide the instruction set, not the
+build machine.

@@ -105,6 +105,7 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `i686-unknown-linux-musl`
   - `arm-unknown-linux-gnueabihf`
   If omitted or `null`, Koval compiles natively for the host architecture.
+- **cmake_args** (Array of Strings, Optional): Extra CMake cache definitions for C/C++ projects built with CMake, for upstream projects that have no `koval.toml` (e.g. `["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF"]`). They come after the `[c] cmake_args` of `koval.toml`. Each entry must be `-DNAME[:TYPE]=VALUE` (`TYPE` is `BOOL`, `STRING`, `PATH` or `FILEPATH`; the value may only contain `A-Z a-z 0-9 . _ + , / : = @ -`), at most 256 bytes, at most 64 entries, no `CMAKE_*` variables and no variable defined twice (also not twice across the request and `koval.toml`). An invalid list is rejected with **400**. A request that carries arguments for a project that is not built with CMake (Rust, autotools, Makefile) is accepted, then the job fails with an error before the build starts. See `docs/koval-toml.md`.
 - **pgo_phase** (String, Optional): Trigger Profile-Guided Optimization (PGO) phases. Supported values are:
   - `"instrument"`: Inject compilation flags to generate an instrumented binary.
   - `"optimize"`: Compile/optimize the binary using merged profile data.
@@ -118,6 +119,7 @@ Triggers a new background compilation job using a target hardware profile suppli
       "id": "7f18b456-c392-4911-897b-928efad984d8"
     }
     ```
+- **400 Bad Request**: Invalid `target`, `binary`, `package`, `pgo_phase` or `cmake_args`.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **429 Too Many Requests**: Rate limit exceeded.
 - **503 Service Unavailable**: Bounded memory queue is full; request dropped.
