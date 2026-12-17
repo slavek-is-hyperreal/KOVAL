@@ -443,4 +443,26 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(hits_b.load(Ordering::SeqCst), 0);
     }
+
+    #[test]
+    fn test_signature_binds_timestamp() {
+        let body = b"{\"a\":1}";
+        let s1 = generate_signature("k".repeat(32).as_str(), 1_700_000_000, body);
+        let s2 = generate_signature("k".repeat(32).as_str(), 1_700_000_001, body);
+        assert_eq!(s1.len(), 64);
+        assert_ne!(s1, s2);
+        assert_eq!(s1, generate_signature("k".repeat(32).as_str(), 1_700_000_000, body));
+    }
+
+    #[test]
+    fn test_validate_registration_secret_and_cap() {
+        let o = WebhookOptions::default();
+        let good = "s".repeat(32);
+        assert!(validate_registration("https://example.com/h", &good, 0, &o).is_ok());
+        assert!(validate_registration("https://example.com/h", "", 0, &o).is_err());
+        assert!(validate_registration("https://example.com/h", &"s".repeat(31), 0, &o).is_err());
+        assert!(validate_registration("https://example.com/h", &good, MAX_WEBHOOKS_PER_TOKEN - 1, &o).is_ok());
+        assert!(validate_registration("https://example.com/h", &good, MAX_WEBHOOKS_PER_TOKEN, &o).is_err());
+        assert!(validate_registration("http://127.0.0.1/", &good, 0, &o).is_err());
+    }
 }
