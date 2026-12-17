@@ -33,6 +33,29 @@ What it cannot do yet is listed below.
 
 ## Next — things that should exist before calling this v1
 
+### Default hardware rules for projects without `koval.toml`
+
+Today a project without `koval.toml` gets a generic build. The server
+should map the profile to safe defaults: `-C target-cpu=<model>`, or an
+explicit `target-feature` list when the build host and the target differ.
+These defaults are flags that never change numeric results; see the
+OxiScript rule.
+
+### Cache-aware builds
+
+The probe measures cache sizes and latencies. Planned steps:
+
+- structured cache fields in the KHP format;
+- `koval.toml` rules on cache sizes;
+- compile-time constants for programs (`build.rs` / `-DKOVAL_L1D_BYTES`);
+- GCC `--param l1-cache-size/l2-cache-size` in the C plugin;
+- BOLT for code layout.
+
+### SIMD laddering (SWARog)
+
+Per-operation fallback from AVX-512/AVX2 to the best rung the target
+supports, instead of scalar code; see `ideas/swarog.md`.
+
 ### GitHub Actions integration
 
 A `koval-action` that runs the probe in CI, submits the build to

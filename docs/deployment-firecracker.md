@@ -112,6 +112,17 @@ binary ran on the host and printed the expected output (test
 `test_build_in_vm_with_vendored_dependency`, 8.7 s). After the self-test
 changes, an 8 GiB sparse input disk is staged in about 1 s (12/12).
 
+First build through the API on 2026-12-17, with the service running as
+`koval` in jailed mode: `sharkdp/hexyl` v0.17.0, 68 crates.io packages
+vendored in the fetch phase, built in a jailed microVM in 56 s. The
+downloaded archive matched the server's SHA-256, and the binary ran on the
+host.
+
+Finding: hexyl has no `koval.toml`, so no rule applied and the binary
+targets baseline x86-64, with no AVX despite the profile. Server-side
+default rules (profile → `-C target-cpu` / `target-feature`) for projects
+without `koval.toml` are still to do.
+
 ### Current images (2026-12-17)
 
 | Image | Version | SHA-256 |
