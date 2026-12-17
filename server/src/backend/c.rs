@@ -1,0 +1,464 @@
+//! The C/C++ backend (phase 1: x86_64, build in the microVM only).
+//!
+//! Supported build systems: CMake, GNU make (a plain `Makefile`) and an
+//! autotools-style `./configure`. Meson is recognised but unsupported, because
+//! the guest image has no meson. There is no fetch phase: the guest has no
+//! network, so projects must vendor their dependencies in the repository.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use schema::HardwareProfile;
+use serde::Deserialize;
+
+use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection};
+use crate::forge::{self, KovalToml};
+use crate::worker::read_project_file;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CBuildSystem {
+    CMake,
+    /// `./configure` run out of tree, then make.
+    Autotools,
+    Make,
+}
+
+impl CBuildSystem {
+    /// Name understood by `guest-build-c.sh`.
+    pub fn guest_name(self) -> &'static str {
+        match self {
+            CBuildSystem::CMake => "cmake",
+            CBuildSystem::Autotools => "autotools",
+            CBuildSystem::Make => "make",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CDetection {
+    pub system: CBuildSystem,
+    /// Name of the one installed binary to return (`bin/<name>`); all
+    /// installed executables when `None`.
+    pub binary: Option<String>,
+}
+
+pub struct CBackend;
+
+/// Build system of a checkout. Priority: CMake, Meson, configure, Makefile.
+pub fn detect_system(src: &Path) -> Result<Option<CBuildSystem>, String> {
+    let has = |n: &str| -> Result<bool, String> { Ok(read_project_file(&src.join(n))?.is_some()) };
+    if has("CMakeLists.txt")? {
+        return Ok(Some(CBuildSystem::CMake));
+    }
+    if has("meson.build")? {
+        return Err("meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile".to_string());
+    }
+    if has("configure")? {
+        return Ok(Some(CBuildSystem::Autotools));
+    }
+    if has("Makefile")? || has("makefile")? || has("GNUmakefile")? {
+        return Ok(Some(CBuildSystem::Make));
+    }
+    Ok(None)
+}
+
+impl BuildBackend for CBackend {
+    fn id(&self) -> &'static str {
+        "c"
+    }
+
+    fn detect(&self, src: &Path, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
+        // A Rust project is never claimed by the C backend, even when it
+        // also carries a Makefile or CMakeLists.txt (e.g. for a C library).
+        if read_project_file(&src.join("Cargo.toml"))?.is_some() {
+            return Ok(None);
+        }
+        let system = match detect_system(src)? {
+            Some(s) => s,
+            None => return Ok(None),
+        };
+        if let Some(b) = binary {
+            if b.is_empty() || b.contains('/') || b.contains('\0') || b.starts_with('.') {
+                return Err(format!("invalid binary name: {:?}", b));
+            }
+        }
+        Ok(Some(Detection::C(CDetection { system, binary: binary.map(str::to_string) })))
+    }
+
+    fn tool_versions(&self, _src: &Path) -> String {
+        // The toolchain is the guest image; the worker uses its digest.
+        "c-guest-image".to_string()
+    }
+
+    fn build(&self, _req: &BuildRequest) -> Result<BuildOutput, BuildError> {
+        Err(BuildError::Failed(
+            "C/C++ builds run only in the Firecracker sandbox; host builds are not supported".to_string(),
+        ))
+    }
+}
+
+/// Compiler and linker flags of one C/C++ build.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CFlags {
+    pub cflags: Vec<String>,
+    pub cxxflags: Vec<String>,
+    pub ldflags: Vec<String>,
+}
+
+impl CFlags {
+    /// Adds the determinism guard, see `needs_fp_contract_off`.
+    pub fn finalize(&mut self) {
+        for v in [&mut self.cflags, &mut self.cxxflags] {
+            if needs_fp_contract_off(v) {
+                v.push("-ffp-contract=off".to_string());
+            }
+        }
+    }
+
+    pub fn append(&mut self, other: &CFlags) {
+        self.cflags.extend(other.cflags.iter().cloned());
+        self.cxxflags.extend(other.cxxflags.iter().cloned());
+        self.ldflags.extend(other.ldflags.iter().cloned());
+    }
+
+    /// Applies `f` to every flag (used to turn host paths into guest paths).
+    pub fn map(&self, f: impl Fn(&str) -> String) -> CFlags {
+        let m = |v: &Vec<String>| v.iter().map(|s| f(s)).collect();
+        CFlags { cflags: m(&self.cflags), cxxflags: m(&self.cxxflags), ldflags: m(&self.ldflags) }
+    }
+
+    /// `KEY=VALUE` pairs for the guest environment. Flags are joined with
+    /// single spaces, so a flag that itself contains whitespace is rejected
+    /// (the build tools would split it). NUL bytes are rejected too; the guest
+    /// reads these values as NUL-separated data and never through a shell.
+    pub fn env_pairs(&self) -> Result<Vec<(String, String)>, String> {
+        let mut out = Vec::new();
+        // CXXFLAGS contains the C flags first: `cflags` apply to both languages.
+        let cxx: Vec<String> = self.cflags.iter().chain(self.cxxflags.iter()).cloned().collect();
+        for (key, flags) in [("CFLAGS", &self.cflags), ("CXXFLAGS", &cxx), ("LDFLAGS", &self.ldflags)] {
+            for f in flags.iter() {
+                if f.is_empty() || f.contains('\0') || f.chars().any(char::is_whitespace) {
+                    return Err(format!("invalid {} entry {:?}: flags must be non-empty tokens without whitespace or NUL", key, f));
+                }
+            }
+            out.push((key.to_string(), flags.join(" ")));
+        }
+        Ok(out)
+    }
+
+    /// Stable text for the cache key.
+    pub fn cache_string(&self) -> String {
+        format!("cflags={:?};cxxflags={:?};ldflags={:?}", self.cflags, self.cxxflags, self.ldflags)
+    }
+}
+
+/// True when the flags enable fused multiply-add (`-mfma`, or any `-march=`
+/// / `-mcpu=` that can imply it) and the user did not choose a contraction
+/// mode. GNU C defaults to `-ffp-contract=fast`, which fuses `a*b+c` and
+/// changes floating-point results between builds with and without FMA.
+/// Koval never adds `-ffast-math`.
+pub fn needs_fp_contract_off(flags: &[String]) -> bool {
+    if flags.iter().any(|f| f.starts_with("-ffp-contract=")) {
+        return false;
+    }
+    flags
+        .iter()
+        .any(|f| f == "-mfma" || f.starts_with("-march=") || f.starts_with("-mcpu="))
+}
+
+/// Canonical CPU feature names (as in the hardware profile) to compiler flags.
+/// Order is fixed so the flag list is deterministic. Unknown names are ignored.
+const FEATURE_FLAGS: &[(&str, &str)] = &[
+    ("sse", "-msse"),
+    ("sse2", "-msse2"),
+    ("sse3", "-msse3"),
+    ("ssse3", "-mssse3"),
+    ("sse4.1", "-msse4.1"),
+    ("sse4.2", "-msse4.2"),
+    ("popcnt", "-mpopcnt"),
+    ("avx", "-mavx"),
+    ("avx2", "-mavx2"),
+    ("fma", "-mfma"),
+    ("f16c", "-mf16c"),
+    ("bmi1", "-mbmi"),
+    ("bmi2", "-mbmi2"),
+    ("lzcnt", "-mlzcnt"),
+    ("aes", "-maes"),
+    ("pclmul", "-mpclmul"),
+    ("avx512f", "-mavx512f"),
+    ("avx512bw", "-mavx512bw"),
+    ("avx512cd", "-mavx512cd"),
+    ("avx512dq", "-mavx512dq"),
+    ("avx512vl", "-mavx512vl"),
+];
+
+fn canonical_feature(name: &str) -> String {
+    let n = name.trim().to_ascii_lowercase().replace('_', ".");
+    match n.as_str() {
+        "sse41" => "sse4.1".into(),
+        "sse42" => "sse4.2".into(),
+        "bmi" => "bmi1".into(),
+        "pclmulqdq" => "pclmul".into(),
+        _ => n,
+    }
+}
+
+/// Maps canonical feature names to GCC/Clang `-m` flags, then `-mtune=generic`,
+/// and `-ffp-contract=off` when FMA is among them. Pure, no host probing.
+pub fn c_feature_flags(features: &[&str]) -> Vec<String> {
+    let wanted: Vec<String> = features.iter().map(|f| canonical_feature(f)).collect();
+    let mut out: Vec<String> = FEATURE_FLAGS
+        .iter()
+        .filter(|(name, _)| wanted.iter().any(|w| w == name))
+        .map(|(_, flag)| flag.to_string())
+        .collect();
+    out.push("-mtune=generic".to_string());
+    if needs_fp_contract_off(&out) {
+        out.push("-ffp-contract=off".to_string());
+    }
+    out
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CRuleFile {
+    #[serde(default)]
+    rules: Vec<CRuleFlags>,
+}
+
+/// The C-specific output fields of one `[[rules]]` table. The conditions are
+/// evaluated by `forge`, so both parsers see the same rule at the same index.
+#[derive(Debug, Deserialize, Default)]
+struct CRuleFlags {
+    cflags: Option<Vec<String>>,
+    cxxflags: Option<Vec<String>>,
+    ldflags: Option<Vec<String>>,
+}
+
+/// Collects `cflags`, `cxxflags` and `ldflags` from the `koval.toml` rules
+/// that match the hardware profile. Match logic is `forge::build_config`'s,
+/// reused by evaluating each rule alone with a marker flag.
+///
+/// TODO(merge with default-rules): once `ForgeRule` has `cflags`/`ldflags`
+/// and `BuildConfig` carries them, replace this by reading them from
+/// `forge::build_config` and delete the second parse of `koval.toml`.
+pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<CFlags, String> {
+    let extra: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    let mut flags = CFlags::default();
+    for (rule, extra) in parsed.rules.iter().zip(extra.rules.iter()) {
+        if extra.cflags.is_none() && extra.cxxflags.is_none() && extra.ldflags.is_none() {
+            continue;
+        }
+        let mut probe = rule.clone();
+        probe.rustflags = Some(vec!["match".to_string()]);
+        probe.env = None;
+        probe.features = None;
+        let single = KovalToml { rules: vec![probe], ..Default::default() };
+        if forge::build_config(hardware, &single).rustflags != "match" {
+            continue;
+        }
+        flags.cflags.extend(extra.cflags.iter().flatten().cloned());
+        flags.cxxflags.extend(extra.cxxflags.iter().flatten().cloned());
+        flags.ldflags.extend(extra.ldflags.iter().flatten().cloned());
+    }
+    Ok(flags)
+}
+
+/// Clang PGO, instrumentation phase: raw profiles are written under `dir`.
+/// Both compile and link need the flag.
+pub fn pgo_instrument_flags(dir: &Path) -> CFlags {
+    let f = format!("-fprofile-instr-generate={}/koval_%m.profraw", dir.display());
+    CFlags { cflags: vec![f.clone()], cxxflags: vec![], ldflags: vec![f] }
+}
+
+/// Clang PGO, optimization phase. `profdata` must be a profile that clang 19
+/// in the guest can read (see docs/plugins.md about the LLVM version gap).
+pub fn pgo_optimize_flags(profdata: &Path) -> CFlags {
+    let f = format!("-fprofile-instr-use={}", profdata.display());
+    CFlags { cflags: vec![f.clone()], cxxflags: vec![], ldflags: vec![f] }
+}
+
+/// Environment for the guest: the generic build-config environment plus the
+/// flag variables and the compiler choice (clang for PGO, gcc otherwise,
+/// unless the project's `koval.toml` already sets `CC`/`CXX`).
+pub fn guest_env(base: &HashMap<String, String>, flags: &CFlags, pgo: bool) -> Result<HashMap<String, String>, String> {
+    let mut env = base.clone();
+    for (k, v) in flags.env_pairs()? {
+        // Flags from the rules win over CFLAGS-style variables set by `env`.
+        env.insert(k, v);
+    }
+    let (cc, cxx) = if pgo { ("clang", "clang++") } else { ("gcc", "g++") };
+    env.entry("CC".to_string()).or_insert_with(|| cc.to_string());
+    env.entry("CXX".to_string()).or_insert_with(|| cxx.to_string());
+    Ok(env)
+}
+
+/// The C backend builds the native x86_64 target only (phase 1).
+pub fn check_target(target: Option<&str>) -> Result<(), String> {
+    match target {
+        None | Some("x86_64-unknown-linux-gnu") => Ok(()),
+        Some(t) => Err(format!("C/C++ backend supports only the native x86_64-unknown-linux-gnu target in this release, not {}", t)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(files: &[&str]) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("koval_c_detect_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in files {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        d
+    }
+
+    fn sel(files: &[&str]) -> Result<String, String> {
+        let d = tree(files);
+        let r = crate::backend::select(&d, None, None).map(|(b, _)| b.id().to_string());
+        std::fs::remove_dir_all(&d).ok();
+        r
+    }
+
+    #[test]
+    fn test_detection_priority_cargo_cmake_makefile() {
+        let cargo = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n";
+        let d = tree(&["CMakeLists.txt", "Makefile"]);
+        std::fs::write(d.join("Cargo.toml"), cargo).unwrap();
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/main.rs"), "fn main(){}").unwrap();
+        let (b, det) = crate::backend::select(&d, None, None).unwrap();
+        assert_eq!(b.id(), "rust");
+        assert!(matches!(det, Detection::Rust(_)));
+        std::fs::remove_dir_all(&d).ok();
+
+        assert_eq!(sel(&["CMakeLists.txt", "Makefile"]).unwrap(), "c");
+        let d = tree(&["CMakeLists.txt", "Makefile", "configure"]);
+        let det = CBackend.detect(&d, None, None).unwrap().unwrap();
+        assert_eq!(det, Detection::C(CDetection { system: CBuildSystem::CMake, binary: None }));
+        std::fs::remove_dir_all(&d).ok();
+        let d = tree(&["Makefile", "configure"]);
+        assert_eq!(detect_system(&d).unwrap(), Some(CBuildSystem::Autotools));
+        std::fs::remove_dir_all(&d).ok();
+        let d = tree(&["Makefile"]);
+        assert_eq!(detect_system(&d).unwrap(), Some(CBuildSystem::Make));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn test_detection_meson_unsupported_and_empty() {
+        assert!(sel(&["meson.build"]).unwrap_err().contains("meson"));
+        // CMake wins over meson.
+        assert_eq!(sel(&["meson.build", "CMakeLists.txt"]).unwrap(), "c");
+        assert!(sel(&["README"]).unwrap_err().contains("No supported project"));
+    }
+
+    #[test]
+    fn test_detection_rejects_bad_binary_names() {
+        let d = tree(&["Makefile"]);
+        assert!(CBackend.detect(&d, Some("../x"), None).is_err());
+        assert!(CBackend.detect(&d, Some("a/b"), None).is_err());
+        assert!(CBackend.detect(&d, Some("tool"), None).unwrap().is_some());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn test_feature_flag_mapping() {
+        let f = c_feature_flags(&["sse4.2", "avx", "avx2", "fma", "f16c", "bmi2", "popcnt"]);
+        assert_eq!(
+            f,
+            ["-msse4.2", "-mpopcnt", "-mavx", "-mavx2", "-mfma", "-mf16c", "-mbmi2", "-mtune=generic", "-ffp-contract=off"]
+        );
+        assert_eq!(c_feature_flags(&[]), ["-mtune=generic"]);
+        // Aliases, case, order and duplicates do not change the result.
+        assert_eq!(c_feature_flags(&["AVX", "sse4_2", "avx"]), ["-msse4.2", "-mavx", "-mtune=generic"]);
+        assert_eq!(c_feature_flags(&["bogus", "avx"]), ["-mavx", "-mtune=generic"]);
+    }
+
+    #[test]
+    fn test_fp_contract_off_rule() {
+        let mut f = CFlags { cflags: vec!["-O2".into(), "-mfma".into()], ..Default::default() };
+        f.finalize();
+        assert!(f.cflags.contains(&"-ffp-contract=off".to_string()));
+        assert!(f.cxxflags.is_empty());
+        let mut g = CFlags { cflags: vec!["-O2".into(), "-mavx".into()], ..Default::default() };
+        g.finalize();
+        assert!(!g.cflags.iter().any(|x| x.starts_with("-ffp-contract")));
+        let mut h = CFlags { cflags: vec!["-march=haswell".into()], ..Default::default() };
+        h.finalize();
+        assert!(h.cflags.contains(&"-ffp-contract=off".to_string()));
+        // The user's explicit choice is respected, and we never add fast-math.
+        let mut u = CFlags { cflags: vec!["-mfma".into(), "-ffp-contract=on".into()], ..Default::default() };
+        u.finalize();
+        assert_eq!(u.cflags.iter().filter(|x| x.starts_with("-ffp-contract")).count(), 1);
+        for flag in c_feature_flags(&["fma", "avx2", "avx512f"]) {
+            assert!(!flag.contains("fast-math") && flag != "-Ofast");
+        }
+    }
+
+    #[test]
+    fn test_env_pairs_are_nul_and_whitespace_safe() {
+        let ok = CFlags { cflags: vec!["-O2".into(), "-DX=1".into()], cxxflags: vec!["-std=c++17".into()], ldflags: vec!["-lm".into()] };
+        let p: HashMap<_, _> = ok.env_pairs().unwrap().into_iter().collect();
+        assert_eq!(p["CFLAGS"], "-O2 -DX=1");
+        assert_eq!(p["CXXFLAGS"], "-O2 -DX=1 -std=c++17");
+        assert_eq!(p["LDFLAGS"], "-lm");
+        for bad in ["a\0b", "-D X", "", "-DX=$(id)\n"] {
+            let f = CFlags { cflags: vec![bad.to_string()], ..Default::default() };
+            assert!(f.env_pairs().is_err(), "{:?}", bad);
+        }
+        // `$(...)` without whitespace is data: it reaches the guest as bytes.
+        let f = CFlags { cflags: vec!["-DX=$(id)".into()], ..Default::default() };
+        assert_eq!(f.env_pairs().unwrap()[0].1, "-DX=$(id)");
+    }
+
+    #[test]
+    fn test_guest_env_compiler_choice() {
+        let base: HashMap<String, String> = HashMap::new();
+        let e = guest_env(&base, &CFlags::default(), false).unwrap();
+        assert_eq!((e["CC"].as_str(), e["CXX"].as_str()), ("gcc", "g++"));
+        let e = guest_env(&base, &CFlags::default(), true).unwrap();
+        assert_eq!((e["CC"].as_str(), e["CXX"].as_str()), ("clang", "clang++"));
+        let mut b = HashMap::new();
+        b.insert("CC".to_string(), "clang".to_string());
+        assert_eq!(guest_env(&b, &CFlags::default(), false).unwrap()["CC"], "clang");
+    }
+
+    #[test]
+    fn test_rule_flags_follow_forge_matching() {
+        let raw = r#"
+[[rules]]
+cpu_flags = ["avx"]
+cflags = ["-mavx"]
+ldflags = ["-Wl,-O1"]
+
+[[rules]]
+cpu_flags = ["avx512f"]
+cflags = ["-mavx512f"]
+
+[[rules]]
+min_cores = 1
+cxxflags = ["-std=c++17"]
+rustflags = ["-C", "x"]
+"#;
+        let parsed: KovalToml = toml::from_str(raw).unwrap();
+        let mut hw = HardwareProfile::default();
+        hw.cpu.flags = vec!["avx".to_string()];
+        hw.cpu.core_count = 4;
+        let f = rule_flags(&hw, &parsed, raw).unwrap();
+        assert_eq!(f.cflags, ["-mavx"]);
+        assert_eq!(f.cxxflags, ["-std=c++17"]);
+        assert_eq!(f.ldflags, ["-Wl,-O1"]);
+    }
+
+    #[test]
+    fn test_pgo_flags_and_target() {
+        let i = pgo_instrument_flags(Path::new("/srv/pgo/j1"));
+        assert_eq!(i.cflags, ["-fprofile-instr-generate=/srv/pgo/j1/koval_%m.profraw"]);
+        assert_eq!(i.ldflags, i.cflags);
+        let o = pgo_optimize_flags(Path::new("/m/x.profdata"));
+        assert_eq!(o.cflags, ["-fprofile-instr-use=/m/x.profdata"]);
+        assert!(check_target(None).is_ok());
+        assert!(check_target(Some("aarch64-unknown-linux-gnu")).is_err());
+    }
+}

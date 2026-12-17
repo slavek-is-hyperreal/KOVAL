@@ -9,8 +9,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Receiver;
 
-use crate::backend::rust::RustBackend;
-use crate::backend::{BuildBackend, BuildError, BuildRequest};
+use crate::backend::{BuildError, BuildRequest, Detection};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -166,23 +165,57 @@ pub fn process_job(
     let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
 
     // 5. Detect the project and determine build mode
-    let backend: &dyn BuildBackend = &RustBackend;
-    let detection = match backend.detect(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
-        Ok(Some(d)) => d,
-        Ok(None) => return fail_job("No supported project found in project repository root"),
+    let (backend, detection) = match crate::backend::select(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
+        Ok(x) => x,
         Err(err) => return fail_job(&err),
     };
+    // Each backend boots its own root filesystem; the cache key below must
+    // name the same image, so both use this configuration.
+    let vm_cfg = match sandbox_cfg.for_backend(backend.id()) {
+        Ok(c) => c,
+        Err(e) => return fail_job(&e),
+    };
+    let is_c = matches!(detection, Detection::C(_));
+    if is_c {
+        if !in_vm {
+            return fail_job("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev");
+        }
+        if let Err(e) = crate::backend::c::check_target(job.target.as_deref()) {
+            return fail_job(&e);
+        }
+    }
+    // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
+    // TODO(merge with default-rules): add `hwdefaults::cpu_features` through
+    // `backend::c::c_feature_flags` here, and read cflags/ldflags from forge.
+    let mut c_flags = crate::backend::c::CFlags::default();
+    let mut c_flags_rules = String::new();
+    if is_c {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        c_flags = match crate::backend::c::rule_flags(&job.hardware, &config, &raw) {
+            Ok(f) => f,
+            Err(e) => return fail_job(&e),
+        };
+        c_flags.finalize();
+        c_flags_rules = c_flags.cache_string();
+    }
 
     // 6. Assemble compiler flags (PGO)
     let mut rustflags = build_config.rustflags.clone();
     let mut pgo_profile_sha256: Option<String> = None;
     let mut pgo_merged: Option<PathBuf> = None;
     if job.job_type == "pgo_instrument" {
-        let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
-        if !rustflags.is_empty() {
-            rustflags.push(' ');
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_instrument_flags(&artifacts_dir.join("pgo").join(&job.id)));
+        } else {
+            let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&inst_flags.join(" "));
         }
-        rustflags.push_str(&inst_flags.join(" "));
     } else if job.job_type == "pgo_optimize" {
         let pgo_source_id = match &job.pgo_source_job_id {
             Some(id) => id,
@@ -216,11 +249,15 @@ pub fn process_job(
             Err(e) => return fail_job(&format!("Failed to hash merged PGO profile: {}", e)),
         };
 
-        let opt_flags = crate::pgo::optimize_flags(&merged_path);
-        if !rustflags.is_empty() {
-            rustflags.push(' ');
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
+        } else {
+            let opt_flags = crate::pgo::optimize_flags(&merged_path);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&opt_flags.join(" "));
         }
-        rustflags.push_str(&opt_flags.join(" "));
     }
 
     // 5.5. Build cache lookup, keyed on the resolved commit and the
@@ -228,7 +265,7 @@ pub fn process_job(
     // In the VM the toolchain is part of the guest image: identify it by the
     // image digests, never by running rustc inside the untrusted checkout.
     let tool_versions = if in_vm {
-        match crate::sandbox::image_identity(&sandbox_cfg) {
+        match crate::sandbox::image_identity(&vm_cfg) {
             Ok(id) => id,
             Err(e) => return fail_job(&e),
         }
@@ -243,7 +280,7 @@ pub fn process_job(
             pgo_profile_sha256: pgo_profile_sha256.as_deref(),
             project: &job.project,
             resolved_commit: &resolved_sha,
-            rustflags: &build_config.rustflags,
+            rustflags: if is_c { &c_flags_rules } else { &build_config.rustflags },
             features: build_config.features.iter().map(|s| s.as_str()).collect(),
             env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
             hardware: crate::cache::normalize_hardware(&job.hardware),
@@ -291,12 +328,13 @@ pub fn process_job(
             detection: &detection,
             build_config: &build_config,
             rustflags: &rustflags,
+            c_flags: &c_flags,
             pgo_merged: pgo_merged.as_deref(),
             hardware_json: normalized_hw.as_deref(),
             archive: artifacts_dir.join(&archive_name),
             timeout_secs,
         };
-        match build_in_vm(&sandbox_cfg, &vm) {
+        match build_in_vm(&vm_cfg, &vm) {
             Ok(p) => p,
             Err(msg) => return fail_job(&msg),
         }
@@ -344,6 +382,8 @@ struct VmJob<'a> {
     detection: &'a crate::backend::Detection,
     build_config: &'a forge::BuildConfig,
     rustflags: &'a str,
+    /// Flags of the C/C++ backend (unused by Rust).
+    c_flags: &'a crate::backend::c::CFlags,
     pgo_merged: Option<&'a Path>,
     hardware_json: Option<&'a str>,
     archive: PathBuf,
@@ -354,7 +394,12 @@ struct VmJob<'a> {
 /// returned artifacts. Every path handed to the guest is a guest path.
 fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, String> {
     use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, BuildMode};
-    use crate::sandbox::{Collect, VmBuild, GUEST_META, GUEST_VENDOR};
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
+
+    if let Detection::C(c) = v.detection {
+        return build_c_in_vm(cfg, v, c);
+    }
+    let mode = v.detection.rust_mode().ok_or("rust build given a non-Rust detection")?;
 
     // 1. Fetch phase: crates.io only, vendored in a bwrap sandbox.
     let fetch_dir = v.meta_dir.join("fetch");
@@ -380,7 +425,7 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
     // 3. cargo arguments: offline, locked, vendored sources only.
     let features_joined = v.build_config.features.join(",");
     let mut args: Vec<String> = prepare_cargo_args(
-        &v.detection.mode,
+        mode,
         &v.build_config.features,
         &features_joined,
         v.job.target.as_deref(),
@@ -398,7 +443,7 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
     ] {
         args.push(a);
     }
-    let collect = match &v.detection.mode {
+    let collect = match mode {
         BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
         _ => Collect::Multi,
     };
@@ -407,6 +452,7 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
     let run = crate::sandbox::run_build(
         cfg,
         &VmBuild {
+            guest: Guest::Rust,
             job_id: &v.job.id,
             src: v.build_dir,
             vendor: Some(&vendored.vendor_dir),
@@ -423,6 +469,63 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<PathBuf, Strin
         if res.guest_exit != Some(0) {
             return Err(format!(
                 "Cargo compilation failed in the sandbox (exit {:?}):\n{}",
+                res.guest_exit,
+                truncate_stderr(&res.guest_log)
+            ));
+        }
+        package_outputs(&res.out_dir, &v.archive)
+    });
+    std::fs::remove_dir_all(&work).ok();
+    result
+}
+
+/// C/C++ build in a microVM: no fetch phase (the guest has no network, the
+/// project vendors its dependencies), the guest script configures, builds and
+/// installs out of tree, and the executables are packaged.
+fn build_c_in_vm(cfg: &crate::sandbox::Config, v: &VmJob, c: &crate::backend::c::CDetection) -> Result<PathBuf, String> {
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
+
+    let mut flags = v.c_flags.clone();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        let host = p.to_string_lossy().to_string();
+        flags = flags.map(|f| f.replace(&host, &format!("{}/merged.profdata", GUEST_META)));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    let mut env = v.build_config.env.clone();
+    if let Some(h) = v.hardware_json {
+        let hp = v.meta_dir.join("hardware.json");
+        std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
+        meta_files.push(("hardware.json".to_string(), hp));
+        env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
+    }
+    let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
+    let env = crate::backend::c::guest_env(&env, &flags, pgo)?;
+    let args = vec![c.system.guest_name().to_string()];
+    let collect = match &c.binary {
+        Some(n) => Collect::Single(n.clone()),
+        None => Collect::Multi,
+    };
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::C,
+            job_id: &v.job.id,
+            src: v.build_dir,
+            vendor: None,
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target: None,
+            timeout_secs: v.timeout_secs,
+        },
+    );
+    let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
+    let result = run.and_then(|res| {
+        if res.guest_exit != Some(0) {
+            return Err(format!(
+                "C/C++ build failed in the sandbox (exit {:?}):\n{}",
                 res.guest_exit,
                 truncate_stderr(&res.guest_log)
             ));
@@ -1059,9 +1162,7 @@ mod tests {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
         };
-        let detection = crate::backend::Detection {
-            mode: crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()),
-        };
+        let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()));
         let build_config = forge::BuildConfig {
             rustflags: "-C opt-level=3".to_string(),
             env: HashMap::new(),
@@ -1075,6 +1176,7 @@ mod tests {
             detection: &detection,
             build_config: &build_config,
             rustflags: "-C opt-level=3",
+            c_flags: &Default::default(),
             pgo_merged: None,
             hardware_json: Some("{}"),
             archive: archive.clone(),
@@ -1188,9 +1290,7 @@ fn main() {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
         };
-        let detection = crate::backend::Detection {
-            mode: crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()),
-        };
+        let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()));
         let archive = root.join("out.tar.gz");
         let v = VmJob {
             job: &job,
@@ -1199,6 +1299,7 @@ fn main() {
             detection: &detection,
             build_config: &build_config,
             rustflags: &build_config.rustflags,
+            c_flags: &Default::default(),
             pgo_merged: None,
             hardware_json: Some("{}"),
             archive: archive.clone(),
@@ -1229,6 +1330,83 @@ fn main() {
         let run = Command::new(x.join("hwsum")).output().unwrap();
         eprintln!("run: {}", String::from_utf8_lossy(&run.stdout).trim());
         assert_eq!(String::from_utf8_lossy(&run.stdout), "3584\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// C backend in a microVM (direct-dev launcher), CMake fixture compiled
+    /// with `-msse4.2 -mavx`, binary run on this host (needs AVX). No network.
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS=<any existing file>
+    /// KOVAL_FC_ROOTFS_C=<plain Debian build image> KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_build_c_cmake_fixture_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                // The Rust image is not used here; fall back to the C image when unset.
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_c_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/cmake-simd");
+        let meta = root.join("meta");
+        std::fs::create_dir_all(&meta).unwrap();
+        let (backend, detection) = crate::backend::select(&src, None, None).unwrap();
+        assert_eq!(backend.id(), "c");
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/simd".to_string(),
+            git_ref: "main".to_string(),
+            hardware: schema::HardwareProfile::default(),
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+        };
+        let build_config = forge::BuildConfig::default();
+        let mut flags = crate::backend::c::CFlags {
+            cflags: crate::backend::c::c_feature_flags(&["sse4.2", "avx"]),
+            ..Default::default()
+        };
+        flags.finalize();
+        let archive = root.join("out.tar.gz");
+        let v = VmJob {
+            job: &job,
+            build_dir: &src,
+            meta_dir: &meta,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: "",
+            c_flags: &flags,
+            pgo_merged: None,
+            hardware_json: Some("{}"),
+            archive: archive.clone(),
+            timeout_secs: 900,
+        };
+        let out = build_in_vm(&cfg, &v).expect("sandboxed C build");
+        assert_eq!(out, archive);
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+        let run = Command::new(x.join("simd_demo")).output().unwrap();
+        let text = String::from_utf8_lossy(&run.stdout).to_string();
+        assert!(text.starts_with("simd_demo checksum="), "output: {}", text);
+        eprintln!("C VM build output: {}", text.trim());
+        if let Ok(keep) = std::env::var("KOVAL_TEST_KEEP_C_BINARY") {
+            std::fs::copy(x.join("simd_demo"), keep).unwrap();
+        }
         std::fs::remove_dir_all(&root).ok();
     }
 

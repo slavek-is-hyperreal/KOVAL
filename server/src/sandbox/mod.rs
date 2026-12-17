@@ -15,6 +15,7 @@ use crate::worker::run_with_timeout;
 /// Guest init (PID 1) and the extractor are shared with the deploy scripts.
 const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh");
 const GUEST_BUILD_RUST: &str = include_str!("../../../deploy/firecracker/guest-build-rust.sh");
+const GUEST_BUILD_C: &str = include_str!("../../../deploy/firecracker/guest-build-c.sh");
 const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
@@ -46,6 +47,9 @@ pub struct Config {
     pub mode: Mode,
     pub kernel: PathBuf,
     pub rootfs: PathBuf,
+    /// Root filesystem of the C/C++ backend (`KOVAL_FC_ROOTFS_C`); `None`
+    /// when C builds are not configured.
+    pub rootfs_c: Option<PathBuf>,
     /// Per-job directories; in `Jail` mode this must equal the helper's `JOBS_BASE`.
     pub jobs_dir: PathBuf,
     pub helper: PathBuf,
@@ -76,6 +80,7 @@ impl Config {
             mode,
             kernel: get("KOVAL_FC_KERNEL").map(PathBuf::from).unwrap_or_default(),
             rootfs: get("KOVAL_FC_ROOTFS").map(PathBuf::from).unwrap_or_default(),
+            rootfs_c: get("KOVAL_FC_ROOTFS_C").map(PathBuf::from),
             jobs_dir: get("KOVAL_FC_JOBS_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/srv/koval/jobs")),
             helper: get("KOVAL_JAIL_HELPER")
                 .map(PathBuf::from)
@@ -93,7 +98,27 @@ impl Config {
                 }
             }
         }
+        if let Some(p) = &cfg.rootfs_c {
+            if cfg.mode != Mode::HostUnsafeDev && !p.is_file() {
+                return Err("sandbox not configured: KOVAL_FC_ROOTFS_C must point to an existing file".to_string());
+            }
+        }
         Ok(cfg)
+    }
+
+    /// The configuration for one backend: same kernel and limits, with the
+    /// backend's own root filesystem. Both the build and the cache key
+    /// (`image_identity`) must use the result, so the key always names the
+    /// image that was really booted.
+    pub fn for_backend(&self, backend_id: &str) -> Result<Config, String> {
+        let mut c = self.clone();
+        if backend_id == "c" {
+            c.rootfs = self
+                .rootfs_c
+                .clone()
+                .ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())?;
+        }
+        Ok(c)
     }
 }
 
@@ -144,8 +169,16 @@ pub enum Collect {
     Multi,
 }
 
+/// Which guest build script a VM runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guest {
+    Rust,
+    C,
+}
+
 /// One build to run in a VM.
 pub struct VmBuild<'a> {
+    pub guest: Guest,
     pub job_id: &'a str,
     /// Checkout directory (copied into the input disk as `src/`).
     pub src: &'a Path,
@@ -154,6 +187,7 @@ pub struct VmBuild<'a> {
     /// Extra server-provided files copied into `meta/` (name, host path).
     pub meta_files: Vec<(String, PathBuf)>,
     pub env: &'a HashMap<String, String>,
+    /// Arguments for the guest script (cargo arguments; for C the build system name).
     pub cargo_args: &'a [String],
     pub collect: Collect,
     pub target: Option<&'a str>,
@@ -284,7 +318,14 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         std::fs::write(ctl.join(name), data).map_err(|e| format!("write {}: {}", name, e))
     };
     write("init.sh", GUEST_INIT.as_bytes())?;
-    write("build.sh", GUEST_BUILD_RUST.as_bytes())?;
+    write(
+        "build.sh",
+        match b.guest {
+            Guest::Rust => GUEST_BUILD_RUST,
+            Guest::C => GUEST_BUILD_C,
+        }
+        .as_bytes(),
+    )?;
     write("cmd", b"exec /bin/bash /run/ctl/build.sh")?;
     let mut env_lines = Vec::new();
     let mut keys: Vec<&String> = b.env.keys().collect();
@@ -447,6 +488,32 @@ mod tests {
     }
 
     #[test]
+    fn test_rootfs_per_backend() {
+        let dir = std::env::temp_dir().join(format!("koval_rootfs_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["k", "r", "c"] {
+            std::fs::write(dir.join(n), n).unwrap();
+        }
+        let p = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let with_c = |k: &str| match k {
+            "KOVAL_FC_KERNEL" => Some(p("k")),
+            "KOVAL_FC_ROOTFS" => Some(p("r")),
+            "KOVAL_FC_ROOTFS_C" => Some(p("c")),
+            _ => None,
+        };
+        let cfg = Config::from_lookup(with_c).unwrap();
+        assert_eq!(cfg.for_backend("rust").unwrap().rootfs, dir.join("r"));
+        assert_eq!(cfg.for_backend("c").unwrap().rootfs, dir.join("c"));
+        let without_c = |k: &str| if k == "KOVAL_FC_ROOTFS_C" { None } else { with_c(k) };
+        let cfg = Config::from_lookup(without_c).unwrap();
+        assert!(cfg.for_backend("rust").is_ok());
+        assert!(cfg.for_backend("c").unwrap_err().contains("KOVAL_FC_ROOTFS_C"));
+        let missing = |k: &str| if k == "KOVAL_FC_ROOTFS_C" { Some(p("nope")) } else { with_c(k) };
+        assert!(Config::from_lookup(missing).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn test_system_tool_finds_sbin_tools() {
         let p = system_tool("mkfs.ext4");
         assert!(p.starts_with('/'), "mkfs.ext4 must resolve to an absolute path, got {}", p);
@@ -505,6 +572,7 @@ mod tests {
         let res = run_build(
             &cfg,
             &VmBuild {
+                guest: Guest::Rust,
                 job_id: &job_id,
                 src: &src,
                 vendor: None,

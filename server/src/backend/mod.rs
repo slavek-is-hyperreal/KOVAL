@@ -6,12 +6,46 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod c;
 pub mod rust;
 
 /// Result of a successful `detect`: the backend-specific build plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Detection {
-    pub mode: rust::BuildMode,
+pub enum Detection {
+    Rust(rust::BuildMode),
+    C(c::CDetection),
+}
+
+impl Detection {
+    /// The cargo build mode, for the Rust backend only.
+    pub fn rust_mode(&self) -> Option<&rust::BuildMode> {
+        match self {
+            Detection::Rust(m) => Some(m),
+            Detection::C(_) => None,
+        }
+    }
+}
+
+/// Picks the backend for a checkout. Priority: `Cargo.toml` (Rust) first,
+/// then the C/C++ build systems (see `c::CBackend`). A tree with none of them
+/// is an error naming what was looked for.
+pub fn select(
+    src: &Path,
+    binary: Option<&str>,
+    package: Option<&str>,
+) -> Result<(&'static dyn BuildBackend, Detection), String> {
+    static RUST: rust::RustBackend = rust::RustBackend;
+    static C: c::CBackend = c::CBackend;
+    // An existing Cargo.toml always selects the Rust backend, including its
+    // errors (bad `binary`, unparsable manifest).
+    if crate::worker::read_project_file(&src.join("Cargo.toml"))?.is_some() {
+        let d = RUST.detect(src, binary, package)?.ok_or("Cargo.toml not found in project repository root")?;
+        return Ok((&RUST, d));
+    }
+    if let Some(d) = C.detect(src, binary, package)? {
+        return Ok((&C, d));
+    }
+    Err("No supported project found in project repository root (looked for Cargo.toml, CMakeLists.txt, meson.build, configure, Makefile)".to_string())
 }
 
 /// Everything a backend needs to build one job.

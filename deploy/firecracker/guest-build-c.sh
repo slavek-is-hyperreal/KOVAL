@@ -1,0 +1,90 @@
+#!/bin/bash
+# Runs inside the build microVM for the C/C++ backend (started by
+# guest-init.sh via /run/ctl/cmd). Same contract as guest-build-rust.sh: every
+# input is a NUL-separated file on the read-only control disk, no value is
+# ever parsed by a shell (no eval, no word splitting of inputs):
+#   /run/ctl/env      KEY=VALUE\0...   environment (CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, ...)
+#   /run/ctl/args     system\0         one of: cmake, autotools, make
+#   /run/ctl/collect  mode\0name\0...  mode "single" (installed bin/<name>) or "multi"
+# The project is at /run/in/src (read-write copy), server files at /run/in/meta.
+# The build tree is /run/in/build, the install staging tree /run/in/stage.
+# There is no network and no fetch phase: dependencies must be in the source.
+# Only executables from <stage>/usr/bin are copied to $OUT.
+set -euo pipefail
+
+for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
+while IFS= read -r -d '' kv; do export "$kv"; done < /run/ctl/env
+mapfile -d '' ARGS < /run/ctl/args
+mapfile -d '' COLLECT < /run/ctl/collect
+
+system=${ARGS[0]:-}
+mode=${COLLECT[0]:-}
+name=${COLLECT[1]:-}
+
+SRC=/run/in/src
+BUILD=/run/in/build
+STAGE=/run/in/stage
+PREFIX=/usr
+export CC=${CC:-gcc} CXX=${CXX:-g++}
+JOBS=$(nproc)
+mkdir -p "$BUILD" "$STAGE"
+: > /run/in/.koval-start
+
+case "$system" in
+cmake)
+    gen="Unix Makefiles"
+    command -v ninja >/dev/null 2>&1 && gen=Ninja
+    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"
+    cmake --build "$BUILD" --parallel "$JOBS"
+    DESTDIR="$STAGE" cmake --install "$BUILD"
+    ;;
+autotools)
+    # The configure script is untrusted code; the prefix and the build
+    # directory are ours, not the project's.
+    cd "$BUILD"
+    "$SRC/configure" --prefix="$PREFIX"
+    make -j "$JOBS"
+    make install DESTDIR="$STAGE"
+    ;;
+make)
+    # Plain Makefiles build in the (disposable) source copy.
+    cd "$SRC"
+    make -j "$JOBS"
+    if make -n install >/dev/null 2>&1; then
+        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX"
+    else
+        # No install target: take executables the build just produced in the root.
+        mkdir -p "$STAGE$PREFIX/bin"
+        n=0
+        for f in "$SRC"/*; do
+            [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] && [ "$f" -nt /run/in/.koval-start ] || continue
+            cp -- "$f" "$STAGE$PREFIX/bin/"; n=$((n + 1))
+        done
+        [ "$n" -gt 0 ] || { echo "make built nothing executable and has no install target" >&2; exit 3; }
+    fi
+    ;;
+*)
+    echo "unknown build system: $system" >&2; exit 2
+    ;;
+esac
+
+bindir="$STAGE$PREFIX/bin"
+case "$mode" in
+single)
+    case "$name" in */*|.*|'') echo "invalid binary name" >&2; exit 2 ;; esac
+    f="$bindir/$name"
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "binary not found: bin/$name" >&2; exit 3; }
+    cp -- "$f" "$OUT/"
+    ;;
+multi)
+    n=0
+    for f in "$bindir"/*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] || continue
+        cp -- "$f" "$OUT/"; n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || { echo "build succeeded but no executables were installed to bin/" >&2; exit 3; }
+    ;;
+*)
+    echo "unknown collect mode: $mode" >&2; exit 2
+    ;;
+esac

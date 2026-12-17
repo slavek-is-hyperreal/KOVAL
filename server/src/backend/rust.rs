@@ -26,7 +26,7 @@ impl BuildBackend for RustBackend {
             None => return Err("Cargo.toml not found in project repository root".to_string()),
         };
         let mode = detect_build_mode(&cargo_toml_content, binary, package)?;
-        Ok(Some(Detection { mode }))
+        Ok(Some(Detection::Rust(mode)))
     }
 
     fn tool_versions(&self, src: &Path) -> String {
@@ -34,7 +34,10 @@ impl BuildBackend for RustBackend {
     }
 
     fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError> {
-        let build_mode = &req.detection.mode;
+        let build_mode = match req.detection.rust_mode() {
+            Some(m) => m,
+            None => return Err(BuildError::Internal("rust backend given a non-Rust detection".to_string())),
+        };
         let build_dir = req.src;
         let artifacts_dir = req.artifacts_dir;
         let features_joined = req.features.join(",");
