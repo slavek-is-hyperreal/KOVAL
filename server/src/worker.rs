@@ -155,7 +155,7 @@ pub fn process_job(
         Err(err) => return fail_job(&err),
     };
 
-    let build_config = forge::build_config(&job.hardware, &config);
+    let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
 
     // Where untrusted code runs. Misconfiguration fails the job; there is
     // never a fallback from the VM to a host build.

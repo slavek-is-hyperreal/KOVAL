@@ -31,6 +31,28 @@ pub struct ForgeRule {
 pub struct KovalToml {
     #[serde(default)]
     pub rules: Vec<ForgeRule>,
+    /// `[defaults]` table: switches for the server-side default rules.
+    #[serde(default)]
+    pub defaults: Defaults,
+}
+
+/// `[defaults]` in koval.toml.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Defaults {
+    /// Apply the server's default hardware rules (CPU features of the target
+    /// profile). On unless the project sets `hardware = false`.
+    #[serde(default = "default_true")]
+    pub hardware: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Defaults {
+    fn default() -> Self {
+        Defaults { hardware: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -40,7 +62,31 @@ pub struct BuildConfig {
     pub features: Vec<String>,
 }
 
+/// The configuration a job is built with: the server's default hardware rules
+/// (unless the project opts out with `[defaults] hardware = false`) followed by
+/// the project's own rules, so the project's flags come last and win.
+/// `target` is the job's target triple (`None`: the build host's architecture).
+/// The defaults are part of `rustflags`, hence part of the cache key.
+pub fn effective_build_config(
+    hardware: &HardwareProfile,
+    config: &KovalToml,
+    target: Option<&str>,
+) -> BuildConfig {
+    let mut build = build_config(hardware, config);
+    if config.defaults.hardware {
+        let mut flags = crate::hwdefaults::default_rustflags(hardware, target);
+        if !flags.is_empty() {
+            if !build.rustflags.is_empty() {
+                flags.push(build.rustflags.clone());
+            }
+            build.rustflags = flags.join(" ");
+        }
+    }
+    build
+}
+
 /// Pure function: matches HardwareProfile and KovalToml rules to produce BuildConfig
+/// (project rules only; see [`effective_build_config`] for what a job gets).
 pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConfig {
     let mut collected_flags: Vec<String> = Vec::new();
     let mut collected_env: HashMap<String, String> = HashMap::new();
@@ -312,6 +358,7 @@ mod tests {
                 features: Some(vec!["avx2-acceleration".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
 
         let build = build_config(&hardware, &config);
@@ -338,6 +385,7 @@ mod tests {
                     ..Default::default()
                 }
             ],
+            ..Default::default()
         };
 
         let build = build_config(&hardware, &config);
@@ -384,6 +432,7 @@ mod tests {
                     ..Default::default()
                 }
             ],
+            ..Default::default()
         };
 
         let build = build_config(&minimal_hardware, &config);
@@ -403,6 +452,7 @@ mod tests {
                 features: Some(vec!["base-freq-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_match = build_config(&hardware, &config_match);
         assert_eq!(build_match.features, vec!["base-freq-ok".to_string()]);
@@ -414,6 +464,7 @@ mod tests {
                 features: Some(vec!["base-freq-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_exclude = build_config(&hardware, &config_exclude);
         assert!(build_exclude.features.is_empty());
@@ -430,6 +481,7 @@ mod tests {
                 features: Some(vec!["max-freq-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_match = build_config(&hardware, &config_match);
         assert_eq!(build_match.features, vec!["max-freq-ok".to_string()]);
@@ -441,6 +493,7 @@ mod tests {
                 features: Some(vec!["max-freq-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_exclude = build_config(&hardware, &config_exclude);
         assert!(build_exclude.features.is_empty());
@@ -457,6 +510,7 @@ mod tests {
                 features: Some(vec!["numa-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_match = build_config(&hardware, &config_match);
         assert_eq!(build_match.features, vec!["numa-ok".to_string()]);
@@ -468,6 +522,7 @@ mod tests {
                 features: Some(vec!["numa-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_exclude = build_config(&hardware, &config_exclude);
         assert!(build_exclude.features.is_empty());
@@ -484,6 +539,7 @@ mod tests {
                 features: Some(vec!["cache-line-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_match = build_config(&hardware, &config_match);
         assert_eq!(build_match.features, vec!["cache-line-ok".to_string()]);
@@ -495,6 +551,7 @@ mod tests {
                 features: Some(vec!["cache-line-ok".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_exclude = build_config(&hardware, &config_exclude);
         assert!(build_exclude.features.is_empty());
@@ -545,6 +602,7 @@ mod tests {
                     ..Default::default()
                 }
             ],
+            ..Default::default()
         };
 
         let build = build_config(&legacy_hardware, &config);
@@ -563,6 +621,7 @@ mod tests {
                 ].into_iter().collect()),
                 ..Default::default()
             }],
+            ..Default::default()
         };
 
         let build = build_config(&hardware, &config);
@@ -596,6 +655,7 @@ mod tests {
                 features: Some(vec!["vulkan-opt".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
 
         let build = build_config(&hardware, &config_match);
@@ -608,8 +668,94 @@ mod tests {
                 features: Some(vec!["vulkan-opt".to_string()]),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let build_mismatch = build_config(&hardware, &config_mismatch);
         assert!(build_mismatch.features.is_empty());
+    }
+
+    // ---- default hardware rules ----
+
+    const LINUX: Option<&str> = Some("x86_64-unknown-linux-gnu");
+
+    fn project_rule() -> KovalToml {
+        KovalToml {
+            rules: vec![ForgeRule {
+                rustflags: Some(vec!["-C".to_string(), "opt-level=3".to_string()]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_defaults_apply_without_koval_toml() {
+        use crate::hwdefaults::tests::{profile, IVY};
+        let b = effective_build_config(&profile(IVY), &KovalToml::default(), LINUX);
+        assert!(b.rustflags.starts_with("-C target-feature=+sse3,"), "{}", b.rustflags);
+        assert!(b.rustflags.contains("+avx,") && b.rustflags.contains("+sse4.2"));
+        assert!(!b.rustflags.contains("avx2") && !b.rustflags.contains("fma"));
+    }
+
+    #[test]
+    fn test_defaults_opt_out_and_toml_parsing() {
+        use crate::hwdefaults::tests::{profile, IVY};
+        let off: KovalToml = toml::from_str("[defaults]\nhardware = false\n").unwrap();
+        assert!(!off.defaults.hardware);
+        assert_eq!(effective_build_config(&profile(IVY), &off, LINUX).rustflags, "");
+        let on: KovalToml = toml::from_str("").unwrap();
+        assert!(on.defaults.hardware);
+        let on2: KovalToml = toml::from_str("[defaults]\n").unwrap();
+        assert!(on2.defaults.hardware);
+    }
+
+    #[test]
+    fn test_project_rules_are_appended_after_defaults() {
+        use crate::hwdefaults::tests::{profile, IVY};
+        let b = effective_build_config(&profile(IVY), &project_rule(), LINUX);
+        assert!(b.rustflags.starts_with("-C target-feature="), "{}", b.rustflags);
+        assert!(b.rustflags.ends_with(" -C opt-level=3"), "{}", b.rustflags);
+        // With the opt-out only the project's own flags remain.
+        let mut t = project_rule();
+        t.defaults.hardware = false;
+        assert_eq!(effective_build_config(&profile(IVY), &t, LINUX).rustflags, "-C opt-level=3");
+    }
+
+    #[test]
+    fn test_defaults_skip_cross_arch_target() {
+        use crate::hwdefaults::tests::{profile, HASWELL};
+        let b = effective_build_config(&profile(HASWELL), &project_rule(), Some("aarch64-unknown-linux-gnu"));
+        assert_eq!(b.rustflags, "-C opt-level=3");
+    }
+
+    #[test]
+    fn test_cache_key_changes_with_default_rules() {
+        use crate::cache::{compute_cache_key, CacheKeyInput};
+        use crate::hwdefaults::tests::{profile, HASWELL, IVY};
+        let key = |hw: &HardwareProfile, cfg: &KovalToml| {
+            let b = effective_build_config(hw, cfg, LINUX);
+            compute_cache_key(&CacheKeyInput {
+                backend: "rust",
+                tool_versions: "t",
+                job_type: "standard",
+                pgo_profile_sha256: None,
+                project: "https://example.invalid/p",
+                resolved_commit: "abc",
+                rustflags: &b.rustflags,
+                features: vec![],
+                env: Default::default(),
+                hardware: crate::cache::normalize_hardware(hw),
+                target: None,
+                binary: None,
+                package: None,
+            })
+        };
+        let cfg = project_rule();
+        assert_ne!(key(&profile(IVY), &cfg), key(&profile(HASWELL), &cfg));
+        // The flags alone move the key: same hardware, defaults on vs off.
+        let mut off = project_rule();
+        off.defaults.hardware = false;
+        assert_ne!(key(&profile(IVY), &cfg), key(&profile(IVY), &off));
+        assert_eq!(key(&profile(IVY), &cfg), key(&profile(IVY), &cfg));
     }
 }

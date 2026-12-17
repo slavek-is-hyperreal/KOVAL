@@ -10,6 +10,7 @@ pub mod auth;
 pub mod backend;
 pub mod db;
 pub mod forge;
+pub mod hwdefaults;
 pub mod queue;
 pub mod routes;
 pub mod webhook;
