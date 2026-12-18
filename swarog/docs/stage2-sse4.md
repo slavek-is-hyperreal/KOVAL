@@ -1,6 +1,13 @@
 # SWARog stage 2: SSE4.2 / SSE4.1 lowering, and the stage 1 gaps
 
-Source: semantics cross-checked against [SDM] (CRC32 Vol. 2A 3-205; PCMPxSTRx Vol. 2B 4-1..4-4, Tables 4-2..4-8; DPPS Vol. 2A 3-279; ROUNDPS Vol. 2B 4-585; RDTSCP Vol. 2B 4-559) and [IIG] (`_mm_dp_ps`, `_mm_crc32_u8`, `_mm_maddubs_epi16`). References: `references.md`; verdicts: `doccheck-report.md`.
+Source: semantics cross-checked against [SDM] (CRC32 Vol. 2A 3-205; PCMPxSTRx Vol. 2B 4-1..4-4, Tables 4-2..4-8; DPPS Vol. 2A 3-279; ROUNDPS Vol. 2B 4-586; RDTSCP Vol. 2B 4-559) and [IIG] (`_mm_dp_ps`, `_mm_crc32_u8`, `_mm_maddubs_epi16`). References: `references.md`; verdicts: `doccheck-report.md`.
+
+Written at the end of stage 2 (2026-12-18). Later changes that touch this stage:
+
+- The feature rule `sse42.crc32` -> `crc32` (LLVM 18 selects the CRC32 instruction only with the separate `crc32` feature), so a hand-written `-mattr=+sse4.2` without `+crc32` now lowers instead of aborting the backend; test `table/crc32` ([fixes-2026-12.md](fixes-2026-12.md), row 5; [doccheck-report.md](doccheck-report.md), item 11).
+- `mpsadbw` with a non-constant immediate and the `vcvtps2ph` immediates are per-function diagnostics, no longer fatal errors; `vcvtps2ph` honours MXCSR.RC (row 4).
+- The `round` lowering below is unchanged; MXCSR.DAZ is still not modelled.
+- The doc cross-check counts are in [doccheck-report.md](doccheck-report.md) (a dated snapshot with a status table); the lowering table now has 190 entries.
 
 Everything below is lowered mechanically from a fixed semantics table and is
 checked bit for bit against the native instruction (Intel SDE `-nhm` as the
@@ -126,7 +133,7 @@ fails if any key is not an intrinsic (`-swarog-list-classes` against the
 `Intrinsic::` enum, and `-swarog-list-table` against
 `llvm-tblgen -gen-intrinsic-enums -intrinsic-prefix=x86` of `IntrinsicsX86.td`).
 
-## Open for stage 3 (BMI)
+## Open items at the end of stage 2 (status: the BMI items were done in stage 3, see [stage3-bmi.md](stage3-bmi.md))
 
 - `tzcnt`/`lzcnt` and `andn`/`bextr`/`blsi`/`blsr`/`blsmsk`/`bzhi`/`rorx`/
   `sarx`/`shlx`/`shrx`/`mulx` are mostly generic IR. `_tzcnt_u32` already

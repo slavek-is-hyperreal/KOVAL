@@ -2,6 +2,13 @@
 
 Source: [SDM] Vol. 2A 3-77 "BEXTR", "BZHI" ([IIG] `_bzhi_u32`); [APM] "BEXTR (register form)" and "BEXTR (immediate form)" (TBM). References: `references.md`; verdicts: `doccheck-report.md`.
 
+Written at the end of stage 3 (2026-12-18). The numbers in "Test numbers" are the stage-3 snapshot;
+the current counts per group are in the [README](../README.md#verification). Later changes that touch this
+stage: none to the BMI/TBM lowerings themselves (the bmi mutation checks 8 to 12 are unchanged). The
+fixes of 2026-12 ([fixes-2026-12.md](fixes-2026-12.md)) changed the feature rules by name (the `bmi.*`
+and `tbm.*` keys were already exact: `doccheck.py --check` lists no mismatch for them) and added the
+`fp` test group, so the full run is now 14 `ctest` tests.
+
 Everything below is lowered mechanically from a fixed semantics table and checked
 bit for bit against the native instruction (Intel SDE `-hsw` as the oracle; TBM:
 reference implementation, see below) on core2 (SDE `-mrm` and native), x86-64
@@ -127,14 +134,11 @@ haswell lower-everything on SDE Haswell, pentium-m `-m32` -O2/-O0 on SDE P4 and
 native. `scan-asm` over 70 lowered binaries and `check-isa` over 66: 0
 out-of-target instructions. tzcnt NOTEs (the LLVM `rep bsf` idiom) over the
 check-isa rung binaries: 1548; lzcnt-encoded instructions on rungs without
-LZCNT: 0. `ctest` passes 11/11 with and without SDE. Mutation checks 8-12
+LZCNT: 0. `ctest` passed 11/11 with and without SDE at that time (now 14 tests). Mutation checks 8-12
 (bextr length clamp, bzhi index >= width, pdep bit order, unrolled
 constant-mask shift, pext position, each at 32 and 64 bits, plus bextri) are
 all detected, and only the expected test lines differ.
 
-## Open for stage 4 (crypto)
+## Open items at the end of stage 3
 
-See the final report of stage 3 and `ideas/swarog.md`: PCLMUL (3 intrinsics,
-`pclmulqdq` is `Native` with no lowering yet), AES-NI (`aesni.*` is OptIn
-`aes-table`, constant-time bitsliced version wanted), SHA (`sha1*`, `sha256*`).
-`pdep`/`pext` loops are not constant time (documented above).
+PCLMUL, AES-NI and SHA were open here and were done in stage 4 ([stage4-crypto.md](stage4-crypto.md); see also [ideas/swarog.md](../../ideas/swarog.md)). Still true: the `pdep`/`pext` loops are not constant time (documented above).
