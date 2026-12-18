@@ -132,3 +132,30 @@ Done on branch `swarog-stage2` (details and the lowering table:
   dropped retpoline, dead table key) are detected.
 
 Open for stage 3 (BMI): see the end of `swarog/docs/stage2-sse4.md`.
+
+## Stage 3: BMI branch (2026-12-18)
+
+Done on branch `swarog-stage3` (details, the inventory and the lowering table:
+`swarog/docs/stage3-bmi.md`).
+
+- **Inventory:** of the BMI1/BMI2/LZCNT/POPCNT/TBM/ADX/MOVBE/BSWAP/MULX
+  intrinsics only 14 names stay `llvm.x86.*`: `bmi.bextr/bzhi/pdep/pext`
+  (32/64), `tbm.bextri` (u32/u64), `addcarry`/`subborrow` (32/64). The rest
+  (tzcnt, lzcnt, popcnt, andn, bls*, nine TBM ops, bswap, MOVBE, mulx) is
+  generic IR that LLVM legalizes itself. `addcarry`/`subborrow` select as
+  `adc`/`sbb` everywhere, so they need no entry.
+- **Lowered (exact SDM semantics):** `bextr`, `bextri`, `bzhi`, `pdep`, `pext`.
+  LLVM 18 has no `llvm.pdep/pext`: loop over the set mask bits (popcount
+  iterations, not constant time), straight-line code per run of mask bits when
+  the mask is a constant after inlining.
+- **TBM:** Intel SDE does not decode TBM at all, so the oracle is a reference
+  implementation from the AMD APM, anchored on published values and on the real
+  BMI1 `bextr` (same field rule) on SDE Haswell.
+- **tzcnt/lzcnt:** LLVM never emits `lzcnt` for a target without LZCNT (no
+  `rep bsr` idiom), so unlike tzcnt there is no NOTE tier: a `lzcnt` there is
+  hand-written and a finding. `scan-asm` had a blind spot (XED decodes F3 0F BD
+  as BSR on those chips and passed it); fixed and tested.
+- **Evidence:** see the test numbers in `swarog/docs/stage3-bmi.md`'s commit and the
+  final report; mutation checks (bextr length clamp, bzhi index >= width, pdep bit
+  order, unrolled constant-mask shift, pext position) are detected.
+
