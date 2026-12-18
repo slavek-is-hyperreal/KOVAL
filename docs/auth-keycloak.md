@@ -79,9 +79,27 @@ touching commands.
 The OxiUI App Server is a separate process. For a terminal over SSH a browser
 redirect is impossible, so the default is the same device flow: the session
 shows a URL and code, the user confirms on any device, the App Server keeps
-the user's tokens per session and calls KOVAL with them. In browser and native
-GUI clients the standard authorization code flow with PKCE can be used. Details
-are agreed with the OxiUI maintainers.
+the user's tokens per session and calls KOVAL with them. Device flow is the single path for
+all OxiUI clients (SSH, browser, native GUI); in web sessions the App Server
+may additionally ask the client to open `verification_uri_complete`.
+
+Rules for the App Server (agreed with the OxiUI maintainers):
+
+- Access and refresh tokens live only in the App Server, in a
+  `session_id → token` map. They never go into a state patch, because
+  everything in a patch is rendered to the client.
+- A failed session lookup is an error. There is never a fallback to "the last
+  session" or "all sessions".
+- Authenticated and anonymous screens are switched by the App Server alone
+  (`is_authenticated`); the client cannot set reserved or auth state.
+- A 404 on a push means the session is gone: drop its tokens.
+- Keycloak tokens are never stored in client local storage. At most a
+  short-lived, revocable, opaque KOVAL handle for resuming a session.
+- If authorization code + PKCE is ever used: `state` per request, bound to the
+  `session_id`, single use, 10-minute TTL.
+- Live build logs: the App Server subscribes to a KOVAL event stream (needs a
+  server-side SSE endpoint) and pushes a ring buffer of recent lines in
+  batches, a few times per second, only to sessions watching that build.
 
 ### Google login
 
