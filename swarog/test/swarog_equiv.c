@@ -333,6 +333,14 @@ TST(avx_round_ps_nearest, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_NEAREST_INT
 TST(avx_round_ps_floor, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC))))
 TST(avx_round_ps_ceil, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC))))
 TST(avx_round_ps_trunc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC))))
+// Without _MM_FROUND_NO_EXC (imm 0..3) and with the current direction (imm 4): clang 23
+// turns imm 8..11 into generic llvm.roundeven/floor/ceil/trunc, these stay llvm.x86.avx.round.ps.256
+// on every LLVM version, so the lowering keeps its equivalence coverage.
+TST(avx_round_ps_nearest_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_NEAREST_INT))))
+TST(avx_round_ps_floor_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_NEG_INF))))
+TST(avx_round_ps_ceil_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_POS_INF))))
+TST(avx_round_ps_trunc_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_ZERO))))
+TST(avx_round_ps_cur, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_CUR_DIRECTION))))
 TST(avx_cvt_ps2dq_256, ST(_mm256_cvtps_epi32(CF(a))))
 TST(vcvtps2ph_128, ST128(_mm_cvtps_ph(_mm_castsi128_ps(X(a)), 0)))
 TST(vcvtps2ph_256, ST128(_mm256_cvtps_ph(CF(a), 0)))
@@ -435,6 +443,9 @@ static const struct Test tests[] = {
     {N(avx_max_pd_256), G_NORM, 0},
     {N(avx_round_ps_nearest), G_NORM, 0}, {N(avx_round_ps_floor), G_NORM, 0},
     {N(avx_round_ps_ceil), G_NORM, 0},    {N(avx_round_ps_trunc), G_NORM, 0},
+    {N(avx_round_ps_nearest_exc), G_NORM, 0}, {N(avx_round_ps_floor_exc), G_NORM, 0},
+    {N(avx_round_ps_ceil_exc), G_NORM, 0},    {N(avx_round_ps_trunc_exc), G_NORM, 0},
+    {N(avx_round_ps_cur), G_NORM, 0},
     {N(avx_cvt_ps2dq_256), G_NORM, 0},
     {N(vcvtps2ph_128), G_NORM, 0},   {N(vcvtps2ph_256), G_NORM, 0},
     {N(vcvtph2ps_128), G_NORM, 0},   {N(vcvtph2ps_256), G_NORM, 0},

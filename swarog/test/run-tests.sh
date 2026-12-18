@@ -5,10 +5,11 @@
 # SWARog test matrix. Prints PASS/FAIL per test and a final tally.
 #
 # Env:
-#   PLUGIN  path to SWARogLower.so      (default: <swarog>/build/SWARogLower.so)
+#   LLVM_BIN  bin dir of the LLVM to test with (see llvm-env.sh; ctest sets it)
+#   PLUGIN  path to the plugin          (default: <swarog>/build/SWARogLower-llvm<major>.so)
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
-#   CLANG   clang binary                (default clang-18)
+#   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
 #   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp
 #
 # Test groups are data driven. To add a stage, add a group function and one
@@ -25,9 +26,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-PLUGIN=${PLUGIN:-$ROOT/build/SWARogLower.so}
+. "$HERE/llvm-env.sh"
+llvm_env_check || exit 2
 SDE=${SDE:-}
-CLANG=${CLANG:-clang-18}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
@@ -79,6 +80,12 @@ group_equiv() {
   $CLANG -O2 $FE ${ORACLE_FE:-} "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
   sde "$oracle" ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err" || { bad "equiv/$gname oracle run"; return; }
   wc -l < "$gname.oracle.out"
+  # the front end must leave intrinsic calls for the pass: a newer clang that folds
+  # them (constant operands) or turns them into generic IR would make the group
+  # test LLVM instead of SWARog without failing
+  local nx; nx=$($CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o - 2> /dev/null | grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.)')
+  [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
+    bad "equiv/$gname: no llvm.x86.* call left after the front end (folded or generic)"
   local rungs_used=() R name cpu flags mode
   for R in "${RUNGS[@]}"; do
     IFS='|' read -r name cpu flags mode <<<"$R"
@@ -177,7 +184,7 @@ run_strip() {
   check "strip/explicit features check-isa (x86-64)" "$CHECKISA" strip-feat.o x86-64
   # attributes are exactly the target set
   $CLANG -O2 $ALLF -S -emit-llvm "$HERE/feat_strip.c" -o strip.ll
-  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower strip.ll -S -o strip.core2.ll 2> /dev/null
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower strip.ll -S -o strip.core2.ll 2> /dev/null
   check "strip/attributes exactly core2" bash -c "! grep -q -E '\\+(avx|sse4|bmi|aes|popcnt|lzcnt|movbe|fma)' strip.core2.ll && grep -q 'target-cpu\"=\"core2\"' strip.core2.ll && grep -q '+ssse3' strip.core2.ll"
 }
 
@@ -334,12 +341,25 @@ run_bmi() {
     check "tbm/SDE does not decode TBM (reference oracle is necessary)" bash -c "! prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin > /dev/null 2>&1 && prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin 2>&1 | grep -q 'Instruction bytes are: 8f '"
   fi
   # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
-  local EXP="llvm.x86.addcarry.32 llvm.x86.addcarry.64 llvm.x86.bmi.bextr.32 llvm.x86.bmi.bextr.64 llvm.x86.bmi.bzhi.32 llvm.x86.bmi.bzhi.64 llvm.x86.bmi.pdep.32 llvm.x86.bmi.pdep.64 llvm.x86.bmi.pext.32 llvm.x86.bmi.pext.64 llvm.x86.subborrow.32 llvm.x86.subborrow.64 llvm.x86.tbm.bextri.u32 llvm.x86.tbm.bextri.u64"
+  # per LLVM version: LLVM 23 removed llvm.x86.bmi.pdep/pext; clang 23 emits the
+  # generic llvm.pdep/llvm.pext instead (lowered by the pass to the same helper)
+  local EXP EXPG=""
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    EXP="llvm.x86.addcarry.32 llvm.x86.addcarry.64 llvm.x86.bmi.bextr.32 llvm.x86.bmi.bextr.64 llvm.x86.bmi.bzhi.32 llvm.x86.bmi.bzhi.64 llvm.x86.subborrow.32 llvm.x86.subborrow.64 llvm.x86.tbm.bextri.u32 llvm.x86.tbm.bextri.u64"
+    EXPG="llvm.pdep.i32 llvm.pdep.i64 llvm.pext.i32 llvm.pext.i64"
+  else
+    EXP="llvm.x86.addcarry.32 llvm.x86.addcarry.64 llvm.x86.bmi.bextr.32 llvm.x86.bmi.bextr.64 llvm.x86.bmi.bzhi.32 llvm.x86.bmi.bzhi.64 llvm.x86.bmi.pdep.32 llvm.x86.bmi.pdep.64 llvm.x86.bmi.pext.32 llvm.x86.bmi.pext.64 llvm.x86.subborrow.32 llvm.x86.subborrow.64 llvm.x86.tbm.bextri.u32 llvm.x86.tbm.bextri.u64"
+  fi
+  local NEXP; NEXP=$(echo $EXP | wc -w)
   local AF="-mbmi -mbmi2 -mlzcnt -mpopcnt -mtbm -madx -mmovbe -msse4.2" o
   for o in O0 O2; do
     $CLANG -$o $AF -S -emit-llvm "$HERE/bmi_inventory.c" -o "$B/inv.$o.ll"
     local got; got=$(grep -o 'llvm\.x86\.[A-Za-z0-9_.]*' "$B/inv.$o.ll" | sort -u | tr '\n' ' ')
-    [ "$got" = "$EXP " ] && ok "inventory/-$o: remaining llvm.x86.* are exactly the 14 expected" || bad "inventory/-$o: llvm.x86.* set differs" "$got"
+    [ "$got" = "$EXP " ] && ok "inventory/-$o: remaining llvm.x86.* are exactly the $NEXP expected" || bad "inventory/-$o: llvm.x86.* set differs" "$got"
+    if [ -n "$EXPG" ]; then
+      got=$(grep -o -E 'llvm\.(pdep|pext)\.i[0-9]+' "$B/inv.$o.ll" | sort -u | tr '\n' ' ')
+      [ "$got" = "$EXPG " ] && ok "inventory/-$o: generic llvm.pdep/pext (LLVM $LLVM_MAJOR) are exactly the 4 expected" || bad "inventory/-$o: generic pdep/pext set differs" "$got"
+    fi
   done
   # ... and every one of them is lowered on every rung CPU (and kept native where the CPU has it)
   local c lvl
@@ -350,6 +370,7 @@ run_bmi() {
       nm="inv-$cpu-$o"
       if ! swarog_cc $cpu "" -$o $AF $extra -S -emit-llvm "$HERE/bmi_inventory.c" -o "$B/$nm.ll" 2> "$B/$nm.err"; then bad "inventory/$cpu -$o build" "$(head -c 200 $B/$nm.err)"; continue; fi
       check "inventory/$cpu -$o: only addcarry/subborrow (adc/sbb, no feature) left as llvm.x86.*" bash -c "! grep -o 'llvm\\.x86\\.[A-Za-z0-9_.]*' $B/$nm.ll | grep -v -E 'llvm\\.x86\\.(addcarry|subborrow)'"
+      [ -n "$EXPG" ] && check "inventory/$cpu -$o: no generic llvm.pdep/pext left (lowered, LLVM $LLVM_MAJOR)" bash -c "! grep -q -E 'call .*@llvm\\.(pdep|pext)\\.' $B/$nm.ll"
       swarog_cc $cpu "" -$o $AF $extra -c "$HERE/bmi_inventory.c" -o "$B/$nm.o"
       check "inventory/$cpu -$o: check-isa ($lvl)" "$CHECKISA" "$B/$nm.o" "$lvl"
       [ $HAVE_SDE = 1 ] && check "inventory/$cpu -$o: scan-asm" "$SCAN" bin "$B/$nm.o" --cpu "$cpu" || true
@@ -364,6 +385,36 @@ run_bmi() {
   check "inventory/znver1 (no TBM) lowers bextri: no immediate bextr" bash -c "! objdump -d $B/inv-zn.o | grep -q -E 'bextr +\\\$0x'"
   # addcarry/subborrow need no feature: adc/sbb exist everywhere (core2 and pentium-m build above)
   check "inventory/core2: addcarry/subborrow become adc/sbb" bash -c "objdump -d $B/inv-core2-O2.o | grep -q -w adc && objdump -d $B/inv-core2-O2.o | grep -q -w sbb"
+  # IR written for an older LLVM (rustc bitcode, hand-written .ll): llvm.x86.bmi.pdep/pext
+  # are real intrinsics up to 22 and auto-upgraded to generic llvm.pdep/pext by LLVM 23;
+  # either way the pass must lower them to the helper on a target without BMI2
+  cat > "$B/au_pdep.ll" <<'EOS'
+target triple = "x86_64-unknown-linux-gnu"
+declare i64 @llvm.x86.bmi.pdep.64(i64, i64)
+declare i32 @llvm.x86.bmi.pext.32(i32, i32)
+define i64 @f(i64 %a, i64 %m, i32 %b, i32 %n) #0 {
+  %x = call i64 @llvm.x86.bmi.pdep.64(i64 %a, i64 %m)
+  %y = call i32 @llvm.x86.bmi.pext.32(i32 %b, i32 %n)
+  %z = zext i32 %y to i64
+  %r = xor i64 %x, %z
+  ret i64 %r
+}
+attributes #0 = { "target-cpu"="haswell" "target-features"="+bmi,+bmi2" }
+EOS
+  check "pdep/pext: old-style llvm.x86.bmi.pdep/pext IR lowered to the helper on core2 (LLVM $LLVM_MAJOR)" bash -c "SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $B/au_pdep.ll -S -o $B/au_pdep.core2.ll && grep -q 'call i64 @swarog.pdep.i64' $B/au_pdep.core2.ll && grep -q 'call i32 @swarog.pext.i32' $B/au_pdep.core2.ll && ! grep -q -E 'call .*@llvm\\.(pdep|pext|x86\\.bmi)' $B/au_pdep.core2.ll"
+  # a name removed in LLVM 19 (AVX512ER) is no intrinsic there: refused even on an AVX512F
+  # target (it would otherwise reach llc as an unknown llvm.* function)
+  cat > "$B/au_rcp28.ll" <<'EOS'
+target triple = "x86_64-unknown-linux-gnu"
+declare <16 x float> @llvm.x86.avx512.rcp28.ps(<16 x float>, <16 x float>, i16, i32)
+define <16 x float> @g(<16 x float> %a) {
+  %r = call <16 x float> @llvm.x86.avx512.rcp28.ps(<16 x float> %a, <16 x float> %a, i16 -1, i32 4)
+  ret <16 x float> %r
+}
+EOS
+  local RCP_EXP="target lacks avx512er"
+  [ "$LLVM_MAJOR" -ge 19 ] && RCP_EXP="not an intrinsic of LLVM $LLVM_MAJOR"
+  check "removed intrinsic: avx512.rcp28.ps on skylake-avx512 refused ($RCP_EXP)" bash -c "! SWAROG_TARGET_CPU=skylake-avx512 $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $B/au_rcp28.ll -o /dev/null 2> $B/au_rcp28.err && grep -q 'cannot lower llvm.x86.avx512.rcp28.ps in function g: $RCP_EXP' $B/au_rcp28.err"
   # pdep/pext: constant mask is unrolled (no helper), runtime mask uses the helper loop
   cat > "$B/pdep_const.c" <<'EOS'
 #include <immintrin.h>
@@ -373,8 +424,14 @@ EOS
   swarog_cc core2 "" -O2 -mbmi2 -c "$B/pdep_const.c" -o "$B/pdep_const.o"
   check "pdep/pext: constant mask is unrolled (no call, no jmp in f_const)" bash -c "! objdump -dr $B/pdep_const.o | awk '/<f_const>:/{f=1;next} /^\$/{f=0} f' | grep -q -E 'call|jmp|swarog'"
   check "pdep/pext: runtime mask goes through the helper" bash -c "objdump -dr $B/pdep_const.o | awk '/<f_run>:/{f=1;next} /^\$/{f=0} f' | grep -q swarog"
-  # LLVM 18 has no generic llvm.pdep/llvm.pext (that is why the helper exists)
-  check "pdep/pext: LLVM 18 has no generic llvm.pdep / llvm.pext intrinsic" bash -c "! grep -q -E 'int_(pdep|pext)\\b' /usr/lib/llvm-18/include/llvm/IR/Intrinsics.td"
+  # LLVM 18..22 have no generic llvm.pdep/llvm.pext (that is why the helper exists);
+  # LLVM 23 added them. SWARog keeps its own helper on every version (constant-mask
+  # unrolling and the same code on all majors); see docs/llvm-versions.md.
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    check "pdep/pext: LLVM $LLVM_MAJOR has generic llvm.pdep / llvm.pext (helper kept)" bash -c "grep -q -E 'int_pdep\\b' $LLVM_INC/llvm/IR/Intrinsics.td && grep -q -E 'int_pext\\b' $LLVM_INC/llvm/IR/Intrinsics.td"
+  else
+    check "pdep/pext: LLVM $LLVM_MAJOR has no generic llvm.pdep / llvm.pext intrinsic" bash -c "! grep -q -E 'int_(pdep|pext)\\b' $LLVM_INC/llvm/IR/Intrinsics.td"
+  fi
 }
 
 # ---------------------------------------------------------------- feat group
@@ -382,9 +439,20 @@ EOS
 run_feat() {
   echo "== feat: mitigation / mode features preserved by the rewrite"
   local B="$WORK/feat"; mkdir -p "$B"
+  # debug info (LLVM 19+ keeps it as debug records, not dbg.value calls): lowering a -g
+  # module must give IR that passes the verifier (call sites keep their !dbg locations)
+  local g
+  for g in feat_strip.c:"-msse4.2 -mbmi -mbmi2 -mavx2 -mfma -maes -mpopcnt -mlzcnt -mmovbe -mpclmul -mf16c" \
+           bmi_inventory.c:"-mbmi -mbmi2 -mlzcnt -mpopcnt -mtbm -madx -mmovbe -msse4.2" \
+           crypto_inventory_a.c:"-maes -mpclmul -msse4.1"; do
+    local src=${g%%:*} fl=${g#*:}
+    if $CLANG -g -O2 $fl -S -emit-llvm "$HERE/$src" -o "$B/dbg.${src%.c}.ll" 2> "$B/dbg.err"; then
+      check "feat/debug info: ${src%.c} -g -O2 lowered for core2 passes the verifier" bash -c "SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin=$PLUGIN -passes='swarog-lower,verify' $B/dbg.${src%.c}.ll -S -o $B/dbg.${src%.c}.core2.ll && grep -q '!dbg' $B/dbg.${src%.c}.core2.ll && ! grep -q -E 'call .*@llvm\\.x86\\.(sse4[12]|bmi|tbm|aesni|pclmul|avx)' $B/dbg.${src%.c}.core2.ll"
+    else bad "feat/debug info: ${src%.c} frontend" "$(head -c 200 $B/dbg.err)"; fi
+  done
   # retpoline + SLS
   $CLANG -O2 -msse4.2 -mretpoline -mharden-sls=all -S -emit-llvm "$HERE/feat_mode.c" -o "$B/rp.ll"
-  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.core2.ll" 2> "$B/rp.err"
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.core2.ll" 2> "$B/rp.err"
   local f
   for f in retpoline-indirect-calls retpoline-indirect-branches harden-sls-ret harden-sls-ijmp; do
     check "feat/retpoline+sls: +$f kept (core2)" grep -q "+$f" "$B/rp.core2.ll"; done
@@ -395,17 +463,17 @@ run_feat() {
   check "feat/retpoline+sls: object is clean for core2" "$CHECKISA" "$B/rp.o" core2
   # LVI
   $CLANG -O2 -msse4.2 -mlvi-hardening -S -emit-llvm "$HERE/feat_mode.c" -o "$B/lvi.ll"
-  SWAROG_TARGET_CPU=x86-64 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/lvi.ll" -S -o "$B/lvi.x64.ll" 2> /dev/null
+  SWAROG_TARGET_CPU=x86-64 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/lvi.ll" -S -o "$B/lvi.x64.ll" 2> /dev/null
   check "feat/lvi: +lvi-cfi +lvi-load-hardening kept (x86-64)" bash -c "grep -q '+lvi-cfi' $B/lvi.x64.ll && grep -q '+lvi-load-hardening' $B/lvi.x64.ll"
   swarog_cc x86-64 "" -O2 -msse4.2 -mlvi-hardening -c "$HERE/feat_mode.c" -o "$B/lvi.o"
   check "feat/lvi: object still contains the LFENCE hardening" bash -c "objdump -d $B/lvi.o | grep -q lfence"
   # soft-float
   $CLANG -O2 -Xclang -target-feature -Xclang +soft-float -ffreestanding -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/sf.ll"
-  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/sf.ll" -S -o "$B/sf.core2.ll" 2> /dev/null
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/sf.ll" -S -o "$B/sf.core2.ll" 2> /dev/null
   check "feat/soft-float: +soft-float preserved" grep -q '+soft-float' "$B/sf.core2.ll"
   # -mno-sse
   $CLANG -O2 -ffreestanding -mno-sse -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/nosse.ll"
-  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/nosse.ll" -S -o "$B/nosse.core2.ll" 2> /dev/null
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/nosse.ll" -S -o "$B/nosse.core2.ll" 2> /dev/null
   check "feat/no-sse: negations kept (-sse -sse2 -avx ...), no +sse" bash -c "grep -q -- ',-sse,' $B/nosse.core2.ll && grep -q -- '-sse2' $B/nosse.core2.ll && ! grep -q -E '\\+(sse|ssse3|sse2)\\b' $B/nosse.core2.ll"
   swarog_cc core2 "" -O2 -ffreestanding -mno-sse -c "$HERE/feat_nosse.c" -o "$B/nosse.o"
   check "feat/no-sse: object has no xmm register use on core2" bash -c "! objdump -d $B/nosse.o | grep -q xmm"
@@ -417,10 +485,10 @@ run_feat() {
   # never add an ISA feature the target lacks: a plain function stays plain, a function
   # compiled with -mavx2 for an SSE2 target loses every AVX feature
   $CLANG -O2 -mavx2 -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/avx.ll"
-  SWAROG_TARGET_CPU=x86-64 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/avx.ll" -S -o "$B/avx.x64.ll" 2> /dev/null
+  SWAROG_TARGET_CPU=x86-64 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/avx.ll" -S -o "$B/avx.x64.ll" 2> /dev/null
   check "feat/never-add: -mavx2 function on x86-64 has only baseline features" bash -c "! grep -q -E '\\+(avx|ssse3|sse4|popcnt|bmi|fma)' $B/avx.x64.ll && grep -q '+sse2' $B/avx.x64.ll"
   # explicit feature list: the same rules apply with a synthetic target
-  SWAROG_TARGET_FEATURES="+sse2,+cx8,+fxsr,+mmx,+x87" SWAROG_TARGET_CPU= opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.feat.ll" 2> /dev/null
+  SWAROG_TARGET_FEATURES="+sse2,+cx8,+fxsr,+mmx,+x87" SWAROG_TARGET_CPU= $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.feat.ll" 2> /dev/null
   check "feat/explicit-features: retpoline kept, sse3+ dropped" bash -c "grep -q '+retpoline-indirect-calls' $B/rp.feat.ll && ! grep -q -E '\\+(sse3|ssse3|sse4)' $B/rp.feat.ll"
 }
 
@@ -522,24 +590,34 @@ run_tzcnt() {
 }
 
 # ---------------------------------------------------------------- table group
-# Every key of the lowering table must name a real LLVM 18 intrinsic.
+# Every key of the lowering table must name a real intrinsic of the LLVM under test.
 run_table() {
   echo "== table: no dead lowering-table keys"
   echo 'target triple = "x86_64-unknown-linux-gnu"' > "$WORK/empty.ll"
-  opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-classes "$WORK/empty.ll" -disable-output 2> "$WORK/classes.txt"
-  check "table/no key matches 'no LLVM intrinsic' (Intrinsic:: enum)" bash -c "! grep 'matches no LLVM intrinsic' $WORK/classes.txt"
+  $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-classes "$WORK/empty.ll" -disable-output 2> "$WORK/classes.txt"
+  # the listing must have run (a plugin that fails to load prints nothing, and every
+  # "! grep" below would then pass on an empty file)
+  check "table/plugin listing ran (LLVM $LLVM_MAJOR)" grep -q 'swarog-classes: lowering-table entries [1-9]' "$WORK/classes.txt"
+  check "table/no key matches 'no LLVM intrinsic' (Intrinsic:: enum)" bash -c "! grep 'table key matches no LLVM intrinsic' $WORK/classes.txt"
+  check "table/every classification rule prefix matches an intrinsic of LLVM $LLVM_MAJOR" bash -c "! grep 'rule prefix matches no LLVM intrinsic' $WORK/classes.txt"
   check "table/every rule feature is a known LLVM feature" bash -c "! grep 'rule feature unknown' $WORK/classes.txt"
   check "table/every llvm.x86.* intrinsic is classified" bash -c "! grep 'swarog-classes: unclassified' $WORK/classes.txt"
   # independent check against the TableGen source (llvm-tblgen on IntrinsicsX86.td)
-  local TD=${LLVM_INC:-/usr/lib/llvm-18/include}
-  if command -v llvm-tblgen-18 > /dev/null && [ -f "$TD/llvm/IR/Intrinsics.td" ]; then
-    llvm-tblgen-18 -gen-intrinsic-enums -intrinsic-prefix=x86 -I "$TD" "$TD/llvm/IR/Intrinsics.td" 2> /dev/null | grep -o 'x86_[A-Za-z0-9_]*' | sort -u > "$WORK/td_names.txt"
-    opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-table "$WORK/empty.ll" -disable-output 2> "$WORK/table_keys.txt"
+  local TD=$LLVM_INC
+  if command -v "$TBLGEN" > /dev/null && [ -f "$TD/llvm/IR/Intrinsics.td" ]; then
+    "$TBLGEN" -gen-intrinsic-enums -intrinsic-prefix=x86 -I "$TD" "$TD/llvm/IR/Intrinsics.td" 2> /dev/null | grep -o 'x86_[A-Za-z0-9_]*' | sort -u > "$WORK/td_names.txt"
+    $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-table "$WORK/empty.ll" -disable-output 2> "$WORK/table_keys.txt"
     check "table/tblgen: intrinsic list from IntrinsicsX86.td is non-trivial" bash -c "[ \$(wc -l < $WORK/td_names.txt) -gt 1000 ]"
     check "table/tblgen: every table key is an IntrinsicsX86.td intrinsic" "$HERE/check-table-keys.sh" "$WORK/td_names.txt" "$WORK/table_keys.txt"
-  else skip "table/tblgen" "llvm-tblgen-18 or Intrinsics.td missing"; fi
+    # generic intrinsics the pass lowers (LLVM 23+: llvm.pdep / llvm.pext) must exist in Intrinsics.td
+    if [ "$LLVM_MAJOR" -ge 23 ]; then
+      check "table/generic keys pdep, pext listed and defined in Intrinsics.td" bash -c "grep -q -x 'swarog-generic: pdep' $WORK/table_keys.txt && grep -q -x 'swarog-generic: pext' $WORK/table_keys.txt && grep -q -E 'def int_pdep\\b' $TD/llvm/IR/Intrinsics.td && grep -q -E 'def int_pext\\b' $TD/llvm/IR/Intrinsics.td"
+    else
+      check "table/no generic keys before LLVM 23" bash -c "! grep -q 'swarog-generic:' $WORK/table_keys.txt"
+    fi
+  else skip "table/tblgen" "$TBLGEN or Intrinsics.td missing"; fi
   # exact feature per name (fixes after stage 4): the AVX-512 families by suffix, CRC32, VAES/VPCLMULQDQ
-  opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-features "$WORK/empty.ll" -disable-output 2> "$WORK/features.txt"
+  $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-features "$WORK/empty.ll" -disable-output 2> "$WORK/features.txt"
   local kv
   for kv in avx512.mask.cvtpd2qq.256=avx512dq+avx512vl avx512.mask.cvtpd2qq.512=avx512dq \
             avx512.conflict.d.128=avx512cd+avx512vl avx512.dbpsadbw.512=avx512bw \
@@ -667,12 +745,15 @@ attributes #0 = { "target-features"="+avx,+avx2,+pclmul,+aes,+vpclmulqdq,+vaes" 
 attributes #1 = { "target-features"="+avx512f,+evex512,+pclmul,+aes,+vpclmulqdq,+vaes" }
 EOS
   for cpu in ivybridge haswell core2; do
-    if SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/vwide.ll" -o "$B/vwide.$cpu.bc" 2> "$B/vwide.$cpu.err" &&
-       prlimit --core=0 llc-18 -O2 -mcpu=$cpu -filetype=obj "$B/vwide.$cpu.bc" -o "$B/vwide.$cpu.o" 2>> "$B/vwide.$cpu.err"; then
+    if SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/vwide.ll" -o "$B/vwide.$cpu.bc" 2> "$B/vwide.$cpu.err" &&
+       prlimit --core=0 $LLC -O2 -mcpu=$cpu -filetype=obj "$B/vwide.$cpu.bc" -o "$B/vwide.$cpu.o" 2>> "$B/vwide.$cpu.err"; then
       check "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512 lowered (no ymm/zmm vpclmul/vaes)" bash -c "! objdump -d $B/vwide.$cpu.o | grep -P '\\tv(aes|pclmul)[a-z0-9]*\\s.*[yz]mm'"
     else bad "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512" "$(grep -m1 -E 'split|swarog|LLVM ERROR' $B/vwide.$cpu.err)"; fi
   done
   # escape hatch: an explicit -aes on an AES-NI CPU (e.g. a SKU with AES fused off) forces the software path
+  # sentinel for the AES-NI correction (hasAesNiCpu): LLVM 18, 19 and 23 leave aes out of
+  # westmere..broadwell; if a version adds it, this fails and the correction can be revisited
+  check "crypto/LLVM $LLVM_MAJOR still omits aes for -march=ivybridge/haswell (correction needed)" bash -c "! $CLANG -march=ivybridge -dM -E -x c /dev/null | grep -q __AES__ && ! $CLANG -march=haswell -dM -E -x c /dev/null | grep -q __AES__"
   SWAROG_TARGET_FEATURES="-aes" swarog_cc ivybridge "" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/ivb-noaes.o" 2> "$B/ivb-noaes.err"
   check "crypto/ivybridge with explicit -aes: no aes instruction (software path), pclmul still native" bash -c "test -s $B/ivb-noaes.o && ! objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?aes' && objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?pclmul'"
   # opt-in aes-table: warning names the function and the caveat
@@ -704,11 +785,11 @@ run_ct() {
   for cpu in core2 x86-64 ivybridge; do
     for o in O0 O2; do
       # (a1) right after lowering
-      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.$o.ll" -disable-output 2> "$B/ct1.$cpu.$o.txt"; then
+      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.$o.ll" -disable-output 2> "$B/ct1.$cpu.$o.txt"; then
         check "ct/$cpu -$o: static taint check after lowering: 0 violations" bash -c "grep -q ' 0 violation(s)\$' $B/ct1.$cpu.$o.txt && ! grep -q VIOLATION $B/ct1.$cpu.$o.txt && [ \$(grep -c ': ok (' $B/ct1.$cpu.$o.txt) -ge 17 ]"
       else bad "ct/$cpu -$o: static check after lowering" "$(grep -m1 VIOLATION $B/ct1.$cpu.$o.txt)"; fi
       # (a2) after the whole optimizer
-      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' "$B/ce.$o.ll" -disable-output 2> "$B/ct2.$cpu.$o.txt"; then
+      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' "$B/ce.$o.ll" -disable-output 2> "$B/ct2.$cpu.$o.txt"; then
         check "ct/$cpu -$o: static taint check after the -O2 pipeline: 0 violations" bash -c "grep -q ' 0 violation(s)\$' $B/ct2.$cpu.$o.txt && [ \$(grep -c ': ok (' $B/ct2.$cpu.$o.txt) -ge 17 ]"
       else bad "ct/$cpu -$o: static check after -O2" "$(grep -m1 VIOLATION $B/ct2.$cpu.$o.txt)"; fi
     done
@@ -716,14 +797,14 @@ run_ct() {
   # the helpers analysed (one line per helper), for the record
   check "ct/helper set: 6 AES, clmul64, 4 sha1rnds4, 6 other SHA, per-width" bash -c "for h in aes.enc aes.enclast aes.dec aes.declast aes.imc aes.keygen clmul64 sha1rnds4.0 sha1rnds4.1 sha1rnds4.2 sha1rnds4.3 sha1nexte sha1msg1 sha1msg2 sha256rnds2 sha256msg1 sha256msg2; do grep -q \"swarog.\$h: ok\" $B/ct1.core2.O2.txt || { echo missing \$h; exit 1; }; done"
   # (b) controls: the checker must reject these
-  if SWAROG_ALLOW=aes-table SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.O2.ll" -disable-output 2> "$B/ctneg1.txt"; then
+  if SWAROG_ALLOW=aes-table SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.O2.ll" -disable-output 2> "$B/ctneg1.txt"; then
     bad "ct/control: opt-in aes-table must be rejected by the checker" "accepted"
   else check "ct/control: opt-in aes-table is rejected (secret-dependent address)" bash -c "grep -q 'swarog.aes.tbl.enc: VIOLATION secret-dependent address' $B/ctneg1.txt && grep -q 'swarog.aes.tbl.keygen: VIOLATION' $B/ctneg1.txt"; fi
-  if SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg2.txt"; then
+  if SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg2.txt"; then
     bad "ct/control: a clmul with a data-dependent branch must be rejected" "accepted"
   else check "ct/control: clmul with a data-dependent branch is rejected" bash -c "grep -q 'swarog.clmul64: VIOLATION conditional branch on secret data' $B/ctneg2.txt"; fi
   # the checker also sees through the full pipeline for the branchy clmul
-  if SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg3.txt"; then
+  if SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg3.txt"; then
     bad "ct/control: branchy clmul must be rejected after -O2 as well" "accepted"
   else ok_ "ct/control: branchy clmul is rejected after the -O2 pipeline too"; fi
   # (c) machine level, core2 and x86-64 and 32-bit pentium-m, final -O2 code

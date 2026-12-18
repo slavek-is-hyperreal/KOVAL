@@ -14,7 +14,7 @@ Cite as `[SDM]`, `[APM]`, `[IIG]`, `[XED]` in the other SWARog docs.
 | IIG | Intel Intrinsics Guide, data file `data-latest.xml` (the data behind https://www.intel.com/content/www/us/en/docs/intrinsics-guide/) | file header: version 3.6.9, date 07/12/2024 | 2024-12-07 (file) | https://www.intel.com/content/dam/develop/public/us/en/include/intrinsics-guide/data-latest.xml | `6762a50652a35ef663fd532ed83b789d19bbc2ac7e94b1771f19d666d96c2c30` |
 | APM | AMD64 Architecture Programmer's Manual, Volumes 1-5 (contains Vol. 3 General-Purpose and System Instructions, formerly 24594, and Vol. 4 Media Instructions, formerly 26568) | Publication 40332, revision 4.11 | 2026-10-29 | https://docs.amd.com/api/khub/documents/SLs_hsYJwsu9rrIjE0rGxA/content (landing page: https://docs.amd.com/v/u/en-US/40332_4.11_APM_Vol1-5) | `8512b8fd936fe2908658d29b5519b5bf489294359e28b177cbd114bbf30c0ea0` |
 | XED | Intel X Encoder Decoder, datafiles (Apache-2.0, may be cloned) | release v2026.11.29 | 2026-11 | https://github.com/intelxed/xed | n/a (git tag) |
-| LLVM | LLVM 18 `IntrinsicsX86.td`, clang 18 resource headers (`*intrin.h`) | 18.1.x | - | https://llvm.org | n/a (installed package) |
+| LLVM | `IntrinsicsX86.td` and clang resource headers (`*intrin.h`) of each tested LLVM | 18.1.x (Debian/Ubuntu package), 19.1.7, 23.1.8 (official release binaries) | - | https://llvm.org, https://github.com/llvm/llvm-project/releases | n/a (installed) |
 
 Notes on the sources:
 

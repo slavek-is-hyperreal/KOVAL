@@ -86,8 +86,13 @@ static uint64_t srcs64[] __attribute__((unused)) = {0, ~0ull, 1, 1ull << 63, ~0u
 #define BEXTRI64(x, c) ref_bextr(x, (c), 64)
 #define HW_CHECK 1
 #else
-#define BEXTRI32(x, c) __bextri_u32((unsigned)(x), (c))
-#define BEXTRI64(x, c) __bextri_u64(x, (c))
+// The source goes through a volatile copy: clang 23 constant-folds __bextri_u32/u64
+// with two constant operands in the front end, so with literal sources the
+// intrinsic would never reach the pass (and nothing of the lowering would be tested).
+static inline unsigned opq32(unsigned x) { volatile unsigned v = x; return v; }
+static inline unsigned long long opq64(unsigned long long x) { volatile unsigned long long v = x; return v; }
+#define BEXTRI32(x, c) __bextri_u32(opq32((unsigned)(x)), (c))
+#define BEXTRI64(x, c) __bextri_u64(opq64(x), (c))
 #define HW_CHECK 0
 #endif
 

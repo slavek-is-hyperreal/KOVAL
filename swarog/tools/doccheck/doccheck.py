@@ -16,7 +16,7 @@ Inputs (all by environment variable or option, no built-in machine paths):
   OPT                opt binary (default: opt-18)
   CLANG              clang binary used to find its resource dir (default: clang-18)
   LLVM_INCLUDE       llvm include dir holding llvm/IR/IntrinsicsX86.td
-                     (default: from llvm-config-18 --includedir)
+                     (default: from $LLVM_CONFIG --includedir, else llvm-config-18)
   SWAROG_XED_DIR     optional: XED checkout (datafiles/) for the ISA-set column
 
 Method (no compilation needed):
@@ -393,7 +393,7 @@ def main():
     res = subprocess.run([clang, "-print-resource-dir"], capture_output=True, text=True, check=True).stdout.strip()
     incdir = os.path.join(res, "include")
     llvm_inc = os.environ.get("LLVM_INCLUDE") or subprocess.run(
-        ["llvm-config-18", "--includedir"], capture_output=True, text=True, check=True).stdout.strip()
+        [os.environ.get("LLVM_CONFIG", "llvm-config-18"), "--includedir"], capture_output=True, text=True, check=True).stdout.strip()
     b2l, td_all = parse_td(os.path.join(llvm_inc, "llvm", "IR", "IntrinsicsX86.td"))
     defs = parse_headers(incdir)
     d2b = resolve_builtins(defs)

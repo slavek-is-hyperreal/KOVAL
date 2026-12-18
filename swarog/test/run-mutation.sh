@@ -6,12 +6,12 @@
 #  1. keep +sse4.1/+popcnt (hidden pass option) -> the ISA check must FAIL
 #  2. drop the RDRAND classification rule       -> the negative test's message regex must FAIL
 # Each mutation first runs the unmutated control (must pass).
-# Env: PLUGIN, CLANG (clang-18), OPT (opt-18), LLC (llc-18), WORK
+# Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
-PLUGIN=${PLUGIN:-$ROOT/build/SWARogLower.so}
-CLANG=${CLANG:-clang-18}; OPT=${OPT:-opt-18}; LLC=${LLC:-llc-18}
+. "$HERE/llvm-env.sh"
+llvm_env_check || exit 2
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 WORK=${WORK:-$TMPDIR/swarog-mutation-work}
 mkdir -p "$WORK"; cd "$WORK" || exit 2

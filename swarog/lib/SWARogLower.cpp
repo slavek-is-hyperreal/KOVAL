@@ -39,13 +39,18 @@
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
+// PassPlugin.h moved from llvm/Passes to llvm/Plugins in LLVM 22.
+#if __has_include("llvm/Plugins/PassPlugin.h")
+#include "llvm/Plugins/PassPlugin.h"
+#else
 #include "llvm/Passes/PassPlugin.h"
+#endif
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/TargetParser/X86TargetParser.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include <cstdint>
@@ -55,6 +60,58 @@
 #include <functional>
 
 using namespace llvm;
+
+// ---------------------------------------------------------------------------
+// LLVM version compatibility (one source, one plugin build per LLVM major;
+// tested majors: 18, 19, 23). Each guard names the major that changed the API.
+// ---------------------------------------------------------------------------
+namespace swarog_compat {
+// LLVM 20: Intrinsic::getDeclaration -> getOrInsertDeclaration (the old name
+// was removed in 22).
+inline Function *intrinsicDecl(Module *M, Intrinsic::ID ID,
+                               ArrayRef<Type *> Tys = {}) {
+#if LLVM_VERSION_MAJOR >= 20
+  return Intrinsic::getOrInsertDeclaration(M, ID, Tys);
+#else
+  return Intrinsic::getDeclaration(M, ID, Tys);
+#endif
+}
+// LLVM 21: TargetRegistry::lookupTarget takes a Triple (the string overload
+// was removed in 23).
+inline const Target *lookupTarget(const Triple &TT, std::string &Err) {
+#if LLVM_VERSION_MAJOR >= 21
+  return TargetRegistry::lookupTarget(TT, Err);
+#else
+  return TargetRegistry::lookupTarget(TT.str(), Err);
+#endif
+}
+// LLVM 22: Target::createMCSubtargetInfo takes a Triple (string overload
+// removed in 23).
+inline MCSubtargetInfo *createSTI(const Target &Tg, const Triple &TT,
+                                  StringRef CPU, StringRef FS) {
+#if LLVM_VERSION_MAJOR >= 22
+  return Tg.createMCSubtargetInfo(TT, CPU, FS);
+#else
+  return Tg.createMCSubtargetInfo(TT.str(), CPU, FS);
+#endif
+}
+// LLVM 23: SubtargetFeatureKV::Key / SubtargetSubTypeKV::Key became key().
+template <typename KVT> inline StringRef featureKey(const KVT &KV) {
+#if LLVM_VERSION_MAJOR >= 23
+  return KV.key();
+#else
+  return KV.Key;
+#endif
+}
+} // namespace swarog_compat
+
+// LLVM 20: the OptimizerEarly/OptimizerLast extension-point callbacks gained a
+// ThinOrFullLTOPhase parameter.
+#if LLVM_VERSION_MAJOR >= 20
+#define SWAROG_EP_PHASE_PARAM , ThinOrFullLTOPhase
+#else
+#define SWAROG_EP_PHASE_PARAM
+#endif
 
 static cl::opt<std::string>
     OptTargetCPU("swarog-target-cpu",
@@ -174,27 +231,33 @@ struct TargetInfo {
   }
 };
 
-extern "C" void LLVMInitializeX86TargetInfo();
-extern "C" void LLVMInitializeX86TargetMC();
+// Weak: the official LLVM 19 release tools (statically linked) do not export
+// these C entry points, but opt and clang have already initialized every
+// target before a plugin pass runs. With a shared libLLVM (Debian LLVM 18) and
+// in LLVM 23 they are exported and called, which is harmless (idempotent).
+extern "C" void LLVMInitializeX86TargetInfo() __attribute__((weak));
+extern "C" void LLVMInitializeX86TargetMC() __attribute__((weak));
 
 // Derive the full feature set (implied features included) of a CPU, plus an
 // optional explicit "+a,-b" feature string, from LLVM's own X86 subtarget
 // tables (MCSubtargetInfo). Returns false if the X86 target is unavailable.
 bool targetFromMC(TargetInfo &T, StringRef CPU, StringRef FS, const Triple &TT,
                   StringSet<> *AllKnown) {
-  LLVMInitializeX86TargetInfo();
-  LLVMInitializeX86TargetMC();
+  if (LLVMInitializeX86TargetInfo && LLVMInitializeX86TargetMC) {
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86TargetMC();
+  }
   std::string Err;
-  const Target *Tg = TargetRegistry::lookupTarget(TT.str(), Err);
+  const Target *Tg = swarog_compat::lookupTarget(TT, Err);
   if (!Tg)
     return false;
   std::unique_ptr<MCSubtargetInfo> STI(
-      Tg->createMCSubtargetInfo(TT.str(), CPU, FS));
+      swarog_compat::createSTI(*Tg, TT, CPU, FS));
   if (!STI)
     return false;
   const FeatureBitset &Bits = STI->getFeatureBits();
   for (const SubtargetFeatureKV &KV : STI->getAllProcessorFeatures()) {
-    StringRef Name = KV.Key;
+    StringRef Name = swarog_compat::featureKey(KV);
     if (AllKnown)
       AllKnown->insert(Name);
     if (!Bits.test(KV.Value))
@@ -205,6 +268,31 @@ bool targetFromMC(TargetInfo &T, StringRef CPU, StringRef FS, const Triple &TT,
     T.Features.insert(Name);
   }
   return true;
+}
+
+// Is CPU a valid -march / -mcpu name? The same set as X86::parseArchX86
+// (Only64Bit = false), taken from the MC processor table: that table also holds
+// the cpu_dispatch spellings with '_' (core_2_duo_ssse3, ...) and "generic",
+// which parseArchX86 rejects (checked equal for LLVM 18, 19 and 23). Not
+// X86::parseArchX86 itself: the statically linked official release opt/llc do
+// not export it, so a plugin that calls it fails to load there.
+bool x86CpuKnown(StringRef CPU, const Triple &TT) {
+  if (LLVMInitializeX86TargetInfo && LLVMInitializeX86TargetMC) {
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86TargetMC();
+  }
+  std::string Err;
+  const Target *Tg = swarog_compat::lookupTarget(TT, Err);
+  if (!Tg)
+    return false;
+  std::unique_ptr<MCSubtargetInfo> STI(
+      swarog_compat::createSTI(*Tg, TT, "generic", ""));
+  if (!STI || CPU.contains('_') || CPU == "generic")
+    return false;
+  for (const SubtargetSubTypeKV &KV : STI->getAllProcessorDescriptions())
+    if (swarog_compat::featureKey(KV) == CPU)
+      return true;
+  return false;
 }
 
 // RDTSCP is not an LLVM subtarget feature. Intel: every SSE4.2 CPU (Nehalem
@@ -222,7 +310,8 @@ bool hasRdtscp(const TargetInfo &T) {
   return false;
 }
 
-// CPUs that have AES-NI in hardware but whose LLVM 18 feature set lacks "aes"
+// CPUs that have AES-NI in hardware but whose LLVM feature set lacks "aes"
+// (checked: the MC tables of LLVM 18, 19 and 23 all omit it; pclmul is present)
 // (clang -march=<cpu> does not define __AES__ for them).
 bool hasAesNiCpu(StringRef CPU) {
   static const char *L[] = {"westmere", "sandybridge", "ivybridge", "haswell", "broadwell",
@@ -257,24 +346,18 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
   std::string CPU = CPUIn.str();
   if (CPU.empty())
     CPU = ExplicitFeatures.empty() ? "x86-64" : "generic";
-  if (CPU != "generic" && X86::parseArchX86(CPU) == X86::CK_None)
+  if (CPU != "generic" && !x86CpuKnown(CPU, TT))
     report_fatal_error(Twine("swarog: unknown target CPU '") + CPU + "'",
                        /*gen_crash_diag=*/false);
   T.CPU = CPU;
-  if (!targetFromMC(T, CPU, ExplicitFeatures, TT, AllKnown)) {
-    // Fallback (no X86 target linked into the host): LLVM's CPU parser.
-    SmallVector<StringRef, 64> V;
-    X86::getFeaturesForCPU(CPU, V, /*NeedPlus=*/false);
-    for (StringRef F : V)
-      T.Features.insert(F);
-    if (T.has("sse3") || T.has("sse"))
-      T.Features.insert("sse2");
-  }
+  if (!targetFromMC(T, CPU, ExplicitFeatures, TT, AllKnown))
+    report_fatal_error("swarog: the X86 target is not available in this LLVM",
+                       /*gen_crash_diag=*/false);
   if (AllKnown)
     AllKnown->insert("rdtscp");
   if (ExplicitRdtscp || hasRdtscp(T))
     T.Features.insert("rdtscp");
-  // LLVM 18 does not list AES among the features of the Intel CPUs Westmere ...
+  // LLVM 18, 19 and 23 do not list AES among the features of the Intel CPUs Westmere ...
   // Broadwell (and Silvermont), although every one of them has AES-NI (Westmere
   // introduced it). Without this, "-mcpu=ivybridge" would lower AES-NI that the
   // CPU executes natively. The generic IR path stays available with an explicit
@@ -313,9 +396,8 @@ const Rule Rules[] = {
     // ---- hard errors ------------------------------------------------------
     {"rdrand", Cls::Hard, "rdrnd", "", "hardware entropy source; a software PRNG would change the security guarantees"},
     {"rdseed", Cls::Hard, "rdseed", "", "hardware entropy source; a software PRNG would change the security guarantees"},
-    {"enclu", Cls::Hard, "sgx", "", "SGX enclave instruction"},
-    {"encls", Cls::Hard, "sgx", "", "SGX enclave instruction"},
-    {"enclv", Cls::Hard, "sgx", "", "SGX enclave instruction"},
+    // (SGX ENCLU/ENCLS/ENCLV have no llvm.x86 intrinsic in LLVM 18..23: clang's
+    // sgxintrin.h uses inline asm, which scan-asm sees and the pass cannot.)
     {"enqcmd", Cls::Hard, "enqcmd", "", "ENQCMD submits work to a device; no software equivalent"},
     {"movdir64b", Cls::Hard, "movdir64b", "", "MOVDIR64B direct store to a device; no software equivalent"},
     {"directstore", Cls::Hard, "movdiri", "", "MOVDIRI direct store to a device; no software equivalent"},
@@ -329,6 +411,18 @@ const Rule Rules[] = {
     {"clrssbsy", Cls::Hard, "shstk", "", "CET shadow stack"},
     {"wrss", Cls::Hard, "shstk", "", "CET shadow stack"},
     {"wruss", Cls::Hard, "shstk", "", "CET shadow stack"},
+#if LLVM_VERSION_MAJOR >= 23
+    // AMX families new in the LLVM 23 intrinsic set (before the generic "tile"/"tdp").
+    // Feature specs checked against llc 23 (selects with the spec, fails without
+    // any one part); see docs/llvm-versions.md.
+    {"tcvtrow", Cls::Hard, "amx-avx512+avx10.2", "", "AMX tile state; no software equivalent"},
+    {"tilemovrow", Cls::Hard, "amx-avx512+avx10.2", "", "AMX tile state; no software equivalent"},
+    {"tileloaddrs", Cls::Hard, "amx-movrs", "", "AMX tile state; no software equivalent"},
+    {"tdpbf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
+    {"tdpbhf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
+    {"tdphbf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
+    {"tdphf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
+#endif
     {"tile", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
     {"ldtilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
     {"sttilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
@@ -423,6 +517,10 @@ const Rule Rules[] = {
     {"sha256", Cls::Native, "sha", "", ""},
     {"vsha512", Cls::Native, "sha512", "", ""},
     {"vsm3", Cls::Native, "sm3", "", ""},
+#if LLVM_VERSION_MAJOR >= 23
+    {"vsm4key4512", Cls::Native, "sm4+avx10.2", "", ""},
+    {"vsm4rnds4512", Cls::Native, "sm4+avx10.2", "", ""},
+#endif
     {"vsm4", Cls::Native, "sm4", "", ""},
     // GFNI: one LLVM intrinsic per width serves the legacy/VEX and the masked EVEX
     // forms (the mask is a separate select), so the unmasked encoding decides.
@@ -468,16 +566,18 @@ const Rule Rules[] = {
     {"mmx.pmulu.dq", Cls::Native, "mmx+sse2", "", ""},
     {"mmx.palignr.b", Cls::Native, "mmx+ssse3", "", ""},
     {"mmx.", Cls::Native, "mmx", "", ""},
+#if LLVM_VERSION_MAJOR < 19
+    // LLVM 19 removed 3DNow! (the intrinsics and the 3dnow/3dnowa features).
     {"3dnowa", Cls::Native, "3dnowa", "", ""},
     {"3dnow", Cls::Native, "3dnow", "", ""},
+#endif
     {"xop.", Cls::Native, "xop", "", ""},
     {"fma.", Cls::Native, "fma", "", ""},
     {"vcvtps2ph", Cls::Native, "f16c", "", ""},
-    {"vcvtph2ps", Cls::Native, "f16c", "", ""},
+    // (vcvtph2ps is generic IR, fpext, in LLVM 18..23: no llvm.x86 name.)
     {"vcvtne", Cls::Native, "avxneconvert", "", ""},
     {"vbcstne", Cls::Native, "avxneconvert", "", ""},
-    {"avx2.vpdpbusd", Cls::Native, "avxvnni", "", ""},
-    {"avx2.vpdpwssd", Cls::Native, "avxvnni", "", ""},
+    // (AVX-VNNI vpdpbusd/vpdpwssd share llvm.x86.avx512.vpdp*.128/256: see avx512Feature.)
     {"avx2.vpdpbs", Cls::Native, "avxvnniint8", "", ""},
     {"avx2.vpdpbuu", Cls::Native, "avxvnniint8", "", ""},
     {"avx2.vpdpwsu", Cls::Native, "avxvnniint16", "", ""},
@@ -485,6 +585,14 @@ const Rule Rules[] = {
     {"avx2.vpdpwuu", Cls::Native, "avxvnniint16", "", ""},
     {"avx2.", Cls::Native, "avx2", "", ""},
     {"avx.", Cls::Native, "avx", "", ""},
+#if LLVM_VERSION_MAJOR >= 23
+    // AVX10.2 and MOVRS (new in the LLVM 23 intrinsic set); no lowering, so a
+    // target without them gets a hard error naming the call.
+    {"avx10.vmovrs", Cls::Native, "movrs+avx10.2", "", ""},
+    {"avx10.", Cls::Native, "avx10.2", "", ""},
+    {"movrs", Cls::Native, "movrs", "", ""},
+    {"prefetchrs", Cls::Native, "movrs", "", ""},
+#endif
     {"avx512bf16", Cls::Native, "avx512bf16", "", ""},
     {"avx512fp16", Cls::Native, "avx512fp16", "", ""},
     {"avx512", Cls::Native, "avx512f", "", ""}, // refined per name: avx512Feature()
@@ -572,6 +680,9 @@ std::string avx512Feature(StringRef Full) {
       P = N.find(".v", P + 1);
     }
   }
+  // GCC-style mode mangling (LLVM 23 avx512.vbmacor.v16hi / .v32hi): count x mode
+  if (N.ends_with(".v16hi"))
+    Width = 256;
   // the 128/256-bit gathers/scatters and the 256->128 cvtpd2ps have no width suffix
   if (N.starts_with("gather3") || N.starts_with("mask.gather3") ||
       N.starts_with("scatterdiv") || N.starts_with("scattersiv") ||
@@ -609,9 +720,15 @@ std::string avx512Feature(StringRef Full) {
       {"permvar.qi", "avx512vbmi"}, {"vpermi2var.qi", "avx512vbmi"}, {"pmultishift.qb", "avx512vbmi"},
       // AVX512_BITALG, AVX512_VP2INTERSECT
       {"vpshufbitqmb", "avx512bitalg"}, {"vp2intersect", "avx512vp2intersect"},
-      // AVX512ER / AVX512PF (Xeon Phi)
+#if LLVM_VERSION_MAJOR >= 23
+      // AVX512_BMM (bit matrix multiply), new in the LLVM 23 intrinsic set
+      {"vbmac", "avx512bmm"},
+#endif
+#if LLVM_VERSION_MAJOR < 19
+      // AVX512ER / AVX512PF (Xeon Phi); their intrinsics were removed in LLVM 19
       {"exp2", "avx512er"}, {"rcp28", "avx512er"}, {"rsqrt28", "avx512er"},
       {"gatherpf", "avx512pf"}, {"scatterpf", "avx512pf"},
+#endif
   };
   // AVX512_VNNI / AVX512_IFMA: the 128/256-bit forms also exist as VEX (AVX-VNNI, AVX-IFMA)
   if (N.starts_with("vpdpbusd") || N.starts_with("vpdpwssd"))
@@ -764,7 +881,7 @@ Value *lowerPsign(Ctx &X) {
 Value *pshufb128(Ctx &X, Value *A, Value *S) {
   IRBuilder<> &B = X.B;
   if (X.T.has("ssse3")) {
-    Function *F = Intrinsic::getDeclaration(&X.M, Intrinsic::x86_ssse3_pshuf_b_128);
+    Function *F = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_ssse3_pshuf_b_128);
     return B.CreateCall(F, {A, S});
   }
   Type *I8 = B.getInt8Ty();
@@ -813,7 +930,7 @@ Value *trySplit(Ctx &X, Intrinsic::ID ID) {
   unsigned N = nelts(A);
   if (N * eltBits(A) != 256)
     return nullptr;
-  Function *F = Intrinsic::getDeclaration(&X.M, ID);
+  Function *F = swarog_compat::intrinsicDecl(&X.M, ID);
   SmallVector<int, 16> Lo, Hi, Cat;
   for (unsigned I = 0; I < N / 2; ++I) {
     Lo.push_back(I);
@@ -1433,7 +1550,7 @@ Value *lowerCvtPs2Dq256(Ctx &X) {
   Value *A = X.arg(0);
   SmallVector<int, 4> Lo = {0, 1, 2, 3}, Hi = {4, 5, 6, 7};
   SmallVector<int, 8> Cat = {0, 1, 2, 3, 4, 5, 6, 7};
-  Function *F = Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse2_cvtps2dq);
+  Function *F = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_cvtps2dq);
   Value *R0 = B.CreateCall(F, {shuf(B, A, A, Lo)});
   Value *R1 = B.CreateCall(F, {shuf(B, A, A, Hi)});
   return shuf(B, R0, R1, Cat);
@@ -1516,7 +1633,7 @@ Value *lowerCvtPs2Ph(Ctx &X) {
     Function *F = X.CI.getFunction();
     IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
     AllocaInst *Slot = EB.CreateAlloca(B.getInt32Ty(), nullptr, "swarog.mxcsr");
-    B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse_stmxcsr), {Slot});
+    B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse_stmxcsr), {Slot});
     Value *Csr = B.CreateLoad(B.getInt32Ty(), Slot);
     Mode = B.CreateAnd(B.CreateLShr(Csr, 13), 3);
     if (OptDbgFpMut == 3)
@@ -1903,8 +2020,8 @@ Value *lowerRdtscp(Ctx &X) {
     X.Err = "rdtscp-lfence needs LFENCE (SSE2)";
     return nullptr;
   }
-  B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse2_lfence));
-  Value *Tsc = B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_rdtsc));
+  B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_lfence));
+  Value *Tsc = B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_rdtsc));
   Value *S = PoisonValue::get(X.CI.getType());
   S = B.CreateInsertValue(S, Tsc, 0);
   return B.CreateInsertValue(S, B.getInt32(0), 1);
@@ -2028,6 +2145,26 @@ Value *lowerPdepPext(Ctx &X, bool Pdep) {
   unsigned W = X.CI.getType()->getIntegerBitWidth();
   Function *H = bitHelper(X.M, Pdep, W);
   return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+// LLVM 23+: generic llvm.pdep / llvm.pext on i32 / i64 (BMI2 semantics). 0 = no,
+// 1 = pdep, 2 = pext. Other widths and vectors are left to LLVM's own expansion.
+int genericPdepPext(const CallInst &CI) {
+#if LLVM_VERSION_MAJOR >= 23
+  const Function *Callee = CI.getCalledFunction();
+  if (!Callee)
+    return 0;
+  Intrinsic::ID ID = Callee->getIntrinsicID();
+  if (ID != Intrinsic::pdep && ID != Intrinsic::pext)
+    return 0;
+  Type *Ty = CI.getType();
+  if (!Ty->isIntegerTy(32) && !Ty->isIntegerTy(64))
+    return 0;
+  return ID == Intrinsic::pdep ? 1 : 2;
+#else
+  (void)CI;
+  return 0;
+#endif
 }
 
 // Straight-line pdep/pext for a constant mask.
@@ -2708,9 +2845,16 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
   };
   for (BasicBlock &BB : F)
     for (Instruction &I : BB) {
+      // LLVM 23 split BranchInst into CondBrInst / UncondBrInst.
+#if LLVM_VERSION_MAJOR >= 23
+      if (auto *Br = dyn_cast<CondBrInst>(&I)) {
+        if (T(Br->getCondition()))
+          Report("conditional branch on secret data", I);
+#else
       if (auto *Br = dyn_cast<BranchInst>(&I)) {
         if (Br->isConditional() && T(Br->getCondition()))
           Report("conditional branch on secret data", I);
+#endif
       } else if (auto *Sw = dyn_cast<SwitchInst>(&I)) {
         if (T(Sw->getCondition()))
           Report("switch on secret data", I);
@@ -2936,10 +3080,15 @@ StringMap<Entry> &table() {
   Add("bmi.bextr.64", lowerBextr);
   Add("bmi.bzhi.32", lowerBzhi);
   Add("bmi.bzhi.64", lowerBzhi);
+#if LLVM_VERSION_MAJOR < 23
+  // LLVM 23 removed llvm.x86.bmi.pdep/pext (clang emits, and AutoUpgrade turns
+  // old IR into, the generic llvm.pdep/llvm.pext); those are routed to the same
+  // helper in run() (isGenericPdepPext).
   Add("bmi.pdep.32", [](Ctx &X) { return lowerPdepPext(X, true); });
   Add("bmi.pdep.64", [](Ctx &X) { return lowerPdepPext(X, true); });
   Add("bmi.pext.32", [](Ctx &X) { return lowerPdepPext(X, false); });
   Add("bmi.pext.64", [](Ctx &X) { return lowerPdepPext(X, false); });
+#endif
   Add("tbm.bextri.u32", lowerBextri);
   Add("tbm.bextri.u64", lowerBextri);
   // ---- crypto (stage 4) -------------------------------------------------------
@@ -2977,7 +3126,7 @@ StringMap<Entry> &table() {
   // CLFLUSH has no LLVM feature bit: it is implied by SSE2.
   auto Flush = [](Ctx &X) -> Value * {
     if (X.T.has("sse2"))
-      X.B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse2_clflush),
+      X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_clflush),
                      {X.arg(0)});
     return nullptr;
   };
@@ -3162,6 +3311,18 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     for (auto &KV : Tab)
       if (!Real.count(KV.getKey()))
         errs() << "swarog-classes: table key matches no LLVM intrinsic: " << KV.getKey() << "\n";
+    // every classification rule must match at least one intrinsic of this LLVM
+    // (rules for intrinsics a version removed are compiled out per version)
+    for (const Rule &R : Rules) {
+      bool Any = false;
+      for (auto &KV : Real)
+        if (KV.getKey().starts_with(R.Prefix)) {
+          Any = true;
+          break;
+        }
+      if (!Any)
+        errs() << "swarog-classes: rule prefix matches no LLVM intrinsic: " << R.Prefix << "\n";
+    }
     (void)T;
   }
 
@@ -3201,6 +3362,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       llvm::sort(Keys);
       for (const std::string &K : Keys)
         errs() << "swarog-table: " << K << "\n";
+#if LLVM_VERSION_MAJOR >= 23
+      // generic (non-x86) intrinsics the pass lowers on a target without BMI2
+      errs() << "swarog-generic: pdep\nswarog-generic: pext\n";
+#endif
       return PreservedAnalyses::all();
     }
     bool Changed = false;
@@ -3253,7 +3418,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
               if (Callee->getName().starts_with("llvm.x86.") ||
                   (HadFMA && (!TF.has("fma") || LowerAllNow) &&
                    (Callee->getIntrinsicID() == Intrinsic::fmuladd ||
-                    Callee->getIntrinsicID() == Intrinsic::fma)))
+                    Callee->getIntrinsicID() == Intrinsic::fma)) ||
+                  (genericPdepPext(*CI) && (!TF.has("bmi2") || LowerAllNow)))
                 Calls.push_back(CI);
       for (CallInst *CI : Calls) {
         Function *Callee = CI->getCalledFunction();
@@ -3269,8 +3435,27 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           Changed = true;
           continue;
         }
+        if (int PD = genericPdepPext(*CI)) {
+          // LLVM 23+: same helper (and constant-mask unrolling) as the former
+          // llvm.x86.bmi.pdep/pext; native pdep/pext where the target has BMI2.
+          if (OptVerbose)
+            errs() << "swarog: lowering " << Callee->getName() << " in " << F.getName() << "\n";
+          Ctx X{B, *CI, TF, M, ""};
+          Value *R = lowerPdepPext(X, PD == 1);
+          CI->replaceAllUsesWith(R);
+          CI->eraseFromParent();
+          Changed = true;
+          continue;
+        }
         StringRef Full = Callee->getName();
         StringRef Name = Full.drop_front(strlen("llvm.x86."));
+        // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
+        // AVX512ER/PF since 19) parses as a plain external function: never keep it.
+        if (Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
+          Fail(Full, F, "not an intrinsic of LLVM " LLVM_VERSION_STRING
+                        " (removed from this LLVM and not auto-upgraded)");
+          continue;
+        }
         const Rule *R = classify(Name, OptDbgDropRule);
         if (!R) {
           Fail(Full, F, "unclassified x86 intrinsic (not in the SWARog classification table)");
@@ -3414,7 +3599,7 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
             // pdep/pext with a constant mask: after inlining and constant
             // propagation, before the rest of the optimizer.
             PB.registerOptimizerEarlyEPCallback(
-                [](ModulePassManager &MPM, OptimizationLevel) {
+                [](ModulePassManager &MPM, OptimizationLevel SWAROG_EP_PHASE_PARAM) {
                   MPM.addPass(SWARogConstMasksPass());
                 });
           }};
