@@ -53,6 +53,9 @@ The current version of each decision; the date is when it was last changed.
 - **Input trust levels** (2026-12-18): upstream releases signed with weak
   keys are still accepted and checked, never as the only evidence; every
   input records `strong` / `pinned` / `weak` / `none` (`provenance.md`).
+- **A project's `koval.toml` cannot set `PATH`, any `LD_*` variable or the
+  server's own `KOVAL_*` settings** (2026-12-18), as defence in depth even
+  though builds run in a VM (`koval-toml.md`).
 - **Unfixed vulnerabilities are not described publicly** until fixed.
 - **Permissive licences only** (MIT, Apache-2.0, BSD, ISC, Zlib).
 
