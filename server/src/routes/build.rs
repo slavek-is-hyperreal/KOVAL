@@ -25,7 +25,7 @@ pub async fn build_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -47,19 +47,19 @@ pub async fn build_handler(
     // 1.5. Validate compilation target if provided
     if let Some(ref t) = payload.target {
         if !crate::targets::is_supported(t) {
-            return (StatusCode::BAD_REQUEST, "Unsupported compilation target").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Unsupported compilation target");
         }
     }
 
     if let Some(ref b) = payload.binary {
         if !is_valid_cargo_name(b) {
-            return (StatusCode::BAD_REQUEST, "Invalid binary name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid binary name");
         }
     }
 
     if let Some(ref p) = payload.package {
         if !is_valid_cargo_name(p) {
-            return (StatusCode::BAD_REQUEST, "Invalid package name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid package name");
         }
     }
 
@@ -69,7 +69,7 @@ pub async fn build_handler(
         None | Some([]) => None,
         Some(args) => match crate::backend::c::validate_cmake_args(args) {
             Ok(v) => Some(v),
-            Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid cmake_args: {}", e)).into_response(),
+            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, format!("Invalid cmake_args: {}", e)),
         },
     };
 
@@ -78,11 +78,7 @@ pub async fn build_handler(
         None => "standard",
         Some("instrument") => "pgo_instrument",
         Some(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "Invalid pgo_phase. Only 'instrument' is permitted on build request",
-            )
-                .into_response()
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid pgo_phase. Only 'instrument' is permitted on build request")
         }
     };
 
@@ -122,11 +118,11 @@ pub async fn build_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
         if let Some(args) = &cmake_args {
             if let Err(e) = db::set_job_cmake_args(&conn, &job.id, args) {
-                return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+                return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
             }
         }
     }
@@ -151,10 +147,10 @@ pub async fn build_handler(
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
             }
-            (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.").into_response()
+            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
         Err(QueueError::SendError(e)) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)).into_response()
+            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
 }

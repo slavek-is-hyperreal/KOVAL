@@ -2,7 +2,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use std::path::Path as StdPath;
 
@@ -23,7 +23,7 @@ pub async fn binary_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -42,8 +42,8 @@ pub async fn binary_handler(
         let conn = state.conn.lock().unwrap();
         match db::job_accessible_to(&conn, &job_id, token.id) {
             Ok(true) => {}
-            Ok(false) => return (StatusCode::NOT_FOUND, "Artifact not found for this build job").into_response(),
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
+            Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact not found for this build job"),
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
         }
     }
 
@@ -55,20 +55,20 @@ pub async fn binary_handler(
 
     let (file_path, _file_size, sha256_hash) = match artifact_info {
         Ok(Some(info)) => info,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Artifact not found for this build job").into_response(),
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
+        Ok(None) => return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact not found for this build job"),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
     };
 
     // 3. Verify file exists on disk
     let path = StdPath::new(&file_path);
     if !path.exists() {
-        return (StatusCode::NOT_FOUND, "Artifact archive file missing from storage").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact archive file missing from storage");
     }
 
     // 4. Read file bytes asynchronously
     let bytes = match tokio::fs::read(path).await {
         Ok(b) => b,
-        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", err)).into_response(),
+        Err(err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", err)),
     };
 
     // 5. Construct headers and response

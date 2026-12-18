@@ -22,7 +22,7 @@ pub async fn status_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -30,7 +30,7 @@ pub async fn status_handler(
     // Scoped lock for DB operations
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Poll) {
             Ok(t) => t,
             Err(e) => return auth::error_response(&e),
         }
@@ -41,8 +41,8 @@ pub async fn status_handler(
         let conn = state.conn.lock().unwrap();
         match db::job_accessible_to(&conn, &job_id, token.id) {
             Ok(true) => {}
-            Ok(false) => return (StatusCode::NOT_FOUND, "Job not found").into_response(),
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
+            Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"),
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
         }
     }
 
@@ -67,7 +67,7 @@ pub async fn status_handler(
             }
             (StatusCode::OK, Json(val)).into_response()
         }
-        Ok(None) => (StatusCode::NOT_FOUND, "Job not found").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
+        Ok(None) => crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
     }
 }

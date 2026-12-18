@@ -227,3 +227,82 @@ fn token_restore_and_include_oidc_flags_exist() {
     let s = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(s.contains("restore") && s.contains("include-oidc") && s.contains("set-issuer") && s.contains("accept-new-issuer"), "{s}");
 }
+
+// ---- job wait rate-limit handling, job list --all, error bodies ----
+
+type Reply = (&'static str, &'static str, &'static str); // status line, extra header, body
+
+/// Replies to successive requests from `script` (the last entry repeats) and
+/// records each request line.
+fn scripted_server(script: Vec<Reply>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().flatten().enumerate() {
+            let mut s = s;
+            let mut buf = [0u8; 4096];
+            let len = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..len]);
+            log.lock().unwrap().push(req.lines().next().unwrap_or("").to_string());
+            let (status, header, body) = script[n.min(script.len() - 1)];
+            let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{header}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+const RATE_LIMITED: Reply = ("429 Too Many Requests", "retry-after: 1\r\n", r#"{"schema":1,"code":"KV-R0001","message":"Rate limit exceeded"}"#);
+const JOB_DONE: Reply = ("200 OK", "", r#"{"status":"done","queued_at":"t0","started_at":"t1","finished_at":"t2","error_msg":null,"position":null,"job_type":"standard","artifact_sha256":"ab"}"#);
+
+#[test]
+fn job_wait_survives_429_and_finishes() {
+    let (srv, seen) = scripted_server(vec![RATE_LIMITED, RATE_LIMITED, JOB_DONE]);
+    let o = koval(&["job", "wait", "j1", "--json", "--interval", "1"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    let last = String::from_utf8_lossy(&o.stdout).lines().last().unwrap().to_string();
+    assert!(last.contains("\"result\""), "{last}");
+}
+
+#[test]
+fn job_wait_deadline_beats_endless_429() {
+    let (srv, _) = scripted_server(vec![RATE_LIMITED]);
+    let o = koval(&["job", "wait", "j1", "--json", "--timeout", "2"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(12));
+    assert_eq!(json(&o)["code"], "KV-I0004");
+}
+
+#[test]
+fn job_wait_default_interval_is_under_default_rate_limit() {
+    let o = koval(&["job", "wait", "--help"], &[]);
+    let s = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(s.contains("[default: 4]"), "{s}");
+}
+
+#[test]
+fn job_list_all_requests_all_jobs() {
+    let (srv, seen) = scripted_server(vec![("200 OK", "", "[]")]);
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    assert_eq!(koval(&["job", "list", "--json"], &env).status.code(), Some(0));
+    assert_eq!(koval(&["job", "list", "--all", "--json"], &env).status.code(), Some(0));
+    let reqs = seen.lock().unwrap().clone();
+    assert!(reqs[0].starts_with("GET /jobs HTTP"), "{reqs:?}");
+    assert!(reqs[1].starts_with("GET /jobs?all=true HTTP"), "{reqs:?}");
+}
+
+#[test]
+fn json_error_body_code_is_preferred() {
+    let (srv, _) = scripted_server(vec![("400 Bad Request", "", r#"{"schema":1,"code":"KV-P0001","message":"flag not allowed"}"#)]);
+    let o = koval(&["job", "status", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(5));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-P0001");
+    assert!(v["message"].as_str().unwrap().contains("flag not allowed"));
+    // Plain-text bodies (proxies, older servers) still map by status.
+    let (srv, _) = scripted_server(vec![("403 Forbidden", "", "nope")]);
+    let o = koval(&["job", "status", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(json(&o)["code"], "KV-A0003");
+}

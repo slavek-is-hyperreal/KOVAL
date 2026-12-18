@@ -107,8 +107,9 @@ impl ApiClient {
         self.delete(&format!("/tokens/{id}"))
     }
 
-    pub fn list_jobs(&self) -> Result<Vec<JobSummary>, KovalError> {
-        self.get("/jobs")
+    /// `all` lists the jobs of every token (administrators only).
+    pub fn list_jobs(&self, all: bool) -> Result<Vec<JobSummary>, KovalError> {
+        self.get(if all { "/jobs?all=true" } else { "/jobs" })
     }
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {

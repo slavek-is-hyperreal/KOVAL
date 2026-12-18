@@ -130,7 +130,11 @@ struct JobArgs {
 #[derive(Subcommand, Debug)]
 enum JobSubcommands {
     /// List last 50 jobs for the active developer token
-    List,
+    List {
+        /// Jobs of every user (administrators only)
+        #[arg(long)]
+        all: bool,
+    },
     /// Inspect the detailed status of a specific job
     Status { job_id: String },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout
@@ -139,8 +143,8 @@ enum JobSubcommands {
         /// Give up after this many seconds (job keeps running on the server)
         #[arg(long, default_value_t = 1800)]
         timeout: u64,
-        /// Poll interval in seconds
-        #[arg(long, default_value_t = 2)]
+        /// Poll interval in seconds (default 4 stays under the default server rate limit)
+        #[arg(long, default_value_t = 4)]
         interval: u64,
     },
 }
@@ -299,6 +303,22 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
     loop {
         let view = match api.job_status(job) {
             Ok(v) => v,
+            // Rate limited: back off (honouring Retry-After) and keep waiting;
+            // only the deadline ends the wait.
+            Err(e) if e.code == ErrorCode::RateLimited => {
+                let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    finish(&spinner);
+                    return Err(KovalError::new(ErrorCode::Timeout, format!("job {job} still not finished after {timeout}s (rate limited by the server)"))
+                        .with_hint(format!("The job keeps running. Resume with: koval job wait {job}")));
+                }
+                let pause = Duration::from_secs(e.retry_after_s.unwrap_or_else(|| interval.max(1) * 2).clamp(1, 60));
+                if spinner.is_none() && !r.mode.json {
+                    eprintln!("Rate limited by the server; retrying in {} s", pause.as_secs());
+                }
+                std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
+                continue;
+            }
             Err(e) => {
                 finish(&spinner);
                 return Err(e);
@@ -325,6 +345,8 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
                 return Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}")));
             }
+            // Reserved: the server never reports `cancelled` yet (job cancellation is
+            // planned, see docs/roadmap.md); exit 14 is kept for it.
             "cancelled" => {
                 finish(&spinner);
                 return Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled")));
@@ -436,7 +458,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Job(j) => {
             let api = client(&config, &tokens)?;
             match j.command {
-                JobSubcommands::List => Output::Jobs(api.list_jobs()?),
+                JobSubcommands::List { all } => Output::Jobs(api.list_jobs(all)?),
                 JobSubcommands::Status { job_id } => {
                     let status = api.job_status(&job_id)?;
                     Output::JobStatus { job: job_id, status }

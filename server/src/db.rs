@@ -398,6 +398,10 @@ pub fn get_token_by_hash(conn: &Connection, token_hash: &str) -> Result<Option<T
     .optional()
 }
 
+pub fn token_exists(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
+    conn.query_row("SELECT 1 FROM tokens WHERE id = ?1", params![id], |_| Ok(())).optional().map(|v| v.is_some())
+}
+
 pub fn revoke_token(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     conn.execute(
         "UPDATE tokens SET is_active = 0 WHERE id = ?1",
@@ -684,10 +688,14 @@ pub fn prune_rate_limits(conn: &Connection, before_window: &str) -> Result<(), r
     Ok(())
 }
 
-pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str) -> Result<usize, rusqlite::Error> {
+/// Marks `rate_limit.window_start` values of the status-poll bucket.
+pub const POLL_BUCKET_SUFFIX: &str = "~poll";
+
+pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str, poll: bool) -> Result<usize, rusqlite::Error> {
     let count: usize = conn.query_row(
-        "SELECT COALESCE(SUM(request_count), 0) FROM rate_limit WHERE token_id = ?1 AND window_start >= ?2",
-        params![token_id, since_time],
+        "SELECT COALESCE(SUM(request_count), 0) FROM rate_limit
+         WHERE token_id = ?1 AND window_start >= ?2 AND ((window_start LIKE '%~poll') = ?3)",
+        params![token_id, since_time, poll],
         |row| row.get(0),
     )?;
     Ok(count)
@@ -866,6 +874,35 @@ pub fn get_recent_jobs(
          LIMIT ?2"
     )?;
     let iter = stmt.query_map(params![token_id, limit as i64], |row| {
+        Ok(schema::JobSummary {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            git_ref: row.get(2)?,
+            status: row.get(3)?,
+            queued_at: row.get(4)?,
+            started_at: row.get(5)?,
+            finished_at: row.get(6)?,
+        })
+    })?;
+    let mut list = Vec::new();
+    for item in iter {
+        list.push(item?);
+    }
+    Ok(list)
+}
+
+/// Newest jobs of every token (administrators only; the route checks).
+pub fn get_recent_jobs_all(
+    conn: &Connection,
+    limit: usize,
+) -> Result<Vec<schema::JobSummary>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, project, git_ref, status, queued_at, started_at, finished_at 
+         FROM jobs 
+         ORDER BY queued_at DESC 
+         LIMIT ?1"
+    )?;
+    let iter = stmt.query_map(params![limit as i64], |row| {
         Ok(schema::JobSummary {
             id: row.get(0)?,
             project: row.get(1)?,

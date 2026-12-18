@@ -25,7 +25,7 @@ pub async fn upload_profiles_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -42,22 +42,22 @@ pub async fn upload_profiles_handler(
         let conn = state.conn.lock().unwrap();
         match db::get_job_details(&conn, &instrument_job_id) {
             Ok(Some(details)) => details,
-            Ok(None) => return (StatusCode::NOT_FOUND, "Job not found").into_response(),
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+            Ok(None) => return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"),
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
         }
     };
 
     // 3. Verify job ownership, type, and state
     if job_details.token_id != token.id {
-        return (StatusCode::NOT_FOUND, "Job not found").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found");
     }
 
     if job_details.job_type != "pgo_instrument" {
-        return (StatusCode::BAD_REQUEST, "Job is not a PGO instrumentation job").into_response();
+        return crate::apierr::err(StatusCode::BAD_REQUEST, "Job is not a PGO instrumentation job");
     }
 
     if job_details.status != "done" {
-        return (StatusCode::BAD_REQUEST, "Instrumentation job is not in 'done' state").into_response();
+        return crate::apierr::err(StatusCode::BAD_REQUEST, "Instrumentation job is not in 'done' state");
     }
 
     // 4. Resolve profiles directory
@@ -68,14 +68,14 @@ pub async fn upload_profiles_handler(
             Ok(None) => {
                 let dir = state.artifacts_dir.join("pgo_profiles").join(&instrument_job_id);
                 if let Err(e) = std::fs::create_dir_all(&dir) {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e)).into_response();
+                    return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e));
                 }
                 if let Err(e) = db::insert_pgo_profile(&conn, &instrument_job_id, &dir.to_string_lossy(), &now.to_rfc3339()) {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert profile record: {}", e)).into_response();
+                    return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert profile record: {}", e));
                 }
                 dir
             }
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
         }
     };
 
@@ -83,7 +83,7 @@ pub async fn upload_profiles_handler(
     let mut files_saved = 0;
     while let Ok(Some(field)) = multipart.next_field().await {
         if files_saved >= 32 {
-            return (StatusCode::BAD_REQUEST, "Maximum of 32 profile files is allowed").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Maximum of 32 profile files is allowed");
         }
         let file_name = match field.file_name() {
             Some(name) => name.to_string(),
@@ -91,12 +91,12 @@ pub async fn upload_profiles_handler(
         };
 
         if !file_name.ends_with(".profraw") {
-            return (StatusCode::BAD_REQUEST, "Only files with .profraw extension are accepted").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Only files with .profraw extension are accepted");
         }
 
         let data = match field.bytes().await {
             Ok(b) => b,
-            Err(e) => return e.into_response(),
+            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
         };
 
         let clean_name = match std::path::Path::new(&file_name).file_name() {
@@ -106,40 +106,40 @@ pub async fn upload_profiles_handler(
 
         let dest_path = profiles_dir.join(clean_name);
         if let Err(e) = std::fs::write(&dest_path, &data) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save profile file: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save profile file: {}", e));
         }
         files_saved += 1;
     }
 
     if files_saved == 0 {
-        return (StatusCode::BAD_REQUEST, "No files uploaded").into_response();
+        return crate::apierr::err(StatusCode::BAD_REQUEST, "No files uploaded");
     }
 
     // 6. Merge raw profiles using llvm-profdata
     let merged_path = profiles_dir.join("merged.profdata");
     let mut cmd = match crate::pgo::merge_command(&profiles_dir, &merged_path) {
         Ok(c) => c,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to build merge command: {}", e)).into_response(),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to build merge command: {}", e)),
     };
 
     let output_result = tokio::task::spawn_blocking(move || cmd.output()).await;
 
     let output = match output_result {
         Ok(Ok(o)) => o,
-        Ok(Err(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to execute llvm-profdata: {}", e)).into_response(),
-        Err(join_err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Internal task join error: {}", join_err)).into_response(),
+        Ok(Err(e)) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to execute llvm-profdata: {}", e)),
+        Err(join_err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Internal task join error: {}", join_err)),
     };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        return (StatusCode::INTERNAL_SERVER_ERROR, format!("llvm-profdata merge failed: {}", stderr)).into_response();
+        return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("llvm-profdata merge failed: {}", stderr));
     }
 
     // 7. Update merged path in DB
     {
         let conn = state.conn.lock().unwrap();
         if let Err(e) = db::update_pgo_merged_path(&conn, &instrument_job_id, &merged_path.to_string_lossy()) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to update merged path: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to update merged path: {}", e));
         }
     }
 
@@ -178,7 +178,7 @@ pub async fn upload_profiles_handler(
             &opt_job.job_type,
             opt_job.pgo_source_job_id.as_deref(),
         ) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
         if let Some(args) = &inherited_cmake_args {
             db::set_job_cmake_args(&conn, &opt_job.id, args).ok();
@@ -206,10 +206,10 @@ pub async fn upload_profiles_handler(
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
             }
-            (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.").into_response()
+            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
         Err(QueueError::SendError(e)) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)).into_response()
+            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
 }
@@ -226,7 +226,7 @@ pub async fn get_merged_profile_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -242,7 +242,7 @@ pub async fn get_merged_profile_handler(
         let conn = state.conn.lock().unwrap();
         match db::get_pgo_profile(&conn, &instrument_job_id) {
             Ok(Some(p)) => p,
-            _ => return (StatusCode::NOT_FOUND, "Profile not found").into_response(),
+            _ => return crate::apierr::err(StatusCode::NOT_FOUND, "Profile not found"),
         }
     };
 
@@ -250,21 +250,21 @@ pub async fn get_merged_profile_handler(
         let conn = state.conn.lock().unwrap();
         match db::get_job_details(&conn, &instrument_job_id) {
             Ok(Some(details)) => details,
-            _ => return (StatusCode::NOT_FOUND, "Job not found").into_response(),
+            _ => return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"),
         }
     };
 
     if job_details.token_id != token.id {
-        return (StatusCode::NOT_FOUND, "Profile not found").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Profile not found");
     }
 
     let merged_path = match profile.merged_path {
         Some(path) => PathBuf::from(path),
-        None => return (StatusCode::NOT_FOUND, "Merged profile data not generated yet").into_response(),
+        None => return crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile data not generated yet"),
     };
 
     if !merged_path.exists() {
-        return (StatusCode::NOT_FOUND, "Merged profile file does not exist on disk").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile file does not exist on disk");
     }
 
     match std::fs::read(&merged_path) {
@@ -274,7 +274,7 @@ pub async fn get_merged_profile_handler(
             bytes,
         )
             .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read profile: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read profile: {}", e)),
     }
 }
 

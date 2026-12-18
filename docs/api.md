@@ -29,10 +29,19 @@ Required permission per endpoint (Keycloak role, each role includes the one abov
 | `koval-build` | `POST /build`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
+### Error Bodies
+Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
+
+```json
+{"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
+```
+
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is always generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+
 ### Rate Limiting
-The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, including status polls.
-- **Exceeding the limit**: the server returns `429 Too Many Requests`.
-- A client that polls `GET /build/{id}/status` must poll slower than the limit (for example `koval job wait --interval 4`, or a higher `KOVAL_RATE_LIMIT`).
+The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+- **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
+- `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
@@ -531,12 +540,13 @@ Revokes/deactivates a registered Bearer token by its ID.
 ##### Path Parameters
 - **id** (Integer, Required): The unique ID of the target token to revoke.
 
-Revoking a Keycloak principal row blocks that user or service account in Koval (restore with section D); revoking a legacy token is permanent. Revoking an id that does not exist also returns 204.
+Revoking a Keycloak principal row blocks that user or service account in Koval (restore with section D); revoking a legacy token is permanent.
 
 ##### Response Schema
 - **204 No Content**: Token successfully revoked.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Access denied — Administrator privileges required.
+- **404 Not Found** (`KV-N0001`): No token with this id.
 
 ##### Example Command
 ```bash
@@ -569,17 +579,20 @@ Query compilation histories.
 #### List Recent Compilation Jobs
 `GET /jobs`
 
-Retrieves the last 50 build jobs submitted by the authenticated token, newest first. Administrators also get only their own jobs here; they can read any single job by id through the status, log and binary endpoints.
+Retrieves the last 50 build jobs submitted by the authenticated token, newest first. By default (administrators included) only your own jobs are listed; administrators can read any single job by id through the status, log and binary endpoints.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
+
+##### Query Parameters
+- **all** (Boolean, Optional, default `false`): `?all=true` lists the last 50 jobs of every token. Administrators only (Keycloak `koval-admin`, or a legacy token with the admin flag); anyone else gets `403` (`KV-A0003`).
 
 ##### Response Schema
 - **200 OK**: List of compilation summaries successfully retrieved. Returns a JSON array of objects:
   - **id** (String): Unique job UUID.
   - **project** (String): Project repository URL.
   - **git_ref** (String): Target branch/tag/hash.
-  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`).
+  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`; `"cancelled"` is reserved for the planned job cancellation and is never produced yet).
   - **queued_at** (String): ISO 8601 submission timestamp.
   - **started_at** (String or Null): ISO 8601 start timestamp.
   - **finished_at** (String or Null): ISO 8601 completion timestamp.
