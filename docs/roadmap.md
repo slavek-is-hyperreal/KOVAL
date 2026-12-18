@@ -149,6 +149,85 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 4. **Helper library and support matrix** (2026-12-18): Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
 5. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
+### SWARog Runtime
+
+After the SWARog integration steps above. A small runtime linked into the
+program, as LLVM bitcode like the helper library (one build per LLVM major,
+`no_std` core, no panics, no allocation), that holds state the processor
+would hold and calls the operating system where the processor would ask the
+hardware. It turns several of today's hard errors and opt-ins into faithful
+lowerings. Rule: a runtime lowering is the default only when it keeps the
+instruction's documented contract; anything weaker stays an explicit opt-in
+with a warning. Programs built freestanding (no operating system) keep
+today's behaviour, because the runtime needs the OS.
+
+**Stage R1: shadow processor state**
+
+- A per-thread shadow of MXCSR (rounding mode, DAZ, FTZ, exception flags) in
+  thread-local storage. Lowered floating-point operations read the rounding
+  mode and DAZ/FTZ from it and set its exception flags; lowered
+  `ldmxcsr`/`stmxcsr` update both the real MXCSR and the shadow bits the CPU
+  lacks.
+- Possible: correct `vcvtps2ph`, rounding and conversion lowerings under
+  non-default rounding modes; DAZ on CPUs without it, for lowered operations.
+- Limits: the shadow is seen only by operations SWARog lowered. Ordinary
+  floating-point code the compiler emitted itself does not see it; full
+  consistency would require lowering all floating-point arithmetic, which is
+  too slow. A program that changes MXCSR bits the CPU lacks gets a build
+  warning. Flags such as CF/ZF need no runtime (they are plain IR values).
+
+**Stage R2: operating-system services instead of hardware sources**
+
+- `RDRAND`/`RDSEED` → `getrandom()` (the instruction's contract is "a
+  cryptographically secure random value or a failure flag", which the
+  kernel's generator meets; failure maps to the flag). Default instead of the
+  current hard error.
+- `RDTSCP` → `lfence; rdtsc` plus the processor number from `getcpu()`
+  (Linux stores the CPU number in `IA32_TSC_AUX`, which `RDTSCP` returns).
+  Replaces today's opt-in that returns processor 0.
+- Limits: needs Linux (or another OS with these calls); one system call per
+  instruction is slower than the instruction; `RDSEED`'s "raw entropy"
+  distinction is weaker than hardware and is documented as such.
+- Possible later, as a separate decision: a virtual `CPUID` that reports
+  features SWARog lowers, so a program picks its faster path (for example
+  AVX2) that SWARog then lowers. This changes what the program believes
+  about the hardware, so it is never the default.
+
+**Stage R3: memory ordering and cache control**
+
+- Fences: `mfence`/`lfence`/`sfence` on CPUs without SSE2 → a locked no-op
+  read-modify-write on the stack (`lock or [esp], 0`), which is a full
+  barrier. Exact.
+- `CLWB`/`CLFLUSHOPT` → `CLFLUSH`: a stronger, correct guarantee, only
+  slower. Default instead of today's `clflush-nop` opt-in.
+- Limits: persistence ordering on non-volatile memory follows the stronger
+  instruction's rules; performance differs.
+
+**Stage R4: atomic operations the CPU lacks (opt-in only)**
+
+- `CMPXCHG16B` on early x86-64 CPUs (and wider atomics generally) → a
+  runtime lock table keyed by address.
+- Limits, why it stays opt-in: correct only between threads of this program
+  that all go through the runtime; not against another process or a device
+  sharing the memory; the operation is no longer lock-free, which matters in
+  signal handlers and for real-time code.
+- `RTM` keeps today's behaviour (every transaction aborts, which the
+  documentation allows and every correct program handles).
+
+**Never in the runtime**
+
+- Privileged and system instructions (page tables, interrupts, MSRs): they
+  fault in user programs anyway; out of scope.
+- Timing properties: constant time must come from how a lowering is written
+  (as with bit-sliced AES), not from a runtime.
+
+**Tests for every stage:** the SWARog harness (equivalence against native
+code under Intel SDE on every rung and LLVM version, mutation checks, ISA
+scans), plus per stage: R1 rounding-mode and DAZ/FTZ matrices; R2
+statistical sanity of `getrandom` results and correct failure flags, CPU
+number checks under `taskset`; R3 litmus tests for ordering; R4 stress tests
+with many threads.
+
 ### Languages: Zig and a Linux kernel plugin
 
 - **Zig** (`build.zig`): profile → `-Dcpu=`/`-Dtarget=` (including i686),
