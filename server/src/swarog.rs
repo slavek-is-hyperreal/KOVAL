@@ -212,6 +212,12 @@ pub fn target_features(profile: &HardwareProfile, target: Option<&str>) -> Vec<S
             break;
         }
     }
+    // LLVM selects the CRC32 instruction under its own `crc32` feature, which
+    // every SSE4.2 CPU has; without it SWARog lowers CRC32 in software
+    // (correct, but slower).
+    if set.contains("sse4.2") {
+        set.insert("crc32".to_string());
+    }
     set.remove("sse2");
     set.into_iter().collect()
 }
@@ -881,7 +887,7 @@ mod tests {
         let f = target_features(&profile(IVY), Some("x86_64-unknown-linux-gnu"));
         assert_eq!(
             f,
-            ["aes", "avx", "f16c", "fsgsbase", "pclmul", "popcnt", "rdrnd", "sse3", "sse4.1", "sse4.2", "ssse3", "xsave", "xsaveopt"]
+            ["aes", "avx", "crc32", "f16c", "fsgsbase", "pclmul", "popcnt", "rdrnd", "sse3", "sse4.1", "sse4.2", "ssse3", "xsave", "xsaveopt"]
         );
         let env = features_env(&f);
         assert!(env.starts_with("+aes,+avx,") && !env.contains("avx2") && !env.contains("pclmulqdq"), "{}", env);

@@ -298,9 +298,25 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
     // SWAROG_*: SWARog's opt-ins, target and report come only from the
     // `[swarog]` table and the server (never through `env`).
     const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_", "SWAROG_"];
+    // Toolchain selection and configuration: a project must not swap the
+    // compiler, add wrappers, turn on unstable features of a stable
+    // toolchain (RUSTC_BOOTSTRAP) or override cargo's configuration and flags
+    // (CARGO_* config variables, CARGO_ENCODED_RUSTFLAGS, RUSTFLAGS); flags come
+    // from `[[rules]]` and the hardware defaults.
+    const TOOLCHAIN: &[&str] = &["RUSTC", "RUSTDOC", "RUSTFLAGS", "RUSTDOCFLAGS"];
+    const TOOLCHAIN_PREFIXES: &[&str] = &["RUSTC_", "RUSTDOC_"];
     let upper = name.to_ascii_uppercase();
+    // CARGO_*: blocked except the job count and profile settings (opt-level,
+    // lto, codegen-units, debug ...), which do not change the toolchain or its
+    // flags; per-profile rustflags are blocked too.
+    let cargo_blocked = upper.starts_with("CARGO_")
+        && !(upper == "CARGO_BUILD_JOBS"
+            || (upper.starts_with("CARGO_PROFILE_") && !upper.ends_with("_RUSTFLAGS")));
     upper == "PATH"
         || upper.starts_with("LD_")
+        || TOOLCHAIN.contains(&upper.as_str())
+        || TOOLCHAIN_PREFIXES.iter().any(|p| upper.starts_with(p))
+        || cargo_blocked
         || SERVER.contains(&upper.as_str())
         || SERVER_PREFIXES.iter().any(|p| upper.starts_with(p))
 }
@@ -657,6 +673,16 @@ mod tests {
                     ("LD_LIBRARY_PATH".to_string(), "/evil/lib".to_string()),
                     ("ld_audit".to_string(), "/evil/a.so".to_string()),
                     ("KOVAL_OIDC_ISSUER".to_string(), "https://evil".to_string()),
+                    ("RUSTC_BOOTSTRAP".to_string(), "1".to_string()),
+                    ("RUSTC_WRAPPER".to_string(), "/evil/w".to_string()),
+                    ("RUSTC".to_string(), "/evil/rustc".to_string()),
+                    ("CARGO_ENCODED_RUSTFLAGS".to_string(), "-Zx".to_string()),
+                    ("cargo_build_rustflags".to_string(), "-Zx".to_string()),
+                    ("RUSTFLAGS".to_string(), "-Zx".to_string()),
+                    ("CARGO_BUILD_JOBS".to_string(), "4".to_string()),
+                    ("CARGO_PROFILE_RELEASE_LTO".to_string(), "true".to_string()),
+                    ("CARGO_PROFILE_RELEASE_RUSTFLAGS".to_string(), "-Zx".to_string()),
+                    ("CARGO_INCREMENTAL".to_string(), "1".to_string()),
                     ("SWAROG_ALLOW".to_string(), "aes-table".to_string()),
                     ("swarog_lower_all".to_string(), "1".to_string()),
                     ("SWAROG_REPORT".to_string(), "/elsewhere".to_string()),
@@ -667,6 +693,8 @@ mod tests {
         };
         let build = build_config(&hardware, &config);
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
+        assert_eq!(build.env.get("CARGO_BUILD_JOBS").map(String::as_str), Some("4"));
+        assert_eq!(build.env.get("CARGO_PROFILE_RELEASE_LTO").map(String::as_str), Some("true"));
         for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT"] {
             assert!(!build.env.contains_key(k), "{k} must be blocked");
         }
