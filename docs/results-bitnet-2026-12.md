@@ -18,7 +18,7 @@ minimal design it would need.
 | 1. No instruction outside Ivy Bridge | **PASS** for `llama-completion` and `llama-bench`, including every shared library they load: 0 out-of-target instructions under both `check-isa.sh ivb` and XED `scan-asm` (chip IVYBRIDGE). **Qualified** for `libmtmd` (loaded only by `llama-cli`): 23 `lzcnt` encodings from hand-written inline asm in the vendored miniaudio FLAC decoder. The IR pass cannot see inline asm, and that code runs only after a CPUID check |
 | 2. Same text as the AVX2 build under SDE `-hsw` | **PASS**: 4 prompts x 64 tokens at `--temp 0 -s 1`, byte-identical (same sha256) between the SWARog build on the i5 and the AVX2 build under `sde64 -hsw`. No output is garbage. The diagnostic no-FMA pair is also byte-identical on all 4 prompts |
 | 2b. Stock build (no AVX2) produces garbage | **Confirmed**: each prompt's 64 new tokens decode to 64 `?` bytes. The cause is a scalar fallback that does not match the I2_S layout (section 5) |
-| 3. Speed | **Not yet measured under the protocol.** The machine was in use during this run (desktop video, another compile), so no `llama-bench` was taken under the measurement lock. The indicative timings in section 6 are not authoritative, but the gap they show is large: with exact FMA lowering, generation is about 0.13 tok/s; with FMA not emulated (diagnostic pair), 3.5 to 8 tok/s. The plan for the quiet-window measurement is in section 6 |
+| 3. Speed | **Measured with light background load (audio/video on core 0)**: `llama-bench -t 3 -p 64 -n 32 -r 5`, pinned with `taskset -c 1-3`. Medians: SWARog acceptance build pp64 3.08 and tg32 0.220 tok/s. Diagnostic no-FMA pair pp64 30.4 and tg32 9.72 tok/s. Stock (garbage) pp64 0.81 and tg32 0.95 tok/s. The two SWARog runs overlapped with other agents' compiles (section 6) |
 
 ## 1. Setup
 
@@ -313,42 +313,60 @@ would produce wrong logits.
 
 ## 6. Speed (criterion 3)
 
-**Status: the protocol measurement is still to do.** During this run the owner
-was using the desktop (video in a browser), and another compile ran for part
-of the time. So no `llama-bench` was taken, and every number below is
-**indicative only**. They come from the correctness runs (`llama-completion`,
-`-t 2`, 64 tokens). The SDE oracle runs were concurrent with some of them.
+**Measured with light background load (audio/video on core 0).** The owner
+approved measuring on three cores while he played YouTube on the fourth. The
+video still shares the L3 cache and memory bandwidth with the benchmark.
 
-| Build | Prompt eval (tok/s, 6 to 19 tokens) | Generation (tok/s, 63 tokens) | Output |
+**Method:**
+
+- Command, for each build:
+
+  ```
+  gate.sh && flock host-measurement.lock taskset -c 1-3 \
+    llama-bench -m ggml-model-i2_s.gguf -t 3 -p 64 -n 32 -r 5 -o json
+  ```
+
+- `llama-bench` does one warm-up run, then 5 timed repetitions. The table
+  gives the median and the range (min to max) of the five `samples_ts`.
+- Before and after each run, the load average and `ps -eo pcpu,comm
+  --sort=-pcpu | head` were recorded. During the runs, top consumers were
+  sampled every 20 s.
+- Calibration (`-r 1`, `swarog`): pp64 2.63 tok/s, tg32 0.213 tok/s, so one
+  repetition takes about 3 min.
+
+| Build | pp64 median (min to max), tok/s | tg32 median (min to max), tok/s | Background besides the video, from the load snapshots |
 |---|---|---|---|
-| `swarog` (acceptance, exact FMA) | 0.82 / 1.82 / 1.50 / 1.47 | 0.13 / 0.13 / 0.11 / 0.13 | correct |
-| `swarog-nofma` (diagnostic) | 16.4 / 11.8 / 19.4 / 12.4 | 3.51 / 4.75 / 8.13 / 5.22 | correct (vs its own oracle) |
-| `stock` (no AVX2) | 0.63 / 0.65 / 0.65 / 0.64 | 0.59 / 0.60 / 0.59 / 0.58 | garbage (`?`) |
+| `swarog` (acceptance, exact FMA) | **3.08** (3.03 to 3.10) | **0.220** (0.218 to 0.221) | other agents' `rustc` and `clippy-driver` (about 75 % each) at the start, `gitleaks` and `git` at the end (22:05 to 22:20) |
+| `swarog-nofma` (diagnostic) | **30.4** (21.3 to 30.8) | **9.72** (9.29 to 10.12) | `gitleaks` at the start (22:20); quiet during the run |
+| `stock` (no AVX2, garbage output) | **0.81** (0.77 to 1.02) | **0.95** (0.91 to 0.95) | quiet: only Firefox/video (22:21 to 22:31) |
+
+**Reading the numbers:**
+
+- **Not a clean run.** The `swarog` and `swarog-nofma` runs overlapped with
+  other agents' compiles, so they may understate the speed. The `swarog`
+  samples are tight (±1.5 %), which suggests the effect is small, but it was
+  not measured.
+- **Rerun pending.** A rerun of both is waiting for a quiet window; see the
+  status note under the table.
+- **Effect of exact FMA.** The pair differs only in whether FMA is emulated.
+  Exact FMA costs a factor of about 10 in prompt processing and about 44 in
+  generation. The no-FMA build generates about 10 times faster than the stock
+  scalar path, which also gives garbage.
+
+**Rerun status:** a rerun of `swarog` and `swarog-nofma` was queued. It waits for at least 85 % idle CPU in three consecutive samples, with a cut-off at 01:15. Between 22:33 and 23:10 the idle figure stayed between 0 and 75 %, because other agents' `rustc` and SWARog SDE tests were running, so the rerun never started and was cancelled at 23:17. It is still open: run it in a window when no other agents are running compiles or SDE tests.
+
 
 The comparison with `docs/results-llama-cpp-2026-12.md` (KOVAL llama.cpp
 13.4 tok/s, official 6.5 tok/s for tg32) is context only. That was a different
-model (TriLM-1.5B in TQ2_0, run through upstream llama.cpp), not BitNet 2B-4T
-in I2_S.
+model (TriLM-1.5B in TQ2_0, run through upstream llama.cpp at `-t 4`), not
+BitNet 2B-4T in I2_S.
 
-**Planned measurement** (quiet window, scheduled by the coordinator with the
-owner):
+**Earlier indicative numbers** (correctness runs, `llama-completion -t 2`, 64
+tokens, busy machine; not authoritative):
 
-- Command:
-  `llama-bench -m ggml-model-i2_s.gguf -t 4 -p 64 -n 32 -r 5 -o json`, run as
-  `gate.sh && flock host-measurement.lock llama-bench ...`, for `swarog`,
-  `swarog-nofma` and (optional, as a contrast) `stock`.
-- Record the load average and `ps -eo pcpu,comm --sort=-pcpu | head` before
-  and after each run, and redo any run during which another process used
-  noticeable CPU.
-- Report the median and spread of the 5 per-repetition samples
-  (`samples_ts` in the JSON).
-- Expected duration from the indicative rates above, at `-t 4` and per build,
-  including llama-bench's warm-up run:
-  - `swarog`: pp64 about 40 to 60 s and tg32 about 2.5 to 5 min per
-    repetition, so **about 20 to 35 min**;
-  - `swarog-nofma`: under 15 s per repetition, so **about 2 min**;
-  - `stock`: about 2 to 2.5 min per repetition, so **about 15 min**.
-  - Total: about 40 to 55 min, or 25 to 40 min without `stock`.
+- `swarog`: generation 0.11 to 0.13 tok/s.
+- `swarog-nofma`: 3.5 to 8.1 tok/s.
+- `stock`: 0.58 to 0.60 tok/s.
 
 ## 7. Findings for SWARog
 
@@ -366,10 +384,10 @@ owner):
      `ggml_vec_mad_f16/f32`, `simd_gemm_ukernel<...>`, llamafile's `madd`, the
      K-quant and IQ dot products, and the repack GEMMs (`ggml_gemm_q4_K_8x8_q8_K`
      16, ...).
-   - In the indicative timings (section 6), generation is about 0.13 tok/s with
-     exact FMA, and 3.5 to 8 tok/s in the diagnostic pair, where the only
-     difference is that FMA is not emulated. That is a factor of about 30 to 60,
-     so the I2_S kernels themselves are not the bottleneck.
+   - In `llama-bench` (section 6), generation is 0.220 tok/s with exact FMA
+     and 9.72 tok/s in the diagnostic pair, where the only difference is that
+     FMA is not emulated. That is a factor of about 44, so the lowered I2_S
+     kernels are not the bottleneck.
    - A possible design, for the owner to decide: an explicit opt-in
      (`fma-unfused`) that lowers `llvm.fma` to `fmul` + `fadd` with a warning
      per use. It would be inexact, like `aes-table`, so it must not be the
