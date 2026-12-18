@@ -3,8 +3,7 @@
 Exercises every `core::arch::x86_64` / `x86` SIMD intrinsic of a Rust toolchain through SWARog and
 reports, per intrinsic and per target CPU, whether it lowered, ran and matched a native oracle.
 
-STATUS: the pipeline (generator, driver, report) is written but has not yet been run end to end
-(the heavy-work gate was closed). See RESULTS.md once it exists.
+STATUS: run end to end for LLVM 18 (see RESULTS.md).
 
 ## Pipeline (one LLVM major at a time)
 

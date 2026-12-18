@@ -213,7 +213,27 @@ def process(unit, tcpu, arch, adir, rows_u):
             fn = fn.split()[0]
             found.setdefault(fn, (m.group(1), m.group(3)))
         if not found:
-            addall("PLUGIN-CRASH", (err.strip().splitlines() or ["?"])[-1][:200]); return res
+            fm = re.search(r"LLVM ERROR: (swarog: [^\n]*)", err)
+            if not fm:
+                addall("PLUGIN-CRASH", (err.strip().splitlines() or ["?"])[-1][:200]); return res
+            # report_fatal_error inside the pass (no per-function diagnostics): bisect to the culprits
+            def opt_ok(fns):
+                b = os.path.join(tdir, "bis.bc")
+                if not extract(cur, b, fns, False): return True, ""
+                r2 = run([tool("opt"), f"-load-pass-plugin={PLUGIN}", "-passes=swarog-lower", b, "-o", os.devnull], env=penv)
+                mm = re.search(r"LLVM ERROR: (swarog: [^\n]*)", r2[2])
+                return r2[0] == 0, (mm.group(1) if mm else r2[2][-150:])
+            def bis(fns):
+                if not fns: return
+                okk, msg = opt_ok(fns)
+                if okk: return
+                if len(fns) == 1:
+                    found[fns[0]] = ("fatal", msg + " [report_fatal_error: aborts the whole module]"); return
+                h = len(fns) // 2
+                bis(fns[:h]); bis(fns[h:])
+            bis(sorted(present_tests(cur)))
+            if not found:
+                addall("PLUGIN-CRASH", fm.group(1)[:200]); return res
         names = []
         for fn, (intr, msg) in found.items():
             nm = fn[2:] if fn.startswith("t_") else fn
@@ -308,9 +328,9 @@ def build_unit(unit, arch, adir):
     src = os.path.join(adir, unit + ".rs")
     if not os.path.exists(bc):
         gate()
-        for attempt in range(6):
+        for attempt in range(14):
             cmd = [RUSTC, "--edition", "2021", "--crate-type", "lib", "--emit=llvm-bc", "-C", "opt-level=2",
-                   "-C", "codegen-units=1", "-C", "panic=abort", "-A", "warnings", "--crate-name", "u",
+                   "-C", "codegen-units=1", "-Z", "merge-functions=disabled", "-C", "panic=abort", "-A", "warnings", "--crate-name", "u",
                    "-o", bc, src] + (["--target", "i686-unknown-linux-gnu"] if arch == "i686" else [])
             rc, so, se = run(cmd, env={"RUSTC_BOOTSTRAP": "1"})
             if rc == 0: break
@@ -326,7 +346,7 @@ def build_unit(unit, arch, adir):
             bad = set(re.findall(r"(_[A-Za-z0-9_]+)::<", se)) | set(re.findall(r"`(_[a-z]\w+)`", se))
             lines = {int(m) for m in re.findall(r"u?[^\s:]*\.rs:(\d+):\d+", se)}
             s = open(src).read()
-            parts = re.split(r"(?m)^(?=(?:#\[target_feature[^\n]*\n)?#\[inline\(never\)\]\n#\[no_mangle\])", s)
+            parts = re.split(r"(?m)^(?=#\[target_feature|#\[inline\(never\)\])(?<!\]\n)", s)
             hdr, fns = parts[0], parts[1:]
             keep, dropped = [], []
             off = len(hdr.splitlines())

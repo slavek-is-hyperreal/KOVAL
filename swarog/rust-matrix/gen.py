@@ -153,6 +153,8 @@ def const_values(it, attempt):
         vals = None
         if re.search(r"static_assert_rounding!\(\s*%s\s*\)" % cn, it.body):
             vals = [4, 8, 11]
+        elif re.search(r"static_assert_mantissas_sae!\(\s*%s\s*\)" % cn, it.body):
+            vals = [4, 8, 12]
         elif re.search(r"static_assert_sae!\(\s*%s\s*\)" % cn, it.body):
             vals = [4, 8]
         elif re.search(r"static_assert_imm8_scale!\(\s*%s\s*\)" % cn, it.body) or cn == "SCALE":
@@ -468,6 +470,7 @@ def main():
         if it.name in dropped: reason = reason or "rustc rejected every immediate tried (generator limitation)"
         if any("f16" in p[1] for p in it.params) or (it.ret and "f16" in it.ret and "__m" not in it.ret):
             reason = reason or "f16 scalar type"
+        if fam == "bt": reason = reason or "bit offset is unbounded relative to the test buffer (generator limitation)"
         if it.name.endswith("_mm_getcsr"): reason = reason or "system state"
         special = fam in SPECIAL_FAMS or bool(SPECIAL_RE.match(it.name))
         if it.name in ("_xend",): reason = "XEND outside a transaction faults (#GP)"
