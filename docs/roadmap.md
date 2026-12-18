@@ -38,7 +38,8 @@ The current version of each decision; the date is when it was last changed.
 - **Sandbox** (2026-12-17): every build in its own Firecracker microVM via
   the jailer, no network during the build, dependencies fetched beforehand
   in a separate controlled phase, one output channel with size limits and
-  checksums, fail-closed. Guest images are our own (Debian 13, Linux 6.18).
+  checksums, fail-closed. Current state: the fetch phase runs in bwrap on
+  the host (crates.io only); a fetch VM and the source allow-list are next. Guest images are our own (Debian 13, Linux 6.18).
 - **Everything from a user's project is untrusted** (2026-12-16); the build
   VM is a block nothing leaves sideways; plugin and tool images are signed
   and verified before start.
