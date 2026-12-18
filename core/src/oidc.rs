@@ -34,6 +34,11 @@ impl OidcSettings {
         Self::from_lookup(&|k| std::env::var(k).ok())
     }
 
+    /// Settings for an already validated issuer URL.
+    pub fn for_issuer(issuer: &str) -> Self {
+        OidcSettings { issuer: issuer.trim_end_matches('/').to_string(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into() }
+    }
+
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
         let issuer = get("KOVAL_OIDC_ISSUER")?.trim().trim_end_matches('/').to_string();
         if issuer.is_empty() {

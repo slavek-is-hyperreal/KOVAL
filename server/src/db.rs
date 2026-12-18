@@ -50,6 +50,13 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !column_exists(conn, "tokens", "expires_at")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN expires_at TEXT;", [])?;
     }
+    // Audit of `POST /tokens/:id/restore` (who unblocked a principal, and when).
+    if !column_exists(conn, "tokens", "restored_by")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN restored_by TEXT;", [])?;
+    }
+    if !column_exists(conn, "tokens", "restored_at")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN restored_at TEXT;", [])?;
+    }
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_subject ON tokens(subject) WHERE subject IS NOT NULL;",
         [],
@@ -778,21 +785,28 @@ pub fn get_webhooks_delivery_info(
 
 // ADDITIONAL TOKEN ADMIN QUERIES
 
+/// Token rows for `GET /tokens`. Plain: active legacy tokens. With
+/// `include_oidc`: also Keycloak principal rows, including blocked (revoked)
+/// ones, so an administrator can find the id to restore.
 pub fn get_active_token_records(
     conn: &Connection,
     include_oidc: bool,
 ) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
     let sql = if include_oidc {
-        "SELECT id, name, created_at FROM tokens WHERE is_active = 1"
+        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 OR subject IS NOT NULL ORDER BY id"
     } else {
-        "SELECT id, name, created_at FROM tokens WHERE is_active = 1 AND subject IS NULL"
+        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 AND subject IS NULL ORDER BY id"
     };
     let mut stmt = conn.prepare(sql)?;
     let iter = stmt.query_map([], |row| {
+        let oidc: i64 = row.get(3)?;
+        let active: i64 = row.get(4)?;
         Ok(schema::TokenRecord {
             id: row.get(0)?,
             name: row.get(1)?,
             created_at: row.get(2)?,
+            oidc: oidc == 1,
+            active: active == 1,
         })
     })?;
     let mut list = Vec::new();
@@ -800,6 +814,41 @@ pub fn get_active_token_records(
         list.push(item?);
     }
     Ok(list)
+}
+
+/// Test helper: row id of a principal.
+#[cfg(test)]
+pub fn principal_id_for_test(conn: &Connection, sub: &str) -> i64 {
+    conn.query_row("SELECT id FROM tokens WHERE subject = ?1", params![sub], |r| r.get(0)).unwrap()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    Restored,
+    /// Principal row that was not blocked; nothing changed.
+    AlreadyActive,
+    /// Legacy or break-glass token: revoked ones stay revoked.
+    NotAPrincipal,
+    NotFound,
+}
+
+/// Re-activates a blocked Keycloak principal row and records who did it.
+pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
+    let row: Option<(Option<String>, i64)> = conn
+        .query_row("SELECT subject, is_active FROM tokens WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    match row {
+        None => Ok(RestoreOutcome::NotFound),
+        Some((None, _)) => Ok(RestoreOutcome::NotAPrincipal),
+        Some((Some(_), 1)) => Ok(RestoreOutcome::AlreadyActive),
+        Some((Some(_), _)) => {
+            conn.execute(
+                "UPDATE tokens SET is_active = 1, restored_by = ?1, restored_at = ?2 WHERE id = ?3 AND subject IS NOT NULL",
+                params![by, at, id],
+            )?;
+            Ok(RestoreOutcome::Restored)
+        }
+    }
 }
 
 // RECENT JOBS QUERY

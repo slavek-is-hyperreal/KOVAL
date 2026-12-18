@@ -13,10 +13,11 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone)]
 pub enum Output {
     ConfigSaved { key: &'static str, value: String },
-    Config { path: String, server_url: Option<String>, token_set: bool },
+    Config { path: String, server_url: Option<String>, token_set: bool, oidc_issuer: Option<String>, oidc_issuer_source: Option<String> },
     TokenCreated(TokenResponse),
     Tokens(Vec<TokenRecord>),
     TokenDeleted { id: i64 },
+    TokenRestored { id: i64 },
     Jobs(Vec<JobSummary>),
     JobStatus { job: String, status: JobStatusView },
     JobEvent { job: String, status: String, position: Option<usize> },
@@ -91,6 +92,7 @@ impl Output {
             Output::TokenCreated(_) => "token_created",
             Output::Tokens(_) => "tokens",
             Output::TokenDeleted { .. } => "token_deleted",
+            Output::TokenRestored { .. } => "token_restored",
             Output::Jobs(_) => "jobs",
             Output::JobStatus { .. } => "job_status",
             Output::JobEvent { .. } => "status",
@@ -110,10 +112,13 @@ impl Output {
     pub fn to_json(&self) -> Value {
         let body = match self {
             Output::ConfigSaved { key, value } => json!({ "key": key, "value": value }),
-            Output::Config { path, server_url, token_set } => json!({ "path": path, "server_url": server_url, "token_set": token_set }),
+            Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => {
+                json!({ "path": path, "server_url": server_url, "token_set": token_set, "oidc_issuer": oidc_issuer, "oidc_issuer_source": oidc_issuer_source })
+            }
             Output::TokenCreated(t) => json!({ "id": t.id, "name": t.name, "token": t.plaintext_token }),
             Output::Tokens(v) => json!({ "count": v.len(), "tokens": v }),
             Output::TokenDeleted { id } => json!({ "id": id }),
+            Output::TokenRestored { id } => json!({ "id": id }),
             Output::Jobs(v) => json!({ "count": v.len(), "jobs": v }),
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
@@ -133,11 +138,17 @@ impl Output {
     pub fn to_human(&self, p: Painter) -> String {
         match self {
             Output::ConfigSaved { key, value } if *key == "server_url" => format!("Server URL successfully saved: {value}\n"),
+            Output::ConfigSaved { key, value } if *key == "oidc_issuer" => format!("OIDC issuer successfully saved: {value}\n"),
             Output::ConfigSaved { .. } => "Bearer token successfully saved.\n".to_string(),
-            Output::Config { path, server_url, token_set } => format!(
-                "Config file: {path}\nServer URL:  {}\nToken:       {}\n",
+            Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => format!(
+                "Config file: {path}\nServer URL:  {}\nToken:       {}\nOIDC issuer: {}\n",
                 server_url.as_deref().unwrap_or("<not set>"),
-                if *token_set { "********" } else { "<not set>" }
+                if *token_set { "********" } else { "<not set>" },
+                match (oidc_issuer, oidc_issuer_source) {
+                    (Some(i), Some(s)) => format!("{i} ({s})"),
+                    (Some(i), None) => i.clone(),
+                    _ => "<not set; discovered from the server on login>".to_string(),
+                }
             ),
             Output::TokenCreated(t) => {
                 let bar = "=".repeat(55);
@@ -152,10 +163,22 @@ impl Output {
             }
             Output::Tokens(v) if v.is_empty() => "No active tokens found.\n".to_string(),
             Output::Tokens(v) => {
-                let rows = v.iter().map(|t| vec![t.id.to_string(), t.name.clone(), t.created_at.clone()]).collect();
-                table(&["ID", "NAME", "CREATED AT"], rows, &[0, 0, 0], p, |_, c| c.to_string())
+                let rows = v
+                    .iter()
+                    .map(|t| {
+                        vec![
+                            t.id.to_string(),
+                            t.name.clone(),
+                            if t.oidc { "keycloak" } else { "token" }.to_string(),
+                            if t.active { "active" } else { "blocked" }.to_string(),
+                            t.created_at.clone(),
+                        ]
+                    })
+                    .collect();
+                table(&["ID", "NAME", "TYPE", "STATE", "CREATED AT"], rows, &[0, 0, 0, 0, 0], p, |_, c| c.to_string())
             }
             Output::TokenDeleted { .. } => "Token successfully revoked/deactivated.\n".to_string(),
+            Output::TokenRestored { id } => format!("Principal {id} restored: it can use Koval again.\n"),
             Output::Jobs(v) if v.is_empty() => "No compilation jobs found.\n".to_string(),
             Output::Jobs(v) => {
                 let rows = v
@@ -388,6 +411,7 @@ mod tests {
             Output::Jobs(jobs()),
             Output::Tokens(vec![]),
             Output::TokenDeleted { id: 3 },
+            Output::TokenRestored { id: 3 },
             Output::Webhooks(vec![]),
             Output::WebhookDeleted { id: 1 },
             Output::PgoSubmitted { job: "j".into() },
@@ -395,7 +419,7 @@ mod tests {
             Output::LoggedIn { source: "device flow", issuer: "i".into() },
             Output::LoggedOut { had_session: true },
             Output::ConfigSaved { key: "server_url", value: "http://x".into() },
-            Output::Config { path: "p".into(), server_url: None, token_set: false },
+            Output::Config { path: "p".into(), server_url: None, token_set: false, oidc_issuer: None, oidc_issuer_source: None },
         ];
         for o in outs {
             let v = o.to_json();

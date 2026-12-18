@@ -37,6 +37,17 @@ last 8 MiB). Same access rule as status and binary: the owning token or an
 admin, otherwise 404. Job error messages hold only the first 20 and the last
 80 lines; this endpoint has everything.
 
+### `GET /auth/config`
+
+Unauthenticated. Public facts a client needs to find the identity provider; no secrets.
+
+```json
+{ "schema": 1, "mode": "oidc", "issuer": "https://idp.example/realms/koval", "audience": "koval-api", "cli_client_id": "koval-cli" }
+```
+
+- `mode` is `legacy`, `both` or `oidc`; `issuer` is `null` in `legacy` mode.
+- The CLI uses it when `KOVAL_OIDC_ISSUER` is not set (see `auth-keycloak.md`).
+
 ### `GET /whoami`
 
 Returns the identity of the calling token.
@@ -460,6 +471,10 @@ Lists all registered active tokens in the system.
   - **id** (Integer): Token ID.
   - **name** (String): Token identifier label.
   - **created_at** (String): ISO 8601 registration timestamp.
+  - **oidc** (Boolean): `true` for a Keycloak principal row (false or absent for legacy tokens).
+  - **active** (Boolean): `false` for a blocked principal (only with `include_oidc`).
+
+  `GET /tokens?include_oidc=true` also returns Keycloak principal rows, including blocked ones.
   ```json
   [
     {
@@ -479,6 +494,22 @@ Lists all registered active tokens in the system.
 ```bash
 curl -X GET http://localhost:8080/tokens \
   -H "Authorization: Bearer $KOVAL_TOKEN"
+```
+
+---
+
+#### D. Restore a Keycloak principal
+`POST /tokens/{id}/restore`
+
+Unblocks a Keycloak principal row that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when (`restored_by`, `restored_at`).
+
+- **204 No Content**: restored (also when the row was not blocked).
+- **400 Bad Request** (`KV-U0004`): the row is a legacy or break-glass token; revoked legacy tokens stay revoked.
+- **401 / 403**: not authenticated / not an administrator.
+- **404 Not Found**: no such row.
+
+```bash
+curl -X POST http://localhost:8080/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---

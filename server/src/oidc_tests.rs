@@ -564,3 +564,128 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
     assert_eq!(app.clone().oneshot(r).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+// ---- /auth/config, include_oidc listing, restore ----
+
+fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let (queue, _rx) = crate::queue::JobQueue::new(5);
+    let state = crate::routes::AppState {
+        conn: conn.clone(),
+        queue: Arc::new(queue),
+        artifacts_dir: std::path::PathBuf::from("/nonexistent"),
+        rate_limit_limit: 1000,
+        auth: s,
+    };
+    let app = Router::new()
+        .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))
+        .route("/whoami", get(crate::routes::whoami::whoami_handler))
+        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
+        .route("/tokens/:id", axum::routing::delete(crate::routes::tokens::delete_token_handler))
+        .route("/tokens/:id/restore", axum::routing::post(crate::routes::tokens::restore_token_handler))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
+        .with_state(state);
+    (app, conn)
+}
+
+async fn call(app: &Router, method: &str, uri: &str, tok: Option<&str>) -> (axum::http::StatusCode, String) {
+    use axum::body::Body;
+    use axum::http::{header, Request};
+    use tower::util::ServiceExt;
+    let mut r = Request::builder().method(method).uri(uri);
+    if let Some(t) = tok {
+        r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    let resp = app.clone().oneshot(r.body(Body::empty()).unwrap()).await.unwrap();
+    let st = resp.status();
+    let b = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+    (st, String::from_utf8_lossy(&b).to_string())
+}
+
+#[tokio::test]
+async fn auth_config_shape_in_each_mode_without_authentication() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    for (mode, name) in [(AuthMode::Both, "both"), (AuthMode::Oidc, "oidc")] {
+        let (app, _) = auth_app(settings(&idp, mode));
+        let (st, body) = call(&app, "GET", "/auth/config", None).await;
+        assert_eq!(st, axum::http::StatusCode::OK);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v, json!({"schema":1,"mode":name,"issuer":idp.issuer,"audience":"koval-api","cli_client_id":"koval-cli"}));
+    }
+    let (app, _) = auth_app(AuthSettings::default());
+    let (st, body) = call(&app, "GET", "/auth/config", None).await;
+    assert_eq!(st, axum::http::StatusCode::OK);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v, json!({"schema":1,"mode":"legacy","issuer":null,"audience":"koval-api","cli_client_id":"koval-cli"}));
+}
+
+#[test]
+fn server_rejects_unacceptable_issuers_at_startup() {
+    let get = |iss: &'static str| move |k: &str| match k {
+        "KOVAL_AUTH_MODE" => Some("oidc".to_string()),
+        "KOVAL_OIDC_ISSUER" => Some(iss.to_string()),
+        _ => None,
+    };
+    assert!(config_from_lookup(&get("https://idp.example/realms/k")).is_ok());
+    assert!(config_from_lookup(&get("http://localhost:8180/realms/k")).is_ok());
+    assert!(config_from_lookup(&get("http://idp.example/realms/k")).is_err());
+    assert!(config_from_lookup(&get("http://127.0.0.1.evil.example/r")).is_err());
+}
+
+#[tokio::test]
+async fn include_oidc_listing_restore_and_access_after_restore() {
+    use axum::http::StatusCode;
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let (app, conn) = auth_app(settings(&idp, AuthMode::Both));
+    let now = chrono::Utc::now().to_rfc3339();
+    let (legacy_admin_id, legacy_admin) = auth::create_token(&conn.lock().unwrap(), "root", &now, true).unwrap();
+    let (legacy_id, legacy_user) = auth::create_token(&conn.lock().unwrap(), "plain", &now, false).unwrap();
+    let user = k.mint(&with(&idp.claims(&["koval-build"]), "sub", json!("sub-u")));
+    let admin = k.mint(&with(&idp.claims(&["koval-admin"]), "sub", json!("sub-a")));
+    assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "GET", "/whoami", Some(&admin)).await.0, StatusCode::OK);
+    let pid = db::principal_id_for_test(&conn.lock().unwrap(), "sub-u");
+
+    // listing: default hides principals; include_oidc marks them
+    let (_, b) = call(&app, "GET", "/tokens", Some(&legacy_admin)).await;
+    let v: Value = serde_json::from_str(&b).unwrap();
+    assert!(v.as_array().unwrap().iter().all(|t| t["oidc"] == false));
+    let (_, b) = call(&app, "GET", "/tokens?include_oidc=true", Some(&legacy_admin)).await;
+    let v: Value = serde_json::from_str(&b).unwrap();
+    let row = v.as_array().unwrap().iter().find(|t| t["id"] == pid).unwrap();
+    assert_eq!((row["oidc"].clone(), row["active"].clone()), (json!(true), json!(true)));
+
+    // block the principal
+    assert_eq!(call(&app, "DELETE", &format!("/tokens/{pid}"), Some(&legacy_admin)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::UNAUTHORIZED);
+    // blocked rows stay visible (as blocked) so the id can be found
+    let (_, b) = call(&app, "GET", "/tokens?include_oidc=true", Some(&legacy_admin)).await;
+    let v: Value = serde_json::from_str(&b).unwrap();
+    let row = v.as_array().unwrap().iter().find(|t| t["id"] == pid).unwrap();
+    assert_eq!(row["active"], false);
+
+    // restore is admin-only (legacy non-admin, and a non-admin principal)
+    let uri = format!("/tokens/{pid}/restore");
+    assert_eq!(call(&app, "POST", &uri, Some(&legacy_user)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", &uri, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::UNAUTHORIZED);
+    // an admin restores; the principal regains access; audit recorded
+    assert_eq!(call(&app, "POST", &uri, Some(&admin)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::OK);
+    let (by, at): (String, String) = conn.lock().unwrap()
+        .query_row("SELECT restored_by, restored_at FROM tokens WHERE id = ?1", [pid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(by, "sub-a");
+    assert!(!at.is_empty());
+
+    // legacy tokens are never restored
+    assert_eq!(call(&app, "DELETE", &format!("/tokens/{legacy_id}"), Some(&legacy_admin)).await.0, StatusCode::NO_CONTENT);
+    let (st, body) = call(&app, "POST", &format!("/tokens/{legacy_id}/restore"), Some(&legacy_admin)).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(body.contains("KV-U0004"));
+    assert_eq!(call(&app, "GET", "/whoami", Some(&legacy_user)).await.0, StatusCode::UNAUTHORIZED);
+    // unknown id
+    assert_eq!(call(&app, "POST", "/tokens/99999/restore", Some(&legacy_admin)).await.0, StatusCode::NOT_FOUND);
+    let _ = legacy_admin_id;
+}

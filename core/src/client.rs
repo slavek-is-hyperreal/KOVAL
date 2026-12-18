@@ -93,8 +93,14 @@ impl ApiClient {
         self.post("/tokens", &TokenRequest { name: name.to_string() })
     }
 
-    pub fn list_tokens(&self) -> Result<Vec<TokenRecord>, KovalError> {
-        self.get("/tokens")
+    /// `include_oidc` also lists Keycloak principals, including blocked ones.
+    pub fn list_tokens(&self, include_oidc: bool) -> Result<Vec<TokenRecord>, KovalError> {
+        self.get(if include_oidc { "/tokens?include_oidc=true" } else { "/tokens" })
+    }
+
+    /// Unblocks a Keycloak principal (admin). Legacy tokens are refused (400).
+    pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
+        check(self.client.post(self.url(&format!("/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
     }
 
     pub fn delete_token(&self, id: i64) -> Result<(), KovalError> {

@@ -7,6 +7,13 @@ use crate::error::{ErrorCode, KovalError};
 pub struct Config {
     pub server_url: Option<String>,
     pub token: Option<String>,
+    /// OIDC issuer (realm URL): set by `config set-issuer` or cached from the
+    /// server's `/auth/config`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc_issuer: Option<String>,
+    /// `manual` (set by the user, never replaced by discovery) or `discovered`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc_issuer_source: Option<String>,
 }
 
 impl Config {
@@ -67,7 +74,7 @@ mod tests {
     fn save_and_load_roundtrip() {
         let dir = std::env::temp_dir().join(format!("koval-core-cfg-{}", std::process::id()));
         let path = dir.join("config.json");
-        let cfg = Config { server_url: Some("http://x".into()), token: Some("t".into()) };
+        let cfg = Config { server_url: Some("http://x".into()), token: Some("t".into()), ..Default::default() };
         cfg.save_to(&path).unwrap();
         let back = Config::load_from(&path);
         assert_eq!(back.server_url.as_deref(), Some("http://x"));

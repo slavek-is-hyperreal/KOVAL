@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod install;
 pub mod pgo;
 pub mod whoami;
+pub mod auth_config;
 pub mod log;
 
 /// Parses a JSON request body. Handlers take the raw body and call this only

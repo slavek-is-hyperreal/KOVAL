@@ -11,7 +11,7 @@ use crate::routes::AppState;
 
 /// Authenticates the caller and requires the admin flag on the token record.
 #[allow(clippy::result_large_err)]
-fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTime<chrono::Utc>, Response> {
+fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(chrono::DateTime<chrono::Utc>, i64), Response> {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
@@ -29,7 +29,7 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTi
         Err(e) => return Err(auth::error_response(&e)),
     };
     match db::is_token_admin(&conn, token.id) {
-        Ok(true) => Ok(now),
+        Ok(true) => Ok((now, token.id)),
         Ok(false) => Err((StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response()),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response()),
     }
@@ -40,7 +40,7 @@ pub async fn create_token_handler(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let now = match require_admin(&state, &headers) {
+    let (now, _) = match require_admin(&state, &headers) {
         Ok(n) => n,
         Err(r) => return r,
     };
@@ -96,6 +96,32 @@ pub async fn delete_token_handler(
     let conn = state.conn.lock().unwrap();
     match db::revoke_token(&conn, id) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+    }
+}
+
+/// `POST /tokens/:id/restore`: unblocks a Keycloak principal that an
+/// administrator revoked. Legacy tokens stay revoked (400): their secret was
+/// shown once and a revoked one may be compromised.
+pub async fn restore_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    let (now, admin_id) = match require_admin(&state, &headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let conn = state.conn.lock().unwrap();
+    let by = db::principal_subject(&conn, admin_id).unwrap_or_else(|_| format!("legacy:{admin_id}"));
+    match db::restore_principal(&conn, id, &by, &now.to_rfc3339()) {
+        Ok(db::RestoreOutcome::Restored) | Ok(db::RestoreOutcome::AlreadyActive) => StatusCode::NO_CONTENT.into_response(),
+        Ok(db::RestoreOutcome::NotAPrincipal) => (
+            StatusCode::BAD_REQUEST,
+            "KV-U0004 bad_request: only Keycloak principal rows can be restored; a revoked legacy token stays revoked, create a new one",
+        )
+            .into_response(),
+        Ok(db::RestoreOutcome::NotFound) => (StatusCode::NOT_FOUND, "KV-N0001 not_found: no such token").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
     }
 }

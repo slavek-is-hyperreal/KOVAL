@@ -64,6 +64,18 @@ refresh token in the user's config dir with mode 0600. Works headless and over
 SSH. `koval logout` revokes it. In agent mode `koval login` never waits for a
 human: it fails with a clear code unless a non-interactive source is set.
 
+#### Issuer discovery
+
+The server publishes `GET /auth/config` (unauthenticated, no secrets):
+`{"schema":1,"mode":"legacy|both|oidc","issuer":<string|null>,"audience":"koval-api","cli_client_id":"koval-cli"}`.
+When `KOVAL_OIDC_ISSUER` is not set, the CLI uses a manually stored issuer
+(`koval config set-issuer`) and otherwise this endpoint, caching the result in
+its config file. Rules: the issuer must be https (http only on loopback), the
+same rule the server applies at startup; the CLI prints the issuer before login;
+an env var or manual value always wins; a discovered issuer that differs from
+the cached one is refused (`KV-A0015`) unless `koval login --accept-new-issuer`,
+because a changed issuer can mean a compromised server redirecting logins.
+
 ### Agents and CI: service accounts (client credentials)
 
 A confidential Keycloak client per agent/CI pipeline with only the roles it

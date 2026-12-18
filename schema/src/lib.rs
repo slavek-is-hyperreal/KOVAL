@@ -220,11 +220,79 @@ pub struct TokenRecord {
     pub id: i64,
     pub name: String,
     pub created_at: String,
+    /// True for a Keycloak principal row (older servers omit the field).
+    #[serde(default)]
+    pub oidc: bool,
+    /// False for a revoked (blocked) row; only principal rows are listed so.
+    #[serde(default = "default_true")]
+    pub active: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `GET /auth/config` (unauthenticated): public facts a client needs to find
+/// the identity provider. Never carries secrets.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct AuthConfigResponse {
+    pub schema: u32,
+    /// `legacy`, `both` or `oidc`.
+    pub mode: String,
+    /// Issuer URL; `null` in legacy mode.
+    pub issuer: Option<String>,
+    pub audience: String,
+    pub cli_client_id: String,
+}
+
+/// True when `issuer` may be trusted as an OIDC issuer URL: `https://host...`
+/// or `http://` on loopback (`127.0.0.1`, `localhost`, `[::1]`, exact host,
+/// optional port). No userinfo, no whitespace, no query or fragment.
+pub fn issuer_url_is_acceptable(issuer: &str) -> bool {
+    if issuer.is_empty() || issuer.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let (secure, rest) = if let Some(r) = issuer.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = issuer.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || issuer.contains('?') || issuer.contains('#') {
+        return false;
+    }
+    let (host, port) = if let Some(end) = authority.strip_prefix('[').and_then(|a| a.find(']').map(|i| (a, i))) {
+        let (a, i) = end;
+        (format!("[{}]", &a[..i]), &a[i + 1..])
+    } else {
+        match authority.split_once(':') {
+            Some((h, _)) => (h.to_string(), &authority[h.len()..]),
+            None => (authority.to_string(), ""),
+        }
+    };
+    let port_ok = port.is_empty() || (port.starts_with(':') && port.len() > 1 && port[1..].bytes().all(|b| b.is_ascii_digit()));
+    if !port_ok || host.is_empty() {
+        return false;
+    }
+    secure || matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issuer_acceptance() {
+        for ok in ["https://idp.example/realms/koval", "https://idp.example:8443/r", "http://127.0.0.1:8180/realms/koval", "http://localhost/r", "http://[::1]:8180/r", "http://127.0.0.1"] {
+            assert!(issuer_url_is_acceptable(ok), "{ok}");
+        }
+        for bad in ["", "http://idp.example/r", "ftp://x", "idp.example", "http://127.0.0.1.evil.example/r", "http://localhost.evil.example/r",
+            "http://127.0.0.1@evil.example/r", "https://", "https://user@idp.example/r", "https://idp.example/r?x=1", "https://idp example/r", "http://127.0.0.1:abc/r"] {
+            assert!(!issuer_url_is_acceptable(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn test_hardware_profile_roundtrip() {

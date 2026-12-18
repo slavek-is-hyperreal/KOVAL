@@ -8,11 +8,12 @@ use serde_json::{json, Value};
 
 /// Output document types: (type, command that emits it, top-level fields).
 pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
-    ("config_saved", "config set-server|set-token", &["key", "value"]),
-    ("config", "config show", &["path", "server_url", "token_set"]),
+    ("config_saved", "config set-server|set-token|set-issuer", &["key", "value"]),
+    ("config", "config show", &["path", "server_url", "token_set", "oidc_issuer", "oidc_issuer_source"]),
     ("token_created", "token create", &["id", "name", "token"]),
     ("tokens", "token list", &["count", "tokens"]),
     ("token_deleted", "token delete", &["id"]),
+    ("token_restored", "token restore", &["id"]),
     ("jobs", "job list", &["count", "jobs"]),
     ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "artifact_sha256"]),
     ("status", "job wait (NDJSON event)", &["job", "status", "position"]),
