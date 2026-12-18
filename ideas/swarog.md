@@ -222,3 +222,5 @@ A long-running hobby project, spread over months. Quality over speed.
    an Ivy Bridge, built through SWARog. The `--temp 0` output must match the
    native AVX2 build run under SDE, and its speed is measured under the
    measurement lock.
+
+See also [swarog-doctor.md](swarog-doctor.md): an idea for a `swarog doctor` CLI (ISA detection, source location and rewrite advice as JSON, for people and AI agents).
