@@ -31,7 +31,7 @@ So Koval uses two layers:
 
 ## Phases and the sandbox
 
-Every job runs in this order. Only phase 2 runs untrusted code.
+Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is not enforced (any reachable git URL is cloned, by the server with `git`), and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, crates.io only, instead of in a VM. Phases 2 and 3 work as described.
 
 | Phase | Where | Network | Writes |
 |---|---|---|---|
@@ -151,9 +151,9 @@ packaging, hashing, cache, artifacts and webhooks. Later an
 `ExternalPluginBackend` implements the same trait by running
 `koval-plugin` inside the sandbox.
 
-## Cache key
+## Cache key (plugin protocol)
 
-The cache key is the SHA-256 of canonical JSON with these fields:
+This is the key for the out-of-process protocol. The in-process backends use the key described in [architecture.md](architecture.md#cache-key-and-optimization-mapping) (backend, toolchain identity, SHA-256 of the booted guest image, and so on). The planned key is the SHA-256 of canonical JSON with these fields:
 
 - plugin id, plugin version, image digest
 - `tool_versions`, as reported by the plugin
@@ -175,11 +175,15 @@ The cache key is the SHA-256 of canonical JSON with these fields:
 - The build phase has no network access.
 - Symlinks and undeclared files in `/out` are rejected.
 
-## Toolchains inside the microVM (planned)
+## Toolchains inside the microVM
 
-The guest root filesystem (Debian stable) provides only the base system and
-C/C++ tools. Language toolchains come on a separate **read-only toolchain
-drive** for each plugin version:
+**Today** each backend has its own guest root filesystem: the Rust image
+(Debian 13 with the pinned Rust toolchain, `KOVAL_FC_ROOTFS`) and the plain
+C/C++ image (`KOVAL_FC_ROOTFS_C`); the SHA-256 of the image that was booted is
+part of the cache key. **Planned** for the plugin protocol: the guest root
+filesystem provides only the base system and C/C++ tools, and language
+toolchains come on a separate **read-only toolchain drive** for each plugin
+version:
 
 - **Rust:** a pinned rustup toolchain with its targets (musl, i686, armv6,
   ...) and `llvm-tools`, checked against the hashes in rustup's signed
@@ -187,7 +191,7 @@ drive** for each plugin version:
   which PGO requires.
 - The drive's digest is part of the cache key. `tool_versions` runs inside
   the VM, against that drive.
-- **Fetch phase:** a separate VM with egress limited to allow-listed
+- **Fetch phase (planned as a VM):** a separate VM with egress limited to allow-listed
   registries. It runs `cargo fetch` / `cargo vendor` and writes the vendored
   dependencies to the input disk. It reads the repository's
   `.cargo/config.toml` and `rust-toolchain.toml`, so it must never run on
