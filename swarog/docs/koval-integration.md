@@ -257,6 +257,17 @@ was tested with): the plugin loads into Debian's clang-19, and the smoke test pa
 at -O0 and -O2. SWARog's `ctest` without SDE passed 13/13; the mutation test is not
 run there.
 
+**SWARog test suite after the report change:**
+
+- LLVM 19.1.7 (release binaries) with Intel SDE 10.17: `ctest` 14/14, mutation
+  test included.
+- LLVM 18.1.3 and 23.1.8 without SDE: `ctest` 14/14 each.
+- The `optin` group has 3 new report checks.
+
+**Koval:** `cargo test --workspace` passes (server: 227 tests, VM tests skipped
+without `KOVAL_TEST_FC`), and `cargo clippy --workspace --all-targets -D warnings`
+is clean.
+
 ## Open decisions (owner)
 
 - Whether `on_violation` should default to `"warn"` under `auto`, so that
