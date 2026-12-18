@@ -19,6 +19,6 @@ services:
       - ./realm-koval.json:/opt/keycloak/data/import/realm-koval.json:ro
     cpus: 1.0
     mem_limit: 900m
-    restart: unless-stopped
+    restart: "no"              # lifecycle is owned by systemd (starts and stops with koval.service)
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]

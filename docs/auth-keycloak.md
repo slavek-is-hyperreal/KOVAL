@@ -161,6 +161,11 @@ ML-KEM key exchange where the proxy supports it. (Pending owner decision.)
 - Keycloak listens on `127.0.0.1:8180` only, with a 512 MiB heap and one CPU.
   Self-registration creates accounts without any KOVAL role; an admin grants
   `koval-read`/`koval-build`.
+- `deploy/keycloak/install.sh` (root) installs `koval-keycloak.service`
+  (`PartOf=koval.service`; a `koval.service` drop-in pulls it in), so
+  Keycloak starts and stops together with KOVAL. Compose files are copied to
+  a root-owned directory; root never runs files from the checkout at service
+  time.
 - On a host that runs timing measurements, `deploy/keycloak/pause-watch.sh`
   freezes the container (`docker compose pause`) while the measurement lock
   (`KOVAL_PAUSE_LOCK`) is held and unpauses it afterwards.
