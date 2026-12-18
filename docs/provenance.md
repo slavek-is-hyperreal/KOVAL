@@ -105,6 +105,65 @@ therefore the safer basis.
   module can be swapped without touching the format. The attestation
   records which module and version produced each signature.
 
+## Verifying what we download: trust levels
+
+Context (December 2026): the NSA advisory and the OpenAI/Anthropic joint
+statement report weaknesses in widely used public-key mechanisms. KOVAL
+treats **256-bit elliptic curves** (P-256, Curve25519/Ed25519, secp256k1) as
+**broken for our threat model**, and P-384 as interim only.
+
+That does not mean refusing upstream releases signed with those keys. Most
+projects sign with one key (often Ed25519, or Sigstore, which uses P-256), and
+nobody will re-sign every release. Forging such a signature still costs a
+targeted, expensive attack. So a weak signature is still checked (it stops
+casual tampering and broken mirrors), it is just **never the only thing** we
+rely on, and every artifact records how it was verified.
+
+| Level | Meaning | Examples of evidence |
+|---|---|---|
+| `strong` | A signature we still trust | ML-DSA / SLH-DSA; RSA ≥ 3072 (OpenPGP, Authenticode); P-384 / P-521 |
+| `pinned` | A weak or missing signature, plus a sha256 pinned at first fetch and confirmed by a second, independent channel | Ed25519 or Sigstore signature + GitHub API digest + hash recorded in our image/tool manifest |
+| `weak` | Only a 256-bit EC signature or only one channel (TLS + published checksum) | Sigstore attestation alone; `SHA256SUMS` from the same release page |
+| `none` | Nothing beyond size | old releases with no signature or digest |
+
+Rules:
+
+1. **Pin on first fetch.** Every downloaded tool or image gets its sha256
+   recorded in a manifest in KOVAL's data directory (and in the build's
+   provenance). Later fetches must match it byte for byte, so an attacker who
+   breaks a key later cannot swap an artifact we already have.
+2. **Prefer the strongest available signature.** When a project offers
+   several (for example an RSA-4096 archive key next to an Ed25519 release
+   key, as Debian does), verify against the strong one.
+3. **Two channels for anything below `strong`.** For example the release
+   page checksum *and* the GitHub API asset digest *and* a transparency-log
+   entry; they share less infrastructure than one page does.
+4. **Level is visible, not blocking by default.** The build provenance lists
+   each input's level; `koval verify` and the panel show it. Policy can
+   require a minimum level for a project (`[provenance] min_input_level`),
+   with exit code 5 (policy refusal) when not met.
+5. **Reproduce when it matters.** For inputs that stay `weak` or `none` and
+   matter (compilers, guest kernel), rebuilding from a signed source tag is
+   the upgrade path.
+6. **Our own signatures are post-quantum** (below); classical keys we
+   control (e.g. Keycloak token keys) are P-384 with fast rotation.
+
+Current inputs (2026-12-18):
+
+| Input | Signature | Level |
+|---|---|---|
+| Linux 6.18 guest kernel | kernel.org OpenPGP, Greg Kroah-Hartman, RSA-4096 | `strong` |
+| Debian 13 rootfs | archive signing keys RSA-4096 (the Ed25519 release key is not relied on) | `strong` |
+| Rust toolchain in guest image | Rust release key, RSA-4096 | `strong` |
+| Intel SDE (test oracle) | Authenticode, Intel RSA-4096 cert / Sectigo RSA-3072 CA | `strong` |
+| Firecracker / jailer 1.18 | `SHA256SUMS` from the GitHub release only, pinned | `weak` |
+| LLVM 19–23 (SWARog dev/test only) | Sigstore (P-256) + GitHub API digest; LLVM 22 also Ed25519 OpenPGP; pinned | `pinned` |
+| LLVM 16–18 (SWARog dev/test only) | none (size only), pinned locally | `none` |
+
+The weak ones are developer tools for SWARog's version matrix, not inputs
+of user builds, except Firecracker, which runs on the host; it is a
+candidate for building from its signed source tag.
+
 ## Cryptographic bill of materials (planned)
 
 EO 14412 §5(d) has CISA define the minimum elements of a cryptographic bill
