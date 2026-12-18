@@ -8,6 +8,12 @@ Status words: **done** is implemented and tested; **next** is what should exist 
 
 ## Decisions in force
 
+**Pledge (2026-12-18): Koval's core, SWARog and every item of this roadmap
+stay under the MIT licence, permanently. The licence of the core will not be
+changed. Paid offerings, if any, are services around the open code
+(deployment, support, hosting, keys and signatures, compliance reports),
+never a closed or relicensed core.**
+
 The current version of each decision; the date is when it was last changed.
 
 **Architecture**
@@ -207,6 +213,12 @@ Run the deployment against a real realm with Google login configured by the oper
 
 The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DKOVAL_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
 
+
+Additions (2026-12-18): **model-driven tuning** (ATLAS → Yotov 2005 → BLIS)
+using the probe's measured cache and memory parameters instead of empirical
+search; **profiles sampled on the target machine** (DCPI 1997 → AutoFDO)
+feeding PGO and BOLT-style code layout (Pettis–Hansen).
+
 ### SWARog integration
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
@@ -216,6 +228,18 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 3. **Rust integration**: `rustc` accepts LLVM plugins only through the unstable `-Z llvm-plugins`; the stable route is bitcode → `opt` with SWARog → `llc` → link, as the intrinsic matrix does. Which route to take is an open decision.
 4. **Helper library and support matrix** (2026-12-18): Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
 5. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
+
+
+Verification additions (2026-12-18):
+
+- **Formal proofs with Alive2** (translation validation, MIT/Apache-2.0
+  WITH LLVM-exception): for lowering rules whose source intrinsic Alive2
+  models (58 of the 190 table entries on LLVM 18), prove the lowering
+  equivalent for all inputs, in addition to the SDE equivalence tests on
+  sampled inputs. A column in the support matrix.
+- **Debug-info preservation**: run LLVM's `debugify` checks after
+  `swarog-lower`, so lowered code keeps correct source locations (needed by
+  `swarog doctor` and the unified graph).
 
 ### SWARog Runtime
 
@@ -323,6 +347,26 @@ with many threads.
   builds must match), confidential VMs (SEV-SNP/TDX), memory tagging
   (MTE/CHERI), taint tracking.
 
+
+Additions (2026-12-18), ideas going back to the 1980s–2000s that were
+limited by tooling or compute then:
+
+- **Dependencies actually read by the build** (after DEC SRC's Vesta and
+  Apollo's DSEE): record every file the build reads inside the microVM
+  (e.g. fanotify), store it in the provenance; enables exact rebuild
+  decisions and detection of builds that read what they should not (for
+  example test data).
+- **Signal "code in the binary without source in the commit"**: a function
+  present in the produced binary that maps to no source in the commit (the
+  xz-utils 2024 backdoor pattern) is flagged for review.
+- **Mechanical anomaly signals against the project's own history**: new
+  IFUNC resolvers or constructors, a build that reads `tests/`, changed
+  fetch results for the same lockfile, an unusual graph shape in an
+  unchanged module; flags for human review, never automatic verdicts.
+- **Diverse Double-Compiling** (Wheeler 2005/2009) for the guest compilers
+  (gcc, clang), against a compiler built reproducibly by Koval itself, as a
+  defence against Thompson's "trusting trust" attack.
+
 ### Tests on real hardware
 
 For every language: a sample project built by Koval for the profile of the
@@ -359,6 +403,17 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    answers "which part of my source produced this AVX2 instruction in this
    binary, and is it behind a CPUID check". Known difficulties: macros and
    inlining break one-to-one mapping; graph size; maintaining grammars.
+
+
+Additions (2026-12-18):
+
+- **ISA certificate in the binary** (after proof-carrying code, Necula
+  1997): the build records, in `.note.koval`, which instruction-set features
+  each function uses and which are behind CPUID guards, so `swarog doctor`
+  checks a recorded map instead of guessing; verifiable against the code.
+- **Query semantics from Datalog** for the JSON query trees, and control
+  dependence from the program dependence graph plus origin tracking for the
+  unified graph.
 
 ### OxiScript plugin
 
