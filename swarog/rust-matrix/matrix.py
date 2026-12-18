@@ -63,8 +63,8 @@ def log(*a):
 def gate():
     if not GATE: return
     while subprocess.run(GATE, shell=True).returncode != 0:
-        log("gate closed, sleeping 300 s")
-        time.sleep(300)
+        log("gate closed, sleeping")
+        time.sleep(int(E.get("GATE_SLEEP", "60")))
 
 def run(cmd, env=None, timeout=3600, cwd=None, inp=None):
     e = dict(E); e.update(env or {})
@@ -315,6 +315,13 @@ def build_unit(unit, arch, adir):
             rc, so, se = run(cmd, env={"RUSTC_BOOTSTRAP": "1"})
             if rc == 0: break
             open(os.path.join(wd, "rustc.err"), "w").write(se)
+            unk = set(re.findall(r"unknown feature `([^`]+)`", se))
+            if unk:   # features that do not exist in this (older) rustc: drop them from #![feature(...)]
+                s0 = open(src).read()
+                def fix(mm):
+                    return "#![feature(" + ",".join(x for x in mm.group(1).split(",") if x not in unk) + ")]"
+                open(src, "w").write(re.sub(r"#!\[feature\(([^)]*)\)\]", fix, s0, count=1))
+                continue
             # drop the offending test functions and retry
             bad = set(re.findall(r"(_[A-Za-z0-9_]+)::<", se)) | set(re.findall(r"`(_[a-z]\w+)`", se))
             lines = {int(m) for m in re.findall(r"u?[^\s:]*\.rs:(\d+):\d+", se)}
@@ -326,7 +333,9 @@ def build_unit(unit, arch, adir):
             cur = off
             for f in fns:
                 n = len(f.splitlines())
-                nm = re.search(r"fn t_(\w+)\(", f).group(1)
+                mm = re.search(r"fn t_(\w+)\(", f)
+                if not mm: keep.append(("", f)); cur += n; continue
+                nm = mm.group(1)
                 hit = nm in bad or any(cur < ln <= cur + n for ln in lines)
                 (dropped if hit else keep).append((nm, f)); cur += n
             if not dropped:
@@ -358,7 +367,7 @@ def build_oracle(unit, arch, adir, chip):
     le = link(arch, o, os.path.join(adir, unit + ".drv.c"), binp, wd)
     if le:
         open(ofile, "w").write(""); log("oracle link failed", unit, le[:100]); return
-    r = run_bin(arch, CHIP_FLAG[chip], binp, good)
+    r = run_bin(arch, "-p4p" if (chip == "p4" and arch == "x86_64") else CHIP_FLAG[chip], binp, good)
     with open(ofile, "w") as f:
         for k, v in r.items():
             if not k.startswith("__") and re.fullmatch(r"[0-9a-f]{16}", v): f.write(f"{k} {v}\n")

@@ -391,9 +391,11 @@ fn gf<T: FromF>(s: u64, v: u64) -> T { T::g(s, v) }
 
 DRV = r'''// generated driver: calls every t_ function that is present in the object.
 // argv[1] = first index to run (default 0); argv[2] = last index (default all).
-#include <unistd.h>
-#include <stdlib.h>
-#include <string.h>
+/* no libc headers: the host has no 32-bit development files */
+long write(int, const void *, unsigned long);
+static unsigned long slen(const char *s) { unsigned long n = 0; while (s[n]) n++; return n; }
+static int seq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static int ato(const char *s) { int v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'); return v; }
 %(decls)s
 typedef unsigned long long (*fn_t)(void);
 static const struct { const char *n; fn_t f; } T[] = {
@@ -409,15 +411,15 @@ static void emit(const char *n, unsigned long long h) {
 }
 int main(int argc, char **argv) {
   unsigned n = sizeof T / sizeof T[0], a = 0, z = n;
-  if (argc > 1) a = (unsigned)atoi(argv[1]);
-  if (argc > 2) z = (unsigned)atoi(argv[2]);
-  if (argc > 1 && !strcmp(argv[1], "list")) { for (unsigned i = 0; i < n; i++) if (T[i].f) { write(1, T[i].n, strlen(T[i].n)); write(1, "\n", 1);} return 0; }
+  if (argc > 1) a = (unsigned)ato(argv[1]);
+  if (argc > 2) z = (unsigned)ato(argv[2]);
+  if (argc > 1 && seq(argv[1], "list")) { for (unsigned i = 0; i < n; i++) if (T[i].f) { write(1, T[i].n, slen(T[i].n)); write(1, "\n", 1);} return 0; }
   for (unsigned i = a; i < n && i < z; i++) {
     if (!T[i].f) continue;
     char s[24]; int k = 0; unsigned v = i; char r[12]; int m = 0;
     do { r[m++] = '0' + v %% 10; v /= 10; } while (v);
     while (m) s[k++] = r[--m];
-    s[k++] = ' '; write(2, s, k); write(2, T[i].n, strlen(T[i].n)); write(2, "\n", 1);
+    s[k++] = ' '; write(2, s, k); write(2, T[i].n, slen(T[i].n)); write(2, "\n", 1);
     emit(T[i].n, T[i].f());
   }
   return 0;
@@ -449,7 +451,7 @@ def main():
             if stem in SKIP_FILES or stem == "mod": continue
             intr += parse_file(os.path.join(d, fn), x64)
     # features gates
-    gates = set(re.findall(r'feature\s*=\s*"([a-z0-9_]+)"', "".join(
+    gates = set(re.findall(r'unstable\(\s*feature\s*=\s*"([a-z0-9_]+)"', "".join(
         open(os.path.join(a.stdarch, s, f), encoding="utf-8").read()
         for s in ("x86", "x86_64") if os.path.isdir(os.path.join(a.stdarch, s))
         for f in os.listdir(os.path.join(a.stdarch, s)) if f.endswith(".rs"))))
