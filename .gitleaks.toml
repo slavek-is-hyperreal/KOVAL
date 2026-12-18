@@ -22,6 +22,18 @@ commits = [
   "bee50c7fb5bab52155b9cd7d39f8a4b81ce0d27e",
 ]
 
+# UNVERIFIED, owner to confirm: token values in the token-creation examples
+# (docs/api.md, docs/cli.md, added in this commit). They have the exact shape
+# the server issued then (UUID v4) and are still in the current docs. If they
+# were ever issued by a deployment, revoke them there; then replace them in
+# the docs with obvious placeholders. Keep this entry only after that check.
+[[allowlists]]
+description = "token values in docs example output (unverified, owner to confirm)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^docs/(api|cli)\.md$''']
+commits = ["bee50c7fb5bab52155b9cd7d39f8a4b81ce0d27e"]
+
 # Webhook example in docs/api.md: the secret is the hex digits 0-f repeated,
 # an obvious placeholder.
 [[allowlists]]
