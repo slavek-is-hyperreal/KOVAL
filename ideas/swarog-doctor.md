@@ -67,7 +67,7 @@ a person or an agent what is wrong and what the mechanical options are.
 
 ## How it fits Koval
 
-- `koval doctor <binary>` in the CLI design (docs/cli.md) is the same idea at
+- `koval doctor <binary>` (planned in `docs/roadmap.md`; not yet in `docs/cli.md`) is the same idea at
   the Koval level: it would call this, with the machine's hardware profile as
   the target.
 - A failed run reported back to Koval (exit 132) could attach the doctor

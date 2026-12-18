@@ -71,7 +71,7 @@ a JSON tree that Koval compiles:
 A query step, a build request or a doctor run states everything that
 decides its result. A missing required field is a parse error with an
 explanation, not a guess. For builds this extends what the cache key already
-does: `koval plan` shows every default as an explicit decision ("hardware
+does: `koval plan` (planned: the command exists but returns `KV-U0003` until the server has a plan endpoint) would show every default as an explicit decision ("hardware
 defaults: on, because `koval.toml` has no `[defaults]`").
 
 ## 5. Empty is a valid answer
