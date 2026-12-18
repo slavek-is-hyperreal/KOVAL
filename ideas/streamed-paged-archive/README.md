@@ -44,6 +44,34 @@ compressed and paging decompressed parts into a protected RAM window.
   in macOS and Windows, IBM CodePack for PowerPC, ESP32 flash XIP through a
   cache MMU, and Cortex-M MPU region protection.
 
+## Rate-matched compression: one target core becomes the decompression DSP
+
+Because Koval measures the target, the archive can be compressed so that
+**one core (or hardware unit, or logical process) of the target can
+decompress it in streaming mode**. That core effectively becomes the
+decompression DSP. The compression strength is chosen from measurements, not
+fixed:
+
+```
+effective_bandwidth = min(storage_bandwidth × ratio, decode_speed_on_one_core)
+```
+
+- Compressing harder than one core can decode only moves the bottleneck to
+  that core. Compressing too lightly wastes capacity and storage bandwidth.
+  The target is the balance point between the two terms.
+- There is a second constraint: decoding must keep up with the rate at which
+  the consumer uses the data. Examples are one ML layer per compute time of
+  that layer, or one frame of assets per frame.
+- Koval's probe gains a micro-benchmark: the MB/s of each candidate codec at
+  each level, on one core, on representative data of each format. The build
+  then picks the codec, level, part size and dictionary per format part,
+  given the target's storage bandwidth and the consumer's rate.
+- Prior art to study: RAD Game Tools' Oodle (Kraken, Mermaid, Selkie,
+  Leviathan). Its encoder optimizes against a per-platform decode-time model,
+  a rate-distortion-style trade-off with a "lambda" for speed. It is
+  proprietary and tuned per console, not per measured device. zstd's wide
+  level range leaves the choice to the user.
+
 ## The central trade-off
 
 Small parts give cheap random access but compress worse. Large parts
