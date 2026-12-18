@@ -159,3 +159,39 @@ Done on branch `swarog-stage3` (details, the inventory and the lowering table:
   final report; mutation checks (bextr length clamp, bzhi index >= width, pdep bit
   order, unrolled constant-mask shift, pext position) are detected.
 
+
+## Roadmap (agreed with the owner, 2026-12-18)
+
+A long-running hobby project, spread over months. Quality over speed.
+
+1. Finish stage 4 (crypto: PCLMUL, constant-time AES, SHA).
+2. **Split the pass into per-family modules** (`lib/families/<family>.cpp` with
+   one registration table, plus per-family test files), so that several
+   contributors or agents can work in parallel without conflicts. At the
+   same time, **port to LLVM 16–23**: one source, version guards, one plugin
+   build per LLVM major, and the full test matrix per version.
+3. **Work list from the official documentation** (`swarog/tools/doccheck/`):
+   the Intel Intrinsics Guide, the SDM and the AMD APM. The repo cites these
+   documents but never stores them.
+4. **Work packages** cut by family and operation, sized by weight:
+   - simple (saturating arithmetic, compares, min/max, logic): ~25 per package;
+   - medium (pack/unpack, in-lane shuffles, variable shifts, conversions):
+     ~10–15 per package;
+   - hard (`pcmpistr`, cross-lane permutes, gather/scatter, AVX-512 masking
+     with zeroing, VNNI, AES): 2–5 per package.
+   
+   Definition of done for each package:
+   - semantics cited from the SDM/APM;
+   - edge cases listed explicitly;
+   - SDE-oracle equivalence on every rung (ivybridge, core2, x86-64,
+     pentium-m) and every LLVM version;
+   - at least one mutation check;
+   - clean ISA scans.
+   
+   At most 2 packages run in parallel on the shared 4-core machine.
+5. **Priority:** what llama.cpp, ggml and bitnet.cpp use first, then the
+   rest of AVX2, then the core AVX-512 families.
+6. **Acceptance test:** Microsoft's bitnet.cpp (BitNet b1.58 2B-4T, I2_S) on
+   an Ivy Bridge, built through SWARog. The `--temp 0` output must match the
+   native AVX2 build run under SDE, and its speed is measured under the
+   measurement lock.
