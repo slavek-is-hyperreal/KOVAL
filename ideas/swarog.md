@@ -159,3 +159,30 @@ Done on branch `swarog-stage3` (details, the inventory and the lowering table:
   final report; mutation checks (bextr length clamp, bzhi index >= width, pdep bit
   order, unrolled constant-mask shift, pext position) are detected.
 
+
+## Stage 4: crypto branch (2026-12-18)
+
+Done on branch `swarog-stage4` (details, inventory, design, evidence:
+`swarog/docs/stage4-crypto.md`).
+
+- **Inventory:** of `wmmintrin.h`, `shaintrin.h`, `vaesintrin.h` and `vpclmulqdqintrin.h` exactly 23
+  names stay `llvm.x86.*`: `aesni.aes{enc,enclast,dec,declast}` (128 / 256 / 512), `aesni.aesimc`,
+  `aesni.aeskeygenassist`, `pclmulqdq` (128 / 256 / 512), `sha1{rnds4,nexte,msg1,msg2}`,
+  `sha256{rnds2,msg1,msg2}`. All are in the lowering table.
+- **AES:** the default lowering is constant time: all 16 bytes of the block are transposed into 8
+  bit planes inside one 128-bit register and the Boyar-Peralta depth-16 S-box circuit (128 gates)
+  runs on them; MixColumns is SWAR. No table, no branch. The old stage 1 behaviour
+  ("aes-table: no implementation yet") is now a real opt-in: a table S-box, a warning per use,
+  and the constant-time checker rejects it on purpose.
+- **PCLMULQDQ:** fixed 64-iteration mask loop (LLVM 18 has no generic clmul; trunk does).
+  VAES / VPCLMULQDQ 256 / 512 are 2x / 4x of the 128-bit lowering.
+- **SHA-1 / SHA-256:** the SDM pseudocode as plain arithmetic, constant time by construction.
+- **Constant-time evidence:** a taint-walking checker over all helpers (static, after lowering and
+  after the O2 pipeline), tested on bad code (table AES, branchy clmul), plus a machine-code check
+  (no conditional jump, no indexed memory operand in the final AES / SHA helpers).
+- **Found on the way:** LLVM 18's CPU tables omit `aes` for Westmere ... Broadwell and Silvermont, so
+  `-mcpu=ivybridge` would have lowered AES-NI the CPU executes; `makeTarget` now adds it for those
+  CPUs.
+- **Evidence:** numbers of the final matrix, the known-answer vectors (FIPS-197, NIST SHA-1 and
+  SHA-256 examples, GCM test case 2) and the mutation checks are in the stage 4 doc and in the
+  final report.
