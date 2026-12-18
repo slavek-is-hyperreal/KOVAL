@@ -695,7 +695,9 @@ mod tests {
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
         assert_eq!(build.env.get("CARGO_BUILD_JOBS").map(String::as_str), Some("4"));
         assert_eq!(build.env.get("CARGO_PROFILE_RELEASE_LTO").map(String::as_str), Some("true"));
-        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT"] {
+        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT",
+                  "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC", "CARGO_ENCODED_RUSTFLAGS", "cargo_build_rustflags", "RUSTFLAGS",
+                  "CARGO_PROFILE_RELEASE_RUSTFLAGS", "CARGO_INCREMENTAL"] {
             assert!(!build.env.contains_key(k), "{k} must be blocked");
         }
     }
