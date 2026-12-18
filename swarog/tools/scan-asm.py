@@ -113,6 +113,11 @@ def chip_valid(cache, chip, bits, key, hexbytes):
 
 def scan_binary(path, chip, allow, strict):
     bits = 32 if is_elf32(path) else 64
+    if bits == 64:
+        # A 64-bit ELF is long mode by construction; old XED chips (PENTIUM4)
+        # predate it and would flag MOVSXD & co. The ISA extensions themselves
+        # are still checked against the chip.
+        allow = set(allow) | {"LONGMODE"}
     dis = run([XED, "-i", path, "-isa-set"]).split("\n")
     sec, sym = "?", "?"
     cache, findings, total, notes = {}, [], 0, 0
