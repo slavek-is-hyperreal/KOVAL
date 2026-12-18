@@ -1,5 +1,6 @@
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
+use koval_core::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_core::oidc::{self, OidcSettings};
 use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 use koval_core::{ApiClient, Config};
@@ -66,7 +67,11 @@ enum Commands {
         code: String,
     },
     /// Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)
-    Login,
+    Login {
+        /// Accept an issuer that differs from the cached one (use only when the change is expected)
+        #[arg(long)]
+        accept_new_issuer: bool,
+    },
     /// Revoke the stored Keycloak login and delete it
     Logout,
     /// Print CLI and output-contract versions
@@ -85,6 +90,8 @@ enum ConfigSubcommands {
     SetServer { url: String },
     /// Save the developer/admin Bearer token
     SetToken { token: String },
+    /// Save the OIDC issuer (Keycloak realm URL); it wins over server discovery
+    SetIssuer { url: String },
     /// View the current active CLI configuration
     Show,
 }
@@ -103,9 +110,15 @@ enum TokenSubcommands {
         name: String,
     },
     /// List all currently active tokens (Admin only)
-    List,
+    List {
+        /// Also list Keycloak users and service accounts, including blocked ones
+        #[arg(long)]
+        include_oidc: bool,
+    },
     /// Revoke/Deactivate a token by ID
     Delete { id: i64 },
+    /// Unblock a Keycloak user or service account that was revoked (Admin only; legacy tokens stay revoked)
+    Restore { id: i64 },
 }
 
 #[derive(Args, Debug)]
@@ -184,15 +197,60 @@ enum PgoSubcommands {
     },
 }
 
-fn token_chain(config: &Config) -> ChainTokenSource {
+/// Resolves the OIDC issuer: env, then config, then the server's
+/// `/auth/config`. Records a newly discovered issuer in the config (best
+/// effort; `persist` makes a save failure an error).
+fn resolve_issuer(config: &mut Config, use_: Use, accept_new: bool) -> Result<Option<ResolvedIssuer>, KovalError> {
+    let env = std::env::var("KOVAL_OIDC_ISSUER").ok();
+    let server = config.effective_server_url();
+    let snapshot = config.clone();
+    let mut discover = || match &server {
+        Some(s) => Ok(issuer::fetch_auth_config(s)?.issuer),
+        None => Ok(None),
+    };
+    issuer::resolve(env.as_deref(), &snapshot, use_, accept_new, &mut discover)
+}
+
+/// Token source that reports a configuration problem instead of being skipped.
+struct Failing(KovalError);
+
+impl TokenSource for Failing {
+    fn name(&self) -> &'static str {
+        "oidc issuer"
+    }
+    fn token(&self) -> Result<String, KovalError> {
+        Err(self.0.clone())
+    }
+}
+
+fn token_chain(config: &mut Config) -> ChainTokenSource {
     // Environment first (CI/agents), then an OIDC service account, a stored
-    // OIDC login, and finally the config file.
-    ChainTokenSource(vec![
-        Box::new(EnvToken::new()),
-        Box::new(ServiceAccount::from_env()),
-        Box::new(DeviceFlow::from_env()),
-        Box::new(ConfigToken(config.token.clone())),
-    ])
+    // OIDC login, and finally the config file. The issuer is looked up (and
+    // possibly discovered) only when an OIDC source could actually be used.
+    let env_token = std::env::var("KOVAL_TOKEN").map(|t| !t.trim().is_empty()).unwrap_or(false);
+    let service = std::env::var("KOVAL_OIDC_CLIENT_ID").map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let wants_oidc = !env_token && (service || oidc::session_path().exists());
+    let mut oidc_sources: Vec<Box<dyn TokenSource>> = Vec::new();
+    if wants_oidc {
+        match resolve_issuer(config, Use::Cached, false) {
+            Ok(r) => {
+                let iss = r.map(|r| {
+                    if r.cache {
+                        config.cache_discovered_issuer(&r.issuer);
+                        let _ = config.save();
+                    }
+                    r.issuer
+                });
+                oidc_sources.push(Box::new(ServiceAccount::from_env_with_issuer(iss.clone())));
+                oidc_sources.push(Box::new(DeviceFlow::new(iss.as_deref().map(OidcSettings::for_issuer), oidc::session_path())));
+            }
+            Err(e) => oidc_sources.push(Box::new(Failing(e))),
+        }
+    }
+    let mut chain: Vec<Box<dyn TokenSource>> = vec![Box::new(EnvToken::new())];
+    chain.extend(oidc_sources);
+    chain.push(Box::new(ConfigToken(config.token.clone())));
+    ChainTokenSource(chain)
 }
 
 fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
@@ -285,18 +343,30 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
 /// `koval login`. Human mode runs the device flow and prints the URL and code
 /// on stderr. Agent mode (`--json`, `--no-input`) never waits for a person: it
 /// succeeds only through a non-interactive source (service account).
-fn login(agent: bool) -> Result<Output, KovalError> {
-    let settings = OidcSettings::from_env()
-        .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set").with_hint("Set it to the realm URL, e.g. http://127.0.0.1:8180/realms/koval"))?;
-    let sa = ServiceAccount::from_env();
+fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, KovalError> {
+    let resolved = resolve_issuer(config, Use::Verify, accept_new)?.ok_or_else(|| {
+        KovalError::new(ErrorCode::UsageGeneric, "no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces none")
+            .with_hint("Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at a server running with KOVAL_AUTH_MODE=both|oidc.")
+    })?;
+    let settings = OidcSettings::for_issuer(&resolved.issuer);
+    let remember = |config: &mut Config| {
+        if resolved.cache {
+            config.cache_discovered_issuer(&resolved.issuer);
+            let _ = config.save();
+        }
+    };
+    let sa = ServiceAccount::from_env_with_issuer(Some(settings.issuer.clone()));
     if sa.is_configured() {
         sa.token()?;
+        remember(config);
         return Ok(Output::LoggedIn { source: "service account", issuer: settings.issuer });
     }
     if agent {
         return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "device login needs a human and is disabled in agent mode")
             .with_hint("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."));
     }
+    // Show where the user is about to authenticate before anything is sent.
+    eprintln!("Identity provider: {} (from {})", settings.issuer, resolved.source.label());
     let http = oidc::http_client()?;
     let auth = oidc::start_device_authorization(&http, &settings)?;
     match &auth.verification_uri_complete {
@@ -306,13 +376,14 @@ fn login(agent: bool) -> Result<Output, KovalError> {
     eprintln!("Waiting for approval (the code expires in {} s)...", auth.expires_in);
     let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
     oidc::save_session(&oidc::session_path(), &sess)?;
+    remember(config);
     Ok(Output::LoggedIn { source: "device flow", issuer: settings.issuer })
 }
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
     let agent = cli.no_input || r.mode.json;
     let mut config = Config::load();
-    let tokens = token_chain(&config);
+    let tokens = token_chain(&mut config);
     let out = match cli.command {
         Commands::Config(c) => match c.command {
             ConfigSubcommands::SetServer { url } => {
@@ -325,17 +396,37 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 config.save()?;
                 Output::ConfigSaved { key: "token", value: "********".to_string() }
             }
-            ConfigSubcommands::Show => Output::Config {
-                path: Config::file_path().display().to_string(),
-                server_url: config.effective_server_url(),
-                token_set: tokens.token().is_ok(),
-            },
+            ConfigSubcommands::SetIssuer { url } => {
+                let url = issuer::validate_issuer(&url, "the command line")?;
+                config.oidc_issuer = Some(url.clone());
+                config.oidc_issuer_source = Some(issuer::SOURCE_MANUAL.to_string());
+                config.save()?;
+                Output::ConfigSaved { key: "oidc_issuer", value: url }
+            }
+            ConfigSubcommands::Show => {
+                let env_issuer = std::env::var("KOVAL_OIDC_ISSUER").ok().filter(|v| !v.trim().is_empty());
+                let (oidc_issuer, oidc_issuer_source) = match env_issuer {
+                    Some(v) => (Some(v.trim().trim_end_matches('/').to_string()), Some(IssuerSource::Env.label().to_string())),
+                    None => (config.oidc_issuer.clone(), config.oidc_issuer.as_ref().map(|_| config.oidc_issuer_source.clone().unwrap_or_else(|| issuer::SOURCE_MANUAL.to_string()))),
+                };
+                Output::Config {
+                    path: Config::file_path().display().to_string(),
+                    server_url: config.effective_server_url(),
+                    token_set: tokens.token().is_ok(),
+                    oidc_issuer,
+                    oidc_issuer_source,
+                }
+            }
         },
         Commands::Token(t) => {
             let api = client(&config, &tokens)?;
             match t.command {
                 TokenSubcommands::Create { name } => Output::TokenCreated(api.create_token(&name)?),
-                TokenSubcommands::List => Output::Tokens(api.list_tokens()?),
+                TokenSubcommands::List { include_oidc } => Output::Tokens(api.list_tokens(include_oidc)?),
+                TokenSubcommands::Restore { id } => {
+                    api.restore_token(id)?;
+                    Output::TokenRestored { id }
+                }
                 TokenSubcommands::Delete { id } => {
                     api.delete_token(id)?;
                     Output::TokenDeleted { id }
@@ -402,10 +493,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             meta::schema(&Cli::command(), section, output.as_deref())?
         }
         Commands::Explain { code } => meta::explain(&code)?,
-        Commands::Login => login(agent)?,
+        Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
-            let settings = OidcSettings::from_env()
-                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set"))?;
+            let resolved = resolve_issuer(&mut config, Use::Cached, false)?
+                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set and the server announces no issuer"))?;
+            let settings = OidcSettings::for_issuer(&resolved.issuer);
             let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }

@@ -206,6 +206,8 @@ async fn main() {
         .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
         .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
         .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
+        .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
+        .route("/auth/config", get(routes::auth_config::auth_config_handler))
         .route("/ui", get(routes::ui::ui_handler))
         .route("/", get(routes::ui::ui_handler))
         .route("/koval-browser-probe.js", get(routes::ui::probe_js_handler))
@@ -1411,6 +1413,7 @@ mod tests {
         Router::new()
             .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
             .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
+            .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
             .route("/whoami", get(routes::whoami::whoami_handler))
             .with_state(state)
     }

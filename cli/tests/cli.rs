@@ -122,3 +122,108 @@ fn login_without_issuer_is_a_usage_error() {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(json(&o)["code"], "KV-U0001");
 }
+
+// ---- issuer discovery and config ----
+
+/// Serves `body` as JSON to every request on a loopback port (until the test ends).
+fn mock_server(body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut s = s;
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn temp_config(name: &str, content: Option<&str>) -> String {
+    let dir = std::env::temp_dir().join(format!("koval-cli-test-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.json");
+    let _ = std::fs::remove_file(&p);
+    if let Some(c) = content {
+        std::fs::write(&p, c).unwrap();
+    }
+    p.to_string_lossy().to_string()
+}
+
+const AUTH_OIDC: &str = r#"{"schema":1,"mode":"oidc","issuer":"http://127.0.0.1:9/realms/koval","audience":"koval-api","cli_client_id":"koval-cli"}"#;
+const AUTH_LEGACY: &str = r#"{"schema":1,"mode":"legacy","issuer":null,"audience":"koval-api","cli_client_id":"koval-cli"}"#;
+const AUTH_HTTP_REMOTE: &str = r#"{"schema":1,"mode":"oidc","issuer":"http://idp.example/realms/koval","audience":"koval-api","cli_client_id":"koval-cli"}"#;
+
+#[test]
+fn set_issuer_validates_stores_and_shows() {
+    let cfg = temp_config("setiss", None);
+    let e = [("KOVAL_CONFIG", cfg.as_str())];
+    let o = koval(&["config", "set-issuer", "http://idp.example/realms/koval", "--json"], &e);
+    assert_eq!(o.status.code(), Some(6));
+    assert_eq!(json(&o)["code"], "KV-A0014");
+    let o = koval(&["config", "set-issuer", "https://idp.example/realms/koval/", "--json"], &e);
+    assert_eq!(o.status.code(), Some(0));
+    let o = koval(&["config", "show", "--json"], &e);
+    let v = json(&o);
+    assert_eq!(v["oidc_issuer"], "https://idp.example/realms/koval");
+    assert_eq!(v["oidc_issuer_source"], "manual");
+    // the environment variable shows as the effective issuer
+    let o = koval(&["config", "show", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/r")]);
+    assert_eq!(json(&o)["oidc_issuer"], "http://127.0.0.1:1/r");
+}
+
+#[test]
+fn login_discovers_issuer_from_server_and_shows_nothing_for_legacy() {
+    let cfg = temp_config("disc", None);
+    let srv = mock_server(AUTH_OIDC);
+    // discovered issuer found -> proceeds to the agent-mode policy refusal
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+    // a legacy server announces no issuer
+    let legacy = mock_server(AUTH_LEGACY);
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", legacy.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-U0001");
+}
+
+#[test]
+fn discovered_plain_http_remote_issuer_is_rejected() {
+    let cfg = temp_config("httpremote", None);
+    let srv = mock_server(AUTH_HTTP_REMOTE);
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0014");
+}
+
+#[test]
+fn explicit_env_and_manual_config_win_over_discovery() {
+    let cfg = temp_config("prec", None);
+    let srv = mock_server(AUTH_HTTP_REMOTE); // would be rejected if it were consulted
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str()), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:9/realms/koval")]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+    let manual = temp_config("prec2", Some(r#"{"oidc_issuer":"http://127.0.0.1:9/realms/koval","oidc_issuer_source":"manual"}"#));
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", manual.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+}
+
+#[test]
+fn cached_discovered_issuer_mismatch_is_refused_unless_accepted() {
+    let cached = r#"{"oidc_issuer":"https://old.example/realms/koval","oidc_issuer_source":"discovered"}"#;
+    let cfg = temp_config("mismatch", Some(cached));
+    let srv = mock_server(AUTH_OIDC);
+    let env = [("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())];
+    let o = koval(&["login", "--json"], &env);
+    assert_eq!(o.status.code(), Some(6));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-A0015");
+    assert!(v["hint"].as_str().unwrap().contains("--accept-new-issuer"));
+    let o = koval(&["login", "--json", "--accept-new-issuer"], &env);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+}
+
+#[test]
+fn token_restore_and_include_oidc_flags_exist() {
+    let o = koval(&["schema", "--commands"], &[]);
+    let s = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(s.contains("restore") && s.contains("include-oidc") && s.contains("set-issuer") && s.contains("accept-new-issuer"), "{s}");
+}

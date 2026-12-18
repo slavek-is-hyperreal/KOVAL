@@ -114,6 +114,12 @@ impl ServiceAccount {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         Self::new(OidcSettings::from_env().map(|s| s.issuer), get("KOVAL_OIDC_CLIENT_ID"), get("KOVAL_OIDC_CLIENT_SECRET_FILE"))
     }
+    /// Client id and secret file from the environment, issuer given (resolved
+    /// from env, config or server discovery by the caller).
+    pub fn from_env_with_issuer(issuer: Option<String>) -> Self {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Self::new(issuer, get("KOVAL_OIDC_CLIENT_ID"), get("KOVAL_OIDC_CLIENT_SECRET_FILE"))
+    }
     pub fn new(issuer: Option<String>, client_id: Option<String>, secret_file: Option<String>) -> Self {
         ServiceAccount { issuer, client_id, secret_file, cache: Mutex::new(None) }
     }

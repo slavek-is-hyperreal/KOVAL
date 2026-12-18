@@ -82,8 +82,7 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<(AuthM
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
         .ok_or("KOVAL_OIDC_ISSUER is required when KOVAL_AUTH_MODE is both or oidc")?;
-    let local = issuer.starts_with("http://127.0.0.1") || issuer.starts_with("http://localhost") || issuer.starts_with("http://[::1]");
-    if !(issuer.starts_with("https://") || local) {
+    if !schema::issuer_url_is_acceptable(&issuer) {
         return Err("KOVAL_OIDC_ISSUER must be https (plain http only for loopback)".into());
     }
     let audience = get("KOVAL_OIDC_AUDIENCE").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "koval-api".into());
