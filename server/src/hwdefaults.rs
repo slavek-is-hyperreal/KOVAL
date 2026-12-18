@@ -265,9 +265,13 @@ pub mod tests {
 
     #[test]
     fn ivy_bridge_profile_file_gets_avx_but_not_avx2() {
-        let path = "/vectorlegis_ssd_pool/KOVAL-scratch/profile-desktop.json";
-        let Ok(text) = std::fs::read_to_string(path) else {
-            eprintln!("skipped: {} not present", path);
+        // A real probe profile can be supplied via KOVAL_TEST_PROFILE.
+        let Some(path) = std::env::var_os("KOVAL_TEST_PROFILE") else {
+            eprintln!("skipped: set KOVAL_TEST_PROFILE to a probe JSON of an Ivy Bridge machine");
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("skipped: {:?} not readable", path);
             return;
         };
         let p: HardwareProfile = serde_json::from_str(&text).unwrap();

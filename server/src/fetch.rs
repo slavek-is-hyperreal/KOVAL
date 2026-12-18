@@ -467,7 +467,9 @@ mod tests {
         let out = TestDir::new();
         let sysroot = host_sysroot().unwrap();
         let mut args = bwrap_args(&sysroot, &std::fs::canonicalize(&d.0).unwrap(), &std::fs::canonicalize(&out.0).unwrap());
-        args.extend(["/usr/bin/ls".to_string(), "/vectorlegis_ssd_pool".to_string()]);
+        // The server's own source tree is a host path the sandbox must not see.
+        let host_only = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+        args.extend(["/usr/bin/ls".to_string(), host_only.to_string_lossy().to_string()]);
         let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         let o = run_with_timeout("bwrap", &refs, &HashMap::new(), Path::new("/"), 30).unwrap();
         assert!(!o.status.success(), "host pool must not be visible");

@@ -1354,11 +1354,11 @@ fn main() {
         let meta = root.join("meta");
         std::fs::create_dir_all(&meta).unwrap();
 
-        // The Ivy Bridge profile: the real file when present, else its flags.
-        let profile_path = "/vectorlegis_ssd_pool/KOVAL-scratch/profile-desktop.json";
-        let hardware: schema::HardwareProfile = match std::fs::read_to_string(profile_path) {
-            Ok(t) => serde_json::from_str(&t).unwrap(),
-            Err(_) => {
+        // The Ivy Bridge profile: KOVAL_TEST_PROFILE when set, else its flags.
+        let profile_text = std::env::var_os("KOVAL_TEST_PROFILE").and_then(|p| std::fs::read_to_string(p).ok());
+        let hardware: schema::HardwareProfile = match profile_text {
+            Some(t) => serde_json::from_str(&t).unwrap(),
+            None => {
                 let mut p = schema::HardwareProfile::default();
                 p.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
                 p

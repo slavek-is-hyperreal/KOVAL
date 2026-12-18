@@ -10,11 +10,10 @@
 #      CLANG (default clang-18)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-PLUGIN=${PLUGIN:-/vectorlegis_ssd_pool/KOVAL-scratch/swarog-proto/build/SWARogLower.so}
-SDE=${SDE:-/vectorlegis_ssd_pool/toolchains/sde/sde-external-10.17.0-2026-12-02-lin/sde64}
-WORK=${WORK:-/vectorlegis_ssd_pool/KOVAL-scratch/swarog-proto/t}
+PLUGIN=${PLUGIN:-$HERE/../build/SWARogLower.so}
+SDE=${SDE:?set SDE to the sde64 binary of an Intel SDE kit}
+WORK=${WORK:-$HERE/../build/test-work}
 CLANG=${CLANG:-clang-18}
-export TMPDIR=${TMPDIR:-/vectorlegis_ssd_pool/KOVAL-scratch/tmp}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 SRC=$HERE/swarog_equiv.c
 FE="-mavx2 -mfma -mf16c -Wall -Wno-unused-function"

@@ -59,19 +59,29 @@ browser. A bug in the helper would then become root without a password.
 
 ```bash
 cargo build --release -p server
-sudo deploy/systemd/install-service.sh target/release/server
+sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
+     deploy/systemd/install-service.sh target/release/server
 ```
 
+Paths are filled in at install time:
+
+- `KOVAL_DATA_DIR`: defaults to the data directory that `setup-host.sh`
+  configured (`/etc/koval/jail.conf`), otherwise `/srv/koval`.
+- `KOVAL_IMAGES_DIR`: the guest kernel and root filesystems; defaults to
+  `/usr/local/lib/koval/images`.
+- `KOVAL_FETCH_SYSROOT`: a pinned Rust toolchain readable by `koval`;
+  needed when `server.env` is first created.
+
 - The service runs as `koval`. Its data lives in
-  `/vectorlegis_ssd_pool/koval-data/{db,artifacts,tmp,jobs}`, and its
-  settings in `/etc/koval/server.env` (`root:koval 0640`, not overwritten
-  on reinstall).
+  `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in
+  `/etc/koval/server.env` (`root:koval 0640`). That file is not
+  overwritten on reinstall; only keys that are new in the template are
+  added.
 - It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). Put a
   TLS-terminating reverse proxy with hybrid post-quantum key exchange in
   front of it before exposing it to other machines.
-- The admin token is written once to
-  `/vectorlegis_ssd_pool/koval-data/db/admin_token`. Read it, store it, then
-  delete the file.
+- The admin token is written once to `<data dir>/db/admin_token`. Read
+  it, store it, then delete the file.
 - `NoNewPrivileges`, `ProtectKernelTunables`, `ProtectControlGroups` and
   `PrivateDevices` are not set, on purpose. `ProtectKernelTunables`
   overmounts parts of `/proc`, after which the kernel refuses the fresh
