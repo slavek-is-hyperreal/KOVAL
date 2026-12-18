@@ -261,7 +261,7 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
 }
 ```
 
-A machine-readable JSON Schema of format version 0 is in `schema/hardware-profile.v0.schema.json` (it covers the members of the original layout; see B.10).
+A machine-readable JSON Schema of format version 0 is in `schema/hardware-profile.v0.schema.json`.
 
 ## Annex B (informative): known deviations of the implementation
 
@@ -276,7 +276,7 @@ These are properties of the current implementation that this document describes 
 - **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. For the DRM fallback the first `cardN` is used.
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.
 - **B.9 Flags across architectures.** The same capability has different names on x86 and ARM, and some ARM kernels list features per CPU differently; rules that test `flags` must name the architecture's own spelling.
-- **B.10 Required members not marked optional in the JSON Schema.** The reference Rust types require every non-`Option` GPU device member (6.4), so a profile written to the older, shorter device layout (only `name`, `vram_bytes`, `pcie_info`) is rejected by the server. The JSON Schema file (`schema/hardware-profile.v0.schema.json`) does not yet list the extended GPU members or `browser`; because it allows unknown members it still accepts valid profiles, but it does not enforce these members. Updating it is pending.
+- **B.10 Extended GPU members are required.** The reference Rust types require every non-`Option` GPU device member (6.4), so a profile written to the older, shorter device layout (only `name`, `vram_bytes`, `pcie_info`) is rejected by the server. The JSON Schema (`schema/hardware-profile.v0.schema.json`) lists the same members as required (`driver_name`, `driver_info` and `pcie_info` optional) and describes `browser`; a real probe output validates against it.
 - **B.11 `visible_vram_bytes`.** It is the size of a whole heap, not the size of the CPU-visible window; see 6.4.
 
 ## Annex C: change history
