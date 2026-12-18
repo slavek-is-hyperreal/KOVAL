@@ -165,6 +165,25 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         conn.execute("ALTER TABLE jobs ADD COLUMN cmake_args_json TEXT;", [])?;
     }
 
+    // Build metadata of a finished job (JSON document, NULL: none), e.g. what
+    // SWARog lowered and the host-side ISA scan.
+    let has_build_metadata = {
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)")?;
+        let mut rows = stmt.query([])?;
+        let mut exists = false;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name == "build_metadata_json" {
+                exists = true;
+                break;
+            }
+        }
+        exists
+    };
+    if !has_build_metadata {
+        conn.execute("ALTER TABLE jobs ADD COLUMN build_metadata_json TEXT;", [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -484,6 +503,20 @@ pub fn insert_job(
         params![id, token_id, project, git_ref, hardware_json, queued_at, job_type, pgo_source_job_id],
     )?;
     Ok(())
+}
+
+/// Stores the build metadata document of a job.
+pub fn set_job_build_metadata(conn: &Connection, id: &str, json: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE jobs SET build_metadata_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+/// The build metadata document of a job, `None` when it has none.
+pub fn get_job_build_metadata(conn: &Connection, id: &str) -> Result<Option<String>, rusqlite::Error> {
+    Ok(conn
+        .query_row("SELECT build_metadata_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 /// Stores the extra CMake arguments of a job (call after `insert_job`).

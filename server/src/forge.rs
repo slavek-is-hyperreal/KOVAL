@@ -293,9 +293,11 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
         "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
-        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
+        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR", "KOVAL_SWAROG",
     ];
-    const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_"];
+    // SWAROG_*: SWARog's opt-ins, target and report come only from the
+    // `[swarog]` table and the server (never through `env`).
+    const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_", "SWAROG_"];
     let upper = name.to_ascii_uppercase();
     upper == "PATH"
         || upper.starts_with("LD_")
@@ -655,6 +657,9 @@ mod tests {
                     ("LD_LIBRARY_PATH".to_string(), "/evil/lib".to_string()),
                     ("ld_audit".to_string(), "/evil/a.so".to_string()),
                     ("KOVAL_OIDC_ISSUER".to_string(), "https://evil".to_string()),
+                    ("SWAROG_ALLOW".to_string(), "aes-table".to_string()),
+                    ("swarog_lower_all".to_string(), "1".to_string()),
+                    ("SWAROG_REPORT".to_string(), "/elsewhere".to_string()),
                 ].into_iter().collect()),
                 ..Default::default()
             }],
@@ -662,7 +667,7 @@ mod tests {
         };
         let build = build_config(&hardware, &config);
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
-        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER"] {
+        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT"] {
             assert!(!build.env.contains_key(k), "{k} must be blocked");
         }
     }
@@ -779,6 +784,7 @@ mod tests {
                 project: "https://example.invalid/p",
                 resolved_commit: "abc",
                 rustflags: &b.rustflags,
+                swarog: "",
                 features: vec![],
                 env: Default::default(),
                 hardware: crate::cache::normalize_hardware(hw),

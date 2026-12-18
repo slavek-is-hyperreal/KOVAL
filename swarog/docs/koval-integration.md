@@ -1,0 +1,239 @@
+# SWARog in Koval's C/C++ builds
+
+Dated 2026-12-18. Roadmap step 2 of "SWARog integration" (`docs/roadmap.md`): the
+C/C++ guest image runs SWARog through `clang -fpass-plugin`, the host checks the
+returned binaries against the target profile, and the job's metadata records what
+was lowered. Code: `server/src/swarog.rs`, `server/src/worker.rs` (`build_c_in_vm`),
+`deploy/firecracker/guest-build-c.sh`, `deploy/images/build-c-image.sh`,
+`swarog/lib/SWARogLower.cpp` (report).
+
+## 1. The plugin in the guest image
+
+- The C/C++ image is Debian 13 (trixie) with clang 19 from Debian. A pass plugin
+  only loads into the LLVM it was built against, so the plugin is built **inside
+  the image build**, against Debian's `llvm-19-dev` (shared `libLLVM-19.so`), with
+  the image's own g++ and cmake. It is not a separate artifact copied in.
+- `deploy/images/build-c-image.sh` builds the image with `mmdebstrap --mode=unshare`
+  only (no chrootless, fakechroot or sudo). It takes the committed `swarog/` tree at
+  `HEAD` (`git archive`; a dirty `swarog/` is refused), so the recorded commit is
+  exactly what was built.
+- **Pinned versions.** The build fails unless `clang-19`, `llvm-19-dev` and
+  `libllvm19` are exactly `LLVM_PKG_VERSION` (default `1:19.1.7-3+b1`). `SNAPSHOT=`
+  takes both mirrors from snapshot.debian.org, so the package set can be
+  reproduced; without it the live archive is used and the `.packages` file
+  records what went in.
+- **Archive keys.** Only the two RSA-4096 trixie automatic signing keys are used
+  (archive `04B5 4C3C DCA7 9751 B16B C6B5 2256 29DF 75B1 88BD`, security
+  `5E04 A1E3 223A 19A2 0706 E20F 9904 613D 4CCE 68C6`). Their fingerprints and
+  algorithms are checked against the given keyring. The Ed25519 "Stable Release
+  Key 13" is left out because 256-bit curves are treated as broken
+  (`docs/roadmap.md`). trixie's `InRelease` carries signatures from both kinds of
+  key.
+- Inside the image build the plugin is compiled, and a smoke test runs at -O0 and
+  -O2: the `cmake-avx2` fixture kernel through the wrapper for `ivybridge`, then
+  `check-isa.sh`, which must report 0 instructions outside Ivy Bridge, and the
+  report must list `llvm.x86.avx2.permd`. Then SWARog's `ctest` runs without Intel
+  SDE and without the mutation test (`SWAROG_CTEST=0` skips it). Any failure stops
+  the image build.
+- In the image:
+  - `/usr/lib/koval/swarog/SWARogLower-llvm19.so` is the plugin.
+  - `/usr/lib/koval/swarog/bin/cc` and `c++` are wrappers that exec `clang-19` or
+    `clang++-19` with `-fpass-plugin=...` and `-Wno-unused-command-line-argument`
+    (the plugin flag is unused when linking).
+  - `/etc/koval/swarog.json` records the SWARog version, commit, `git archive`
+    sha256, the LLVM version and package, the plugin's sha256 and the smoke-test
+    result.
+- Output: `koval-c-swarog-<commit12>-trixie.squashfs`, with `.sha256`, `.packages`,
+  `.swarog.json` and `.keys` files. Every image gets a new name, and an existing
+  file is never overwritten. The coordinator or owner installs the image and
+  switches `KOVAL_FC_ROOTFS_C`.
+
+**Why a wrapper and not only `CFLAGS`.** Plain Makefiles that set `CFLAGS = ...` and
+CMake projects that overwrite `CMAKE_C_FLAGS` drop flags from the environment. A
+compiler named by `CC`/`CXX` reaches every compilation that honours them. Putting
+the plugin flag in `CFLAGS` as well would load the plugin twice, so it is only in
+the wrapper. A project that hard-codes `gcc` escapes both approaches. The host scan
+(section 4) catches that case.
+
+## 2. When SWARog is applied
+
+```toml
+[swarog]
+enable = "auto"            # default; or true / false
+on_violation = "warn"      # default for "auto"; "error" is the default for enable = true
+allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table
+```
+
+| `enable` | Build | Host ISA scan | Binaries outside the target |
+|---|---|---|---|
+| `false` | as before SWARog (gcc unless PGO or `CC`) | none | not checked (the behaviour before step 2) |
+| `"auto"` (default) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build scan clean → it is the artifact; otherwise the plain build is returned with a warning (`on_violation = "warn"`) or the job fails with `KV-B0002` (`"error"`) |
+| `true` | clang + SWARog from the start | yes | `KV-B0002` unless `on_violation = "warn"` |
+
+The rule is simple and predictable: **auto never changes a build that already fits
+the target.** The task suggested "auto = always run the pass, it is a no-op where the
+target has the feature". That is not true in two ways, so it was not adopted:
+
+1. SWARog rewrites the target features of every function, including functions
+   compiled with `__attribute__((target("avx2")))` behind a CPUID dispatch. An
+   intrinsic without a lowering (about 1000 AVX-512 ones) is then a hard error.
+   Multi-variant code such as ggml's would stop building.
+2. The plugin needs clang, so "always" would switch every C build from gcc to
+   clang. That changes documented results: the llama.cpp measurement in
+   `docs/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
+
+The cost of `auto` is a second VM build, and only for projects whose first build
+does not fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and
+the optimized build must use the same compiler, so use `enable = true` for them. The
+default for `auto`'s `on_violation` is `warn` because code behind a CPUID check is
+legitimate and was accepted before. Changing that default is an open decision for
+the owner.
+
+**Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
+variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
+against the four the pass knows.
+
+**Numeric results.** Lowerings are exact by default. FMA is lowered through an exact
+integer fused multiply-add with the SDM's NaN rules, never `a*b+c`. Every SWARog
+build adds `-ffp-contract=off` (unless the project chose a mode), so clang does not
+contract `a*b+c` differently from gcc. Known inexact cases, as listed in
+`swarog/README.md`:
+
+- The FMA lowering always rounds to nearest even (MXCSR.RC is ignored), and
+  MXCSR.DAZ is not modelled.
+- Exception flags are not reproduced.
+- NaN payloads of `dpps` are outside the exactness claim.
+- The opt-ins (`aes-table` is not constant time; `rtm-abort`, `clflush-nop` and
+  `rdtscp-lfence` approximate behaviour) are only applied when listed in `allow`,
+  and the pass prints a warning for each use.
+
+## 3. Flags and the target
+
+- **Guest environment of a SWARog build:**
+  - `KOVAL_SWAROG=1`.
+  - `CC=/usr/lib/koval/swarog/bin/cc` and `CXX=.../c++`.
+  - `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES=+f1,+f2,...`.
+  - `SWAROG_ALLOW` (only when `allow` is non-empty).
+
+  The guest script sets `SWAROG_REPORT` itself. `CFLAGS`, `CXXFLAGS` and `LDFLAGS`
+  stay what they were (the default `-m` set from the profile and the rules), plus
+  `-ffp-contract=off`. CMake, autotools and Makefiles all pick up `CC`/`CXX` from the
+  environment.
+- **Feature set** (`swarog::target_features`):
+  - It starts from the `hwdefaults` features, the same set that becomes the
+    `-m` flags, in LLVM spelling: `bmi1` becomes `bmi` and `pclmulqdq` becomes
+    `pclmul`. With the hwdefaults spelling, LLVM would ignore the feature and SWARog
+    would lower BMI and PCLMUL that the target has.
+  - It adds the system and newer SIMD features the profile reports but `hwdefaults`
+    does not turn into `-m` flags: `rdrnd`, `rdseed`, `xsave*`, `fsgsbase`, `cx16`,
+    `sahf`, `adx`, `clflushopt`, `clwb`, `rtm`, `prfchw`, `rdpid`, `movdir*`,
+    `invpcid`, `gfni`, `vaes`, `vpclmulqdq`, `avxvnni` and the AVX-512 extensions.
+    Each is added only when its prerequisites are present.
+  - Why the superset: the pass must know everything the CPU can execute, so that
+    for example `_rdrand32_step` on an Ivy Bridge stays native instead of hitting
+    the RDRAND hard error. The `-m` set, which is what the compiler is asked to use,
+    does not change.
+- **Pass position.** The pass runs at pipeline start (`registerPipelineStartEPCallback`),
+  at -O0 and at -O2. Both levels are covered by SWARog's own tests and by the image
+  smoke test. With `-flto` it runs in the pre-link compile.
+
+## 4. Verification after the build
+
+The guest is untrusted: the build runs project code as root in the VM. The verdict
+therefore comes from the **host**:
+
+- `swarog::scan_elf` decodes every executable section of every returned ELF file
+  with `iced-x86`, a pure-Rust decoder (MIT licence). Each instruction's CPUID
+  features are compared with the profile's flags.
+- No external disassembler runs on the untrusted binary. ELF parsing is
+  bounds-checked, and files over 512 MiB or that are not x86 ELF are skipped.
+- Baseline x86-64 is always allowed, and so are hint-space encodings that execute
+  as NOPs on older CPUs (`endbr64`, CET shadow-stack hints, bnd and xacquire
+  prefixes).
+- `tzcnt` (F3 0F BC) on a target without BMI1 is counted separately and not as a
+  violation, as `check-isa.sh` does: LLVM emits it as `rep bsf`, which matches BSF
+  for nonzero input. `lzcnt` without LZCNT is a violation, because it runs as `bsr`
+  and gives a different result.
+- Violations are counted per mnemonic. The first 20 are listed with their address,
+  instruction, the missing feature and the enclosing function (from `.symtab`).
+- Errors start with a stable code (`core/src/error.rs`, `koval explain`):
+  - `KV-B0002 isa_violation`: binaries outside the target.
+  - `KV-B0003 swarog_failed`: SWARog cannot be applied (no plugin in the image, or
+    the project sets `CC`) or refused an intrinsic. A failed SWARog build whose log
+    contains `swarog:` lines gets this code.
+
+Blind spots: the scan is a linear sweep, so data inside `.text` can decode as
+anything; such bytes are counted as `undecodable`. Shared libraries the binary loads
+at run time are not scanned. Only files the job returns are scanned.
+
+## 5. Metadata and the cache key
+
+- **Pass report.** `SWAROG_REPORT=<dir>` (also `-swarog-report=<dir>`) makes the pass
+  write one JSON file per module, so parallel compilations never share a file
+  (`O_EXCL`, `<pid>-<n>.json`). A failed write is a fatal error. Contents:
+  - `schema`, `swarog` (version, 0.5), `commit`, `llvm`, `source`, `target_cpu`,
+    `target_features` and `allow`.
+  - Per user function: `intrinsics` (`intrinsic`, `action` = `lowered` /
+    `lowered-optin:<key>` / `native`, `count`) and `dropped_features` (ISA features
+    removed from the function). Header wrappers are folded into their callers.
+- **Getting the reports out.** The guest copies them to `$OUT/.koval-swarog/`. The
+  extractor brings them out with the outputs. They are not packed into the artifact,
+  because only top-level files are.
+- **Reading the reports.** The host reads them with limits: 20000 files, 4 MiB
+  each, 64 MiB in total, strict schema. It aggregates them as **guest claims**
+  (`guest_report`); they never decide whether a build passes or fails.
+- **Job metadata** (new column `jobs.build_metadata_json`) is returned by
+  `GET /build/{id}/status` as `build_metadata`:
+
+  ```json
+  {"schema": 1, "swarog": {
+     "policy": {"enable": "auto", "allow": [], "on_violation": "warn"},
+     "applied": true, "decision": "auto: ... rebuilt with SWARog, scan clean",
+     "plugin": {"swarog_version": "0.5", "commit": "...", "llvm_version": "19.1.7", "plugin_sha256": "...", ...},
+     "target_cpu": "x86-64", "target_features": ["aes", "avx", ...],
+     "scan": [{"file": "avx2_demo", "instructions": 1234, "outside": 0, ...}],
+     "scan_without_swarog": [{"outside": 25, "by_mnemonic": {"vpermd": 1, ...}, ...}],
+     "guest_report": {"modules": 3, "intrinsics": [{"intrinsic": "llvm.x86.avx2.permd", "action": "lowered", "count": 1}, ...]},
+     "warnings": []}}
+  ```
+
+  - `plugin` comes from the image manifest, which the host reads out of the
+    squashfs with `unsquashfs -cat`. The image is trusted. Nothing here comes from
+    the guest.
+  - When SWARog was applied, the same document is also packed into the artifact as
+    `koval-swarog.json`. A build output file with that name is refused.
+  - A cache hit carries the metadata of the original job.
+- **Cache key.** `CACHE_KEY_VERSION` is 4, with a new `swarog` field: the policy,
+  the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
+  (version, commit, LLVM, sha256). The image digest was already in the key.
+
+## 6. Tests
+
+- **Unit tests, `server/src/swarog.rs`:** policy parsing and refusals, the Ivy Bridge
+  and Haswell feature sets in LLVM spelling, the plan and cache string (every input
+  changes the string), and the scanner on handmade ELF files (AVX2 on Ivy Bridge
+  with the function named, tzcnt and lzcnt, non-ELF and truncated files). Also report
+  aggregation with limits.
+- **Other unit tests:** the `SWAROG_*` env block (`forge.rs`), the cache key
+  (`cache.rs`) and the cache hit carrying the metadata (`worker.rs`).
+- **SWARog:** `optin` group checks for the report at -O0 and -O2, and a hard error
+  when the report directory is not writable.
+- **VM end to end** (`worker.rs`, `test_build_c_swarog_in_vm`, behind `KOVAL_TEST_FC=1`):
+  the `cmake-avx2` fixture, an AVX2 kernel compiled with `-mavx2` and with no
+  fallback, built for an Ivy Bridge profile. Results are in section 7.
+
+## 7. Results
+
+See the section "End to end on 2026-12-18" below; it is filled in from the actual
+run.
+
+## Open decisions (owner)
+
+- Whether `auto` keeps defaulting to `on_violation = "warn"` (no regression for
+  CPUID-dispatch code) or moves to `"error"` once projects have adapted.
+- PGO jobs under `auto` are not rebuilt with SWARog.
+- The scan covers the returned files only. Statically linked third-party archives
+  are included because they are in the binary; dynamically loaded libraries are not.
+- `x86-64` + explicit features as the SWARog target: KHP has no CPU model name in
+  LLVM spelling. A `-march`-style name would let LLVM's scheduling model match the
+  CPU; `-mtune=generic` is what Koval uses today anyway.

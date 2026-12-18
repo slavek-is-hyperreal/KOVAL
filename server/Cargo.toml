@@ -20,6 +20,7 @@ tower-http = { version = "0.5", features = ["fs", "trace"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 hmac = "0.12"
 jsonwebtoken = { version = "9.3", default-features = false }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "fast_fmt"] }
 
 [dev-dependencies]
 ring = "0.17"
