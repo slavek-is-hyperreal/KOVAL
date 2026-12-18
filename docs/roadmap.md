@@ -41,6 +41,14 @@ The current version of each decision; the date is when it was last changed.
 
 **Security and supply chain**
 
+- **Git submodules are opt-in, depth capped by the admin** (2026-12-18):
+  `[source] submodules = true` in `koval.toml` (default off), with
+  `submodule_depth` (default 1) up to `KOVAL_MAX_SUBMODULE_DEPTH` (default 3,
+  set by the server admin). Fetched on the host in the fetch phase at the
+  commits the parent pins, every URL under the same https-only rule as
+  project URLs, `update` commands refused, each submodule recorded in the
+  provenance and the cache key.
+
 - **Sandbox** (2026-12-17): every build in its own Firecracker microVM via
   the jailer, no network during the build, dependencies fetched beforehand
   in a separate controlled phase, one output channel with size limits and
@@ -106,6 +114,17 @@ The current version of each decision; the date is when it was last changed.
   allowing approximation.
 
 **SWARog** (2026-12-18)
+
+- **ISA exceptions only with reason and expiry** (2026-12-18): the default
+  stays `on_violation = "error"`. A project may accept findings in named
+  files with `[[swarog.exception]]` (file glob, allowed features), and the
+  server refuses an entry without both `reason` and `until`. `until` is a
+  date or a roadmap item; the one in use is "until `swarog doctor`
+  recognises CPUID guards (Binary insight 1)". Covered findings are warnings
+  recorded with their reason and until; an expired date is an error
+  (`KV-B0004`). The exception exists because the scan cannot see CPUID
+  guards (for example the `lzcnt` in bitnet.cpp's miniaudio); it should
+  disappear when Binary insight item 1 marks sites `guarded`.
 
 - Hard lowerings may be written as Rust `no_std` helpers shipped as LLVM
   bitcode (one build per LLVM major with the Rust release on that major),
@@ -220,6 +239,8 @@ search; **profiles sampled on the target machine** (DCPI 1997 → AutoFDO)
 feeding PGO and BOLT-style code layout (Pettis–Hansen).
 
 ### SWARog integration
+
+Exceptions (`[[swarog.exception]]`, 2026-12-18): until `swarog doctor` can tell a CPUID-guarded site from an unguarded one (Binary insight item 1), a project can accept named, reasoned, expiring exceptions to the host ISA scan. They are a stopgap: when guard detection lands, the scan should use it and the exceptions should be removed.
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
@@ -384,7 +405,10 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    binary and its whole library closure, after a crash, or in source/IR;
    locate them (function, file, line), classify them with SWARog's table,
    mark each site `guarded` / `unguarded` / `unknown` (CPUID dispatch), and
-   advise as data. Confirmation by a run under Intel SDE. Also as
+   advise as data. Confirmation by a run under Intel SDE. **This item
+   retires the `[[swarog.exception]]` stopgap**: the host scan can then pass
+   a `guarded` site itself, and the exceptions (each with an `until` naming
+   this item) should be removed. Also as
    `koval doctor <binary>` with the machine's hardware profile as target.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus

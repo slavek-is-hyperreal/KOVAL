@@ -228,7 +228,9 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions.
     - `scan_without_swarog`: the scan of the plain build when it was rebuilt.
     - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
+    - `exceptions`: findings accepted by `[[swarog.exception]]` (file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
     - `warnings`.
+  - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
 
     See `swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
   ```json
