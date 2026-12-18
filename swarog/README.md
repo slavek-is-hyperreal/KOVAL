@@ -27,21 +27,23 @@ Rules of the game:
 
 ## How it works
 
-SWARog is an LLVM 18 new-pass-manager plugin, `SWARogLower` (`swarog/lib/SWARogLower.cpp`, pass name `swarog-lower`).
+SWARog is an LLVM new-pass-manager plugin, `SWARogLower` (`swarog/lib/SWARogLower.cpp`, pass name `swarog-lower`), built once per LLVM major from one source: `SWARogLower-llvm<major>.so`. Tested on LLVM 18, 19 and 23 (see [Build and test](#build-and-test) and [docs/llvm-versions.md](docs/llvm-versions.md)). A plugin only loads into clang/opt of the major it was built for.
 
 ```bash
-# C / C++: as a clang pass plugin
-SWAROG_TARGET_CPU=ivybridge clang-18 -O2 -mavx2 -fpass-plugin=SWARogLower.so -c kernel.c
+# C / C++: as a clang pass plugin (here LLVM 18 from the Debian/Ubuntu packages)
+SWAROG_TARGET_CPU=ivybridge clang-18 -O2 -mavx2 -fpass-plugin=SWARogLower-llvm18.so -c kernel.c
 
 # On IR or bitcode
-opt-18 -load-pass-plugin=SWARogLower.so -passes=swarog-lower \
+opt-18 -load-pass-plugin=SWARogLower-llvm18.so -passes=swarog-lower \
        -swarog-target-cpu=ivybridge in.ll -S -o out.ll
 
 # Rust: stable rustc cannot load pass plugins, so go through bitcode
 rustc --emit=llvm-bc -C opt-level=2 ...   # Rust's LLVM major must equal the plugin's
-opt-18 -load-pass-plugin=SWARogLower.so -passes=swarog-lower in.bc -o lowered.bc
+opt-18 -load-pass-plugin=SWARogLower-llvm18.so -passes=swarog-lower in.bc -o lowered.bc
 llc-18 -mcpu=ivybridge lowered.bc
 ```
+
+With another LLVM, use its `bin/clang`, `bin/opt`, `bin/llc` and `SWARogLower-llvm<major>.so`.
 
 Configuration (environment variables; each also has a command-line option for `opt`):
 
@@ -56,7 +58,7 @@ Configuration (environment variables; each also has a command-line option for `o
 
 `-swarog-verbose` prints each lowered intrinsic. `-swarog-list-classes` (class counts), `-swarog-list-table` (the lowering-table keys) and `-swarog-list-features` (class and required feature spec of every `llvm.x86.*` name) print their listing and exit; `-swarog-strip-features` (default on) controls the target-feature rewrite. Hidden `-swarog-debug-*` options exist only for the mutation tests.
 
-**Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18 omits for Westmere through Broadwell and Silvermont).
+**Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18, 19 and 23 omit for Westmere through Broadwell and Silvermont).
 
 **Classification.** Every `llvm.x86.*` intrinsic is classified in one data-driven table as native-only (needs the feature), hard error, opt-in, or lowered (has a semantics-table entry). The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries (`-swarog-list-table`; the report itself is a dated snapshot, see its header). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
 
@@ -68,9 +70,17 @@ Nothing is accepted on reading the manual alone:
 - **ISA scans.** `tools/check-isa.sh` (objdump based) and `tools/scan-asm.sh` / `scan-asm.py` (Intel XED against a target chip) check every lowered binary for instructions the target lacks; a source mode finds hand-written inline asm, `.S` files, perlasm and Rust `asm!` that the IR pass cannot see. Known blind spots (for example `rep bsf` printed as `tzcnt`) are documented and tested.
 - **Mutation tests.** `test/run-mutation.sh` deliberately breaks the pass (wrong CRC polynomial, broken `pcmpstr` aggregation, dropped `-sse`, `bextr` length off by one, `bzhi` index, `pdep` bit order, S-box bit flip, ShiftRows direction, wrong SHA rotate, swapped `pclmul` halves, a branching clmul, cmp predicate reduced to imm[2:0], `vcvtps2ph` ignoring MXCSR.RC, FMA NaN priority and rounding errors, a dropped feature rule, ...; 27 numbered mutations) and requires the tests to notice, each with a control that passes.
 - **Constant-time checker** (`-swarog-ct-check`) for the crypto helpers: a taint walk that rejects secret-dependent branches, selects, addresses, shift amounts and divisions, run after lowering and after the full `O2` pipeline, plus a machine-code check of the final AES and SHA helpers (no conditional jump, no indexed memory operand). It is tested on bad code. It does not claim per-microarchitecture timing proofs.
-- **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with clang 18 and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)). `doccheck.py --check` is also a test (`table/doccheck`, needs `SWAROG_DOC_CACHE`).
+- **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with the clang headers of the LLVM under test and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)). `doccheck.py --check` is also a test (`table/doccheck`, needs `SWAROG_DOC_CACHE`).
 
-Latest numbers (2026-12-18, `dev` after the fixes, LLVM 18, Intel SDE 10.17): the full matrix (`test/run-tests.sh`) reports 6486 checks, 0 failures (6223 of them equivalence checks against the oracle); 2 checks are skipped when no ggml object and no `SWAROG_DOC_CACHE` are given. `ctest` has 14 tests and all 14 pass, with SDE and (for the parts that need no SDE) without it. Checks per group: `fp` 2651, `crypto` 775 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 35 (with the doc cache), `feat` 17, `neg` 12, `strip` 12, `optin` 5, `scan` 5 (1 skipped), `equiv` 924 (AVX2 equivalence), plus the SSE4 and BMI groups (CRC32C 105, `pcmpstr` 896, SSE4.1 224, BMI/TBM 690). Mutation checks 1 to 27: all detected, none skipped. These counts are a snapshot and change whenever tests are added.
+Latest numbers (2026-12-18, after the port to LLVM 19 and 23, Intel SDE 10.17, with the doc cache): `ctest` has 14 tests and all 14 pass on every tested LLVM, with SDE and (for the parts that need no SDE) without it; mutation checks 1 to 27 are all detected, none skipped.
+
+| LLVM | checks with SDE (failures, skipped) | equivalence | without SDE | mutations |
+|---|---|---|---|---|
+| 18.1.3 (Debian/Ubuntu) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
+| 19.1.7 (release binaries) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
+| 23.1.8 (release binaries) | 6556 (0, 1) | 6258 | 230 (0, 22) | 27/27 |
+
+The one skipped check needs a ggml object. Checks per group (18 and 19; 23 differs only in `bmi`, 742, because pdep/pext are generic IR there, see [docs/llvm-versions.md](docs/llvm-versions.md)): `fp` 2652, `crypto` 782 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 38, `feat` 20, `neg` 12, `strip` 12, `optin` 5, `scan` 5 (1 skipped), `equiv` 960 (959 AVX2 equivalence), `sse4` 1229 (CRC32C 105, `pcmpstr` 896, SSE4.1 224 equivalence), `bmi` 732 (BMI/TBM 690 equivalence). These counts are a snapshot and change whenever tests are added.
 
 ## Stages
 
@@ -107,7 +117,7 @@ Limitations:
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is a 64-iteration loop; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see inline assembly; use `scan-asm src`.
-- The pass currently targets LLVM 18 only.
+- Tested on LLVM 18, 19 and 23 only; 16, 17 and 20 to 22 are not tested yet (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [docs/fixes-2026-12.md](docs/fixes-2026-12.md); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
 
@@ -125,7 +135,7 @@ Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [docs/doccheck-
 A long-running hobby project spread over months; quality over speed.
 
 1. Stage 4 crypto (done).
-2. **Split the pass into per-family modules** (`lib/families/<family>.cpp` with one registration table, plus per-family test files) so that several contributors or agents can work in parallel. At the same time **port to LLVM 16 to 23**: one source with version guards, one plugin build per LLVM major, and the full test matrix per version.
+2. **Split the pass into per-family modules** (`lib/families/<family>.cpp` with one registration table, plus per-family test files) so that several contributors or agents can work in parallel. At the same time **port to LLVM 16 to 23**: one source with version guards, one plugin build per LLVM major, and the full test matrix per version. LLVM 19 and 23 are done (2026-12-18, [docs/llvm-versions.md](docs/llvm-versions.md)); 16, 17 and 20 to 22 remain.
 3. **Work list from the official documentation** (`tools/doccheck/`): the Intel Intrinsics Guide, the SDM and the AMD APM.
 4. **Doc-driven work packages** cut by family and operation, sized by weight: simple (saturating arithmetic, compares, min/max, logic) about 25 per package; medium (pack/unpack, in-lane shuffles, variable shifts, conversions) 10 to 15; hard (`pcmpistr`, cross-lane permutes, gather/scatter, AVX-512 masking with zeroing, VNNI, AES) 2 to 5. A package is done when the semantics are cited from the SDM/APM, edge cases are listed, SDE-oracle equivalence holds on every rung and every LLVM version, there is at least one mutation check, and ISA scans are clean.
 5. **Priority:** what llama.cpp, ggml and bitnet.cpp use first, then the rest of AVX2, then the core AVX-512 families. Stage 5 adds the lower SIMD rungs for the Pentium M and an AVX-512 subset.
@@ -134,26 +144,29 @@ A long-running hobby project spread over months; quality over speed.
 
 ## Build and test
 
-Requirements: LLVM 18 development packages (`opt-18`, `llc-18`, `clang-18`, `llvm-18-dev`), CMake 3.16 or newer, a C++17 compiler, Python 3, `objdump`. Optional: Intel SDE (download it yourself; it is not stored here) for the oracle tests.
+Requirements: an LLVM with its CMake files, `clang`, `opt`, `llc`, `llvm-tblgen` and `llvm-config` (tested: the Debian/Ubuntu LLVM 18 packages `llvm-18-dev`, `clang-18`; the official LLVM 19.1.7 and 23.1.8 release binaries), CMake 3.16 or newer, a C++17 compiler, Python 3, `objdump`. Optional: Intel SDE (download it yourself; it is not stored here) for the oracle tests.
+
+One build directory per LLVM major; `LLVM_DIR` selects the LLVM, and the tests of that build use the clang/opt/llc/llvm-tblgen of the same LLVM (never a mix):
 
 ```bash
 cd swarog
-cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake -S . -B build-llvm18 -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
+cmake -S . -B build-llvm23 -DLLVM_DIR=$LLVM23/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
+cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
+ctest --test-dir build-llvm23 --output-on-failure
 ```
 
 Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (14 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp`, plus `swarog-mutation` (mutation checks 1 to 27). To run one group directly:
 
 ```bash
-PLUGIN=build/SWARogLower.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
+LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
 ```
 
-Environment used by the tools: `PLUGIN` (path to `SWARogLower.so`), `SDE`, `WORK` (scratch directory), `CLANG`, `SWAROG_XED_DIR` (a clone of Intel XED for `scan-asm`), `SWAROG_DOC_CACHE` (download directory for `doccheck`). Several steps are CPU-heavy; do not run them on a busy shared machine. The Rust matrix needs a private rustup home with a Rust whose LLVM major equals the plugin's; see [rust-matrix/README.md](rust-matrix/README.md).
+Environment used by the tools: `LLVM_BIN` (bin directory of the LLVM; without it the scripts use `clang-18`, `opt-18`, ...; see `test/llvm-env.sh`), `PLUGIN` (default `build/SWARogLower-llvm<major>.so`), `SDE`, `WORK` (scratch directory), `CLANG`/`OPT`/`LLC` (single-tool overrides, must be the same major), `SWAROG_XED_DIR` (a clone of Intel XED for `scan-asm`), `SWAROG_DOC_CACHE` (download directory for `doccheck`). Several steps are CPU-heavy; do not run them on a busy shared machine. The Rust matrix needs a private rustup home with a Rust whose LLVM major equals the plugin's; see [rust-matrix/README.md](rust-matrix/README.md).
 
 ## References
 
-The repository **cites** Intel and AMD documents and never stores them (no PDFs, no XML, no copied pseudocode). They are downloaded at run time by `tools/doccheck/doccheck.py`, which prints their hashes. Sources, revisions and the citation index are in [docs/references.md](docs/references.md): the Intel SDM, the Intel Intrinsics Guide data, the AMD64 APM, Intel XED, and LLVM 18's `IntrinsicsX86.td` and clang headers.
+The repository **cites** Intel and AMD documents and never stores them (no PDFs, no XML, no copied pseudocode). They are downloaded at run time by `tools/doccheck/doccheck.py`, which prints their hashes. Sources, revisions and the citation index are in [docs/references.md](docs/references.md): the Intel SDM, the Intel Intrinsics Guide data, the AMD64 APM, Intel XED, and the `IntrinsicsX86.td` and clang headers of each tested LLVM.
 
 The Boyar-Peralta depth-16 AES S-box circuit used for constant-time AES is from J. Boyar and R. Peralta, *A Small Depth-16 Circuit for the AES S-Box* (IFIP SEC 2012); the gate list was written out from the paper, not copied from licensed code (details in [stage4-crypto.md](docs/stage4-crypto.md)).
 
