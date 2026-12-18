@@ -205,5 +205,54 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   else echo "detected: $(grep -m1 VIOLATION ctm1.err | cut -c1-110)"; fi
 else echo "== mutations 13-18 SKIPPED (no SDE: AES/SHA/PCLMUL oracle needs it)"; fi
 
+# ---- fixes after stage 4: cmp predicates, vcvtps2ph rounding, FMA NaN rules ---------------
+# Oracle: fp_equiv.c natively on SDE Haswell (FMA through fixed 231 forms, -DFMA_ASM_ORACLE); the
+# lowered build is core2 code on SDE Merom. The unmutated control must equal the oracle.
+if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
+  FPFE="-mavx -mfma -mf16c -Wall -Wno-unused-function -Wno-unused-parameter -DITERS=4000"
+  # always rebuilt (a few seconds): a cached oracle from an older fp_equiv.c would break the control
+  $CLANG -O2 $FPFE -DFMA_ASM_ORACLE "$HERE/fp_equiv.c" -o fpm.oracle &&
+  prlimit --core=0 "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
+  $CLANG -O2 $FPFE -S -emit-llvm "$HERE/fp_equiv.c" -o fpm.ll
+  mutate_fp() { # opt flags...
+    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" fpm.ll -o fpm.bc 2> /dev/null &&
+    $CLANG -O2 fpm.bc -o fpm.bin -lm 2> /dev/null || return 2
+    prlimit --core=0 "$SDE" -mrm -- ./fpm.bin > fpm.out 2>/dev/null
+    DIFFS=$(diff fpm.oracle.out fpm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s fpm.out ] && [ -z "$DIFFS" ] && cmp -s fpm.oracle.out fpm.out
+  }
+  if mutate_fp; then echo "fp control: core2 lowering equals the oracle (ok)"; else echo "fp control FAILED: $DIFFS"; fail=1; fi
+  # expect_fmut <label> <allowed-regex> <must-differ-regex> <opt flags...>
+  expect_fmut() {
+    local label=$1 rx=$2 must=$3; shift 3
+    if mutate_fp "$@"; then echo "MUTATION NOT DETECTED ($label)"; fail=1; return; fi
+    if [ -z "$DIFFS" ]; then echo "mutation run failed to build/run ($label)"; fail=1; return; fi
+    local d bad=0 seen=0
+    for d in $DIFFS; do echo "$d" | grep -q -E "$rx" || bad=1; echo "$d" | grep -q -E "$must" && seen=1; done
+    if [ $bad = 1 ] || [ $seen = 0 ]; then echo "UNEXPECTED set of differing tests ($label): $DIFFS"; fail=1
+    else echo "detected ($label): $(echo $DIFFS | wc -w) differing tests, e.g. $(echo $DIFFS | cut -d' ' -f1-4)"; fi
+  }
+  CMPHI='^cmp_(ps|pd|ss|sd|ps256|pd256)_(8|9|1[0-5]|2[4-9]|3[01])$'
+  echo "== mutation 19: cmp predicate reduced to imm[2:0] (the old bug, now in the lowering)"
+  expect_fmut "cmp imm[2:0]" "$CMPHI" '^cmp_ps_8$' -swarog-debug-fp-mutation=1
+  echo "== mutation 20: cmp predicate >= 8 kept as a native SSE compare (immediate-dependent feature ignored)"
+  expect_fmut "cmp imm feature" '^cmp_(ps|pd|ss|sd)_(8|9|1[0-5]|2[4-9]|3[01])$' '^cmp_sd_24$' -swarog-debug-fp-mutation=2
+  echo "== mutation 21: vcvtps2ph imm bit 2 ignores MXCSR.RC"
+  expect_fmut "vcvtps2ph mxcsr" '^cvtps2ph(256)?_(4|5|7|12|255)_rc[123]$' '^cvtps2ph_4_rc1$' -swarog-debug-fp-mutation=3
+  echo "== mutation 22: vcvtps2ph imm 1..3 rounds to nearest even"
+  expect_fmut "vcvtps2ph directed" '^cvtps2ph(256)?_(1|2|3|9)_rc[0-3]$' '^cvtps2ph_1_rc0$' -swarog-debug-fp-mutation=4
+  FMAT='^(fm|fnm|contract)'
+  echo "== mutation 23: FMA without the NaN rules (plain llvm.fma, the old lowering)"
+  expect_fmut "fma no nan rules" "$FMAT" '^fmadd_ps$' -swarog-debug-fma-mutation=1
+  echo "== mutation 24: FMA NaN priority b before a"
+  expect_fmut "fma nan priority" "$FMAT" '^fmadd_ps$' -swarog-debug-fma-mutation=2
+  echo "== mutation 25: FMA negation of a NaN operand (no fneg look-through)"
+  expect_fmut "fma fneg" '^(fmsub|fnmadd|fnmsub|fmsubadd)' '^fnmadd_ps$' -swarog-debug-fma-mutation=3
+  echo "== mutation 26: FMA invalid result is the positive default NaN"
+  expect_fmut "fma default nan" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=4
+  echo "== mutation 27: exact FMA helper loses the sticky bit (rounding of the fused result)"
+  expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=5
+else echo "== mutations 19-27 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

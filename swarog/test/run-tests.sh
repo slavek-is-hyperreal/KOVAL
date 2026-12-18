@@ -9,7 +9,7 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG   clang binary                (default clang-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp
 #
 # Test groups are data driven. To add a stage, add a group function and one
 # line to GROUP_TABLE:
@@ -31,7 +31,7 @@ CLANG=${CLANG:-clang-18}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -224,6 +224,19 @@ EOS
   expect_error neg-rdtscp-pentium-m pentium-m "" "-O2 -m32 -ffreestanding" "$HERE/neg_rdtscp.c" \
     "cannot lower llvm.x86.rdtscp in function f_rdtscp.*\(target pentium-m\)"
   check "neg/rdtscp stays native on nehalem" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -c $HERE/neg_rdtscp.c -o neg_rdtscp_nhm.o && objdump -d neg_rdtscp_nhm.o | grep -q rdtscp"
+  # formerly report_fatal_error (stack dump): now the normal per-function diagnostic
+  cat > neg_fatal.c <<'EOS'
+#include <immintrin.h>
+__m256i f_cvt(__m256 a) { return _mm256_cvtps_epi32(a); }
+EOS
+  expect_error neg-cvtps2dq-pentium3 pentium3 "" "-mavx -O2 -m32 -ffreestanding" neg_fatal.c \
+    "cannot lower llvm.x86.avx.cvt.ps2dq.256 in function f_cvt.*: the lowering of cvtps2dq needs SSE2.*\(target pentium3\)"
+  cat > neg_ph.c <<'EOS'
+#include <immintrin.h>
+__m128i f_ph(__m128 a) { return _mm_cvtps_ph(a, 4); }
+EOS
+  expect_error neg-vcvtps2ph-mxcsr-i586 i586 "" "-mf16c -O2 -m32 -ffreestanding -D__MM_MALLOC_H" neg_ph.c \
+    "cannot lower llvm.x86.vcvtps2ph.128 in function f_ph.*: vcvtps2ph imm8 bit 2 .*needs MXCSR"
   # pcmpstr: an imm8 mode that is not implemented names the mode
   expect_error neg-pcmpstr-reserved core2 "" "-msse4.2 -O2" "$HERE/neg_pcmp_reserved.c" \
     "cannot lower llvm.x86.sse42.pcmpistri128 in function f_reserved.*imm8 bit 7 is reserved \(mode 0x8[cC] is not implemented\)"
@@ -525,6 +538,37 @@ run_table() {
     check "table/tblgen: intrinsic list from IntrinsicsX86.td is non-trivial" bash -c "[ \$(wc -l < $WORK/td_names.txt) -gt 1000 ]"
     check "table/tblgen: every table key is an IntrinsicsX86.td intrinsic" "$HERE/check-table-keys.sh" "$WORK/td_names.txt" "$WORK/table_keys.txt"
   else skip "table/tblgen" "llvm-tblgen-18 or Intrinsics.td missing"; fi
+  # exact feature per name (fixes after stage 4): the AVX-512 families by suffix, CRC32, VAES/VPCLMULQDQ
+  opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-features "$WORK/empty.ll" -disable-output 2> "$WORK/features.txt"
+  local kv
+  for kv in avx512.mask.cvtpd2qq.256=avx512dq+avx512vl avx512.mask.cvtpd2qq.512=avx512dq \
+            avx512.conflict.d.128=avx512cd+avx512vl avx512.dbpsadbw.512=avx512bw \
+            avx512.permvar.qi.256=avx512vbmi+avx512vl avx512.vpdpbusd.128='avx512vnni+avx512vl|avxvnni' \
+            avx512.vpdpbusd.512=avx512vnni avx512.vpmadd52h.uq.256='avx512ifma+avx512vl|avxifma' \
+            avx512.mask.cvtpd2ps=avx512f+avx512vl avx512.mask.cvtpd2ps.512=avx512f \
+            avx512.psrav.q.128=avx512f+avx512vl avx512.vpshufbitqmb.128=avx512bitalg+avx512vl \
+            avx512bf16.dpbf16ps.256=avx512bf16+avx512vl sse42.crc32.32.8=crc32 sse42.pcmpistri128=sse4.2 \
+            pclmulqdq=pclmul pclmulqdq.256=vpclmulqdq+avx pclmulqdq.512=vpclmulqdq+avx512f \
+            aesni.aesenc.256=vaes+avx aesni.aesenc.512=vaes+avx512f vgf2p8mulb.512=gfni+avx512f \
+            mmx.pavg.b=mmx+sse mmx.padd.q=mmx+sse2 sse.cvtpi2pd=sse2+mmx tdpbssd=amx-int8; do
+    check "table/feature ${kv%%=*} -> ${kv#*=}" grep -q -x -F "swarog-feature: ${kv%%=*} ${kv#*=}" <(sed 's/ Native / /; s/ Hard / /; s/ OptIn / /' "$WORK/features.txt")
+  done
+  check "table/every feature spec names known LLVM features (incl. the refined AVX-512 ones)" bash -c "! grep 'rule feature unknown' $WORK/classes.txt"
+  # a target with SSE4.2 but without the separate crc32 feature: CRC32 is lowered, not kept
+  # native (the backend cannot select it: "Cannot select")
+  printf '#include <immintrin.h>\nunsigned f(unsigned c, unsigned v) { return _mm_crc32_u32(c, v); }\n' > "$WORK/crc_feat.c"
+  check "table/crc32 on +sse4.2 without +crc32: lowered (no crc32 insn, no backend crash)" bash -c "SWAROG_TARGET_CPU= SWAROG_TARGET_FEATURES=+sse4.2,+cx8,+fxsr,+mmx,+x87,+sse2 $CLANG -fpass-plugin=$PLUGIN -O2 -msse4.2 -c $WORK/crc_feat.c -o $WORK/crc_feat.o 2> $WORK/crc_feat.err && ! objdump -d $WORK/crc_feat.o | grep -q -w crc32"
+  check "table/crc32 on nehalem stays native" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -msse4.2 -c $WORK/crc_feat.c -o $WORK/crc_nhm.o && objdump -d $WORK/crc_nhm.o | grep -q -w crc32"
+  # AVX512F-only target: a DQ+VL intrinsic is not "native" any more (before: kept, llc aborted)
+  printf '#include <immintrin.h>\n__m256i f(__m256d a) { return _mm256_cvtpd_epi64(a); }\n' > "$WORK/dq.c"
+  expect_error table-avx512dq-on-knl knl "" "-mavx512dq -mavx512vl -O2" "$WORK/dq.c" \
+    "cannot lower llvm.x86.avx512.mask.cvtpd2qq.256 in function f .*: target lacks avx512dq\+avx512vl"
+  # doc cross-check: zero FEATURE-MISMATCH, every non-exact name justified (needs the Intel guide file)
+  local DC=${SWAROG_DOC_CACHE:-}
+  if [ -n "$DC" ] && [ -f "$DC/data-latest.xml" ]; then
+    check "table/doccheck --check: 0 FEATURE-MISMATCH, every non-EXACT feature justified" \
+      env SWAROG_PLUGIN="$PLUGIN" python3 -I "$ROOT/tools/doccheck/doccheck.py" --check
+  else skip "table/doccheck --check" "SWAROG_DOC_CACHE/data-latest.xml missing"; fi
 }
 
 # ---------------------------------------------------------------- crypto group
@@ -608,6 +652,26 @@ run_crypto() {
   swarog_cc ivybridge "" -O2 -maes -mpclmul -mvaes -mvpclmulqdq -mavx2 -c "$HERE/crypto_inventory_v.c" -o "$B/ivb-v.o" 2> /dev/null
   # (Ivy Bridge has AVX: the 128-bit forms that stay native are VEX encoded, vaesenc / vpclmul..dq on xmm)
   check "crypto/ivybridge: 256-bit VAES/VPCLMUL lowered (no ymm/zmm vaes*/vpclmul*), 128-bit stays native (vaesenc xmm)" bash -c "! objdump -d $B/ivb-v.o | grep -P '\\tv(aes|pclmul)[a-z0-9]*\\s.*[yz]mm' && objdump -d $B/ivb-v.o | grep -q -P '\\tvaesenc\\s.*xmm' && objdump -d $B/ivb-v.o | grep -q -P '\\tvpclmul[a-z0-9]*\\s.*xmm'"
+  # the opt + llc path (as in rust-matrix): 256/512-bit VPCLMULQDQ / VAES must be lowered or
+  # refused by the pass, never reach llc on a CPU without them ("Do not know how to split")
+  cat > "$B/vwide.ll" <<'EOS'
+declare <4 x i64> @llvm.x86.pclmulqdq.256(<4 x i64>, <4 x i64>, i8 immarg)
+declare <8 x i64> @llvm.x86.pclmulqdq.512(<8 x i64>, <8 x i64>, i8 immarg)
+declare <4 x i64> @llvm.x86.aesni.aesenc.256(<4 x i64>, <4 x i64>)
+declare <8 x i64> @llvm.x86.aesni.aesenc.512(<8 x i64>, <8 x i64>)
+define <4 x i64> @c256(<4 x i64> %a, <4 x i64> %b) #0 { %r = call <4 x i64> @llvm.x86.pclmulqdq.256(<4 x i64> %a, <4 x i64> %b, i8 17) ret <4 x i64> %r }
+define <8 x i64> @c512(<8 x i64> %a, <8 x i64> %b) #1 { %r = call <8 x i64> @llvm.x86.pclmulqdq.512(<8 x i64> %a, <8 x i64> %b, i8 1) ret <8 x i64> %r }
+define <4 x i64> @e256(<4 x i64> %a, <4 x i64> %b) #0 { %r = call <4 x i64> @llvm.x86.aesni.aesenc.256(<4 x i64> %a, <4 x i64> %b) ret <4 x i64> %r }
+define <8 x i64> @e512(<8 x i64> %a, <8 x i64> %b) #1 { %r = call <8 x i64> @llvm.x86.aesni.aesenc.512(<8 x i64> %a, <8 x i64> %b) ret <8 x i64> %r }
+attributes #0 = { "target-features"="+avx,+avx2,+pclmul,+aes,+vpclmulqdq,+vaes" }
+attributes #1 = { "target-features"="+avx512f,+evex512,+pclmul,+aes,+vpclmulqdq,+vaes" }
+EOS
+  for cpu in ivybridge haswell core2; do
+    if SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/vwide.ll" -o "$B/vwide.$cpu.bc" 2> "$B/vwide.$cpu.err" &&
+       prlimit --core=0 llc-18 -O2 -mcpu=$cpu -filetype=obj "$B/vwide.$cpu.bc" -o "$B/vwide.$cpu.o" 2>> "$B/vwide.$cpu.err"; then
+      check "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512 lowered (no ymm/zmm vpclmul/vaes)" bash -c "! objdump -d $B/vwide.$cpu.o | grep -P '\\tv(aes|pclmul)[a-z0-9]*\\s.*[yz]mm'"
+    else bad "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512" "$(grep -m1 -E 'split|swarog|LLVM ERROR' $B/vwide.$cpu.err)"; fi
+  done
   # escape hatch: an explicit -aes on an AES-NI CPU (e.g. a SKU with AES fused off) forces the software path
   SWAROG_TARGET_FEATURES="-aes" swarog_cc ivybridge "" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/ivb-noaes.o" 2> "$B/ivb-noaes.err"
   check "crypto/ivybridge with explicit -aes: no aes instruction (software path), pclmul still native" bash -c "test -s $B/ivb-noaes.o && ! objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?aes' && objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?pclmul'"
@@ -682,11 +746,55 @@ run_ct() {
   done
 }
 
+# ---------------------------------------------------------------- fp group
+# Fixes after stage 4: cmp predicates 8..31 without AVX, vcvtps2ph rounding modes and
+# MXCSR, FMA NaN rules (fp_equiv.c). Oracle: native AVX/FMA/F16C on SDE Haswell; the
+# FMA oracle uses fixed instruction forms (see fp_equiv.c, -DFMA_ASM_ORACLE).
+run_fp() {
+  local B="$WORK/fp"; mkdir -p "$B"
+  local FE="-mavx -mfma -mf16c -Wall -Wno-unused-function -Wno-unused-parameter"
+  local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
+  ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fp "$HERE/fp_equiv.c" "$FE" -hsw \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native" \
+    "x86-64-O2|x86-64|-O2|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "ivb-native|ivybridge|-O2|native" \
+    "hsw-lowerall-O2|haswell|-O2|-hsw" \
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4"
+  # predicates >= 8: lowered without AVX, native vcmpps with AVX; predicates < 8 stay native SSE
+  cat > "$B/cmpk.c" <<'EOS'
+#include <immintrin.h>
+__m128 swarog_cmpps(__m128, __m128, char) __asm__("llvm.x86.sse.cmp.ps");
+__m128 f_eq_uq(__m128 a, __m128 b) { return swarog_cmpps(a, b, 8); }
+__m128 f_lt_os(__m128 a, __m128 b) { return swarog_cmpps(a, b, 1); }
+__m128 f_ss_neq_oq(__m128 a, __m128 b) { return _mm_cmp_ss(a, b, 12); }
+EOS
+  swarog_cc core2 "" -O2 -mavx -c "$B/cmpk.c" -o "$B/cmpk-core2.o" 2> "$B/cmpk-core2.err"
+  check "fp/cmp core2: predicate 8/12 lowered (no cmp*ps with imm >= 8), predicate 1 stays cmpltps" bash -c "test -s $B/cmpk-core2.o && ! objdump -d $B/cmpk-core2.o | grep -q -E 'cmp(eq_uq|neq_oq)' && objdump -d $B/cmpk-core2.o | grep -q cmpltps"
+  check "fp/cmp core2: check-isa" "$CHECKISA" "$B/cmpk-core2.o" core2
+  swarog_cc ivybridge "" -O2 -mavx -c "$B/cmpk.c" -o "$B/cmpk-ivb.o" 2> /dev/null
+  check "fp/cmp ivybridge (AVX): vcmpeq_uqps and vcmpneq_oqss stay native" bash -c "objdump -d $B/cmpk-ivb.o | grep -q vcmpeq_uqps && objdump -d $B/cmpk-ivb.o | grep -q vcmpneq_oqss"
+  # the 256-bit compare below AVX is lowered, not an error
+  cat > "$B/cmp256.c" <<'EOS'
+#include <immintrin.h>
+__m256 swarog_cmpps256(__m256, __m256, char) __asm__("llvm.x86.avx.cmp.ps.256");
+__m256 f(__m256 a, __m256 b) { return swarog_cmpps256(a, b, 24); }
+EOS
+  check "fp/cmp x86-64: llvm.x86.avx.cmp.ps.256 is lowered" bash -c "SWAROG_TARGET_CPU=x86-64 $CLANG -fpass-plugin=$PLUGIN -O2 -mavx -c $B/cmp256.c -o $B/cmp256.o && $CHECKISA $B/cmp256.o x86-64"
+  # vcvtps2ph: every immediate builds for core2 (no fatal error), no vcvtps2ph left
+  cat > "$B/ph.c" <<'EOS'
+#include <immintrin.h>
+__m128i f1(__m128 a) { return _mm_cvtps_ph(a, 1); }
+__m128i f4(__m256 a) { return _mm256_cvtps_ph(a, 4); }
+EOS
+  if swarog_cc core2 "" -O2 -mf16c -c "$B/ph.c" -o "$B/ph.o" 2> "$B/ph.err"; then
+    check "fp/vcvtps2ph imm 1 and 4 (MXCSR) lowered for core2, reads MXCSR with stmxcsr, no libcall" bash -c "! objdump -d $B/ph.o | grep -q vcvtps2ph && objdump -d $B/ph.o | grep -q stmxcsr && ! objdump -dr $B/ph.o | grep -q -E 'call|R_X86_64_PLT32'"
+  else bad "fp/vcvtps2ph imm 1/4 build for core2" "$(head -c 300 $B/ph.err)"; fi
+}
+
 for g in $GROUPS_RUN; do
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
-    crypto) run_crypto ;; ct) run_ct ;;
+    crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

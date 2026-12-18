@@ -143,7 +143,10 @@ def llc(bc, cpu, o):
     return r[0], r[2]
 
 def extract(bc, out, names, delete):
-    args = [tool("llvm-extract")] + (["--delete"] if delete else []) + [f"--func={n}" for n in names] + [bc, "-o", out]
+    # keeping a subset: also keep the pass's internal helpers (swarog.fma.f32, swarog.aes.*, ...),
+    # or llvm-extract turns them into declarations and the link fails
+    keep = [] if delete else ["--rfunc=^swarog\\."]
+    args = [tool("llvm-extract")] + (["--delete"] if delete else []) + [f"--func={n}" for n in names] + keep + [bc, "-o", out]
     r = run(args)
     return r[0] == 0
 

@@ -11,6 +11,23 @@ Generated tables below come from `report.py` (see README.md). SWARog tip `b12be7
 
 ## Real SWARog findings (bugs, not fixed, reproduced by hand)
 
+Status (branch swarog-fixes, see `docs/fixes-2026-12.md`): findings 1, 2, 4 and 5 are fixed; 3 is
+expected reassociation and stays documented. Re-run of the affected units, stage-4 plugin -> fixed
+plugin (per target core2 / x86-64 / ivybridge / pentium-m):
+- fma.hsw: MISMATCH 10/10/10/6, UNSUPPORTED 8 each -> OK 32/32/32, pentium-m OK 31 + 1 MISMATCH.
+- avx512f.skx.0/1/7 (FMA families): FMA cells with MISMATCH 96 -> 5 (all pentium-m); skx.0 OK
+  263 -> 282, skx.1 OK 25 -> 71, skx.7 OK 55 -> 79 (UNSUPPORTED down accordingly).
+- The 6 remaining pentium-m MISMATCH cells (`_mm256_fmsubadd_ps`, `_mm*_maskz/mask3_fmsubadd_ps`,
+  `_mm_maskz_fnmadd/fnmsub_sd`): the i686 oracle build did not fold the `fneg` into the
+  instruction (`vfmaddsub231ps` / `vfmadd213sd` on a negated operand), so native code returns the
+  negated NaN; the x86_64 oracle folds it (`vfmsubadd213ps` / `vfnmadd213sd`) and matches.
+- f16c.ivb: UNSUPPORTED 2 -> 0 (OK 4) on core2 / x86-64 / pentium-m.
+- avx.ivb: MISMATCH 3 -> 0 (`_mm_cmp_ps/pd/sd`), UNSUPPORTED 42 -> 40 (`_mm256_cmp_ps/pd` lowered).
+- vpclmulqdq.icx: LLC-ERROR 2 on ivybridge/haswell in the stage-3 run -> OK 2 (already fixed by
+  stage 4; the feature rules now also require AVX / AVX512F).
+The driver keeps the pass's internal helpers (`swarog.*`) when it bisects with llvm-extract.
+The tables below are still those of the stage-3 run.
+
 1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 are wrong without AVX** (core2, x86-64, pentium-m; not ivybridge/haswell where it stays native). With a=[1,NaN,2,NaN], b=[1,1,NaN,NaN] the lowered result for e.g. EQ_UQ(8) is [T,F,F,F] where the hardware gives [T,T,T,T]; FALSE_OQ(11) returns non-zero lanes. The SSE `cmpps` immediate is evidently reduced to 0..7 and the ordered/unordered and signalling bits are lost. Silent wrong code.
 2. **FMA lowering differs from hardware for NaN inputs.** `fma` becomes `llvm.fma` and then libm `fmaf`/`fma`. When more than one operand is a NaN, the NaN payload that is returned differs from vfmadd (200 of 1728 operand combinations in a test with distinct NaN payloads; all non-NaN inputs match). Affects `_mm*_fmadd/fmsub/fnmadd/fnmsub_*` and the AVX-512 FMA family on core2, x86-64, ivybridge, pentium-m. Also links `fmaf` from libm (fine here, absent in freestanding builds).
 3. **`_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` mismatch on haswell**: stdarch uses an unordered FP reduction, so the legalised reduction order differs from the native AVX-512 one. Probably expected FP reassociation, listed for completeness.

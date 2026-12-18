@@ -27,7 +27,8 @@ Method (no compilation needed):
   * SWARogLower.cpp  -> Rules[] (prefix -> LLVM feature), parsed as text.
   * plugin           -> the semantics table (-swarog-list-table).
 """
-import argparse, collections, hashlib, json, os, re, subprocess, sys, urllib.request
+import argparse
+import fnmatch, collections, hashlib, json, os, re, subprocess, sys, urllib.request
 import xml.etree.ElementTree as ET
 
 GUIDE_URL = ("https://www.intel.com/content/dam/develop/public/us/en/include/"
@@ -65,6 +66,7 @@ CPUID2LLVM = {
     "AVX_NE_CONVERT": "avxneconvert", "SHA512": "sha512", "SM3": "sm3", "SM4": "sm4",
     "RAO_INT": "raoint", "CMPCCXADD": "cmpccxadd", "PREFETCHI": "prefetchi",
     "PRFCHW": "prfchw", "USER_MSR": "usermsr", "RDPID": "rdpid", "MONITOR": "sse3",
+    "INVPCID": "invpcid", "AVX512ER": "avx512er", "AVX512PF": "avx512pf",
 }
 # LLVM X86.td feature implications (direct edges; closure is computed).
 IMPLIES = {
@@ -84,7 +86,43 @@ IMPLIES = {
     "widekl": ["kl"], "kl": ["sse2"], "xsaveopt": ["xsave"], "xsavec": ["xsave"],
     "xsaves": ["xsave"], "amx-int8": ["amx-tile"], "amx-bf16": ["amx-tile"],
     "amx-fp16": ["amx-tile"], "amx-complex": ["amx-tile"],
+    "avx512er": ["avx512f"], "avx512pf": ["avx512f"],
 }
+
+# Non-EXACT names that are accepted, with the reason (checked by --check). A pattern is
+# an fnmatch glob on the llvm.x86 name (without the "llvm.x86." prefix). Keep the
+# reasons short and cite the document section; do not copy document text.
+JUSTIFIED = [
+    ("aesni.aes*.256", "the guide lists the EVEX form (VAES+AVX512VL); the VEX.256 form needs only "
+     "VAES+AVX (SDM Vol. 2A AESENC/AESDEC opcode tables), which is what LLVM selects without AVX512VL"),
+    ("pclmulqdq.256", "as above: VEX.256 VPCLMULQDQ needs VPCLMULQDQ+AVX (SDM Vol. 2B PCLMULQDQ)"),
+    ("pclmulqdq.512", "the guide omits AVX512F; the EVEX.512 form needs it (SDM Vol. 2B PCLMULQDQ)"),
+    ("vgf2p8*.128", "one LLVM intrinsic serves the legacy GFNI form and the masked EVEX form (the mask "
+     "is a separate select); the guide entry of the masked form lists AVX512VL"),
+    ("vgf2p8*.256", "as above: VEX.256 form needs GFNI+AVX (SDM Vol. 2A GF2P8AFFINEQB)"),
+    ("vgf2p8*.512", "as above: EVEX.512 form; rule GFNI+AVX512F, the guide spelling differs only by the "
+     "masked entry"),
+    ("mmx.*", "MMX-register instructions added by SSE/SSE2/SSSE3: the rule also requires MMX "
+     "(every such CPU has it; the guide lists only the newer flag)"),
+    ("sse.cvtpd2pi", "MMX-register forms added by SSE2: rule SSE2+MMX"),
+    ("sse.cvtpi2pd", "MMX-register forms added by SSE2: rule SSE2+MMX"),
+    ("sse.cvttpd2pi", "MMX-register forms added by SSE2: rule SSE2+MMX"),
+    ("sse.cmp.ss", "the guide maps _mm_cmp_ss (AVX) here; the same intrinsic backs _mm_cmpeq_ss etc. "
+     "(SSE). Predicates >= 8 need AVX: enforced per call from the immediate (immFeature)"),
+    ("sse2.cmp.sd", "as sse.cmp.ss (SSE2 / AVX by immediate)"),
+    ("ptwrite*", "the guide gives no CPUID flag for PTWRITE"),
+    ("sse42.crc32.*", "CPUID SSE4.2; LLVM 18 splits CRC32 into its own subtarget feature 'crc32' "
+     "(selected only with it; every SSE4.2 CPU in LLVM has it), so the rule names that feature"),
+    ("avx512.permvar.hi*", "AVX512BW or AVX512_FP16 (FP16 implies BW in LLVM): rule AVX512BW"),
+    ("avx512.vpermi2var.hi*", "AVX512BW or AVX512_FP16 (FP16 implies BW in LLVM): rule AVX512BW"),
+]
+
+
+def justified(name):
+    for pat, why in JUSTIFIED:
+        if fnmatch.fnmatchcase(name, pat):
+            return why
+    return None
 # AMD-only (or legacy) feature names: no Intel entry is expected.
 AMD_ONLY = {"sse4a", "xop", "fma4", "tbm", "lwp", "3dnow", "3dnowa", "clzero",
             "mwaitx", "rdpru"}
@@ -234,6 +272,27 @@ def get_table(args):
     return [l.split("swarog-table:")[1].strip() for l in out.splitlines() if "swarog-table:" in l]
 
 
+def get_features(args):
+    """llvm.x86 name -> feature spec, as the plugin decides it (-swarog-list-features).
+    None if the plugin is unavailable (then the Rules[] text is used)."""
+    if args.table_file:
+        return None
+    plugin = args.plugin or os.environ.get("SWAROG_PLUGIN")
+    if not plugin:
+        return None
+    opt = os.environ.get("OPT", "opt-18")
+    r = subprocess.run([opt, "-load-pass-plugin=" + plugin, "-passes=swarog-lower",
+                        "-swarog-list-features", "-disable-output", "-"],
+                       input=b"define void @f(){ret void}\n", capture_output=True)
+    out = (r.stdout + r.stderr).decode()
+    feats = {}
+    for l in out.splitlines():
+        if l.startswith("swarog-feature: "):
+            _, n, _cls, spec = l.split(" ", 3)
+            feats[n] = "" if spec == "-" else spec
+    return feats or None
+
+
 def xed_sets(xdir):
     d = os.path.join(xdir, "datafiles")
     res = collections.defaultdict(set)
@@ -261,15 +320,27 @@ def xed_sets(xdir):
 
 
 def relation(rule_feat, cpuid):
-    """Compare the rule's feature to Intel's CPUID set.  Returns
-    ('EXACT'|'RULE-WEAKER'|'RULE-STRONGER'|'DIFFERENT'|'UNMAPPED', detail)."""
+    """Compare the rule's feature spec ("a", "a+b", alternatives "a+b|c") to Intel's
+    CPUID set.  Returns ('EXACT'|'RULE-WEAKER'|'RULE-STRONGER'|'DIFFERENT'|'UNMAPPED', detail);
+    with alternatives, EXACT if any alternative is exact, else the first one's relation."""
+    alts = (rule_feat or "").split("|")
+    if len(alts) > 1:
+        rels = [relation1(a, cpuid) for a in alts]
+        for r in rels:
+            if r[0] == "EXACT":
+                return r
+        return rels[0]
+    return relation1(rule_feat, cpuid)
+
+
+def relation1(rule_feat, cpuid):
     need = []
     for c in cpuid:
         f = CPUID2LLVM.get(c)
         if f is None:
             return "UNMAPPED", c
         need.append(f)
-    nc, rc = closure(need), closure([rule_feat]) if rule_feat else set()
+    nc, rc = closure(need), closure(rule_feat.split("+")) if rule_feat else set()
     if nc == rc:
         return "EXACT", ""
     if nc <= rc:
@@ -289,6 +360,9 @@ def main():
     ap.add_argument("--source", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "lib", "SWARogLower.cpp"))
     ap.add_argument("--details", nargs="?", const="most", help="list every non-EXACT llvm name ('all' includes the avx512 prefix)")
     ap.add_argument("--json", help="write the full result as JSON (put it in the cache dir, not the repo)")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 unless the table has no FEATURE-MISMATCH and every non-EXACT "
+                         "reachable name is in the JUSTIFIED list (prints the offenders)")
     ap.add_argument("--show", metavar="INTRINSIC", help="print the guide's operation text for one intrinsic to stdout and exit (never stored)")
     a = ap.parse_args()
 
@@ -325,6 +399,12 @@ def main():
     d2b = resolve_builtins(defs)
     rules = parse_rules(a.source)
     table = get_table(a)
+    pfeat = get_features(a)
+
+    def feat_of(name, rule):
+        if pfeat is not None and name in pfeat:
+            return pfeat[name]
+        return rule["feature"] if rule else ""
     xed = xed_sets(os.environ["SWAROG_XED_DIR"]) if os.environ.get("SWAROG_XED_DIR") else {}
 
     # intrinsic -> llvm names
@@ -360,7 +440,7 @@ def main():
         names = sorted(l2i.get(k, []))
         e = {"key": k, "rule_prefix": rule["prefix"] if rule else None,
              "rule_class": rule["cls"] if rule else None,
-             "rule_feature": rule["feature"] if rule else None,
+             "rule_feature": feat_of(k, rule) if rule else None,
              "intel": names}
         if not names:
             e["verdict"] = "NO-DOC"
@@ -368,12 +448,15 @@ def main():
             out["no_doc"].append(e)
         else:
             tp = tuples(names)
-            rels = [(relation(rule["feature"] if rule else "", list(t)), t, n) for t, n in tp.items()]
+            rels = [(relation(feat_of(k, rule), list(t)), t, n) for t, n in tp.items()]
             e["cpuid"] = ["+".join(t) for t in tp]
             e["insn"] = sorted({i for n in names for i in guide[n]["insn"]})
             e["xed"] = sorted({s for i in e["insn"] for s in xed.get(i, ())})
             if any(r[0][0] == "EXACT" for r in rels):
                 e["verdict"] = "OK"
+            elif justified(k):
+                e["verdict"] = "OK-JUSTIFIED"
+                e["relation"] = [r[0][0] + (":" + r[0][1] if r[0][1] else "") for r in rels]
             else:
                 e["verdict"] = "FEATURE-MISMATCH"
                 e["relation"] = [r[0][0] + (":" + r[0][1] if r[0][1] else "") for r in rels]
@@ -386,7 +469,7 @@ def main():
     for l, names in sorted(l2i.items()):
         rule = classify(l, rules)
         tp = tuples(names)
-        rels = [relation(rule["feature"] if rule else "", list(t))[0] for t in tp]
+        rels = [relation(feat_of(l, rule), list(t))[0] for t in tp]
         v = "EXACT" if "EXACT" in rels else rels[0]
         pk = rule["prefix"] if rule else "(no rule)"
         b = byrule[pk]
@@ -398,7 +481,7 @@ def main():
             for t, n in tp.items():
                 b["cpuid"]["+".join(t)] += n
         out["rules_all"].append({"key": l, "in_table": l in tset, "rule": pk, "relation": v,
-                                 "rule_feature": rule["feature"] if rule else None,
+                                 "rule_feature": feat_of(l, rule),
                                  "doc_cpuid": ["+".join(t) for t in tp], "intel": sorted(names)[:6]})
     out["by_rule"] = {k: {"names": v["names"], "rel": dict(v["rel"]), "feature": v["feature"],
                           "cls": v["cls"], "doc_cpuid_when_not_exact": dict(v["cpuid"])}
@@ -444,10 +527,23 @@ def main():
         P("\n== non-EXACT names (rule feature vs Intel CPUID) ==")
         for r in out["rules_all"]:
             if r["relation"] != "EXACT" and (a.details == "all" or r["rule"] != "avx512"):
-                P("%-13s %-30s rule=%s/%s doc=%s e.g. %s" % (r["relation"], r["key"], r["rule"], r["rule_feature"],
-                                                           ";".join(r["doc_cpuid"]), ",".join(r["intel"][:2])))
+                P("%-13s %-30s rule=%s/%s doc=%s e.g. %s%s" % (r["relation"], r["key"], r["rule"], r["rule_feature"],
+                                                           ";".join(r["doc_cpuid"]), ",".join(r["intel"][:2]),
+                                                           "  [justified]" if justified(r["key"]) else ""))
     if a.json:
         json.dump(out, open(a.json, "w"), indent=1)
+    if a.check:
+        bad = [r for r in out["rules_all"] if r["relation"] != "EXACT" and not justified(r["key"])]
+        P("\n== --check: feature source %s ==" % ("plugin -swarog-list-features" if pfeat else "Rules[] text"))
+        P("FEATURE-MISMATCH in the table: %d" % mism)
+        P("non-EXACT reachable names: %d (justified %d, unjustified %d)" % (
+            sum(1 for r in out["rules_all"] if r["relation"] != "EXACT"),
+            sum(1 for r in out["rules_all"] if r["relation"] != "EXACT" and justified(r["key"])), len(bad)))
+        for r in bad:
+            P("UNJUSTIFIED %-13s %-30s rule=%s doc=%s" % (r["relation"], r["key"], r["rule_feature"],
+                                                         ";".join(r["doc_cpuid"])))
+        if mism or bad:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
