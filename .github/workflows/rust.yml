@@ -13,9 +13,9 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   fmt:
-    # Non-blocking while the tree is not rustfmt-clean (see docs/ci.md).
+    # Non-blocking while the tree is not rustfmt-clean (see docs/ci.md): the
+    # check step may fail without failing the job or the workflow.
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,6 +23,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal -c rustfmt
       - run: cargo fmt --all --check
+        continue-on-error: true
   clippy-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -30,7 +31,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal -c clippy
+      # llvm-tools: the PGO tests need llvm-profdata of rustc's LLVM version.
+      - run: rustup toolchain install stable --profile minimal -c clippy -c llvm-tools
+      - name: Sandbox for the fetch tests (bubblewrap, unprivileged user namespaces)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor;
+          # bwrap needs them. Applies to this ephemeral runner only.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests (VM and network tests skip unless KOVAL_TEST_FC / KOVAL_TEST_NETWORK are set)
         run: cargo test --workspace

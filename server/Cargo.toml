@@ -8,7 +8,8 @@ license = "MIT"
 schema = { path = "../schema" }
 tokio = { version = "1.38", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }
-rusqlite = { version = "0.31", features = ["bundled"] }
+# fallible_uint: usize/u64 conversions (checked), as rusqlite 0.31 had by default.
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 bcrypt = "0.15"
 toml = "0.8"
 sha2 = "0.10"

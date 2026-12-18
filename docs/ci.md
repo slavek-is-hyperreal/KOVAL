@@ -12,9 +12,12 @@ GitHub Actions workflows live in `.github/workflows/`. All run on push to `dev` 
 
 ## Known state
 
-- The tree is not rustfmt-clean, so the `fmt` job has `continue-on-error: true`. Format in a separate, dedicated commit, then remove that line.
-- `Cargo.lock` is git-ignored, so CI resolves dependencies fresh on each run. Committing it would make builds and `cargo deny` reproducible.
-- `deny.toml` allows MIT, Apache-2.0 (also `WITH LLVM-exception`), BSD-2/3-Clause, ISC, Zlib, NCSA, UPL-1.0, Unicode-3.0 and Unicode-DFS-2016. `webpki-roots` is licensed `CDLA-Permissive-2.0`, which is not on that list and was deliberately not added: the license check fails until the owner decides to allow it or drop the dependency.
+- The tree is not rustfmt-clean, so the `cargo fmt --all --check` step has `continue-on-error: true` (the `fmt` job and the workflow stay green). Format in a separate, dedicated commit, then remove that line.
+- `clippy-test` installs the `llvm-tools` rustup component (the PGO tests check `llvm-profdata` against rustc's LLVM) and `bubblewrap`, and allows unprivileged user namespaces on the runner, which Ubuntu 24.04 restricts through AppArmor (the fetch sandbox tests run `bwrap`).
+- `swarog.yml` pipes each LLVM tarball through a decompressor from the matrix into `tar`. The LLVM 23 `.tar.zst` uses a 1 GiB zstd window, so it is decoded with `zstd -dc --long=31`.
+- `Cargo.lock` is tracked, so builds and `cargo deny` use the same dependency versions everywhere.
+- `deny.toml` allows MIT, Apache-2.0 (also `WITH LLVM-exception`), BSD-2/3-Clause, ISC, Zlib, NCSA, UPL-1.0, Unicode-3.0 and Unicode-DFS-2016, plus known per-crate exceptions with a reason (currently `webpki-roots`, CDLA-Permissive-2.0). Ignored advisories are listed in `deny.toml` with a reason and a review date.
+- gitleaks reads `.gitleaks.toml`: default rules plus narrow allowlists (by commit and file) for reviewed documentation examples. Never put a secret value in that file.
 - The workspace crates declare `license = "MIT"` (matching `LICENSE`) so that cargo-deny can classify them.
 
 ## Local equivalents
