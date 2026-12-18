@@ -84,12 +84,56 @@ a person or an agent what is wrong and what the mechanical options are.
 - The Rust intrinsic matrix, which shows the expected outcome per intrinsic
   and target.
 
+## Decisions and recommendations (2026-12-18)
+
+### Libraries: always the whole closure (owner's decision)
+
+- Follow `DT_NEEDED` recursively with the dynamic loader's own rules
+  (`RPATH`/`RUNPATH`, `LD_LIBRARY_PATH`, `ld.so.cache`), to the end.
+- Libraries loaded with `dlopen` (plugins, Python extension modules) are
+  invisible to a static walk: scan known plugin directories, and rely on the
+  dynamic run below to catch the rest.
+- Report per library with its build-id and package, because the advice
+  differs: what we build ourselves can be rebuilt through SWARog; a prebuilt
+  closed library can only be reported ("libfoo.so from package X needs AVX2
+  in `bar`; ask for or build a baseline variant").
+- glibc and similar libraries dispatch through `ifunc` everywhere; without
+  the guard classification below they would drown the report in noise.
+
+### CPUID-guarded code: three states plus a dynamic check
+
+Every finding gets `guarded`, `unguarded` or `unknown`:
+
+- `guarded` when the code is reachable only through a known dispatch
+  mechanism: an `ifunc` resolver, GCC/Clang `target_clones` or
+  `target("avx2")` functions (and their symbol suffixes), Rust
+  `#[target_feature]` functions behind `is_x86_feature_detected!`, or (at IR
+  level, where it is reliable) a block dominated by a branch on a value
+  derived from `cpuid`/`xgetbv` or the std feature cache.
+- `unguarded` when no such guard exists on any path.
+- `unknown` otherwise; the tool says so instead of guessing.
+
+Then confirm dynamically: run the program (its tests, or a given command)
+under Intel SDE emulating the target chip (for example `-ivb`). SDE raises the
+fault on the exact instruction that really executes, including code from
+`dlopen`ed libraries. The static scan gives coverage, the dynamic run gives
+ground truth for the inputs used; the report shows both.
+
+### Missing debug info: use the build-id
+
+In order of preference:
+
+1. Builds made by Koval always keep separate debug info, stored with the
+   artifact and indexed by build-id, so doctor can map every address to file
+   and line later.
+2. Distribution packages: fetch debug info by build-id from the
+   distribution's debuginfod server. Opt-in, because it sends build-ids to
+   that server.
+3. Symbols only (`.symtab`/`.dynsym`): function name and offset.
+4. A pattern hint ("looks like `_mm256_maddubs_epi16`") only as a hint with
+   a stated confidence, never as a location.
+
 ## Open questions
 
-- Source mapping without debug info: function symbols only, or also
-  heuristics from the intrinsic pattern.
-- Static scan of a whole binary reports code that never runs (dispatch
-  paths guarded by CPUID). It must tell guarded sites from unguarded ones,
-  or at least say that it cannot.
-- Shared libraries: scan the whole dependency closure (`ldd`) or only the
-  main binary.
+- How much of the guard detection is feasible on stripped binaries without
+  IR (pattern-matching the resolver and the dispatch tables).
