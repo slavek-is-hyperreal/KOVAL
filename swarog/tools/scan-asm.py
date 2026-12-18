@@ -39,8 +39,9 @@ CPU2CHIP = {
     "znver2": "AMD_ZEN2",
 }
 
-# XED chips that predate RDTSCP (Intel Nehalem, AMD Family 10h): XED's chip
-# tables accept 0F 01 F9 everywhere, so the check is done here by encoding.
+# XED chips that predate RDTSCP (Intel Nehalem, AMD Family 10h). XED's own chip
+# check rejects 0F 01 F9 on MEROM/PENTIUM4 too; this explicit list does not
+# depend on XED's tables (and covers chips where they differ).
 NO_RDTSCP = {"I86", "I86FP", "I186", "I186FP", "I286REAL", "I286", "I2186FP",
              "I386REAL", "I386", "I386FP", "I486REAL", "I486", "PENTIUMREAL",
              "PENTIUM", "QUARK", "PENTIUMMMXREAL", "PENTIUMMMX", "ALLREAL",

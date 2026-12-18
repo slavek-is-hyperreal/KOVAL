@@ -104,6 +104,15 @@ group_equiv() {
     if ! "$SCAN" bin "$n.bin" --cpu "$cpu" > "$n.scan" 2>&1; then
       SCAN_FAILS=$((${SCAN_FAILS:-0}+1)); echo "$n: scan-asm FOUND out-of-target instructions"; tail -3 "$n.scan"
     fi
+    # ... and the objdump based level check (independent of XED)
+    local lvl=""
+    case $cpu in ivybridge) lvl=ivb ;; core2) lvl=core2 ;; x86-64) lvl=x86-64 ;; pentium-m) lvl=pentium-m ;; esac
+    if [ -n "$lvl" ]; then
+      ISA_CHECKS=$((${ISA_CHECKS:-0}+1))
+      if ! "$CHECKISA" "$n.bin" "$lvl" > "$n.isa" 2>&1; then
+        ISA_FAILS=$((${ISA_FAILS:-0}+1)); echo "$n: check-isa $lvl FOUND out-of-target instructions"; head -3 "$n.isa"
+      fi
+    fi
   done
   echo
   printf '%-26s' test; for n in "${rungs_used[@]}"; do printf ' %-12s' "${n#$gname.}"; done; echo
@@ -273,11 +282,6 @@ run_sse4() {
   fi
   group_equiv pcmpstr "$HERE/sse42_pcmpstr_equiv.c" "$FE" -nhm "${RUNGS[@]}"
   group_equiv sse41 "$HERE/sse41_equiv.c" "$FE" -nhm "${RUNGS[@]}"
-  # the lowered binaries must not contain the SSE4.x instructions at all
-  if [ -f crc32.core2-O2.bin ]; then
-    check "sse4/core2 binaries: check-isa core2 = 0" bash -c "for b in crc32.core2-O2.bin pcmpstr.core2-O2.bin sse41.core2-O2.bin sse41.core2-O0.bin; do $CHECKISA \$b core2 >/dev/null || exit 1; done"
-    check "sse4/x86-64 binaries: check-isa x86-64 = 0" bash -c "for b in crc32.x86-64-O2.bin pcmpstr.x86-64-O2.bin sse41.x86-64-O2.bin; do $CHECKISA \$b x86-64 >/dev/null || exit 1; done"
-  fi
 }
 
 # ---------------------------------------------------------------- feat group
@@ -337,9 +341,16 @@ run_tzcnt() {
     check "tzcnt/$cpu native run: cttz(0)=width (zero case guarded)" bash -c "prlimit --core=0 $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64 z16(0)=16 z8(0)=8'"
     if [ $HAVE_SDE = 1 ]; then
       [ $cpu = core2 ] && chip=-mrm || chip=-p4p
-      check "tzcnt/$cpu on SDE $chip (rep bsf executes as bsf)" bash -c "'$SDE' $chip -- $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64'"
+      check "tzcnt/$cpu on SDE $chip (rep bsf executes as bsf)" bash -c "prlimit --core=0 '$SDE' $chip -- $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64'"
     fi
   done
+  # 1b. control (the gate can fail): a HAND-WRITTEN tzcnt(0) is 32 on Haswell but not on
+  # Merom, where F3 0F BC executes as BSF (destination undefined for a zero input)
+  if [ $HAVE_SDE = 1 ]; then
+    $CLANG -O2 "$HERE/asm_tzcnt.c" "$HERE/tzcnt_hand_main.c" -o "$B/hand.bin"
+    check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "prlimit --core=0 '$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
+    check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "! prlimit --core=0 '$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
+  fi
   # 2. check-isa: tzcnt-encoded instructions are reported; --strict counts them
   swarog_cc core2 "" -O2 -c "$HERE/feat_strip.c" -o "$B/fs.o"
   check "tzcnt/check-isa default: NOTE printed, exit 0" bash -c "$CHECKISA $B/fs.o core2 | grep -q 'NOTE: .* tzcnt-encoded'"
@@ -363,7 +374,7 @@ run_tzcnt() {
     check "rdtscp/opt-in warning names function and the aux caveat" bash -c "grep -q \"warning: opt-in 'rdtscp-lfence': lowering llvm.x86.rdtscp in function main.*processor id\" $B/rd.err"
     check "rdtscp/opt-in binary: no rdtscp, has lfence + rdtsc" bash -c "! objdump -d $B/rd.bin | grep -q -P '\\trdtscp' && objdump -d $B/rd.bin | grep -q -P '\\tlfence' && objdump -d $B/rd.bin | grep -q -P '\\trdtsc\\b'"
     if [ $HAVE_SDE = 1 ]; then
-      check "rdtscp/opt-in runs on SDE Merom: monotonic, aux = 0" bash -c "'$SDE' -mrm -- $B/rd.bin | grep -q 'rdtscp monotonic=1 aux=0 aux2=0'"
+      check "rdtscp/opt-in runs on SDE Merom: monotonic, aux = 0" bash -c "prlimit --core=0 '$SDE' -mrm -- $B/rd.bin | grep -q 'rdtscp monotonic=1 aux=0 aux2=0'"
       check "rdtscp/opt-in scan-asm clean for core2" "$SCAN" bin "$B/rd.bin" --cpu core2
     fi
   else bad "rdtscp opt-in build" "$(head -c 200 $B/rd.err)"; fi
@@ -404,4 +415,5 @@ done
 echo
 echo "checks: $TOTAL, failures: $FAILS, skipped: $SKIPPED${EQUIV_CHECKS:+ (equivalence checks: $EQUIV_CHECKS)}"
 [ -n "${SCAN_CHECKS:-}" ] && echo "scan-asm over lowered rung binaries: ${SCAN_CHECKS} binaries, ${SCAN_FAILS:-0} with out-of-target instructions"
-[ $FAILS -eq 0 ] && [ "${SCAN_FAILS:-0}" -eq 0 ]
+[ -n "${ISA_CHECKS:-}" ] && echo "check-isa over lowered rung binaries: ${ISA_CHECKS} binaries, ${ISA_FAILS:-0} with out-of-target instructions"
+[ $FAILS -eq 0 ] && [ "${SCAN_FAILS:-0}" -eq 0 ] && [ "${ISA_FAILS:-0}" -eq 0 ]

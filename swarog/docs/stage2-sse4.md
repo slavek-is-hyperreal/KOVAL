@@ -88,7 +88,9 @@ execute it as `bsf`, BMI CPUs as `tzcnt`. For `cttz` with
 bit for narrow types) and takes the width from a constant; the `rep bsf` only
 runs on non-zero input. So **LLVM never relies on `tzcnt(0) == width` on a
 pre-BMI target** (checked for i8/i16/i32/i64 on core2, x86-64 and i686, and
-by a run under SDE Merom, where it executes as `bsf`).
+by a run under SDE Merom). A control proves SDE Merom does execute F3 0F BC as
+`bsf`: a hand-written `tzcnt` of 0 returns 32 on SDE Haswell and garbage on
+SDE Merom.
 
 The encoding is identical to a hand-written `tzcnt`, which would be wrong on
 that CPU. Decision:
@@ -108,10 +110,10 @@ LLVM has no RDTSCP feature bit. The pass derives "has RDTSCP" from the target:
 SSE4.2 or SSE4a (Nehalem and later, AMD Family 10h and later) or an explicit
 `+rdtscp` in `SWAROG_TARGET_FEATURES`. K8 is treated as lacking it (an error is
 the safe direction). On other targets `llvm.x86.rdtscp` is an error unless
-`-swarog-allow=rdtscp-lfence` (or `$SWAROG_ALLOW`) is given. XED's chip tables
-accept `rdtscp` on every chip, so `scan-asm bin` checks the encoding itself
-(0F 01 F9) against a list of chips that predate it, and `check-isa.sh` lists
-`rdtscp` for core2/x86-64/pentium-m.
+`-swarog-allow=rdtscp-lfence` (or `$SWAROG_ALLOW`) is given. `scan-asm bin`
+flags `rdtscp` on chips that predate it (XED rejects 0F 01 F9 on MEROM and
+PENTIUM4 by itself; an explicit chip list adds a second, XED-independent
+check), and `check-isa.sh` lists `rdtscp` for core2/x86-64/pentium-m.
 
 ## Dead table keys
 
