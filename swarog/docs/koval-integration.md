@@ -230,8 +230,32 @@ at run time are not scanned. Only files the job returns are scanned.
 
 ## 7. Results
 
-See the section "End to end on 2026-12-18" below; it is filled in from the actual
-run.
+**End to end, 2026-12-18.** The host is the Ivy Bridge i5 (AVX, no AVX2).
+`test_build_c_swarog_in_vm` ran in direct-dev mode with:
+
+- the real probe profile of this machine (`KOVAL_TEST_PROFILE`);
+- the Koval 6.18 kernel and the image `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`
+  (sha256 `8f12c21e...7964a`).
+
+The flags the profile gives are `-msse3 -mssse3 -msse4.1 -msse4.2 -mpopcnt -mavx
+-mf16c -maes -mpclmul -mtune=generic`. The fixture adds `-mavx2` to its kernel.
+1 test passed in 15.4 s.
+
+| Case | Result |
+|---|---|
+| `auto` (default) | The plain gcc build has 13 instructions outside the target (`vextracti128`, `vpaddd` x3, `vpbroadcastd`, `vpermd`, `vpmaxsd`, `vpshufb`, `vpslld`, `vpsllvd`, `vpsrad`, `vpsubd`, `vpxor`), so it is rebuilt with SWARog. `check-isa.sh ivb` on the SWARog binary: 266 instructions, 0 outside Ivy Bridge. The run prints `avx2_demo simd=09b6ca9d scalar=09b6ca9d match` (output equal to the scalar reference, exit 0). Guest report: `llvm.x86.avx2.permd`, `pshuf.b`, `psllv.d.256`, `psrai.d` lowered, 1 each; the other AVX2 operations are generic IR in clang 19 and were legalized by LLVM for AVX after the feature rewrite |
+| `enable = true` | Same binary, same scan, same output and the same lowered list |
+| `enable = false` (negative) | gcc build: `check-isa.sh`: 217 instructions, 13 outside Ivy Bridge; running it on this machine dies with SIGILL (exit 132) |
+| `auto` with the project's `CC=gcc` (negative) | Fails: `KV-B0002: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that (koval.toml sets CC itself; ...)`, followed by `0x1369 vpbroadcastd ymm5,xmm5 needs avx2 in kernel_avx2` and more |
+| same with `on_violation = "warn"` | The AVX2 build is returned with a warning in the metadata; SIGILL when run |
+
+The existing C VM test (`test_build_c_fixtures_in_vm`: cmake-simd, make-cpp) also
+passes on the new image.
+
+**In the image build** (Debian's shared libLLVM 19, not the release binaries the port
+was tested with): the plugin loads into Debian's clang-19, and the smoke test passed
+at -O0 and -O2. SWARog's `ctest` without SDE passed 13/13; the mutation test is not
+run there.
 
 ## Open decisions (owner)
 
