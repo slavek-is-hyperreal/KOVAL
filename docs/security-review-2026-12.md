@@ -39,9 +39,14 @@ precondition, or is a denial of service; P3 = hardening.
 "—" in the mutation column means no single-line mutation was run for that
 fix. Its tests exercise the new API directly.
 
-## Architectural risk (in progress, not a point fix)
+## Architectural risk (addressed by the sandbox)
 
-Build scripts (`build.rs`, proc macros) are untrusted code. Until the
-per-job Firecracker sandbox described in `plugins.md` is in place, they run
-with the server's user rights. The fixes above narrow what leaks through the
-server's own code paths. They are not a substitute for the sandbox.
+Build scripts (`build.rs`, proc macros) are untrusted code. When this review
+was done they ran with the server's user rights, and the fixes above only
+narrowed what leaks through the server's own code paths. Since then the
+per-job Firecracker sandbox (`deployment-firecracker.md`, `plugins.md`) is
+the default: each build runs in its own microVM with no network, and the
+server fails closed when the sandbox is not configured. The development
+modes `KOVAL_SANDBOX=direct-dev` and `host-unsafe-dev` run builds without
+the jailer or on the host and must not be used for untrusted code. This
+review did not re-audit the sandbox itself.
