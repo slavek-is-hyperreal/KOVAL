@@ -125,7 +125,8 @@ Done on branch `swarog-stage2` (details and the lowering table:
   mode features (`retpoline`, `harden-sls`, `lvi`, `soft-float`, negations such
   as `-sse`) survive the target rewrite, 19 dead table keys pruned and a test
   that catches new ones against `IntrinsicsX86.td`.
-- **Evidence:** 1228 + equivalence checks against `sde -nhm` as the oracle on
+- **Evidence:** 2227 checks in the full matrix, 0 failures (1225 of them new
+  stage 2 equivalence checks against `sde -nhm` as the oracle) on
   core2 (SDE Merom and native), x86-64 (SDE P4P) and pentium-m `-m32`; mutation
   checks (wrong CRC polynomial, broken pcmpstr aggregation, dropped `-sse`,
   dropped retpoline, dead table key) are detected.
