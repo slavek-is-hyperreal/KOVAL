@@ -2,7 +2,7 @@
 
 **Target Audience:** Developer using koval to manage their build server from the terminal.
 
-Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility provides a lightweight, highly efficient interface to configure server connection details, inspect build histories, register webhook destinations, and administer Bearer tokens.
+Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility signs you in (Keycloak), submits and tracks builds, registers webhooks and, for administrators, manages legacy API tokens. It has a human mode and an agent mode (section 8).
 
 ---
 
@@ -30,17 +30,31 @@ sudo cp target/release/koval /usr/local/bin/
 The CLI tool stores its settings in a local JSON configuration file located at:
 `~/.config/koval/config.json` (override with `KOVAL_CONFIG`)
 
-Before calling any status or administration operation, set the base URL of your Koval server and provide credentials: either save a Bearer token here, or sign in with Keycloak (section 7). The default port is 8080 when the server runs directly, 8090 under the systemd service and 8731 in `docker-compose.yml`.
+Before calling anything, set the server URL and choose how you authenticate. The default port is 8080 when the server runs directly, 8090 under the systemd service and 8731 in `docker-compose.yml`.
 
 ### A. Set Koval Server Base URL
 ```bash
 koval config set-server http://127.0.0.1:8090
 ```
 
-### B. Save Developer Bearer Token
+### B. Credentials: which one to use
+
+What the server accepts depends on its `KOVAL_AUTH_MODE` (see `auth-keycloak.md`):
+
+| Server mode | Keycloak login / service account | Legacy API token |
+|---|---|---|
+| `oidc` (target) | yes | no (only a local break-glass admin token) |
+| `both` (migration) | yes | yes |
+| `legacy` (default until Keycloak is configured) | no | yes |
+
+- **People:** `koval login` (section 7). Your roles (`koval-read`, `koval-build`, `koval-admin`) are managed in Keycloak, not in Koval.
+- **Agents and CI:** a Keycloak service account (`KOVAL_OIDC_CLIENT_ID` + `KOVAL_OIDC_CLIENT_SECRET_FILE`), never an interactive login.
+- **Legacy API token** (servers in `legacy` or `both` mode):
 ```bash
-koval config set-token <admin-token>
+koval config set-token <token>
 ```
+
+The CLI needs the Keycloak realm URL in `KOVAL_OIDC_ISSUER` (for example `http://127.0.0.1:8180/realms/koval`); it is not stored in the config file yet.
 
 ### C. Display Configuration Settings
 ```bash
@@ -57,11 +71,14 @@ Token:       ********
 
 ## 3. Token Administration
 
-Manage developer Bearer tokens authorized to submit build jobs and manage webhook subscriptions.
+Manage **legacy** API tokens. With Keycloak, people and agents do not need these: people sign in, agents use service accounts, and roles come from Keycloak.
 
 > [!IMPORTANT]
-> **Admin Privileges Limitation:**
-> In accordance with personal-use environment parameters, token management commands strictly require your authenticated Bearer token in the configuration settings to belong to a token carrying the admin flag (the bootstrapped admin token). Subordinate tokens created via these commands do not possess privileges to query or modify token registries.
+> **Who may run these commands:** a caller with admin rights, which is a Keycloak login or service account with the `koval-admin` role, or a legacy token with the admin flag.
+>
+> **They have no effect in `oidc` mode:** tokens created here are rejected there. The only legacy-style token that works in `oidc` mode is the break-glass admin token, which is created locally on the server host (`server admin break-glass`), never through the CLI or the API.
+>
+> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; the API shows them with `GET /tokens?include_oidc=true` (admin). Deleting such a row with `token delete <id>` blocks that user in Koval until an administrator restores it; to remove access properly, change the user's roles in Keycloak.
 
 ### A. Create a New Bearer Token
 ```bash
@@ -107,7 +124,7 @@ Token successfully revoked/deactivated.
 
 ## 4. Job History & Status Monitoring
 
-Track, monitor, and query compilation jobs associated with the currently authenticated Bearer token.
+Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). Users with `koval-admin` see all users' jobs.
 
 ### A. List Recent Compilation Jobs
 ```bash
