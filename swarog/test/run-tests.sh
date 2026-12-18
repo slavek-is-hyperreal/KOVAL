@@ -9,13 +9,13 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG   clang binary                (default clang-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 feat tzcnt table
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table
 #
 # Test groups are data driven. To add a stage, add a group function and one
 # line to GROUP_TABLE:
 #   name | oracle SDE chip | what it checks
 # SDE oracle chips by feature (the chip must HAVE the feature natively):
-#   AVX2/BMI/FMA   -hsw      CRC32/SSE4.2/POPCNT  -nhm     AES/PCLMUL  -wsm
+#   AVX2/BMI/FMA   -hsw (also ADX/MOVBE/LZCNT here; LLVM never emits adcx/adox)  TBM: none (SDE has no TBM; reference oracle)     CRC32/SSE4.2/POPCNT  -nhm     AES/PCLMUL  -wsm
 #   SHA            -glm (Goldmont) or -cnl (XED: GOLDMONT/CANNONLAKE decode SHA, SKYLAKE does not)
 #   RTM (XED decodes xbegin on HASWELL and later; SDE -hsw: verify at run time)
 # A rung is "name|cpu|clang flags|run mode"; run mode is an SDE chip (-ivb,
@@ -31,7 +31,7 @@ CLANG=${CLANG:-clang-18}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 feat tzcnt table"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -76,23 +76,25 @@ group_equiv() {
   local RUNGS=("$@")
   if [ $HAVE_SDE = 0 ]; then skip "equiv/$gname" "SDE unset"; return; fi
   echo "== equiv/$gname: native oracle under sde $oracle"
-  $CLANG -O2 $FE "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
+  $CLANG -O2 $FE ${ORACLE_FE:-} "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
   sde "$oracle" ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err" || { bad "equiv/$gname oracle run"; return; }
   wc -l < "$gname.oracle.out"
   local rungs_used=() R name cpu flags mode
   for R in "${RUNGS[@]}"; do
     IFS='|' read -r name cpu flags mode <<<"$R"
     local n="$gname.$name"; rungs_used+=("$n")
+    # a rung named *lowerall* lowers every table intrinsic even where the CPU has it
+    local ENVX=(); [[ $name == *lowerall* ]] && ENVX=(SWAROG_LOWER_ALL=1)
     if [[ "$flags" == *-m32* ]]; then
       # 32-bit: no 32-bit libc development files on the host; compile, then
       # link by hand against the 32-bit runtime libraries with our own _start.
-      if ! SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" -c "$src" -o "$n.o" 2> "$n.err" ||
+      if ! env "${ENVX[@]}" SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" -c "$src" -o "$n.o" 2> "$n.err" ||
          ! $CLANG -m32 -c "$HERE/start32.s" -o start32.o 2>> "$n.err" ||
          ! ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.o" start32.o \
               /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"; then
         echo "$n: BUILD FAIL"; head -5 "$n.err"; continue
       fi
-    elif ! SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" "$src" -o "$n.bin" -lm 2> "$n.err"; then
+    elif ! env "${ENVX[@]}" SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" "$src" -o "$n.bin" -lm 2> "$n.err"; then
       echo "$n: COMPILE FAIL"; head -5 "$n.err"; continue
     fi
     if [ "$mode" = native ]; then prlimit --core=0 ./"$n.bin" > "$n.out" 2> "$n.rerr"
@@ -112,6 +114,11 @@ group_equiv() {
       if ! "$CHECKISA" "$n.bin" "$lvl" > "$n.isa" 2>&1; then
         ISA_FAILS=$((${ISA_FAILS:-0}+1)); echo "$n: check-isa $lvl FOUND out-of-target instructions"; head -3 "$n.isa"
       fi
+      # tzcnt NOTEs (LLVM `rep bsf` idiom) are counted; lzcnt must not occur at all (LLVM never emits it
+      # for a target without LZCNT, so any lzcnt would be a lowering or backend bug)
+      local nt; nt=$(sed -n 's/^NOTE: \([0-9]*\) tzcnt.*/\1/p' "$n.isa"); TZCNT_NOTES=$((${TZCNT_NOTES:-0}+${nt:-0}))
+      local nl; nl=$(objdump -d "$n.bin" | grep -c -w lzcnt); LZCNT_FOUND=$((${LZCNT_FOUND:-0}+nl))
+      [ "$nl" -gt 0 ] && echo "$n: $nl lzcnt-encoded instruction(s) on a target without LZCNT"
     fi
   done
   echo
@@ -284,6 +291,79 @@ run_sse4() {
   group_equiv sse41 "$HERE/sse41_equiv.c" "$FE" -nhm "${RUNGS[@]}"
 }
 
+# ---------------------------------------------------------------- bmi group
+# Stage 3: BMI1/BMI2/TBM and the generic-IR bit manipulation intrinsics.
+# Oracle: native instructions on SDE Haswell (BMI1, BMI2, LZCNT, MOVBE, POPCNT, MULX; LLVM does
+# not emit adcx/adox, so ADC/SBB need no ADX chip). TBM: SDE has no TBM, the oracle is a reference
+# implementation (see tbm_equiv.c), itself checked against the real BMI1 BEXTR.
+run_bmi() {
+  local B="$WORK/bmi"; mkdir -p "$B"
+  local FE="-mbmi -mbmi2 -mlzcnt -mpopcnt -mmovbe -madx -Wall -Wno-unused-function"
+  local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
+  local R64=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native"
+    "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|-p4p"
+    "ivb-O2|ivybridge|-O2|-ivb" "ivb-O0|ivybridge|-O0|-ivb" "ivb-native|ivybridge|-O2|native"
+    "hsw-lowerall|haswell|-O2|-hsw")
+  local R32=("pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4"
+    "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
+  group_equiv bmi32 "$HERE/bmi_equiv.c" "$FE -DBW=32" -hsw "${R64[@]}" "${R32[@]}"
+  group_equiv bmi64 "$HERE/bmi_equiv.c" "$FE -DBW=64" -hsw "${R64[@]}"
+  local TFE="-mtbm -Wall -Wno-unused-function"
+  ORACLE_FE="-DTBM_ORACLE -mbmi -mno-tbm" group_equiv tbm32 "$HERE/tbm_equiv.c" "$TFE -DBW=32" -hsw "${R64[@]}" "${R32[@]}"
+  ORACLE_FE="-DTBM_ORACLE -mbmi -mno-tbm" group_equiv tbm64 "$HERE/tbm_equiv.c" "$TFE -DBW=64" -hsw "${R64[@]}"
+  if [ $HAVE_SDE = 1 ]; then
+    local w
+    for w in 32 64; do
+      check "tbm$w/reference anchored: known vectors and BMI1 BEXTR hardware agree (oracle)" bash -c "grep -q '^known_vectors 0000000000000001\$' tbm$w.oracle.out && grep -q '^ref_matches_bmi1_bextr 0000000000000001\$' tbm$w.oracle.out && grep -q '^bextri${w}_equals_ref 0000000000000001\$' tbm$w.oracle.out"
+    done
+    # SDE has no TBM: the documented reason for the reference oracle (control: it must keep failing)
+    $CLANG -O1 -mtbm -DBW=32 -DITERS=10 "$HERE/tbm_equiv.c" -o "$B/tbm_native.bin" 2> /dev/null
+    check "tbm/SDE does not decode TBM (reference oracle is necessary)" bash -c "! prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin > /dev/null 2>&1 && prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin 2>&1 | grep -q 'Instruction bytes are: 8f '"
+  fi
+  # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
+  local EXP="llvm.x86.addcarry.32 llvm.x86.addcarry.64 llvm.x86.bmi.bextr.32 llvm.x86.bmi.bextr.64 llvm.x86.bmi.bzhi.32 llvm.x86.bmi.bzhi.64 llvm.x86.bmi.pdep.32 llvm.x86.bmi.pdep.64 llvm.x86.bmi.pext.32 llvm.x86.bmi.pext.64 llvm.x86.subborrow.32 llvm.x86.subborrow.64 llvm.x86.tbm.bextri.u32 llvm.x86.tbm.bextri.u64"
+  local AF="-mbmi -mbmi2 -mlzcnt -mpopcnt -mtbm -madx -mmovbe -msse4.2" o
+  for o in O0 O2; do
+    $CLANG -$o $AF -S -emit-llvm "$HERE/bmi_inventory.c" -o "$B/inv.$o.ll"
+    local got; got=$(grep -o 'llvm\.x86\.[A-Za-z0-9_.]*' "$B/inv.$o.ll" | sort -u | tr '\n' ' ')
+    [ "$got" = "$EXP " ] && ok "inventory/-$o: remaining llvm.x86.* are exactly the 14 expected" || bad "inventory/-$o: llvm.x86.* set differs" "$got"
+  done
+  # ... and every one of them is lowered on every rung CPU (and kept native where the CPU has it)
+  local c lvl
+  for c in core2:core2 x86-64:x86-64 ivybridge:ivb pentium-m:pentium-m; do
+    local cpu=${c%%:*} lvl=${c##*:} extra="" nm
+    [ $cpu = pentium-m ] && extra="-m32 -ffreestanding"
+    for o in O0 O2; do
+      nm="inv-$cpu-$o"
+      if ! swarog_cc $cpu "" -$o $AF $extra -S -emit-llvm "$HERE/bmi_inventory.c" -o "$B/$nm.ll" 2> "$B/$nm.err"; then bad "inventory/$cpu -$o build" "$(head -c 200 $B/$nm.err)"; continue; fi
+      check "inventory/$cpu -$o: only addcarry/subborrow (adc/sbb, no feature) left as llvm.x86.*" bash -c "! grep -o 'llvm\\.x86\\.[A-Za-z0-9_.]*' $B/$nm.ll | grep -v -E 'llvm\\.x86\\.(addcarry|subborrow)'"
+      swarog_cc $cpu "" -$o $AF $extra -c "$HERE/bmi_inventory.c" -o "$B/$nm.o"
+      check "inventory/$cpu -$o: check-isa ($lvl)" "$CHECKISA" "$B/$nm.o" "$lvl"
+      [ $HAVE_SDE = 1 ] && check "inventory/$cpu -$o: scan-asm" "$SCAN" bin "$B/$nm.o" --cpu "$cpu" || true
+    done
+  done
+  # a target that has the feature keeps the instruction native
+  swarog_cc haswell "" -O2 $AF -c "$HERE/bmi_inventory.c" -o "$B/inv-hsw.o"
+  check "inventory/haswell keeps bextr/bzhi/pdep/pext/mulx native" bash -c "for m in bextr bzhi pdep pext mulx; do objdump -d $B/inv-hsw.o | grep -q -w \$m || exit 1; done"
+  swarog_cc bdver2 "" -O2 $AF -c "$HERE/bmi_inventory.c" -o "$B/inv-pd.o"
+  check "inventory/bdver2 (Piledriver, TBM) keeps TBM bextr (immediate form) native" bash -c "objdump -d $B/inv-pd.o | grep -q -E 'bextr +\\\$0x'"
+  swarog_cc znver1 "" -O2 $AF -c "$HERE/bmi_inventory.c" -o "$B/inv-zn.o"
+  check "inventory/znver1 (no TBM) lowers bextri: no immediate bextr" bash -c "! objdump -d $B/inv-zn.o | grep -q -E 'bextr +\\\$0x'"
+  # addcarry/subborrow need no feature: adc/sbb exist everywhere (core2 and pentium-m build above)
+  check "inventory/core2: addcarry/subborrow become adc/sbb" bash -c "objdump -d $B/inv-core2-O2.o | grep -q -w adc && objdump -d $B/inv-core2-O2.o | grep -q -w sbb"
+  # pdep/pext: constant mask is unrolled (no helper), runtime mask uses the helper loop
+  cat > "$B/pdep_const.c" <<'EOS'
+#include <immintrin.h>
+unsigned long long f_const(unsigned long long x) { return _pdep_u64(x, 0x00FF00FF00FF00FFull) ^ _pext_u64(x, 0xF0F0F0F0F0F0F0F0ull); }
+unsigned long long f_run(unsigned long long x, unsigned long long m) { return _pdep_u64(x, m); }
+EOS
+  swarog_cc core2 "" -O2 -mbmi2 -c "$B/pdep_const.c" -o "$B/pdep_const.o"
+  check "pdep/pext: constant mask is unrolled (no call, no jmp in f_const)" bash -c "! objdump -dr $B/pdep_const.o | awk '/<f_const>:/{f=1;next} /^\$/{f=0} f' | grep -q -E 'call|jmp|swarog'"
+  check "pdep/pext: runtime mask goes through the helper" bash -c "objdump -dr $B/pdep_const.o | awk '/<f_run>:/{f=1;next} /^\$/{f=0} f' | grep -q swarog"
+  # LLVM 18 has no generic llvm.pdep/llvm.pext (that is why the helper exists)
+  check "pdep/pext: LLVM 18 has no generic llvm.pdep / llvm.pext intrinsic" bash -c "! grep -q -E 'int_(pdep|pext)\\b' /usr/lib/llvm-18/include/llvm/IR/Intrinsics.td"
+}
+
 # ---------------------------------------------------------------- feat group
 # Mitigation and mode features must survive the target rewrite.
 run_feat() {
@@ -351,6 +431,48 @@ run_tzcnt() {
     check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "prlimit --core=0 '$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
     check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "! prlimit --core=0 '$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
   fi
+  # ---- stage 3: the same questions for LZCNT (F3 0F BD executes as BSR on a CPU without LZCNT)
+  for cpu in core2 x86-64; do
+    swarog_cc $cpu "" -O2 "$HERE/lzcnt_zero.ll" "$HERE/lzcnt_main.c" -o "$B/lz.$cpu.bin" 2> "$B/lz.$cpu.err" || { bad "lzcnt/$cpu build" "$(head -c 200 $B/lz.$cpu.err)"; continue; }
+    check "lzcnt/$cpu native run: ctlz(0)=width (zero fixup present)" bash -c "prlimit --core=0 $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64 l16(0)=16 l8(0)=8'"
+    check "lzcnt/$cpu: LLVM emitted no lzcnt-encoded instruction (bsr + fixup)" bash -c "! objdump -d $B/lz.$cpu.bin | grep -q -w lzcnt && objdump -d $B/lz.$cpu.bin | grep -q -w bsr"
+    if [ $HAVE_SDE = 1 ]; then
+      [ $cpu = core2 ] && chip=-mrm || chip=-p4p
+      check "lzcnt/$cpu on SDE $chip: ctlz(0)=width, all single bits right" bash -c "prlimit --core=0 '$SDE' $chip -- $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64'"
+    fi
+  done
+  swarog_cc pentium-m "" -O2 -m32 -ffreestanding -c "$HERE/lzcnt_zero.ll" -o "$B/lz32.o"
+  check "lzcnt/pentium-m (-m32): no lzcnt-encoded instruction" bash -c "test -s $B/lz32.o && ! objdump -d $B/lz32.o | grep -q -w lzcnt"
+  swarog_cc ivybridge "" -O2 -mlzcnt -c "$HERE/lzcnt_zero.ll" -o "$B/lzivb.o"
+  check "lzcnt/ivybridge: no lzcnt-encoded instruction" bash -c "test -s $B/lzivb.o && ! objdump -d $B/lzivb.o | grep -q -w lzcnt"
+  # every _lzcnt/__lzcnt intrinsic of the inventory file, lowered for every rung CPU: none emits lzcnt
+  for cpu in core2 x86-64 ivybridge; do
+    swarog_cc $cpu "" -O2 -mbmi -mbmi2 -mlzcnt -mpopcnt -mtbm -madx -mmovbe -msse4.2 -c "$HERE/bmi_inventory.c" -o "$B/lzinv.$cpu.o"
+    check "lzcnt/$cpu: inventory (all lzcnt intrinsics) has no lzcnt-encoded instruction" bash -c "test -s $B/lzinv.$cpu.o && ! objdump -d $B/lzinv.$cpu.o | grep -q -w lzcnt"
+  done
+  # control: a HAND-WRITTEN lzcnt gives different results without LZCNT. Haswell: lzcnt(8)=28, lzcnt(0)=32;
+  # Merom / P4P / Ivy Bridge run the same bytes as BSR: bsr(8)=3.
+  if [ $HAVE_SDE = 1 ]; then
+    $CLANG -O2 "$HERE/asm_lzcnt.c" "$HERE/lzcnt_hand_main.c" -o "$B/lzhand.bin"
+    check "lzcnt/control: hand-written lzcnt on SDE Haswell: lzcnt(8)=28 lzcnt(0)=32" bash -c "prlimit --core=0 '$SDE' -hsw -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
+    for chip in -mrm -p4p -ivb; do
+      check "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" bash -c "prlimit --core=0 '$SDE' $chip -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=3 my_lzcnt(0)=other'"
+    done
+  fi
+  # policy: unlike tzcnt there is NO NOTE tier: LLVM never emits lzcnt for a target without it,
+  # so one in a binary is hand-written code and is a finding by default (both tools).
+  swarog_cc core2 "" -O2 -c "$HERE/asm_lzcnt.c" -o "$B/al.o"
+  check "lzcnt/check-isa core2: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o core2 > /dev/null"
+  check "lzcnt/check-isa ivb: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o ivb > /dev/null"
+  check "lzcnt/check-isa pentium-m: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o pentium-m > /dev/null"
+  check "lzcnt/source scan finds the inline asm" bash -c "$SCAN src $HERE/asm_lzcnt.c | grep -q 'inline-asm x1'"
+  if [ $HAVE_SDE = 1 ]; then
+    check "lzcnt/scan-asm default on core2: finding (XED decodes F3 0F BD as BSR there; probed)" bash -c "! $SCAN bin $B/al.o --cpu core2 > /dev/null"
+    check "lzcnt/scan-asm default on ivybridge: finding" bash -c "! $SCAN bin $B/al.o --cpu ivybridge > /dev/null"
+    check "lzcnt/scan-asm default on pentium-m: finding" bash -c "! $SCAN bin $B/al.o --cpu pentium-m > /dev/null"
+    check "lzcnt/scan-asm on haswell (has LZCNT): clean" "$SCAN" bin "$B/al.o" --cpu haswell
+    check "lzcnt/scan-asm --strict changes nothing (still a finding on core2)" bash -c "! $SCAN bin $B/al.o --cpu core2 --strict > /dev/null"
+  fi
   # 2. check-isa: tzcnt-encoded instructions are reported; --strict counts them
   swarog_cc core2 "" -O2 -c "$HERE/feat_strip.c" -o "$B/fs.o"
   check "tzcnt/check-isa default: NOTE printed, exit 0" bash -c "$CHECKISA $B/fs.o core2 | grep -q 'NOTE: .* tzcnt-encoded'"
@@ -408,12 +530,13 @@ run_table() {
 for g in $GROUPS_RUN; do
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
-    sse4) run_sse4 ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
+    sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done
 echo
 echo "checks: $TOTAL, failures: $FAILS, skipped: $SKIPPED${EQUIV_CHECKS:+ (equivalence checks: $EQUIV_CHECKS)}"
 [ -n "${SCAN_CHECKS:-}" ] && echo "scan-asm over lowered rung binaries: ${SCAN_CHECKS} binaries, ${SCAN_FAILS:-0} with out-of-target instructions"
+[ -n "${ISA_CHECKS:-}" ] && echo "tzcnt-encoded (rep bsf idiom) NOTEs over lowered rung binaries: ${TZCNT_NOTES:-0}; lzcnt-encoded instructions on non-LZCNT rungs: ${LZCNT_FOUND:-0}"
 [ -n "${ISA_CHECKS:-}" ] && echo "check-isa over lowered rung binaries: ${ISA_CHECKS} binaries, ${ISA_FAILS:-0} with out-of-target instructions"
-[ $FAILS -eq 0 ] && [ "${SCAN_FAILS:-0}" -eq 0 ] && [ "${ISA_FAILS:-0}" -eq 0 ]
+[ $FAILS -eq 0 ] && [ "${SCAN_FAILS:-0}" -eq 0 ] && [ "${ISA_FAILS:-0}" -eq 0 ] && [ "${LZCNT_FOUND:-0}" -eq 0 ]

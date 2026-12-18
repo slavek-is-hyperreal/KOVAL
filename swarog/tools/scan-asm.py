@@ -132,6 +132,10 @@ def scan_binary(path, chip, allow, strict):
     dis = run([XED, "-i", path, "-isa-set"]).split("\n")
     sec, sym = "?", "?"
     has_bmi1 = "ERROR" not in run([XED, f"-{bits}", "-chip-check", chip, "-d", "c4e260f2c1"])
+    # LZCNT is F3 0F BD; XED's chip tables decode those bytes as BSR on a chip
+    # without LZCNT (which is what the CPU does), so the chip check below would
+    # pass them silently. Probe the chip: does F3 0F BD decode as LZCNT?
+    has_lzcnt = "ICLASS:     LZCNT" in run([XED, f"-{bits}", "-chip-check", chip, "-d", "f30fbdc0"])
     cache, findings, total, notes = {}, [], 0, 0
     for l in dis:
         if l.startswith("# SECTION"):
@@ -149,6 +153,12 @@ def scan_binary(path, chip, allow, strict):
             if mnem in ("rep", "repe", "repz", "lock") and len(text.split()) > 1:
                 mnem = text.split()[1]
             if isa in allow or ext in allow:
+                continue
+            # Unlike tzcnt, LLVM never emits F3 0F BD for ctlz on a target without LZCNT (it
+            # emits bsr plus a zero fixup: tested), so these bytes are hand-written code
+            # that silently computes BSR there: always a finding, no NOTE, no --strict needed.
+            if mnem == "lzcnt" and not has_lzcnt:
+                findings.append((sym, sec, addr, "LZCNT", "LZCNT (executes as BSR)", text))
                 continue
             if mnem == "rdtscp" and chip in NO_RDTSCP:
                 findings.append((sym, sec, addr, "RDTSCP", "RDTSCP", text))

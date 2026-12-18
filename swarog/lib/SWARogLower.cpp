@@ -111,7 +111,8 @@ static cl::opt<bool> OptStripFeatures(
     cl::init(true));
 static cl::opt<bool> OptLowerAll(
     "swarog-lower-all",
-    cl::desc("Lower every table intrinsic even if the target supports it"),
+    cl::desc("Lower every table intrinsic even if the target supports it "
+             "(also: $SWAROG_LOWER_ALL=1; use the variable with clang -fpass-plugin)"),
     cl::init(false));
 static cl::opt<bool> OptGenericOnly(
     "swarog-generic-only",
@@ -1324,7 +1325,13 @@ Function *bitHelper(Module &M, bool Pdep, unsigned W) {
   LLVMContext &C = M.getContext();
   Type *Ty = Type::getIntNTy(C, W);
   Function *F = Function::Create(FunctionType::get(Ty, {Ty, Ty}, false),
-                                 GlobalValue::InternalLinkage, Name, &M);
+                                 GlobalValue::LinkOnceODRLinkage, Name, &M);
+  // Not internal: IPSCCP/DeadArgElim rewrite the arguments of internal functions
+  // (a constant mask would be folded into the helper and its signature changed),
+  // which would hide the call from swarogConstMasks(). linkonce_odr + hidden is
+  // merged across translation units and never preempted.
+  F->setVisibility(GlobalValue::HiddenVisibility);
+  F->setComdat(M.getOrInsertComdat(Name));
   F->addFnAttr(Attribute::NoUnwind);
   F->addFnAttr(Attribute::NoInline);
   F->addFnAttr(Attribute::NoRecurse);
@@ -1420,7 +1427,8 @@ bool swarogConstMasks(Module &M) {
     SmallVector<CallInst *, 8> Calls;
     for (User *U : H->users())
       if (auto *CI = dyn_cast<CallInst>(U))
-        if (CI->getCalledFunction() == H && isa<ConstantInt>(CI->getArgOperand(1)))
+        if (CI->getCalledFunction() == H && CI->arg_size() == 2 &&
+            isa<ConstantInt>(CI->getArgOperand(1)))
           Calls.push_back(CI);
     for (CallInst *CI : Calls) {
       IRBuilder<> B(CI);
@@ -1877,7 +1885,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         auto It = Tab.find(Name);
         bool HasImpl = It != Tab.end();
         bool FeatOK = !R->Feature[0] || TF.has(R->Feature);
-        if (FeatOK && !(HasImpl && OptLowerAll))
+        if (FeatOK && !(HasImpl && (OptLowerAll || std::getenv("SWAROG_LOWER_ALL"))))
           continue; // legal on the target: stays a native instruction
         if (!HasImpl) {
           switch (R->C) {
