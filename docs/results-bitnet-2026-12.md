@@ -120,8 +120,11 @@ compared only with itself. No source file was changed.
 
 Both SWARog builds compiled every translation unit **without a refusal, hard
 error or warning from the pass**: no `swarog:` diagnostic in either log. The
-pass wrote 283 module reports for the acceptance build, all with SWARog 0.5,
-commit `f63faa7`, LLVM 19.1.7, target `ivybridge`, and no opt-ins.
+pass wrote one report for each of the 283 translation units compiled for the
+three targets (the 333 entries in `compile_commands.json` include targets that
+were not built). All reports have SWARog 0.5, commit `f63faa7`, LLVM 19.1.7,
+target `ivybridge`, and no opt-ins. 14 of them list functions with x86
+intrinsics or dropped features.
 
 Acceptance build, aggregated over all modules (`intrinsic: count`):
 
@@ -350,7 +353,7 @@ owner):
 ## 7. Findings for SWARog
 
 1. **No refusal or lowering error** on bitnet.cpp and its llama.cpp fork
-   (333 translation units, 283 modules with x86 intrinsics or features), and
+   (283 translation units compiled, 14 of them with x86 intrinsics or dropped features), and
    the output is byte-identical to the SDE oracle.
 2. **Exact FMA is the cost.**
    - With an AVX2+FMA front end, every `_mm256_fmadd_ps` becomes
@@ -444,3 +447,94 @@ All work was outside the repository. In outline:
    `SDE_DIR=... swarog/tools/scan-asm.sh bin <elf> --cpu ivybridge`.
 6. Use the `llama-completion` command from section 4: natively for the SWARog
    build, and as `sde64 -hsw -- ...` for the `avx2` build.
+
+## Appendix: sha256 of the binaries
+
+Built in the order given in section 1. The builds are not bit-reproducible across machines (no `SOURCE_DATE_EPOCH`, absolute build paths embedded in the binaries), so these hashes identify the tested files rather than predict a rebuild.
+
+`swarog`:
+
+```
+87b769535a024dd1d12c4011e10f2104c22ec0d2079798f94e66357dce79614b  llama-completion
+d49a46965273f351281e9f300e44a0214197709c506fa3e920711aa1c52e623c  llama-bench
+87c52b15ad44ba4f0bdf8fddca5999d39bf9b81e5accd405942559d9b363d29a  llama-cli
+4ec724d2d736efc0b94d8336c8b5659ca61a54df09c3538db77c513965e8d5d1  libggml-base.so.0.15.3
+f97529c4c61621e1841674b7e4de0bc95a24c00df8dd39130978ad300a0f13dc  libggml-cpu.so.0.15.3
+5db7b98c4a30db731d901f4a71449818885cb315d3c53c7479185170643b7895  libggml.so.0.15.3
+ca297d274a4aa00348f9d4ce926dcaca53232386bebb6f066af844f8dcce114a  libllama.so.0.0.9918
+2a077a41f379f8b7cfcb4e677fc3123762e9dd18968129a9ad1e9af153d20a10  libllama-common.so.0.0.9918
+68a82eae6694133d5d8e80b9940a53b4b80878985b86ed5a83e1bc08f333640f  libllama-completion-impl.so
+f1f8f66943f4ca500693669d7eacc5c7d97145276230b174e7d51a0e4f531456  libllama-bench-impl.so
+7dd46bafd388a928abc3cf811655a3f18011a7a0a653ea710ac82aede3648193  libllama-cli-impl.so
+51c779d60378ee94fcbfe7ed9892fe3dba4942b9d1b8d6a1a42e1fd44920c153  libmtmd.so.0.0.9918
+```
+
+`avx2`:
+
+```
+1dfa1894a260768750d42625a6c309a79fc1f39f5c4f7cb916f0d7a31501a80e  llama-completion
+cd598b8acef4c16d656d278d3ca8dcec7e515d472e5c1b6345ff0e5d5b87a1f3  llama-bench
+f71fee1a927501c2cfcf6e3980a6ad6916943d7319dc145d5ab961d9ce9fbdd9  llama-cli
+a88a3b4be06cdc7e5f247d10b82fa11df2e9287f16d2271141df2046a8f90538  libggml-base.so.0.15.3
+f6eb083bc4f5f29b8c2f54cbf773667f12952f6cc0472b5189160c7ccbf3ea1f  libggml-cpu.so.0.15.3
+505ef3ccaa2bc391420b20e8854be06066a81d6a3091f4870624c1398774ab47  libggml.so.0.15.3
+3f4ff24162b6bd64aa91e5512ae5999ff2921a019597e82beb35ac8b54575e76  libllama.so.0.0.9918
+1a66edfa85fcaf99097513400322009a15b9a5ee5c6eb8f279f2e25d52606963  libllama-common.so.0.0.9918
+48a649928638ad32aeb292191a9022ec2bbd495f5e3d0944dcd117e78f6cde61  libllama-completion-impl.so
+030995fe0de8a42c7db04aa5764e68f09cd5119d291603c8c7c1cf1acc17d2fa  libllama-bench-impl.so
+cb590ce9b649b85f466be81df379368cebfcd2b443b4206c3c2df5779f45f9b5  libllama-cli-impl.so
+e1507fdba267a03d07c5b5765868d3a7bae5fab02c6c27b7c43cefe0966f1f9f  libmtmd.so.0.0.9918
+```
+
+`stock`:
+
+```
+167e0881f347d79c050428b4e0b0f777925558c3b779f4b846d026bca717316c  llama-completion
+82773d2cb9ee300107d2cb68c8c1950f323540e2a7cb01db6d70cba7681c5863  llama-bench
+f13d21c90043a586d520f6f488db723b8285c65299dfe06727d6a28512677cfd  llama-cli
+dd2fadf9b23c9e11ec0ee5adfb4527a5988beb68799ba969bed0b8dbb1a2dba8  libggml-base.so.0.15.3
+b50ead2d9ff8597348fab0619f4b50519a0648d8db9497e56f7327cdaf659188  libggml-cpu.so.0.15.3
+e29559400449d0535951149ef790ea7e06d0580323fda42db8683b7afb36f085  libggml.so.0.15.3
+18379710170f2859669dded3b4451f792c7e40fdd8c80c2dbe5806e6a62b6b5e  libllama.so.0.0.9918
+873c9f7769b3851f42163e14fcb75127bee3c0ed2a4e3c5eeeb8ff601a651afc  libllama-common.so.0.0.9918
+0483346c63b62e3ed6f6c8c932b251121d2b58d69d1459c82f6a58dc25473b51  libllama-completion-impl.so
+75f1fa97cf3b5642f936d2d62b277edb9d7bd324399476e61509f89273ef27e5  libllama-bench-impl.so
+10788e7f22c2ed4543135c2afd36b276d45955d5db57ad6d710ee18e7203c591  libllama-cli-impl.so
+98e002fb533adb7ea7f1d632b41c13e9bd212ffe34770bf5f2d0917bfb508bb2  libmtmd.so.0.0.9918
+```
+
+`swarog-nofma`:
+
+```
+3eb2aa7226621a6754c6bd5f63e4cdc9b76995340ce634dac33de7d918515903  llama-completion
+34c859b68f36d62a00ee1b163f48f13846e67e5d7bb49c2fb2ed57753684266a  llama-bench
+c8742bb87aeddf2ce3fce085121cbc18b04d18d09ef5a515747ff12a121fb960  llama-cli
+4ec724d2d736efc0b94d8336c8b5659ca61a54df09c3538db77c513965e8d5d1  libggml-base.so.0.15.3
+b696eacbf1eee8f24703d0cf63baf2c9e7b399b45ad28f0ce51d2440183bec17  libggml-cpu.so.0.15.3
+d3d3f60465f70df07e5e33d3a77f90e62a92381aff63add0bb0761d93698a231  libggml.so.0.15.3
+eb09214ea54c9ef50e64e358d6e2cc7fb52e26ada8e2d6c7e8d632149b151a6e  libllama.so.0.0.9918
+d073f98557be6d85ed1afd25db23ead3c0f0a4b17da61810a537e9d968c59972  libllama-common.so.0.0.9918
+69b8601c90d3c780e9406ae1f7b70fae0a7fd121398146a19c7e80ba54539e32  libllama-completion-impl.so
+5b01817dfaa36a382d3d3c1721c0fd1eb81128e7ec44a9b085ace107d6271ff7  libllama-bench-impl.so
+647f73f9b684125de2c9549db3acbd39de0f37a0cb3acee3c125867ee23ee905  libllama-cli-impl.so
+036917f024d9c1531f67dbd7b78bd74b1fa7afa6bd4c6bc15e98d81a7261c4a9  libmtmd.so.0.0.9918
+```
+
+`avx2-nofma`:
+
+```
+1bc0becf63994016c82eb55c42c3ed25fa923f5deb796bcd17dd5fe625bfc880  llama-completion
+66966e2ab7f0fe261120ba207f44248635ec317dd57887f0238d7629ad99b86c  llama-bench
+9553bd6cfb1d39832c4c4eba3974e922da020f671ee3e46830d2e2c921167af9  llama-cli
+a88a3b4be06cdc7e5f247d10b82fa11df2e9287f16d2271141df2046a8f90538  libggml-base.so.0.15.3
+f62a16f36f51478dc8f52c03406adcfc9cd685920993e7a4459a0c47ac9651c4  libggml-cpu.so.0.15.3
+45ddf5f756b5104bf946a28a163a160740f2827283ee91610de7ac662f93b15b  libggml.so.0.15.3
+e196381edf480001dcba35e1b7ee945b3864df8fff12a45c4010aea61663c19c  libllama.so.0.0.9918
+7dbfd4f6211599ce11fa5578a71c44d038eb3e5a94db252fede45a1301fc2a7d  libllama-common.so.0.0.9918
+f42674eff4976ebfdc8dab6fdcf2b3d858606eb316cac6cf91acbf982c3c4b67  libllama-completion-impl.so
+46f543ac48dd7847b5f5cfd3c5731404903ea4c6d76085c667bb45c0db95f1b5  libllama-bench-impl.so
+f5d685c07fd8e6b4bd02cd0de8280cbf471dd820bc3d8e131993bcd47ecc267a  libllama-cli-impl.so
+462beb11f52c3597d70d93da9ba222b061edf4698ceaff159c025fce976371ef  libmtmd.so.0.0.9918
+```
+
+Other inputs: `SWARogLower-llvm19.so` `563896e016eff38a4c38e31eb9380d34e1357ade30bed6f72ded481db7a98653`; `fma-unfused-shim.h` (the file used: the code shown in section 1 plus a three-line comment) `f79e214b6a83361f81a400197a874f7aa223a2acbea889e178c421c36c947e0e`; model as in section 1.
