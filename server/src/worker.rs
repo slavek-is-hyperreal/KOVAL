@@ -1817,11 +1817,14 @@ fn main() {
 
         // (name, koval.toml, extra env, expect success)
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], bool);
-        let cases: [Case; 4] = [
+        let cases: [Case; 5] = [
             ("auto", "", &[], true),
             ("on", "[swarog]\nenable = true\n", &[], true),
             ("off", "[swarog]\nenable = false\n", &[], true),
-            ("auto-cc-gcc-error", "[swarog]\non_violation = \"error\"\n", &[("CC", "gcc")], false),
+            // CC set by the project: SWARog cannot apply; the default verdict is an error ...
+            ("auto-cc-gcc-error", "", &[("CC", "gcc")], false),
+            // ... and an explicit warn returns the plain (AVX2) build with a warning.
+            ("auto-cc-gcc-warn", "[swarog]\non_violation = \"warn\"\n", &[("CC", "gcc")], true),
         ];
         for (name, toml_text, extra_env, ok) in cases {
             let config: KovalToml = toml::from_str(toml_text).unwrap();
@@ -1893,6 +1896,13 @@ fn main() {
             }
             let meta = meta.expect("metadata");
             eprintln!("[{}] decision: {}", name, meta.decision);
+            if name == "auto-cc-gcc-warn" {
+                assert!(!meta.applied && meta.decision.contains("CC"), "{:?}", meta.decision);
+                assert!(meta.scan.iter().any(|r| r.outside > 0) && !meta.warnings.is_empty());
+                assert!(isa.status.code() == Some(1), "{}", isa_text);
+                assert!(!x.join("koval-swarog.json").exists());
+                continue;
+            }
             assert!(meta.applied, "{:?}", meta);
             assert!(isa.status.success() && isa_text.contains("outside ivb: 0"), "{}", isa_text);
             assert_eq!(run_text.split_whitespace().last(), Some("match"), "{}", run_text);

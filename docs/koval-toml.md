@@ -80,6 +80,7 @@ hardware = false
 For operational safety, the build engine ignores (with a warning in the log) any attempt in `env` to set these variables. Names are compared case-insensitively. The build itself runs in a microVM that does not see the server's environment, so this is defence in depth: it keeps a project from redirecting which compiler, linker or libraries the guest toolchain runs.
 - `PATH` and every `LD_*` variable (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, ...).
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
+- SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
 - `KOVAL_HARDWARE_JSON`, which the server provides (below).
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
@@ -261,6 +262,42 @@ before any build starts:
   project, the job fails with an error before the VM starts.
 - The arguments are part of the build cache key, in order. A PGO optimize job
   inherits the arguments of its instrumented job.
+
+### SIMD intrinsics above the target: `[swarog]`
+
+C/C++ projects for x86 are checked against the target CPU: the server
+disassembles the returned binaries (on the host, not in the VM) and compares
+every instruction with the profile's CPU features. When a build contains
+instructions the target cannot execute (for example an AVX2 kernel compiled
+with `-mavx2` for an Ivy Bridge), Koval rebuilds it once with
+[SWARog](../swarog/README.md), which lowers the intrinsics to what the target
+has, and returns that build if it is clean.
+
+```toml
+[swarog]
+enable = "auto"          # default; true = always build with SWARog; false = no SWARog, no check
+on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
+allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table"
+```
+
+- `"auto"` never changes a build whose binaries fit the target. The rebuild
+  uses the image's clang 19 with the SWARog plugin instead of gcc, and adds
+  `-ffp-contract=off`.
+- A build that still does not fit fails with `KV-B0002` (`isa_violation`),
+  naming the instructions and functions. Set `on_violation = "warn"` when the
+  out-of-target code only runs after a CPUID check.
+- SWARog cannot be applied when the project sets `CC`/`CXX` itself, for PGO
+  jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
+  `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when
+  the pass refuses an intrinsic (no lowering, `RDRAND`, an opt-in not given).
+- Lowerings are exact. The documented exceptions (FMA ignores MXCSR rounding
+  modes and DAZ, exception flags, `dpps` NaN payloads) and the opt-ins, which
+  approximate on purpose, are listed in `swarog/README.md`.
+- What was lowered, the scan and the plugin version are in the job's
+  `build_metadata` (`docs/api.md`) and, when SWARog was applied, in
+  `koval-swarog.json` inside the artifact.
+
+Design and details: `swarog/docs/koval-integration.md`.
 
 ### Reproducible timestamps: `SOURCE_DATE_EPOCH`
 

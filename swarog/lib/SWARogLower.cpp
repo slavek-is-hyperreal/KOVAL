@@ -3258,11 +3258,14 @@ std::string siteName(const Site &S) {
 // linked release tools do not export every LLVM symbol a plugin could use.
 // ---------------------------------------------------------------------------
 struct Report {
+  bool On = false; // only collect when a report was asked for
   // user function -> (intrinsic, action) -> count
   std::map<std::string, std::map<std::pair<std::string, std::string>, unsigned>> Calls;
   // function -> ISA features removed from its target-features
   std::map<std::string, std::vector<std::string>> Dropped;
   void add(const Function &F, StringRef Intr, StringRef Action) {
+    if (!On)
+      return;
     std::vector<Site> Sites;
     collectSites(&F, nullptr, Sites, 0);
     for (const Site &S : Sites)
@@ -3526,6 +3529,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       if (const char *E = std::getenv("SWAROG_REPORT"))
         ReportDir = E;
     Report Rep;
+    Rep.On = !ReportDir.empty();
     std::map<std::string, TargetInfo> EffCache;
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;

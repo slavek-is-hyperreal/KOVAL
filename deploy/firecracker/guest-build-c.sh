@@ -66,11 +66,15 @@ autotools)
     make install DESTDIR="$STAGE"
     ;;
 make)
-    # Plain Makefiles build in the (disposable) source copy.
+    # Plain Makefiles build in the (disposable) source copy. In SWARog mode the
+    # compilers are also given on the command line, where they override a
+    # Makefile's own `CC = gcc` (the environment would not).
     cd "$SRC"
-    make -j "$JOBS"
+    MAKEVARS=()
+    [ "${KOVAL_SWAROG:-}" = 1 ] && MAKEVARS=("CC=$CC" "CXX=$CXX")
+    make -j "$JOBS" "${MAKEVARS[@]}"
     if make -n install >/dev/null 2>&1; then
-        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX"
+        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX" "${MAKEVARS[@]}"
     else
         # No install target: take executables the build just produced in the root.
         mkdir -p "$STAGE$PREFIX/bin"

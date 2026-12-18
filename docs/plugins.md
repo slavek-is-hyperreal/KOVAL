@@ -208,8 +208,11 @@ and `server/src/sandbox/mod.rs`.
 `meson.build` (recognised, **unsupported**: the image has no meson, the job
 fails with a clear message) > `configure` (autotools) > `Makefile`.
 
-**Image.** The guest root filesystem is the plain Debian trixie build image
-(gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19). Set it with
+**Image.** The guest root filesystem is the Debian trixie C/C++ image
+(gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19), built by
+`deploy/images/build-c-image.sh` with the SWARog pass plugin compiled inside
+it against Debian's LLVM 19 (`/usr/lib/koval/swarog/`, manifest
+`/etc/koval/swarog.json`). Set it with
 `KOVAL_FC_ROOTFS_C`; `KOVAL_FC_ROOTFS` stays the Rust image. The cache key
 uses the SHA-256 of the image that was actually booted. The image has no
 ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
@@ -269,9 +272,23 @@ fails the job. `i686` (Eee PC) would need `gcc-multilib`/`libc6-dev-i386`
 cmake, a toolchain file; the test binary must then run on a 32-bit userland.
 Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
 
+**SWARog mode.** After an x86 build the host scans the returned binaries
+against the profile. With `[swarog] enable = "auto"` (default) an
+out-of-target build is rebuilt once with `KOVAL_SWAROG=1`. In that mode:
+
+- `CC`/`CXX` are the image's wrappers (`clang-19 -fpass-plugin=...`), with
+  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile.
+- The guest script checks that the plugin exists and passes `CC`/`CXX` on
+  make's command line for plain Makefiles.
+- It returns the pass's reports in `$OUT/.koval-swarog/`, which are not part
+  of the artifact.
+
+The worker decides and records the result (`build_metadata`). See
+`swarog/docs/koval-integration.md`.
+
 **Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
-tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd` and `make-cpp`,
-both 0BSD.
+tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd`, `make-cpp` and
+`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), all 0BSD.
 
 ## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
 

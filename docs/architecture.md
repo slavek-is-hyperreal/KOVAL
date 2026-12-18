@@ -61,7 +61,7 @@ Backends are in-process today. An out-of-process plugin protocol (a `koval-plugi
 
 Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
 
-The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a plain C/C++ build image (`deploy/images/build-rust-image.sh` builds the Rust image; the kernel and the C/C++ image are described in `deployment-firecracker.md`, their build scripts are not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
 
 ---
 
@@ -88,13 +88,15 @@ An embedded SQLite database (`KOVAL_DB`):
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
 7. **build_cache**: cache key to completed job id.
 
+`jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
+
 ---
 
 ## Cache Key and Optimization Mapping
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection and the CMake arguments. It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments and, for C/C++, the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
 
 ---
 
@@ -106,7 +108,14 @@ After a job becomes `done` or `failed`, the worker sends an HMAC-signed `POST` (
 
 ## Where SWARog Fits
 
-`swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `swarog/README.md`). It is a **build-time tool that Koval can apply for targets below the code's ISA**: between the fetch and build phases it would scan the source for intrinsics, run the compiler with the pass for the profile's CPU, and check the result with the ISA scanners. **That integration is planned; SWARog is not called by the worker today.**
+`swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `swarog/README.md`). For **C/C++** builds it is integrated (`server/src/swarog.rs`, design in `swarog/docs/koval-integration.md`):
+
+- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`deploy/images/build-c-image.sh`), and wrapper compilers that load it.
+- After every x86 C/C++ build the worker disassembles the returned binaries **on the host** (iced-x86) and compares them with the profile.
+- Under `[swarog] enable = "auto"` (the default), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
+- The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
+
+Rust integration is the next step (roadmap).
 
 ---
 

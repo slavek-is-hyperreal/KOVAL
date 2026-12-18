@@ -60,14 +60,14 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 ```toml
 [swarog]
 enable = "auto"            # default; or true / false
-on_violation = "warn"      # default for "auto"; "error" is the default for enable = true
+on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
 allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
 |---|---|---|---|
 | `false` | as before SWARog (gcc unless PGO or `CC`) | none | not checked (the behaviour before step 2) |
-| `"auto"` (default) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build scan clean → it is the artifact; otherwise the plain build is returned with a warning (`on_violation = "warn"`) or the job fails with `KV-B0002` (`"error"`) |
+| `"auto"` (default) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build clean: it is the artifact. Otherwise `KV-B0002`, or the plain build with a warning when `on_violation = "warn"` |
 | `true` | clang + SWARog from the start | yes | `KV-B0002` unless `on_violation = "warn"` |
 
 The rule is simple and predictable: **auto never changes a build that already fits
@@ -76,18 +76,21 @@ target has the feature". That is not true in two ways, so it was not adopted:
 
 1. SWARog rewrites the target features of every function, including functions
    compiled with `__attribute__((target("avx2")))` behind a CPUID dispatch. An
-   intrinsic without a lowering (about 1000 AVX-512 ones) is then a hard error.
-   Multi-variant code such as ggml's would stop building.
+   intrinsic without a lowering (about 1000 AVX-512 ones) is then a hard error, so
+   multi-variant code such as ggml's would stop building.
 2. The plugin needs clang, so "always" would switch every C build from gcc to
    clang. That changes documented results: the llama.cpp measurement in
    `docs/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
 
-The cost of `auto` is a second VM build, and only for projects whose first build
-does not fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and
-the optimized build must use the same compiler, so use `enable = true` for them. The
-default for `auto`'s `on_violation` is `warn` because code behind a CPUID check is
-legitimate and was accepted before. Changing that default is an open decision for
-the owner.
+The cost of `auto` is a second VM build, only for projects whose first build does not
+fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and the
+optimized build must use the same compiler, so use `enable = true` for them.
+
+**Behaviour change.** Before this step, a C/C++ build with instructions the target
+lacks was returned silently (and crashed with SIGILL on the target). Now it fails with
+`KV-B0002` when SWARog cannot fix it. Code behind a CPUID check is legitimate, but the
+scan cannot tell it apart; such projects need `on_violation = "warn"`. Whether the
+default should be relaxed to `warn` is an open decision for the owner.
 
 **Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
 variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
@@ -109,6 +112,9 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 
 ## 3. Flags and the target
 
+- **Make.** For plain Makefiles the guest also passes `CC=...` and `CXX=...` on make's
+  command line, where they override a Makefile's own `CC = gcc`. CMake and autotools
+  read `CC`/`CXX` from the environment at configure time.
 - **Guest environment of a SWARog build:**
   - `KOVAL_SWAROG=1`.
   - `CC=/usr/lib/koval/swarog/bin/cc` and `CXX=.../c++`.
@@ -187,7 +193,7 @@ at run time are not scanned. Only files the job returns are scanned.
 
   ```json
   {"schema": 1, "swarog": {
-     "policy": {"enable": "auto", "allow": [], "on_violation": "warn"},
+     "policy": {"enable": "auto", "allow": [], "on_violation": "error"},
      "applied": true, "decision": "auto: ... rebuilt with SWARog, scan clean",
      "plugin": {"swarog_version": "0.5", "commit": "...", "llvm_version": "19.1.7", "plugin_sha256": "...", ...},
      "target_cpu": "x86-64", "target_features": ["aes", "avx", ...],
@@ -229,8 +235,9 @@ run.
 
 ## Open decisions (owner)
 
-- Whether `auto` keeps defaulting to `on_violation = "warn"` (no regression for
-  CPUID-dispatch code) or moves to `"error"` once projects have adapted.
+- Whether `on_violation` should default to `"warn"` under `auto`, so that
+  CPUID-dispatch projects that built before keep building. The current default is
+  `"error"`, as specified.
 - PGO jobs under `auto` are not rebuilt with SWARog.
 - The scan covers the returned files only. Statically linked third-party archives
   are included because they are in the binary; dynamically loaded libraries are not.

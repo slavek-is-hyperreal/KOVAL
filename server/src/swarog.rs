@@ -6,7 +6,9 @@
 //! - `[swarog] enable = "auto"` (default): build as before (no SWARog); the
 //!   host scans the returned binaries against the target profile; only when
 //!   they contain instructions the target lacks is the project rebuilt once
-//!   with SWARog. A build that passes today is therefore never changed.
+//!   with SWARog. A build whose binaries fit the target is never changed;
+//!   one that does not fit and cannot be fixed fails (`KV-B0002`) unless
+//!   `on_violation = "warn"`.
 //! - `enable = true`: always build with SWARog (clang + the pass plugin).
 //! - `enable = false`: no SWARog and no scan (the behaviour before SWARog).
 //!
@@ -74,7 +76,7 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Warn }
+        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Error }
     }
 }
 
@@ -99,8 +101,7 @@ struct RawFile {
 }
 
 /// Parses `[swarog]` (a second parse of `koval.toml`, like `[c]`). Defaults:
-/// `enable = "auto"`; `on_violation` is `"error"` with `enable = true` and
-/// `"warn"` with `"auto"` (auto never fails a build that passes without it).
+/// `enable = "auto"`, `on_violation = "error"`.
 pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
     let f: RawFile = toml::from_str(raw_toml).map_err(|e| format!("koval.toml [swarog]: {}", e.message()))?;
     let t = f.swarog.unwrap_or_default();
@@ -120,9 +121,7 @@ pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
     allow.sort();
     allow.dedup();
     let on_violation = match t.on_violation.as_deref() {
-        None if enable == Enable::On => OnViolation::Error,
-        None => OnViolation::Warn,
-        Some("error") => OnViolation::Error,
+        None | Some("error") => OnViolation::Error,
         Some("warn") => OnViolation::Warn,
         Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
     };
@@ -847,7 +846,8 @@ mod tests {
     fn policy_defaults_and_values() {
         let p = parse_policy("").unwrap();
         assert_eq!(p, Policy::default());
-        assert_eq!(p.on_violation, OnViolation::Warn);
+        assert_eq!(p.on_violation, OnViolation::Error);
+        assert_eq!(parse_policy("[swarog]\non_violation = \"warn\"\n").unwrap().on_violation, OnViolation::Warn);
         let p = parse_policy("[swarog]\nenable = true\n").unwrap();
         assert_eq!((p.enable, p.on_violation), (Enable::On, OnViolation::Error));
         let p = parse_policy("[swarog]\nenable = true\non_violation = \"warn\"\n").unwrap();
