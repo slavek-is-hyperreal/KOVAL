@@ -133,7 +133,12 @@ The probe measures cache sizes and latencies. Planned: structured cache fields i
 
 ### SWARog integration
 
-Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. First the SWARog roadmap items it depends on (module split, LLVM 16 to 23, stage 5).
+Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
+
+1. **Port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
+2. **C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval.
+3. **Rust integration**: `rustc` accepts LLVM plugins only through the unstable `-Z llvm-plugins`; the stable route is bitcode → `opt` with SWARog → `llc` → link, as the intrinsic matrix does. Which route to take is an open decision.
+4. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
 ### Languages: Zig and a Linux kernel plugin
 

@@ -189,6 +189,8 @@ Done on branch `swarog-stage4` (details, inventory, design, evidence:
 
 ## Roadmap (agreed with the owner, 2026-12-18)
 
+Order towards Koval integration (LLVM 19 and 23 first, then C/C++, then Rust, then the rest) is set in `docs/roadmap.md`, which is binding.
+
 A long-running hobby project, spread over months. Quality over speed.
 
 1. ~~Finish stage 4 (crypto: PCLMUL, constant-time AES, SHA).~~ Done, see above.
