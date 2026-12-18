@@ -84,12 +84,12 @@ If the batch hypothesis holds, Koval is a natural place to test it:
 - Koval already controls the full compilation pipeline
 - Koval knows the target hardware (GPU capabilities from `hardware.json`)
 - Koval compiles many projects → large function corpus → natural batch
-- GPU is already profiled by `koval-probe` (VRAM, compute capability)
+- GPU is already profiled by `koval-probe` (VRAM, Vulkan compute limits, subgroup size and feature flags; see `docs/hardware-profile.md`; there is no CUDA-style "compute capability" field)
 
 A future `koval.toml` flag:
 ```toml
 [experimental]
-gpu_accelerated_codegen = true  # requires gpu.compute_capability >= X
+gpu_accelerated_codegen = true  # requires suitable GPU limits in the hardware profile (illustrative; no such rule exists today)
 ```
 
 ---

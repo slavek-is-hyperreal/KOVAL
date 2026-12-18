@@ -7,7 +7,7 @@
 | Status | Normative description of the existing format |
 | Date | 2026-12-03 |
 | Authority | This repository (Koval) is the authoritative source of the format. Other projects that read or write hardware profiles (for example OxiScript) follow this document and do not define their own variant. |
-| Implementation described | `schema/src/lib.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/` at commit `e6a669b` |
+| Implementation described | `schema/src/lib.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
 
 ## 1. Scope
 
@@ -55,6 +55,7 @@ A profile is a JSON object with these members:
 | `storage` | object (Storage) | yes | 6.3 |
 | `gpu` | object (GPU) | yes | 6.4 |
 | `numa` | object (NUMA) | no; absent means `{"node_count": 0, "nodes": []}` | 6.5 |
+| `browser` | object (Browser) or null | no; absent or null means the profile does not come from a browser | 6.6 |
 
 Member names are case-sensitive. Producers write members in the order above; consumers MUST NOT depend on the order. Consumers MUST ignore members they do not know (the reference implementation does; this is what makes additive changes possible, see 9.1).
 
@@ -105,13 +106,34 @@ These values describe the file system holding `/tmp` on the target machine, whic
 |---|---|---|---|
 | `devices` | array of Device | yes | The GPUs found. Empty array: none found. |
 
-A Device object:
+A Device object. The reference deserializer (`schema::VulkanDeviceProfile`) has no defaults: every member below marked "yes" MUST be present, otherwise the server rejects the request. Members that are `Option` in Rust (`driver_name`, `driver_info`, `pcie_info`) may be absent or null.
 
 | Member | Type | Required | Unit | Meaning, source |
 |---|---|---|---|---|
-| `name` | string | yes | none | `VkPhysicalDeviceProperties.deviceName` of a Vulkan 1.0 physical device whose type is not `VK_PHYSICAL_DEVICE_TYPE_CPU` (software rasterisers such as lavapipe are skipped). Fallback when no Vulkan device is found: `DRM Graphics Device (cardN)` for the first `cardN` entry in `/sys/class/drm` without a `-` in its name, and only that one. |
-| `vram_bytes` | integer ≥ 0 | yes | bytes | The sum of the sizes of all memory heaps with `VK_MEMORY_HEAP_DEVICE_LOCAL_BIT`. For integrated GPUs this heap is usually system memory shared with the CPU. `0` for the DRM fallback (unknown). |
-| `pcie_info` | string or null | no | none | `PCIe Link: x<width> @ <speed>` from `current_link_width` and `current_link_speed` in `/sys/class/drm/card<i>/device/`, where `<speed>` is the kernel's text verbatim (for example `16.0 GT/s PCIe`). Null when the files are missing. For Vulkan devices `<i>` is the Vulkan device index (see B.7). |
+| `name` | string | yes | none | `VkPhysicalDeviceProperties.deviceName` of a Vulkan physical device whose type is not `VK_PHYSICAL_DEVICE_TYPE_CPU` (software rasterisers such as lavapipe are skipped). Fallback when no Vulkan device is found: `DRM Graphics Device (cardN)` for the first `cardN` entry in `/sys/class/drm` without a `-` in its name, and only that one. |
+| `vendor_id` | integer ≥ 0 | yes | none | PCI vendor id from `VkPhysicalDeviceProperties.vendorID` (for example 4098 = 0x1002 AMD). `0` for the DRM fallback (unknown). |
+| `device_id` | integer ≥ 0 | yes | none | `VkPhysicalDeviceProperties.deviceID`. `0` for the DRM fallback. |
+| `device_type` | string | yes | none | One of `IntegratedGpu`, `DiscreteGpu`, `VirtualGpu`, `Other` (any other Vulkan type). Empty string for the DRM fallback (unknown). |
+| `driver_name` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverName` (for example `radv`, `NVIDIA`). Null for the DRM fallback. |
+| `driver_info` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverInfo`. Null for the DRM fallback. |
+| `api_version` | string | yes | none | The Vulkan API version the device reports, `major.minor.patch` (for example `1.3.275`). Empty string for the DRM fallback. |
+| `vram_bytes` | integer ≥ 0 | yes | bytes | The size of the largest memory heap with `VK_MEMORY_HEAP_DEVICE_LOCAL_BIT` (a maximum, not a sum). For integrated GPUs this heap is usually system memory shared with the CPU. `0` for the DRM fallback (unknown). |
+| `visible_vram_bytes` | integer ≥ 0 | yes | bytes | The size of the largest heap that has a memory type both `DEVICE_LOCAL` and `HOST_VISIBLE`. Note this is the size of the whole heap, so on many drivers it equals `vram_bytes`; the small CPU-visible window of discrete GPUs shows up only on drivers that expose it as a separate heap. `0` if none, and for the DRM fallback. |
+| `pcie_info` | string or null | no | none | `PCIe Link: x<width> @ <speed>` from `current_link_width` and `current_link_speed`, where `<speed>` is the kernel's text verbatim (for example `16.0 GT/s PCIe`). For Vulkan devices the PCI device in `/sys/bus/pci/devices/` is found by matching `vendor` and `device` against `vendor_id` and `device_id` (the first match; two identical cards give the same value). For the DRM fallback the files under `/sys/class/drm/card<N>/device/` are read. Null when the files are missing. |
+| `max_compute_shared_memory_bytes` | integer ≥ 0 | yes | bytes | `limits.maxComputeSharedMemorySize`. `0` for the DRM fallback. |
+| `max_workgroup_invocations` | integer ≥ 0 | yes | none | `limits.maxComputeWorkGroupInvocations`. |
+| `max_workgroup_size` | array of 3 integers | yes | none | `limits.maxComputeWorkGroupSize` (x, y, z). `[0, 0, 0]` for the DRM fallback. |
+| `subgroup_size` | integer ≥ 0 | yes | invocations | `VkPhysicalDeviceSubgroupProperties.subgroupSize` (wave or warp size). `0` for the DRM fallback. |
+| `supported_subgroup_operations` | array of string | yes | none | The subgroup operation classes the device supports, drawn from `basic`, `vote`, `arithmetic`, `ballot`, `shuffle`, `shuffle_relative`, `clustered`, `quad`. |
+| `has_shader_int64` | boolean | yes | none | Vulkan feature `shaderInt64`. |
+| `has_buffer_int64_atomics` | boolean | yes | none | Vulkan 1.2 feature `shaderBufferInt64Atomics`. |
+| `has_shared_int64_atomics` | boolean | yes | none | Vulkan 1.2 feature `shaderSharedInt64Atomics`. |
+| `has_vulkan_memory_model` | boolean | yes | none | Vulkan 1.2 feature `vulkanMemoryModel`. |
+| `has_timeline_semaphores` | boolean | yes | none | Vulkan 1.2 feature `timelineSemaphore`. |
+| `has_buffer_device_address` | boolean | yes | none | Vulkan 1.2 feature `bufferDeviceAddress`. |
+| `max_storage_buffer_range` | integer ≥ 0 | yes | bytes | `limits.maxStorageBufferRange`. |
+
+The probe creates its Vulkan instance with API version 1.2 and reads the extended properties and features through `vkGetPhysicalDeviceProperties2` / `vkGetPhysicalDeviceFeatures2`. For a device that only supports Vulkan 1.0 or 1.1 the 1.2 feature members are `false` or implementation-defined; consumers MUST NOT treat `false` as proof that the hardware lacks the capability.
 
 ### 6.5 NUMA (`numa`)
 
@@ -129,6 +151,25 @@ A Node object:
 | `memory_mb` | integer ≥ 0 | yes | MiB | `MemTotal` of the node's `meminfo` divided by 1024 (KiB to MiB, truncated). `0`: unknown. |
 | `distances` | array of integer | yes | none | The node's `distance` file: the relative access cost to every node, in node order, `10` meaning local. Empty: unknown. |
 
+### 6.6 Browser (`browser`)
+
+Written by the browser probe (`server/static/koval-browser-probe.js`, used by the WebGPU playground), never by `koval-probe`, which writes `"browser": null`. Rule matching does not use it today. The members, from `schema::BrowserProfile`:
+
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `user_agent` | string | yes | The browser's user agent string. |
+| `wasm_simd` | boolean | yes | WebAssembly SIMD is available. |
+| `wasm_threads` | boolean | yes | WebAssembly threads are available. |
+| `webgpu_supported` | boolean | yes | WebGPU is available. |
+| `gpu_vendor` | string or null | no | Adapter vendor reported by WebGPU. |
+| `gpu_architecture` | string or null | no | Adapter architecture reported by WebGPU. |
+| `max_compute_workgroup_storage_size` | integer | no (default 0) | WebGPU limit, bytes. |
+| `max_compute_invocations_per_workgroup` | integer | no (default 0) | WebGPU limit. |
+| `max_storage_buffer_binding_size` | integer | no (default 0) | WebGPU limit, bytes. |
+| `has_subgroups` | boolean | no (default false) | The `subgroups` feature is available. |
+| `detected_wave_size` | integer or null | no | Wave size estimated by the browser probe (a heuristic, not a measurement of the hardware). |
+| `measured_bandwidth_gbs` | float or null | no | A short compute-shader memory benchmark in GB/s (decimal gigabytes, as named; the probe's other bandwidth member uses MiB/s). Null when not run. |
+
 ## 7. Unknown values
 
 Format version 0 has two ways to say "unknown":
@@ -136,7 +177,7 @@ Format version 0 has two ways to say "unknown":
 1. members marked "no" in the Required column are absent or `null` (the reference implementation reads a missing member of an optional type as null, whether or not the Rust field has `#[serde(default)]`);
 2. required members carry a sentinel: `0` / `0.0` for numbers, `[]` for arrays, `"Unknown"` for `cache_topology`, `1` for `core_count`, `false` for booleans.
 
-A sentinel cannot be told apart from a measured value that happens to equal it (a machine can really have `o_direct` = false). Consumers MUST NOT read a sentinel as proof of absence: `vram_bytes` = 0 means "unknown or none", `read_speed_mbs` = 0 means "not measured". See 9.2 for the planned change.
+A sentinel cannot be told apart from a measured value that happens to equal it (a machine can really have `o_direct` = false). Consumers MUST NOT read a sentinel as proof of absence: `vram_bytes` = 0 means "unknown or none", an empty `device_type` or `api_version` means "unknown", `read_speed_mbs` = 0 means "not measured". See 9.2 for the planned change.
 
 ## 8. Conformance
 
@@ -204,7 +245,16 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
   },
   "gpu": {
     "devices": [
-      { "name": "DRM Graphics Device (card0)", "vram_bytes": 0, "pcie_info": null }
+      {
+        "name": "DRM Graphics Device (card0)", "vendor_id": 0, "device_id": 0, "device_type": "",
+        "driver_name": null, "driver_info": null, "api_version": "",
+        "vram_bytes": 0, "visible_vram_bytes": 0, "pcie_info": null,
+        "max_compute_shared_memory_bytes": 0, "max_workgroup_invocations": 0,
+        "max_workgroup_size": [0, 0, 0], "subgroup_size": 0, "supported_subgroup_operations": [],
+        "has_shader_int64": false, "has_buffer_int64_atomics": false, "has_shared_int64_atomics": false,
+        "has_vulkan_memory_model": false, "has_timeline_semaphores": false,
+        "has_buffer_device_address": false, "max_storage_buffer_range": 0
+      }
     ]
   },
   "numa": { "node_count": 1, "nodes": [ { "id": 0, "cpu_list": "0", "memory_mb": 989, "distances": [10] } ] }
@@ -223,12 +273,15 @@ These are properties of the current implementation that this document describes 
 - **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only CPU 0 and cache indices 0 to 3 are read, so a fourth level or per-cluster differences (big.LITTLE) are not represented. The unit tests in `schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
 - **B.5 Latency names.** `latency_ns_l1` and the others measure 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes are; on a CPU with a 512 KiB L2 and no L3, `latency_ns_l3` measures main memory.
 - **B.6 Privacy.** `kernel_version` is the full first line of `/proc/version`, which includes the kernel builder's user and host name and the compiler version. It is sent to the server.
-- **B.7 PCIe mapping.** The Vulkan device index is used as the DRM card number; they are not guaranteed to correspond, so `pcie_info` may belong to another card on machines with several GPUs.
+- **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. For the DRM fallback the first `cardN` is used.
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.
 - **B.9 Flags across architectures.** The same capability has different names on x86 and ARM, and some ARM kernels list features per CPU differently; rules that test `flags` must name the architecture's own spelling.
+- **B.10 Extended GPU members are required.** The reference Rust types require every non-`Option` GPU device member (6.4), so a profile written to the older, shorter device layout (only `name`, `vram_bytes`, `pcie_info`) is rejected by the server. The JSON Schema (`schema/hardware-profile.v0.schema.json`) lists the same members as required (`driver_name`, `driver_info` and `pcie_info` optional) and describes `browser`; a real probe output validates against it.
+- **B.11 `visible_vram_bytes`.** It is the size of a whole heap, not the size of the CPU-visible window; see 6.4.
 
 ## Annex C: change history
 
 | Date | Commit | Change |
 |---|---|---|
-| 2026-12-03 | (this commit) | First specification of format version 0, describing the implementation at `e6a669b`. |
+| 2026-12-03 | `730e2dd` | First specification of format version 0, describing the implementation at `e6a669b`. |
+| 2026-12-18 | (this revision) | Extended GPU device members (6.4), `browser` member (6.6), `vram_bytes` is the largest device-local heap, PCIe lookup by vendor and device id. |
