@@ -1,6 +1,6 @@
 # SWARog Rust intrinsic matrix: results
 
-Generated tables below come from `report.py` (see README.md). SWARog tip `b12be7f` (stage 3), plugin built against LLVM 18.1.7.
+Generated tables below come from `report.py` (see README.md). **The tables are the measured stage-3 run (2026-12-17/18): SWARog tip `b12be7f`, plugin built against LLVM 18.1.7.** They were not regenerated after stage 4 or after the 2026-12 fixes; the status of every finding and the after-fix numbers (a re-run of the affected units only) are in the next section.
 
 ## Toolchain
 
@@ -9,24 +9,40 @@ Generated tables below come from `report.py` (see README.md). SWARog tip `b12be7
 - Pipeline: `rustc --emit=llvm-bc`, `opt-18 -passes=swarog-lower`, `llc-18`, `clang-18` link, run under Intel SDE. Oracle: same bitcode, not lowered, built for the chip that has the feature, run under SDE.
 - Another LLVM major needs a plugin and a Rust of that major (`LLVM_MAJOR`); results are kept per major.
 
-## Real SWARog findings (bugs, not fixed, reproduced by hand)
+## Real SWARog findings of the stage-3 run, and their status
 
-Status (branch swarog-fixes, see `docs/fixes-2026-12.md`): findings 1, 2, 4 and 5 are fixed; 3 is
-expected reassociation and stays documented. Re-run of the affected units, stage-4 plugin -> fixed
-plugin (per target core2 / x86-64 / ivybridge / pentium-m):
+Status of each finding (fixes are described in `docs/fixes-2026-12.md`):
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | `_mm_cmp_ps/pd/sd` predicates 8..15, 24..31 wrong without AVX | fixed |
+| 2 | FMA lowering differs from hardware for NaN inputs (and links libm `fmaf`) | fixed; the lowering no longer uses libm. Remaining: rounding is always to nearest even, MXCSR.DAZ not modelled, 6 pentium-m cells where the oracle itself is not stable (below) |
+| 3 | `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ on haswell | open by design: unordered FP reduction (reassociation), documented |
+| 4 | `llvm.x86.pclmulqdq.256/.512` not refused on ivybridge (`llc` abort) | fixed (per-width feature rules; stage 4 already lowered these on core2 and x86-64) |
+| 5 | Fatal errors abort the whole module (`vcvtps2ph`, `mpsadbw`, gather scale) | fixed: per-function diagnostics |
+| 6 | No ISA-BAD, SIGILL or CRASH cell | a result, not a bug; true for the stage-3 run |
+
+The weak AVX-512 feature rules (`docs/doccheck-report.md`) did not come from the matrix; they are fixed too
+(`docs/fixes-2026-12.md`, row 5).
+
+Numbers after the fixes. Only the affected units were re-run (stage-4 plugin -> fixed plugin, per target
+core2 / x86-64 / ivybridge / pentium-m); the full matrix was not regenerated, so the totals below this
+section are not the after-fix totals:
 - fma.hsw: MISMATCH 10/10/10/6, UNSUPPORTED 8 each -> OK 32/32/32, pentium-m OK 31 + 1 MISMATCH.
 - avx512f.skx.0/1/7 (FMA families): FMA cells with MISMATCH 96 -> 5 (all pentium-m); skx.0 OK
   263 -> 282, skx.1 OK 25 -> 71, skx.7 OK 55 -> 79 (UNSUPPORTED down accordingly).
-- The 6 remaining pentium-m MISMATCH cells (`_mm256_fmsubadd_ps`, `_mm*_maskz/mask3_fmsubadd_ps`,
-  `_mm_maskz_fnmadd/fnmsub_sd`): the i686 oracle build did not fold the `fneg` into the
-  instruction (`vfmaddsub231ps` / `vfmadd213sd` on a negated operand), so native code returns the
-  negated NaN; the x86_64 oracle folds it (`vfmsubadd213ps` / `vfnmadd213sd`) and matches.
+- The 6 remaining pentium-m MISMATCH cells (1 in `fma`, 5 in `avx512f`: `_mm256_fmsubadd_ps`,
+  `_mm*_maskz/mask3_fmsubadd_ps`, `_mm_maskz_fnmadd/fnmsub_sd`): the i686 oracle build did not fold the
+  `fneg` into the instruction (`vfmaddsub231ps` / `vfmadd213sd` on a negated operand), so native code
+  returns the negated NaN; the x86_64 oracle folds it (`vfmsubadd213ps` / `vfnmadd213sd`) and matches.
 - f16c.ivb: UNSUPPORTED 2 -> 0 (OK 4) on core2 / x86-64 / pentium-m.
 - avx.ivb: MISMATCH 3 -> 0 (`_mm_cmp_ps/pd/sd`), UNSUPPORTED 42 -> 40 (`_mm256_cmp_ps/pd` lowered).
 - vpclmulqdq.icx: LLC-ERROR 2 on ivybridge/haswell in the stage-3 run -> OK 2 (already fixed by
   stage 4; the feature rules now also require AVX / AVX512F).
-The driver keeps the pass's internal helpers (`swarog.*`) when it bisects with llvm-extract.
-The tables below are still those of the stage-3 run.
+
+The driver keeps the pass's internal helpers (`swarog.*`) when it bisects with `llvm-extract`.
+
+Findings as written at the time of the stage-3 run (the descriptions are historical; see the status above):
 
 1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 are wrong without AVX** (core2, x86-64, pentium-m; not ivybridge/haswell where it stays native). With a=[1,NaN,2,NaN], b=[1,1,NaN,NaN] the lowered result for e.g. EQ_UQ(8) is [T,F,F,F] where the hardware gives [T,T,T,T]; FALSE_OQ(11) returns non-zero lanes. The SSE `cmpps` immediate is evidently reduced to 0..7 and the ordered/unordered and signalling bits are lost. Silent wrong code.
 2. **FMA lowering differs from hardware for NaN inputs.** `fma` becomes `llvm.fma` and then libm `fmaf`/`fma`. When more than one operand is a NaN, the NaN payload that is returned differs from vfmadd (200 of 1728 operand combinations in a test with distinct NaN payloads; all non-NaN inputs match). Affects `_mm*_fmadd/fmsub/fnmadd/fnmsub_*` and the AVX-512 FMA family on core2, x86-64, ivybridge, pentium-m. Also links `fmaf` from libm (fine here, absent in freestanding builds).
@@ -112,6 +128,8 @@ The tables below are still those of the stage-3 run.
 | xsave | 14 | - | - | - | - | - |
 
 ### Real findings (MISMATCH / CRASH / SIGILL / LLC-ERROR / ISA-BAD / PLUGIN-CRASH / RUSTC-ERROR)
+
+Stage-3 run. The MISMATCH lines for `avx` (cmp), `fma` and the FMA families of `avx512f`, and the `vpclmulqdq` LLC-ERROR lines, are fixed (see the status section above); the `_mm512_reduce_*` mismatches and the inline-asm LLC-ERRORs remain.
 
 - **MISMATCH** `avx` on `core2` (3): `_mm_cmp_pd`, `_mm_cmp_ps`, `_mm_cmp_sd`  (e.g. got c389ea33bfebe264 want 7f50a4606c74534c)
 - **MISMATCH** `avx` on `x86-64` (3): `_mm_cmp_pd`, `_mm_cmp_ps`, `_mm_cmp_sd`  (e.g. got c389ea33bfebe264 want 7f50a4606c74534c)

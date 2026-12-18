@@ -1,5 +1,11 @@
 # SWARog stage 4: the crypto branch (AES-NI, PCLMULQDQ, SHA-NI, VAES, VPCLMULQDQ)
 
+Written at the end of stage 4 (2026-12-18). Later changes that touch this stage (see [fixes-2026-12.md](fixes-2026-12.md)):
+
+- The feature rules of the wide forms are exact now: `aesni.aes*.256` -> `vaes+avx`, `.512` -> `vaes+avx512f`, `pclmulqdq.256` -> `vpclmulqdq+avx`, `.512` -> `vpclmulqdq+avx512f` (before, `pclmulqdq.256/.512` mapped to `pclmul` and reached `llc` on Ivy Bridge and Haswell, which aborted); GFNI per width. Tests `crypto/opt+llc` and `table/feature`; `-swarog-debug-drop-rule=pclmulqdq.256` restores the old abort.
+- The "Test results" section is the stage-4 snapshot. Current per-group counts are in the [README](../README.md#verification); `ctest` has 14 tests now (the `fp` group was added).
+- Mutation checks 19 to 27 (cmp, `vcvtps2ph`, FMA) were added after the crypto ones (13 to 18); they do not affect the crypto lowerings.
+
 Everything below is lowered mechanically from a fixed semantics table and checked bit for
 bit against the native instruction on an Intel SDE chip (AES / PCLMUL: `-wsm`, Westmere;
 SHA: `-glm`, Goldmont, SDE executes `sha1rnds4` & co. natively there, `-cnl` and `-icl`
@@ -14,7 +20,7 @@ that run the software path natively on the Ivy Bridge class host), pentium-m `-m
 `__wmmintrin_aes.h` / `__wmmintrin_pclmul.h`), `shaintrin.h`, `vaesintrin.h` and
 `vpclmulqdqintrin.h` (256 and 512 bit). Compiled with
 `-maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1`, at `-O0` and `-O2`,
-exactly these 23 names remain `llvm.x86.*` (the `crypto` test group compares the set):
+exactly these 24 names remain `llvm.x86.*` (the `crypto` test group compares the set; the table lists 12 AES round names in three widths, `aesimc`, `aeskeygenassist`, 3 PCLMUL names and 7 SHA names; the label of that test still says "23", a typo in `run-tests.sh`):
 
 | `llvm.x86.` | Intrinsic | Needs on the target | Lowering |
 |---|---|---|---|
