@@ -1,0 +1,21 @@
+name: kvm-probe
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  probe:
+    # Informational: reports whether the hosted runner offers /dev/kvm. No VM tests run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report /dev/kvm
+        run: |
+          {
+            echo "### /dev/kvm on the hosted runner"
+            if [ -e /dev/kvm ]; then echo "present: $(ls -l /dev/kvm)"; else echo "absent"; fi
+            echo "cpu virtualization flags: $(grep -c -E 'vmx|svm' /proc/cpuinfo) logical CPUs"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
