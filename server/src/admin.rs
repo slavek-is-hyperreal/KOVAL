@@ -1,0 +1,166 @@
+//! Local administration commands: `server admin ...`.
+//!
+//! These run on the server host and open the database file directly; there is
+//! no HTTP route for them, so they need local filesystem access.
+
+use crate::{auth, db};
+use chrono::{DateTime, Duration, Utc};
+use std::path::{Path, PathBuf};
+
+/// Name of the file (in the data directory) that receives a break-glass token.
+pub const BREAK_GLASS_FILE: &str = "break_glass_token";
+/// Longest allowed lifetime of a break-glass token.
+pub const MAX_TTL_HOURS: i64 = 24;
+
+/// Parses `90s`, `30m`, `1h`, `2d`-style durations (s, m, h only; capped at 24 h).
+pub fn parse_ttl(s: &str) -> Result<Duration, String> {
+    let s = s.trim();
+    let (num, unit) = s.split_at(s.len().saturating_sub(1));
+    let n: i64 = num.parse().map_err(|_| format!("bad --ttl '{s}' (examples: 30m, 1h)"))?;
+    let d = match unit {
+        "s" => Duration::seconds(n),
+        "m" => Duration::minutes(n),
+        "h" => Duration::hours(n),
+        _ => return Err(format!("bad --ttl '{s}' (examples: 30m, 1h)")),
+    };
+    if d <= Duration::zero() || d > Duration::hours(MAX_TTL_HOURS) {
+        return Err(format!("--ttl must be between 1 second and {MAX_TTL_HOURS} hours"));
+    }
+    Ok(d)
+}
+
+/// Creates an expiring admin token that also works in `oidc` mode, revoking any
+/// earlier break-glass token. The plaintext goes to `<secret_dir>/break_glass_token`
+/// with mode 0600; it is returned only so the caller may print it on request.
+pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration, now: DateTime<Utc>) -> Result<(PathBuf, String, DateTime<Utc>), Box<dyn std::error::Error>> {
+    let plaintext = auth::generate_token();
+    let path = secret_dir.join(BREAK_GLASS_FILE);
+    crate::write_secret_file(&path, &plaintext)?;
+    let expires = now + ttl;
+    db::insert_break_glass(
+        conn,
+        &auth::hash_token_fast(&plaintext),
+        &auth::lookup_prefix(&plaintext),
+        &now.to_rfc3339(),
+        &expires.to_rfc3339(),
+    )?;
+    Ok((path, plaintext, expires))
+}
+
+/// Entry point for `server admin <args>`; returns the process exit code.
+pub fn run(args: &[String]) -> i32 {
+    match args.first().map(|s| s.as_str()) {
+        Some("break-glass") => {
+            let mut ttl = Duration::hours(1);
+            let mut print = false;
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--ttl" => match it.next().map(|v| parse_ttl(v)) {
+                        Some(Ok(d)) => ttl = d,
+                        Some(Err(e)) => {
+                            eprintln!("{e}");
+                            return 2;
+                        }
+                        None => {
+                            eprintln!("--ttl needs a value");
+                            return 2;
+                        }
+                    },
+                    "--print" => print = true,
+                    other => {
+                        eprintln!("unknown option '{other}'");
+                        return 2;
+                    }
+                }
+            }
+            let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
+            let secret_dir = Path::new(&db_path).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+            let result = db::init_db(&db_path).map_err(|e| e.into()).and_then(|conn| break_glass(&conn, &secret_dir, ttl, Utc::now()));
+            match result {
+                Ok((path, token, expires)) => {
+                    println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), expires.to_rfc3339());
+                    if print {
+                        println!("{token}");
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("break-glass failed: {e}");
+                    1
+                }
+            }
+        }
+        _ => {
+            eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthError, AuthSettings, Need};
+    use crate::oidc::AuthMode;
+
+    #[test]
+    fn ttl_parsing() {
+        assert_eq!(parse_ttl("1h").unwrap(), Duration::hours(1));
+        assert_eq!(parse_ttl("30m").unwrap(), Duration::minutes(30));
+        assert!(parse_ttl("25h").is_err());
+        assert!(parse_ttl("0m").is_err());
+        assert!(parse_ttl("-5m").is_err());
+        assert!(parse_ttl("abc").is_err());
+        assert!(parse_ttl("1d").is_err());
+    }
+
+    fn settings(mode: AuthMode) -> AuthSettings {
+        AuthSettings { mode, oidc: None }
+    }
+
+    #[test]
+    fn break_glass_works_in_oidc_mode_until_it_expires() {
+        let conn = db::init_db(":memory:").unwrap();
+        let dir = std::env::temp_dir().join(format!("koval-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = Utc::now();
+        let (path, token, expires) = break_glass(&conn, &dir, Duration::hours(1), now).unwrap();
+        assert_eq!(expires, now + Duration::hours(1));
+        // the secret is in a 0600 file, matching the returned token
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), token);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let oidc = settings(AuthMode::Oidc);
+        let t = auth::authenticate_request(&oidc, &conn, &token, now, 100, Need::Build).unwrap();
+        // it is an admin, but not a bootstrap admin
+        assert!(db::is_token_admin(&conn, t.id).unwrap());
+        assert!(!db::has_active_admin(&conn).unwrap());
+        // expired
+        let later = now + Duration::hours(1) + Duration::seconds(1);
+        assert_eq!(auth::authenticate_request(&oidc, &conn, &token, later, 100, Need::Build), Err(AuthError::InvalidToken));
+        // a new break-glass revokes the previous one
+        let (_, token2, _) = break_glass(&conn, &dir, Duration::hours(1), now).unwrap();
+        assert_eq!(auth::authenticate_request(&oidc, &conn, &token, now, 100, Need::Build), Err(AuthError::InvalidToken));
+        assert!(auth::authenticate_request(&oidc, &conn, &token2, now, 100, Need::Build).is_ok());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ordinary_legacy_tokens_stay_rejected_in_oidc_mode() {
+        let conn = db::init_db(":memory:").unwrap();
+        let (_, legacy) = auth::create_token(&conn, "old", &Utc::now().to_rfc3339(), true).unwrap();
+        assert_eq!(auth::authenticate_request(&settings(AuthMode::Oidc), &conn, &legacy, Utc::now(), 100, Need::Read), Err(AuthError::InvalidToken));
+        assert!(auth::authenticate_request(&settings(AuthMode::Both), &conn, &legacy, Utc::now(), 100, Need::Read).is_ok());
+    }
+
+    #[test]
+    fn cli_rejects_bad_arguments() {
+        assert_eq!(run(&[]), 2);
+        assert_eq!(run(&["break-glass".into(), "--ttl".into(), "99h".into()]), 2);
+        assert_eq!(run(&["break-glass".into(), "--bogus".into()]), 2);
+    }
+}

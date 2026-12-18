@@ -60,16 +60,20 @@ pub async fn create_token_handler(
     }
 }
 
+/// `GET /tokens`: API tokens. OIDC principal rows are hidden unless
+/// `?include_oidc=true`.
 pub async fn list_tokens_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    let include_oidc = q.get("include_oidc").map(|v| v == "true").unwrap_or(false);
     if let Err(r) = require_admin(&state, &headers) {
         return r;
     }
 
     let conn = state.conn.lock().unwrap();
-    match db::get_active_token_records(&conn) {
+    match db::get_active_token_records(&conn, include_oidc) {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
     }

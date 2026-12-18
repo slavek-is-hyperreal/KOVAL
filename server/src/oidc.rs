@@ -49,18 +49,25 @@ fn list(s: &str) -> Vec<String> {
     s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
 }
 
-/// Parses one allow-listed algorithm name. `none` and `HS*` are refused by name,
-/// so a typo in the configuration can never weaken the verifier.
+/// Parses one allow-listed algorithm name.
+///
+/// Policy (docs/provenance.md, trust levels): 256-bit elliptic curves
+/// (P-256 / ES256, Ed25519 / EdDSA) are treated as broken and are refused;
+/// `none` and `HS*` are never allowed. Only ES384 is supported today.
+///
+/// Extension point: ML-DSA-44/65/87 (RFC 9964 JOSE names) will be added here
+/// and in `key_from_jwk` once Keycloak signs with them. Not implemented.
 pub fn parse_alg(name: &str) -> Result<Algorithm, String> {
     let n = name.trim();
-    if n.eq_ignore_ascii_case("none") || n.to_ascii_uppercase().starts_with("HS") {
+    let up = n.to_ascii_uppercase();
+    if up == "NONE" || up.starts_with("HS") {
         return Err(format!("algorithm '{n}' is never allowed"));
     }
     match n {
         "ES384" => Ok(Algorithm::ES384),
-        "ES256" => Ok(Algorithm::ES256),
-        "EdDSA" => Ok(Algorithm::EdDSA),
-        other => Err(format!("unsupported algorithm '{other}' (supported: ES384, ES256, EdDSA)")),
+        "ES256" | "EdDSA" | "Ed25519" => Err(format!("algorithm '{n}': 256-bit curves are not accepted; use ES384")),
+        other if other.starts_with("ML-DSA") => Err(format!("algorithm '{other}' is not implemented yet")),
+        other => Err(format!("unsupported algorithm '{other}' (supported: ES384)")),
     }
 }
 
@@ -175,34 +182,21 @@ struct CachedKey {
     alg: Algorithm,
 }
 
-fn alg_name(a: Algorithm) -> &'static str {
-    match a {
-        Algorithm::ES384 => "ES384",
-        Algorithm::ES256 => "ES256",
-        Algorithm::EdDSA => "EdDSA",
-        _ => "?",
-    }
-}
-
-/// Builds a verification key from a JWK; only EC P-384/P-256 and Ed25519, and
-/// the curve must match the algorithm. Anything else is ignored.
+/// Builds a verification key from a JWK. Only EC P-384 is accepted; P-256 and
+/// Ed25519 (and anything else) are ignored.
 fn key_from_jwk(j: &Jwk) -> Option<(String, CachedKey)> {
     let kid = j.kid.clone()?;
     if j.use_.as_deref().is_some_and(|u| u != "sig") {
         return None;
     }
-    let (alg, key) = match (j.kty.as_str(), j.crv.as_deref()) {
-        ("EC", Some("P-384")) => (Algorithm::ES384, DecodingKey::from_ec_components(j.x.as_deref()?, j.y.as_deref()?).ok()?),
-        ("EC", Some("P-256")) => (Algorithm::ES256, DecodingKey::from_ec_components(j.x.as_deref()?, j.y.as_deref()?).ok()?),
-        ("OKP", Some("Ed25519")) => (Algorithm::EdDSA, DecodingKey::from_ed_components(j.x.as_deref()?).ok()?),
-        _ => return None,
-    };
-    if let Some(a) = &j.alg {
-        if a != alg_name(alg) {
-            return None;
-        }
+    if j.kty != "EC" || j.crv.as_deref() != Some("P-384") {
+        return None;
     }
-    Some((kid, CachedKey { key, alg }))
+    if j.alg.as_deref().is_some_and(|a| a != "ES384") {
+        return None;
+    }
+    let key = DecodingKey::from_ec_components(j.x.as_deref()?, j.y.as_deref()?).ok()?;
+    Some((kid, CachedKey { key, alg: Algorithm::ES384 }))
 }
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -346,4 +340,25 @@ impl OidcVerifier {
 /// True when the bearer looks like a JWT (three base64url segments, `eyJ` header).
 pub fn looks_like_jwt(s: &str) -> bool {
     s.starts_with("eyJ") && s.bytes().filter(|b| *b == b'.').count() == 2
+}
+
+#[cfg(test)]
+mod jwk_tests {
+    use super::*;
+
+    fn jwk(v: serde_json::Value) -> Option<(String, CachedKey)> {
+        key_from_jwk(&serde_json::from_value(v).unwrap())
+    }
+
+    #[test]
+    fn only_p384_keys_are_accepted() {
+        // Public-point values are not validated here beyond decoding; use real-looking base64url.
+        let xy = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v";
+        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-256","kid":"a","x":xy,"y":xy})).is_none());
+        assert!(jwk(serde_json::json!({"kty":"OKP","crv":"Ed25519","kid":"b","x":xy})).is_none());
+        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"c","alg":"ES256","x":xy,"y":xy})).is_none());
+        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"d","use":"enc","x":xy,"y":xy})).is_none());
+        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","x":xy,"y":xy})).is_none(), "kid is required");
+        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"e","alg":"ES384","x":xy,"y":xy})).is_some());
+    }
 }

@@ -229,25 +229,32 @@ async fn alg_none_hs256_and_es256_are_rejected() {
 }
 
 #[tokio::test]
-async fn key_type_must_match_header_alg() {
-    // Both algorithms allowed, but a token that claims ES384 and names the
-    // P-256 key's kid must not verify against that key.
+async fn p256_and_ed25519_are_rejected_even_with_a_matching_key_in_the_jwks() {
+    let k = TestKey::new("k1", true);
     let p256 = TestKey::new("k256", false);
-    let idp = Idp::start(&[&p256]).await;
-    let mut cfg = idp.cfg();
-    cfg.algs = vec![Algorithm::ES384, Algorithm::ES256];
-    let v = OidcVerifier::new(cfg);
-    let mut h = Header::new(Algorithm::ES384);
-    h.kid = Some("k256".into());
-    // Signing with the P-256 key under an ES384 header is not even possible
-    // with a correct signer, so craft a token with the right header and a
-    // P-256-signed body; the verifier must refuse before any math.
-    let ok256 = p256.mint(&idp.claims(&["koval-read"]));
-    assert!(check(&v, &ok256).await.is_ok(), "ES256 works when configured");
-    let parts: Vec<&str> = ok256.split('.').collect();
-    let forged_header = B64.encode(r#"{"alg":"ES384","typ":"JWT","kid":"k256"}"#);
-    let forged = format!("{}.{}.{}", forged_header, parts[1], parts[2]);
-    assert_eq!(check(&v, &forged).await, Err(OidcError::Invalid("algorithm does not match key")));
+    let idp = Idp::start(&[&k, &p256]).await;
+    // Ed25519 JWK next to the P-384 one; it must be ignored.
+    idp.st.keys.lock().unwrap().push(json!({"kty":"OKP","crv":"Ed25519","kid":"ed1","use":"sig","alg":"EdDSA","x":B64.encode([7u8; 32])}));
+    let v = OidcVerifier::new(idp.cfg());
+    let claims = idp.claims(&["koval-admin"]);
+    assert_eq!(check(&v, &p256.mint(&claims)).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // EdDSA header with the Ed25519 kid (signature is garbage; it must not matter)
+    let h = B64.encode(r#"{"alg":"EdDSA","typ":"JWT","kid":"ed1"}"#);
+    let eddsa = format!("{h}.{}.{}", B64.encode(claims.to_string()), B64.encode([0u8; 64]));
+    assert_eq!(check(&v, &eddsa).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // configuration cannot enable them
+    for a in ["ES256", "EdDSA", "Ed25519"] {
+        let e = parse_alg(a).unwrap_err();
+        assert!(e.contains("256-bit curves are not accepted; use ES384"), "{e}");
+    }
+    let r = config_from_lookup(&|k| match k {
+        "KOVAL_AUTH_MODE" => Some("oidc".into()),
+        "KOVAL_OIDC_ISSUER" => Some("https://idp.example/realms/koval".into()),
+        "KOVAL_OIDC_ALGS" => Some("ES384,ES256".into()),
+        _ => None,
+    });
+    assert!(r.unwrap_err().contains("256-bit"));
+    assert!(parse_alg("ML-DSA-65").is_err());
 }
 
 #[tokio::test]
@@ -521,7 +528,20 @@ async fn http_routes_return_401_403_and_whoami_sub() {
     // admin-only route with a non-admin role: 403 (flag from role, not DB leftovers)
     assert_eq!(get_as("/tokens", read.clone()).await.status(), StatusCode::FORBIDDEN);
     let admin = k.mint(&idp.claims(&["koval-admin"]));
-    assert_eq!(get_as("/tokens", admin).await.status(), StatusCode::OK);
+    assert_eq!(get_as("/tokens", admin.clone()).await.status(), StatusCode::OK);
+    // principal rows are hidden by default and shown on request
+    let list = |uri: &'static str| {
+        let admin = admin.clone();
+        let get_as = &get_as;
+        async move {
+            let r = get_as(uri, admin).await;
+            let b = axum::body::to_bytes(r.into_body(), 65536).await.unwrap();
+            serde_json::from_slice::<Value>(&b).unwrap()
+        }
+    };
+    assert_eq!(list("/tokens").await.as_array().unwrap().len(), 0);
+    let all = list("/tokens?include_oidc=true").await;
+    assert!(all.as_array().unwrap().iter().any(|t| t["name"].as_str().unwrap().starts_with("oidc:")));
     // no role -> 403; garbage JWT -> 401
     assert_eq!(get_as("/whoami", k.mint(&idp.claims(&[]))).await.status(), StatusCode::FORBIDDEN);
     assert_eq!(get_as("/whoami", "eyJx.eyJy.z".into()).await.status(), StatusCode::UNAUTHORIZED);

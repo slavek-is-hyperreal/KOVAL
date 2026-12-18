@@ -21,6 +21,7 @@ pub mod pgo;
 pub mod sandbox;
 pub mod fetch;
 pub mod oidc;
+pub mod admin;
 #[cfg(test)]
 mod oidc_tests;
 
@@ -108,7 +109,7 @@ pub fn bootstrap_admin_token_with(
 }
 
 /// Writes `secret` to `path`, replacing any existing file, readable by the owner only.
-fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
+pub(crate) fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -130,6 +131,11 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
 
 #[tokio::main]
 async fn main() {
+    // Local administration (no HTTP): `server admin break-glass ...`
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(|s| s.as_str()) == Some("admin") {
+        std::process::exit(admin::run(&args[2..]));
+    }
     println!("Starting Koval Server...");
 
     // 1. Load configuration from environment variables

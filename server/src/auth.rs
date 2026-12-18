@@ -209,6 +209,12 @@ pub fn authenticate_and_rate_limit(
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
+    if let Some(exp) = db::token_expiry(conn, token.id)? {
+        let expired = DateTime::parse_from_rfc3339(&exp).map(|e| now >= e.with_timezone(&Utc)).unwrap_or(true);
+        if expired {
+            return Err(AuthError::InvalidToken);
+        }
+    }
 
     rate_limit_check(conn, token.id, now, limit)?;
     Ok(token)
@@ -292,7 +298,12 @@ pub fn authenticate_request(
     let jwt = settings.mode != AuthMode::Legacy && oidc::looks_like_jwt(raw_token);
     if !jwt {
         if settings.mode == AuthMode::Oidc {
-            return Err(AuthError::InvalidToken);
+            // Only expiring break-glass tokens (local admin command) work here.
+            let t = authenticate_and_rate_limit(conn, raw_token, now, limit)?;
+            return match db::token_expiry(conn, t.id)? {
+                Some(_) => Ok(t),
+                None => Err(AuthError::InvalidToken),
+            };
         }
         return authenticate_and_rate_limit(conn, raw_token, now, limit);
     }
