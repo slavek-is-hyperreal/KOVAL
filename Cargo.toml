@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "schema",
     "probe",
+    "core",
     "server",
     "cli",
 ]

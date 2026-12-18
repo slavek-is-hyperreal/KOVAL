@@ -1,0 +1,449 @@
+//! The two renderers. Every command produces an `Output`; the agent renderer
+//! serialises it (`to_json`), the human renderer formats the SAME typed data
+//! (`to_human`), so human mode can never show data that is missing from JSON.
+
+use crate::mode::Mode;
+use anstyle::{AnsiColor, Style};
+use koval_core::error::{ErrorCode, KovalError};
+use koval_core::{JobStatusView, SCHEMA_VERSION};
+use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenResponse, WebhookRecord};
+use serde_json::{json, Value};
+
+/// Data produced by a successful command.
+#[derive(Debug, Clone)]
+pub enum Output {
+    ConfigSaved { key: &'static str, value: String },
+    Config { path: String, server_url: Option<String>, token_set: bool },
+    TokenCreated(TokenResponse),
+    Tokens(Vec<TokenRecord>),
+    TokenDeleted { id: i64 },
+    Jobs(Vec<JobSummary>),
+    JobStatus { job: String, status: JobStatusView },
+    JobEvent { job: String, status: String, position: Option<usize> },
+    JobResult { job: String, status: JobStatusView },
+    WebhookCreated(Value),
+    Webhooks(Vec<WebhookRecord>),
+    WebhookDeleted { id: i64 },
+    PgoSubmitted { job: String },
+    PgoUploaded(PgoUploadResponse),
+    Version { cli: &'static str },
+    Document(Value),
+}
+
+/// ANSI painter; a no-op when color is off.
+#[derive(Clone, Copy)]
+pub struct Painter(pub bool);
+
+impl Painter {
+    pub fn paint(&self, style: Style, text: &str) -> String {
+        if self.0 {
+            format!("{style}{text}{style:#}")
+        } else {
+            text.to_string()
+        }
+    }
+    pub fn bold(&self, t: &str) -> String {
+        self.paint(Style::new().bold(), t)
+    }
+    pub fn green(&self, t: &str) -> String {
+        self.paint(Style::new().fg_color(Some(AnsiColor::Green.into())), t)
+    }
+    pub fn red(&self, t: &str) -> String {
+        self.paint(Style::new().fg_color(Some(AnsiColor::Red.into())), t)
+    }
+    pub fn yellow(&self, t: &str) -> String {
+        self.paint(Style::new().fg_color(Some(AnsiColor::Yellow.into())), t)
+    }
+    pub fn dim(&self, t: &str) -> String {
+        self.paint(Style::new().dimmed(), t)
+    }
+    pub fn status(&self, s: &str) -> String {
+        match s {
+            "done" => self.green(s),
+            "failed" => self.red(s),
+            "queued" | "building" => self.yellow(s),
+            _ => s.to_string(),
+        }
+    }
+}
+
+fn doc(kind: &str, mut body: Value) -> Value {
+    let map = body.as_object_mut().expect("document body is an object");
+    map.insert("schema".into(), json!(SCHEMA_VERSION));
+    map.insert("type".into(), json!(kind));
+    body
+}
+
+fn status_json(job: &str, s: &JobStatusView) -> Value {
+    let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+    v["job"] = json!(job);
+    v
+}
+
+impl Output {
+    /// Value of the `"type"` field of the JSON document.
+    pub fn kind(&self) -> &str {
+        match self {
+            Output::ConfigSaved { .. } => "config_saved",
+            Output::Config { .. } => "config",
+            Output::TokenCreated(_) => "token_created",
+            Output::Tokens(_) => "tokens",
+            Output::TokenDeleted { .. } => "token_deleted",
+            Output::Jobs(_) => "jobs",
+            Output::JobStatus { .. } => "job_status",
+            Output::JobEvent { .. } => "status",
+            Output::JobResult { .. } => "result",
+            Output::WebhookCreated(_) => "webhook_created",
+            Output::Webhooks(_) => "webhooks",
+            Output::WebhookDeleted { .. } => "webhook_deleted",
+            Output::PgoSubmitted { .. } => "pgo_submitted",
+            Output::PgoUploaded(_) => "pgo_uploaded",
+            Output::Version { .. } => "version",
+            Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let body = match self {
+            Output::ConfigSaved { key, value } => json!({ "key": key, "value": value }),
+            Output::Config { path, server_url, token_set } => json!({ "path": path, "server_url": server_url, "token_set": token_set }),
+            Output::TokenCreated(t) => json!({ "id": t.id, "name": t.name, "token": t.plaintext_token }),
+            Output::Tokens(v) => json!({ "count": v.len(), "tokens": v }),
+            Output::TokenDeleted { id } => json!({ "id": id }),
+            Output::Jobs(v) => json!({ "count": v.len(), "jobs": v }),
+            Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
+            Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
+            Output::WebhookCreated(v) => json!({ "webhook": v }),
+            Output::Webhooks(v) => json!({ "count": v.len(), "webhooks": v }),
+            Output::WebhookDeleted { id } => json!({ "id": id }),
+            Output::PgoSubmitted { job } => json!({ "job": job }),
+            Output::PgoUploaded(r) => json!({ "merged_profile_url": r.merged_profile_url, "optimization_job": r.optimization_job_id }),
+            Output::Version { cli } => json!({ "cli": cli }),
+            Output::Document(v) => return v.clone(),
+        };
+        doc(self.kind(), body)
+    }
+
+    pub fn to_human(&self, p: Painter) -> String {
+        match self {
+            Output::ConfigSaved { key, value } if *key == "server_url" => format!("Server URL successfully saved: {value}\n"),
+            Output::ConfigSaved { .. } => "Bearer token successfully saved.\n".to_string(),
+            Output::Config { path, server_url, token_set } => format!(
+                "Config file: {path}\nServer URL:  {}\nToken:       {}\n",
+                server_url.as_deref().unwrap_or("<not set>"),
+                if *token_set { "********" } else { "<not set>" }
+            ),
+            Output::TokenCreated(t) => {
+                let bar = "=".repeat(55);
+                format!(
+                    "{bar}\n  {}\n  Name:      {}\n  ID:        {}\n  Token:     {}\n{bar}\n  {}\n  be shown again and cannot be retrieved!\n{bar}\n",
+                    p.green("TOKEN CREATED SUCCESSFULLY"),
+                    t.name,
+                    t.id,
+                    t.plaintext_token,
+                    p.yellow("WARNING: Copy this token immediately. It will NOT"),
+                )
+            }
+            Output::Tokens(v) if v.is_empty() => "No active tokens found.\n".to_string(),
+            Output::Tokens(v) => {
+                let rows = v.iter().map(|t| vec![t.id.to_string(), t.name.clone(), t.created_at.clone()]).collect();
+                table(&["ID", "NAME", "CREATED AT"], rows, &[0, 0, 0], p, |_, c| c.to_string())
+            }
+            Output::TokenDeleted { .. } => "Token successfully revoked/deactivated.\n".to_string(),
+            Output::Jobs(v) if v.is_empty() => "No compilation jobs found.\n".to_string(),
+            Output::Jobs(v) => {
+                let rows = v
+                    .iter()
+                    .map(|j| vec![j.id.clone(), j.project.clone(), j.git_ref.clone(), j.status.clone(), j.queued_at.clone()])
+                    .collect();
+                table(&["JOB ID", "PROJECT", "GIT REF", "STATUS", "QUEUED AT"], rows, &[0, 60, 20, 0, 0], p, |col, c| {
+                    if col == 3 { p.status(c) } else { c.to_string() }
+                })
+            }
+            Output::JobStatus { job, status } | Output::JobResult { job, status } => status_human(job, status, p),
+            Output::JobEvent { job, status, position } => match position {
+                Some(pos) => format!("{job}: {status} (position {pos})\n"),
+                None => format!("{job}: {status}\n"),
+            },
+            Output::WebhookCreated(_) => "Webhook registered successfully.\n".to_string(),
+            Output::Webhooks(v) if v.is_empty() => "No webhooks registered.\n".to_string(),
+            Output::Webhooks(v) => {
+                let rows = v.iter().map(|w| vec![w.id.to_string(), w.url.clone(), w.created_at.clone()]).collect();
+                table(&["ID", "TARGET URL", "CREATED AT"], rows, &[0, 60, 0], p, |_, c| c.to_string())
+            }
+            Output::WebhookDeleted { .. } => "Webhook successfully deleted/deactivated.\n".to_string(),
+            Output::PgoSubmitted { job } => {
+                let bar = "=".repeat(55);
+                format!("{bar}\n  {}\n  Job ID: {job}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"))
+            }
+            Output::PgoUploaded(r) => {
+                let bar = "=".repeat(55);
+                format!(
+                    "{bar}\n  {}\n  Merged Profile URL:   {}\n  Optimization Job ID:  {}\n{bar}\n",
+                    p.green("PGO PROFILES UPLOADED & MERGED SUCCESSFULLY"),
+                    r.merged_profile_url,
+                    r.optimization_job_id
+                )
+            }
+            Output::Version { cli } => format!("koval {cli} (output schema {SCHEMA_VERSION})\n"),
+            Output::Document(v) => document_human(v, p),
+        }
+    }
+}
+
+fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
+    let st = &s.status;
+    let mut out = format!("{} {}\n  Status:    {}\n  Type:      {}\n  Queued at: {}\n", p.bold("Job"), job, p.status(&st.status), st.job_type, st.queued_at);
+    if let Some(x) = &st.started_at {
+        out += &format!("  Started:   {x}\n");
+    }
+    if let Some(x) = &st.finished_at {
+        out += &format!("  Finished:  {x}\n");
+    }
+    if let Some(x) = st.position {
+        out += &format!("  Position:  {x}\n");
+    }
+    if let Some(x) = &st.error_msg {
+        out += &format!("  Error:     {}\n", p.red(x));
+    }
+    if let Some(x) = &s.artifact_sha256 {
+        out += &format!("  SHA-256:   {x}\n");
+    }
+    out
+}
+
+/// Free-form documents (schema, explain) render as indented lines.
+fn document_human(v: &Value, p: Painter) -> String {
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("explain") => format!(
+            "{}  {}\n  Exit code: {} ({})\n  {}\n  Fix: {}\n",
+            p.bold(v["code"].as_str().unwrap_or("")),
+            v["name"].as_str().unwrap_or(""),
+            v["exit"],
+            v["class"].as_str().unwrap_or(""),
+            v["summary"].as_str().unwrap_or(""),
+            v["hint"].as_str().unwrap_or("")
+        ),
+        _ => serde_json::to_string_pretty(v).unwrap_or_default() + "\n",
+    }
+}
+
+/// ASCII table. `caps[i]` is the maximum width of column i (0 = unlimited).
+fn table(headers: &[&str], rows: Vec<Vec<String>>, caps: &[usize], p: Painter, style: impl Fn(usize, &str) -> String) -> String {
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
+    for r in &rows {
+        for (i, c) in r.iter().enumerate() {
+            widths[i] = widths[i].max(c.chars().count());
+        }
+    }
+    for (i, cap) in caps.iter().enumerate() {
+        if *cap > 0 && widths[i] > *cap {
+            widths[i] = *cap;
+        }
+    }
+    let mut divider = String::new();
+    for w in &widths {
+        divider.push('+');
+        divider.push_str(&"-".repeat(w + 2));
+    }
+    divider.push_str("+\n");
+    let line = |cells: Vec<String>| {
+        let mut s = String::new();
+        for c in cells {
+            s.push_str("| ");
+            s.push_str(&c);
+            s.push(' ');
+        }
+        s.push_str("|\n");
+        s
+    };
+    let fit = |text: &str, w: usize| -> String {
+        let t: String = text.chars().take(w).collect();
+        format!("{t:w$}")
+    };
+    let mut out = divider.clone();
+    out += &line(headers.iter().enumerate().map(|(i, h)| p.bold(&fit(h, widths[i]))).collect());
+    out += &divider;
+    for r in &rows {
+        out += &line(r.iter().enumerate().map(|(i, c)| {
+            let cell = fit(c, widths[i]);
+            // Style the trimmed text, keep the padding outside the escape codes.
+            let trimmed = cell.trim_end();
+            let pad = &cell[trimmed.len()..];
+            format!("{}{}", style(i, trimmed), pad)
+        }).collect());
+    }
+    out += &divider;
+    out
+}
+
+/// JSON document for an error.
+pub fn error_json(e: &KovalError) -> Value {
+    let exit = e.exit();
+    let mut v = doc(
+        "error",
+        json!({
+            "code": e.code.code(),
+            "class": exit.class(),
+            "exit": exit.code(),
+            "message": e.message,
+            "hint": e.effective_hint(),
+            "retryable": exit.retryable(),
+            "docs": format!("koval explain {}", e.code.code()),
+        }),
+    );
+    if let Some(s) = e.retry_after_s {
+        v["retry_after_s"] = json!(s);
+    }
+    if let Some(s) = e.http_status {
+        v["http_status"] = json!(s);
+    }
+    v
+}
+
+pub fn error_human(e: &KovalError, p: Painter) -> String {
+    let mut s = format!("{} [{}] {}\n", p.red("Error"), e.code.code(), e.message);
+    s += &format!("{} {}\n", p.dim("Hint:"), e.effective_hint());
+    if let Some(r) = e.retry_after_s {
+        s += &format!("{} {r}s\n", p.dim("Retry after:"));
+    }
+    s
+}
+
+/// The renderer for one process invocation.
+pub struct Renderer {
+    pub mode: Mode,
+}
+
+impl Renderer {
+    pub fn painter(&self) -> Painter {
+        Painter(self.mode.color)
+    }
+
+    fn stdout(&self) -> anstream::AutoStream<std::io::Stdout> {
+        anstream::AutoStream::new(std::io::stdout(), if self.mode.color { anstream::ColorChoice::Always } else { anstream::ColorChoice::Never })
+    }
+
+    fn stderr(&self) -> anstream::AutoStream<std::io::Stderr> {
+        anstream::AutoStream::new(std::io::stderr(), if self.mode.color { anstream::ColorChoice::Always } else { anstream::ColorChoice::Never })
+    }
+
+    /// Print a result (stdout): one JSON line in agent mode, text otherwise.
+    pub fn emit(&self, out: &Output) {
+        use std::io::Write;
+        let mut w = self.stdout();
+        let _ = if self.mode.json {
+            writeln!(w, "{}", out.to_json())
+        } else {
+            write!(w, "{}", out.to_human(self.painter()))
+        };
+    }
+
+    /// Print an error. Agent mode: JSON document on stdout (the single
+    /// document contract); human mode: text on stderr.
+    pub fn emit_error(&self, e: &KovalError) {
+        use std::io::Write;
+        if self.mode.json {
+            let _ = writeln!(self.stdout(), "{}", error_json(e));
+        } else {
+            let _ = write!(self.stderr(), "{}", error_human(e, self.painter()));
+        }
+    }
+}
+
+/// Error for argument-parse failures raised before a Renderer exists.
+pub fn usage_error(message: &str) -> KovalError {
+    KovalError::new(ErrorCode::UsageGeneric, message.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koval_core::error::ErrorCode;
+
+    fn jobs() -> Vec<JobSummary> {
+        vec![JobSummary {
+            id: "j_1".into(),
+            project: "https://example.invalid/p.git".into(),
+            git_ref: "main".into(),
+            status: "done".into(),
+            queued_at: "2026-01-01T00:00:00Z".into(),
+            started_at: None,
+            finished_at: None,
+        }]
+    }
+
+    #[test]
+    fn json_documents_carry_schema_and_type() {
+        let outs = vec![
+            Output::Jobs(jobs()),
+            Output::Tokens(vec![]),
+            Output::TokenDeleted { id: 3 },
+            Output::Webhooks(vec![]),
+            Output::WebhookDeleted { id: 1 },
+            Output::PgoSubmitted { job: "j".into() },
+            Output::Version { cli: "0.1.0" },
+            Output::ConfigSaved { key: "server_url", value: "http://x".into() },
+            Output::Config { path: "p".into(), server_url: None, token_set: false },
+        ];
+        for o in outs {
+            let v = o.to_json();
+            assert_eq!(v["schema"], 1, "{:?}", o);
+            assert_eq!(v["type"], o.kind());
+        }
+    }
+
+    #[test]
+    fn jobs_json_shape() {
+        let v = Output::Jobs(jobs()).to_json();
+        assert_eq!(v["type"], "jobs");
+        assert_eq!(v["count"], 1);
+        assert_eq!(v["jobs"][0]["id"], "j_1");
+        assert_eq!(v["jobs"][0]["git_ref"], "main");
+    }
+
+    #[test]
+    fn error_json_shape() {
+        let mut e = KovalError::new(ErrorCode::RateLimited, "slow down");
+        e.retry_after_s = Some(9);
+        let v = error_json(&e);
+        assert_eq!(v["schema"], 1);
+        assert_eq!(v["type"], "error");
+        assert_eq!(v["code"], "KV-R0001");
+        assert_eq!(v["class"], "rate_limited");
+        assert_eq!(v["exit"], 11);
+        assert_eq!(v["retryable"], true);
+        assert_eq!(v["retry_after_s"], 9);
+        assert_eq!(v["docs"], "koval explain KV-R0001");
+    }
+
+    #[test]
+    fn human_never_shows_data_missing_from_json() {
+        // Every cell shown in the human table must be present in the JSON.
+        let o = Output::Jobs(jobs());
+        let json = o.to_json().to_string();
+        let human = o.to_human(Painter(false));
+        for cell in ["j_1", "https://example.invalid/p.git", "main", "done", "2026-01-01T00:00:00Z"] {
+            assert!(human.contains(cell) && json.contains(cell), "{cell}");
+        }
+        let t = Output::TokenCreated(TokenResponse { id: 7, plaintext_token: "secret-token".into(), name: "ci".into() });
+        let (h, j) = (t.to_human(Painter(false)), t.to_json().to_string());
+        for cell in ["secret-token", "ci", "7"] {
+            assert!(h.contains(cell) && j.contains(cell), "{cell}");
+        }
+    }
+
+    #[test]
+    fn plain_painter_emits_no_escape_codes_and_color_does() {
+        let o = Output::Jobs(jobs());
+        assert!(!o.to_human(Painter(false)).contains('\x1b'));
+        assert!(o.to_human(Painter(true)).contains('\x1b'));
+    }
+
+    #[test]
+    fn table_truncates_multibyte_without_panic() {
+        let rows = vec![vec!["héllo wörld".to_string()]];
+        let t = table(&["X"], rows, &[4], Painter(false), |_, c| c.to_string());
+        assert!(t.contains("héll"));
+    }
+}

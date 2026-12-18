@@ -1,0 +1,166 @@
+//! `koval schema` and `koval explain`: machine-readable self description.
+
+use crate::render::Output;
+use clap::Command;
+use koval_core::error::{ErrorCode, ExitCode, KovalError};
+use koval_core::SCHEMA_VERSION;
+use serde_json::{json, Value};
+
+/// Output document types: (type, command that emits it, top-level fields).
+pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
+    ("config_saved", "config set-server|set-token", &["key", "value"]),
+    ("config", "config show", &["path", "server_url", "token_set"]),
+    ("token_created", "token create", &["id", "name", "token"]),
+    ("tokens", "token list", &["count", "tokens"]),
+    ("token_deleted", "token delete", &["id"]),
+    ("jobs", "job list", &["count", "jobs"]),
+    ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "artifact_sha256"]),
+    ("status", "job wait (NDJSON event)", &["job", "status", "position"]),
+    ("result", "job wait (final NDJSON line)", &["job", "status", "queued_at", "finished_at", "error_msg", "artifact_sha256"]),
+    ("webhook_created", "webhook create", &["webhook"]),
+    ("webhooks", "webhook list", &["count", "webhooks"]),
+    ("webhook_deleted", "webhook delete", &["id"]),
+    ("pgo_submitted", "pgo instrument", &["job"]),
+    ("pgo_uploaded", "pgo upload", &["merged_profile_url", "optimization_job"]),
+    ("version", "version", &["cli"]),
+    ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
+    ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
+    ("error", "any command on failure", &["code", "class", "exit", "message", "hint", "retryable", "docs", "retry_after_s", "http_status"]),
+];
+
+/// Commands that are designed but not implemented; they fail with KV-U0003.
+pub const NOT_YET: &[&str] = &["plan"];
+
+fn command_json(c: &Command) -> Value {
+    let args: Vec<Value> = c
+        .get_arguments()
+        .filter(|a| a.get_id() != "help" && a.get_id() != "version")
+        .map(|a| {
+            json!({
+                "id": a.get_id().as_str(),
+                "long": a.get_long(),
+                "required": a.is_required_set(),
+                "positional": a.is_positional(),
+                "takes_value": a.get_action().takes_values(),
+                "default": a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+                "help": a.get_help().map(|h| h.to_string()),
+            })
+        })
+        .collect();
+    let subs: Vec<Value> = c.get_subcommands().filter(|s| s.get_name() != "help").map(command_json).collect();
+    json!({
+        "name": c.get_name(),
+        "about": c.get_about().map(|a| a.to_string()),
+        "implemented": !NOT_YET.contains(&c.get_name()),
+        "args": args,
+        "subcommands": subs,
+    })
+}
+
+fn exit_codes() -> Value {
+    let all = [
+        ExitCode::Ok, ExitCode::BuildFailed, ExitCode::Usage, ExitCode::Policy, ExitCode::Auth, ExitCode::NotFound,
+        ExitCode::Infra, ExitCode::RateLimited, ExitCode::Timeout, ExitCode::Pending, ExitCode::Cancelled,
+        ExitCode::VerifyFailed, ExitCode::Interrupted,
+    ];
+    Value::Array(all.iter().map(|e| json!({ "exit": e.code(), "class": e.class(), "retryable": e.retryable() })).collect())
+}
+
+fn errors() -> Value {
+    Value::Array(
+        ErrorCode::all()
+            .map(|i| json!({ "code": i.code, "name": i.name, "exit": i.exit.code(), "class": i.exit.class(), "summary": i.summary }))
+            .collect(),
+    )
+}
+
+fn output_types() -> Value {
+    Value::Array(OUTPUT_TYPES.iter().map(|(t, c, f)| json!({ "type": t, "command": c, "fields": f })).collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    All,
+    Commands,
+    Errors,
+}
+
+/// `koval schema [--commands|--errors|--output <type>]`.
+pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<Output, KovalError> {
+    if let Some(t) = output {
+        let e = OUTPUT_TYPES
+            .iter()
+            .find(|(n, _, _)| *n == t)
+            .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, format!("unknown output type '{t}'")).with_hint("Run: koval schema (lists output_types)."))?;
+        return Ok(Output::Document(json!({
+            "schema": SCHEMA_VERSION, "type": "schema", "output_type": e.0, "command": e.1, "fields": e.2,
+            "note": "Every document also carries \"schema\" and \"type\"; unknown fields must be ignored.",
+        })));
+    }
+    let mut v = json!({ "schema": SCHEMA_VERSION, "type": "schema", "cli": env!("CARGO_PKG_VERSION") });
+    if matches!(section, Section::All | Section::Commands) {
+        v["commands"] = Value::Array(root.get_subcommands().filter(|s| s.get_name() != "help").map(command_json).collect());
+        v["global_flags"] = json!(["--json", "--color <auto|always|never>", "--no-input"]);
+        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_CONFIG": "config file path" });
+    }
+    if matches!(section, Section::All | Section::Errors) {
+        v["exit_codes"] = exit_codes();
+        v["errors"] = errors();
+    }
+    if section == Section::All {
+        v["output_types"] = output_types();
+    }
+    Ok(Output::Document(v))
+}
+
+/// `koval explain <KV-code>`.
+pub fn explain(code: &str) -> Result<Output, KovalError> {
+    let i = ErrorCode::lookup(code).ok_or_else(|| {
+        KovalError::new(ErrorCode::UsageGeneric, format!("unknown error code '{code}'")).with_hint("Run: koval schema --errors")
+    })?;
+    Ok(Output::Document(json!({
+        "schema": SCHEMA_VERSION, "type": "explain", "code": i.code, "name": i.name, "class": i.exit.class(),
+        "exit": i.exit.code(), "retryable": i.exit.retryable(), "summary": i.summary, "hint": i.hint,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn explain_known_and_unknown() {
+        let v = explain("kv-a0002").unwrap().to_json();
+        assert_eq!(v["type"], "explain");
+        assert_eq!(v["exit"], 6);
+        assert_eq!(explain("KV-Z0000").unwrap_err().code, ErrorCode::UsageGeneric);
+    }
+
+    #[test]
+    fn schema_lists_commands_errors_and_outputs() {
+        let root = crate::Cli::command();
+        let v = schema(&root, Section::All, None).unwrap().to_json();
+        assert_eq!(v["schema"], 1);
+        let names: Vec<&str> = v["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        for n in ["config", "token", "job", "webhook", "pgo", "schema", "explain", "plan"] {
+            assert!(names.contains(&n), "missing {n}");
+        }
+        let plan = v["commands"].as_array().unwrap().iter().find(|c| c["name"] == "plan").unwrap();
+        assert_eq!(plan["implemented"], false);
+        assert!(v["errors"].as_array().unwrap().len() >= 10);
+        assert!(schema(&root, Section::All, Some("jobs")).is_ok());
+        assert!(schema(&root, Section::All, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn every_output_type_in_registry_is_documented_once() {
+        let mut seen = std::collections::HashSet::new();
+        for (t, _, _) in OUTPUT_TYPES {
+            assert!(seen.insert(*t));
+        }
+        for t in ["jobs", "tokens", "webhooks", "error", "job_status", "result", "status"] {
+            assert!(seen.contains(t), "{t}");
+        }
+    }
+}

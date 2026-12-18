@@ -231,3 +231,17 @@ The table below catalogs all CLI execution patterns supported by the `koval` bin
 | `webhook delete` | `<id>` | Disables and revokes notifications for the webhook ID. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job. |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiling files, merges them, and triggers PGO optimization. |
+
+---
+
+## Agent mode, exit codes and discoverability
+
+The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
+
+- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and `"type"`. Errors are also JSON documents (`"type":"error"`, stable `"code"` such as `KV-A0002`).
+- When stdout is not a terminal, or `NO_COLOR` is set, or `--color never`, there is no color and no progress. The CLI never prompts.
+- Token: `KOVAL_TOKEN` is tried first, then the config file. Server: `KOVAL_SERVER` overrides the config file. `KOVAL_CONFIG` overrides the config path.
+- `koval schema [--commands|--errors|--output <type>]` describes commands, exit codes, errors and output types. `koval explain <KV-code>` explains one error code.
+- `koval plan` is reserved; it fails with `KV-U0003` until the server has a plan endpoint.
+
+Exit codes: 0 ok, 1 build failed, 2 usage/environment, 5 policy refusal (3 and 4 are reserved), 6 auth, 7 not found, 10 infrastructure, 11 rate limited, 12 timeout, 13 pending, 14 cancelled, 20 verification failed, 130 interrupted.
