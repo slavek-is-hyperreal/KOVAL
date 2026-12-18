@@ -22,6 +22,8 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("webhook_deleted", "webhook delete", &["id"]),
     ("pgo_submitted", "pgo instrument", &["job"]),
     ("pgo_uploaded", "pgo upload", &["merged_profile_url", "optimization_job"]),
+    ("logged_in", "login", &["source", "issuer"]),
+    ("logged_out", "logout", &["had_session"]),
     ("version", "version", &["cli"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
@@ -101,7 +103,7 @@ pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<
     if matches!(section, Section::All | Section::Commands) {
         v["commands"] = Value::Array(root.get_subcommands().filter(|s| s.get_name() != "help").map(command_json).collect());
         v["global_flags"] = json!(["--json", "--color <auto|always|never>", "--no-input"]);
-        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_CONFIG": "config file path" });
+        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_CONFIG": "config file path", "KOVAL_OIDC_ISSUER": "Keycloak realm URL (enables login)", "KOVAL_OIDC_CLIENT_ID": "service-account client id", "KOVAL_OIDC_CLIENT_SECRET_FILE": "file holding the service-account secret", "KOVAL_OIDC_SESSION": "path of the stored login" });
     }
     if matches!(section, Section::All | Section::Errors) {
         v["exit_codes"] = exit_codes();
@@ -143,7 +145,7 @@ mod tests {
         let v = schema(&root, Section::All, None).unwrap().to_json();
         assert_eq!(v["schema"], 1);
         let names: Vec<&str> = v["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-        for n in ["config", "token", "job", "webhook", "pgo", "schema", "explain", "plan"] {
+        for n in ["config", "token", "job", "webhook", "pgo", "schema", "explain", "plan", "login", "logout"] {
             assert!(names.contains(&n), "missing {n}");
         }
         let plan = v["commands"].as_array().unwrap().iter().find(|c| c["name"] == "plan").unwrap();

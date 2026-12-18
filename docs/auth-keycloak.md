@@ -1,6 +1,7 @@
 # Authentication and authorization with Keycloak (design)
 
-Status: design, not implemented. Owner decision 2026-12-18: users, sign-up,
+Status: server verifier, CLI device flow and service accounts implemented
+(2026-12); panel and SSE log stream are not. Owner decision 2026-12-18: users, sign-up,
 login (including Google) and roles come from Keycloak; the panel is per user;
 the main panel is an OxiUI client.
 
@@ -140,6 +141,31 @@ Curve25519/Ed25519) being likely weakened, while no public break exists.
 KOVAL's verifier accepts only `ES384` (later `ML-DSA-*`) and refetches the
 JWKS on an unknown `kid`, so rotation needs no restart. The device flow uses
 PKCE (S256), which the `koval-cli` client requires.
+
+## Implementation notes
+
+Server environment: `KOVAL_AUTH_MODE` (`legacy` default | `both` | `oidc`),
+`KOVAL_OIDC_ISSUER` (https, or http on loopback), `KOVAL_OIDC_AUDIENCE`
+(`koval-api`), `KOVAL_OIDC_ALGS` (`ES384`; `none` and `HS*` are refused at
+startup), `KOVAL_OIDC_CLIENTS` (allowed `azp`, default `koval-cli,koval-panel`),
+`KOVAL_OIDC_SERVICE_CLIENTS` (extra service-account clients),
+`KOVAL_OIDC_ROLE_CLIENT` (`koval-api`).
+
+- JWKS is fetched lazily from the discovery document and refetched on an
+  unknown `kid`, at most once per 30 s for the whole process. Tokens with a
+  disallowed `alg` or no `kid` never cause a fetch.
+- Each `sub` is a row in `tokens` (new nullable `subject` column and
+  `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
+  their integer owner key. Revoking that row (`DELETE /tokens/:id`) blocks the
+  user. `koval-admin` sets `oidc_admin` per request; it never counts as a
+  bootstrap admin. `GET /whoami` returns `sub` (`legacy:<id>` for tokens).
+- Routes need `koval-read` (status, binary, log, jobs, whoami, pgo download)
+  or `koval-build` (build, install, pgo upload, webhook create); admin routes
+  need `koval-admin`. A valid token without enough role gets 403 `KV-A0003`.
+- CLI: `KOVAL_OIDC_ISSUER`; `koval login` / `koval logout`; service account
+  via `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`. The session is
+  stored at `$KOVAL_OIDC_SESSION` or next to the config file (mode 0600).
+  Chain order: `KOVAL_TOKEN`, service account, stored login, config token.
 
 ## Migration
 

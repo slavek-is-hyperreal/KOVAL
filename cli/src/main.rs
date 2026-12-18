@@ -1,6 +1,7 @@
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
-use koval_core::token::{ChainTokenSource, ConfigToken, EnvToken, TokenSource};
+use koval_core::oidc::{self, OidcSettings};
+use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 use koval_core::{ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
@@ -64,6 +65,10 @@ enum Commands {
     Explain {
         code: String,
     },
+    /// Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)
+    Login,
+    /// Revoke the stored Keycloak login and delete it
+    Logout,
     /// Print CLI and output-contract versions
     Version,
 }
@@ -180,8 +185,14 @@ enum PgoSubcommands {
 }
 
 fn token_chain(config: &Config) -> ChainTokenSource {
-    // Environment first (CI/agents), then the config file.
-    ChainTokenSource(vec![Box::new(EnvToken::new()), Box::new(ConfigToken(config.token.clone()))])
+    // Environment first (CI/agents), then an OIDC service account, a stored
+    // OIDC login, and finally the config file.
+    ChainTokenSource(vec![
+        Box::new(EnvToken::new()),
+        Box::new(ServiceAccount::from_env()),
+        Box::new(DeviceFlow::from_env()),
+        Box::new(ConfigToken(config.token.clone())),
+    ])
 }
 
 fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
@@ -271,7 +282,35 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
     }
 }
 
+/// `koval login`. Human mode runs the device flow and prints the URL and code
+/// on stderr. Agent mode (`--json`, `--no-input`) never waits for a person: it
+/// succeeds only through a non-interactive source (service account).
+fn login(agent: bool) -> Result<Output, KovalError> {
+    let settings = OidcSettings::from_env()
+        .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set").with_hint("Set it to the realm URL, e.g. http://127.0.0.1:8180/realms/koval"))?;
+    let sa = ServiceAccount::from_env();
+    if sa.is_configured() {
+        sa.token()?;
+        return Ok(Output::LoggedIn { source: "service account", issuer: settings.issuer });
+    }
+    if agent {
+        return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "device login needs a human and is disabled in agent mode")
+            .with_hint("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."));
+    }
+    let http = oidc::http_client()?;
+    let auth = oidc::start_device_authorization(&http, &settings)?;
+    match &auth.verification_uri_complete {
+        Some(u) => eprintln!("To sign in, open:\n  {u}\nand confirm the code {}.", auth.user_code),
+        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", auth.verification_uri, auth.user_code),
+    }
+    eprintln!("Waiting for approval (the code expires in {} s)...", auth.expires_in);
+    let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
+    oidc::save_session(&oidc::session_path(), &sess)?;
+    Ok(Output::LoggedIn { source: "device flow", issuer: settings.issuer })
+}
+
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
+    let agent = cli.no_input || r.mode.json;
     let mut config = Config::load();
     let tokens = token_chain(&config);
     let out = match cli.command {
@@ -363,6 +402,13 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             meta::schema(&Cli::command(), section, output.as_deref())?
         }
         Commands::Explain { code } => meta::explain(&code)?,
+        Commands::Login => login(agent)?,
+        Commands::Logout => {
+            let settings = OidcSettings::from_env()
+                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set"))?;
+            let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
+            Output::LoggedOut { had_session: had }
+        }
         Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },
     };
     Ok(Some(out))

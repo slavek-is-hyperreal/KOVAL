@@ -1,9 +1,13 @@
 //! Token acquisition behind one small trait.
 //!
-//! Today: environment variable and config file. Keycloak (OIDC) sources are
-//! stubbed and will be filled in later; the API client only sees `TokenSource`.
+//! Environment variable, config file, stored OIDC session (device flow) and
+//! OIDC service account (client credentials). The API client only sees
+//! `TokenSource`.
 
 use crate::error::{ErrorCode, KovalError};
+use crate::oidc::{self, OidcSettings};
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 pub trait TokenSource {
     /// Human-readable source name (for diagnostics, never contains the secret).
@@ -63,30 +67,82 @@ impl TokenSource for ConfigToken {
     }
 }
 
-/// OIDC Device Authorization Grant (RFC 8628) against Keycloak.
-/// TODO(keycloak): request device code, poll the token endpoint, cache and
-/// refresh tokens. Never prompts by itself; the front end shows the user code.
-pub struct DeviceFlow;
+/// Stored OIDC session (from `koval login`): returns the cached access token
+/// or refreshes it. It never starts a login; without a session it reports
+/// `KV-A0001` so the chain falls through to the next source.
+pub struct DeviceFlow {
+    settings: Option<OidcSettings>,
+    session: PathBuf,
+}
+
+impl DeviceFlow {
+    /// Configured by `KOVAL_OIDC_ISSUER`; the session file by `KOVAL_OIDC_SESSION`.
+    pub fn from_env() -> Self {
+        DeviceFlow { settings: OidcSettings::from_env(), session: oidc::session_path() }
+    }
+    pub fn new(settings: Option<OidcSettings>, session: PathBuf) -> Self {
+        DeviceFlow { settings, session }
+    }
+}
 
 impl TokenSource for DeviceFlow {
     fn name(&self) -> &'static str {
         "oidc device flow"
     }
     fn token(&self) -> Result<String, KovalError> {
-        Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "OIDC device flow is not implemented yet"))
+        let Some(s) = &self.settings else { return Err(no_token("OIDC (KOVAL_OIDC_ISSUER is not set)")) };
+        let http = oidc::http_client()?;
+        match oidc::access_token_from_session(&http, s, &self.session)? {
+            Some(t) => Ok(t),
+            None => Err(no_token("an OIDC session (run: koval login)")),
+        }
     }
 }
 
-/// OAuth2 client-credentials for service accounts (CI, agents).
-/// TODO(keycloak): exchange client id and secret at the token endpoint.
-pub struct ServiceAccount;
+/// OAuth2 client credentials for service accounts (CI, agents). The secret is
+/// read from the file named by `KOVAL_OIDC_CLIENT_SECRET_FILE`, never from an
+/// environment value.
+pub struct ServiceAccount {
+    issuer: Option<String>,
+    client_id: Option<String>,
+    secret_file: Option<String>,
+    cache: Mutex<Option<oidc::CachedAccess>>,
+}
+
+impl ServiceAccount {
+    pub fn from_env() -> Self {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Self::new(OidcSettings::from_env().map(|s| s.issuer), get("KOVAL_OIDC_CLIENT_ID"), get("KOVAL_OIDC_CLIENT_SECRET_FILE"))
+    }
+    pub fn new(issuer: Option<String>, client_id: Option<String>, secret_file: Option<String>) -> Self {
+        ServiceAccount { issuer, client_id, secret_file, cache: Mutex::new(None) }
+    }
+    /// True when a client id is configured (the source is meant to be used).
+    pub fn is_configured(&self) -> bool {
+        self.client_id.is_some()
+    }
+}
 
 impl TokenSource for ServiceAccount {
     fn name(&self) -> &'static str {
         "service account"
     }
     fn token(&self) -> Result<String, KovalError> {
-        Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "service-account (client credentials) is not implemented yet"))
+        let Some(client_id) = &self.client_id else { return Err(no_token("a service account (KOVAL_OIDC_CLIENT_ID is not set)")) };
+        let (Some(issuer), Some(file)) = (&self.issuer, &self.secret_file) else {
+            return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "service account needs KOVAL_OIDC_ISSUER and KOVAL_OIDC_CLIENT_SECRET_FILE"));
+        };
+        if let Some(c) = self.cache.lock().unwrap().as_ref() {
+            if oidc::cached_is_fresh(c) {
+                return Ok(c.token.clone());
+            }
+        }
+        let secret = oidc::read_secret_file(file)?;
+        let http = oidc::http_client()?;
+        let c = oidc::client_credentials(&http, issuer, client_id, &secret)?;
+        let t = c.token.clone();
+        *self.cache.lock().unwrap() = Some(c);
+        Ok(t)
     }
 }
 
@@ -136,9 +192,21 @@ mod tests {
     }
 
     #[test]
-    fn chain_stops_on_real_errors_and_stubs_are_unavailable() {
-        let chain = ChainTokenSource(vec![Box::new(DeviceFlow), Box::new(ConfigToken(Some("cfg".into())))]);
+    fn unconfigured_oidc_sources_fall_through() {
+        let chain = ChainTokenSource(vec![
+            Box::new(ServiceAccount::new(None, None, None)),
+            Box::new(DeviceFlow::new(None, PathBuf::from("/nonexistent/session.json"))),
+            Box::new(ConfigToken(Some("cfg".into()))),
+        ]);
+        assert_eq!(chain.token().unwrap(), "cfg");
+        assert_eq!(ServiceAccount::new(None, None, None).token().unwrap_err().code, ErrorCode::NoToken);
+    }
+
+    #[test]
+    fn half_configured_service_account_is_a_real_error() {
+        let sa = ServiceAccount::new(None, Some("ci".into()), None);
+        assert_eq!(sa.token().unwrap_err().code, ErrorCode::TokenSourceUnavailable);
+        let chain = ChainTokenSource(vec![Box::new(sa), Box::new(ConfigToken(Some("cfg".into())))]);
         assert_eq!(chain.token().unwrap_err().code, ErrorCode::TokenSourceUnavailable);
-        assert_eq!(ServiceAccount.token().unwrap_err().code, ErrorCode::TokenSourceUnavailable);
     }
 }
