@@ -146,7 +146,7 @@ pub async fn install_script_handler(
     let public_url = std::env::var("KOVAL_PUBLIC_URL").ok();
     let server_url = match resolve_server_url(host, public_url.as_deref()) {
         Ok(u) => u,
-        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
     let template = include_str!("../assets/install.sh");
 
@@ -155,7 +155,7 @@ pub async fn install_script_handler(
 
     let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token) {
         Ok(r) => r,
-        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
 
     (
@@ -178,7 +178,7 @@ pub async fn static_probe_handler(
         "aarch64" => include_bytes!("../assets/probe_aarch64"),
         "i686" => include_bytes!("../assets/probe_i686"),
         "armv6" => include_bytes!("../assets/probe_armv6"),
-        _ => return (StatusCode::BAD_REQUEST, "Unsupported architecture").into_response(),
+        _ => return crate::apierr::err(StatusCode::BAD_REQUEST, "Unsupported architecture"),
     };
 
     (
@@ -204,7 +204,7 @@ pub async fn forge_install_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -221,12 +221,12 @@ pub async fn forge_install_handler(
     // 1.5. Validate binary and package names if provided
     if let Some(ref b) = params.binary {
         if !crate::routes::build::is_valid_cargo_name(b) {
-            return (StatusCode::BAD_REQUEST, "Invalid binary name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid binary name");
         }
     }
     if let Some(ref p) = params.package {
         if !crate::routes::build::is_valid_cargo_name(p) {
-            return (StatusCode::BAD_REQUEST, "Invalid package name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid package name");
         }
     }
 
@@ -263,7 +263,7 @@ pub async fn forge_install_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
     }
 
@@ -289,10 +289,10 @@ pub async fn forge_install_handler(
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
             }
-            (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.").into_response()
+            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
         Err(QueueError::SendError(e)) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)).into_response()
+            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
 }

@@ -127,12 +127,13 @@ Token successfully revoked/deactivated.
 
 ## 4. Job History & Status Monitoring
 
-Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included; `job status` can read any job by id when you are an administrator.
+Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included (administrators can add `--all` to list the jobs of every user); `job status` can read any job by id when you are an administrator.
 
 ### A. List Recent Compilation Jobs
 ```bash
-koval job list
+koval job list [--all]
 ```
+`--all` (administrators only; others get `KV-A0003`, exit 6) lists the last 50 jobs of every user instead of your own.
 *Expected Output:*
 ```text
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
@@ -270,12 +271,14 @@ Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth
 ## 8. Waiting for a Job
 
 ```bash
-koval job wait 7f18b456-c392-4911-897b-928efad984d8 [--timeout 1800] [--interval 2]
+koval job wait 7f18b456-c392-4911-897b-928efad984d8 [--timeout 1800] [--interval 4]
 ```
 
 Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
-Every poll is an authenticated request and counts against the server's rate limit (default 20 per 60 seconds). The default `--interval 2` makes 30 requests a minute, so against a default server use `--interval 4` or more, or ask the operator to raise `KOVAL_RATE_LIMIT`; a `429` ends the command with exit 11 (retryable).
+Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. Only `--timeout` ends the wait (exit 12, the job keeps running).
+
+Status `cancelled` (exit 14) is reserved for the planned job cancellation (see [roadmap.md](roadmap.md)); the server does not produce it yet.
 
 ---
 
@@ -283,7 +286,7 @@ Every poll is an authenticated request and counts against the server's rate limi
 
 The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
 
-- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and a `"type"`. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
+- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and a `"type"`. The CLI uses the `code` of the server's JSON error body when present (`{"schema":1,"code":"KV-…","message":"…"}`), and falls back to the HTTP status for plain-text answers from proxies. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
 - When stdout is not a terminal, `NO_COLOR` is set, or `--color never` is given, there is no colour and no progress. The CLI never prompts (`--no-input` is accepted for script compatibility).
 - `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
@@ -305,7 +308,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 11 | rate_limited | yes | Too many requests (429) |
 | 12 | timeout | yes | Client timeout elapsed; the job may still run |
 | 13 | pending | yes | Not finished yet |
-| 14 | cancelled | no | The job was cancelled |
+| 14 | cancelled | no | The job was cancelled (reserved: cancellation is planned, the server never reports it yet) |
 | 20 | verify_failed | no | Signature or digest verification failed |
 | 130 | interrupted | no | Interrupted by the user |
 
@@ -329,9 +332,9 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `token list` | `--include-oidc` | Lists active tokens (admin); with the flag also Keycloak users and service accounts, including blocked ones. |
 | `token restore` | `<id>` | Unblocks a Keycloak principal revoked by `token delete` (admin; legacy tokens cannot be restored). |
 | `token delete` | `<id>` | Revokes the token with this ID (admin). |
-| `job list` | *(none)* | Lists the last 50 jobs of the caller. |
+| `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `job status` | `<job_id>` | Shows the full status of a job. |
-| `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | Waits for a job to finish; NDJSON events with `--json`. |
+| `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |

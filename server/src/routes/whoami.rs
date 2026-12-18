@@ -18,7 +18,7 @@ pub async fn whoami_handler(State(state): State<AppState>, headers: HeaderMap) -
         .and_then(|s| s.strip_prefix("Bearer "))
     {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let conn = state.conn.lock().unwrap();
@@ -36,6 +36,6 @@ pub async fn whoami_handler(State(state): State<AppState>, headers: HeaderMap) -
             })),
         )
             .into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response(),
+        Err(_) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, "Database error"),
     }
 }

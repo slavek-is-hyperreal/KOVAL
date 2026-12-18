@@ -22,8 +22,11 @@ pub mod sandbox;
 pub mod fetch;
 pub mod oidc;
 pub mod admin;
+pub mod apierr;
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod api_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
@@ -221,6 +224,7 @@ async fn main() {
         .route("/forge/install", post(routes::install::forge_install_handler))
         .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
         .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler))
+        .fallback(apierr::not_found_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .with_state(state);

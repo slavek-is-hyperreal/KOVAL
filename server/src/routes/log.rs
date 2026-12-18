@@ -26,10 +26,10 @@ pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path
         .and_then(|s| s.strip_prefix("Bearer "))
     {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
     if !is_job_id(&job_id) {
-        return (StatusCode::NOT_FOUND, "Build log not found").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Build log not found");
     }
     {
         let conn = state.conn.lock().unwrap();
@@ -39,8 +39,8 @@ pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path
         };
         match db::job_accessible_to(&conn, &job_id, token.id) {
             Ok(true) => {}
-            Ok(false) => return (StatusCode::NOT_FOUND, "Build log not found").into_response(),
-            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response(),
+            Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "Build log not found"),
+            Err(_) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, "Database error"),
         }
     }
     let path = crate::worker::job_log_path(&state.artifacts_dir, &job_id);
@@ -51,7 +51,7 @@ pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path
             bytes,
         )
             .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "Build log not found").into_response(),
+        Err(_) => crate::apierr::err(StatusCode::NOT_FOUND, "Build log not found"),
     }
 }
 

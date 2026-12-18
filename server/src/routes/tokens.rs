@@ -19,7 +19,7 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(chrono::DateT
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return Err((StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response()),
+        None => return Err(crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header")),
     };
 
     let now = chrono::Utc::now();
@@ -30,8 +30,8 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(chrono::DateT
     };
     match db::is_token_admin(&conn, token.id) {
         Ok(true) => Ok((now, token.id)),
-        Ok(false) => Err((StatusCode::FORBIDDEN, "Access denied: Admin privileges required").into_response()),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response()),
+        Ok(false) => Err(crate::apierr::err(StatusCode::FORBIDDEN, "Access denied: Admin privileges required")),
+        Err(e) => Err(crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e))),
     }
 }
 
@@ -61,7 +61,7 @@ pub async fn create_token_handler(
             };
             (StatusCode::CREATED, Json(response)).into_response()
         }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }
 
@@ -80,7 +80,7 @@ pub async fn list_tokens_handler(
     let conn = state.conn.lock().unwrap();
     match db::get_active_token_records(&conn, include_oidc) {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }
 
@@ -94,9 +94,14 @@ pub async fn delete_token_handler(
     }
 
     let conn = state.conn.lock().unwrap();
+    match db::token_exists(&conn, id) {
+        Ok(true) => {}
+        Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "no such token"),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+    }
     match db::revoke_token(&conn, id) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }
 
@@ -116,12 +121,8 @@ pub async fn restore_token_handler(
     let by = db::principal_subject(&conn, admin_id).unwrap_or_else(|_| format!("legacy:{admin_id}"));
     match db::restore_principal(&conn, id, &by, &now.to_rfc3339()) {
         Ok(db::RestoreOutcome::Restored) | Ok(db::RestoreOutcome::AlreadyActive) => StatusCode::NO_CONTENT.into_response(),
-        Ok(db::RestoreOutcome::NotAPrincipal) => (
-            StatusCode::BAD_REQUEST,
-            "KV-U0004 bad_request: only Keycloak principal rows can be restored; a revoked legacy token stays revoked, create a new one",
-        )
-            .into_response(),
-        Ok(db::RestoreOutcome::NotFound) => (StatusCode::NOT_FOUND, "KV-N0001 not_found: no such token").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Ok(db::RestoreOutcome::NotAPrincipal) => crate::apierr::err(StatusCode::BAD_REQUEST, "KV-U0004 bad_request: only Keycloak principal rows can be restored; a revoked legacy token stays revoked, create a new one"),
+        Ok(db::RestoreOutcome::NotFound) => crate::apierr::err(StatusCode::NOT_FOUND, "KV-N0001 not_found: no such token"),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }

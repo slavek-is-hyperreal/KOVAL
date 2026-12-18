@@ -161,6 +161,10 @@ impl ErrorCode {
     pub fn all() -> impl Iterator<Item = &'static CodeInfo> {
         CATALOG.iter().map(|(_, i)| i)
     }
+    /// The variant for a code string such as `KV-A0002` (case-insensitive).
+    pub fn from_code(code: &str) -> Option<ErrorCode> {
+        CATALOG.iter().find(|(_, i)| i.code.eq_ignore_ascii_case(code)).map(|(c, _)| *c)
+    }
     /// Look up a code string such as `KV-A0002` (case-insensitive).
     pub fn lookup(code: &str) -> Option<&'static CodeInfo> {
         Self::all().find(|i| i.code.eq_ignore_ascii_case(code))
@@ -196,9 +200,24 @@ impl KovalError {
         self.hint.as_deref().unwrap_or(self.code.info().hint)
     }
 
-    /// Map an HTTP failure to a stable code. Depends only on the status class.
+    /// Map an HTTP failure to a stable code. A JSON error body
+    /// (`{"schema":1,"code":"KV-…","message":"…"}`) with a known code wins;
+    /// otherwise (plain text from a proxy or an older server) the status class
+    /// decides.
     pub fn from_http(status: u16, body: &str, retry_after_s: Option<u64>) -> Self {
-        let code = match status {
+        let parsed = serde_json::from_str::<serde_json::Value>(body.trim()).ok();
+        let body_code = parsed
+            .as_ref()
+            .and_then(|v| v.get("code"))
+            .and_then(|c| c.as_str())
+            .and_then(ErrorCode::from_code);
+        let body_msg = parsed.as_ref().and_then(|v| v.get("message")).and_then(|m| m.as_str()).map(str::to_string);
+        let (body, body_code) = match (body_code, body_msg) {
+            (Some(c), Some(m)) => (m, Some(c)),
+            (Some(c), None) => (String::new(), Some(c)),
+            _ => (body.to_string(), None),
+        };
+        let code = body_code.unwrap_or(match status {
             401 => ErrorCode::Unauthorized,
             403 => ErrorCode::Forbidden,
             404 => ErrorCode::NotFound,
@@ -206,7 +225,7 @@ impl KovalError {
             400 | 422 => ErrorCode::BadRequest,
             500..=599 => ErrorCode::Infra,
             _ => ErrorCode::BadRequest,
-        };
+        });
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
         KovalError { code, message, hint: None, retry_after_s, http_status: Some(status) }
@@ -270,6 +289,19 @@ mod tests {
         assert_eq!(e.retry_after_s, Some(7));
         assert!(e.exit().retryable());
         assert!(!KovalError::from_http(401, "", None).exit().retryable());
+    }
+
+    #[test]
+    fn json_body_code_wins_over_status() {
+        let b = r#"{"schema":1,"code":"KV-P0001","message":"blocked flag"}"#;
+        let e = KovalError::from_http(400, b, None);
+        assert_eq!(e.code, ErrorCode::PolicyRefused);
+        assert_eq!(e.exit().code(), 5);
+        assert!(e.message.contains("blocked flag") && !e.message.contains("schema"), "{}", e.message);
+        // Unknown codes and plain text fall back to the status class.
+        assert_eq!(KovalError::from_http(404, r#"{"code":"KV-X9999","message":"m"}"#, None).code, ErrorCode::NotFound);
+        assert_eq!(KovalError::from_http(401, "Invalid token", None).code, ErrorCode::Unauthorized);
+        assert_eq!(KovalError::from_http(429, r#"{"schema":1,"code":"KV-R0001","message":"slow down"}"#, Some(5)).retry_after_s, Some(5));
     }
 
     #[test]

@@ -176,6 +176,13 @@ pub fn authenticate_and_rate_limit(
     now: DateTime<Utc>,
     limit: usize,
 ) -> Result<Token, AuthError> {
+    let token = authenticate_legacy(conn, raw_token, now)?;
+    rate_limit_check(conn, token.id, now, limit, false)?;
+    Ok(token)
+}
+
+/// Verifies a legacy token (active, not expired) without touching the rate limit.
+fn authenticate_legacy(conn: &Connection, raw_token: &str, now: DateTime<Utc>) -> Result<Token, AuthError> {
     // 1. Look up the candidate row by key and verify it (one comparison).
     let prefix = lookup_prefix(raw_token);
     let mut matched_token: Option<Token> = None;
@@ -216,12 +223,18 @@ pub fn authenticate_and_rate_limit(
         }
     }
 
-    rate_limit_check(conn, token.id, now, limit)?;
     Ok(token)
 }
 
-/// Sliding window rate limit (last 60 seconds) per principal row.
-fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit: usize) -> Result<(), AuthError> {
+/// Status polls (`Need::Poll`) are counted in their own bucket whose limit is
+/// this many times `KOVAL_RATE_LIMIT`, so waiting for a job never starves the
+/// token's other requests.
+pub const POLL_LIMIT_FACTOR: usize = 6;
+
+/// Sliding window rate limit (last 60 seconds) per principal row. `poll`
+/// selects the separate bucket of cheap status polls.
+fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit: usize, poll: bool) -> Result<(), AuthError> {
+    let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
     let window_duration = chrono::Duration::seconds(60);
     let since_time = now - window_duration;
     let since_str = since_time.to_rfc3339();
@@ -230,14 +243,17 @@ fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit:
     db::prune_rate_limits(conn, &since_str)?;
 
     // Calculate current sliding count
-    let current_requests = db::get_sliding_window_count(conn, token_id, &since_str)?;
+    let current_requests = db::get_sliding_window_count(conn, token_id, &since_str, poll)?;
 
     if current_requests >= limit {
         return Err(AuthError::RateLimitExceeded);
     }
 
     // Increment count for current window (store with millisecond precision)
-    let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    if poll {
+        now_str.push_str(db::POLL_BUCKET_SUFFIX);
+    }
     db::increment_rate_limit(conn, token_id, &now_str)?;
     Ok(())
 }
@@ -248,6 +264,8 @@ fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit:
 pub enum Need {
     Read,
     Build,
+    /// Read access for cheap status polls; rate-limited in a separate bucket.
+    Poll,
 }
 
 /// Authentication settings shared by all handlers.
@@ -263,18 +281,20 @@ impl Default for AuthSettings {
     }
 }
 
+/// `Retry-After` hint (seconds) sent with every 429.
+pub const RETRY_AFTER_S: u64 = 5;
+
 /// HTTP response for an authentication failure. 401 for bad credentials,
 /// 403 (with a KV code) for a valid token without enough role.
 pub fn error_response(e: &AuthError) -> axum::response::Response {
     use axum::http::StatusCode;
-    use axum::response::IntoResponse;
     match e {
-        AuthError::InvalidToken => (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
-        AuthError::InactiveToken => (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
-        AuthError::Oidc(_) => (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
-        AuthError::RateLimitExceeded => (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
-        AuthError::Forbidden(_) => (StatusCode::FORBIDDEN, e.to_string()).into_response(),
-        AuthError::DatabaseError(m) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", m)).into_response(),
+        AuthError::InvalidToken => crate::apierr::err(StatusCode::UNAUTHORIZED, "Invalid token"),
+        AuthError::InactiveToken => crate::apierr::err(StatusCode::UNAUTHORIZED, "Token is inactive"),
+        AuthError::Oidc(_) => crate::apierr::err(StatusCode::UNAUTHORIZED, e.to_string()),
+        AuthError::RateLimitExceeded => crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded", RETRY_AFTER_S),
+        AuthError::Forbidden(_) => crate::apierr::err(StatusCode::FORBIDDEN, e.to_string()),
+        AuthError::DatabaseError(m) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", m)),
     }
 }
 
@@ -299,13 +319,16 @@ pub fn authenticate_request(
     if !jwt {
         if settings.mode == AuthMode::Oidc {
             // Only expiring break-glass tokens (local admin command) work here.
-            let t = authenticate_and_rate_limit(conn, raw_token, now, limit)?;
-            return match db::token_expiry(conn, t.id)? {
-                Some(_) => Ok(t),
-                None => Err(AuthError::InvalidToken),
-            };
+            let t = authenticate_legacy(conn, raw_token, now)?;
+            if db::token_expiry(conn, t.id)?.is_none() {
+                return Err(AuthError::InvalidToken);
+            }
+            rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
+            return Ok(t);
         }
-        return authenticate_and_rate_limit(conn, raw_token, now, limit);
+        let t = authenticate_legacy(conn, raw_token, now)?;
+        rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
+        return Ok(t);
     }
     let verifier = settings.oidc.as_ref().ok_or(AuthError::InvalidToken)?;
     let id = match verifier.verify(raw_token) {
@@ -322,7 +345,7 @@ pub fn authenticate_request(
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
-    rate_limit_check(conn, token.id, now, limit)?;
+    rate_limit_check(conn, token.id, now, limit, need == Need::Poll)?;
     Ok(token)
 }
 
