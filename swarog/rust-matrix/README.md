@@ -3,7 +3,7 @@
 Exercises every `core::arch::x86_64` / `x86` SIMD intrinsic of a Rust toolchain through SWARog and
 reports, per intrinsic and per target CPU, whether it lowered, ran and matched a native oracle.
 
-STATUS: run end to end for LLVM 18 (see RESULTS.md).
+STATUS: run end to end for LLVM 18 with the stage-3 plugin; after the 2026-12 fixes only the affected units were re-run (`UNITS=<regex>`), the full matrix has not been regenerated (see RESULTS.md, which says which tables are the stage-3 measurement). No other LLVM major has been run yet.
 
 ## Pipeline (one LLVM major at a time)
 
@@ -48,7 +48,7 @@ swarog/rust-matrix/run.sh
 ```
 
 Other variables: `LLVM_BIN` (dir with opt, llc, clang, llvm-extract, llvm-nm), `TARGETS`, `UNITS`
-(regex), `JOBS` (max 2), `STEPS`, `FRESH=1`, `SKIP_I686=1`. Results are kept per LLVM major
+(regex), `JOBS` (max 2), `STEPS`, `FRESH=1`, `SKIP_I686=1`, `SDE32` (32-bit SDE binary, default: `SDE` without the `64` suffix), `OUT` (per-run results directory, default `swarog/rust-matrix/results`, not committed; the committed `results.csv` is the merge written by `report.py`). Results are kept per LLVM major
 (`results/results-llvm<N>.csv`), so running again with another `LLVM_MAJOR`, plugin and matching
 Rust adds a new section to RESULTS.md. Rust toolchain per LLVM major: 1.81.0 has LLVM 18.1.7
 (Rust 1.82 moved to 19); the stable 1.100.1 here has LLVM 23. rustc cannot load pass plugins on
