@@ -47,7 +47,7 @@ Koval separates **hardware knowledge** (collected on the target) from **compilat
 | Backend | Detected by | Notes |
 |---|---|---|
 | Rust (cargo) | `Cargo.toml` | Pinned Rust 1.100.1 toolchain in the guest image; cross targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6, wasm32 are installed in the image. Dependencies are vendored before the build and built `--offline --locked`. PGO supported. |
-| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 only, no network and no fetch phase (the project must contain its dependencies). Flags come from `koval.toml` rules; `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
+| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 only, no network and no fetch phase (the project must contain its dependencies). Flags come from `koval.toml` rules or, without them, from the default hardware rules (`-m...` per CPU feature); `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
 
 Details: [docs/plugins.md](docs/plugins.md).
 
