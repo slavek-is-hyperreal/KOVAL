@@ -31,12 +31,9 @@ pub async fn upload_profiles_handler(
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
             Ok(t) => t,
-            Err(auth::AuthError::InvalidToken) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
-            Err(auth::AuthError::InactiveToken) => return (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
-            Err(auth::AuthError::RateLimitExceeded) => return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
-            Err(auth::AuthError::DatabaseError(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
@@ -235,9 +232,9 @@ pub async fn get_merged_profile_handler(
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(_) => return (StatusCode::UNAUTHORIZED, "Invalid or unauthorized token").into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 

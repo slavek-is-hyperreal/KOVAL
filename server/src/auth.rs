@@ -3,12 +3,18 @@ use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use schema::Token;
 use crate::db;
+use crate::oidc::{self, AuthMode, OidcError, OidcVerifier};
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum AuthError {
     InvalidToken,
     InactiveToken,
     RateLimitExceeded,
+    /// JWT rejected; coarse static reason (never echoes token content).
+    Oidc(&'static str),
+    /// Authenticated, but the role is insufficient (HTTP 403).
+    Forbidden(&'static str),
     DatabaseError(String),
 }
 
@@ -18,6 +24,8 @@ impl std::fmt::Display for AuthError {
             AuthError::InvalidToken => write!(f, "Invalid token"),
             AuthError::InactiveToken => write!(f, "Inactive token"),
             AuthError::RateLimitExceeded => write!(f, "Rate limit exceeded"),
+            AuthError::Oidc(r) => write!(f, "Invalid token: {}", r),
+            AuthError::Forbidden(r) => write!(f, "KV-A0003 forbidden: {}", r),
             AuthError::DatabaseError(err) => write!(f, "Database error: {}", err),
         }
     }
@@ -201,8 +209,19 @@ pub fn authenticate_and_rate_limit(
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
+    if let Some(exp) = db::token_expiry(conn, token.id)? {
+        let expired = DateTime::parse_from_rfc3339(&exp).map(|e| now >= e.with_timezone(&Utc)).unwrap_or(true);
+        if expired {
+            return Err(AuthError::InvalidToken);
+        }
+    }
 
-    // 3. Sliding window check: last 60 seconds
+    rate_limit_check(conn, token.id, now, limit)?;
+    Ok(token)
+}
+
+/// Sliding window rate limit (last 60 seconds) per principal row.
+fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit: usize) -> Result<(), AuthError> {
     let window_duration = chrono::Duration::seconds(60);
     let since_time = now - window_duration;
     let since_str = since_time.to_rfc3339();
@@ -211,7 +230,7 @@ pub fn authenticate_and_rate_limit(
     db::prune_rate_limits(conn, &since_str)?;
 
     // Calculate current sliding count
-    let current_requests = db::get_sliding_window_count(conn, token.id, &since_str)?;
+    let current_requests = db::get_sliding_window_count(conn, token_id, &since_str)?;
 
     if current_requests >= limit {
         return Err(AuthError::RateLimitExceeded);
@@ -219,8 +238,91 @@ pub fn authenticate_and_rate_limit(
 
     // Increment count for current window (store with millisecond precision)
     let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    db::increment_rate_limit(conn, token.id, &now_str)?;
+    db::increment_rate_limit(conn, token_id, &now_str)?;
+    Ok(())
+}
 
+/// Which KOVAL permission a request needs (OIDC tokens; legacy tokens are not
+/// role-scoped and keep their admin flag).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    Read,
+    Build,
+}
+
+/// Authentication settings shared by all handlers.
+#[derive(Clone)]
+pub struct AuthSettings {
+    pub mode: AuthMode,
+    pub oidc: Option<Arc<OidcVerifier>>,
+}
+
+impl Default for AuthSettings {
+    fn default() -> Self {
+        AuthSettings { mode: AuthMode::Legacy, oidc: None }
+    }
+}
+
+/// HTTP response for an authentication failure. 401 for bad credentials,
+/// 403 (with a KV code) for a valid token without enough role.
+pub fn error_response(e: &AuthError) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    match e {
+        AuthError::InvalidToken => (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
+        AuthError::InactiveToken => (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
+        AuthError::Oidc(_) => (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+        AuthError::RateLimitExceeded => (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
+        AuthError::Forbidden(_) => (StatusCode::FORBIDDEN, e.to_string()).into_response(),
+        AuthError::DatabaseError(m) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", m)).into_response(),
+    }
+}
+
+/// Single entry point for request authentication.
+///
+/// - `legacy`: KOVAL API tokens only (a JWT-shaped string is just an unknown token).
+/// - `both`: JWT-shaped bearers go to OIDC (and never fall back to legacy
+///   when they fail), everything else is a legacy token.
+/// - `oidc`: legacy tokens are rejected.
+///
+/// The OIDC principal is the row of the token's `sub`; ownership checks, quotas
+/// and rate limits use its id exactly as they use a legacy token id.
+pub fn authenticate_request(
+    settings: &AuthSettings,
+    conn: &Connection,
+    raw_token: &str,
+    now: DateTime<Utc>,
+    limit: usize,
+    need: Need,
+) -> Result<Token, AuthError> {
+    let jwt = settings.mode != AuthMode::Legacy && oidc::looks_like_jwt(raw_token);
+    if !jwt {
+        if settings.mode == AuthMode::Oidc {
+            // Only expiring break-glass tokens (local admin command) work here.
+            let t = authenticate_and_rate_limit(conn, raw_token, now, limit)?;
+            return match db::token_expiry(conn, t.id)? {
+                Some(_) => Ok(t),
+                None => Err(AuthError::InvalidToken),
+            };
+        }
+        return authenticate_and_rate_limit(conn, raw_token, now, limit);
+    }
+    let verifier = settings.oidc.as_ref().ok_or(AuthError::InvalidToken)?;
+    let id = match verifier.verify(raw_token) {
+        Ok(id) => id,
+        Err(OidcError::Invalid(r)) => return Err(AuthError::Oidc(r)),
+        Err(OidcError::NoRole) => return Err(AuthError::Forbidden("token carries no KOVAL role")),
+    };
+    if need == Need::Build && !id.roles.build {
+        return Err(AuthError::Forbidden("role koval-build is required"));
+    }
+    let hash = format!("oidc${}", sha256_hex(&id.sub));
+    let name = format!("oidc:{}", id.preferred_username.as_deref().unwrap_or(&id.sub));
+    let token = db::upsert_oidc_principal(conn, &id.sub, &hash, &name, &now.to_rfc3339(), id.roles.admin)?;
+    if !token.is_active {
+        return Err(AuthError::InactiveToken);
+    }
+    rate_limit_check(conn, token.id, now, limit)?;
     Ok(token)
 }
 

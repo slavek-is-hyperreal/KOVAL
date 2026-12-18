@@ -36,6 +36,24 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
         "CREATE INDEX IF NOT EXISTS idx_tokens_prefix ON tokens(token_prefix);",
         [],
     )?;
+    // OIDC principals: one row per Keycloak `sub`, so jobs, webhooks and rate
+    // limits keep their integer owner key. `oidc_admin` is refreshed from the
+    // token's roles on every request and is separate from `is_admin` so a
+    // Keycloak admin never counts as a bootstrap (legacy) admin.
+    if !column_exists(conn, "tokens", "subject")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN subject TEXT;", [])?;
+    }
+    if !column_exists(conn, "tokens", "oidc_admin")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN oidc_admin INTEGER NOT NULL DEFAULT 0;", [])?;
+    }
+    // Break-glass tokens (local admin command) carry an expiry.
+    if !column_exists(conn, "tokens", "expires_at")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN expires_at TEXT;", [])?;
+    }
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_subject ON tokens(subject) WHERE subject IS NOT NULL;",
+        [],
+    )?;
     Ok(())
 }
 
@@ -277,12 +295,73 @@ pub fn update_token_lookup(
 pub fn is_token_admin(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
     let v: Option<i64> = conn
         .query_row(
-            "SELECT is_admin FROM tokens WHERE id = ?1 AND is_active = 1",
+            "SELECT (is_admin = 1 OR oidc_admin = 1) FROM tokens WHERE id = ?1 AND is_active = 1",
             params![id],
             |row| row.get(0),
         )
         .optional()?;
     Ok(v == Some(1))
+}
+
+/// Marker prefix of OIDC principal rows. `lookup_prefix` never yields it, so
+/// these rows can never be matched by a presented legacy token.
+pub const OIDC_ROW_PREFIX: &str = "oidc";
+
+/// Finds or creates the principal row for a Keycloak `sub` and refreshes its
+/// display name and admin flag. Returns the row as a `Token` (`is_active`
+/// reflects an administrator having revoked the principal).
+pub fn upsert_oidc_principal(
+    conn: &Connection,
+    sub: &str,
+    hash: &str,
+    name: &str,
+    created_at: &str,
+    admin: bool,
+) -> Result<Token, rusqlite::Error> {
+    conn.execute(
+        "INSERT OR IGNORE INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, subject, oidc_admin)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6)",
+        params![hash, name, created_at, OIDC_ROW_PREFIX, sub, admin as i64],
+    )?;
+    conn.execute(
+        "UPDATE tokens SET oidc_admin = ?1, name = ?2 WHERE subject = ?3",
+        params![admin as i64, name, sub],
+    )?;
+    conn.query_row(
+        "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE subject = ?1",
+        params![sub],
+        |row| {
+            let active: i32 = row.get(4)?;
+            Ok(Token { id: row.get(0)?, token_hash: row.get(1)?, name: row.get(2)?, created_at: row.get(3)?, is_active: active == 1 })
+        },
+    )
+}
+
+/// Name of break-glass token rows.
+pub const BREAK_GLASS_NAME: &str = "break-glass";
+
+/// Inserts a break-glass token: admin (through `oidc_admin`, so it never
+/// counts as a bootstrap admin) and expiring. Earlier break-glass tokens are
+/// revoked, so at most one exists.
+pub fn insert_break_glass(conn: &Connection, hash: &str, prefix: &str, created_at: &str, expires_at: &str) -> Result<i64, rusqlite::Error> {
+    conn.execute("UPDATE tokens SET is_active = 0 WHERE name = ?1", params![BREAK_GLASS_NAME])?;
+    conn.execute(
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, oidc_admin, expires_at)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, 1, ?5)",
+        params![hash, BREAK_GLASS_NAME, created_at, prefix, expires_at],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Expiry (RFC 3339) of a token row, if it has one.
+pub fn token_expiry(conn: &Connection, id: i64) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row("SELECT expires_at FROM tokens WHERE id = ?1", params![id], |r| r.get(0))
+}
+
+/// Stable principal identity: the Keycloak `sub`, or `legacy:<id>` for tokens.
+pub fn principal_subject(conn: &Connection, id: i64) -> Result<String, rusqlite::Error> {
+    let s: Option<String> = conn.query_row("SELECT subject FROM tokens WHERE id = ?1", params![id], |r| r.get(0))?;
+    Ok(s.unwrap_or_else(|| format!("legacy:{id}")))
 }
 
 pub fn has_active_admin(conn: &Connection) -> Result<bool, rusqlite::Error> {
@@ -701,10 +780,14 @@ pub fn get_webhooks_delivery_info(
 
 pub fn get_active_token_records(
     conn: &Connection,
+    include_oidc: bool,
 ) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
+    let sql = if include_oidc {
         "SELECT id, name, created_at FROM tokens WHERE is_active = 1"
-    )?;
+    } else {
+        "SELECT id, name, created_at FROM tokens WHERE is_active = 1 AND subject IS NULL"
+    };
+    let mut stmt = conn.prepare(sql)?;
     let iter = stmt.query_map([], |row| {
         Ok(schema::TokenRecord {
             id: row.get(0)?,

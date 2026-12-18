@@ -27,6 +27,8 @@ pub enum Output {
     PgoSubmitted { job: String },
     PgoUploaded(PgoUploadResponse),
     Version { cli: &'static str },
+    LoggedIn { source: &'static str, issuer: String },
+    LoggedOut { had_session: bool },
     Document(Value),
 }
 
@@ -99,6 +101,8 @@ impl Output {
             Output::PgoSubmitted { .. } => "pgo_submitted",
             Output::PgoUploaded(_) => "pgo_uploaded",
             Output::Version { .. } => "version",
+            Output::LoggedIn { .. } => "logged_in",
+            Output::LoggedOut { .. } => "logged_out",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
     }
@@ -119,6 +123,8 @@ impl Output {
             Output::PgoSubmitted { job } => json!({ "job": job }),
             Output::PgoUploaded(r) => json!({ "merged_profile_url": r.merged_profile_url, "optimization_job": r.optimization_job_id }),
             Output::Version { cli } => json!({ "cli": cli }),
+            Output::LoggedIn { source, issuer } => json!({ "source": source, "issuer": issuer }),
+            Output::LoggedOut { had_session } => json!({ "had_session": had_session }),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -185,6 +191,9 @@ impl Output {
                     r.optimization_job_id
                 )
             }
+            Output::LoggedIn { source, issuer } => format!("Logged in via {source} ({issuer}).\n"),
+            Output::LoggedOut { had_session: true } => "Logged out; the refresh token was revoked.\n".to_string(),
+            Output::LoggedOut { had_session: false } => "No stored login to remove.\n".to_string(),
             Output::Version { cli } => format!("koval {cli} (output schema {SCHEMA_VERSION})\n"),
             Output::Document(v) => document_human(v, p),
         }
@@ -383,6 +392,8 @@ mod tests {
             Output::WebhookDeleted { id: 1 },
             Output::PgoSubmitted { job: "j".into() },
             Output::Version { cli: "0.1.0" },
+            Output::LoggedIn { source: "device flow", issuer: "i".into() },
+            Output::LoggedOut { had_session: true },
             Output::ConfigSaved { key: "server_url", value: "http://x".into() },
             Output::Config { path: "p".into(), server_url: None, token_set: false },
         ];

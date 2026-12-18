@@ -24,9 +24,9 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTi
 
     let now = chrono::Utc::now();
     let conn = state.conn.lock().unwrap();
-    let token = match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+    let token = match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
         Ok(t) => t,
-        Err(e) => return Err((StatusCode::UNAUTHORIZED, e.to_string()).into_response()),
+        Err(e) => return Err(auth::error_response(&e)),
     };
     match db::is_token_admin(&conn, token.id) {
         Ok(true) => Ok(now),
@@ -60,16 +60,20 @@ pub async fn create_token_handler(
     }
 }
 
+/// `GET /tokens`: API tokens. OIDC principal rows are hidden unless
+/// `?include_oidc=true`.
 pub async fn list_tokens_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    let include_oidc = q.get("include_oidc").map(|v| v == "true").unwrap_or(false);
     if let Err(r) = require_admin(&state, &headers) {
         return r;
     }
 
     let conn = state.conn.lock().unwrap();
-    match db::get_active_token_records(&conn) {
+    match db::get_active_token_records(&conn, include_oidc) {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
     }

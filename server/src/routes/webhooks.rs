@@ -27,9 +27,9 @@ pub async fn register_webhook_handler(
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
@@ -70,9 +70,9 @@ pub async fn list_webhooks_handler(
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
@@ -101,9 +101,9 @@ pub async fn delete_webhook_handler(
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 

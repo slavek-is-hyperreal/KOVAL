@@ -1,0 +1,553 @@
+//! Tests for OIDC verification without Keycloak: a local test IdP generates
+//! P-384 (and P-256) keys, serves discovery and JWKS over real HTTP on
+//! 127.0.0.1 and mints tokens.
+
+use crate::auth::{self, AuthError, AuthSettings, Need};
+use crate::db;
+use crate::oidc::*;
+use axum::{extract::State, routing::get, Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine;
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use ring::rand::SystemRandom;
+use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+struct TestKey {
+    kid: String,
+    alg: Algorithm,
+    pkcs8: Vec<u8>,
+    public: Vec<u8>,
+}
+
+impl TestKey {
+    fn new(kid: &str, p384: bool) -> TestKey {
+        let rng = SystemRandom::new();
+        let a = if p384 { &ECDSA_P384_SHA384_FIXED_SIGNING } else { &ECDSA_P256_SHA256_FIXED_SIGNING };
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(a, &rng).unwrap().as_ref().to_vec();
+        let kp = EcdsaKeyPair::from_pkcs8(a, &pkcs8, &rng).unwrap();
+        TestKey {
+            kid: kid.into(),
+            alg: if p384 { Algorithm::ES384 } else { Algorithm::ES256 },
+            pkcs8,
+            public: kp.public_key().as_ref().to_vec(),
+        }
+    }
+    fn jwk(&self) -> Value {
+        let n = (self.public.len() - 1) / 2;
+        json!({
+            "kty": "EC", "use": "sig", "kid": self.kid,
+            "crv": if n == 48 { "P-384" } else { "P-256" },
+            "alg": if n == 48 { "ES384" } else { "ES256" },
+            "x": B64.encode(&self.public[1..1 + n]), "y": B64.encode(&self.public[1 + n..]),
+        })
+    }
+    fn mint(&self, claims: &Value) -> String {
+        let mut h = Header::new(self.alg);
+        h.kid = Some(self.kid.clone());
+        jsonwebtoken::encode(&h, claims, &EncodingKey::from_ec_der(&self.pkcs8)).unwrap()
+    }
+}
+
+#[derive(Clone)]
+struct IdpState {
+    base: Arc<Mutex<String>>,
+    keys: Arc<Mutex<Vec<Value>>>,
+    jwks_hits: Arc<AtomicUsize>,
+    disc_hits: Arc<AtomicUsize>,
+    discovery_issuer: Arc<Mutex<Option<String>>>,
+}
+
+struct Idp {
+    st: IdpState,
+    issuer: String,
+}
+
+async fn discovery(State(s): State<IdpState>) -> Json<Value> {
+    s.disc_hits.fetch_add(1, Ordering::SeqCst);
+    let base = s.base.lock().unwrap().clone();
+    let iss = s.discovery_issuer.lock().unwrap().clone().unwrap_or_else(|| base.clone());
+    Json(json!({ "issuer": iss, "jwks_uri": format!("{base}/jwks") }))
+}
+
+async fn jwks(State(s): State<IdpState>) -> Json<Value> {
+    s.jwks_hits.fetch_add(1, Ordering::SeqCst);
+    Json(json!({ "keys": *s.keys.lock().unwrap() }))
+}
+
+impl Idp {
+    async fn start(keys: &[&TestKey]) -> Idp {
+        let st = IdpState {
+            base: Arc::new(Mutex::new(String::new())),
+            keys: Arc::new(Mutex::new(keys.iter().map(|k| k.jwk()).collect())),
+            jwks_hits: Arc::new(AtomicUsize::new(0)),
+            disc_hits: Arc::new(AtomicUsize::new(0)),
+            discovery_issuer: Arc::new(Mutex::new(None)),
+        };
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(discovery))
+            .route("/jwks", get(jwks))
+            .with_state(st.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", l.local_addr().unwrap());
+        *st.base.lock().unwrap() = issuer.clone();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        Idp { st, issuer }
+    }
+    fn set_keys(&self, keys: &[&TestKey]) {
+        *self.st.keys.lock().unwrap() = keys.iter().map(|k| k.jwk()).collect();
+    }
+    fn jwks_hits(&self) -> usize {
+        self.st.jwks_hits.load(Ordering::SeqCst)
+    }
+    fn cfg(&self) -> OidcConfig {
+        let issuer = self.issuer.clone();
+        let (_, c) = config_from_lookup(&|k| match k {
+            "KOVAL_AUTH_MODE" => Some("both".into()),
+            "KOVAL_OIDC_ISSUER" => Some(issuer.clone()),
+            "KOVAL_OIDC_SERVICE_CLIENTS" => Some("ci-bot".into()),
+            _ => None,
+        })
+        .unwrap();
+        c.unwrap()
+    }
+    fn claims(&self, roles: &[&str]) -> Value {
+        let now = chrono::Utc::now().timestamp();
+        json!({
+            "iss": self.issuer, "aud": ["koval-api", "account"], "sub": "user-1",
+            "azp": "koval-cli", "typ": "Bearer", "iat": now, "exp": now + 300,
+            "preferred_username": "alice",
+            "resource_access": { "koval-api": { "roles": roles } },
+        })
+    }
+}
+
+/// Test clock the tests can advance.
+fn test_clock() -> (Arc<Mutex<Instant>>, Arc<dyn Fn() -> Instant + Send + Sync>) {
+    let t = Arc::new(Mutex::new(Instant::now()));
+    let t2 = t.clone();
+    (t, Arc::new(move || *t2.lock().unwrap()))
+}
+
+async fn check(v: &OidcVerifier, token: &str) -> Result<Identity, OidcError> {
+    v.prepare(token).await;
+    v.verify(token)
+}
+
+fn with(c: &Value, k: &str, val: Value) -> Value {
+    let mut c = c.clone();
+    c[k] = val;
+    c
+}
+
+#[tokio::test]
+async fn good_token_and_role_mapping() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let id = check(&v, &k.mint(&idp.claims(&["koval-build"]))).await.unwrap();
+    assert_eq!(id.sub, "user-1");
+    assert_eq!(id.preferred_username.as_deref(), Some("alice"));
+    assert_eq!(id.roles, Roles { read: true, build: true, admin: false });
+    let id = check(&v, &k.mint(&idp.claims(&["koval-admin"]))).await.unwrap();
+    assert_eq!(id.roles, Roles { read: true, build: true, admin: true });
+    let id = check(&v, &k.mint(&idp.claims(&["koval-read", "offline_access"]))).await.unwrap();
+    assert_eq!(id.roles, Roles { read: true, build: false, admin: false });
+    // a service-account client from configuration is accepted
+    let c = with(&idp.claims(&["koval-build"]), "azp", json!("ci-bot"));
+    assert!(check(&v, &k.mint(&c)).await.is_ok());
+}
+
+#[tokio::test]
+async fn wrong_issuer_audience_and_string_audience() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let base = idp.claims(&["koval-read"]);
+    let r = check(&v, &k.mint(&with(&base, "iss", json!("http://evil.example/realms/koval")))).await;
+    assert_eq!(r, Err(OidcError::Invalid("wrong issuer")));
+    // a trailing slash is not an exact match
+    let r = check(&v, &k.mint(&with(&base, "iss", json!(format!("{}/", idp.issuer))))).await;
+    assert_eq!(r, Err(OidcError::Invalid("wrong issuer")));
+    let r = check(&v, &k.mint(&with(&base, "aud", json!(["account"])))).await;
+    assert_eq!(r, Err(OidcError::Invalid("wrong audience")));
+    let r = check(&v, &k.mint(&with(&base, "aud", json!("other")))).await;
+    assert_eq!(r, Err(OidcError::Invalid("wrong audience")));
+    assert!(check(&v, &k.mint(&with(&base, "aud", json!("koval-api")))).await.is_ok());
+    // missing aud entirely
+    let mut no_aud = base.clone();
+    no_aud.as_object_mut().unwrap().remove("aud");
+    assert!(check(&v, &k.mint(&no_aud)).await.is_err());
+}
+
+#[tokio::test]
+async fn expiry_nbf_and_skew() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let now = chrono::Utc::now().timestamp();
+    let base = idp.claims(&["koval-read"]);
+    let r = check(&v, &k.mint(&with(&base, "exp", json!(now - 3600)))).await;
+    assert_eq!(r, Err(OidcError::Invalid("expired")));
+    // inside the 60 s skew: accepted; beyond it: rejected
+    assert!(check(&v, &k.mint(&with(&base, "exp", json!(now - 30)))).await.is_ok());
+    assert_eq!(check(&v, &k.mint(&with(&base, "exp", json!(now - 120)))).await, Err(OidcError::Invalid("expired")));
+    let r = check(&v, &k.mint(&with(&base, "nbf", json!(now + 3600)))).await;
+    assert_eq!(r, Err(OidcError::Invalid("not yet valid")));
+    assert!(check(&v, &k.mint(&with(&base, "nbf", json!(now + 30)))).await.is_ok());
+    // exp is mandatory
+    let mut no_exp = base.clone();
+    no_exp.as_object_mut().unwrap().remove("exp");
+    assert!(check(&v, &k.mint(&no_exp)).await.is_err());
+}
+
+#[tokio::test]
+async fn alg_none_hs256_and_es256_are_rejected() {
+    let k = TestKey::new("k1", true);
+    let p256 = TestKey::new("k256", false);
+    let idp = Idp::start(&[&k, &p256]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let claims = idp.claims(&["koval-admin"]);
+    // alg none, unsigned
+    let h = B64.encode(br#"{"alg":"none","typ":"JWT","kid":"k1"}"#);
+    let p = B64.encode(claims.to_string());
+    assert!(check(&v, &format!("{h}.{p}.")).await.is_err());
+    // HS256 using the public key as the HMAC secret
+    let mut hh = Header::new(Algorithm::HS256);
+    hh.kid = Some("k1".into());
+    let hs = jsonwebtoken::encode(&hh, &claims, &EncodingKey::from_secret(&k.public)).unwrap();
+    assert_eq!(check(&v, &hs).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // the P-256 key is in the JWKS, but ES256 is not on the allow-list
+    assert_eq!(check(&v, &p256.mint(&claims)).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // configuration can never enable none or HS*
+    assert!(parse_alg("none").is_err());
+    assert!(parse_alg("HS256").is_err());
+    assert!(parse_alg("hs512").is_err());
+}
+
+#[tokio::test]
+async fn p256_and_ed25519_are_rejected_even_with_a_matching_key_in_the_jwks() {
+    let k = TestKey::new("k1", true);
+    let p256 = TestKey::new("k256", false);
+    let idp = Idp::start(&[&k, &p256]).await;
+    // Ed25519 JWK next to the P-384 one; it must be ignored.
+    idp.st.keys.lock().unwrap().push(json!({"kty":"OKP","crv":"Ed25519","kid":"ed1","use":"sig","alg":"EdDSA","x":B64.encode([7u8; 32])}));
+    let v = OidcVerifier::new(idp.cfg());
+    let claims = idp.claims(&["koval-admin"]);
+    assert_eq!(check(&v, &p256.mint(&claims)).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // EdDSA header with the Ed25519 kid (signature is garbage; it must not matter)
+    let h = B64.encode(r#"{"alg":"EdDSA","typ":"JWT","kid":"ed1"}"#);
+    let eddsa = format!("{h}.{}.{}", B64.encode(claims.to_string()), B64.encode([0u8; 64]));
+    assert_eq!(check(&v, &eddsa).await, Err(OidcError::Invalid("algorithm not allowed")));
+    // configuration cannot enable them
+    for a in ["ES256", "EdDSA", "Ed25519"] {
+        let e = parse_alg(a).unwrap_err();
+        assert!(e.contains("256-bit curves are not accepted; use ES384"), "{e}");
+    }
+    let r = config_from_lookup(&|k| match k {
+        "KOVAL_AUTH_MODE" => Some("oidc".into()),
+        "KOVAL_OIDC_ISSUER" => Some("https://idp.example/realms/koval".into()),
+        "KOVAL_OIDC_ALGS" => Some("ES384,ES256".into()),
+        _ => None,
+    });
+    assert!(r.unwrap_err().contains("256-bit"));
+    assert!(parse_alg("ML-DSA-65").is_err());
+}
+
+#[tokio::test]
+async fn unknown_kid_triggers_refetch_and_rotation_works() {
+    let old = TestKey::new("old", true);
+    let new = TestKey::new("new", true);
+    let idp = Idp::start(&[&old]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    assert!(check(&v, &old.mint(&idp.claims(&["koval-read"]))).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 1);
+    // rotation: the realm now signs with a new key and drops the old one
+    idp.set_keys(&[&new]);
+    let t_new = new.mint(&idp.claims(&["koval-read"]));
+    // within the rate limit window the refetch is refused: still unknown
+    assert_eq!(check(&v, &t_new).await, Err(OidcError::Invalid("unknown key")));
+    assert_eq!(idp.jwks_hits(), 1);
+}
+
+#[tokio::test]
+async fn refetch_after_interval_picks_up_rotated_key_and_drops_old() {
+    let old = TestKey::new("old", true);
+    let new = TestKey::new("new", true);
+    let idp = Idp::start(&[&old]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    assert!(check(&v, &old.mint(&idp.claims(&["koval-read"]))).await.is_ok());
+    idp.set_keys(&[&new]);
+    *now.lock().unwrap() += JWKS_MIN_REFETCH + Duration::from_secs(1);
+    assert!(check(&v, &new.mint(&idp.claims(&["koval-read"]))).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 2);
+    // the old key left the JWKS and is no longer trusted
+    assert_eq!(check(&v, &old.mint(&idp.claims(&["koval-read"]))).await, Err(OidcError::Invalid("unknown key")));
+}
+
+#[tokio::test]
+async fn unknown_kid_flood_is_rate_limited() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    let stranger = TestKey::new("stranger", true);
+    for i in 0..40 {
+        let mut h = Header::new(Algorithm::ES384);
+        h.kid = Some(format!("bogus-{i}"));
+        let t = jsonwebtoken::encode(&h, &idp.claims(&["koval-read"]), &EncodingKey::from_ec_der(&stranger.pkcs8)).unwrap();
+        assert!(check(&v, &t).await.is_err());
+    }
+    assert_eq!(idp.jwks_hits(), 1, "40 bogus kids must cause one fetch");
+    *now.lock().unwrap() += JWKS_MIN_REFETCH + Duration::from_secs(1);
+    let _ = check(&v, &stranger.mint(&idp.claims(&["koval-read"]))).await;
+    assert_eq!(idp.jwks_hits(), 2);
+}
+
+#[tokio::test]
+async fn disallowed_algorithm_or_missing_kid_never_fetches() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    for i in 0..5 {
+        let mut hh = Header::new(Algorithm::HS256);
+        hh.kid = Some(format!("x{i}"));
+        let t = jsonwebtoken::encode(&hh, &idp.claims(&["koval-read"]), &EncodingKey::from_secret(b"s")).unwrap();
+        let _ = check(&v, &t).await;
+    }
+    assert_eq!(idp.jwks_hits(), 0);
+}
+
+#[tokio::test]
+async fn discovery_issuer_mismatch_yields_no_keys() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    *idp.st.discovery_issuer.lock().unwrap() = Some("http://evil.example".into());
+    let v = OidcVerifier::new(idp.cfg());
+    assert_eq!(check(&v, &k.mint(&idp.claims(&["koval-read"]))).await, Err(OidcError::Invalid("unknown key")));
+    assert_eq!(idp.jwks_hits(), 0);
+}
+
+#[tokio::test]
+async fn missing_role_typ_and_azp() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let base = idp.claims(&[]);
+    assert_eq!(check(&v, &k.mint(&base)).await, Err(OidcError::NoRole));
+    // roles on a different client are not KOVAL roles
+    let other = with(&base, "resource_access", json!({ "account": { "roles": ["koval-admin"] } }));
+    assert_eq!(check(&v, &k.mint(&other)).await, Err(OidcError::NoRole));
+    // no resource_access at all
+    let mut bare = base.clone();
+    bare.as_object_mut().unwrap().remove("resource_access");
+    assert_eq!(check(&v, &k.mint(&bare)).await, Err(OidcError::NoRole));
+    let ok = idp.claims(&["koval-read"]);
+    assert_eq!(check(&v, &k.mint(&with(&ok, "typ", json!("ID")))).await, Err(OidcError::Invalid("not an access token")));
+    assert_eq!(check(&v, &k.mint(&with(&ok, "azp", json!("some-other-client")))).await, Err(OidcError::Invalid("client not allowed")));
+    let mut no_azp = ok.clone();
+    no_azp.as_object_mut().unwrap().remove("azp");
+    assert_eq!(check(&v, &k.mint(&no_azp)).await, Err(OidcError::Invalid("missing azp")));
+    // typ absent is accepted
+    let mut no_typ = ok.clone();
+    no_typ.as_object_mut().unwrap().remove("typ");
+    assert!(check(&v, &k.mint(&no_typ)).await.is_ok());
+}
+
+#[test]
+fn config_parsing() {
+    let get = |m: &'static [(&'static str, &'static str)]| {
+        move |k: &str| m.iter().find(|(a, _)| *a == k).map(|(_, b)| b.to_string())
+    };
+    // default is legacy and needs nothing
+    let (mode, c) = config_from_lookup(&get(&[])).unwrap();
+    assert_eq!(mode, AuthMode::Legacy);
+    assert!(c.is_none());
+    // both/oidc need an issuer
+    assert!(config_from_lookup(&get(&[("KOVAL_AUTH_MODE", "both")])).is_err());
+    assert!(config_from_lookup(&get(&[("KOVAL_AUTH_MODE", "bogus")])).is_err());
+    // plain http only for loopback
+    assert!(config_from_lookup(&get(&[("KOVAL_AUTH_MODE", "oidc"), ("KOVAL_OIDC_ISSUER", "http://idp.example/realms/koval")])).is_err());
+    let (_, c) = config_from_lookup(&get(&[("KOVAL_AUTH_MODE", "oidc"), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:8180/realms/koval/")])).unwrap();
+    let c = c.unwrap();
+    assert_eq!(c.issuer, "http://127.0.0.1:8180/realms/koval");
+    assert_eq!(c.audience, "koval-api");
+    assert_eq!(c.algs, vec![Algorithm::ES384]);
+    assert_eq!(c.allowed_clients, vec!["koval-cli".to_string(), "koval-panel".to_string()]);
+    // HS* in the allow-list is a startup error
+    assert!(config_from_lookup(&get(&[("KOVAL_AUTH_MODE", "oidc"), ("KOVAL_OIDC_ISSUER", "https://x"), ("KOVAL_OIDC_ALGS", "ES384,HS256")])).is_err());
+}
+
+// ---- request-level behaviour: identity, ownership, modes, HTTP codes ----
+
+fn settings(idp: &Idp, mode: AuthMode) -> AuthSettings {
+    AuthSettings { mode, oidc: Some(Arc::new(OidcVerifier::new(idp.cfg()))) }
+}
+
+async fn authn(s: &AuthSettings, conn: &rusqlite::Connection, tok: &str, need: Need) -> Result<schema::Token, AuthError> {
+    if let Some(v) = &s.oidc {
+        v.prepare(tok).await;
+    }
+    auth::authenticate_request(s, conn, tok, chrono::Utc::now(), 1000, need)
+}
+
+#[tokio::test]
+async fn ownership_follows_sub_and_admin_role() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let s = settings(&idp, AuthMode::Oidc);
+    let conn = db::init_db(":memory:").unwrap();
+    let tok = |sub: &str, roles: &[&str]| k.mint(&with(&idp.claims(roles), "sub", json!(sub)));
+
+    let alice = authn(&s, &conn, &tok("sub-alice", &["koval-build"]), Need::Build).await.unwrap();
+    let bob = authn(&s, &conn, &tok("sub-bob", &["koval-build"]), Need::Build).await.unwrap();
+    assert_ne!(alice.id, bob.id);
+    // same sub, new token -> same principal
+    let alice2 = authn(&s, &conn, &tok("sub-alice", &["koval-build"]), Need::Build).await.unwrap();
+    assert_eq!(alice.id, alice2.id);
+
+    db::insert_job(&conn, "job-a", alice.id, "https://example.com/r", "main", &schema::HardwareProfile { ..Default::default() }, "2026-01-01T00:00:00Z", "standard", None).unwrap();
+    assert!(db::job_accessible_to(&conn, "job-a", alice.id).unwrap());
+    assert!(!db::job_accessible_to(&conn, "job-a", bob.id).unwrap());
+
+    // a koval-admin sees everything, and only while the token says so
+    let boss = authn(&s, &conn, &tok("sub-boss", &["koval-admin"]), Need::Build).await.unwrap();
+    assert!(db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
+    let demoted = authn(&s, &conn, &tok("sub-boss", &["koval-build"]), Need::Build).await.unwrap();
+    assert_eq!(demoted.id, boss.id);
+    assert!(!db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
+
+    assert_eq!(db::principal_subject(&conn, alice.id).unwrap(), "sub-alice");
+    // a Keycloak admin is not a bootstrap (legacy) admin
+    assert!(!db::has_active_admin(&conn).unwrap());
+    // a principal row can never be authenticated as a legacy token
+    let row_hash = db::get_active_tokens_by_prefix(&conn, db::OIDC_ROW_PREFIX).unwrap();
+    assert_eq!(row_hash.len(), 3);
+    let both = settings(&idp, AuthMode::Both);
+    assert_eq!(auth::authenticate_request(&both, &conn, &row_hash[0].token_hash, chrono::Utc::now(), 100, Need::Read), Err(AuthError::InvalidToken));
+    // revoking the principal blocks the user
+    db::revoke_token(&conn, bob.id).unwrap();
+    assert_eq!(authn(&s, &conn, &tok("sub-bob", &["koval-build"]), Need::Build).await, Err(AuthError::InactiveToken));
+}
+
+#[tokio::test]
+async fn read_only_role_cannot_build_and_no_role_is_forbidden() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let s = settings(&idp, AuthMode::Oidc);
+    let conn = db::init_db(":memory:").unwrap();
+    let ro = k.mint(&idp.claims(&["koval-read"]));
+    assert!(authn(&s, &conn, &ro, Need::Read).await.is_ok());
+    assert!(matches!(authn(&s, &conn, &ro, Need::Build).await, Err(AuthError::Forbidden(_))));
+    let none = k.mint(&idp.claims(&[]));
+    let e = authn(&s, &conn, &none, Need::Read).await.unwrap_err();
+    assert!(matches!(e, AuthError::Forbidden(_)));
+    assert_eq!(auth::error_response(&e).status(), axum::http::StatusCode::FORBIDDEN);
+    assert!(e.to_string().contains("KV-A0003"));
+    // a forbidden request must not create a principal row
+    assert!(db::get_active_tokens_by_prefix(&conn, db::OIDC_ROW_PREFIX).unwrap().len() == 1);
+    assert_eq!(auth::error_response(&AuthError::Oidc("expired")).status(), axum::http::StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn legacy_tokens_by_mode() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let conn = db::init_db(":memory:").unwrap();
+    let (id, legacy) = auth::create_token(&conn, "old", &chrono::Utc::now().to_rfc3339(), false).unwrap();
+    let jwt = k.mint(&idp.claims(&["koval-build"]));
+
+    // legacy mode: JWTs are just unknown tokens
+    let s = settings(&idp, AuthMode::Legacy);
+    assert!(authn(&s, &conn, &legacy, Need::Build).await.is_ok());
+    assert_eq!(authn(&s, &conn, &jwt, Need::Read).await, Err(AuthError::InvalidToken));
+    // both: both work, legacy maps to legacy:<id>
+    let s = settings(&idp, AuthMode::Both);
+    let t = authn(&s, &conn, &legacy, Need::Build).await.unwrap();
+    assert_eq!(t.id, id);
+    assert_eq!(db::principal_subject(&conn, id).unwrap(), format!("legacy:{id}"));
+    assert!(authn(&s, &conn, &jwt, Need::Build).await.is_ok());
+    // oidc: legacy rejected
+    let s = settings(&idp, AuthMode::Oidc);
+    assert_eq!(authn(&s, &conn, &legacy, Need::Read).await, Err(AuthError::InvalidToken));
+    assert!(authn(&s, &conn, &jwt, Need::Build).await.is_ok());
+}
+
+#[tokio::test]
+async fn failed_jwt_never_falls_back_to_legacy() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let conn = db::init_db(":memory:").unwrap();
+    // A legacy token whose plaintext happens to look like a JWT.
+    let lookalike = "eyJhbGciOiJFUzM4NCJ9.eyJzdWIiOiJ4In0.c2ln";
+    auth::store_token(&conn, lookalike, "lookalike", &chrono::Utc::now().to_rfc3339(), true).unwrap();
+    let s = settings(&idp, AuthMode::Both);
+    assert!(matches!(authn(&s, &conn, lookalike, Need::Read).await, Err(AuthError::Oidc(_))));
+}
+
+#[tokio::test]
+async fn http_routes_return_401_403_and_whoami_sub() {
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use tower::util::ServiceExt;
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let conn = db::init_db(":memory:").unwrap();
+    let (queue, _rx) = crate::queue::JobQueue::new(5);
+    let state = crate::routes::AppState {
+        conn: Arc::new(Mutex::new(conn)),
+        queue: Arc::new(queue),
+        artifacts_dir: std::path::PathBuf::from("/nonexistent"),
+        rate_limit_limit: 100,
+        auth: settings(&idp, AuthMode::Both),
+    };
+    let app = Router::new()
+        .route("/whoami", get(crate::routes::whoami::whoami_handler))
+        .route("/jobs", get(crate::routes::jobs::list_jobs_handler))
+        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
+        .route("/build", axum::routing::post(crate::routes::build::build_handler))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
+        .with_state(state);
+    let get_as = |uri: &str, tok: String| {
+        let r = Request::builder().uri(uri).header(header::AUTHORIZATION, format!("Bearer {tok}")).body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move { app.oneshot(r).await.unwrap() }
+    };
+    let read = k.mint(&idp.claims(&["koval-read"]));
+    let r = get_as("/whoami", read.clone()).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["sub"], "user-1");
+    assert_eq!(v["is_admin"], false);
+    assert_eq!(get_as("/jobs", read.clone()).await.status(), StatusCode::OK);
+    // admin-only route with a non-admin role: 403 (flag from role, not DB leftovers)
+    assert_eq!(get_as("/tokens", read.clone()).await.status(), StatusCode::FORBIDDEN);
+    let admin = k.mint(&idp.claims(&["koval-admin"]));
+    assert_eq!(get_as("/tokens", admin.clone()).await.status(), StatusCode::OK);
+    // principal rows are hidden by default and shown on request
+    let list = |uri: &'static str| {
+        let admin = admin.clone();
+        let get_as = &get_as;
+        async move {
+            let r = get_as(uri, admin).await;
+            let b = axum::body::to_bytes(r.into_body(), 65536).await.unwrap();
+            serde_json::from_slice::<Value>(&b).unwrap()
+        }
+    };
+    assert_eq!(list("/tokens").await.as_array().unwrap().len(), 0);
+    let all = list("/tokens?include_oidc=true").await;
+    assert!(all.as_array().unwrap().iter().any(|t| t["name"].as_str().unwrap().starts_with("oidc:")));
+    // no role -> 403; garbage JWT -> 401
+    assert_eq!(get_as("/whoami", k.mint(&idp.claims(&[]))).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(get_as("/whoami", "eyJx.eyJy.z".into()).await.status(), StatusCode::UNAUTHORIZED);
+    // read-only role on a build route -> 403
+    let r = Request::builder().method("POST").uri("/build").header(header::AUTHORIZATION, format!("Bearer {read}"))
+        .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
+    let st = app.clone().oneshot(r).await.unwrap().status();
+    assert!(st == StatusCode::FORBIDDEN || st == StatusCode::UNPROCESSABLE_ENTITY, "got {st}");
+}

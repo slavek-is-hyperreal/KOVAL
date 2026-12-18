@@ -1,6 +1,7 @@
 # Authentication and authorization with Keycloak (design)
 
-Status: design, not implemented. Owner decision 2026-12-18: users, sign-up,
+Status: server verifier, CLI device flow and service accounts implemented
+(2026-12); panel and SSE log stream are not. Owner decision 2026-12-18: users, sign-up,
 login (including Google) and roles come from Keycloak; the panel is per user;
 the main panel is an OxiUI client.
 
@@ -141,13 +142,61 @@ KOVAL's verifier accepts only `ES384` (later `ML-DSA-*`) and refetches the
 JWKS on an unknown `kid`, so rotation needs no restart. The device flow uses
 PKCE (S256), which the `koval-cli` client requires.
 
+## Implementation notes
+
+Server environment:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KOVAL_AUTH_MODE` | `legacy` | `legacy`, `both` or `oidc` |
+| `KOVAL_OIDC_ISSUER` | none | realm URL; https, or http on loopback only |
+| `KOVAL_OIDC_AUDIENCE` | `koval-api` | required `aud` |
+| `KOVAL_OIDC_ALGS` | `ES384` | allow-list; only ES384 is supported |
+| `KOVAL_OIDC_CLIENTS` | `koval-cli,koval-panel` | allowed `azp` |
+| `KOVAL_OIDC_SERVICE_CLIENTS` | empty | extra `azp` values for service-account clients |
+| `KOVAL_OIDC_ROLE_CLIENT` | `koval-api` | client whose `resource_access` roles are read |
+
+Algorithm policy: 256-bit curves (ES256/P-256, EdDSA/Ed25519) are treated as
+broken (see `provenance.md`, trust levels). A configuration that lists them
+fails at startup ("256-bit curves are not accepted; use ES384"), `none` and
+`HS*` are refused, and P-256/Ed25519 keys in a JWKS are ignored. ML-DSA-44/65/87
+(RFC 9964 names) are a marked extension point in `parse_alg`, not implemented.
+
+CLI environment: `KOVAL_OIDC_ISSUER`, `KOVAL_OIDC_CLIENT_ID` and
+`KOVAL_OIDC_CLIENT_SECRET_FILE` (service account), `KOVAL_OIDC_SESSION` (path of
+the stored login; default next to the config file).
+
+Break-glass: `server admin break-glass [--ttl 1h] [--print]` runs on the server
+host and opens the database directly (`KOVAL_DB`); there is no HTTP route. It
+creates one expiring admin token (default 1 h, maximum 24 h) that is the only
+legacy-style token accepted in `oidc` mode, revokes any earlier break-glass
+token, and writes the secret to `break_glass_token` in the data directory with
+mode 0600. The token is printed only with `--print`. It is admin through
+`oidc_admin`, so it never counts as a bootstrap admin.
+
+- JWKS is fetched lazily from the discovery document and refetched on an
+  unknown `kid`, at most once per 30 s for the whole process. Tokens with a
+  disallowed `alg` or no `kid` never cause a fetch.
+- Each `sub` is a row in `tokens` (new nullable `subject` column and
+  `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
+  their integer owner key. These rows are hidden from `GET /tokens` unless
+  `?include_oidc=true`; revoking one (`DELETE /tokens/:id`) blocks the user. `koval-admin` sets `oidc_admin` per request; it never counts as a
+  bootstrap admin. `GET /whoami` returns `sub` (`legacy:<id>` for tokens).
+- Routes need `koval-read` (status, binary, log, jobs, whoami, pgo download)
+  or `koval-build` (build, install, pgo upload, webhook create); admin routes
+  need `koval-admin`. A valid token without enough role gets 403 `KV-A0003`.
+- CLI: `KOVAL_OIDC_ISSUER`; `koval login` / `koval logout`; service account
+  via `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`. The session is
+  stored at `$KOVAL_OIDC_SESSION` or next to the config file (mode 0600).
+  Chain order: `KOVAL_TOKEN`, service account, stored login, config token.
+
 ## Migration
 
 1. `KOVAL_AUTH_MODE=legacy` (today): KOVAL API tokens only.
 2. `both`: JWTs accepted; legacy tokens still work, mapped to a synthetic
    `sub` (`legacy:<token id>`) with their current admin flag.
 3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens
-   only via a local command on the server host.
+   only via a local command on the server host (`server admin break-glass`).
 
 ## Tests (planned)
 

@@ -33,12 +33,9 @@ pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path
     }
     {
         let conn = state.conn.lock().unwrap();
-        let token = match auth::authenticate_and_rate_limit(&conn, token_str, chrono::Utc::now(), state.rate_limit_limit) {
+        let token = match auth::authenticate_request(&state.auth, &conn, token_str, chrono::Utc::now(), state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(auth::AuthError::RateLimitExceeded) => {
-                return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response()
-            }
-            Err(_) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
+            Err(e) => return auth::error_response(&e),
         };
         match db::job_accessible_to(&conn, &job_id, token.id) {
             Ok(true) => {}

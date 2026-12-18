@@ -7,6 +7,9 @@ fn koval(args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
     c.args(args)
         .env_remove("KOVAL_TOKEN")
+        .env_remove("KOVAL_OIDC_ISSUER")
+        .env_remove("KOVAL_OIDC_CLIENT_ID")
+        .env_remove("KOVAL_OIDC_CLIENT_SECRET_FILE")
         .env_remove("KOVAL_SERVER")
         .env_remove("KOVAL_OUTPUT")
         .env_remove("NO_COLOR")
@@ -97,4 +100,25 @@ fn schema_command_is_a_single_json_document() {
     assert_eq!(o.status.code(), Some(0));
     let v = json(&o);
     assert!(v["commands"].is_array() && v["errors"].is_array() && v["exit_codes"].is_array());
+}
+
+#[test]
+fn login_in_agent_mode_never_waits_without_a_service_account() {
+    // The issuer points at a closed port: the command must fail on policy,
+    // before any network access, and must return immediately.
+    let env = [("KOVAL_OIDC_ISSUER", "http://127.0.0.1:9/realms/koval")];
+    let o = koval(&["login", "--json"], &env);
+    assert_eq!(o.status.code(), Some(2));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-A0010");
+    // --no-input behaves the same
+    let o = koval(&["login", "--no-input"], &env);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn login_without_issuer_is_a_usage_error() {
+    let o = koval(&["login", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-U0001");
 }
