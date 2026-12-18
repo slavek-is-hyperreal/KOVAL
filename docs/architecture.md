@@ -114,5 +114,5 @@ After a job becomes `done` or `failed`, the worker sends an HMAC-signed `POST` (
 
 - **Provenance and signatures** (`provenance.md`): in-toto/SLSA attestations signed with ML-DSA-87 plus SLH-DSA, a key list endpoint and `koval verify`.
 - **Plan endpoint** (dry run behind `koval plan`) and an **SSE stream** of build logs.
-- **OxiUI panel**: a per-user panel (separate App Server process) authenticated through the same Keycloak device flow.
+- **[OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel**: a per-user panel (separate App Server process) authenticated through the same Keycloak device flow.
 - **Out-of-process plugins** and a shared LLVM link layer (LTO, PGO, BOLT).

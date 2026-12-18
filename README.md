@@ -180,12 +180,12 @@ koval job wait <job-id>
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided; Google login is configured by the operator |
 | `koval plan` (dry run) | Planned; fails with `KV-U0003` until the server has a plan endpoint |
 | SSE build-log stream | Planned |
-| OxiUI panel (per-user web/terminal panel) | Planned |
+| [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel (per-user web/terminal panel) | Planned |
 | Post-quantum provenance signatures, `koval verify`, signed images | Planned (design in `docs/provenance.md`) |
 | Cryptographic bill of materials | Planned |
 | Reproducible guest images (snapshot pin) | Planned |
 | SWARog (separate tool) | Stages 1 to 4 done for x86; integration with Koval planned |
-| OxiScript plugin | Planned (contract agreed) |
+| [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
 | Cache-aware builds (cache sizes as compile-time constants), BOLT, incremental builds, GitHub Action | Planned, see [docs/roadmap.md](docs/roadmap.md) |
 
 ---
@@ -206,6 +206,17 @@ koval/
 ```
 
 ---
+
+## Related projects
+
+Koval and the [OxiTerm / OxiUI / OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) repository are developed
+side by side and use each other:
+
+| Direction | What | Where |
+|---|---|---|
+| Koval → OxiUI | Koval's main panel is an OxiUI application (an App Server over Koval's JSON API, Keycloak device-flow login). Koval depends on OxiUI here. | [docs/auth-keycloak.md](docs/auth-keycloak.md), [OxiUI App Server guide](https://github.com/slavek-is-hyperreal/oxiterm/blob/main/docs/app-server-guide.md) |
+| OxiScript → Koval | OxiScript builds can run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). OxiScript depends on Koval here. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
+| OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [swarog/README.md](swarog/README.md) |
 
 ## Documentation
 

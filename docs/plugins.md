@@ -271,6 +271,8 @@ both 0BSD.
 
 ## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
 
+OxiScript: <https://github.com/slavek-is-hyperreal/oxiterm> (compiler `oxi`, [OxiScript docs](https://github.com/slavek-is-hyperreal/oxiterm/tree/main/docs/oxiscript)).
+
 Not implemented yet. Order: this plugin first; remote test builder (B) after
 provenance signatures; signed isolate micro-binaries (C) after that.
 
