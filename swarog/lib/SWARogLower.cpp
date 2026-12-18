@@ -35,14 +35,20 @@
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Module.h"
+#include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Passes/PassPlugin.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Support/Casting.h"
+#include "llvm/TargetParser/Triple.h"
 #include "llvm/TargetParser/X86TargetParser.h"
 
 #include <cstdlib>
+#include <map>
+#include <memory>
 #include <functional>
 
 using namespace llvm;
@@ -52,6 +58,27 @@ static cl::opt<std::string>
                  cl::desc("CPU to lower to (default: $SWAROG_TARGET_CPU or "
                           "x86-64)"),
                  cl::init(""));
+static cl::opt<std::string> OptTargetFeatures(
+    "swarog-target-features",
+    cl::desc("Explicit feature list '+a,+b,-c' applied on top of the CPU "
+             "(default CPU 'generic' when only features are given); the "
+             "function attributes become exactly this set"),
+    cl::init(""));
+static cl::list<std::string> OptAllow(
+    "swarog-allow", cl::CommaSeparated,
+    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, aes-table "
+             "(also $SWAROG_ALLOW)"));
+static cl::opt<bool> OptListClasses(
+    "swarog-list-classes",
+    cl::desc("Print the classification of every llvm.x86.* intrinsic and exit"),
+    cl::init(false));
+static cl::opt<std::string> OptDbgKeepFeature(
+    "swarog-debug-keep-feature", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: do not strip this feature"), cl::init(""));
+static cl::opt<std::string> OptDbgDropRule(
+    "swarog-debug-drop-rule", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: remove this classification rule"),
+    cl::init(""));
 static cl::opt<bool> OptStripFeatures(
     "swarog-strip-features",
     cl::desc("Rewrite target-cpu/target-features of every function"),
@@ -77,95 +104,242 @@ namespace {
 struct TargetInfo {
   std::string CPU;
   StringSet<> Features; // without the leading '+'
+  std::vector<std::string> Sorted;
   bool has(StringRef F) const { return Features.count(F); }
+  void finish() {
+    Sorted.clear();
+    for (auto &KV : Features)
+      Sorted.push_back(KV.getKey().str());
+    llvm::sort(Sorted);
+  }
 };
 
-TargetInfo makeTarget(StringRef CPU) {
+extern "C" void LLVMInitializeX86TargetInfo();
+extern "C" void LLVMInitializeX86TargetMC();
+
+// Derive the full feature set (implied features included) of a CPU, plus an
+// optional explicit "+a,-b" feature string, from LLVM's own X86 subtarget
+// tables (MCSubtargetInfo). Returns false if the X86 target is unavailable.
+bool targetFromMC(TargetInfo &T, StringRef CPU, StringRef FS, const Triple &TT,
+                  StringSet<> *AllKnown) {
+  LLVMInitializeX86TargetInfo();
+  LLVMInitializeX86TargetMC();
+  std::string Err;
+  const Target *Tg = TargetRegistry::lookupTarget(TT.str(), Err);
+  if (!Tg)
+    return false;
+  std::unique_ptr<MCSubtargetInfo> STI(
+      Tg->createMCSubtargetInfo(TT.str(), CPU, FS));
+  if (!STI)
+    return false;
+  const FeatureBitset &Bits = STI->getFeatureBits();
+  for (const SubtargetFeatureKV &KV : STI->getAllProcessorFeatures()) {
+    StringRef Name = KV.Key;
+    if (AllKnown)
+      AllKnown->insert(Name);
+    if (!Bits.test(KV.Value))
+      continue;
+    // Processor-mode bits are derived from the triple by the backend.
+    if (Name == "64bit-mode" || Name == "32bit-mode" || Name == "16bit-mode")
+      continue;
+    T.Features.insert(Name);
+  }
+  return true;
+}
+
+TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeatures,
+                      const Module &M, StringSet<> *AllKnown = nullptr) {
   TargetInfo T;
-  T.CPU = CPU.str();
-  SmallVector<StringRef, 64> V;
-  X86::getFeaturesForCPU(CPU, V, /*NeedPlus=*/false);
-  for (StringRef F : V)
-    T.Features.insert(F);
-  // getFeaturesForCPU() does not list SSE2 for any CPU. Add it for every CPU
-  // that has it: everything with SSE3+, and all CPUs not in the known
-  // pre-SSE2 set.
-  static const char *NoSSE2[] = {
-      "i386",    "i486",     "i586",     "pentium",   "pentium-mmx",
-      "pentiumpro", "i686",  "pentium2", "pentium3",  "pentium3m",
-      "winchip-c6", "winchip2", "c3",    "c3-2",      "k6",
-      "k6-2",    "k6-3",     "athlon",   "athlon-tbird", "athlon-xp",
-      "athlon-mp", "geode",  "lakemont"};
-  bool Pre = false;
-  for (const char *N : NoSSE2)
-    if (CPU == N)
-      Pre = true;
-  if (T.Features.count("sse3") || (T.Features.count("sse") && !Pre))
-    T.Features.insert("sse2");
+  Triple TT(M.getTargetTriple());
+  if (TT.getArch() != Triple::x86 && TT.getArch() != Triple::x86_64)
+    TT = Triple("x86_64-unknown-linux-gnu");
+  std::string CPU = CPUIn.str();
+  if (CPU.empty())
+    CPU = ExplicitFeatures.empty() ? "x86-64" : "generic";
+  if (CPU != "generic" && X86::parseArchX86(CPU) == X86::CK_None)
+    report_fatal_error(Twine("swarog: unknown target CPU '") + CPU + "'",
+                       /*gen_crash_diag=*/false);
+  T.CPU = CPU;
+  if (!targetFromMC(T, CPU, ExplicitFeatures, TT, AllKnown)) {
+    // Fallback (no X86 target linked into the host): LLVM's CPU parser.
+    SmallVector<StringRef, 64> V;
+    X86::getFeaturesForCPU(CPU, V, /*NeedPlus=*/false);
+    for (StringRef F : V)
+      T.Features.insert(F);
+    if (T.has("sse3") || T.has("sse"))
+      T.Features.insert("sse2");
+  }
+  T.finish();
   return T;
 }
 
-// Feature names that form the "vector ISA tower" (and friends). Those listed
-// here are removed from functions when the target CPU lacks them.
-bool isTowerFeature(StringRef F) {
-  static const char *Exact[] = {
-      "sse",   "sse2",  "sse3",    "ssse3",    "sse4.1",   "sse4.2", "sse4a",
-      "avx",   "avx2",  "f16c",    "fma",      "fma4",     "xop",    "bmi",
-      "bmi2",  "lzcnt", "movbe",   "popcnt",   "pclmul",   "aes",    "vaes",
-      "vpclmulqdq", "sha", "gfni", "avxvnni",  "avxvnniint8", "avxvnniint16",
-      "avxifma", "avxneconvert", "adx", "rdrnd", "rdseed", "fsgsbase", "mmx",
-      "cx16", "prfchw", "xsave", "xsaveopt", "xsavec", "xsaves", "fxsr",
-      "invpcid", "clflushopt", "clwb", "sahf", "waitpkg", "rtm", "hle",
-      "tbm", "clzero", "mwaitx", "wbnoinvd", "serialize", "sm3", "sm4",
-      "kl", "widekl", "cmpccxadd", "raoint", "amx-tile", "amx-int8",
-      "amx-bf16", "uintr", "pconfig", "ptwrite", "enqcmd", "movdiri",
-      "movdir64b", "cldemote", "lwp", "sgx", "shstk", "ibt", "rdpid",
-      "vzeroupper", "crc32", "cx8", "x87", "slow-unaligned-mem-16",
-      "prefer-256-bit", "prefer-128-bit"};
-  for (const char *E : Exact)
-    if (F == E)
-      return true;
-  return F.starts_with("avx512") || F.starts_with("avx10") ||
-         F.starts_with("evex512");
-}
+// ---------------------------------------------------------------------------
+// Classification: one table, first matching prefix wins. The class says what
+// the pass may do with an `llvm.x86.<name>` call when the target LACKS the
+// feature (when the target has it, the call is kept as a native instruction):
+//   Native  - lower if the semantics table has an entry, else error
+//   Hard    - never lowered: error (reason in the message)
+//   OptIn   - lowered only with -swarog-allow=<Key> (warning per use)
+// "Lower" (has a table entry) is derived from the semantics table; it is not
+// a column here.
+// ---------------------------------------------------------------------------
+enum class Cls { Native, Hard, OptIn };
 
-// Required ISA feature implied by an LLVM x86 intrinsic name (the part after
-// "llvm.x86."), or "" when it needs nothing we track.
-std::string requiredFeature(StringRef N) {
-  if (N.starts_with("avx512"))
-    return "avx512f";
-  if (N.starts_with("avx2."))
-    return "avx2";
-  if (N.starts_with("fma."))
-    return "fma";
-  if (N.starts_with("bmi.")) {
-    if (N.starts_with("bmi.pdep") || N.starts_with("bmi.pext") ||
-        N.starts_with("bmi.bzhi"))
-      return "bmi2";
-    return "bmi";
+struct Rule {
+  const char *Prefix;  // matched against the name after "llvm.x86."
+  Cls C;
+  const char *Feature; // LLVM feature that makes the intrinsic legal ("" = always)
+  const char *Key;     // OptIn key
+  const char *Reason;
+};
+
+const Rule Rules[] = {
+    // ---- hard errors ------------------------------------------------------
+    {"rdrand", Cls::Hard, "rdrnd", "", "hardware entropy source; a software PRNG would change the security guarantees"},
+    {"rdseed", Cls::Hard, "rdseed", "", "hardware entropy source; a software PRNG would change the security guarantees"},
+    {"enclu", Cls::Hard, "sgx", "", "SGX enclave instruction"},
+    {"encls", Cls::Hard, "sgx", "", "SGX enclave instruction"},
+    {"enclv", Cls::Hard, "sgx", "", "SGX enclave instruction"},
+    {"enqcmd", Cls::Hard, "enqcmd", "", "ENQCMD submits work to a device; no software equivalent"},
+    {"movdir64b", Cls::Hard, "movdir64b", "", "MOVDIR64B direct store to a device; no software equivalent"},
+    {"directstore", Cls::Hard, "movdiri", "", "MOVDIRI direct store to a device; no software equivalent"},
+    {"rdpkru", Cls::Hard, "pku", "", "memory protection keys cannot be emulated"},
+    {"wrpkru", Cls::Hard, "pku", "", "memory protection keys cannot be emulated"},
+    {"rdssp", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"incssp", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"rstorssp", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"saveprevssp", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"setssbsy", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"clrssbsy", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"wrss", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"wruss", Cls::Hard, "shstk", "", "CET shadow stack"},
+    {"tile", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
+    {"ldtilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
+    {"sttilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
+    {"tdp", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
+    {"tcmm", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
+    {"aesenc128kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"aesdec128kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"aesenc256kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"aesdec256kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"aesencwide", Cls::Hard, "widekl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"aesdecwide", Cls::Hard, "widekl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"encodekey", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"loadiwkey", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
+    {"serialize", Cls::Hard, "serialize", "", "SERIALIZE has no equivalent on the target"},
+    {"xsusldtrk", Cls::Hard, "tsxldtrk", "", "TSX load tracking"},
+    {"xresldtrk", Cls::Hard, "tsxldtrk", "", "TSX load tracking"},
+    {"urdmsr", Cls::Hard, "usermsr", "", "MSR access"},
+    {"uwrmsr", Cls::Hard, "usermsr", "", "MSR access"},
+    {"xsavec", Cls::Hard, "xsavec", "", "XSAVE state management"},
+    {"xsaves", Cls::Hard, "xsaves", "", "XSAVE state management"},
+    {"xsaveopt", Cls::Hard, "xsaveopt", "", "XSAVE state management"},
+    {"xsave", Cls::Hard, "xsave", "", "XSAVE state management"},
+    {"xrstors", Cls::Hard, "xsaves", "", "XSAVE state management"},
+    {"xrstor", Cls::Hard, "xsave", "", "XSAVE state management"},
+    {"xgetbv", Cls::Hard, "xsave", "", "XSAVE state management"},
+    {"xsetbv", Cls::Hard, "xsave", "", "XSAVE state management"},
+    {"fxsave", Cls::Hard, "fxsr", "", "FXSAVE state management"},
+    {"fxrstor", Cls::Hard, "fxsr", "", "FXSAVE state management"},
+    {"rdfsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
+    {"rdgsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
+    {"wrfsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
+    {"wrgsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
+    {"rdpid", Cls::Hard, "rdpid", "", "RDPID has no equivalent on the target"},
+    {"rdpru", Cls::Hard, "rdpru", "", "RDPRU has no equivalent on the target"},
+    {"invpcid", Cls::Hard, "invpcid", "", "privileged instruction"},
+    {"ptwrite", Cls::Hard, "ptwrite", "", "Processor Trace write"},
+    {"clzero", Cls::Hard, "clzero", "", "CLZERO has no equivalent on the target"},
+    {"mwaitx", Cls::Hard, "mwaitx", "", "MWAITX has no equivalent on the target"},
+    {"monitorx", Cls::Hard, "mwaitx", "", "MONITORX has no equivalent on the target"},
+    {"wbnoinvd", Cls::Hard, "wbnoinvd", "", "privileged cache instruction"},
+    {"tpause", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
+    {"umonitor", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
+    {"umwait", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
+    {"clui", Cls::Hard, "uintr", "", "user interrupts"},
+    {"stui", Cls::Hard, "uintr", "", "user interrupts"},
+    {"testui", Cls::Hard, "uintr", "", "user interrupts"},
+    {"senduipi", Cls::Hard, "uintr", "", "user interrupts"},
+    {"cmpccxadd", Cls::Hard, "cmpccxadd", "", "CMPccXADD has no lowering"},
+    {"aadd", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
+    {"aand", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
+    {"aor", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
+    {"axor", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
+    {"llwpcb", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
+    {"slwpcb", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
+    {"lwpins", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
+    {"lwpval", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
+    // ---- opt-in -----------------------------------------------------------
+    {"xbegin", Cls::OptIn, "rtm", "rtm-abort", "xbegin would always report an abort, so the code always takes its fallback path"},
+    {"xend", Cls::OptIn, "rtm", "rtm-abort", "xend is dropped (no transaction is ever active)"},
+    {"xabort", Cls::OptIn, "rtm", "rtm-abort", "xabort is dropped (no transaction is ever active)"},
+    {"xtest", Cls::OptIn, "rtm", "rtm-abort", "xtest would always report 'not in a transaction'"},
+    {"clflushopt", Cls::OptIn, "clflushopt", "clflush-nop", "clflushopt would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
+    {"clwb", Cls::OptIn, "clwb", "clflush-nop", "clwb would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
+    {"aesni.", Cls::OptIn, "aes", "aes-table", "software AES (table based) is not constant time"},
+    // ---- native only on targets that have the feature ----------------------
+    {"cldemote", Cls::Native, "cldemote", "", "hint"},
+    {"sse2.clflush", Cls::Native, "sse2", "", ""},
+    {"pclmulqdq", Cls::Native, "pclmul", "", ""},
+    {"sha1", Cls::Native, "sha", "", ""},
+    {"sha256", Cls::Native, "sha", "", ""},
+    {"vsha512", Cls::Native, "sha512", "", ""},
+    {"vsm3", Cls::Native, "sm3", "", ""},
+    {"vsm4", Cls::Native, "sm4", "", ""},
+    {"vgf2p8", Cls::Native, "gfni", "", ""},
+    {"tbm.", Cls::Native, "tbm", "", ""},
+    {"bmi.bextr", Cls::Native, "bmi", "", ""},
+    {"bmi.", Cls::Native, "bmi2", "", ""},
+    {"sse42.", Cls::Native, "sse4.2", "", ""},
+    {"sse41.", Cls::Native, "sse4.1", "", ""},
+    {"ssse3.", Cls::Native, "ssse3", "", ""},
+    {"sse3.", Cls::Native, "sse3", "", ""},
+    {"sse2.", Cls::Native, "sse2", "", ""},
+    {"sse4a.", Cls::Native, "sse4a", "", ""},
+    {"sse.", Cls::Native, "sse", "", ""},
+    {"mmx.", Cls::Native, "mmx", "", ""},
+    {"3dnowa", Cls::Native, "3dnowa", "", ""},
+    {"3dnow", Cls::Native, "3dnow", "", ""},
+    {"xop.", Cls::Native, "xop", "", ""},
+    {"fma.", Cls::Native, "fma", "", ""},
+    {"vcvtps2ph", Cls::Native, "f16c", "", ""},
+    {"vcvtph2ps", Cls::Native, "f16c", "", ""},
+    {"vcvtne", Cls::Native, "avxneconvert", "", ""},
+    {"vbcstne", Cls::Native, "avxneconvert", "", ""},
+    {"avx2.vpdpbusd", Cls::Native, "avxvnni", "", ""},
+    {"avx2.vpdpwssd", Cls::Native, "avxvnni", "", ""},
+    {"avx2.vpdpbs", Cls::Native, "avxvnniint8", "", ""},
+    {"avx2.vpdpbuu", Cls::Native, "avxvnniint8", "", ""},
+    {"avx2.vpdpwsu", Cls::Native, "avxvnniint16", "", ""},
+    {"avx2.vpdpwus", Cls::Native, "avxvnniint16", "", ""},
+    {"avx2.vpdpwuu", Cls::Native, "avxvnniint16", "", ""},
+    {"avx2.", Cls::Native, "avx2", "", ""},
+    {"avx.", Cls::Native, "avx", "", ""},
+    {"avx512bf16", Cls::Native, "avx512bf16", "", ""},
+    {"avx512fp16", Cls::Native, "avx512fp16", "", ""},
+    {"avx512", Cls::Native, "avx512f", "", ""},
+    // ---- always available (base ISA / generic IR helpers) -------------------
+    {"atomic.", Cls::Native, "", "", ""},
+    {"addcarry", Cls::Native, "", "", ""},
+    {"subborrow", Cls::Native, "", "", ""},
+    {"flags.", Cls::Native, "", "", ""},
+    {"cast.", Cls::Native, "", "", ""},
+    {"seh.", Cls::Native, "", "", ""},
+    {"int", Cls::Native, "", "", ""},
+    {"rdtsc", Cls::Native, "", "", ""}, // also rdtscp: LLVM has no feature bit for it
+    {"rdpmc", Cls::Native, "", "", ""},
+    {"wbinvd", Cls::Native, "", "", ""},
+};
+
+// Test hook: -swarog-debug-drop-rule=<prefix> removes a rule (mutation tests).
+const Rule *classify(StringRef Name, StringRef Dropped) {
+  for (const Rule &R : Rules) {
+    if (!Dropped.empty() && Dropped == R.Prefix)
+      continue;
+    if (Name.starts_with(R.Prefix))
+      return &R;
   }
-  if (N.starts_with("avx."))
-    return "avx";
-  if (N.starts_with("vcvtps2ph") || N.starts_with("vcvtph2ps"))
-    return "f16c";
-  if (N.starts_with("sse42."))
-    return "sse4.2";
-  if (N.starts_with("sse41."))
-    return "sse4.1";
-  if (N.starts_with("ssse3."))
-    return "ssse3";
-  if (N.starts_with("sse3."))
-    return "sse3";
-  if (N.starts_with("sse2."))
-    return "sse2";
-  if (N.starts_with("sse."))
-    return "sse";
-  if (N.starts_with("xop.") || N.starts_with("fma4."))
-    return "xop";
-  if (N.starts_with("aesni.") || N.starts_with("pclmulqdq") ||
-      N.starts_with("sha") || N.starts_with("vgf2p8") || N.starts_with("vaes"))
-    return "unsupported-crypto"; // never in any CPU feature list here
-  return "";
+  return nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -832,48 +1006,127 @@ StringMap<Entry> &table() {
     Add((Twine("fma.vfnmadd.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, true, false); });
     Add((Twine("fma.vfnmsub.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, true, true); });
   }
+  // ---- non-SIMD (stage 1) ---------------------------------------------------
+  // RTM (opt-in "rtm-abort"): no transaction ever starts. xbegin reports an
+  // abort with status 0 ("abort, cause unspecified, do not retry"), so the
+  // caller takes its fallback path; xtest says "not in a transaction"; xend and
+  // xabort outside a transaction are no-ops (xabort is architecturally a nop
+  // there).
+  Add("xbegin", [](Ctx &X) -> Value * { return ConstantInt::get(X.CI.getType(), 0); });
+  Add("xtest", [](Ctx &X) -> Value * { return ConstantInt::get(X.CI.getType(), 0); });
+  Add("xend", [](Ctx &) -> Value * { return nullptr; });
+  Add("xabort", [](Ctx &) -> Value * { return nullptr; });
+  // CLFLUSHOPT/CLWB (opt-in "clflush-nop"): clflush where the target has it
+  // (stronger ordering, slower; CLWB additionally evicts the line), else no-op.
+  // CLFLUSH has no LLVM feature bit: it is implied by SSE2.
+  auto Flush = [](Ctx &X) -> Value * {
+    if (X.T.has("sse2"))
+      X.B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse2_clflush),
+                     {X.arg(0)});
+    return nullptr;
+  };
+  Add("clflushopt", Flush);
+  Add("clwb", Flush);
+  // CLDEMOTE is a pure performance hint.
+  Add("cldemote", [](Ctx &) -> Value * { return nullptr; });
   return T;
 }
 
 // ---------------------------------------------------------------------------
-// Attribute rewriting
+// Attribute rewriting: target-cpu / target-features become EXACTLY the target.
 // ---------------------------------------------------------------------------
 void rewriteAttributes(Function &F, const TargetInfo &T) {
-  StringRef Old = F.getFnAttribute("target-features").getValueAsString();
-  SmallVector<StringRef, 32> Parts;
-  Old.split(Parts, ',', -1, false);
   std::vector<std::string> Out;
-  StringSet<> Seen;
-  for (StringRef P : Parts) {
-    if (P.empty())
-      continue;
-    StringRef Name = P.drop_front(1);
-    if (P[0] == '+' && isTowerFeature(Name) && !T.has(Name))
-      continue; // feature above the target: drop
-    if (P[0] == '+' || P[0] == '-') {
-      if (Seen.insert(Name).second)
+  for (const std::string &Name : T.Sorted)
+    Out.push_back("+" + Name);
+  // Mutation-test hook only.
+  if (!OptDbgKeepFeature.empty() && !T.has(OptDbgKeepFeature)) {
+    SmallVector<StringRef, 32> Parts;
+    F.getFnAttribute("target-features").getValueAsString().split(Parts, ',');
+    for (StringRef P : Parts)
+      if (P.size() > 1 && P[0] == '+' && P.drop_front() == OptDbgKeepFeature)
         Out.push_back(P.str());
-    }
   }
-  for (auto &KV : T.Features)
-    if (Seen.insert(KV.getKey()).second)
-      Out.push_back(("+" + KV.getKey()).str());
-  std::string Joined = join(Out, ",");
-  F.addFnAttr("target-features", Joined);
+  F.addFnAttr("target-features", join(Out, ","));
   F.addFnAttr("target-cpu", T.CPU);
 }
 
+struct Problem {
+  std::string Msg;
+};
+
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
+  static bool allowed(StringRef Key) {
+    for (const std::string &A : OptAllow)
+      if (A == Key)
+        return true;
+    if (const char *E = std::getenv("SWAROG_ALLOW")) {
+      SmallVector<StringRef, 4> V;
+      StringRef(E).split(V, ',', -1, false);
+      for (StringRef A : V)
+        if (A == Key)
+          return true;
+    }
+    return false;
+  }
+
+  // Print the class of every LLVM x86 intrinsic and check the table itself.
+  void listClasses(const TargetInfo &T, const StringSet<> &Known) {
+    auto &Tab = table();
+    std::map<std::string, unsigned> Count;
+    std::vector<std::string> Unclassified, BadFeature;
+    for (const Rule &R : Rules)
+      if (R.Feature[0] && !Known.count(R.Feature))
+        BadFeature.push_back(std::string(R.Prefix) + " -> " + R.Feature);
+    for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
+      StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
+      if (!N.starts_with("llvm.x86."))
+        continue;
+      N = N.drop_front(9);
+      const Rule *R = classify(N, OptDbgDropRule);
+      const char *C;
+      if (!R) { C = "Unclassified(hard error)"; Unclassified.push_back(N.str()); }
+      else if (R->C == Cls::OptIn) C = "OptIn";
+      else if (R->C == Cls::Hard) C = "HardError";
+      else if (Tab.count(N)) C = "Lower";
+      else C = "NativeOnTarget";
+      Count[C]++;
+    }
+    for (auto &KV : Count)
+      errs() << "swarog-classes: " << KV.first << " " << KV.second << "\n";
+    for (auto &S : Unclassified)
+      errs() << "swarog-classes: unclassified " << S << "\n";
+    for (auto &S : BadFeature)
+      errs() << "swarog-classes: rule feature unknown to LLVM: " << S << "\n";
+    errs() << "swarog-classes: lowering-table entries " << Tab.size() << "\n";
+    (void)T;
+  }
+
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
     std::string CPU = OptTargetCPU;
     if (CPU.empty())
       if (const char *E = std::getenv("SWAROG_TARGET_CPU"))
         CPU = E;
-    if (CPU.empty())
-      CPU = "x86-64";
-    TargetInfo T = makeTarget(CPU);
+    std::string Feats = OptTargetFeatures;
+    if (Feats.empty())
+      if (const char *E = std::getenv("SWAROG_TARGET_FEATURES"))
+        Feats = E;
+    StringSet<> Known;
+    TargetInfo T = makeTarget(CPU, Feats, M, &Known);
+    if (OptListClasses) {
+      listClasses(T, Known);
+      return PreservedAnalyses::all();
+    }
     bool Changed = false;
     auto &Tab = table();
+    std::vector<std::string> Errors;
+    std::vector<std::string> Warnings;
+
+    auto Fail = [&](StringRef Intr, const Function &F, const Twine &Why) {
+      Errors.push_back((Twine("swarog: cannot lower ") + Intr + " in function " +
+                        F.getName() + ": " + Why + " (target " + T.CPU + ")")
+                           .str());
+    };
 
     for (Function &F : M) {
       if (F.isDeclaration())
@@ -909,35 +1162,72 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           Changed = true;
           continue;
         }
-        StringRef Name = Callee->getName().drop_front(strlen("llvm.x86."));
-        // Strip type-mangling suffixes are not used for x86 intrinsics.
-        std::string Req = requiredFeature(Name);
-        auto It = Tab.find(Name);
-        bool Missing = !Req.empty() && !T.has(Req);
-        if (It == Tab.end()) {
-          if (Missing)
-            report_fatal_error(Twine("swarog: unsupported intrinsic ") +
-                               Callee->getName() + " (needs " + Req +
-                               ", target " + CPU + " lacks it; function " +
-                               F.getName() + ")");
-          continue; // legal on the target
-        }
-        if (!Missing && !OptLowerAll)
+        StringRef Full = Callee->getName();
+        StringRef Name = Full.drop_front(strlen("llvm.x86."));
+        const Rule *R = classify(Name, OptDbgDropRule);
+        if (!R) {
+          Fail(Full, F, "unclassified x86 intrinsic (not in the SWARog classification table)");
           continue;
+        }
+        auto It = Tab.find(Name);
+        bool HasImpl = It != Tab.end();
+        bool FeatOK = !R->Feature[0] || T.has(R->Feature);
+        if (FeatOK && !(HasImpl && OptLowerAll))
+          continue; // legal on the target: stays a native instruction
+        if (!HasImpl) {
+          switch (R->C) {
+          case Cls::Hard:
+            Fail(Full, F, Twine(R->Reason) + "; never lowered, target lacks " + R->Feature);
+            break;
+          case Cls::OptIn:
+            if (!allowed(R->Key))
+              Fail(Full, F, Twine("target lacks ") + R->Feature + "; opt-in '" + R->Key +
+                                "' (-swarog-allow=" + R->Key + "): " + R->Reason);
+            else
+              Fail(Full, F, Twine("opt-in '") + R->Key + "' has no implementation for this intrinsic yet");
+            break;
+          case Cls::Native:
+            Fail(Full, F, Twine("target lacks ") + R->Feature + " and no lowering exists");
+            break;
+          }
+          continue;
+        }
+        if (R->C == Cls::OptIn) {
+          if (!allowed(R->Key)) {
+            Fail(Full, F, Twine("target lacks ") + R->Feature + "; opt-in '" + R->Key +
+                              "' (-swarog-allow=" + R->Key + "): " + R->Reason);
+            continue;
+          }
+          Warnings.push_back((Twine("swarog: warning: opt-in '") + R->Key + "': lowering " +
+                              Full + " in function " + F.getName() + ": " + R->Reason +
+                              " (target " + T.CPU + ")")
+                                 .str());
+        }
         if (OptVerbose)
-          errs() << "swarog: lowering " << Callee->getName() << " in "
-                 << F.getName() << "\n";
+          errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
         Ctx X{B, *CI, T, M};
-        Value *R = It->second.Fn(X);
-        if (R) {
-          if (R->getType() != CI->getType())
-            report_fatal_error(Twine("swarog: internal type mismatch lowering ") +
-                               Callee->getName());
-          CI->replaceAllUsesWith(R);
+        Value *Res = It->second.Fn(X);
+        if (Res) {
+          if (Res->getType() != CI->getType()) {
+            Fail(Full, F, "internal type mismatch in lowering");
+            continue;
+          }
+          CI->replaceAllUsesWith(Res);
+        } else if (!CI->getType()->isVoidTy()) {
+          Fail(Full, F, "internal error: lowering produced no value");
+          continue;
         }
         CI->eraseFromParent();
         Changed = true;
       }
+    }
+    for (const std::string &W : Warnings)
+      errs() << W << "\n";
+    if (!Errors.empty()) {
+      for (const std::string &E : Errors)
+        errs() << E << "\n";
+      errs() << "swarog: " << Errors.size() << " unsupported x86 intrinsic call(s); aborting\n";
+      exit(1);
     }
     if (OptStripFeatures) {
       for (Function &F : M) {
@@ -947,8 +1237,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         Changed = true;
       }
     }
-    // Leftover declarations of lowered intrinsics are harmless; drop unused
-    // ones so no stale llvm.x86.* declaration remains.
+    // Drop unused declarations of lowered intrinsics.
     SmallVector<Function *, 8> Dead;
     for (Function &F : M)
       if (F.isDeclaration() && F.use_empty() &&
@@ -965,7 +1254,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
 } // namespace
 
 extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
-  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.1",
+  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.2",
           [](PassBuilder &PB) {
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM,

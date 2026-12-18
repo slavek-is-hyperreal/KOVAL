@@ -16,3 +16,19 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti -fno-exceptions -Wall")
 
 add_library(SWARogLower MODULE lib/SWARogLower.cpp)
 set_target_properties(SWARogLower PROPERTIES PREFIX "" )
+
+# ---- tests ----------------------------------------------------------------
+# ctest runs the matrix. Set -DSDE=/path/to/sde64 (or env SDE) to enable the
+# Intel SDE based parts (equivalence oracle, XED binary scan); without it they
+# are skipped.
+enable_testing()
+set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
+set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}")
+foreach(g equiv strip neg optin scan)
+  add_test(NAME swarog-${g}
+           COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
+endforeach()
+add_test(NAME swarog-mutation
+         COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test/run-mutation.sh)
