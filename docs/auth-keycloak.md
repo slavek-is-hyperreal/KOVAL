@@ -121,7 +121,25 @@ session credentials, not long-term signatures. Provenance signatures on
 artifacts stay ML-DSA-87 + SLH-DSA. The server's `alg` allow-list is
 configuration, so ML-DSA tokens can be enabled without code changes once
 Keycloak supports them. TLS in front of Keycloak and KOVAL should use hybrid
-ML-KEM key exchange where the proxy supports it. (Pending owner decision.)
+ML-KEM key exchange where the proxy supports it.
+
+Owner decision 2026-12-18: classical token signatures only on **P-384
+(ES384)**, with **fast key rotation**, until Keycloak ships ML-DSA. The NSA
+advisory of December 2026 lists curves other than P-384/P-521 and EdDSA among
+algorithms to inventory; public commentary reads it as 256-bit curves (P-256,
+Curve25519/Ed25519) being likely weakened, while no public break exists.
+`deploy/keycloak/rotate-keys.sh` (hourly timer) therefore:
+
+- keeps exactly one active generated P-384 signing key, replaced every
+  6 hours (`ROTATE_EVERY`);
+- keeps the previous key passive (verify only) for one hour (`GRACE`, longer
+  than the 5-minute access-token lifetime), then deletes it;
+- disables every other signing provider (Keycloak's default RSA-2048, any
+  P-256 or EdDSA key) and the RSA-OAEP encryption key.
+
+KOVAL's verifier accepts only `ES384` (later `ML-DSA-*`) and refetches the
+JWKS on an unknown `kid`, so rotation needs no restart. The device flow uses
+PKCE (S256), which the `koval-cli` client requires.
 
 ## Migration
 
