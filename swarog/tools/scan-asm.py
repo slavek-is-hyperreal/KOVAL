@@ -14,8 +14,9 @@ target chip, with symbol, address and extension. Exit status: 0 = clean,
 """
 import argparse, os, re, subprocess, sys
 
-SDE = os.environ.get("SDE_DIR", "/vectorlegis_ssd_pool/toolchains/sde/sde-external-10.17.0-2026-12-02-lin")
-XED = os.environ.get("XED", os.path.join(SDE, "xed64"))
+# XED comes from an Intel SDE kit: set XED to the xed64 binary, or SDE_DIR to the kit.
+SDE = os.environ.get("SDE_DIR", "")
+XED = os.environ.get("XED") or (os.path.join(SDE, "xed64") if SDE else "xed64")
 
 # LLVM -mcpu name -> XED chip name (xed64 -chip-check-list).
 CPU2CHIP = {

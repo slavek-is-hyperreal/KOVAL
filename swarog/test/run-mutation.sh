@@ -12,7 +12,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 PLUGIN=${PLUGIN:-$ROOT/build/SWARogLower.so}
 CLANG=${CLANG:-clang-18}; OPT=${OPT:-opt-18}; LLC=${LLC:-llc-18}
-export TMPDIR=${TMPDIR:-/vectorlegis_ssd_pool/KOVAL-scratch/tmp}
+export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 WORK=${WORK:-$TMPDIR/swarog-mutation-work}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 fail=0
