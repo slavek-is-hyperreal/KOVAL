@@ -69,7 +69,7 @@ static cl::opt<std::string> OptTargetFeatures(
     cl::init(""));
 static cl::list<std::string> OptAllow(
     "swarog-allow", cl::CommaSeparated,
-    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, aes-table "
+    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, rdtscp-lfence, aes-table "
              "(also $SWAROG_ALLOW)"));
 static cl::opt<bool> OptListClasses(
     "swarog-list-classes",

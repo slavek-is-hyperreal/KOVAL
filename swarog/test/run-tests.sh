@@ -625,7 +625,7 @@ run_crypto() {
     $CLANG -$o -maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1 -S -emit-llvm "$HERE/crypto_inventory.c" -o "$B/inv.$o.ll" 2> "$B/inv.$o.err"
     local got; got=$(grep -o 'llvm\.x86\.[A-Za-z0-9_.]*' "$B/inv.$o.ll" | grep -v -E 'llvm\.x86\.(sse|avx)' | sort -u | tr '\n' ' ')
     local exp="llvm.x86.aesni.aesdec llvm.x86.aesni.aesdec.256 llvm.x86.aesni.aesdec.512 llvm.x86.aesni.aesdeclast llvm.x86.aesni.aesdeclast.256 llvm.x86.aesni.aesdeclast.512 llvm.x86.aesni.aesenc llvm.x86.aesni.aesenc.256 llvm.x86.aesni.aesenc.512 llvm.x86.aesni.aesenclast llvm.x86.aesni.aesenclast.256 llvm.x86.aesni.aesenclast.512 llvm.x86.aesni.aesimc llvm.x86.aesni.aeskeygenassist llvm.x86.pclmulqdq llvm.x86.pclmulqdq.256 llvm.x86.pclmulqdq.512 llvm.x86.sha1msg1 llvm.x86.sha1msg2 llvm.x86.sha1nexte llvm.x86.sha1rnds4 llvm.x86.sha256msg1 llvm.x86.sha256msg2 llvm.x86.sha256rnds2 "
-    [ "$got" = "$exp" ] && ok_ "crypto/inventory -$o: exactly the 23 expected llvm.x86.* names" || bad "crypto/inventory -$o" "$got"
+    [ "$got" = "$exp" ] && ok_ "crypto/inventory -$o: exactly the 24 expected llvm.x86.* names" || bad "crypto/inventory -$o" "$got"
   done
   # every one of them is lowered on every rung CPU and the object has nothing outside the CPU
   local c cpu lvl extra nm
