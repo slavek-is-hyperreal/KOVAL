@@ -215,7 +215,7 @@ side by side and use each other:
 | Direction | What | Where |
 |---|---|---|
 | Koval → OxiUI | Koval's main panel is an OxiUI application (an App Server over Koval's JSON API, Keycloak device-flow login). Koval depends on OxiUI here. | [docs/auth-keycloak.md](docs/auth-keycloak.md), [OxiUI App Server guide](https://github.com/slavek-is-hyperreal/oxiterm/blob/main/docs/app-server-guide.md) |
-| OxiScript → Koval | OxiScript builds can run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). OxiScript depends on Koval here. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
+| OxiScript → Koval | OxiScript builds can run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). Koval calls the `oxi` tool as an external program; OxiScript itself never depends on Koval's code, it only reads the published hardware profile format. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
 | OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [swarog/README.md](swarog/README.md) |
 
 ## Documentation

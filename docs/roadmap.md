@@ -52,6 +52,39 @@ The probe measures cache sizes and latencies. Planned: structured cache fields i
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. First the SWARog roadmap items it depends on (module split, LLVM 16 to 23, stage 5).
 
+### Languages: Zig and a Linux kernel plugin
+
+- **Zig** (`build.zig`): profile → `-Dcpu=`/`-Dtarget=` (including i686),
+  `ReleaseFast`/`ReleaseSafe`; toolchain from ziglang.org with a verified
+  signature; PGO only if LLVM instrumentation works through Zig, otherwise a
+  documented limitation.
+- **Linux kernel** as its own plugin (Kbuild/Kconfig): pinned kernel.org
+  sources with a verified signature, profile → CPU and cache options of that
+  kernel version, clang `LLVM=1` with optional ThinLTO, AutoFDO/Propeller
+  described; boot test in QEMU (x86_64 and i386) to a console line; output
+  with provenance. Installing on real hardware only with the owner's consent.
+
+### Trusted build server (SLSA)
+
+- **Allow-list of sources:** clone only from listed repositories, optional
+  requirement of signed commits.
+- **Provenance and `koval verify`** (see "Provenance and signatures" above).
+- **Authorization by compiled result (research, prototype):** decide who must
+  approve a change by which compiled units changed (crate, object file, LLVM
+  bitcode before LTO), not by which files changed, so a change in an allowed
+  file that alters a protected module through a macro, header or generic is
+  caught. It uses the same per-compile-unit shards as the build diffs of the
+  binary insight track.
+- **Research notes:** reproducible builds as a tampering detector (two clean
+  builds must match), confidential VMs (SEV-SNP/TDX), memory tagging
+  (MTE/CHERI), taint tracking.
+
+### Tests on real hardware
+
+For every language: a sample project built by Koval for the profile of the
+owner's desktop and of a 32-bit netbook (Pentium M class), run there, with
+timing against a build without Koval (median of several runs).
+
 ### Binary insight for people and agents
 
 What only a build server sees: which instructions each compiled function
@@ -97,7 +130,7 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 
 ## Later
 
-- **Go and Zig plugins** (`dev_plans.md`), and other language toolchains behind the plugin protocol.
+- **Go plugin** (`dev_plans.md`) and other language toolchains behind the plugin protocol.
 - **Shared LLVM link layer:** full LTO, PGO and BOLT against the hardware profile for every LLVM language, including mixed Rust and C programs.
 - **BOLT** binary optimization after PGO.
 - **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
