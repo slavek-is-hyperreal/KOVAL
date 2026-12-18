@@ -255,18 +255,8 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
                 collected_flags.extend(flags.iter().cloned());
             }
             if let Some(ref env) = rule.env {
-                let blocklist = [
-                    "KOVAL_DB",
-                    "KOVAL_ADMIN_TOKEN",
-                    "KOVAL_WEBHOOK_URL",
-                    "KOVAL_WEBHOOK_SECRET",
-                    "KOVAL_RATE_LIMIT",
-                    "KOVAL_QUEUE_CAPACITY",
-                    "KOVAL_PORT",
-                    "KOVAL_BCRYPT_COST",
-                ];
                 for (k, v) in env {
-                    if blocklist.contains(&k.as_str()) {
+                    if is_blocked_env(k) {
                         eprintln!("Warning: environment variable '{}' from koval.toml is blocked.", k);
                     } else {
                         collected_env.insert(k.clone(), v.clone());
@@ -288,6 +278,29 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
         env: collected_env,
         features: collected_features,
     }
+}
+
+/// Environment variables a project's `koval.toml` may not set: the
+/// server's own settings and secrets, values the server provides to the build
+/// (`KOVAL_HARDWARE_JSON`), the search path, and the dynamic loader's controls
+/// (`LD_*`: preload, library path, audit). Builds run inside a VM, so this is
+/// defence in depth: it keeps a project from redirecting which compiler,
+/// linker or libraries the guest image's toolchain runs. Projects may still
+/// use their own `KOVAL_*` names (e.g. `KOVAL_AVX2`).
+pub(crate) fn is_blocked_env(name: &str) -> bool {
+    const SERVER: &[&str] = &[
+        "KOVAL_DB", "KOVAL_ADMIN_TOKEN", "KOVAL_BCRYPT_COST", "KOVAL_PORT", "KOVAL_BIND",
+        "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
+        "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
+        "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
+        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
+    ];
+    const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_"];
+    let upper = name.to_ascii_uppercase();
+    upper == "PATH"
+        || upper.starts_with("LD_")
+        || SERVER.contains(&upper.as_str())
+        || SERVER_PREFIXES.iter().any(|p| upper.starts_with(p))
 }
 
 #[cfg(test)]
@@ -628,6 +641,30 @@ mod tests {
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
         assert!(!build.env.contains_key("KOVAL_DB"));
         assert!(!build.env.contains_key("KOVAL_ADMIN_TOKEN"));
+    }
+
+    #[test]
+    fn test_forge_env_blocklist_path_and_loader() {
+        let hardware = get_fixture_hardware();
+        let config = KovalToml {
+            rules: vec![ForgeRule {
+                env: Some([
+                    ("SAFE_ENV_VAR".to_string(), "ok".to_string()),
+                    ("PATH".to_string(), "/evil/bin".to_string()),
+                    ("LD_PRELOAD".to_string(), "/evil/x.so".to_string()),
+                    ("LD_LIBRARY_PATH".to_string(), "/evil/lib".to_string()),
+                    ("ld_audit".to_string(), "/evil/a.so".to_string()),
+                    ("KOVAL_OIDC_ISSUER".to_string(), "https://evil".to_string()),
+                ].into_iter().collect()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let build = build_config(&hardware, &config);
+        assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
+        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER"] {
+            assert!(!build.env.contains_key(k), "{k} must be blocked");
+        }
     }
 
     #[test]

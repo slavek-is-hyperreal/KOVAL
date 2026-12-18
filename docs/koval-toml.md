@@ -77,9 +77,12 @@ hardware = false
 - **Determinism.** The defaults never change numeric results. Rust does not fuse `a * b + c` into an FMA unless the code calls `mul_add`, and LLVM does not reassociate floating point without fast-math flags, so enabling `fma`, `avx2` or `avx512*` changes speed only. The defaults are part of the effective `RUSTFLAGS`, so they are part of the build cache key: the same commit built for a different CPU is a different artifact.
 
 ### Environment Variable Security & Blocklist
-For operational safety, the build engine ignores any attempt in `env` to set these protected server variables (the build itself runs in a microVM that does not see the server's environment anyway):
-- `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_WEBHOOK_URL`, `KOVAL_WEBHOOK_SECRET`
-- `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_PORT`, `KOVAL_BCRYPT_COST`
+For operational safety, the build engine ignores (with a warning in the log) any attempt in `env` to set these variables. Names are compared case-insensitively. The build itself runs in a microVM that does not see the server's environment, so this is defence in depth: it keeps a project from redirecting which compiler, linker or libraries the guest toolchain runs.
+- `PATH` and every `LD_*` variable (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, ...).
+- Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below).
+
+Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
 ### Automated Hardware Context: `KOVAL_HARDWARE_JSON`
 The compilation worker writes the hardware profile of the job to a `hardware.json` file and sets the environment variable (in the microVM the path is `/run/in/meta/hardware.json`):
