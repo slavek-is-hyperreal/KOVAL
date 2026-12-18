@@ -1,5 +1,7 @@
 # SWARog stage 2: SSE4.2 / SSE4.1 lowering, and the stage 1 gaps
 
+Source: semantics cross-checked against [SDM] (CRC32 Vol. 2A 3-205; PCMPxSTRx Vol. 2B 4-1..4-4, Tables 4-2..4-8; DPPS Vol. 2A 3-279; ROUNDPS Vol. 2B 4-585; RDTSCP Vol. 2B 4-559) and [IIG] (`_mm_dp_ps`, `_mm_crc32_u8`, `_mm_maddubs_epi16`). References: `references.md`; verdicts: `doccheck-report.md`.
+
 Everything below is lowered mechanically from a fixed semantics table and is
 checked bit for bit against the native instruction (Intel SDE `-nhm` as the
 oracle) on core2 (SDE `-mrm` and native), x86-64 (SDE `-p4p`) and pentium-m

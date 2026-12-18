@@ -12,3 +12,4 @@ koval_docs*.txt
 artifacts/
 data/
 repos/
+__pycache__/

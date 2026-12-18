@@ -1,5 +1,7 @@
 # SWARog stage 3: the BMI branch (BMI1, BMI2, TBM, LZCNT, ADX, MOVBE, POPCNT)
 
+Source: [SDM] Vol. 2A 3-77 "BEXTR", "BZHI" ([IIG] `_bzhi_u32`); [APM] "BEXTR (register form)" and "BEXTR (immediate form)" (TBM). References: `references.md`; verdicts: `doccheck-report.md`.
+
 Everything below is lowered mechanically from a fixed semantics table and checked
 bit for bit against the native instruction (Intel SDE `-hsw` as the oracle; TBM:
 reference implementation, see below) on core2 (SDE `-mrm` and native), x86-64
