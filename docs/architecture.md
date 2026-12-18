@@ -30,7 +30,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   2. rate limit (per principal), validate request
                                   3. save job "queued" in SQLite, push to bounded queue
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
-                                  5. fetch: clone the requested ref (git, isolated, time-limited)
+                                  5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits
                                   6. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
                                   7. evaluate koval.toml rules, or the default hardware rules
                                   8. vendor dependencies (Rust: bwrap on the host, crates.io only; interim, to move into a VM)
@@ -96,7 +96,7 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments and, for C/C++, the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the fetched submodules (path, URL, commit) and, for C/C++, the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
 
 ---
 
@@ -115,7 +115,13 @@ After a job becomes `done` or `failed`, the worker sends an HMAC-signed `POST` (
 - Under `[swarog] enable = "auto"` (the default), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
+- A project may name CPUID-guarded code that the scan cannot recognise with `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`). Covered findings become warnings in the metadata; anything else stays an error, and an expired date fails with `KV-B0004`. This is a stopgap until `swarog doctor` recognises guards (roadmap, Binary insight for people and agents, item 1).
+
 Rust integration is the next step (roadmap).
+
+### Submodules
+
+`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before.
 
 ---
 

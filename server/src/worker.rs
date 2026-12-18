@@ -144,6 +144,25 @@ pub fn process_job(
         Err(err) => return fail_job(&err),
     };
 
+    // 3.5. Git submodules, only with `[source] submodules = true`: fetched
+    // here on the host at the commits the parent pins, so the build VM needs
+    // no network. Recorded in the job metadata and in the cache key.
+    let submodules = {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        let cfg = match crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()) {
+            Ok(c) => c,
+            Err(err) => return fail_job(&err),
+        };
+        match crate::submodules::fetch_submodules(&build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production()) {
+            Ok(s) => s,
+            Err(err) => return fail_job(&err),
+        }
+    };
+    let submodules_cache = crate::submodules::cache_string(&submodules);
+
     // The commit's committer time, for reproducible timestamps in the build
     // (SOURCE_DATE_EPOCH). Deterministic per commit, so it is covered by the
     // commit in the cache key.
@@ -208,6 +227,9 @@ pub fn process_job(
             Ok(p) => p,
             Err(e) => return fail_job(&e),
         };
+        if let Err(e) = crate::swarog::check_exceptions_current(&policy, chrono::Utc::now().date_naive()) {
+            return fail_job(&e);
+        }
         let plugin = if policy.enable == crate::swarog::Enable::Off {
             None
         } else {
@@ -333,6 +355,7 @@ pub fn process_job(
             binary: job.binary.as_deref(),
             package: job.package.as_deref(),
             cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
+            submodules: submodules_cache.as_str(),
         };
         crate::cache::compute_cache_key(&input)
     };
@@ -366,7 +389,7 @@ pub fn process_job(
 
     // 7. Build and package
     let archive_name = format!("{}.tar.gz", job.id);
-    let mut build_metadata: Option<String> = None;
+    let build_metadata: Option<String>;
     let archive_path = if in_vm {
         let vm = VmJob {
             job: &job,
@@ -386,7 +409,7 @@ pub fn process_job(
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta)) => {
-                build_metadata = meta.map(|m| metadata_json(&m));
+                build_metadata = metadata_json(meta.as_ref(), &submodules);
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -412,7 +435,10 @@ pub fn process_job(
             timeout_secs,
         };
         match backend.build(&request) {
-            Ok(out) => out.archive_path,
+            Ok(out) => {
+                build_metadata = metadata_json(None, &submodules);
+                out.archive_path
+            }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
             Err(BuildError::Internal(msg)) => return Err(msg.into()),
         }
@@ -429,9 +455,20 @@ pub fn process_job(
 }
 
 /// The job's build metadata document (`GET /build/{id}/status`, field
-/// `build_metadata`).
-fn metadata_json(m: &crate::swarog::Metadata) -> String {
-    serde_json::json!({ "schema": 1, "swarog": m }).to_string()
+/// `build_metadata`): the SWARog part (C/C++ builds) and the fetched
+/// submodules (`source.submodules`, only when there are any).
+fn metadata_json(m: Option<&crate::swarog::Metadata>, submodules: &[crate::submodules::SubmoduleInfo]) -> Option<String> {
+    if m.is_none() && submodules.is_empty() {
+        return None;
+    }
+    let mut doc = serde_json::json!({ "schema": 1 });
+    if let Some(m) = m {
+        doc["swarog"] = serde_json::json!(m);
+    }
+    if !submodules.is_empty() {
+        doc["source"] = serde_json::json!({ "submodules": submodules });
+    }
+    Some(doc.to_string())
 }
 
 /// `-m...` flags for the C/C++ backend from the default hardware rules
@@ -597,6 +634,7 @@ fn build_c_in_vm(
         scan: Vec::new(),
         scan_without_swarog: None,
         guest_report: None,
+        exceptions: Vec::new(),
         warnings: Vec::new(),
     };
     let first = run_c_in_vm(cfg, v, c, &v.job.id, plan.first_with_swarog)?;
@@ -607,7 +645,11 @@ fn build_c_in_vm(
             return Err(format!("ISA scan failed: {}", e));
         }
     };
-    let dirty = |s: &[swarog::ScanResult]| s.iter().any(|r| r.outside > 0);
+    // Findings covered by [[swarog.exception]] do not count (they become
+    // warnings below); everything else is judged as before.
+    let excs = &plan.policy.exceptions;
+    let dirty = |s: &[swarog::ScanResult]| swarog::uncovered(s, excs).iter().any(|r| r.outside > 0);
+    let remaining_text = |s: &[swarog::ScanResult]| swarog::violations_text(&swarog::uncovered(s, excs));
     let mut chosen = first;
     let mut second: Option<CRun> = None;
     if plan.first_with_swarog {
@@ -615,7 +657,7 @@ fn build_c_in_vm(
         meta.guest_report = Some(swarog::read_reports(&chosen.out_dir));
         meta.decision = "enable = true: built with SWARog".to_string();
         if dirty(&scan1) {
-            let text = swarog::violations_text(&scan1);
+            let text = remaining_text(&scan1);
             if plan.policy.on_violation == OnViolation::Error {
                 chosen.cleanup();
                 return Err(format!(
@@ -632,7 +674,7 @@ fn build_c_in_vm(
         meta.scan = scan1;
     } else {
         // auto: one rebuild with SWARog when it can be applied.
-        let text = swarog::violations_text(&scan1);
+        let text = remaining_text(&scan1);
         let pgo = v.job.job_type != "standard";
         let attempt: Result<(CRun, Vec<swarog::ScanResult>), String> = if pgo {
             Err("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string())
@@ -661,7 +703,7 @@ fn build_c_in_vm(
             other => {
                 let why = match other {
                     Ok((run, scan2)) => {
-                        let t = swarog::violations_text(&scan2);
+                        let t = remaining_text(&scan2);
                         run.cleanup();
                         format!("the SWARog build still has instructions outside the target:\n{}", t)
                     }
@@ -684,6 +726,13 @@ fn build_c_in_vm(
         }
     }
     debug_assert!(plan.policy.enable != Enable::Off);
+    meta.exceptions = swarog::applied_exceptions(&meta.scan, excs);
+    for a in &meta.exceptions {
+        meta.warnings.push(format!(
+            "{}: {} instruction(s) outside the target accepted by [[swarog.exception]] {:?} (features {}; reason: {}; until: {})",
+            a.file, a.instructions, a.pattern, a.features.join("+"), a.reason, a.until
+        ));
+    }
     if let Some(s) = second {
         s.cleanup();
     }

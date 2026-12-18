@@ -822,6 +822,7 @@ mod tests {
                 binary: None,
                 package: None,
                 cmake_args: vec![],
+                submodules: "",
             })
         };
         let cfg = project_rule();
