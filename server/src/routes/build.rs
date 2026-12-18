@@ -15,7 +15,7 @@ use crate::routes::AppState;
 pub async fn build_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<JobRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     // 1. Authenticate and enforce rate-limiting
     let auth_header = headers
@@ -37,6 +37,11 @@ pub async fn build_handler(
             Ok(t) => t,
             Err(e) => return auth::error_response(&e),
         }
+    };
+
+    let payload: JobRequest = match crate::routes::parse_json(&body) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
 
     // 1.5. Validate compilation target if provided

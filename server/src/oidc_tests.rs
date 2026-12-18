@@ -549,5 +549,18 @@ async fn http_routes_return_401_403_and_whoami_sub() {
     let r = Request::builder().method("POST").uri("/build").header(header::AUTHORIZATION, format!("Bearer {read}"))
         .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
     let st = app.clone().oneshot(r).await.unwrap().status();
-    assert!(st == StatusCode::FORBIDDEN || st == StatusCode::UNPROCESSABLE_ENTITY, "got {st}");
+    // Authorization is decided before the body is parsed: an invalid body
+    // from a caller without the role must not reveal the request schema.
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let r = Request::builder().method("POST").uri("/build")
+        .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
+    let resp = app.clone().oneshot(r).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let b = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    assert!(!String::from_utf8_lossy(&b).contains("hardware"), "schema leaked to anonymous caller");
+    // a builder with a bad body gets a 422 only after authentication
+    let builder = k.mint(&idp.claims(&["koval-build"]));
+    let r = Request::builder().method("POST").uri("/build").header(header::AUTHORIZATION, format!("Bearer {builder}"))
+        .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
+    assert_eq!(app.clone().oneshot(r).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -15,6 +15,16 @@ pub mod pgo;
 pub mod whoami;
 pub mod log;
 
+/// Parses a JSON request body. Handlers take the raw body and call this only
+/// after authentication, so an unauthenticated caller never learns the
+/// request schema from deserialization errors.
+pub fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum::response::Response> {
+    use axum::response::IntoResponse;
+    serde_json::from_slice(body).map_err(|e| {
+        (axum::http::StatusCode::UNPROCESSABLE_ENTITY, format!("Invalid JSON body: {e}")).into_response()
+    })
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub conn: Arc<Mutex<Connection>>,

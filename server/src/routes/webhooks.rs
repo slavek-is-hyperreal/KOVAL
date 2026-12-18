@@ -12,7 +12,7 @@ use crate::routes::AppState;
 pub async fn register_webhook_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<WebhookRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -31,6 +31,10 @@ pub async fn register_webhook_handler(
             Ok(t) => t,
             Err(e) => return auth::error_response(&e),
         }
+    };
+    let payload: WebhookRequest = match crate::routes::parse_json(&body) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
 
     let created_at = now.to_rfc3339();

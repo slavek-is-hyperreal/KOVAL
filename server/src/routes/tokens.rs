@@ -38,10 +38,15 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTi
 pub async fn create_token_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<TokenRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     let now = match require_admin(&state, &headers) {
         Ok(n) => n,
+        Err(r) => return r,
+    };
+
+    let payload: TokenRequest = match crate::routes::parse_json(&body) {
+        Ok(p) => p,
         Err(r) => return r,
     };
 
