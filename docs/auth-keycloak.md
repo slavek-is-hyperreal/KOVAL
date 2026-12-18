@@ -1,0 +1,130 @@
+# Authentication and authorization with Keycloak (design)
+
+Status: design, not implemented. Owner decision 2026-12-18: users, sign-up,
+login (including Google) and roles come from Keycloak; the panel is per user;
+the main panel is an OxiUI client.
+
+## Goals
+
+- One identity source for the CLI, the panel and agents.
+- Roles managed in Keycloak, not in KOVAL's SQLite.
+- Agents and CI authenticate without prompts.
+- Nothing breaks before Keycloak is deployed: existing KOVAL API tokens keep
+  working behind a flag during migration.
+
+## Components
+
+```
+  human CLI ──device flow──▶ Keycloak ◀──client credentials── agent / CI
+      │                        │  ▲
+      │ Bearer JWT             │  │ OIDC login (browser, Google broker)
+      ▼                        │  │
+  KOVAL server (resource server: verifies JWT via JWKS)
+      ▲
+      │ Bearer JWT (per OxiUI session)
+  OxiUI App Server (panel)
+```
+
+### KOVAL server = OIDC resource server
+
+- Configuration (env): `KOVAL_OIDC_ISSUER` (realm URL), `KOVAL_OIDC_AUDIENCE`
+  (client id of the KOVAL API), `KOVAL_AUTH_MODE` = `legacy` | `oidc` | `both`
+  (default `legacy` until Keycloak exists; `both` during migration).
+- JWKS fetched from the issuer's discovery document, cached, refreshed on
+  unknown `kid` (rate-limited, so a flood of bogus `kid`s cannot make KOVAL
+  hammer Keycloak).
+- Checks: signature, `iss` exact match, `aud` contains the KOVAL audience,
+  `exp`/`nbf` with small clock skew, `alg` from an allow-list (never `none`,
+  never HS* with a public key), `azp` for public clients.
+- Identity: `sub` (stable Keycloak user id) replaces the internal user id in
+  ownership checks (`GET /build/:id/log` etc.). `preferred_username` is display
+  only, never used for authorization.
+
+### Roles → KOVAL scopes
+
+Keycloak client roles on the `koval-api` client (realm roles also accepted if
+configured):
+
+| Keycloak role   | KOVAL permission                                         |
+|-----------------|----------------------------------------------------------|
+| `koval-read`    | list/read own builds, logs, artifacts, provenance        |
+| `koval-build`   | submit builds (implies `koval-read`)                     |
+| `koval-admin`   | all builds, users' quotas, sandbox health, images, cache |
+
+Quotas and rate limits stay in KOVAL, keyed by `sub`. A token without any
+KOVAL role is rejected (401 vs 403 distinguished, with a `KV-` error code).
+
+### Human CLI: device authorization grant (RFC 8628)
+
+`koval login` asks Keycloak for a device code, prints the URL and user code
+(and a QR code in human mode), polls the token endpoint, and stores the
+refresh token in the user's config dir with mode 0600. Works headless and over
+SSH. `koval logout` revokes it. In agent mode `koval login` never waits for a
+human: it fails with a clear code unless a non-interactive source is set.
+
+### Agents and CI: service accounts (client credentials)
+
+A confidential Keycloak client per agent/CI pipeline with only the roles it
+needs. CLI reads `KOVAL_OIDC_CLIENT_ID` and the secret from
+`KOVAL_OIDC_CLIENT_SECRET_FILE` (a file, not an env value, so it does not
+leak into process listings or child environments). Short-lived access tokens
+are fetched automatically; zero prompts.
+
+In the CLI all sources sit behind one `TokenSource` interface (env token,
+config file, device flow, service account), so Keycloak plugs in without
+touching commands.
+
+### Panel (OxiUI App Server)
+
+The OxiUI App Server is a separate process. For a terminal over SSH a browser
+redirect is impossible, so the default is the same device flow: the session
+shows a URL and code, the user confirms on any device, the App Server keeps
+the user's tokens per session and calls KOVAL with them. In browser and native
+GUI clients the standard authorization code flow with PKCE can be used. Details
+are agreed with the OxiUI maintainers.
+
+### Google login
+
+Google is configured as an identity provider (broker) in Keycloak. The OAuth
+client is registered in Google Cloud by the operator; its secret lives only in
+Keycloak's configuration, never in this repository or in example env files.
+Google requires HTTPS redirect URIs except for `localhost`, so remote users
+need a public hostname with TLS in front of Keycloak.
+
+## Post-quantum note
+
+KOVAL's signature policy is post-quantum (see `provenance.md`). As of
+December 2026 no released Keycloak signs tokens with ML-DSA: the realm keys
+are RSA, ECDSA or EdDSA. Tracking: keycloak/keycloak issues #43692 (ML-DSA in
+OIDC/OAuth) and #44143 (issuing and verifying tokens with ML-DSA); RFC 9964
+registers ML-DSA algorithm names for JOSE. Until that ships, access tokens are
+signed classically (preferred: EdDSA or ES384) and kept short-lived; they are
+session credentials, not long-term signatures. Provenance signatures on
+artifacts stay ML-DSA-87 + SLH-DSA. The server's `alg` allow-list is
+configuration, so ML-DSA tokens can be enabled without code changes once
+Keycloak supports them. TLS in front of Keycloak and KOVAL should use hybrid
+ML-KEM key exchange where the proxy supports it. (Pending owner decision.)
+
+## Migration
+
+1. `KOVAL_AUTH_MODE=legacy` (today): KOVAL API tokens only.
+2. `both`: JWTs accepted; legacy tokens still work, mapped to a synthetic
+   `sub` (`legacy:<token id>`) with their current admin flag.
+3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens
+   only via a local command on the server host.
+
+## Tests (planned)
+
+- JWT verification against a local test JWKS (no Keycloak needed): good token,
+  wrong `iss`, wrong `aud`, expired, `alg=none`, HS256 with the public key as
+  secret, unknown `kid`, missing role, role mapping, ownership by `sub`.
+- Mutation checks: disabling each validation must fail a test.
+- Integration test against a real Keycloak in a disposable container, gated
+  and opt-in.
+
+## Open questions
+
+- Where and how Keycloak runs (it is a JVM service; the shared build machine
+  has 4 cores and runs timing measurements).
+- Public hostname and TLS for Google login.
+- Whether classical token signatures are acceptable until Keycloak ships ML-DSA.
