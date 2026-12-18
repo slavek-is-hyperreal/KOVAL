@@ -165,3 +165,33 @@ async fn jobs_all_is_admin_only() {
     let (s, _, v) = call(&app, "GET", "/jobs?all=false", Some("alice_bearer"), "").await;
     assert_eq!((s, ids(&v)), (StatusCode::OK, vec!["job-a".to_string()]));
 }
+
+#[tokio::test]
+async fn forced_db_error_does_not_leak_internal_text() {
+    let conn = db::init_db(":memory:").unwrap();
+    let ts = chrono::Utc::now().to_rfc3339();
+    db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
+    conn.execute("DROP TABLE jobs", []).unwrap();
+    let (queue, _rx) = JobQueue::new(5);
+    let state = AppState {
+        conn: Arc::new(Mutex::new(conn)),
+        queue: Arc::new(queue),
+        artifacts_dir: PathBuf::from("/tmp/artifacts"),
+        rate_limit_limit: 100,
+        auth: Default::default(),
+    };
+    let app = Router::new().route("/jobs", get(routes::jobs::list_jobs_handler)).with_state(state);
+    let (s, _, v) = call(&app, "GET", "/jobs", Some("alice_bearer"), "").await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_err(&v, "KV-I0001");
+    let m = v["message"].as_str().unwrap();
+    assert!(m.starts_with("internal error (ref "), "{m}");
+    assert!(!m.contains("no such table") && !m.contains("jobs") && !m.to_lowercase().contains("sql"), "{m}");
+}
+
+#[tokio::test]
+async fn forbidden_message_has_no_code_prefix() {
+    let app = app(100);
+    let (_, _, v) = call(&app, "GET", "/jobs?all=true", Some("alice_bearer"), "").await;
+    assert!(!v["message"].as_str().unwrap().contains("KV-"), "{v}");
+}

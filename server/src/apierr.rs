@@ -19,8 +19,20 @@ pub fn code_for(status: StatusCode) -> &'static str {
 }
 
 /// JSON error response with the KV code derived from `status`.
+///
+/// 5xx details (database errors, file paths, tool output) are never sent to
+/// the client: they are logged with a short reference id and the client gets
+/// a generic message quoting that id.
 pub fn err(status: StatusCode, message: impl std::fmt::Display) -> Response {
-    let body = serde_json::json!({ "schema": 1, "code": code_for(status), "message": message.to_string() });
+    let message = if status.is_server_error() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = &id[..8];
+        eprintln!("internal error (ref {id}): {message}");
+        format!("internal error (ref {id})")
+    } else {
+        message.to_string()
+    };
+    let body = serde_json::json!({ "schema": 1, "code": code_for(status), "message": message });
     (status, axum::Json(body)).into_response()
 }
 

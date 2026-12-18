@@ -25,7 +25,7 @@ impl std::fmt::Display for AuthError {
             AuthError::InactiveToken => write!(f, "Inactive token"),
             AuthError::RateLimitExceeded => write!(f, "Rate limit exceeded"),
             AuthError::Oidc(r) => write!(f, "Invalid token: {}", r),
-            AuthError::Forbidden(r) => write!(f, "KV-A0003 forbidden: {}", r),
+            AuthError::Forbidden(r) => write!(f, "{}", r),
             AuthError::DatabaseError(err) => write!(f, "Database error: {}", err),
         }
     }

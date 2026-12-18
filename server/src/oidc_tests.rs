@@ -447,7 +447,8 @@ async fn read_only_role_cannot_build_and_no_role_is_forbidden() {
     let e = authn(&s, &conn, &none, Need::Read).await.unwrap_err();
     assert!(matches!(e, AuthError::Forbidden(_)));
     assert_eq!(auth::error_response(&e).status(), axum::http::StatusCode::FORBIDDEN);
-    assert!(e.to_string().contains("KV-A0003"));
+    let body = axum::body::to_bytes(auth::error_response(&e).into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("KV-A0003"));
     // a forbidden request must not create a principal row
     assert!(db::get_active_tokens_by_prefix(&conn, db::OIDC_ROW_PREFIX).unwrap().len() == 1);
     assert_eq!(auth::error_response(&AuthError::Oidc("expired")).status(), axum::http::StatusCode::UNAUTHORIZED);
