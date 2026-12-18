@@ -260,7 +260,11 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
   // introduced it). Without this, "-mcpu=ivybridge" would lower AES-NI that the
   // CPU executes natively. The generic IR path stays available with an explicit
   // "-aes" (or SWAROG_LOWER_ALL=1).
-  if (hasAesNiCpu(CPU))
+  bool ExplicitNoAes = false;
+  for (const std::string &K : Kept)
+    if (K == "-aes")
+      ExplicitNoAes = true;
+  if (hasAesNiCpu(CPU) && !ExplicitNoAes)
     T.Features.insert("aes");
   T.finish();
   return T;

@@ -9,7 +9,7 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG   clang binary                (default clang-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct
 #
 # Test groups are data driven. To add a stage, add a group function and one
 # line to GROUP_TABLE:
@@ -31,7 +31,7 @@ CLANG=${CLANG:-clang-18}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -527,10 +527,166 @@ run_table() {
   else skip "table/tblgen" "llvm-tblgen-18 or Intrinsics.td missing"; fi
 }
 
+# ---------------------------------------------------------------- crypto group
+# Stage 4: AES-NI, PCLMULQDQ, SHA-NI, VAES, VPCLMULQDQ. Oracles: SDE -wsm (Westmere: AES, PCLMUL),
+# the SHA chip (SHA_CHIP, default -glm: Goldmont has SHA-NI), -icl (Ice Lake: VAES, VPCLMULQDQ,
+# AVX-512). The host (Ivy Bridge class) has AES-NI and PCLMULQDQ natively, so an ivybridge rung runs
+# natively; the "lowerall" rungs force the software path (SWAROG_LOWER_ALL=1) on a CPU that has the
+# instruction. Known-answer lines (FIPS-197, NIST SHA-1/SHA-256, GCM test case 2) are checked on the
+# oracle and every rung in addition to the oracle comparison.
+run_crypto() {
+  local B="$WORK/crypto"; mkdir -p "$B"
+  local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
+  local W="-Wall -Wno-unused-function -Wno-unused-variable"
+  local R=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native"
+    "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|-p4p"
+    "ivb-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O2|ivybridge|-O2|native" "ivb-lowerall-O0|ivybridge|-O0|native"
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
+  local RS=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native"
+    "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|-p4p"
+    "ivb-lowerall-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O0|ivybridge|-O0|-ivb"
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
+  group_equiv aes "$HERE/crypto_equiv.c" "-DCR_AES -maes -mssse3 $W" -wsm "${R[@]}"
+  group_equiv pclmul "$HERE/crypto_equiv.c" "-DCR_PCLMUL -mpclmul $W" -wsm "${R[@]}"
+  group_equiv sha "$HERE/crypto_equiv.c" "-DCR_SHA -msha -mssse3 -msse4.1 $W" ${SHA_CHIP:--glm} "${RS[@]}"
+  # the opt-in table variant must give the same bits (it is only the timing that differs)
+  SWAROG_ALLOW=aes-table group_equiv aes_table "$HERE/crypto_equiv.c" "-DCR_AES -maes -mssse3 $W" -wsm \
+    "core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "pentium-m-m32|pentium-m|-O2 $M32|-p4"
+  # VAES / VPCLMULQDQ 256-bit (needs AVX2 front end), oracle Ice Lake
+  local RV=("core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O2|ivybridge|-O2|-ivb")
+  group_equiv vaes "$HERE/crypto_equiv.c" "-DCR_VAES -DCR_AVX512 -mvaes -maes -mavx512f -mavx512bw $W" ${VAES_CHIP:--icl} "${RV[@]}"
+  group_equiv vpclmul "$HERE/crypto_equiv.c" "-DCR_VPCLMUL -DCR_AVX512 -mvpclmulqdq -mpclmul -mavx512f -mavx512bw $W" ${VAES_CHIP:--icl} "${RV[@]}"
+  # known-answer lines: 1 on the oracle and on every rung
+  if [ $HAVE_SDE = 1 ]; then
+    local f kat ok n=0 bad=0
+    for kat in aes:fips197_aes128_encrypt,fips197_aes192_encrypt,fips197_aes256_encrypt,fips197_aes128_decrypt,fips197_aes192_decrypt,fips197_aes256_decrypt,fips197_a1_last_round_key,sbox_known,sbox_inverse_ok,aes128_roundtrip,aes192_roundtrip,aes256_roundtrip \
+               pclmul:clmul_known,ghash_gcm_testcase2_tag \
+               sha:sha1_kat_abc,sha1_kat_empty,sha1_kat_448bit,sha256_kat_abc,sha256_kat_empty,sha256_kat_448bit \
+               aes_table:fips197_aes128_encrypt,fips197_aes256_decrypt,sbox_known; do
+      local g=${kat%%:*} t
+      for f in $g.oracle.out $g.*.out; do
+        [ -s "$f" ] || continue
+        case $f in $g.*.oracle.out) continue ;; esac
+        n=$((n+1))
+        for t in $(echo "${kat#*:}" | tr ',' ' '); do
+          grep -q "^$t 0000000000000001\$" "$f" || { bad=$((bad+1)); echo "  known answer $t wrong in $f"; }
+        done
+      done
+    done
+    [ $bad = 0 ] && ok_ "crypto/known answers (FIPS-197, NIST SHA-1/SHA-256, GCM tc2) on oracle and rungs ($n outputs)" || bad "crypto/known answers" "$bad wrong"
+  fi
+  # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
+  local o
+  for o in O0 O2; do
+    $CLANG -$o -maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1 -S -emit-llvm "$HERE/crypto_inventory.c" -o "$B/inv.$o.ll" 2> "$B/inv.$o.err"
+    local got; got=$(grep -o 'llvm\.x86\.[A-Za-z0-9_.]*' "$B/inv.$o.ll" | grep -v -E 'llvm\.x86\.(sse|avx)' | sort -u | tr '\n' ' ')
+    local exp="llvm.x86.aesni.aesdec llvm.x86.aesni.aesdec.256 llvm.x86.aesni.aesdec.512 llvm.x86.aesni.aesdeclast llvm.x86.aesni.aesdeclast.256 llvm.x86.aesni.aesdeclast.512 llvm.x86.aesni.aesenc llvm.x86.aesni.aesenc.256 llvm.x86.aesni.aesenc.512 llvm.x86.aesni.aesenclast llvm.x86.aesni.aesenclast.256 llvm.x86.aesni.aesenclast.512 llvm.x86.aesni.aesimc llvm.x86.aesni.aeskeygenassist llvm.x86.pclmulqdq llvm.x86.pclmulqdq.256 llvm.x86.pclmulqdq.512 llvm.x86.sha1msg1 llvm.x86.sha1msg2 llvm.x86.sha1nexte llvm.x86.sha1rnds4 llvm.x86.sha256msg1 llvm.x86.sha256msg2 llvm.x86.sha256rnds2 "
+    [ "$got" = "$exp" ] && ok_ "crypto/inventory -$o: exactly the 23 expected llvm.x86.* names" || bad "crypto/inventory -$o" "$got"
+  done
+  # every one of them is lowered on every rung CPU and the object has nothing outside the CPU
+  local c cpu lvl extra nm
+  for c in core2:core2 x86-64:x86-64 ivybridge:ivb pentium-m:pentium-m; do
+    cpu=${c%%:*}; lvl=${c##*:}; extra=""
+    [ $cpu = pentium-m ] && extra="-m32 -ffreestanding"
+    for o in O0 O2; do
+      nm="$B/cinv-$cpu-$o"
+      if ! SWAROG_LOWER_ALL=1 swarog_cc $cpu "" -$o -maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1 $extra -c "$HERE/crypto_inventory.c" -o "$nm.o" 2> "$nm.err"; then
+        bad "crypto/inventory $cpu -$o build" "$(head -c 200 $nm.err)"; continue; fi
+      check "crypto/inventory $cpu -$o: lowered, check-isa ($lvl)" "$CHECKISA" "$nm.o" "$lvl"
+      [ $HAVE_SDE = 1 ] && check "crypto/inventory $cpu -$o: scan-asm" "$SCAN" bin "$nm.o" --cpu "$cpu" || true
+      check "crypto/inventory $cpu -$o: no AES/PCLMUL/SHA mnemonic" bash -c "! objdump -d $nm.o | grep -P '\\t(v?aes|v?pclmul|sha)[a-z0-9]*\\s'"
+    done
+  done
+  # targets that have the feature keep the instruction native (default, no lower-all)
+  swarog_cc westmere "" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/native-wsm.o" 2> /dev/null
+  check "crypto/westmere keeps aesenc/aesdec/aesimc/aeskeygenassist/pclmulqdq native" bash -c "for m in aesenc aesenclast aesdec aesdeclast aesimc aeskeygenassist; do objdump -d $B/native-wsm.o | grep -q -w \$m || exit 1; done; objdump -d $B/native-wsm.o | grep -q -P '\\tpclmul'"
+  swarog_cc goldmont "" -O2 -msha -mssse3 -msse4.1 -c "$HERE/crypto_inventory_s.c" -o "$B/native-glm.o" 2> /dev/null
+  check "crypto/goldmont keeps sha1rnds4..sha256msg2 native" bash -c "for m in sha1rnds4 sha1nexte sha1msg1 sha1msg2 sha256rnds2 sha256msg1 sha256msg2; do objdump -d $B/native-glm.o | grep -q -w \$m || exit 1; done"
+  swarog_cc icelake-client "" -O2 -maes -mvaes -mvpclmulqdq -mavx512f -c "$HERE/crypto_inventory_v.c" -o "$B/native-icl.o" 2> /dev/null
+  check "crypto/icelake keeps vaesenc/vaesdec/vpclmulqdq (256/512) native" bash -c "for m in vaesenc vaesenclast vaesdec vaesdeclast; do objdump -d $B/native-icl.o | grep -q -w \$m || exit 1; done; objdump -d $B/native-icl.o | grep -q -P '\\tvpclmul.*zmm' && objdump -d $B/native-icl.o | grep -q -P '\\tvpclmul.*ymm'"
+  # a target with AES but not VAES keeps the 128-bit instruction and lowers the 256-bit form
+  swarog_cc ivybridge "" -O2 -maes -mpclmul -mvaes -mvpclmulqdq -mavx2 -c "$HERE/crypto_inventory_v.c" -o "$B/ivb-v.o" 2> /dev/null
+  # (Ivy Bridge has AVX: the 128-bit forms that stay native are VEX encoded, vaesenc / vpclmul..dq on xmm)
+  check "crypto/ivybridge: 256-bit VAES/VPCLMUL lowered (no ymm/zmm vaes*/vpclmul*), 128-bit stays native (vaesenc xmm)" bash -c "! objdump -d $B/ivb-v.o | grep -P '\\tv(aes|pclmul)[a-z0-9]*\\s.*[yz]mm' && objdump -d $B/ivb-v.o | grep -q -P '\\tvaesenc\\s.*xmm' && objdump -d $B/ivb-v.o | grep -q -P '\\tvpclmul[a-z0-9]*\\s.*xmm'"
+  # escape hatch: an explicit -aes on an AES-NI CPU (e.g. a SKU with AES fused off) forces the software path
+  SWAROG_TARGET_FEATURES="-aes" swarog_cc ivybridge "" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/ivb-noaes.o" 2> "$B/ivb-noaes.err"
+  check "crypto/ivybridge with explicit -aes: no aes instruction (software path), pclmul still native" bash -c "test -s $B/ivb-noaes.o && ! objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?aes' && objdump -d $B/ivb-noaes.o | grep -q -P '\\tv?pclmul'"
+  # opt-in aes-table: warning names the function and the caveat
+  if SWAROG_ALLOW=aes-table swarog_cc core2 "aes-table" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/tbl.o" 2> "$B/tbl.err"; then
+    check "crypto/aes-table warning names the function and says not constant time" bash -c "grep -q \"warning: opt-in 'aes-table': lowering llvm.x86.aesni.aesenc in function .*NOT constant time\" $B/tbl.err"
+  else bad "crypto/aes-table build" "$(head -c 200 $B/tbl.err)"; fi
+  # default (no opt-in) emits NO warning: the constant-time lowering is the default
+  swarog_cc core2 "" -O2 -maes -mpclmul -c "$HERE/crypto_inventory_a.c" -o "$B/ct.o" 2> "$B/ct.err"
+  check "crypto/default AES lowering is silent (constant time, no opt-in needed)" bash -c "! grep -q warning $B/ct.err && test -s $B/ct.o"
+  # Key Locker stays a hard error
+}
+
+# ---------------------------------------------------------------- ct group
+# Constant-time evidence for the lowered crypto helpers (stage 4).
+#  (a) static: a taint walk over every swarog.aes.* / swarog.clmul* / swarog.sha* helper, right after
+#      lowering and again after the full -O2 pipeline: no secret-dependent branch, select, switch,
+#      address, shift amount, division, or foreign call.
+#  (b) the checker itself is tested: the opt-in table AES and a deliberately branching clmul MUST be rejected.
+#  (c) machine level: the final -O2 code of the AES / SHA helpers has no conditional jump and no
+#      indexed (data-dependent) memory operand.
+run_ct() {
+  local B="$WORK/ct"; mkdir -p "$B"
+  local W="-Wall -Wno-unused-function -Wno-unused-variable"
+  local AF="-maes -mpclmul -msha -mssse3 -msse4.1 -mvaes -mvpclmulqdq -mavx512f"
+  local o cpu
+  for o in O0 O2; do
+    $CLANG -$o $AF -DCR_AES -DCR_PCLMUL -DCR_SHA -DCR_VAES -DCR_VPCLMUL -DCR_AVX512 $W -S -emit-llvm "$HERE/crypto_equiv.c" -o "$B/ce.$o.ll" || { bad "ct/$o frontend"; continue; }
+  done
+  for cpu in core2 x86-64 ivybridge; do
+    for o in O0 O2; do
+      # (a1) right after lowering
+      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.$o.ll" -disable-output 2> "$B/ct1.$cpu.$o.txt"; then
+        check "ct/$cpu -$o: static taint check after lowering: 0 violations" bash -c "grep -q ' 0 violation(s)\$' $B/ct1.$cpu.$o.txt && ! grep -q VIOLATION $B/ct1.$cpu.$o.txt && [ \$(grep -c ': ok (' $B/ct1.$cpu.$o.txt) -ge 17 ]"
+      else bad "ct/$cpu -$o: static check after lowering" "$(grep -m1 VIOLATION $B/ct1.$cpu.$o.txt)"; fi
+      # (a2) after the whole optimizer
+      if SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$cpu opt-18 -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' "$B/ce.$o.ll" -disable-output 2> "$B/ct2.$cpu.$o.txt"; then
+        check "ct/$cpu -$o: static taint check after the -O2 pipeline: 0 violations" bash -c "grep -q ' 0 violation(s)\$' $B/ct2.$cpu.$o.txt && [ \$(grep -c ': ok (' $B/ct2.$cpu.$o.txt) -ge 17 ]"
+      else bad "ct/$cpu -$o: static check after -O2" "$(grep -m1 VIOLATION $B/ct2.$cpu.$o.txt)"; fi
+    done
+  done
+  # the helpers analysed (one line per helper), for the record
+  check "ct/helper set: 6 AES, clmul64, 4 sha1rnds4, 6 other SHA, per-width" bash -c "for h in aes.enc aes.enclast aes.dec aes.declast aes.imc aes.keygen clmul64 sha1rnds4.0 sha1rnds4.1 sha1rnds4.2 sha1rnds4.3 sha1nexte sha1msg1 sha1msg2 sha256rnds2 sha256msg1 sha256msg2; do grep -q \"swarog.\$h: ok\" $B/ct1.core2.O2.txt || { echo missing \$h; exit 1; }; done"
+  # (b) controls: the checker must reject these
+  if SWAROG_ALLOW=aes-table SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check "$B/ce.O2.ll" -disable-output 2> "$B/ctneg1.txt"; then
+    bad "ct/control: opt-in aes-table must be rejected by the checker" "accepted"
+  else check "ct/control: opt-in aes-table is rejected (secret-dependent address)" bash -c "grep -q 'swarog.aes.tbl.enc: VIOLATION secret-dependent address' $B/ctneg1.txt && grep -q 'swarog.aes.tbl.keygen: VIOLATION' $B/ctneg1.txt"; fi
+  if SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg2.txt"; then
+    bad "ct/control: a clmul with a data-dependent branch must be rejected" "accepted"
+  else check "ct/control: clmul with a data-dependent branch is rejected" bash -c "grep -q 'swarog.clmul64: VIOLATION conditional branch on secret data' $B/ctneg2.txt"; fi
+  # the checker also sees through the full pipeline for the branchy clmul
+  if SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>,swarog-ct-check' -swarog-debug-crypto-mutation=6 "$B/ce.O2.ll" -disable-output 2> "$B/ctneg3.txt"; then
+    bad "ct/control: branchy clmul must be rejected after -O2 as well" "accepted"
+  else ok_ "ct/control: branchy clmul is rejected after the -O2 pipeline too"; fi
+  # (c) machine level, core2 and x86-64 and 32-bit pentium-m, final -O2 code
+  local tgt
+  for tgt in "core2:" "x86-64:" "pentium-m:-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"; do
+    cpu=${tgt%%:*}; local extra=${tgt#*:}
+    if ! SWAROG_LOWER_ALL=1 swarog_cc $cpu "" -O2 $AF $extra -DCR_AES -DCR_PCLMUL -DCR_SHA -c "$HERE/crypto_equiv.c" -o "$B/m.$cpu.o" 2> "$B/m.$cpu.err"; then bad "ct/$cpu machine build" "$(head -c 200 $B/m.$cpu.err)"; continue; fi
+    objdump -d --no-show-raw-insn -M intel "$B/m.$cpu.o" > "$B/m.$cpu.s"
+    local h nj ni
+    for h in swarog.aes.enc swarog.aes.enclast swarog.aes.dec swarog.aes.declast swarog.aes.imc swarog.aes.keygen swarog.sha1rnds4.0 swarog.sha1rnds4.2 swarog.sha1msg2 swarog.sha256rnds2 swarog.sha256msg2; do
+      awk -v h="<$h>:" '$2==h {f=1; next} /^$/ {f=0} f' "$B/m.$cpu.s" > "$B/f.$cpu.$h.s"
+      nj=$(grep -c -E '\sj(a|ae|b|be|c|e|g|ge|l|le|na|nae|nb|nbe|nc|ne|ng|nge|nl|nle|no|np|ns|nz|o|p|pe|po|s|z|cxz|ecxz|rcxz)\s' "$B/f.$cpu.$h.s")
+      ni=$(grep -c . "$B/f.$cpu.$h.s")
+      [ "$ni" -gt 0 ] && [ "$nj" = 0 ] && ok_ "ct/$cpu machine code $h: $ni instructions, 0 conditional jumps" || bad "ct/$cpu machine code $h" "instructions=$ni cond-jumps=$nj"
+    done
+    # no memory operand with an index register in the AES / SHA helpers (a table lookup would have one)
+    local idx
+    idx=$(cat "$B"/f.$cpu.swarog.aes.*.s "$B"/f.$cpu.swarog.sha*.s | grep -v -w lea | grep -c -E '\[[a-z0-9]+\+[a-z0-9]+\*[1248]')
+    [ "$idx" = 0 ] && ok_ "ct/$cpu machine code: no indexed memory operand in the AES/SHA helpers" || bad "ct/$cpu indexed memory operands" "$idx"
+  done
+}
+
 for g in $GROUPS_RUN; do
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
+    crypto) run_crypto ;; ct) run_ct ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

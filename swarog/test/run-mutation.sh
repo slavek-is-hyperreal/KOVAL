@@ -150,5 +150,60 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   for w in 32 64; do expect_mut "pext position $w" '^(pext_|pdep_pext)' bm$w bmi_equiv.c $w "" "" -swarog-debug-bmi-mutation=5; done
 else echo "== mutations 8-12 SKIPPED (no SDE: BMI oracle needs it)"; fi
 
+# ---- stage 4 mutations (crypto) ------------------------------------------------------
+# Oracle: the native instructions on an SDE chip (AES/PCLMUL: -wsm; SHA: ${SHA_CHIP:--glm}). The
+# lowered build is core2 code on SDE Merom. Each family: an unmutated control must equal the oracle,
+# the mutated lowering must differ on (only) the tests of that family.
+if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
+  CW="-Wall -Wno-unused-function -Wno-unused-variable"
+  # mutate_crypto <name> <defs+flags> <oracle chip> [opt flags...]
+  mutate_crypto() {
+    local name=$1 fe=$2 ochip=$3; shift 3
+    if [ ! -s "$name.oracle.out" ]; then
+      $CLANG -O2 $fe $CW "$HERE/crypto_equiv.c" -o "$name.oracle" || return 2
+      prlimit --core=0 "$SDE" $ochip -- ./"$name.oracle" > "$name.oracle.out" 2>/dev/null || return 2
+    fi
+    $CLANG -O2 $fe $CW -S -emit-llvm "$HERE/crypto_equiv.c" -o "$name.ll" || return 2
+    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" "$name.ll" -o "$name.bc" 2> /dev/null &&
+    $CLANG -O2 "$name.bc" -o "$name.bin" -lm 2> /dev/null || return 2
+    prlimit --core=0 "$SDE" -mrm -- ./"$name.bin" > "$name.out" 2>/dev/null
+    DIFFS=$(diff "$name.oracle.out" "$name.out" | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -z "$DIFFS" ] && cmp -s "$name.oracle.out" "$name.out"
+  }
+  # expect_cmut <label> <allowed-regex> <must-differ-regex> <name> <fe> <chip> <opt flags...>
+  expect_cmut() {
+    local label=$1 rx=$2 must=$3; shift 3
+    if mutate_crypto "$@"; then echo "MUTATION NOT DETECTED ($label)"; fail=1; return; fi
+    if [ -z "$DIFFS" ]; then echo "mutation run failed to build/run ($label)"; fail=1; return; fi
+    local d bad=0 seen=0
+    for d in $DIFFS; do echo "$d" | grep -q -E "$rx" || bad=1; echo "$d" | grep -q -E "$must" && seen=1; done
+    if [ $bad = 1 ] || [ $seen = 0 ]; then echo "UNEXPECTED set of differing tests ($label): $DIFFS"; fail=1
+    else echo "detected ($label): differing tests: $DIFFS"; fi
+  }
+  AESFE="-DCR_AES -maes -mssse3"
+  PCLFE="-DCR_PCLMUL -mpclmul"
+  SHAFE="-DCR_SHA -msha -mssse3 -msse4.1"
+  echo "== mutation 13: one S-box output bit flipped"
+  if mutate_crypto cm_aes "$AESFE" -wsm; then echo "control: lowered AES equals the oracle (ok)"; else echo "control FAILED: $DIFFS"; fail=1; fi
+  expect_cmut "sbox bit" '^(aesenc|aesenclast|aeskeygenassist|sbox_|aes_single_bits|fips197_|aes[0-9]+_)' '^(aesenc|sbox_all256)' cm_aes "$AESFE" -wsm -swarog-debug-crypto-mutation=1
+  echo "== mutation 14: ShiftRows direction swapped"
+  expect_cmut "shiftrows" '^(aesenc|aesenclast|aesdec|aesdeclast|aes_single_bits|fips197_aes|aes[0-9]+_)' '^(aesenc|aesdec)$' cm_aes "$AESFE" -wsm -swarog-debug-crypto-mutation=2
+  echo "== mutation 15: aeskeygenassist RCON off by one"
+  expect_cmut "rcon" '^(aeskeygenassist|fips197_|aes[0-9]+_)' '^aeskeygenassist$' cm_aes "$AESFE" -wsm -swarog-debug-crypto-mutation=3
+  echo "== mutation 16: a SHA rotate amount changed (sha1rnds4 rol5 -> rol6, sha256rnds2 Sigma1 ror11 -> ror12)"
+  if mutate_crypto cm_sha "$SHAFE" ${SHA_CHIP:--glm}; then echo "control: lowered SHA equals the oracle (ok)"; else echo "control FAILED: $DIFFS"; fail=1; fi
+  expect_cmut "sha rotate" '^(sha1rnds4_|sha256rnds2|sha1_|sha256_)' '^sha1rnds4_f0$' cm_sha "$SHAFE" ${SHA_CHIP:--glm} -swarog-debug-crypto-mutation=4
+  case "$DIFFS" in *sha256rnds2*) echo "  (sha256rnds2 differs too)";; *) echo "MUTATION NOT DETECTED in sha256rnds2"; fail=1;; esac
+  echo "== mutation 17: pclmulqdq imm half-select swapped"
+  if mutate_crypto cm_pcl "$PCLFE" -wsm; then echo "control: lowered PCLMUL equals the oracle (ok)"; else echo "control FAILED: $DIFFS"; fail=1; fi
+  expect_cmut "clmul imm" '^(clmul_imm|ghash_)|^clmul_known$' '^clmul_imm01$' cm_pcl "$PCLFE" -wsm -swarog-debug-crypto-mutation=5
+  case "$DIFFS" in *clmul_imm00*|*clmul_imm11*) echo "UNEXPECTED: imm 0x00/0x11 must be unaffected"; fail=1;; esac
+  echo "== mutation 18: a data-dependent branch in the lowered clmul is rejected by the constant-time checker"
+  $CLANG -O2 $PCLFE $CW -S -emit-llvm "$HERE/crypto_equiv.c" -o ctm.ll
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check ctm.ll -disable-output 2> ctm0.err && echo "control: checker accepts the real clmul (ok)" || { echo "control FAILED"; fail=1; }
+  if SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check -swarog-debug-crypto-mutation=6 ctm.ll -disable-output 2> ctm1.err; then echo "MUTATION NOT DETECTED"; fail=1
+  else echo "detected: $(grep -m1 VIOLATION ctm1.err | cut -c1-110)"; fi
+else echo "== mutations 13-18 SKIPPED (no SDE: AES/SHA/PCLMUL oracle needs it)"; fi
+
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail
