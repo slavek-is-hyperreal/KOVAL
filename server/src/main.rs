@@ -20,6 +20,9 @@ pub mod targets;
 pub mod pgo;
 pub mod sandbox;
 pub mod fetch;
+pub mod oidc;
+#[cfg(test)]
+mod oidc_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
@@ -174,11 +177,18 @@ async fn main() {
     println!("Background build worker pipeline started successfully.");
 
     // 6. Build App State and Axum Router
+    let (auth_mode, oidc_cfg) = oidc::config_from_lookup(&|k| std::env::var(k).ok()).unwrap_or_else(|e| panic!("{e}"));
+    println!("Auth mode: {:?}", auth_mode);
+    let auth = auth::AuthSettings {
+        mode: auth_mode,
+        oidc: oidc_cfg.map(|c| Arc::new(oidc::OidcVerifier::new(c))),
+    };
     let state = AppState {
         conn: shared_conn,
         queue: shared_queue,
         artifacts_dir,
         rate_limit_limit: rate_limit,
+        auth,
     };
 
     let app = Router::new()
@@ -204,6 +214,7 @@ async fn main() {
         .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
         .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler))
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .with_state(state);
 
     // 7. Bind and run Axum server
@@ -248,6 +259,7 @@ mod tests {
             queue: shared_queue.clone(),
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 10,
+            auth: Default::default(),
         };
 
         let app = Router::new()
@@ -1388,6 +1400,7 @@ mod tests {
             queue: Arc::new(queue),
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 100,
+            auth: Default::default(),
         };
         Router::new()
             .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
@@ -1557,6 +1570,7 @@ mod tests {
             queue: Arc::new(queue),
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 100,
+            auth: Default::default(),
         };
         let app = Router::new()
             .route("/build/:id/status", get(routes::status::status_handler))

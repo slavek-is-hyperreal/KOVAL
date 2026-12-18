@@ -22,14 +22,18 @@ pub async fn whoami_handler(State(state): State<AppState>, headers: HeaderMap) -
     };
 
     let conn = state.conn.lock().unwrap();
-    let token = match auth::authenticate_and_rate_limit(&conn, token_str, chrono::Utc::now(), state.rate_limit_limit) {
+    let token = match auth::authenticate_request(&state.auth, &conn, token_str, chrono::Utc::now(), state.rate_limit_limit, auth::Need::Read) {
         Ok(t) => t,
-        Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+        Err(e) => return auth::error_response(&e),
     };
     match db::is_token_admin(&conn, token.id) {
         Ok(is_admin) => (
             StatusCode::OK,
-            Json(serde_json::json!({ "name": token.name, "is_admin": is_admin })),
+            Json(serde_json::json!({
+                "name": token.name,
+                "is_admin": is_admin,
+                "sub": db::principal_subject(&conn, token.id).unwrap_or_default(),
+            })),
         )
             .into_response(),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Database error").into_response(),

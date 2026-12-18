@@ -24,9 +24,9 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<chrono::DateTi
 
     let now = chrono::Utc::now();
     let conn = state.conn.lock().unwrap();
-    let token = match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+    let token = match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
         Ok(t) => t,
-        Err(e) => return Err((StatusCode::UNAUTHORIZED, e.to_string()).into_response()),
+        Err(e) => return Err(auth::error_response(&e)),
     };
     match db::is_token_admin(&conn, token.id) {
         Ok(true) => Ok(now),
