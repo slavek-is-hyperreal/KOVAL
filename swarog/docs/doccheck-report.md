@@ -19,7 +19,7 @@ reading the [SDM], [APM] and [IIG] text and the pass source.
 | FEATURE-MISMATCH in the table | 0 |
 | NO-DOC in the table | 2 (`tbm.bextri.u32/.u64`; AMD-only, checked in [APM]) |
 | UNLISTED-IN-SWAROG (Intel documents it, no table entry) | 2452 intrinsics (see below) |
-| Non-table `llvm.x86.*` names whose `Rules[]` feature differs from Intel CPUID | about 330 (below) |
+| Non-table `llvm.x86.*` names whose `Rules[]` feature differs from Intel CPUID | 314 (290 rule weaker, 21 different, 2 stronger, 1 unmapped; below) |
 
 `rdtscp` is found by the tool (clang's `__rdtscp` -> `llvm.x86.rdtscp`); its
 rule feature is a synthetic `rdtscp` and Intel's CPUID is RDTSCP: OK.
