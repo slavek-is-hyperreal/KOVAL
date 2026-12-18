@@ -135,5 +135,12 @@ In order of preference:
 
 ## Open questions
 
-- How much of the guard detection is feasible on stripped binaries without
-  IR (pattern-matching the resolver and the dispatch tables).
+- Guard detection on stripped binaries (market check 2026-12-18: little
+  prior art, so this is new ground). Planned layers:
+  1. `ifunc` and `target_clones` guards are deterministic even after
+     `strip`: `.dynsym`, `STT_GNU_IFUNC` symbols and `R_X86_64_IRELATIVE`
+     relocations (the addend is the resolver) survive. To be confirmed on
+     real binaries.
+  2. `cpuid`/`xgetbv`/`__cpu_model` patterns: hints with a stated confidence.
+  3. Everything else (dispatch tables filled at start-up, as in PyTorch ATen
+     or ggml): `unknown`, with an Intel SDE run as ground truth.

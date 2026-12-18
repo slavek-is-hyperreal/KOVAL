@@ -93,11 +93,94 @@ scanned".
   loop): Koval stays mechanical and reproducible.
 - Classical-only signatures for anchors: Koval's policy is post-quantum.
 
+## Market check and decisions (2026-12-18)
+
+A market review (sources below) changed the emphasis:
+
+- **General code navigation for agents is a commodity.** Agents already
+  use grep, clangd and rust-analyzer (official Claude Code plugins), IDE
+  whole-codebase indexes, and a dozen MCP servers that build C++ graphs;
+  GitHub archived stack-graphs. Koval should not compete there.
+- **What only Koval can offer is the binary side:** which instructions each
+  compiled function and instance uses, what SWARog lowered, whether code sits
+  behind a CPUID guard, and build-id anchors. Source indexers (SCIP, LSP,
+  clangd) cannot see this, because they read source, not what was compiled.
+- **Demand for `swarog doctor` is well documented:** SIGILL on older CPUs in
+  local LLM tools (Ollama, llama.cpp), PyTorch on import, games, and RHEL 10
+  refusing to boot without x86-64-v3; x86-64 levels stay fragmented across
+  distributions. No existing tool combines detection, guard classification,
+  source location and advice (`elfx86exts` lists ISA sets only).
+- **Per-function signed anchors are speculative** today: SLSA and in-toto
+  work per artifact; the EU Cyber Resilience Act requires machine-readable
+  SBOMs from December 2027, per component. Anchors come after ordinary
+  per-artifact attestation.
+
+### Answers to the open questions
+
+1. **Templates and generics: a hybrid, built from IR.** One definition node
+   (file and line from DWARF) plus one child node per instantiation, linked
+   by `instantiates`, carrying the symbol, its instruction mix, size, SWARog
+   status and flags. Queries collapse to the definition unless a step asks
+   for `expand: "instances"`. Rules:
+   - a template never instantiated has no instance node, and the report says
+     the definition was not compiled;
+   - instance ids get a suffix from the demangled path plus generic
+     arguments, never from raw Rust mangled names (their hash changes with
+     `-C metadata`);
+   - the first version already needs `inlined_into` edges from DWARF
+     inlined subroutines, otherwise "called from" is wrong at `-O2`.
+2. **Size and storage: shards per compile unit, not per source file**, since
+   one header compiles differently under different macros and `-march`.
+   - Shard key = input hash + effective flags + target + toolchain + graph
+     schema version (a subset of the cache key), so unchanged units are
+     reused across builds.
+   - Definitions from headers stored once, by content hash.
+   - A manifest of shards per build; a diff of two builds starts as a diff
+     of manifests.
+   - Format: NDJSON compressed with zstd; SCIP only as a later export.
+   - Limits are explicit (`"truncated": true` with a reason), never silent.
+3. **Languages: no source parsers in the first version.** C, C++ and Rust
+   come from IR and DWARF. Fortran later through flang (gfortran gives DWARF
+   only); it matters for HPC. Go and Zig: DWARF only. COBOL: not pursued (its
+   market is mainframe migration, and native COBOL builds go through
+   generated C anyway).
+
+### First version (MVP), in order
+
+1. `swarog doctor --json` with layered guard detection (see
+   [swarog-doctor.md](swarog-doctor.md)).
+2. Per-build function graph for C, C++ and Rust: per-instance instruction
+   mix, `calls`, `inlined_into`.
+3. A small set of JSON query steps in the CLI.
+4. Build diffs from shard manifests.
+
+Later: signed anchors, Fortran via flang, SCIP export or an MCP server, Go
+and Zig.
+
+### Sources (selection)
+
+- Sourcegraph SCIP and scip-clang design: https://github.com/sourcegraph/scip ,
+  https://github.com/sourcegraph/scip-clang/blob/main/docs/Design.md
+- Kythe schema: https://kythe.io/docs/schema/ ; Glean:
+  https://engineering.fb.com/2024/12/19/developer-tools/glean-open-source-code-indexing/
+- rustc monomorphization collector:
+  https://doc.rust-lang.org/nightly/nightly-rustc/src/rustc_monomorphize/collector.rs.html
+- Claude Code code intelligence plugins: https://code.claude.com/docs/en/plugins/code-intelligence
+- GitHub stack-graphs (archived): https://github.com/github/stack-graphs
+- PyTorch AVX2-only discussion: https://dev-discuss.pytorch.org/t/dropping-avx-support-avx2-only/202
+- llama.cpp SIGILL report: https://github.com/ggml-org/llama.cpp/issues/1583
+- RHEL 10 and x86-64-v3: https://developers.redhat.com/articles/2024/01/02/exploring-x86-64-v3-red-hat-enterprise-linux-10
+- Fedora x86-64-v3 packages: https://fedoraproject.org/wiki/Changes/Build_x86-64-v3_Packages
+- Ubuntu amd64v3: https://ubuntu.com/blog/optimising-ubuntu-performance-on-amd64-architecture
+- elfx86exts: https://github.com/pkgw/elfx86exts
+- SLSA: https://slsa.dev/spec/v1.2/onepage ; EU CRA reporting:
+  https://digital-strategy.ec.europa.eu/en/policies/cra-reporting
+
+Evidence gaps: no independent benchmark of agents on template-heavy C++;
+Fortran usage figures come from HPC centre reports and forums.
+
 ## Open questions
 
-- Graph granularity for C++ templates and Rust generics (one node per
-  definition, instantiations as metadata?).
-- Size limits for very large projects (store per-file shards, keyed by file
-  hash, reused across builds through the cache).
-- Which languages need a parser at all once the compiler view exists
-  (Fortran and COBOL for legacy numeric code are candidates).
+- None of the original three remain open (answered above). New: how to
+  present per-instance instruction mixes in the panel without overwhelming
+  it (collapsed by default).
