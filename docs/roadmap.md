@@ -288,6 +288,39 @@ Verification additions (2026-12-18):
   `swarog-lower`, so lowered code keeps correct source locations (needed by
   `swarog doctor` and the unified graph).
 
+### Verified rewrite rules (`.automagicon`)
+
+Decision (2026-12-18): part of the free MIT core, like SWARog. A generalized
+SWARog: a versioned, signed JSON file describes "wherever implementation X is
+used, use Y", and Koval applies it inside the build and records it in
+provenance. No new pattern language: each layer reuses an existing engine.
+
+- **Layers**: source (ast-grep), LLVM IR (Alive2-style peephole patterns,
+  where SWARog already works), link (symbol substitution such as `--wrap`),
+  build flags (defines and compiler flags).
+- **Every rewriting rule carries an oracle** matched to its layer: SDE or
+  Alive2 for IR, a differential run of X against Y in the Firecracker
+  sandbox for symbol substitution, `abidiff` for ABI-changing flags. A rule
+  without an oracle may only detect and report, never rewrite.
+- **Provenance**: the build record lists each applied rule, every site it
+  changed and the evidence that checked it.
+- **Signing**: rule files are signed with ML-DSA-87 and SLH-DSA, per the
+  post-quantum policy.
+- **Known limit of the link layer**: `--wrap` redirects only undefined
+  references, so calls inside the same object file or inside an already
+  linked shared library keep using X; the rule must detect and report
+  these sites.
+
+Stages:
+
+1. **MVP-0**: express the existing SWARog lowering rules as `.automagicon`
+   v0 with SDE as the oracle. Tests the format, signing and provenance
+   without new rewrite logic. After SWARog integration step 4.
+2. **MVP-1**: the link layer with the differential sandbox test.
+3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
+   belongs, together with the time-travel test), then ast-grep source rules,
+   then Alive2 proofs, then an LLM that only proposes rules for review.
+
 ### SWARog Runtime
 
 After the SWARog integration steps above. A small runtime linked into the
