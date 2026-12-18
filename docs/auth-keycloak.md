@@ -1,7 +1,8 @@
 # Authentication and authorization with Keycloak (design)
 
-Status: server verifier, CLI device flow and service accounts implemented
-(2026-12); panel and SSE log stream are not. Owner decision 2026-12-18: users, sign-up,
+Status: server verifier, CLI device flow, service accounts, break-glass and the
+Keycloak deployment files are implemented (2026-12); the OxiUI panel and the
+SSE log stream are planned, not implemented. Owner decision 2026-12-18: users, sign-up,
 login (including Google) and roles come from Keycloak; the panel is per user;
 the main panel is an OxiUI client.
 
@@ -198,14 +199,15 @@ mode 0600. The token is printed only with `--print`. It is admin through
 3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens
    only via a local command on the server host (`server admin break-glass`).
 
-## Tests (planned)
+## Tests
 
-- JWT verification against a local test JWKS (no Keycloak needed): good token,
-  wrong `iss`, wrong `aud`, expired, `alg=none`, HS256 with the public key as
-  secret, unknown `kid`, missing role, role mapping, ownership by `sub`.
-- Mutation checks: disabling each validation must fail a test.
-- Integration test against a real Keycloak in a disposable container, gated
-  and opt-in.
+Implemented (`server/src/oidc_tests.rs`): JWT verification against a local
+in-process identity provider with a test JWKS (no Keycloak needed), covering
+valid and invalid tokens, role mapping and the algorithm policy.
+
+Planned: mutation checks that disable each validation in turn, and an
+integration test against a real Keycloak in a disposable container, gated and
+opt-in.
 
 ## Open questions
 

@@ -9,7 +9,7 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 ## Global API Rules
 
 ### Authentication
-Every request to the Koval API requires an `Authorization` header containing a valid bearer token. If the token is invalid, missing, or revoked, the server returns `401 Unauthorized`.
+Every request to the Koval API requires an `Authorization` header containing a valid bearer token. The token is either a KOVAL API token or, when Keycloak authentication is enabled (`KOVAL_AUTH_MODE=both` or `oidc`), a Keycloak access token (see `auth-keycloak.md`). If the token is invalid, missing, or revoked, the server returns `401 Unauthorized`; a valid token without the required role gets `403` (`KV-A0003`).
 
 ```http
 Authorization: Bearer <token>
@@ -423,7 +423,7 @@ Generates and registers a new active client Bearer token.
 ##### Response Schema
 - **201 Created**: Token created successfully.
   - **id** (Integer): Database row identifier.
-  - **plaintext_token** (String): **Plaintext string displayed ONCE. It is stored in hashed format (bcrypt) and cannot be recovered if lost.**
+  - **plaintext_token** (String): **Plaintext string displayed ONCE. It is stored only as a hash and cannot be recovered if lost.**
   - **name** (String): Saved token identifier label.
   ```json
   {
