@@ -353,7 +353,7 @@ video still shares the L3 cache and memory bandwidth with the benchmark.
   generation. The no-FMA build generates about 10 times faster than the stock
   scalar path, which also gives garbage.
 
-**Rerun status:** a rerun of `swarog` and `swarog-nofma` was queued. It waits for at least 85 % idle CPU in three consecutive samples, with a cut-off at 01:15. Between 22:33 and 23:10 the idle figure stayed between 0 and 75 %, because other agents' `rustc` and SWARog SDE tests were running, so the rerun had not started when this was committed.
+**Rerun status:** a rerun of `swarog` and `swarog-nofma` was queued. It waits for at least 85 % idle CPU in three consecutive samples, with a cut-off at 01:15. Between 22:33 and 23:10 the idle figure stayed between 0 and 75 %, because other agents' `rustc` and SWARog SDE tests were running, so the rerun never started and was cancelled at 23:17. It is still open: run it in a window when no other agents are running compiles or SDE tests.
 
 
 The comparison with `docs/results-llama-cpp-2026-12.md` (KOVAL llama.cpp
