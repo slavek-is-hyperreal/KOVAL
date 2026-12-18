@@ -210,10 +210,9 @@ else echo "== mutations 13-18 SKIPPED (no SDE: AES/SHA/PCLMUL oracle needs it)";
 # lowered build is core2 code on SDE Merom. The unmutated control must equal the oracle.
 if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   FPFE="-mavx -mfma -mf16c -Wall -Wno-unused-function -Wno-unused-parameter -DITERS=4000"
-  if [ ! -s fpm.oracle.out ]; then
-    $CLANG -O2 $FPFE -DFMA_ASM_ORACLE "$HERE/fp_equiv.c" -o fpm.oracle &&
-    prlimit --core=0 "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
-  fi
+  # always rebuilt (a few seconds): a cached oracle from an older fp_equiv.c would break the control
+  $CLANG -O2 $FPFE -DFMA_ASM_ORACLE "$HERE/fp_equiv.c" -o fpm.oracle &&
+  prlimit --core=0 "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
   $CLANG -O2 $FPFE -S -emit-llvm "$HERE/fp_equiv.c" -o fpm.ll
   mutate_fp() { # opt flags...
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" fpm.ll -o fpm.bc 2> /dev/null &&
