@@ -4,6 +4,14 @@ all-features = true
 
 [advisories]
 version = 2
+ignore = [
+  # chrono is unmaintained (no vulnerability). Used only by the server for
+  # timestamps stored in SQLite as RFC 3339 text; replacing it with `time` or
+  # `jiff` touches ~19 files and must keep the stored text format, so it is a
+  # planned change (docs/roadmap.md, "Build hygiene"), not a CI fix.
+  # Added 2026-12-18; review by 2027-03-31.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; replacement planned, see docs/roadmap.md Build hygiene" },
+]
 
 [licenses]
 version = 2

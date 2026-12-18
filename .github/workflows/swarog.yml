@@ -23,12 +23,15 @@ jobs:
             source: tarball
             url: https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz
             sha256: 4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679
-            tar_flag: J
+            # Decompressor command; tar reads its output on stdin.
+            decompress: "xz -dc"
           - llvm: 23
             source: tarball
             url: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.zst
             sha256: d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
-            tar_flag: "--zstd"
+            # The LLVM 23 release is compressed with a 1 GiB window; zstd's default
+            # decoder limit is 128 MiB, so long-distance mode must be allowed.
+            decompress: "zstd -dc --long=31"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,13 +50,15 @@ jobs:
         env:
           URL: ${{ matrix.url }}
           SHA256: ${{ matrix.sha256 }}
-          TAR_FLAG: ${{ matrix.tar_flag }}
+          DECOMPRESS: ${{ matrix.decompress }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar" "$URL"
           echo "$SHA256  $RUNNER_TEMP/llvm.tar" | sha256sum -c -
           mkdir "$RUNNER_TEMP/llvm"
-          tar -x "$TAR_FLAG" -f "$RUNNER_TEMP/llvm.tar" -C "$RUNNER_TEMP/llvm" --strip-components=1
+          # DECOMPRESS is a fixed value from the matrix above; word splitting is intended.
+          # shellcheck disable=SC2086
+          $DECOMPRESS "$RUNNER_TEMP/llvm.tar" | tar -x -f - -C "$RUNNER_TEMP/llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar"
           echo "LLVM_DIR=$RUNNER_TEMP/llvm/lib/cmake/llvm" >> "$GITHUB_ENV"
       - name: Configure and build the plugin
