@@ -39,7 +39,7 @@ pub const CODE_ISA: &str = "KV-B0002";
 pub const CODE_FAILED: &str = "KV-B0003";
 
 /// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused.
-pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table"];
+pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"];
 
 /// Limits on the guest-written reports (untrusted input).
 const REPORT_MAX_FILES: usize = 20_000;
@@ -861,6 +861,7 @@ mod tests {
         let p = parse_policy("[swarog]\nenable = \"auto\"\non_violation = \"error\"\nallow = [\"rtm-abort\", \"aes-table\", \"rtm-abort\"]\n").unwrap();
         assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error));
         assert_eq!(p.allow, ["aes-table", "rtm-abort"]);
+        assert_eq!(parse_policy("[swarog]\nallow = [\"fma-unfused\"]\n").unwrap().allow, ["fma-unfused"]);
         assert_eq!(parse_policy("[swarog]\nenable = false\n").unwrap().enable, Enable::Off);
         // forge still parses a file with a [swarog] table
         assert!(toml::from_str::<crate::forge::KovalToml>("[swarog]\nenable = true\n").is_ok());

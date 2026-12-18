@@ -83,15 +83,17 @@ group_equiv() {
   # the front end must leave intrinsic calls for the pass: a newer clang that folds
   # them (constant operands) or turns them into generic IR would make the group
   # test LLVM instead of SWARog without failing
-  local nx; nx=$($CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o - 2> /dev/null | grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.)')
+  local nx; nx=$($CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o - 2> /dev/null | grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)')
   [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
-    bad "equiv/$gname: no llvm.x86.* call left after the front end (folded or generic)"
+    bad "equiv/$gname: no llvm.x86.* (or llvm.fma) call left after the front end (folded or generic)"
   local rungs_used=() R name cpu flags mode
   for R in "${RUNGS[@]}"; do
     IFS='|' read -r name cpu flags mode <<<"$R"
     local n="$gname.$name"; rungs_used+=("$n")
     # a rung named *lowerall* lowers every table intrinsic even where the CPU has it
     local ENVX=(); [[ $name == *lowerall* ]] && ENVX=(SWAROG_LOWER_ALL=1)
+    # a rung named *fmaint* forces the integer f32 FMA helper (default with SSE2: round to odd)
+    [[ $name == *fmaint* ]] && ENVX+=(SWAROG_FMA_IMPL=int)
     if [[ "$flags" == *-m32* ]]; then
       # 32-bit: no 32-bit libc development files on the host; compile, then
       # link by hand against the 32-bit runtime libraries with our own _start.
@@ -857,7 +859,54 @@ run_fp() {
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native" \
     "x86-64-O2|x86-64|-O2|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "ivb-native|ivybridge|-O2|native" \
     "hsw-lowerall-O2|haswell|-O2|-hsw" \
-    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4"
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4" \
+    "core2-fmaint-O2|core2|-O2|-mrm" "pentium-m-m32-fmaint|pentium-m|-O2 $M32|-p4"
+  # f32 FMA, random triples by class (fma_rand.c): subnormal/overflow/cancellation/ties decided
+  # by a tiny addend/addend >> product/specials; both f32 implementations, run natively
+  ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fmarand "$HERE/fma_rand.c" "-mavx -mfma -Wall -Wno-unused-function" -hsw \
+    "core2-O2|core2|-O2|native" "x86-64-O0|x86-64|-O0|native" "ivb-O2|ivybridge|-O2|native" \
+    "core2-fmaint-O2|core2|-O2|native"
+  # the double sequence uses SSE2 arithmetic, never x87 (TwoSum is not error-free in extended precision)
+  if [ -s "$WORK/fp.pentium-m-m32.bin" ]; then
+    check "fp/fma round-to-odd on pentium-m -m32: SSE2 double arithmetic (addsd/cvtps2pd), no x87 fadd/fmul" bash -c "objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E 'addsd|addpd' && ! objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E '\s(fadd|fmul|fsub)[lsp]?\s'"
+  fi
+  # f32 FMA under -ffast-math (function attributes unsafe-fp-math & co. in LLVM <= 20): the TwoSum
+  # must survive; ties decided by an addend far below the double lsb (1+2^-12)^2 +- 2^-60
+  cat > "$B/fmatie.c" <<'EOS'
+#include <stdio.h>
+#include <string.h>
+__attribute__((noinline)) float f(float a, float b, float c) { return __builtin_fmaf(a, b, c); }
+static unsigned u(float x) { unsigned v; memcpy(&v, &x, 4); return v; }
+static float fl(unsigned v) { float x; memcpy(&x, &v, 4); return x; }
+int main(void) {
+  volatile unsigned a = 0x3F800800u, na = 0xBF800800u, c = 0x21800000u, nc = 0xA1800000u, z = 0;
+  printf("%08x %08x %08x %08x\n", u(f(fl(a), fl(a), fl(c))), u(f(fl(na), fl(a), fl(nc))),
+         u(f(fl(a), fl(a), fl(nc))), u(f(fl(a), fl(a), fl(z))));
+  return 0;
+}
+EOS
+  # fused: 3f801001 bf801001 3f801000 3f801000; unfused (a*b rounded to even first): 3f801000 x4
+  local FUSED="3f801001 bf801001 3f801000 3f801000" UNF="3f801000 bf801000 3f801000 3f801000"
+  if swarog_cc core2 "" -O2 -mfma -ffast-math "$B/fmatie.c" -o "$B/fmatie-fast" 2> "$B/fmatie-fast.err"; then
+    check "fp/fma -ffast-math: round-to-odd ties still exact ($FUSED)" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-fast)\" = '$FUSED' ]"
+  else bad "fp/fma -ffast-math build" "$(head -c 300 $B/fmatie-fast.err)"; fi
+  for impl in odd int; do
+    if SWAROG_FMA_IMPL=$impl swarog_cc core2 "" -O2 -mfma "$B/fmatie.c" -o "$B/fmatie-$impl" 2> "$B/fmatie-$impl.err"; then
+      check "fp/fma ties exact with SWAROG_FMA_IMPL=$impl, no warning" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-$impl)\" = '$FUSED' ] && ! grep -q warning $B/fmatie-$impl.err"
+    else bad "fp/fma $impl build" "$(head -c 300 $B/fmatie-$impl.err)"; fi
+  done
+  # opt-in fma-unfused: multiply then add (two roundings), a warning per use naming the function
+  if swarog_cc core2 "fma-unfused" -O2 -mfma "$B/fmatie.c" -o "$B/fmatie-unf" 2> "$B/fmatie-unf.err"; then
+    check "fp/fma-unfused: two roundings ($UNF)" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-unf)\" = '$UNF' ]"
+    check "fp/fma-unfused: warning names llvm.fma.f32 in function f" grep -q "warning: opt-in 'fma-unfused': lowering llvm.fma.f32 in function f: .*two roundings" "$B/fmatie-unf.err"
+  else bad "fp/fma-unfused build" "$(head -c 300 $B/fmatie-unf.err)"; fi
+  cat > "$B/fmaas.c" <<'EOS'
+#include <immintrin.h>
+__m128 g(__m128 a, __m128 b, __m128 c) { return _mm_fmaddsub_ps(a, b, c); }
+EOS
+  if swarog_cc core2 "fma-unfused" -O2 -mfma -c "$B/fmaas.c" -o "$B/fmaas.o" 2> "$B/fmaas.err"; then
+    check "fp/fma-unfused: warning for llvm.x86.fma.vfmaddsub.ps in function g, no helper call" bash -c "grep -q \"warning: opt-in 'fma-unfused': lowering llvm.x86.fma.vfmaddsub.ps in function g\" $B/fmaas.err && ! objdump -dr $B/fmaas.o | grep -q call && $CHECKISA $B/fmaas.o core2"
+  else bad "fp/fma-unfused vfmaddsub build" "$(head -c 300 $B/fmaas.err)"; fi
   # predicates >= 8: lowered without AVX, native vcmpps with AVX; predicates < 8 stay native SSE
   cat > "$B/cmpk.c" <<'EOS'
 #include <immintrin.h>

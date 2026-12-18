@@ -278,7 +278,7 @@ has, and returns that build if it is clean.
 [swarog]
 enable = "auto"          # default; true = always build with SWARog; false = no SWARog, no check
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
-allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table"
+allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
 ```
 
 - `"auto"` never changes a build whose binaries fit the target. The rebuild

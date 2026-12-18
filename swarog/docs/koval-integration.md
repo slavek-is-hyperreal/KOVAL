@@ -61,7 +61,7 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 [swarog]
 enable = "auto"            # default; or true / false
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
-allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table
+allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, fma-unfused
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
@@ -106,7 +106,8 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
   MXCSR.DAZ is not modelled.
 - Exception flags are not reproduced.
 - NaN payloads of `dpps` are outside the exactness claim.
-- The opt-ins (`aes-table` is not constant time; `rtm-abort`, `clflush-nop` and
+- The opt-ins (`aes-table` is not constant time; `fma-unfused` rounds twice, so
+  results differ from FMA hardware; `rtm-abort`, `clflush-nop` and
   `rdtscp-lfence` approximate behaviour) are only applied when listed in `allow`,
   and the pass prints a warning for each use.
 
