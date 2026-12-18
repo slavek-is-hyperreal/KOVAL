@@ -14,7 +14,7 @@ Koval is a Cargo workspace:
 - **probe** (binary): runs on the target device, inspects the local machine (CPU flags, RAM, `O_DIRECT` disk throughput, memory latency by pointer chasing, NUMA, cache topology, Vulkan devices through dynamic `ash` bindings) and prints a JSON hardware profile.
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
 - **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the human and agent renderers. The CLI is a thin layer over it, and so can other clients be.
-- **cli** (binary `koval`): command line for configuration, login, tokens, jobs, webhooks, PGO, and the machine-readable `schema` and `explain` commands. See `cli.md`.
+- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`), webhooks, PGO, `plan` (**planned**, see below) and the machine-readable `schema` and `explain` commands. See `cli.md`.
 
 Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
 
@@ -33,7 +33,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   5. fetch: clone the requested ref (git, isolated, time-limited)
                                   6. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
                                   7. evaluate koval.toml rules, or the default hardware rules
-                                  8. vendor dependencies (Rust: bwrap fetch sandbox, allow-listed network)
+                                  8. vendor dependencies (Rust: bwrap on the host, crates.io only; interim, to move into a VM)
                                   9. compute the cache key; on a hit copy the cached artifact, done
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
@@ -61,7 +61,7 @@ Backends are in-process today. An out-of-process plugin protocol (a `koval-plugi
 
 Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
 
-The guest images are built by Koval's own scripts: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a plain C/C++ build image. The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a plain C/C++ build image (`deploy/images/build-rust-image.sh` builds the Rust image; the kernel and the C/C++ image are described in `deployment-firecracker.md`, their build scripts are not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
 
 ---
 
@@ -70,7 +70,7 @@ The guest images are built by Koval's own scripts: a Linux 6.18 kernel from kern
 Two token types are accepted, selected by `KOVAL_AUTH_MODE` (`legacy` default, `both`, `oidc`):
 
 - **KOVAL API tokens.** A random 128-bit secret; the database keeps an indexed lookup id and a SHA-256 hash, so verification is one constant-time comparison (tokens created before this change carry a bcrypt hash and are migrated on first use). The first start bootstraps an admin token (from `KOVAL_ADMIN_TOKEN`, or written once to a 0600 file; never printed). Admin is a database flag. `server admin break-glass` creates a short-lived admin token on the host.
-- **Keycloak JWTs.** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and Keycloak client roles `koval-read`, `koval-build`, `koval-admin` map to permissions. Each Keycloak `sub` is a row in `tokens` (hidden from `GET /tokens` by default), so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
+- **Keycloak JWTs.** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only by default; `KOVAL_OIDC_ALGS` cannot enable 256-bit curves, `none` or `HS*`), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and Keycloak client roles `koval-read`, `koval-build`, `koval-admin` map to permissions. Each Keycloak `sub` is a row in `tokens` (hidden from `GET /tokens` by default), so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
 
 Jobs are owned by their principal; another principal's job returns 404 unless the caller is an admin. A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.
 

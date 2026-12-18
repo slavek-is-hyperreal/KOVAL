@@ -2,7 +2,7 @@
 
 > *Kowal* (Polish): a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
 
-**Koval is a hardware-aware build server.** A small probe (`koval-probe`, the `probe` crate) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
+**Koval is a hardware-aware build server.** A small probe (the `probe` crate; the install script names the binary `koval-probe`) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
 
 Status: early development. The core loop works end to end; several designed parts are not implemented yet. See the [status table](#status).
 
@@ -35,7 +35,7 @@ Koval separates **hardware knowledge** (collected on the target) from **compilat
 
 | Backend | Detected by | Notes |
 |---|---|---|
-| Rust (cargo) | `Cargo.toml` | Pinned Rust 1.100.1 toolchain in the guest image; cross targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6, wasm32 are installed in the image. Dependencies are vendored before the build and built `--offline --locked`. PGO supported. |
+| Rust (cargo) | `Cargo.toml` | Pinned Rust 1.100.1 toolchain in the guest image. The server accepts the `target` values `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `arm-unknown-linux-gnueabihf` (ARMv6), `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl` and `wasm32-unknown-unknown`; without `target` the build is for the build host's architecture. Dependencies (crates.io only, `Cargo.lock` required) are vendored before the build and built `--offline --locked`. PGO supported. |
 | C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 only, no network and no fetch phase (the project must contain its dependencies). Flags come from `koval.toml` rules or, without them, from the default hardware rules (`-m...` per CPU feature); `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
 
 Details: [docs/plugins.md](docs/plugins.md).
@@ -48,7 +48,7 @@ The guest images are our own: a **Debian 13 (trixie)** root filesystem built wit
 
 ### Users and roles (multi-user)
 
-- **Keycloak / OIDC.** The server is an OIDC resource server. Users, sign-up, login and roles come from Keycloak; the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, hourly signing-key rotation).
+- **Keycloak / OIDC.** The server is an OIDC resource server. Users, sign-up, login and roles come from Keycloak; the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, signing-key rotation: checked hourly, a new P-384 key every 6 hours).
 - **Auth modes.** `KOVAL_AUTH_MODE` is `legacy` (KOVAL API tokens only, the default), `both` (migration) or `oidc`. A local break-glass command creates a short-lived admin token on the server host when `oidc` is enforced.
 - **Per-user data.** Each OIDC subject maps to its own principal, so jobs, webhooks and rate limits are per user; other users' jobs return 404.
 - **Agents and CI** use Keycloak service accounts (client credentials), with no prompts.
@@ -127,7 +127,9 @@ cargo build --release
 # 2. One-time host setup (root): installs pinned Firecracker + jailer and the koval-jail helper
 sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-dir
 
-# 3. Install and start the service (loopback only, user `koval`)
+# 3. Install and start the service (loopback only, user `koval`).
+#    The guest kernel and root filesystems must already be in
+#    /usr/local/lib/koval/images (or KOVAL_IMAGES_DIR); see the deployment guide.
 sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
      deploy/systemd/install-service.sh target/release/server
 ```
@@ -149,7 +151,7 @@ curl -s -X POST http://127.0.0.1:8090/build \
 koval job wait <job-id>
 ```
 
-**Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 when run directly, 8090 under the systemd unit and 8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox. See [docs/development.md](docs/development.md).
+**Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 (all interfaces unless `KOVAL_BIND` is set) when run directly, on 127.0.0.1:8090 under the systemd unit and on 127.0.0.1:8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox, so without `KOVAL_SANDBOX=host-unsafe-dev` jobs fail with "sandbox not configured". See [docs/development.md](docs/development.md).
 
 ---
 

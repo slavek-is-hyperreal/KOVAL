@@ -1,8 +1,8 @@
 # koval.toml Reference Guide
 
-**Target Audience:** Developer adding Koval support to their Rust project.
+**Target Audience:** Developer adding Koval support to their Rust or C/C++ project (C/C++ specifics are in [C and C++ projects](#c-and-c-projects)).
 
-Welcome! This guide explains how to add Koval optimization rules to your Rust project. By placing a `koval.toml` file in your repository, you allow Koval's compilation coordinator to automatically match client hardware profiles against specific compilation criteria and apply customized compiler configurations.
+Welcome! This guide explains how to add Koval optimization rules to your project. By placing a `koval.toml` file in your repository, you allow Koval's compilation coordinator to automatically match client hardware profiles against specific compilation criteria and apply customized compiler configurations.
 
 ---
 
@@ -23,7 +23,7 @@ my_computation_engine/
 
 ## 2. Configuration Schema
 
-A `koval.toml` file is composed of an array of tables named `[[rules]]`. Each rule acts as a conditional matching layer: if the target machine meets all the hardware requirements specified in a rule, the rule's associated compiler actions (`rustflags`, `env`, and `features`) are collected and applied.
+A `koval.toml` file is composed of an array of tables named `[[rules]]`. Each rule acts as a conditional matching layer: if the target machine meets all the hardware requirements specified in a rule, the rule's associated compiler actions (`rustflags`, `env` and `features`, or the C/C++ fields below) are collected and applied.
 
 ### Hardware Match Criteria (Conditional Fields)
 All specified criteria in a single rule must be met for the rule to apply (logical AND).
@@ -77,16 +77,16 @@ hardware = false
 - **Determinism.** The defaults never change numeric results. Rust does not fuse `a * b + c` into an FMA unless the code calls `mul_add`, and LLVM does not reassociate floating point without fast-math flags, so enabling `fma`, `avx2` or `avx512*` changes speed only. The defaults are part of the effective `RUSTFLAGS`, so they are part of the build cache key: the same commit built for a different CPU is a different artifact.
 
 ### Environment Variable Security & Blocklist
-For operational safety, the build engine strips and ignores any attempts in `env` to override protected infrastructure variables:
+For operational safety, the build engine ignores any attempt in `env` to set these protected server variables (the build itself runs in a microVM that does not see the server's environment anyway):
 - `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_WEBHOOK_URL`, `KOVAL_WEBHOOK_SECRET`
 - `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_PORT`, `KOVAL_BCRYPT_COST`
-- `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`
 
 ### Automated Hardware Context: `KOVAL_HARDWARE_JSON`
-The compilation worker saves the target's complete `hardware.json` into the build workspace and automatically sets the environment variable:
+The compilation worker writes the hardware profile of the job to a `hardware.json` file and sets the environment variable (in the microVM the path is `/run/in/meta/hardware.json`):
 ```bash
-KOVAL_HARDWARE_JSON=/path/to/build/hardware.json
+KOVAL_HARDWARE_JSON=/path/to/hardware.json
 ```
+The file is the normalised profile that the cache key covers: benchmark-noise fields (memory bandwidth and latency, disk speed) are zeroed, so do not branch on them in `build.rs`.
 Your `build.rs` script can parse this file directly using `serde_json` to configure target-specific parameters at compile time without relying solely on static flags.
 
 ---
