@@ -1,5 +1,7 @@
 # Koval Probe Deployment Guide
 
+The format of the output is specified in [hardware-profile.md](hardware-profile.md); this guide only covers running the probe.
+
 **Target Audience:** User setting up probe on a target device.
 
 Welcome! This guide will help you set up and run the Koval hardware probe on your target device. You do not need to know how to write Rust code to follow these instructions — we will guide you step-by-step through terminal commands.
@@ -10,22 +12,22 @@ Welcome! This guide will help you set up and run the Koval hardware probe on you
 
 The Koval probe is a small, lightweight system diagnostics utility. It must run directly on the **target client hardware** where your final software will be deployed, rather than on the central build server. 
 
-By running on the target machine, it safely collects precise hardware measurements — such as active CPU features, actual RAM capacities, direct file system throughput (via O_DIRECT), and local graphics card capabilities. It packages these metrics into a clean JSON structure that the build server uses to compile a custom, highly optimized binary tailored specifically for this machine.
+By running on the target machine, it safely collects precise hardware measurements — such as active CPU features, RAM capacity and measured bandwidth and latency, file system throughput (using `O_DIRECT` where it works), NUMA layout and local graphics card capabilities (Vulkan limits and features). It packages these metrics into a clean JSON structure that the build server uses to compile a custom, highly optimized binary tailored specifically for this machine.
 
 ---
 
 ## 2. Prerequisites
 
 The probe binary has very minimal dependencies:
-- **Operating System**: Linux kernel 5.1 or newer.
-- **Architecture**: Linux x86_64 or aarch64.
+- **Operating System**: Linux. io_uring support is reported only when the kernel has it (5.1 or newer); on older kernels the probe still runs and reports `io_uring: false`.
+- **Architecture**: x86_64 or aarch64. The server also serves static builds for 32-bit `i686` and `armv6` (see section 3). Note that the `O_DIRECT` check is known to give a wrong result on ARM, see `hardware-profile.md` Annex B.1.
 - **Graphics (Optional)**: If you want the probe to detect device-local GPU configurations and VRAM sizes, ensure the Vulkan driver client library is installed (`libvulkan1` on Debian/Ubuntu systems).
 
 ---
 
 ## 3. How to Get the Probe Binary
 
-Since the central Koval build coordinator is dedicated purely to compilation workflows and database scheduling, the probe utility is distributed out-of-band or built directly from source.
+The probe is built from source (options A and B) or downloaded from the Koval server as a prebuilt static binary (option C).
 
 ### Option A: Local Compilation on Target (Recommended)
 If your target machine has the Rust toolchain installed, clone the repository and build the probe locally in release mode:
@@ -49,6 +51,16 @@ If you are deploying to clean target nodes without compilers:
    scp target/release/probe user@192.168.1.50:/tmp/probe
    ```
 
+### Option C: Download from the Koval Server
+The server serves static probe builds for `x86_64`, `aarch64`, `i686` and `armv6` (`GET /probe/static/{arch}`; see [api.md](api.md)):
+
+```bash
+curl -sSfL http://localhost:8080/probe/static/x86_64 -o koval-probe
+chmod +x koval-probe
+```
+
+The server's `GET /install/{project}` endpoint returns a shell script that does this, runs the probe and requests a build in one step (`POST /forge/install`).
+
 ---
 
 ## 4. Running the Probe
@@ -60,7 +72,7 @@ To inspect the system and output the hardware profile, simply run the compiled e
 ```
 
 ### Output Example
-The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout:
+The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout. The probe takes several seconds because it runs short benchmarks, so run it on an otherwise idle machine. The example below is illustrative; the `browser` member is always `null` for this probe (it is filled by the in-browser probe only, see `hardware-profile.md` 6.6).
 
 ```json
 {
@@ -102,15 +114,23 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
         "device_id": 26094,
         "device_type": "DiscreteGpu",
         "driver_name": "radv",
+        "driver_info": "Mesa 24.0.5",
         "api_version": "1.3.275",
         "vram_bytes": 1073741824,
         "visible_vram_bytes": 268435456,
+        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s",
+        "max_compute_shared_memory_bytes": 32768,
+        "max_workgroup_invocations": 1024,
+        "max_workgroup_size": [1024, 1024, 1024],
         "subgroup_size": 64,
+        "supported_subgroup_operations": ["basic", "vote", "ballot", "shuffle"],
         "has_shader_int64": true,
         "has_buffer_int64_atomics": false,
         "has_shared_int64_atomics": false,
         "has_vulkan_memory_model": true,
-        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s"
+        "has_timeline_semaphores": true,
+        "has_buffer_device_address": true,
+        "max_storage_buffer_range": 134217728
       }
     ]
   },
@@ -124,7 +144,8 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
         "distances": [10]
       }
     ]
-  }
+  },
+  "browser": null
 }
 ```
 
@@ -153,16 +174,35 @@ curl -X POST http://localhost:8080/build \
 If your target device does not have a graphics card or the Vulkan ICD drivers (`libvulkan.so.1`) installed, **the probe will not crash or panic**.
 
 - **Dynamic Loading Check**: The probe uses the standard dynamic library loading pattern (`ash::Entry::load()`). If the Vulkan runtime is missing, it catches the failure gracefully.
-- **DRM Sysfs Fallback**: Upon failing to load Vulkan, the probe immediately attempts to parse system cards registered in the Linux kernel via `/sys/class/drm/`.
-- **Output Changes**: If no GPU is found or Vulkan is missing, the `gpu` object in the JSON output will report a DRM graphics placeholder with 0 bytes of VRAM, ensuring that compilation mapping rules evaluate safely without crashing:
+- **DRM Sysfs Fallback**: Upon failing to load Vulkan (or the instance or device enumeration), the probe attempts to read the first graphics card registered in the Linux kernel under `/sys/class/drm/` (a `cardN` entry without a `-` in its name).
+- **Output Changes**: In that case the `gpu` object contains one placeholder device named `DRM Graphics Device (cardN)`. Every Vulkan-derived member is zero, empty or false (`vram_bytes` 0, `device_type` and `api_version` empty strings, `max_workgroup_size` `[0, 0, 0]`, and so on); only `pcie_info` is read from sysfs. If there is no card at all, `devices` is an empty array. Software rasterisers such as lavapipe are skipped. Consumers must treat these zeros as "unknown" (see `hardware-profile.md` clause 7):
 
 ```json
   "gpu": {
     "devices": [
       {
         "name": "DRM Graphics Device (card0)",
+        "vendor_id": 0,
+        "device_id": 0,
+        "device_type": "",
+        "driver_name": null,
+        "driver_info": null,
+        "api_version": "",
         "vram_bytes": 0,
-        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s"
+        "visible_vram_bytes": 0,
+        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s",
+        "max_compute_shared_memory_bytes": 0,
+        "max_workgroup_invocations": 0,
+        "max_workgroup_size": [0, 0, 0],
+        "subgroup_size": 0,
+        "supported_subgroup_operations": [],
+        "has_shader_int64": false,
+        "has_buffer_int64_atomics": false,
+        "has_shared_int64_atomics": false,
+        "has_vulkan_memory_model": false,
+        "has_timeline_semaphores": false,
+        "has_buffer_device_address": false,
+        "max_storage_buffer_range": 0
       }
     ]
   }
