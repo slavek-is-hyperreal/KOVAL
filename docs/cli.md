@@ -78,7 +78,7 @@ Manage **legacy** API tokens. With Keycloak, people and agents do not need these
 >
 > **They have no effect in `oidc` mode:** tokens created here are rejected there. The only legacy-style token that works in `oidc` mode is the break-glass admin token, which is created locally on the server host (`server admin break-glass`), never through the CLI or the API.
 >
-> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; the API shows them with `GET /tokens?include_oidc=true` (admin). Deleting such a row with `token delete <id>` blocks that user in Koval until an administrator restores it; to remove access properly, change the user's roles in Keycloak.
+> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; the API shows them with `GET /tokens?include_oidc=true` (admin). Deleting such a row with `token delete <id>` blocks that user in Koval (there is no restore command yet); to remove access, change the user's roles in Keycloak instead.
 
 ### A. Create a New Bearer Token
 ```bash
