@@ -146,3 +146,18 @@ ML-KEM key exchange where the proxy supports it. (Pending owner decision.)
   has 4 cores and runs timing measurements).
 - Public hostname and TLS for Google login.
 - Whether classical token signatures are acceptable until Keycloak ships ML-DSA.
+
+## Deployment (repo vs. installation)
+
+- Repository (`deploy/keycloak/`): definitions only, no secrets: `compose.yaml`
+  (image pinned by digest), `realm-koval.json` (realm template: roles, clients
+  `koval-api`, `koval-cli`, `koval-panel`; no client secrets), `setup.sh`.
+- Installation (`${KOVAL_DATA_DIR}/keycloak/`, e.g. `/srv/koval/keycloak`):
+  `data/` (Keycloak database), `keycloak.env` (bootstrap admin password, mode
+  600), later the Google identity-provider secret. Never committed.
+- General rule: the repo holds code and definitions; `KOVAL_DATA_DIR` holds
+  everything created at run time (state, keys, logs, tokens); scratch space is
+  disposable. Paths are passed by variable; docs use `/srv/koval` as example.
+- Keycloak listens on `127.0.0.1:8180` only, with a 512 MiB heap and one CPU.
+  Self-registration creates accounts without any KOVAL role; an admin grants
+  `koval-read`/`koval-build`.

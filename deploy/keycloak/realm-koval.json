@@ -1,0 +1,61 @@
+{
+  "realm": "koval",
+  "enabled": true,
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "sslRequired": "external",
+  "defaultSignatureAlgorithm": "ES384",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "oauth2DeviceCodeLifespan": 600,
+  "oauth2DevicePollingInterval": 5,
+  "roles": {
+    "client": {
+      "koval-api": [
+        {"name": "koval-read", "description": "Read own builds, logs, artifacts, provenance"},
+        {"name": "koval-build", "description": "Submit builds", "composite": true,
+         "composites": {"client": {"koval-api": ["koval-read"]}}},
+        {"name": "koval-admin", "description": "Administer KOVAL", "composite": true,
+         "composites": {"client": {"koval-api": ["koval-build"]}}}
+      ]
+    }
+  },
+  "clients": [
+    {
+      "clientId": "koval-api",
+      "name": "KOVAL API (resource server, audience only)",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false
+    },
+    {
+      "clientId": "koval-cli",
+      "name": "KOVAL CLI (device flow)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "true", "pkce.code.challenge.method": "S256"},
+      "protocolMappers": [
+        {"name": "aud-koval-api", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+         "config": {"included.client.audience": "koval-api", "access.token.claim": "true", "id.token.claim": "false"}}
+      ]
+    },
+    {
+      "clientId": "koval-panel",
+      "name": "KOVAL panel (OxiUI App Server, device flow)",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {"oauth2.device.authorization.grant.enabled": "true"},
+      "protocolMappers": [
+        {"name": "aud-koval-api", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+         "config": {"included.client.audience": "koval-api", "access.token.claim": "true", "id.token.claim": "false"}}
+      ]
+    }
+  ]
+}
