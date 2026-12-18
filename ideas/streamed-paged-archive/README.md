@@ -1,7 +1,10 @@
 # Streamed, paged, format-aware archive (idea, 2026-12-18)
 
-Status: an idea from the owner. Not scheduled. A research synthesis will be
-added to this folder as `research.md`.
+Status: an idea from the owner. Not scheduled. The research synthesis is in
+`research.md` (in Polish). It covers the survey, the closest systems, one
+coherent design, the "KPA1" format sketch, trade-offs, estimates and a
+staged prototype plan. Claims are tagged by source; PAMIĘĆ marks unverified
+background knowledge.
 
 ## The idea
 
