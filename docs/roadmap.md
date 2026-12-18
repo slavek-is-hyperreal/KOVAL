@@ -52,6 +52,29 @@ The probe measures cache sizes and latencies. Planned: structured cache fields i
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. First the SWARog roadmap items it depends on (module split, LLVM 16 to 23, stage 5).
 
+### Binary insight for people and agents
+
+What only a build server sees: which instructions each compiled function
+uses, what SWARog lowered, and what a target machine cannot run. General
+source navigation is left to existing tools (clangd, rust-analyzer, SCIP).
+Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
+
+1. **`swarog doctor --json`**: find instructions a target CPU cannot run in a
+   binary and its whole library closure, after a crash, or in source/IR;
+   locate them (function, file, line), classify them with SWARog's table,
+   mark each site `guarded` / `unguarded` / `unknown` (CPUID dispatch), and
+   advise as data. Confirmation by a run under Intel SDE. Also as
+   `koval doctor <binary>` with the machine's hardware profile as target.
+2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
+   per-instance instruction mix (templates and generics as definition plus
+   instances), `calls` and `inlined_into` edges, stored as shards per compile
+   unit keyed like the cache.
+3. **JSON query trees in the CLI** (`koval query --json`): agents and people
+   send a structured query, never a query string; no silent defaults; empty
+   results kept apart from "not checked".
+4. **Build diffs** from the shard manifests: functions added, removed or
+   changed between two builds and how their instruction mix changed.
+
 ### OxiScript plugin
 
 The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest image, `oxi build --json`, exit codes, and `-m<feature>` flags only. Out-of-process plugin protocol first (`koval-plugin`).
@@ -79,6 +102,7 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 - **BOLT** binary optimization after PGO.
 - **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
+- **Code graph follow-ups:** signed binary-to-source anchors in the provenance (after per-artifact attestation), Fortran through flang, a SCIP export or an MCP server over the same JSON, Go and Zig from DWARF.
 - **GPU-accelerated LLVM passes.** Speculative; see `ideas/gpu_compilation_research.md`.
 - **Hardware-bound licensing:** a license key bound to the probe's hardware fingerprint on first activation, so that Koval can serve as a distribution and activation layer for commercial software.
 - **A Koval-built kernel** for the exact machine it runs on (the kernel compiles with clang).
