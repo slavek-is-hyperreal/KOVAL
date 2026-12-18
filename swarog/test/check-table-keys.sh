@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+# check-table-keys.sh <td_names.txt> <table_keys.txt>
+# td_names.txt: x86_* names from `llvm-tblgen -gen-intrinsic-enums -intrinsic-prefix=x86`
+# table_keys.txt: "swarog-table: <key>" lines from `-swarog-list-table`.
+# Exit 1 (and name the keys) if a lowering-table key is not a real LLVM intrinsic.
+exec awk 'NR==FNR{td[$1]=1;next}
+  {k=$0; sub(/^swarog-table: /,"",k); gsub(/\./,"_",k);
+   if(!(("x86_" k) in td)){print "dead key: " $0; n++}}
+  END{exit n>0}' "$1" "$2"

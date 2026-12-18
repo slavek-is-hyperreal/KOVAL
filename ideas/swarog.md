@@ -102,3 +102,32 @@ OxiScript additionally requires identical results on every engine.
 
 The Eee PC (Pentium M: SSE2, no SSSE3/AVX) and an armv6 board without
 NEON.
+
+## Stage 2: SSE4.2 and SSE4.1 branch (2026-12-18)
+
+Done on branch `swarog-stage2` (details and the lowering table:
+`swarog/docs/stage2-sse4.md`).
+
+- **CRC32C:** `llvm.x86.sse42.crc32.{32.8,32.16,32.32,64.64}` become a
+  table-driven CRC32C (Castagnoli, reflected 0x82F63B78). It is **not** the
+  zlib CRC-32 (0xEDB88320); the `crc32` instruction has no pre/post
+  inversion, so the lowering does none either.
+- **String compare:** the whole `pcmpistri/m` and `pcmpestri/m` family plus the
+  `a c o s z` flag forms, all 128 imm8 modes (ub/uw/sb/sw x equal-any/ranges/
+  equal-each/equal-ordered x four polarities x index/mask select). No
+  `_mm_cmpistr*` use was found in the local source trees (llama.cpp, SIMDe
+  tests only), so the family was done in full instead of by subset.
+- **SSE4.1:** the 16 intrinsics clang still emits as `llvm.x86.sse41.*`
+  (blendv, dpps/dppd, insertps, mpsadbw, packusdw, phminposuw, ptest, round).
+  The other smmintrin.h intrinsics are generic IR and only had to be tested.
+- **Stage 1 gaps closed:** `rdtscp` (opt-in `rdtscp-lfence`, otherwise a
+  hard error), tzcnt/`rep bsf` policy (finding in the docs), mitigation and
+  mode features (`retpoline`, `harden-sls`, `lvi`, `soft-float`, negations such
+  as `-sse`) survive the target rewrite, 19 dead table keys pruned and a test
+  that catches new ones against `IntrinsicsX86.td`.
+- **Evidence:** 1228 + equivalence checks against `sde -nhm` as the oracle on
+  core2 (SDE Merom and native), x86-64 (SDE P4P) and pentium-m `-m32`; mutation
+  checks (wrong CRC polynomial, broken pcmpstr aggregation, dropped `-sse`,
+  dropped retpoline, dead table key) are detected.
+
+Open for stage 3 (BMI): see the end of `swarog/docs/stage2-sse4.md`.

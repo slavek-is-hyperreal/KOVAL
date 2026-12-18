@@ -390,7 +390,7 @@ run_table() {
     llvm-tblgen-18 -gen-intrinsic-enums -intrinsic-prefix=x86 -I "$TD" "$TD/llvm/IR/Intrinsics.td" 2> /dev/null | grep -o 'x86_[A-Za-z0-9_]*' | sort -u > "$WORK/td_names.txt"
     opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-table "$WORK/empty.ll" -disable-output 2> "$WORK/table_keys.txt"
     check "table/tblgen: intrinsic list from IntrinsicsX86.td is non-trivial" bash -c "[ \$(wc -l < $WORK/td_names.txt) -gt 1000 ]"
-    check "table/tblgen: every table key is an IntrinsicsX86.td intrinsic" awk 'NR==FNR{td[$1]=1;next} {k=$0; sub(/^swarog-table: /,"",k); gsub(/\./,"_",k); if(!(("x86_" k) in td)){print "dead key: " $0; n++}} END{exit n>0}' "$WORK/td_names.txt" "$WORK/table_keys.txt"
+    check "table/tblgen: every table key is an IntrinsicsX86.td intrinsic" "$HERE/check-table-keys.sh" "$WORK/td_names.txt" "$WORK/table_keys.txt"
   else skip "table/tblgen" "llvm-tblgen-18 or Intrinsics.td missing"; fi
 }
 

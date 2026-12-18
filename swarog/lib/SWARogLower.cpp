@@ -76,6 +76,14 @@ static cl::opt<bool> OptListTable(
     "swarog-list-table",
     cl::desc("Print the key of every lowering-table entry and exit"),
     cl::init(false));
+static cl::opt<unsigned> OptDbgCrcPoly(
+    "swarog-debug-crc-poly", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: CRC32C polynomial (default 0x82F63B78)"),
+    cl::init(0x82F63B78u));
+static cl::opt<int> OptDbgBreakAgg(
+    "swarog-debug-break-agg", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: invert the result of pcmpstr aggregation N (0..3)"),
+    cl::init(-1));
 static cl::opt<bool> OptDbgDropNegations(
     "swarog-debug-drop-negations", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: drop negated features (-sse, ...) on rewrite"),
@@ -835,23 +843,48 @@ Value *lowerFMax(Ctx &X, bool Max) {
   return B.CreateSelect(C, A, Bv);
 }
 
-Value *lowerRound(Ctx &X) {
+// "Current direction" rounding (imm bit 2): the result must follow the run-time
+// MXCSR.RC, which libm's rint/nearbyint do not do on i386 (x87 control word).
+// With SSE2 the classic magic-number trick uses the SSE add/sub, which round
+// per MXCSR: for |x| < 2^23 (2^52) the sum with copysign(2^23, x) lands on the
+// integer grid. The sign of zero is restored; NaN is quieted (x + x), Inf and
+// integral values pass through. Like rint, it may raise "inexact".
+Value *roundCurrentDirection(Ctx &X, Value *V) {
   IRBuilder<> &B = X.B;
-  auto *Imm = dyn_cast<ConstantInt>(X.arg(1));
-  if (!Imm)
-    report_fatal_error("swarog: round immediate must be constant");
-  unsigned V = Imm->getZExtValue();
+  Type *Ty = V->getType();
+  if (!X.T.has("sse2"))
+    return B.CreateUnaryIntrinsic(Intrinsic::rint, V); // no MXCSR to honour
+  bool F32 = Ty->getScalarType()->isFloatTy();
+  Constant *Mg = ConstantFP::get(Ty, F32 ? 8388608.0 : 4503599627370496.0);
+  Value *Small = B.CreateFCmpOLT(B.CreateUnaryIntrinsic(Intrinsic::fabs, V), Mg);
+  Value *Sg = B.CreateBinaryIntrinsic(Intrinsic::copysign, Mg, V);
+  Value *R = B.CreateFSub(B.CreateFAdd(V, Sg), Sg);
+  R = B.CreateBinaryIntrinsic(Intrinsic::copysign, R, V);
+  Value *Other = B.CreateSelect(B.CreateFCmpUNO(V, V), B.CreateFAdd(V, V), V);
+  return B.CreateSelect(Small, R, Other);
+}
+
+Value *roundByImm(Ctx &X, unsigned V, Value *Val) {
+  IRBuilder<> &B = X.B;
   Intrinsic::ID ID;
   if (V & 4)
-    ID = (V & 8) ? Intrinsic::nearbyint : Intrinsic::rint;
-  else
-    switch (V & 3) {
-    case 0: ID = Intrinsic::roundeven; break;
-    case 1: ID = Intrinsic::floor; break;
-    case 2: ID = Intrinsic::ceil; break;
-    default: ID = Intrinsic::trunc; break;
-    }
-  return B.CreateUnaryIntrinsic(ID, X.arg(0));
+    return roundCurrentDirection(X, Val);
+  switch (V & 3) {
+  case 0: ID = Intrinsic::roundeven; break;
+  case 1: ID = Intrinsic::floor; break;
+  case 2: ID = Intrinsic::ceil; break;
+  default: ID = Intrinsic::trunc; break;
+  }
+  return B.CreateUnaryIntrinsic(ID, Val);
+}
+
+Value *lowerRound(Ctx &X) {
+  auto *Imm = dyn_cast<ConstantInt>(X.arg(1));
+  if (!Imm) {
+    X.Err = "round: the immediate operand must be a compile-time constant";
+    return nullptr;
+  }
+  return roundByImm(X, Imm->getZExtValue(), X.arg(0));
 }
 
 Value *lowerCvtPs2Dq256(Ctx &X) {
@@ -992,29 +1025,13 @@ Value *lowerPtest(Ctx &X, int Kind) {
 Value *lowerRoundScalar(Ctx &X) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Bv = X.arg(1);
-  // Reuse the packed rounding on b and take its element 0.
-  Value *Rounded = nullptr;
-  {
-    auto *Imm = dyn_cast<ConstantInt>(X.arg(2));
-    if (!Imm) {
-      X.Err = "round: the immediate operand must be a compile-time constant";
-      return nullptr;
-    }
-    unsigned V = Imm->getZExtValue();
-    Intrinsic::ID ID;
-    if (V & 4)
-      ID = (V & 8) ? Intrinsic::nearbyint : Intrinsic::rint;
-    else
-      switch (V & 3) {
-      case 0: ID = Intrinsic::roundeven; break;
-      case 1: ID = Intrinsic::floor; break;
-      case 2: ID = Intrinsic::ceil; break;
-      default: ID = Intrinsic::trunc; break;
-      }
-    Value *E = B.CreateExtractElement(Bv, B.getInt32(0));
-    Rounded = B.CreateUnaryIntrinsic(ID, E);
+  auto *Imm = dyn_cast<ConstantInt>(X.arg(2));
+  if (!Imm) {
+    X.Err = "round: the immediate operand must be a compile-time constant";
+    return nullptr;
   }
-  return B.CreateInsertElement(A, Rounded, B.getInt32(0));
+  Value *E = B.CreateExtractElement(Bv, B.getInt32(0));
+  return B.CreateInsertElement(A, roundByImm(X, Imm->getZExtValue(), E), B.getInt32(0));
 }
 
 // ---- CRC32C (Castagnoli, reflected polynomial 0x82F63B78) ------------------
@@ -1028,7 +1045,7 @@ Value *crcTable(Ctx &X) {
   for (uint32_t I = 0; I < 256; ++I) {
     uint32_t C = I;
     for (int K = 0; K < 8; ++K)
-      C = (C & 1) ? (C >> 1) ^ 0x82F63B78u : C >> 1;
+      C = (C & 1) ? (C >> 1) ^ OptDbgCrcPoly : C >> 1;
     Tab[I] = C;
   }
   Constant *Init = ConstantDataArray::get(M.getContext(), ArrayRef<uint32_t>(Tab));
@@ -1166,6 +1183,8 @@ Function *pcmpstrHelper(Ctx &X, unsigned Imm6, bool Explicit) {
     break;
   }
   }
+  if ((int)Agg == OptDbgBreakAgg) // mutation hook: wrong result for one aggregation
+    R = B.CreateXor(R, AllTrue);
   if (Pol == 1)
     R = B.CreateXor(R, AllTrue);
   else if (Pol == 3)
