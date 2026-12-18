@@ -46,6 +46,8 @@
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/TargetParser/X86TargetParser.h"
 
+#include "llvm/ADT/DenseSet.h"
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -98,6 +100,18 @@ static cl::opt<int> OptDbgBmiMut(
              "returns 0, 3 pdep consumes source bits MSB first (loop), 4 pdep/pext "
              "unrolled shift off by one, 5 pext result bit position off by one (loop)"),
     cl::init(0));
+static cl::opt<int> OptDbgCryptoMut(
+    "swarog-debug-crypto-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 one S-box output bit flipped, 2 ShiftRows direction "
+             "swapped, 3 aeskeygenassist RCON off by one, 4 SHA rotate amount changed "
+             "(sha1rnds4 rol5->rol6 / sha256rnds2 Sigma1 ror11->ror12), 5 pclmulqdq imm half "
+             "select swapped, 6 pclmul with a data-dependent branch (ct checker must reject)"),
+    cl::init(0));
+static cl::opt<bool> OptCtCheck(
+    "swarog-ct-check",
+    cl::desc("After lowering, run the constant-time taint checker over every crypto helper; "
+             "a violation aborts the build (also: $SWAROG_CT_CHECK=1)"),
+    cl::init(false));
 static cl::opt<std::string> OptDbgKeepFeature(
     "swarog-debug-keep-feature", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: do not strip this feature"), cl::init(""));
@@ -189,6 +203,17 @@ bool hasRdtscp(const TargetInfo &T) {
   return false;
 }
 
+// CPUs that have AES-NI in hardware but whose LLVM 18 feature set lacks "aes"
+// (clang -march=<cpu> does not define __AES__ for them).
+bool hasAesNiCpu(StringRef CPU) {
+  static const char *L[] = {"westmere", "sandybridge", "ivybridge", "haswell", "broadwell",
+                            "silvermont", "slm", "corei7-avx", "core-avx-i", "core-avx2"};
+  for (const char *C : L)
+    if (CPU == C)
+      return true;
+  return false;
+}
+
 TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
                       const Module &M, StringSet<> *AllKnown = nullptr) {
   TargetInfo T;
@@ -230,6 +255,17 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
     AllKnown->insert("rdtscp");
   if (ExplicitRdtscp || hasRdtscp(T))
     T.Features.insert("rdtscp");
+  // LLVM 18 does not list AES among the features of the Intel CPUs Westmere ...
+  // Broadwell (and Silvermont), although every one of them has AES-NI (Westmere
+  // introduced it). Without this, "-mcpu=ivybridge" would lower AES-NI that the
+  // CPU executes natively. The generic IR path stays available with an explicit
+  // "-aes" (or SWAROG_LOWER_ALL=1).
+  bool ExplicitNoAes = false;
+  for (const std::string &K : Kept)
+    if (K == "-aes")
+      ExplicitNoAes = true;
+  if (hasAesNiCpu(CPU) && !ExplicitNoAes)
+    T.Features.insert("aes");
   T.finish();
   return T;
 }
@@ -337,13 +373,26 @@ const Rule Rules[] = {
     {"xtest", Cls::OptIn, "rtm", "rtm-abort", "xtest would always report 'not in a transaction'"},
     {"clflushopt", Cls::OptIn, "clflushopt", "clflush-nop", "clflushopt would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
     {"clwb", Cls::OptIn, "clwb", "clflush-nop", "clwb would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
-    {"aesni.", Cls::OptIn, "aes", "aes-table", "software AES (table based) is not constant time"},
     // LLVM has no RDTSCP feature bit; "rdtscp" is a synthetic feature derived by
     // hasRdtscp() below (CPUID: Nehalem and later, AMD Family 10h and later).
     {"rdtscp", Cls::OptIn, "rdtscp", "rdtscp-lfence", "rdtscp would become 'lfence; rdtsc' and the processor id (IA32_TSC_AUX) would read as 0; the instruction is not atomic with the lfence"},
     // ---- native only on targets that have the feature ----------------------
     {"cldemote", Cls::Native, "cldemote", "", "hint"},
     {"sse2.clflush", Cls::Native, "sse2", "", ""},
+    // Stage 4. AES: the default lowering is the constant-time bit-sliced circuit; the opt-in
+    // "aes-table" (-swarog-allow=aes-table) switches the S-box to a table (not constant time).
+    // A feature "a+b" means: legal only on a target that has both.
+    {"aesni.aesenc.256", Cls::Native, "vaes", "", ""},
+    {"aesni.aesenclast.256", Cls::Native, "vaes", "", ""},
+    {"aesni.aesdec.256", Cls::Native, "vaes", "", ""},
+    {"aesni.aesdeclast.256", Cls::Native, "vaes", "", ""},
+    {"aesni.aesenc.512", Cls::Native, "vaes+avx512f", "", ""},
+    {"aesni.aesenclast.512", Cls::Native, "vaes+avx512f", "", ""},
+    {"aesni.aesdec.512", Cls::Native, "vaes+avx512f", "", ""},
+    {"aesni.aesdeclast.512", Cls::Native, "vaes+avx512f", "", ""},
+    {"aesni.", Cls::Native, "aes", "", ""},
+    {"pclmulqdq.256", Cls::Native, "vpclmulqdq", "", ""},
+    {"pclmulqdq.512", Cls::Native, "vpclmulqdq+avx512f", "", ""},
     {"pclmulqdq", Cls::Native, "pclmul", "", ""},
     {"sha1", Cls::Native, "sha", "", ""},
     {"sha256", Cls::Native, "sha", "", ""},
@@ -396,6 +445,32 @@ const Rule Rules[] = {
 };
 
 // Test hook: -swarog-debug-drop-rule=<prefix> removes a rule (mutation tests).
+bool allowedKey(StringRef Key) {
+  for (const std::string &A : OptAllow)
+    if (A == Key)
+      return true;
+  if (const char *E = std::getenv("SWAROG_ALLOW")) {
+    SmallVector<StringRef, 4> V;
+    StringRef(E).split(V, ',', -1, false);
+    for (StringRef A : V)
+      if (A == Key)
+        return true;
+  }
+  return false;
+}
+
+// Rule features: "a" or "a+b" (all of them needed).
+bool featuresOK(const TargetInfo &T, StringRef Spec) {
+  if (Spec.empty())
+    return true;
+  SmallVector<StringRef, 3> P;
+  Spec.split(P, '+');
+  for (StringRef F : P)
+    if (!T.has(F))
+      return false;
+  return true;
+}
+
 const Rule *classify(StringRef Name, StringRef Dropped) {
   for (const Rule &R : Rules) {
     if (!Dropped.empty() && Dropped == R.Prefix)
@@ -415,6 +490,9 @@ struct Ctx {
   const TargetInfo &T;
   Module &M;
   std::string Err; // set by a lowering that cannot handle this call
+  // set by a lowering that took an opt-in variant of a default lowering (aes-table)
+  const char *OptInKey = nullptr;
+  std::string OptInReason;
   Value *arg(unsigned I) { return CI.getArgOperand(I); }
   LLVMContext &C() { return M.getContext(); }
 };
@@ -1444,6 +1522,687 @@ bool swarogConstMasks(Module &M) {
   return Changed;
 }
 
+// ---- AES / PCLMULQDQ / SHA (stage 4) -------------------------------------------
+// Every function below is a "crypto helper": an out-of-line function that
+// holds the whole computation, so that (a) the code is emitted once per
+// translation unit (linkonce_odr + hidden, like the BMI helpers), and (b) the
+// constant-time checker (swarogCtCheck) has a well defined unit to analyse.
+// Design rule: the data path contains NO data-dependent branch and NO
+// data-dependent memory address (the only exception is the opt-in "aes-table"
+// variant, which the checker flags on purpose).
+//
+// State layout: AES / PCLMUL operands are <2 x i64> (the clang type of __m128i);
+// byte i of the block is byte i of the vector in memory order, exactly as for
+// the instructions. SHA operands are <4 x i32>.
+
+bool allowedKey(StringRef Key);
+
+Function *cryptoHelper(Module &M, StringRef Name, FunctionType *FT,
+                       ArrayRef<const char *> ArgNames,
+                       function_ref<void(IRBuilder<> &, Function *)> Body) {
+  if (Function *F = M.getFunction(Name))
+    return F;
+  Function *F = Function::Create(FT, GlobalValue::LinkOnceODRLinkage, Name, &M);
+  F->setVisibility(GlobalValue::HiddenVisibility); // see bitHelper: not internal
+  F->setComdat(M.getOrInsertComdat(Name));
+  F->addFnAttr(Attribute::NoUnwind);
+  F->addFnAttr(Attribute::NoInline);
+  F->addFnAttr(Attribute::NoRecurse);
+  F->addFnAttr(Attribute::WillReturn);
+  F->setDoesNotAccessMemory();
+  unsigned I = 0;
+  for (Argument &A : F->args())
+    A.setName(ArgNames[I++]);
+  BasicBlock *BB = BasicBlock::Create(M.getContext(), "entry", F);
+  IRBuilder<> B(BB);
+  Body(B, F);
+  return F;
+}
+
+FixedVectorType *v2i64(LLVMContext &C) { return FixedVectorType::get(Type::getInt64Ty(C), 2); }
+FixedVectorType *v4i32(LLVMContext &C) { return FixedVectorType::get(Type::getInt32Ty(C), 4); }
+
+Constant *splat2(LLVMContext &C, uint64_t V) {
+  return ConstantVector::getSplat(ElementCount::getFixed(2),
+                                  ConstantInt::get(Type::getInt64Ty(C), V));
+}
+
+// Constant byte permutation of a 128-bit value: out[i] = in[Mask[i]].
+Value *bytePerm(IRBuilder<> &B, Value *V, ArrayRef<int> Mask) {
+  Value *Y = B.CreateBitCast(V, vty(B.getInt8Ty(), 16));
+  Y = B.CreateShuffleVector(Y, Mask);
+  return B.CreateBitCast(Y, V->getType());
+}
+
+// FIPS-197 state byte index = 4*column + row.
+// 1 = ShiftRows (row r rotated left by r columns), 0 = InvShiftRows.
+void shiftRowsMask(bool Fwd, int Out[16]) {
+  for (int C = 0; C < 4; ++C)
+    for (int R = 0; R < 4; ++R)
+      Out[4 * C + R] = Fwd ? 4 * ((C + R) % 4) + R : 4 * ((C - R + 4) % 4) + R;
+}
+
+// Each byte of V is rotated within its column: out[4c+r] = in[4c + (r+K)%4].
+Value *colRot(IRBuilder<> &B, Value *V, int K) {
+  int M[16];
+  for (int C = 0; C < 4; ++C)
+    for (int R = 0; R < 4; ++R)
+      M[4 * C + R] = 4 * C + (R + K) % 4;
+  return bytePerm(B, V, M);
+}
+
+// xtime on all 16 bytes at once, no table, no branch.
+Value *xtime16(IRBuilder<> &B, Value *V) {
+  LLVMContext &C = B.getContext();
+  Value *Hi = B.CreateAnd(B.CreateLShr(V, splat2(C, 7)), splat2(C, 0x0101010101010101ull));
+  Value *Sh = B.CreateAnd(B.CreateShl(V, splat2(C, 1)), splat2(C, 0xFEFEFEFEFEFEFEFEull));
+  // Hi * 0x1b == Hi ^ Hi<<1 ^ Hi<<3 ^ Hi<<4 (Hi is 0/1 per byte: no carries)
+  Value *Red = B.CreateXor(B.CreateXor(Hi, B.CreateShl(Hi, splat2(C, 1))),
+                           B.CreateXor(B.CreateShl(Hi, splat2(C, 3)), B.CreateShl(Hi, splat2(C, 4))));
+  return B.CreateXor(Sh, Red);
+}
+
+// MixColumns: out_r = 2 a_r ^ 3 a_{r+1} ^ a_{r+2} ^ a_{r+3}
+Value *mixColumns(IRBuilder<> &B, Value *A) {
+  Value *R1 = colRot(B, A, 1), *R2 = colRot(B, A, 2), *R3 = colRot(B, A, 3);
+  Value *T = xtime16(B, B.CreateXor(A, R1));
+  return B.CreateXor(B.CreateXor(T, R1), B.CreateXor(R2, R3));
+}
+
+// InvMixColumns = MixColumns after a pre-step (Daemen/Rijmen, "The Design of Rijndael" 4.1.3):
+// a_r ^= 4 (a_r ^ a_{r+2}).
+Value *invMixColumns(IRBuilder<> &B, Value *A) {
+  Value *T = xtime16(B, xtime16(B, B.CreateXor(A, colRot(B, A, 2))));
+  return mixColumns(B, B.CreateXor(A, T));
+}
+
+// ---- the S-box: Boyar-Peralta circuit ---------------------------------------
+// J. Boyar and R. Peralta, "A small depth-16 circuit for the AES S-box", IFIP SEC
+// 2012 (IFIP AICT 376, pp. 287-298): 128 gates (34 AND, 94 XOR/XNOR),
+// depth 16. The gate list was written out from the published circuit (the same
+// circuit is used by BearSSL's aes_ct, MIT licensed; no BearSSL code was copied).
+// U0..U7 is the input byte MSB first, S0..S7 the output MSB first. A "wire" is a
+// <2 x i64> that holds ONE bit per byte (bit 0 of each of the 16 bytes, all
+// other bits zero), so every gate acts on all 16 bytes of the block at once, and
+// XNOR is XOR with the constant 0x0101.. The tests compare the result with the
+// hardware instruction for all 256 inputs (aesenclast / aesdeclast, zero key) and
+// with random blocks; the S-box is also checked against its definition.
+Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
+  LLVMContext &C = B.getContext();
+  Constant *One = splat2(C, 0x0101010101010101ull);
+  auto X = [&](Value *A, Value *Bv) { return B.CreateXor(A, Bv); };
+  auto A = [&](Value *Av, Value *Bv) { return B.CreateAnd(Av, Bv); };
+  auto N = [&](Value *Av, Value *Bv) { return B.CreateXor(B.CreateXor(Av, Bv), One); };
+  Value *U[8]; // U[0] is the MSB (bit 7)
+  for (int I = 0; I < 8; ++I)
+    U[I] = B.CreateAnd(B.CreateLShr(Vin, splat2(C, 7 - I)), One);
+  Value *U0 = U[0], *U1 = U[1], *U2 = U[2], *U3 = U[3], *U4 = U[4], *U5 = U[5], *U6 = U[6], *U7 = U[7];
+  // top linear layer
+  Value *T1 = X(U0, U3), *T2 = X(U0, U5), *T3 = X(U0, U6), *T4 = X(U3, U5), *T5 = X(U4, U6);
+  Value *T6 = X(T1, T5), *T7 = X(U1, U2), *T8 = X(U7, T6), *T9 = X(U7, T7), *T10 = X(T6, T7);
+  Value *T11 = X(U1, U5), *T12 = X(U2, U5), *T13 = X(T3, T4), *T14 = X(T6, T11), *T15 = X(T5, T11);
+  Value *T16 = X(T5, T12), *T17 = X(T9, T16), *T18 = X(U3, U7), *T19 = X(T7, T18), *T20 = X(T1, T19);
+  Value *T21 = X(U6, U7), *T22 = X(T7, T21), *T23 = X(T2, T22), *T24 = X(T2, T10), *T25 = X(T20, T17);
+  Value *T26 = X(T3, T16), *T27 = X(T1, T12);
+  // shared non-linear middle
+  Value *M1 = A(T13, T6), *M2 = A(T23, T8), *M3 = X(T14, M1), *M4 = A(T19, U7), *M5 = X(M4, M1);
+  Value *M6 = A(T3, T16), *M7 = A(T22, T9), *M8 = X(T26, M6), *M9 = A(T20, T17), *M10 = X(M9, M6);
+  Value *M11 = A(T1, T15), *M12 = A(T4, T27), *M13 = X(M12, M11), *M14 = A(T2, T10), *M15 = X(M14, M11);
+  Value *M16 = X(M3, M2), *M17 = X(M5, T24), *M18 = X(M8, M7), *M19 = X(M10, M15), *M20 = X(M16, M13);
+  Value *M21 = X(M17, M15), *M22 = X(M18, M13), *M23 = X(M19, T25), *M24 = X(M22, M23), *M25 = A(M22, M20);
+  Value *M26 = X(M21, M25), *M27 = X(M20, M21), *M28 = X(M23, M25), *M29 = A(M28, M27), *M30 = A(M26, M24);
+  Value *M31 = A(M20, M23), *M32 = A(M27, M31), *M33 = X(M27, M25), *M34 = A(M21, M22), *M35 = A(M24, M34);
+  Value *M36 = X(M24, M25), *M37 = X(M21, M29), *M38 = X(M32, M33), *M39 = X(M23, M30), *M40 = X(M35, M36);
+  Value *M41 = X(M38, M40), *M42 = X(M37, M39), *M43 = X(M37, M38), *M44 = X(M39, M40), *M45 = X(M42, M41);
+  Value *M46 = A(M44, T6), *M47 = A(M40, T8), *M48 = A(M39, U7), *M49 = A(M43, T16), *M50 = A(M38, T9);
+  Value *M51 = A(M37, T17), *M52 = A(M42, T15), *M53 = A(M45, T27), *M54 = A(M41, T10), *M55 = A(M44, T13);
+  Value *M56 = A(M40, T23), *M57 = A(M39, T19), *M58 = A(M43, T3), *M59 = A(M38, T22), *M60 = A(M37, T20);
+  Value *M61 = A(M42, T1), *M62 = A(M45, T4), *M63 = A(M41, T2);
+  // bottom linear layer
+  Value *L0 = X(M61, M62), *L1 = X(M50, M56), *L2 = X(M46, M48), *L3 = X(M47, M55), *L4 = X(M54, M58);
+  Value *L5 = X(M49, M61), *L6 = X(M62, L5), *L7 = X(M46, L3), *L8 = X(M51, M59), *L9 = X(M52, M53);
+  Value *L10 = X(M53, L4), *L11 = X(M60, L2), *L12 = X(M48, M51), *L13 = X(M50, L0), *L14 = X(M52, M61);
+  Value *L15 = X(M55, L1), *L16 = X(M56, L0), *L17 = X(M57, L1), *L18 = X(M58, L8), *L19 = X(M63, L4);
+  Value *L20 = X(L0, L1), *L21 = X(L1, L7), *L22 = X(L3, L12), *L23 = X(L18, L2), *L24 = X(L15, L9);
+  Value *L25 = X(L6, L10), *L26 = X(L7, L9), *L27 = X(L8, L10), *L28 = X(L11, L14), *L29 = X(L11, L17);
+  Value *S[8];
+  S[0] = X(L6, L24);
+  // Mutation 1 (tests only): one output bit of the S-box flipped (XNOR -> XOR).
+  S[1] = Mut == 1 ? X(L16, L26) : N(L16, L26);
+  S[2] = N(L19, L28);
+  S[3] = X(L6, L21);
+  S[4] = X(L20, L22);
+  S[5] = X(L25, L29);
+  S[6] = N(L13, L27);
+  S[7] = N(L6, L23);
+  Value *R = Constant::getNullValue(Vin->getType());
+  for (int I = 0; I < 8; ++I)
+    R = B.CreateOr(R, B.CreateShl(S[I], splat2(C, 7 - I)));
+  return R;
+}
+
+// The AES affine map on all 16 bytes: forward (Fwd) or inverse. Bit planes are
+// handled with shifts and masks only.
+Value *affine16(IRBuilder<> &B, Value *V, bool Fwd) {
+  LLVMContext &C = B.getContext();
+  Constant *One = splat2(C, 0x0101010101010101ull);
+  Value *P[8];
+  for (int I = 0; I < 8; ++I)
+    P[I] = B.CreateAnd(B.CreateLShr(V, splat2(C, I)), One);
+  Value *R = Constant::getNullValue(V->getType());
+  for (int I = 0; I < 8; ++I) {
+    Value *O;
+    if (Fwd) { // b_i ^ b_{i+4} ^ b_{i+5} ^ b_{i+6} ^ b_{i+7} ^ c_i, c = 0x63
+      O = B.CreateXor(B.CreateXor(P[I], P[(I + 4) % 8]),
+                      B.CreateXor(P[(I + 5) % 8], B.CreateXor(P[(I + 6) % 8], P[(I + 7) % 8])));
+      if ((0x63 >> I) & 1) O = B.CreateXor(O, One);
+    } else {   // b_{i+2} ^ b_{i+5} ^ b_{i+7} ^ d_i, d = 0x05
+      O = B.CreateXor(P[(I + 2) % 8], B.CreateXor(P[(I + 5) % 8], P[(I + 7) % 8]));
+      if ((0x05 >> I) & 1) O = B.CreateXor(O, One);
+    }
+    R = B.CreateOr(R, B.CreateShl(O, splat2(C, I)));
+  }
+  return R;
+}
+
+// ---- reference tables (opt-in "aes-table" only) -------------------------------
+// The S-box is computed from its definition (multiplicative inverse in
+// GF(2^8) mod x^8+x^4+x^3+x+1, then the affine map): no pasted constants.
+void buildSboxTables(uint8_t Sb[256], uint8_t Inv[256]) {
+  auto Mul = [](uint8_t A, uint8_t B) {
+    uint8_t P = 0;
+    for (int I = 0; I < 8; ++I) {
+      if (B & 1) P ^= A;
+      bool Hi = A & 0x80;
+      A <<= 1;
+      if (Hi) A ^= 0x1b;
+      B >>= 1;
+    }
+    return P;
+  };
+  for (int X = 0; X < 256; ++X) {
+    uint8_t Z = 1; // x^254 is the inverse of x (and 0 for x = 0)
+    for (int K = 0; K < 254; ++K) Z = Mul(Z, (uint8_t)X);
+    uint8_t Y = Z;
+    uint8_t S = 0;
+    for (int I = 0; I < 8; ++I) {
+      int Bit = ((Y >> I) ^ (Y >> ((I + 4) % 8)) ^ (Y >> ((I + 5) % 8)) ^
+                 (Y >> ((I + 6) % 8)) ^ (Y >> ((I + 7) % 8)) ^ (0x63 >> I)) & 1;
+      S |= (uint8_t)(Bit << I);
+    }
+    Sb[X] = S;
+  }
+  for (int X = 0; X < 256; ++X)
+    Inv[Sb[X]] = (uint8_t)X;
+}
+
+GlobalVariable *sboxGlobal(Module &M, bool Inverse) {
+  const char *N = Inverse ? "swarog.aes.tbl.isbox" : "swarog.aes.tbl.sbox";
+  if (GlobalVariable *G = M.getGlobalVariable(N, true))
+    return G;
+  uint8_t Sb[256], Inv[256];
+  buildSboxTables(Sb, Inv);
+  LLVMContext &C = M.getContext();
+  std::vector<Constant *> E;
+  for (int I = 0; I < 256; ++I)
+    E.push_back(ConstantInt::get(Type::getInt8Ty(C), Inverse ? Inv[I] : Sb[I]));
+  ArrayType *AT = ArrayType::get(Type::getInt8Ty(C), 256);
+  return new GlobalVariable(M, AT, true, GlobalValue::PrivateLinkage,
+                            ConstantArray::get(AT, E), N);
+}
+
+// Table based SubBytes (NOT constant time: secret-indexed loads).
+Value *subBytesTable(IRBuilder<> &B, Module &M, Value *V, bool Inverse) {
+  GlobalVariable *G = sboxGlobal(M, Inverse);
+  Value *Y = B.CreateBitCast(V, vty(B.getInt8Ty(), 16));
+  Value *R = PoisonValue::get(Y->getType());
+  for (unsigned I = 0; I < 16; ++I) {
+    Value *Ix = B.CreateZExt(B.CreateExtractElement(Y, B.getInt32(I)), B.getInt32Ty());
+    Value *P = B.CreateInBoundsGEP(G->getValueType(), G, {B.getInt32(0), Ix});
+    R = B.CreateInsertElement(R, B.CreateLoad(B.getInt8Ty(), P), B.getInt32(I));
+  }
+  return B.CreateBitCast(R, V->getType());
+}
+
+Value *subBytes(IRBuilder<> &B, Module &M, Value *V, bool Inverse, bool Table, int Mut) {
+  if (Table)
+    return subBytesTable(B, M, V, Inverse);
+  if (!Inverse)
+    return sboxBP(B, V, Mut);
+  // S^-1 = A^-1 o S o A^-1 (S = A o inversion)
+  return affine16(B, sboxBP(B, affine16(B, V, false), 0), false);
+}
+
+// One AES round function as a helper. Kind: 0 enc, 1 enclast, 2 dec, 3 declast
+Function *aesRoundHelper(Module &M, unsigned Kind, bool Table) {
+  static const char *KN[] = {"enc", "enclast", "dec", "declast"};
+  std::string Name = std::string(Table ? "swarog.aes.tbl." : "swarog.aes.") + KN[Kind];
+  LLVMContext &C = M.getContext();
+  Type *V = v2i64(C);
+  int Mut = OptDbgCryptoMut;
+  return cryptoHelper(M, Name, FunctionType::get(V, {V, V}, false), {"state", "key"},
+                      [&](IRBuilder<> &B, Function *F) {
+    bool Dec = Kind >= 2, Last = Kind & 1;
+    Value *S = F->getArg(0);
+    int Sr[16];
+    // Mutation 2 (tests only): the ShiftRows direction is swapped.
+    shiftRowsMask(Mut == 2 ? Dec : !Dec, Sr);
+    S = bytePerm(B, S, Sr);
+    S = subBytes(B, M, S, Dec, Table, Mut);
+    if (!Last)
+      S = Dec ? invMixColumns(B, S) : mixColumns(B, S);
+    B.CreateRet(B.CreateXor(S, F->getArg(1)));
+  });
+}
+
+Function *aesImcHelper(Module &M) {
+  LLVMContext &C = M.getContext();
+  Type *V = v2i64(C);
+  return cryptoHelper(M, "swarog.aes.imc", FunctionType::get(V, {V}, false), {"state"},
+                      [&](IRBuilder<> &B, Function *F) {
+    B.CreateRet(invMixColumns(B, F->getArg(0)));
+  });
+}
+
+// aeskeygenassist: dest = { RotWord(SubWord(X3)) ^ RCON, SubWord(X3),
+//                           RotWord(SubWord(X1)) ^ RCON, SubWord(X1) }
+// (X1 = src[63:32], X3 = src[127:96]; RotWord rotates the word right by 8 bits.)
+Function *aesKeygenHelper(Module &M, bool Table) {
+  LLVMContext &C = M.getContext();
+  Type *V = v2i64(C);
+  int Mut = OptDbgCryptoMut;
+  return cryptoHelper(M, Table ? "swarog.aes.tbl.keygen" : "swarog.aes.keygen",
+                      FunctionType::get(V, {V, Type::getInt32Ty(C)}, false), {"state", "pub.imm"},
+                      [&](IRBuilder<> &B, Function *F) {
+    Value *S = subBytes(B, M, F->getArg(0), false, Table, Mut);
+    // word w (bytes 4w..4w+3) of the result
+    int Mk[16] = {4, 5, 6, 7,  5, 6, 7, 4,  12, 13, 14, 15,  13, 14, 15, 12};
+    Value *R = bytePerm(B, S, Mk);
+    // RCON (zero-extended imm8, a PUBLIC value) is xored into words 1 and 3
+    Value *Rc = B.CreateAnd(F->getArg(1), B.getInt32(0xFF));
+    // Mutation 3 (tests only): RCON off by one.
+    if (Mut == 3)
+      Rc = B.CreateAdd(Rc, B.getInt32(1));
+    Value *W = Constant::getNullValue(vty(B.getInt32Ty(), 4));
+    W = B.CreateInsertElement(W, Rc, B.getInt32(1));
+    W = B.CreateInsertElement(W, Rc, B.getInt32(3));
+    B.CreateRet(B.CreateXor(R, B.CreateBitCast(W, V)));
+  });
+}
+
+// ---- lowerings -------------------------------------------------------------
+// Split a 256/512-bit operand into its 128-bit lanes and rejoin the results.
+Value *lane128(IRBuilder<> &B, Value *V, unsigned L) {
+  SmallVector<int, 2> M = {(int)(2 * L), (int)(2 * L + 1)};
+  return B.CreateShuffleVector(V, M);
+}
+Value *concat128(IRBuilder<> &B, ArrayRef<Value *> Parts) {
+  if (Parts.size() == 1)
+    return Parts[0];
+  SmallVector<Value *, 4> P(Parts.begin(), Parts.end());
+  while (P.size() > 1) {
+    SmallVector<Value *, 4> Nx;
+    for (size_t I = 0; I < P.size(); I += 2) {
+      unsigned N = nelts(P[I]) * 2;
+      SmallVector<int, 8> M;
+      for (unsigned K = 0; K < N; ++K) M.push_back(K);
+      Nx.push_back(B.CreateShuffleVector(P[I], P[I + 1], M));
+    }
+    P = Nx;
+  }
+  return P[0];
+}
+
+Value *lowerAesRound(Ctx &X, unsigned Kind) {
+  bool Table = allowedKey("aes-table");
+  if (Table) {
+    X.OptInKey = "aes-table";
+    X.OptInReason = "software AES uses secret-indexed S-box table lookups: it is NOT constant time (cache-timing side channel)";
+  }
+  Function *H = aesRoundHelper(X.M, Kind, Table);
+  unsigned Lanes = nelts(X.arg(0)) / 2;
+  SmallVector<Value *, 4> R;
+  for (unsigned L = 0; L < Lanes; ++L)
+    R.push_back(X.B.CreateCall(H, {lane128(X.B, X.arg(0), L), lane128(X.B, X.arg(1), L)}));
+  return concat128(X.B, R);
+}
+
+Value *lowerAesImc(Ctx &X) {
+  return X.B.CreateCall(aesImcHelper(X.M), {X.arg(0)});
+}
+
+Value *lowerAesKeygen(Ctx &X) {
+  uint64_t Imm;
+  if (!constImm(X, 1, "aeskeygenassist", Imm))
+    return nullptr;
+  bool Table = allowedKey("aes-table");
+  if (Table) {
+    X.OptInKey = "aes-table";
+    X.OptInReason = "software AES uses secret-indexed S-box table lookups: it is NOT constant time (cache-timing side channel)";
+  }
+  return X.B.CreateCall(aesKeygenHelper(X.M, Table), {X.arg(0), X.B.getInt32((uint32_t)Imm)});
+}
+
+// ---- carry-less multiplication ---------------------------------------------
+// 64x64 -> 128. A fixed loop over all 64 bits of b: mask = -(bit i of b),
+// accumulate (a << i) & mask into a 128-bit (lo, hi) pair. No data-dependent
+// branch (the only branch is on the public counter), no table.
+// LLVM 18 has no generic carry-less multiply intrinsic; trunk has llvm.clmul
+// (not in 18), which would replace this loop.
+Function *clmulHelper(Module &M) {
+  LLVMContext &C = M.getContext();
+  Type *I64 = Type::getInt64Ty(C);
+  int Mut = OptDbgCryptoMut;
+  return cryptoHelper(M, "swarog.clmul64", FunctionType::get(v2i64(C), {I64, I64}, false),
+                      {"a", "b"}, [&](IRBuilder<> &B, Function *F) {
+    Value *A = F->getArg(0), *Bv = F->getArg(1);
+    BasicBlock *Entry = B.GetInsertBlock();
+    BasicBlock *Loop = BasicBlock::Create(C, "loop", F);
+    BasicBlock *Exit = BasicBlock::Create(C, "exit", F);
+    B.CreateBr(Loop);
+    B.SetInsertPoint(Loop);
+    PHINode *I = B.CreatePHI(I64, 2, "i");
+    PHINode *Lo = B.CreatePHI(I64, 2, "lo");
+    PHINode *Hi = B.CreatePHI(I64, 2, "hi");
+    Value *Bit = B.CreateAnd(B.CreateLShr(Bv, I), B.getInt64(1));
+    Value *Mask = B.CreateSub(B.getInt64(0), Bit);
+    Value *NLo, *NHi;
+    if (Mut == 6) {
+      // Mutation 6 (constant-time checker test only): the usual "skip zero bits" shortcut,
+      // a data-dependent branch. swarogCtCheck must reject this.
+      BasicBlock *Take = BasicBlock::Create(C, "take", F);
+      BasicBlock *Join = BasicBlock::Create(C, "join", F);
+      B.CreateCondBr(B.CreateICmpNE(Bit, B.getInt64(0)), Take, Join);
+      B.SetInsertPoint(Take);
+      Value *TLo = B.CreateXor(Lo, B.CreateShl(A, I));
+      Value *THi = B.CreateXor(Hi, B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I)));
+      B.CreateBr(Join);
+      B.SetInsertPoint(Join);
+      PHINode *PL = B.CreatePHI(I64, 2), *PH = B.CreatePHI(I64, 2);
+      PL->addIncoming(TLo, Take); PL->addIncoming(Lo, Loop);
+      PH->addIncoming(THi, Take); PH->addIncoming(Hi, Loop);
+      NLo = PL; NHi = PH;
+    } else {
+      NLo = B.CreateXor(Lo, B.CreateAnd(B.CreateShl(A, I), Mask));
+      // (a >> 1) >> (63 - i) == a >> (64 - i), and is 0 (not poison) for i == 0
+      Value *HiPart = B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I));
+      NHi = B.CreateXor(Hi, B.CreateAnd(HiPart, Mask));
+    }
+    Value *NI = B.CreateAdd(I, B.getInt64(1));
+    BasicBlock *Latch = B.GetInsertBlock();
+    B.CreateCondBr(B.CreateICmpNE(NI, B.getInt64(64)), Loop, Exit);
+    I->addIncoming(B.getInt64(0), Entry);
+    I->addIncoming(NI, Latch);
+    Lo->addIncoming(B.getInt64(0), Entry);
+    Lo->addIncoming(NLo, Latch);
+    Hi->addIncoming(B.getInt64(0), Entry);
+    Hi->addIncoming(NHi, Latch);
+    B.SetInsertPoint(Exit);
+    Value *R = PoisonValue::get(v2i64(C));
+    R = B.CreateInsertElement(R, NLo, B.getInt32(0));
+    R = B.CreateInsertElement(R, NHi, B.getInt32(1));
+    B.CreateRet(R);
+  });
+}
+
+// pclmulqdq(a, b, imm): imm[0] picks the quadword of a, imm[4] the one of b
+// (imm[3:1] and imm[7:5] are ignored). 256/512-bit forms (VPCLMULQDQ) do the
+// same in every 128-bit lane with the same imm.
+Value *lowerPclmul(Ctx &X) {
+  uint64_t Imm;
+  if (!constImm(X, 2, "pclmulqdq", Imm))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  Function *H = clmulHelper(X.M);
+  // Mutation 5 (tests only): the half selection of the two operands is swapped.
+  unsigned SelA = OptDbgCryptoMut == 5 ? (Imm >> 4) & 1 : Imm & 1;
+  unsigned SelB = OptDbgCryptoMut == 5 ? Imm & 1 : (Imm >> 4) & 1;
+  unsigned Lanes = nelts(X.arg(0)) / 2;
+  SmallVector<Value *, 4> R;
+  for (unsigned L = 0; L < Lanes; ++L) {
+    Value *Av = B.CreateExtractElement(X.arg(0), B.getInt32(2 * L + SelA));
+    Value *Bv = B.CreateExtractElement(X.arg(1), B.getInt32(2 * L + SelB));
+    R.push_back(B.CreateCall(H, {Av, Bv}));
+  }
+  return concat128(B, R);
+}
+
+// ---- SHA (SHA-NI semantics, Intel SDM vol. 2) -----------------------------
+// Plain arithmetic and boolean operations on 32-bit words: no table, no branch,
+// so these are constant time by construction. Lane 3 (bits 127:96) is the
+// "first" word in every description below.
+Value *rotl32(IRBuilder<> &B, Value *V, unsigned N) {
+  return B.CreateIntrinsic(Intrinsic::fshl, {V->getType()}, {V, V, ConstantInt::get(V->getType(), N)});
+}
+Value *rotr32(IRBuilder<> &B, Value *V, unsigned N) {
+  return B.CreateIntrinsic(Intrinsic::fshr, {V->getType()}, {V, V, ConstantInt::get(V->getType(), N)});
+}
+Value *lane(IRBuilder<> &B, Value *V, unsigned I) { return B.CreateExtractElement(V, B.getInt32(I)); }
+Value *mk4(IRBuilder<> &B, Value *W3, Value *W2, Value *W1, Value *W0) {
+  Value *R = PoisonValue::get(vty(B.getInt32Ty(), 4));
+  R = B.CreateInsertElement(R, W0, B.getInt32(0));
+  R = B.CreateInsertElement(R, W1, B.getInt32(1));
+  R = B.CreateInsertElement(R, W2, B.getInt32(2));
+  return B.CreateInsertElement(R, W3, B.getInt32(3));
+}
+
+Function *shaHelper(Module &M, StringRef Name, unsigned NArgs,
+                    function_ref<void(IRBuilder<> &, Function *)> Body) {
+  LLVMContext &C = M.getContext();
+  SmallVector<Type *, 3> Ts(NArgs, v4i32(C));
+  static const char *AN[] = {"a", "b", "c"};
+  return cryptoHelper(M, Name, FunctionType::get(v4i32(C), Ts, false), AN, Body);
+}
+
+Value *lowerSha1Rnds4(Ctx &X) {
+  uint64_t Imm;
+  if (!constImm(X, 2, "sha1rnds4", Imm))
+    return nullptr;
+  unsigned Fn = Imm & 3;
+  Function *H = shaHelper(X.M, "swarog.sha1rnds4." + utostr(Fn), 2, [&](IRBuilder<> &B, Function *F) {
+    static const uint32_t K[4] = {0x5A827999u, 0x6ED9EBA1u, 0x8F1BBCDCu, 0xCA62C1D6u};
+    Value *S1 = F->getArg(0), *S2 = F->getArg(1);
+    Value *A = lane(B, S1, 3), *Bb = lane(B, S1, 2), *Cc = lane(B, S1, 1), *D = lane(B, S1, 0);
+    Value *E = B.getInt32(0);
+    Value *Wv[4] = {lane(B, S2, 3), lane(B, S2, 2), lane(B, S2, 1), lane(B, S2, 0)}; // W0+E, W1, W2, W3
+    for (int R = 0; R < 4; ++R) {
+      Value *Fv;
+      switch (Fn) {
+      case 0: Fv = B.CreateXor(B.CreateAnd(Bb, Cc), B.CreateAnd(B.CreateNot(Bb), D)); break;
+      case 2: Fv = B.CreateOr(B.CreateOr(B.CreateAnd(Bb, Cc), B.CreateAnd(Bb, D)), B.CreateAnd(Cc, D)); break;
+      default: Fv = B.CreateXor(B.CreateXor(Bb, Cc), D); break;
+      }
+      Value *T = B.CreateAdd(B.CreateAdd(Fv, rotl32(B, A, OptDbgCryptoMut == 4 ? 6 : 5)),
+                             B.CreateAdd(B.CreateAdd(Wv[R], E), B.getInt32(K[Fn])));
+      E = D; D = Cc; Cc = rotl32(B, Bb, 30); Bb = A; A = T;
+    }
+    B.CreateRet(mk4(B, A, Bb, Cc, D));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+Value *lowerSha1Nexte(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha1nexte", 2, [&](IRBuilder<> &B, Function *F) {
+    Value *T = B.CreateAdd(rotl32(B, lane(B, F->getArg(0), 3), 30), lane(B, F->getArg(1), 3));
+    B.CreateRet(B.CreateInsertElement(F->getArg(1), T, B.getInt32(3)));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+Value *lowerSha1Msg1(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha1msg1", 2, [&](IRBuilder<> &B, Function *F) {
+    Value *D = F->getArg(0), *S = F->getArg(1);
+    // W0..W3 = dest[127:96]..dest[31:0]; W4, W5 = src[127:96], src[95:64]
+    B.CreateRet(mk4(B, B.CreateXor(lane(B, D, 1), lane(B, D, 3)), B.CreateXor(lane(B, D, 0), lane(B, D, 2)),
+                    B.CreateXor(lane(B, S, 3), lane(B, D, 1)), B.CreateXor(lane(B, S, 2), lane(B, D, 0))));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+Value *lowerSha1Msg2(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha1msg2", 2, [&](IRBuilder<> &B, Function *F) {
+    Value *D = F->getArg(0), *S = F->getArg(1);
+    Value *W16 = rotl32(B, B.CreateXor(lane(B, D, 3), lane(B, S, 2)), 1);
+    Value *W17 = rotl32(B, B.CreateXor(lane(B, D, 2), lane(B, S, 1)), 1);
+    Value *W18 = rotl32(B, B.CreateXor(lane(B, D, 1), lane(B, S, 0)), 1);
+    Value *W19 = rotl32(B, B.CreateXor(lane(B, D, 0), W16), 1);
+    B.CreateRet(mk4(B, W16, W17, W18, W19));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+Value *lowerSha256Rnds2(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha256rnds2", 3, [&](IRBuilder<> &B, Function *F) {
+    Value *S1 = F->getArg(0), *S2 = F->getArg(1), *Wk = F->getArg(2);
+    // SRC1 (the destination register) = C D G H, SRC2 = A B E F
+    Value *A = lane(B, S2, 3), *Bb = lane(B, S2, 2), *E = lane(B, S2, 1), *Ff = lane(B, S2, 0);
+    Value *Cc = lane(B, S1, 3), *D = lane(B, S1, 2), *G = lane(B, S1, 1), *Hh = lane(B, S1, 0);
+    // Mutation 4 (tests only): a rotate amount of Sigma1 changed (11 -> 12).
+    unsigned R1b = OptDbgCryptoMut == 4 ? 12 : 11;
+    for (int R = 0; R < 2; ++R) {
+      Value *Ch = B.CreateXor(B.CreateAnd(E, Ff), B.CreateAnd(B.CreateNot(E), G));
+      Value *Maj = B.CreateXor(B.CreateXor(B.CreateAnd(A, Bb), B.CreateAnd(A, Cc)), B.CreateAnd(Bb, Cc));
+      Value *S0 = B.CreateXor(B.CreateXor(rotr32(B, A, 2), rotr32(B, A, 13)), rotr32(B, A, 22));
+      Value *S1v = B.CreateXor(B.CreateXor(rotr32(B, E, 6), rotr32(B, E, R1b)), rotr32(B, E, 25));
+      Value *T1 = B.CreateAdd(B.CreateAdd(Hh, S1v), B.CreateAdd(Ch, lane(B, Wk, R)));
+      Value *T2 = B.CreateAdd(S0, Maj);
+      Hh = G; G = Ff; Ff = E; E = B.CreateAdd(D, T1);
+      D = Cc; Cc = Bb; Bb = A; A = B.CreateAdd(T1, T2);
+    }
+    B.CreateRet(mk4(B, A, Bb, E, Ff));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1), X.arg(2)});
+}
+
+Value *lowerSha256Msg1(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha256msg1", 2, [&](IRBuilder<> &B, Function *F) {
+    Value *D = F->getArg(0), *S = F->getArg(1);
+    auto Sg0 = [&](Value *V) {
+      return B.CreateXor(B.CreateXor(rotr32(B, V, 7), rotr32(B, V, 18)), B.CreateLShr(V, B.getInt32(3)));
+    };
+    // W0..W3 = dest[31:0]..dest[127:96], W4 = src[31:0]
+    B.CreateRet(mk4(B, B.CreateAdd(lane(B, D, 3), Sg0(lane(B, S, 0))), B.CreateAdd(lane(B, D, 2), Sg0(lane(B, D, 3))),
+                    B.CreateAdd(lane(B, D, 1), Sg0(lane(B, D, 2))), B.CreateAdd(lane(B, D, 0), Sg0(lane(B, D, 1)))));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+Value *lowerSha256Msg2(Ctx &X) {
+  Function *H = shaHelper(X.M, "swarog.sha256msg2", 2, [&](IRBuilder<> &B, Function *F) {
+    Value *D = F->getArg(0), *S = F->getArg(1);
+    auto Sg1 = [&](Value *V) {
+      return B.CreateXor(B.CreateXor(rotr32(B, V, 17), rotr32(B, V, 19)), B.CreateLShr(V, B.getInt32(10)));
+    };
+    Value *W16 = B.CreateAdd(lane(B, D, 0), Sg1(lane(B, S, 2)));
+    Value *W17 = B.CreateAdd(lane(B, D, 1), Sg1(lane(B, S, 3)));
+    Value *W18 = B.CreateAdd(lane(B, D, 2), Sg1(W16));
+    Value *W19 = B.CreateAdd(lane(B, D, 3), Sg1(W17));
+    B.CreateRet(mk4(B, W19, W18, W17, W16));
+  });
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+// ---- constant-time checker ------------------------------------------------
+// A taint walk over every crypto helper: all arguments are secret except those
+// whose name starts with "pub". A violation is a conditional branch / switch /
+// select on a tainted value, a memory access (GEP, load, store) whose address
+// is tainted, a tainted shift amount or divisor, or a call to something that is
+// neither an LLVM intrinsic nor another swarog helper.
+bool isCryptoHelperName(StringRef N) {
+  return N.starts_with("swarog.aes.") || N.starts_with("swarog.clmul") || N.starts_with("swarog.sha");
+}
+
+unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
+  DenseSet<const Value *> Taint;
+  for (Argument &A : F.args())
+    if (!A.getName().starts_with("pub"))
+      Taint.insert(&A);
+  bool Changed = true;
+  while (Changed) {
+    Changed = false;
+    for (BasicBlock &BB : F)
+      for (Instruction &I : BB) {
+        if (Taint.count(&I) || I.getType()->isVoidTy())
+          continue;
+        for (Value *Op : I.operands())
+          if (Taint.count(Op)) {
+            Taint.insert(&I);
+            Changed = true;
+            break;
+          }
+      }
+  }
+  unsigned Bad = 0;
+  auto T = [&](const Value *V) { return Taint.count(V) != 0; };
+  auto Report = [&](const char *What, const Instruction &I) {
+    ++Bad;
+    OS << "swarog-ct: " << F.getName() << ": VIOLATION " << What << ": ";
+    I.print(OS);
+    OS << "\n";
+  };
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB) {
+      if (auto *Br = dyn_cast<BranchInst>(&I)) {
+        if (Br->isConditional() && T(Br->getCondition()))
+          Report("conditional branch on secret data", I);
+      } else if (auto *Sw = dyn_cast<SwitchInst>(&I)) {
+        if (T(Sw->getCondition()))
+          Report("switch on secret data", I);
+      } else if (isa<IndirectBrInst>(&I)) {
+        Report("indirect branch", I);
+      } else if (auto *Se = dyn_cast<SelectInst>(&I)) {
+        if (T(Se->getCondition()))
+          Report("select on secret condition", I);
+      } else if (auto *G = dyn_cast<GetElementPtrInst>(&I)) {
+        for (Value *Ix : G->indices())
+          if (T(Ix)) { Report("secret-dependent address (GEP index)", I); break; }
+      } else if (auto *L = dyn_cast<LoadInst>(&I)) {
+        if (T(L->getPointerOperand()))
+          Report("load from a secret-dependent address", I);
+      } else if (auto *St = dyn_cast<StoreInst>(&I)) {
+        if (T(St->getPointerOperand()))
+          Report("store to a secret-dependent address", I);
+      } else if (I.isShift()) {
+        if (T(I.getOperand(1)))
+          Report("shift by a secret amount", I);
+      } else if (I.getOpcode() == Instruction::UDiv || I.getOpcode() == Instruction::SDiv ||
+                 I.getOpcode() == Instruction::URem || I.getOpcode() == Instruction::SRem) {
+        if (T(I.getOperand(0)) || T(I.getOperand(1)))
+          Report("variable-time division on secret data", I);
+      } else if (auto *Ca = dyn_cast<CallInst>(&I)) {
+        Function *Callee = Ca->getCalledFunction();
+        if (!Callee || !(Callee->isIntrinsic() || isCryptoHelperName(Callee->getName())))
+          Report("call to a function that is not an intrinsic or a checked helper", I);
+        else if (Callee->isIntrinsic() &&
+                 (Callee->getIntrinsicID() == Intrinsic::masked_gather ||
+                  Callee->getIntrinsicID() == Intrinsic::masked_scatter ||
+                  Callee->getIntrinsicID() == Intrinsic::masked_load ||
+                  Callee->getIntrinsicID() == Intrinsic::masked_store))
+          Report("masked memory access", I);
+      }
+    }
+  unsigned NT = 0, NI = 0;
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB) {
+      ++NI;
+      NT += T(&I);
+    }
+  OS << "swarog-ct: " << F.getName() << ": " << (Bad ? "FAIL" : "ok") << " (" << NI
+     << " instructions, " << NT << " secret-derived, " << Bad << " violation(s))\n";
+  return Bad;
+}
+
+unsigned swarogCtCheck(Module &M, raw_ostream &OS) {
+  unsigned Bad = 0, N = 0;
+  for (Function &F : M)
+    if (!F.isDeclaration() && isCryptoHelperName(F.getName())) {
+      Bad += ctCheckFunction(F, OS);
+      ++N;
+    }
+  OS << "swarog-ct: " << N << " crypto helper(s) checked, " << Bad << " violation(s)\n";
+  return Bad;
+}
+
 // ---------------------------------------------------------------------------
 // The semantics table
 // ---------------------------------------------------------------------------
@@ -1602,6 +2361,26 @@ StringMap<Entry> &table() {
   Add("bmi.pext.64", [](Ctx &X) { return lowerPdepPext(X, false); });
   Add("tbm.bextri.u32", lowerBextri);
   Add("tbm.bextri.u64", lowerBextri);
+  // ---- crypto (stage 4) -------------------------------------------------------
+  // AES (default: constant-time bit-sliced; opt-in aes-table), PCLMULQDQ (constant-time
+  // fixed loop), SHA-1/SHA-256 (plain 32-bit arithmetic). 256/512-bit VAES / VPCLMULQDQ
+  // are 2x / 4x the 128-bit lowering.
+  for (const char *W : {"", ".256", ".512"}) {
+    Add((Twine("aesni.aesenc") + W).str(), [](Ctx &X) { return lowerAesRound(X, 0); });
+    Add((Twine("aesni.aesenclast") + W).str(), [](Ctx &X) { return lowerAesRound(X, 1); });
+    Add((Twine("aesni.aesdec") + W).str(), [](Ctx &X) { return lowerAesRound(X, 2); });
+    Add((Twine("aesni.aesdeclast") + W).str(), [](Ctx &X) { return lowerAesRound(X, 3); });
+    Add((Twine("pclmulqdq") + W).str(), lowerPclmul);
+  }
+  Add("aesni.aesimc", lowerAesImc);
+  Add("aesni.aeskeygenassist", lowerAesKeygen);
+  Add("sha1rnds4", lowerSha1Rnds4);
+  Add("sha1nexte", lowerSha1Nexte);
+  Add("sha1msg1", lowerSha1Msg1);
+  Add("sha1msg2", lowerSha1Msg2);
+  Add("sha256rnds2", lowerSha256Rnds2);
+  Add("sha256msg1", lowerSha256Msg1);
+  Add("sha256msg2", lowerSha256Msg2);
   // ---- non-SIMD (stage 1) ---------------------------------------------------
   // RTM (opt-in "rtm-abort"): no transaction ever starts. xbegin reports an
   // abort with status 0 ("abort, cause unspecified, do not retry"), so the
@@ -1732,20 +2511,20 @@ struct SWARogConstMasksPass : PassInfoMixin<SWARogConstMasksPass> {
   static bool isRequired() { return true; }
 };
 
-struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
-  static bool allowed(StringRef Key) {
-    for (const std::string &A : OptAllow)
-      if (A == Key)
-        return true;
-    if (const char *E = std::getenv("SWAROG_ALLOW")) {
-      SmallVector<StringRef, 4> V;
-      StringRef(E).split(V, ',', -1, false);
-      for (StringRef A : V)
-        if (A == Key)
-          return true;
+// Standalone checker, for use after the optimizer (opt -passes='swarog-lower,default<O2>,swarog-ct-check').
+struct SWARogCtCheckPass : PassInfoMixin<SWARogCtCheckPass> {
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    if (swarogCtCheck(M, errs())) {
+      errs() << "swarog: constant-time check FAILED; aborting\n";
+      exit(1);
     }
-    return false;
+    return PreservedAnalyses::all();
   }
+  static bool isRequired() { return true; }
+};
+
+struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
+  static bool allowed(StringRef Key) { return allowedKey(Key); }
 
   // Print the class of every LLVM x86 intrinsic and check the table itself.
   void listClasses(const TargetInfo &T, const StringSet<> &Known) {
@@ -1753,8 +2532,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     std::map<std::string, unsigned> Count;
     std::vector<std::string> Unclassified, BadFeature;
     for (const Rule &R : Rules)
-      if (R.Feature[0] && !Known.count(R.Feature))
-        BadFeature.push_back(std::string(R.Prefix) + " -> " + R.Feature);
+      if (R.Feature[0]) {
+        SmallVector<StringRef, 3> P;
+        StringRef(R.Feature).split(P, '+');
+        for (StringRef F : P)
+          if (!Known.count(F))
+            BadFeature.push_back(std::string(R.Prefix) + " -> " + R.Feature);
+      }
     for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
       StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
       if (!N.starts_with("llvm.x86."))
@@ -1884,7 +2668,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         auto It = Tab.find(Name);
         bool HasImpl = It != Tab.end();
-        bool FeatOK = !R->Feature[0] || TF.has(R->Feature);
+        bool FeatOK = featuresOK(TF, R->Feature);
         if (FeatOK && !(HasImpl && (OptLowerAll || std::getenv("SWAROG_LOWER_ALL"))))
           continue; // legal on the target: stays a native instruction
         if (!HasImpl) {
@@ -1926,6 +2710,14 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           Fail(Full, F, X.Err);
           continue;
         }
+        if (X.OptInKey) {
+          std::vector<Site> Sites;
+          collectSites(&F, nullptr, Sites, 0);
+          for (const Site &S : Sites)
+            Warnings.push_back(std::string("swarog: warning: opt-in '") + X.OptInKey +
+                               "': lowering " + Full.str() + " in function " + siteName(S) +
+                               ": " + X.OptInReason + " (target " + T.CPU + ")");
+        }
         if (Res) {
           if (Res->getType() != CI->getType()) {
             Fail(Full, F, "internal type mismatch in lowering");
@@ -1958,6 +2750,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     }
     if (swarogConstMasks(M))
       Changed = true;
+    if (OptCtCheck || std::getenv("SWAROG_CT_CHECK")) {
+      if (swarogCtCheck(M, errs())) {
+        errs() << "swarog: constant-time check FAILED; aborting\n";
+        exit(1);
+      }
+    }
     // Drop unused declarations of lowered intrinsics.
     SmallVector<Function *, 8> Dead;
     for (Function &F : M)
@@ -1975,13 +2773,17 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
 } // namespace
 
 extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
-  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.3",
+  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.4",
           [](PassBuilder &PB) {
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM,
                    ArrayRef<PassBuilder::PipelineElement>) {
                   if (Name == "swarog-lower") {
                     MPM.addPass(SWARogLowerPass());
+                    return true;
+                  }
+                  if (Name == "swarog-ct-check") {
+                    MPM.addPass(SWARogCtCheckPass());
                     return true;
                   }
                   if (Name == "swarog-const-masks") {
