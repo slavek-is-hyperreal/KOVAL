@@ -51,6 +51,48 @@ Findings as written at the time of the stage-3 run (the descriptions are histori
 5. **Fatal errors abort the whole module.** `report_fatal_error("swarog: vcvtps2ph only supports round-to-nearest-even ...")` (f16c `_mm_cvtps_ph`/`_mm256_cvtps_ph` with a non-zero rounding immediate) kills `opt` with a stack trace and no per-function list, unlike the normal "cannot lower ... in function" diagnostics. The driver bisects to find the culprit. The same style exists for `mpsadbw` and gather scale non-constants.
 6. No ISA-BAD, SIGILL or CRASH cell on any lowered binary: `check-isa.sh` and `scan-asm.sh bin` report 0 out-of-target instructions for every unit and target. No SWARog-related crash of the generated programs.
 
+## Full re-run after the 2026-12 fixes (2026-12-18)
+
+LLVM 18, Rust 1.81.0, the plugin from `dev` after the fixes and the LLVM 19/23
+port, all units and all five targets (`results.csv` is this run; the tables
+further down are the original stage-3 measurement, kept for comparison).
+
+| status | core2 | x86-64 | ivybridge | haswell | pentium-m |
+|---|---|---|---|---|---|
+| OK | 2637 | 2659 | 2437 | 2186 | 2621 |
+| NATIVE | 350 | 323 | 616 | 867 | 306 |
+| RAN-NATIVE | 6 | 6 | 10 | 10 | 6 |
+| COMPILED | 21 | 21 | 21 | 21 | 2 |
+| HARDERR | 10 | 10 | 6 | 6 | 8 |
+| UNSUPPORTED | 1403 | 1408 | 1335 | 1335 | 1382 |
+| MISMATCH | 0 | 0 | 2 | 2 | 6 |
+| LLC-ERROR | 126 | 126 | 126 | 126 | 126 |
+| NOORACLE | 10 | 10 | 10 | 10 | 4 |
+| RUSTC-REJECT | 1 | 1 | 1 | 1 | 20 |
+| SKIP | 61 | 61 | 61 | 61 | 65 |
+
+Against the stage-3 run: OK +164 on core2 (2473 → 2637), MISMATCH 38 → 0 on
+core2 and x86-64, LLC-ERROR 162 → 126 per target.
+
+- **MISMATCH left:** `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` on
+  ivybridge and haswell (floating-point reassociation, expected, see the
+  findings above); on pentium-m the `fmsubadd`/`maskz_fnmadd_sd`/
+  `maskz_fnmsub_sd` cells, which come from the i686 reference build not
+  folding the negation (`docs/fixes-2026-12.md`), not from the lowering.
+- **HARDERR:** only RDRAND/RDSEED, RTM (`_xbegin`, `_xabort`, `_xtest`) and
+  `__rdtscp` (opt-in), as designed. The SWARog Runtime (roadmap) would turn
+  RDRAND/RDSEED and RDTSCP into faithful lowerings.
+- **LLC-ERROR:** all 126 are `couldn't allocate ... register for constraint
+  'Yk'/'v'`: stdarch implements these AVX-512BW/VBMI2/F intrinsics with
+  inline `asm!`, which an IR pass cannot see (unchanged diagnosis).
+- **NOORACLE (new, open):** 10 AVX-512F scalar conversions (`_mm_cvti32_ss`,
+  `_mm_cvtu64_sd`, ...): the reference program produced no result under SDE;
+  the lowered side compiled. To be investigated in the matrix driver.
+- **Driver fix in this run:** splitting a module with `llvm-extract` failed
+  when the module had no SWARog helper functions (an `--rfunc` pattern that
+  matches nothing is an error), which had marked whole AVX-512BW/VBMI2 units
+  as LLC-ERROR. The helpers are now kept only when present.
+
 ## LLC-ERROR cells (not SWARog lowering bugs, inline asm)
 
 162 intrinsics in `avx512f` (109), `avx512bw` (41) and `avx512vbmi2` (12) fail in `llc` on every lowered target with "couldn't allocate ... register for constraint 'v'/'x'/'Yk'". In Rust 1.81 stdarch these (masked load/store/expandload, `loadu_epi8`, `cmpneq_epu*_mask`, ...) are implemented with inline `asm!`, which the IR pass cannot see or lower. This is the case `scan-asm.sh src` exists for. Newer stdarch (1.100) implements most of them as generic IR, so a run with the LLVM 23 toolchain should move many of these cells to OK or UNSUPPORTED.

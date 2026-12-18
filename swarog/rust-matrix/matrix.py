@@ -142,10 +142,16 @@ def llc(bc, cpu, o):
     r = run([tool("llc"), "-O2", f"-mcpu={cpu}", "-filetype=obj", "-relocation-model=pic", bc, "-o", o])
     return r[0], r[2]
 
+def has_swarog_helpers(bc):
+    # not cached: the same path is rewritten for every target
+    r = run([tool("llvm-nm") if os.path.exists(tool("llvm-nm")) else "nm", "--defined-only", bc])
+    return bool(re.search(r" [TtWw] swarog\.", r[1]))
+
 def extract(bc, out, names, delete):
     # keeping a subset: also keep the pass's internal helpers (swarog.fma.f32, swarog.aes.*, ...),
     # or llvm-extract turns them into declarations and the link fails
-    keep = [] if delete else ["--rfunc=^swarog\\."]
+    # (llvm-extract fails if a --rfunc pattern matches nothing, so pass it only when helpers exist)
+    keep = [] if delete or not has_swarog_helpers(bc) else ["--rfunc=^swarog\\."]
     args = [tool("llvm-extract")] + (["--delete"] if delete else []) + [f"--func={n}" for n in names] + keep + [bc, "-o", out]
     r = run(args)
     return r[0] == 0
