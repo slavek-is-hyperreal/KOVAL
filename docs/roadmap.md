@@ -397,7 +397,12 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
   ideas only. Starts when there is someone to support.
 - **Code graph follow-ups:** signed binary-to-source anchors in the provenance (after per-artifact attestation), Fortran through flang, a SCIP export or an MCP server over the same JSON, Go and Zig from DWARF.
 - **GPU-accelerated LLVM passes.** Speculative; see `ideas/gpu_compilation_research.md`.
-- **Hardware-bound licensing:** a license key bound to the probe's hardware fingerprint on first activation, so that Koval can serve as a distribution and activation layer for commercial software.
+- **Hardware-bound licensing** (2026-12-18): by default an adapter to existing
+  licence servers (Keygen, Cryptlex, LicenseSpring and similar) that can use
+  the probe's hardware profile for tolerant ("is it your device")
+  activation; a Koval-native licence server only if a customer asks for it.
+  Whether and how strictly a product is bound to hardware is the vendor's
+  decision; device fingerprints are personal data under GDPR/ePrivacy.
 - **A Koval-built kernel** for the exact machine it runs on (the kernel compiles with clang).
 
 ---
