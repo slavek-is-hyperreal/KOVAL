@@ -54,11 +54,11 @@ Configuration (environment variables; each also has a command-line option for `o
 | `SWAROG_GENERIC_ONLY` | `-swarog-generic-only` | Never emit native 128-bit SSSE3 intrinsics; generic IR only |
 | `SWAROG_CT_CHECK` | `-swarog-ct-check` | Run the constant-time checker over the crypto helpers; a violation aborts the build |
 
-`-swarog-verbose` prints each lowered intrinsic, `-swarog-list-classes` and `-swarog-list-table` print the classification and the lowering table.
+`-swarog-verbose` prints each lowered intrinsic. `-swarog-list-classes` (class counts), `-swarog-list-table` (the lowering-table keys) and `-swarog-list-features` (class and required feature spec of every `llvm.x86.*` name) print their listing and exit; `-swarog-strip-features` (default on) controls the target-feature rewrite. Hidden `-swarog-debug-*` options exist only for the mutation tests.
 
 **Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18 omits for Westmere through Broadwell and Silvermont).
 
-**Classification.** Every `llvm.x86.*` intrinsic is classified in one data-driven table as native-only (needs the feature), hard error, opt-in, or lowered (has a semantics-table entry). The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 150 lowering-table entries. That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
+**Classification.** Every `llvm.x86.*` intrinsic is classified in one data-driven table as native-only (needs the feature), hard error, opt-in, or lowered (has a semantics-table entry). The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries (`-swarog-list-table`; the report itself is a dated snapshot, see its header). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
 
 ## Verification
 
@@ -66,11 +66,11 @@ Nothing is accepted on reading the manual alone:
 
 - **Equivalence against native code, on every rung.** Test programs call each intrinsic on random and edge-case inputs and print a hash. The oracle is the same program compiled natively for a CPU that has the feature and run under **Intel SDE** (`-hsw`, `-nhm`, `-wsm`, `-glm`, `-icl`, ...). The lowered code is built for each rung (Merom/core2, x86-64 baseline, Ivy Bridge, Pentium M in 32-bit mode, plus a "lower everything on Haswell" rung), at `-O2` and `-O0`, run under the matching SDE chip and natively where possible, and must print the same hash. TBM is the exception: SDE does not emulate it, so the oracle is a reference implementation written from the AMD manual and anchored to published values and to the real BMI1 `bextr`.
 - **ISA scans.** `tools/check-isa.sh` (objdump based) and `tools/scan-asm.sh` / `scan-asm.py` (Intel XED against a target chip) check every lowered binary for instructions the target lacks; a source mode finds hand-written inline asm, `.S` files, perlasm and Rust `asm!` that the IR pass cannot see. Known blind spots (for example `rep bsf` printed as `tzcnt`) are documented and tested.
-- **Mutation tests.** `test/run-mutation.sh` deliberately breaks the pass (wrong CRC polynomial, broken `pcmpstr` aggregation, dropped `-sse`, `bextr` length off by one, `bzhi` index, `pdep` bit order, S-box bit flip, ShiftRows direction, wrong SHA rotate, swapped `pclmul` halves, a branching clmul, ...) and requires the tests to notice, each with a control that passes.
+- **Mutation tests.** `test/run-mutation.sh` deliberately breaks the pass (wrong CRC polynomial, broken `pcmpstr` aggregation, dropped `-sse`, `bextr` length off by one, `bzhi` index, `pdep` bit order, S-box bit flip, ShiftRows direction, wrong SHA rotate, swapped `pclmul` halves, a branching clmul, cmp predicate reduced to imm[2:0], `vcvtps2ph` ignoring MXCSR.RC, FMA NaN priority and rounding errors, a dropped feature rule, ...; 27 numbered mutations) and requires the tests to notice, each with a control that passes.
 - **Constant-time checker** (`-swarog-ct-check`) for the crypto helpers: a taint walk that rejects secret-dependent branches, selects, addresses, shift amounts and divisions, run after lowering and after the full `O2` pipeline, plus a machine-code check of the final AES and SHA helpers (no conditional jump, no indexed memory operand). It is tested on bad code. It does not claim per-microarchitecture timing proofs.
-- **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with clang 18 and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)).
+- **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with clang 18 and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)). `doccheck.py --check` is also a test (`table/doccheck`, needs `SWAROG_DOC_CACHE`).
 
-Latest recorded numbers: stage 3 matrix 2977 checks, 0 failures; stage 4 `ctest` 13 of 13 test groups pass with SDE (crypto group 772 checks, `ct` group 52), mutation checks all detected.
+Latest numbers (2026-12-18, `dev` after the fixes, LLVM 18, Intel SDE 10.17): the full matrix (`test/run-tests.sh`) reports 6486 checks, 0 failures (6223 of them equivalence checks against the oracle); 2 checks are skipped when no ggml object and no `SWAROG_DOC_CACHE` are given. `ctest` has 14 tests and all 14 pass, with SDE and (for the parts that need no SDE) without it. Checks per group: `fp` 2651, `crypto` 775 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 35 (with the doc cache), `feat` 17, `neg` 12, `strip` 12, `optin` 5, `scan` 5 (1 skipped), `equiv` 924 (AVX2 equivalence), plus the SSE4 and BMI groups (CRC32C 105, `pcmpstr` 896, SSE4.1 224, BMI/TBM 690). Mutation checks 1 to 27: all detected, none skipped. These counts are a snapshot and change whenever tests are added.
 
 ## Stages
 
@@ -82,11 +82,11 @@ Latest recorded numbers: stage 3 matrix 2977 checks, 0 failures; stage 4 `ctest`
 | 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](docs/stage4-crypto.md) |
 | 5 (next) | Lower SIMD rungs for the Pentium M, and an AVX-512 subset | not started |
 
-Measured on the ggml AVX2 kernels (`quants.c`, [inventory](docs/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. Code size and speed cost are real; the point is correct code on the target, not parity with native.
+Measured on the ggml AVX2 kernels (`quants.c`, [inventory](docs/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. These are the stage-1 figures; re-measured after the 2026-12 fixes with a different pipeline the object is 10366 instructions for Ivy Bridge (native 3953, 961 outside the Ivy Bridge ISA), still 0 outside the target and no libm `fmaf` call (see the end of the inventory). Code size and speed cost are real; the point is correct code on the target, not parity with native.
 
 ## The Rust intrinsic matrix
 
-`rust-matrix/` runs every `core::arch::x86_64` / `x86` intrinsic of a Rust toolchain through the pass and reports, per intrinsic and per target CPU, whether it lowered, ran and matched a native oracle ([README](rust-matrix/README.md), [RESULTS](rust-matrix/RESULTS.md)). Results below are for LLVM 18 (Rust 1.81.0), run at the stage 3 tip, **before** the stage 4 crypto lowerings, so the AES, SHA and PCLMUL rows there are out of date.
+`rust-matrix/` runs every `core::arch::x86_64` / `x86` intrinsic of a Rust toolchain through the pass and reports, per intrinsic and per target CPU, whether it lowered, ran and matched a native oracle ([README](rust-matrix/README.md), [RESULTS](rust-matrix/RESULTS.md)). Results below are for LLVM 18 (Rust 1.81.0), run at the stage 3 tip, **before** the stage 4 crypto lowerings and before the 2026-12 fixes, so the AES, SHA, PCLMUL, FMA and `cmp` rows there are out of date. Only the affected units were re-run after the fixes (FMA MISMATCH cells 96 to 5, `_mm_cmp_*` 3 to 0, `_mm256_cmp_*` lowered, VPCLMULQDQ llc errors 2 to 0; details in RESULTS.md); the full matrix has not been regenerated.
 
 | status | core2 | x86-64 | ivybridge | haswell | pentium-m |
 |---|---|---|---|---|---|
@@ -103,20 +103,20 @@ Caveat: each intrinsic is run on only **three input sets** (random, edge values,
 
 Limitations:
 
-- x86 only. The AVX-512 ladder is partial: of the AVX-512F intrinsics, about half are lowered or native on the lower rungs and about 1000 are still unsupported (see the matrix).
+- x86 only. The AVX-512 ladder is partial: of the AVX-512F intrinsics, about half are lowered or native on the lower rungs and about 1000 are still unsupported (see the matrix, stage 3 state).
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is a 64-iteration loop; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see inline assembly; use `scan-asm src`.
 - The pass currently targets LLVM 18 only.
 
-Bugs found by the matrix and the doc cross-check, being fixed (the first four are silent or loud correctness problems in lowerings, listed here so users know):
+Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [docs/fixes-2026-12.md](docs/fixes-2026-12.md); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
 
-1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 are wrong without AVX** (core2, x86-64, pentium-m): the ordered/unordered and signalling bits of the immediate are lost, silently producing wrong results.
-2. **FMA lowering differs from hardware for NaN inputs:** the lowering goes through `llvm.fma` and libm `fmaf`; when more than one operand is a NaN the returned payload differs from `vfmadd` (non-NaN inputs match).
-3. **VPCLMULQDQ 256/512 on Ivy Bridge:** the pass let them through and `llc` aborted; a clean diagnostic is expected (the stage 4 lowering of VPCLMULQDQ is meant to cover this; the matrix predates it and has not been re-run).
-4. **Fatal errors abort the whole module** for some immediates (`vcvtps2ph` with a non-zero rounding immediate, `mpsadbw`, non-constant gather scale) instead of listing the offending functions.
-5. **Weak AVX-512 feature rules:** the classification maps the whole `avx512` prefix to `avx512f`; of 399 reachable names, 246 need more (AVX512VL, BW, DQ, CD, VBMI, VNNI, IFMA). On a target with AVX512F but without those, the table says "native, keep" and the backend fails or the code traps. The `aesni.*.256/.512`, `pclmulqdq.256/.512`, `vgf2p8*`, `avx512bf16` and `mmx.*` rules are similarly too weak. The fix is to classify by suffix and by the Intel CPUID flags.
-6. `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ from native on Haswell by reduction order (probably expected FP reassociation).
+1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 without AVX** (silently wrong results): fixed. The immediate now decides the feature requirement and the call is lowered through the 32-entry `fcmp` table (also `_mm256_cmp_ps/pd` below AVX).
+2. **FMA lowering and NaN inputs:** fixed. The value comes from an exact integer fused multiply-add helper (no libm `fmaf`), and the NaN rules of the SDM are implemented. What remains: the result is always rounded to nearest even (MXCSR.RC other than nearest is not honoured), MXCSR.DAZ is not modelled, and for two NaN multiplicands native code is not stable (it depends on which 132/213/231 form LLVM picked), so the lowering implements the definition of the intrinsic.
+3. **VPCLMULQDQ 256/512 on Ivy Bridge and Haswell (`llc` abort):** fixed. The feature rules are now per width (`vpclmulqdq+avx`, `vpclmulqdq+avx512f`; likewise `vaes`).
+4. **Fatal errors on immediates** (`vcvtps2ph`, `mpsadbw`, non-constant gather scale): fixed. They are per-function diagnostics now, and `vcvtps2ph` handles every rounding immediate, including MXCSR.RC.
+5. **Weak AVX-512 and other feature rules:** fixed. Each `llvm.x86.*` name has its own feature spec (`-swarog-list-features`); `doccheck.py --check` reports 0 FEATURE-MISMATCH and 40 documented differences (314 before).
+6. **Still open, by design:** `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ from native on Haswell by reduction order (stdarch uses an unordered reduction; FP reassociation, not changed), and 6 cells of the Pentium M column stay MISMATCH because the i686 oracle build does not fold an `fneg` into the FMA instruction, so the oracle itself returns a negated NaN (see fixes-2026-12.md, "Known limits").
 
 Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [docs/doccheck-report.md](docs/doccheck-report.md).
 
@@ -143,10 +143,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups: `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct`, plus the mutation run. To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (14 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp`, plus `swarog-mutation` (mutation checks 1 to 27). To run one group directly:
 
 ```bash
-PLUGIN=build/SWARogLower.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" swarog/test/run-tests.sh
+PLUGIN=build/SWARogLower.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
 ```
 
 Environment used by the tools: `PLUGIN` (path to `SWARogLower.so`), `SDE`, `WORK` (scratch directory), `CLANG`, `SWAROG_XED_DIR` (a clone of Intel XED for `scan-asm`), `SWAROG_DOC_CACHE` (download directory for `doccheck`). Several steps are CPU-heavy; do not run them on a busy shared machine. The Rust matrix needs a private rustup home with a Rust whose LLVM major equals the plugin's; see [rust-matrix/README.md](rust-matrix/README.md).
