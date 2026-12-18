@@ -16,7 +16,8 @@
 #   name | oracle SDE chip | what it checks
 # SDE oracle chips by feature (the chip must HAVE the feature natively):
 #   AVX2/BMI/FMA   -hsw      CRC32/SSE4.2/POPCNT  -nhm     AES/PCLMUL  -wsm
-#   SHA            -glm (Goldmont) or -cnl       RTM (native)  -hsw (TSX may be off: check)
+#   SHA            -glm (Goldmont) or -cnl (XED: GOLDMONT/CANNONLAKE decode SHA, SKYLAKE does not)
+#   RTM (XED decodes xbegin on HASWELL and later; SDE -hsw: verify at run time)
 # A rung is "name|cpu|clang flags|run mode"; run mode is an SDE chip (-ivb,
 # -p4p, ...) or "native". Negative tests use expect_error: the build must FAIL
 # (non-zero exit), every given regex must appear in the diagnostics, and the
@@ -97,6 +98,11 @@ group_equiv() {
     elif [[ "$flags" == *-m32* ]]; then sde32 "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"
     else sde "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"; fi
     echo "$n: exit=$? lines=$(wc -l < "$n.out")"
+    # every lowered binary must contain nothing outside the rung's CPU (XED)
+    SCAN_CHECKS=$((${SCAN_CHECKS:-0}+1))
+    if ! "$SCAN" bin "$n.bin" --cpu "$cpu" > "$n.scan" 2>&1; then
+      SCAN_FAILS=$((${SCAN_FAILS:-0}+1)); echo "$n: scan-asm FOUND out-of-target instructions"; tail -3 "$n.scan"
+    fi
   done
   echo
   printf '%-26s' test; for n in "${rungs_used[@]}"; do printf ' %-12s' "${n#$gname.}"; done; echo
@@ -165,6 +171,8 @@ run_neg() {
   expect_error neg-default core2 "" "$F" "$HERE/neg_hard.c" \
     "cannot lower llvm.x86.rdrand.32 in function .*hardware entropy.*\(target core2\)" \
     "cannot lower llvm.x86.rdseed.32 in function " \
+    "in function use_rdrand \\(via _rdrand32_step\\)" \
+    "in function use_rdrand_b \\(via _rdrand32_step\\)" \
     "cannot lower llvm.x86.xbegin in function .*-swarog-allow=rtm-abort" \
     "cannot lower llvm.x86.clflushopt in function .*-swarog-allow=clflush-nop" \
     "cannot lower llvm.x86.clwb in function "
@@ -240,4 +248,5 @@ for g in $GROUPS_RUN; do
 done
 echo
 echo "checks: $TOTAL, failures: $FAILS, skipped: $SKIPPED${EQUIV_CHECKS:+ (equivalence checks: $EQUIV_CHECKS)}"
-[ $FAILS -eq 0 ]
+[ -n "${SCAN_CHECKS:-}" ] && echo "scan-asm over lowered rung binaries: ${SCAN_CHECKS} binaries, ${SCAN_FAILS:-0} with out-of-target instructions"
+[ $FAILS -eq 0 ] && [ "${SCAN_FAILS:-0}" -eq 0 ]

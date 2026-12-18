@@ -12,7 +12,8 @@ objdump -d --no-show-raw-insn -M intel "$f" 2>/dev/null | awk -F'\t' '/^ +[0-9a-
 total=$(wc -l < "${TMPDIR:-.}/isa.$$.txt")
 # AVX2-only / FMA / BMI mnemonics (any operand size).
 # tzcnt is deliberately not listed: LLVM emits `rep bsf` (same bytes, objdump prints
-# tzcnt) for cttz with undefined zero; scan-asm.sh (XED) is the exact check.
+# tzcnt) for cttz with undefined zero. scan-asm.sh ALSO ignores it unless --strict is
+# given: a hand-written tzcnt on a pre-BMI CPU is a known blind spot of both checks.
 AVX2ONLY='^(vpbroadcast[bwdq]|vbroadcasti128|vperm(d|q|ps|pd|w)|vinserti128|vextracti128|vperm2i128|vpgather[dq][dq]|vgather[dq]p[sd]|vpmaskmov[dq]|vpsllv[dq]|vpsrlv[dq]|vpsrav[dq]|vpblendd|vfn?m(add|sub)[0-9]+[ps][sd]|vfm(addsub|subadd)[0-9]+p[sd]|andn|blsi|blsr|blsmsk|bextr|lzcnt|bzhi|pdep|pext|mulx|rorx|sarx|shlx|shrx|movbe)$'
 # integer ymm operations (AVX2) except the AVX1 ones that use the vp prefix
 AVX1VP='^(vptest|vpermilps|vpermilpd|vperm2f128|vpcmpestri|vpcmpistri)$'

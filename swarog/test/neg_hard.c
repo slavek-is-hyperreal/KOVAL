@@ -12,3 +12,4 @@ int use_rtm(int *p) {
 }
 void use_flush(void *p) { _mm_clflushopt(p); }
 void use_clwb(void *p) { _mm_clwb(p); }
+unsigned use_rdrand_b(unsigned *o) { return _rdrand32_step(o) + _rdrand32_step(o + 1); }

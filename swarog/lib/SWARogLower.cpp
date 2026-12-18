@@ -1051,9 +1051,37 @@ void rewriteAttributes(Function &F, const TargetInfo &T) {
   F.addFnAttr("target-cpu", T.CPU);
 }
 
-struct Problem {
-  std::string Msg;
+// clang's intrinsic headers wrap each builtin in a small always_inline
+// function; at pipeline start those are not inlined yet, so an llvm.x86 call
+// sits in the wrapper. Diagnostics must name the USER's function, once per
+// user call site: walk the wrapper's callers (nested wrappers included).
+struct Site {
+  const Function *Fn;  // function to name
+  const Function *Via; // outermost wrapper, or null
 };
+
+void collectSites(const Function *F, const Function *Via,
+                  std::vector<Site> &Out, unsigned Depth) {
+  bool Wrapper = F->hasFnAttribute(Attribute::AlwaysInline) &&
+                 (F->hasLocalLinkage() || F->hasLinkOnceODRLinkage()) && Depth < 8;
+  bool Any = false;
+  if (Wrapper)
+    for (const User *U : F->users())
+      if (auto *C = dyn_cast<CallBase>(U))
+        if (C->getCalledFunction() == F) {
+          Any = true;
+          collectSites(C->getFunction(), Via ? Via : F, Out, Depth + 1);
+        }
+  if (!Any)
+    Out.push_back({F, Via});
+}
+
+std::string siteName(const Site &S) {
+  std::string N = S.Fn->getName().str();
+  if (S.Via && S.Via != S.Fn)
+    N += " (via " + S.Via->getName().str() + ")";
+  return N;
+}
 
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
   static bool allowed(StringRef Key) {
@@ -1099,6 +1127,15 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     for (auto &S : BadFeature)
       errs() << "swarog-classes: rule feature unknown to LLVM: " << S << "\n";
     errs() << "swarog-classes: lowering-table entries " << Tab.size() << "\n";
+    StringSet<> Real;
+    for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
+      StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
+      if (N.starts_with("llvm.x86."))
+        Real.insert(N.drop_front(9));
+    }
+    for (auto &KV : Tab)
+      if (!Real.count(KV.getKey()))
+        errs() << "swarog-classes: table key matches no LLVM intrinsic: " << KV.getKey() << "\n";
     (void)T;
   }
 
@@ -1123,9 +1160,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     std::vector<std::string> Warnings;
 
     auto Fail = [&](StringRef Intr, const Function &F, const Twine &Why) {
-      Errors.push_back((Twine("swarog: cannot lower ") + Intr + " in function " +
-                        F.getName() + ": " + Why + " (target " + T.CPU + ")")
-                           .str());
+      std::vector<Site> Sites;
+      collectSites(&F, nullptr, Sites, 0);
+      std::string W = Why.str();
+      for (const Site &S : Sites)
+        Errors.push_back("swarog: cannot lower " + Intr.str() + " in function " +
+                         siteName(S) + ": " + W + " (target " + T.CPU + ")");
     };
 
     for (Function &F : M) {
@@ -1198,10 +1238,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                               "' (-swarog-allow=" + R->Key + "): " + R->Reason);
             continue;
           }
-          Warnings.push_back((Twine("swarog: warning: opt-in '") + R->Key + "': lowering " +
-                              Full + " in function " + F.getName() + ": " + R->Reason +
-                              " (target " + T.CPU + ")")
-                                 .str());
+          std::vector<Site> Sites;
+          collectSites(&F, nullptr, Sites, 0);
+          for (const Site &S : Sites)
+            Warnings.push_back(std::string("swarog: warning: opt-in '") + R->Key +
+                               "': lowering " + Full.str() + " in function " +
+                               siteName(S) + ": " + R->Reason + " (target " + T.CPU + ")");
         }
         if (OptVerbose)
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
