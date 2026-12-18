@@ -9,7 +9,7 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG   clang binary                (default clang-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 feat tzcnt table
 #
 # Test groups are data driven. To add a stage, add a group function and one
 # line to GROUP_TABLE:
@@ -31,7 +31,7 @@ CLANG=${CLANG:-clang-18}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 feat tzcnt table"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -45,6 +45,7 @@ SCAN=$ROOT/tools/scan-asm.sh
 
 TOTAL=0; FAILS=0; SKIPPED=0
 ok()   { TOTAL=$((TOTAL+1)); printf '  %-58s PASS\n' "$1"; }
+ok_()  { ok "$1"; }
 bad()  { TOTAL=$((TOTAL+1)); FAILS=$((FAILS+1)); printf '  %-58s FAIL %s\n' "$1" "${2:-}"; }
 skip() { SKIPPED=$((SKIPPED+1)); printf '  %-58s SKIP (%s)\n' "$1" "$2"; }
 check() { local n=$1; shift; if "$@" > "$WORK/last.out" 2>&1; then ok "$n"; else bad "$n" "$(head -c 300 "$WORK/last.out" | tr '\n' ' ')"; fi; }
@@ -195,13 +196,21 @@ void f_serialize(void) { _serialize(); }
 EOS
   expect_error neg-pku-serialize core2 "" "-mpku -mserialize -O2" neg_misc.c \
     "cannot lower llvm.x86.rdpkru" "cannot lower llvm.x86.wrpkru" "cannot lower llvm.x86.serialize"
-  # an unsupported (not yet lowered) crypto intrinsic: a pass diagnostic, not an llc crash
+  # stage 2 lowers CRC32C: this must now BUILD for core2 (it was a hard error in stage 1)
   cat > neg_crc.c <<'EOS'
 #include <immintrin.h>
 unsigned f_crc(unsigned c, unsigned v) { return _mm_crc32_u32(c, v); }
 EOS
-  expect_error neg-crc32-unsupported core2 "" "-msse4.2 -O2" neg_crc.c \
-    "cannot lower llvm.x86.sse42.crc32.32.32 in function .*target lacks sse4.2"
+  check "neg/crc32 now lowered (core2 builds)" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -msse4.2 -O2 -c neg_crc.c -o neg_crc.o"
+  # rdtscp: hard error unless the opt-in is given; never silently kept
+  expect_error neg-rdtscp-core2 core2 "" "-O2" "$HERE/neg_rdtscp.c" \
+    "cannot lower llvm.x86.rdtscp in function f_rdtscp.*opt-in 'rdtscp-lfence'.*(-swarog-allow=rdtscp-lfence).*\(target core2\)"
+  expect_error neg-rdtscp-pentium-m pentium-m "" "-O2 -m32 -ffreestanding" "$HERE/neg_rdtscp.c" \
+    "cannot lower llvm.x86.rdtscp in function f_rdtscp.*\(target pentium-m\)"
+  check "neg/rdtscp stays native on nehalem" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -c $HERE/neg_rdtscp.c -o neg_rdtscp_nhm.o && objdump -d neg_rdtscp_nhm.o | grep -q rdtscp"
+  # pcmpstr: an imm8 mode that is not implemented names the mode
+  expect_error neg-pcmpstr-reserved core2 "" "-msse4.2 -O2" "$HERE/neg_pcmp_reserved.c" \
+    "cannot lower llvm.x86.sse42.pcmpistri128 in function f_reserved.*imm8 bit 7 is reserved \(mode 0x8[cC] is not implemented\)"
 }
 
 # ---------------------------------------------------------------- optin group
@@ -240,9 +249,155 @@ run_scan() {
   else skip "scan bin ggml" "$I/q_ivb.o missing"; fi
 }
 
+# ---------------------------------------------------------------- sse4 group
+# Stage 2: SSE4.2 (CRC32C, pcmp[ei]str*) and SSE4.1 for targets without them.
+run_sse4() {
+  local FE="-msse4.2 -Wall -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable"
+  local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
+  local RUNGS=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native"
+    "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|-p4p"
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
+  group_equiv crc32 "$HERE/sse42_crc32_equiv.c" "$FE" -nhm "${RUNGS[@]}"
+  if [ $HAVE_SDE = 1 ]; then
+    local f ok=1 n=0
+    for f in crc32.oracle.out crc32.*.out; do
+      [ -s "$f" ] || continue
+      case $f in crc32.*.oracle.out) continue ;; esac
+      n=$((n+1))
+      grep -q '^crc32c_123456789 00000000e3069283$' "$f" && grep -q '^crc32c_zero32 000000008a9136aa$' "$f" &&
+      grep -q '^crc32c_ones32 0000000062a8ab43$' "$f" && grep -q '^crc32c_up32 0000000046dd794e$' "$f" &&
+      grep -q '^crc32c_down32 00000000113fdb5c$' "$f" && grep -q '^crc32c_empty 0000000000000000$' "$f" &&
+      grep -q '^crc32_wide_agrees 0000000000000001$' "$f" || { ok=0; echo "  known CRC-32C vectors wrong in $f"; }
+    done
+    [ $ok = 1 ] && ok_ "crc32/published CRC-32C check values in oracle and $((n-1)) rungs" || bad "crc32/published CRC-32C check values"
+  fi
+  group_equiv pcmpstr "$HERE/sse42_pcmpstr_equiv.c" "$FE" -nhm "${RUNGS[@]}"
+  group_equiv sse41 "$HERE/sse41_equiv.c" "$FE" -nhm "${RUNGS[@]}"
+  # the lowered binaries must not contain the SSE4.x instructions at all
+  if [ -f crc32.core2-O2.bin ]; then
+    check "sse4/core2 binaries: check-isa core2 = 0" bash -c "for b in crc32.core2-O2.bin pcmpstr.core2-O2.bin sse41.core2-O2.bin sse41.core2-O0.bin; do $CHECKISA \$b core2 >/dev/null || exit 1; done"
+    check "sse4/x86-64 binaries: check-isa x86-64 = 0" bash -c "for b in crc32.x86-64-O2.bin pcmpstr.x86-64-O2.bin sse41.x86-64-O2.bin; do $CHECKISA \$b x86-64 >/dev/null || exit 1; done"
+  fi
+}
+
+# ---------------------------------------------------------------- feat group
+# Mitigation and mode features must survive the target rewrite.
+run_feat() {
+  echo "== feat: mitigation / mode features preserved by the rewrite"
+  local B="$WORK/feat"; mkdir -p "$B"
+  # retpoline + SLS
+  $CLANG -O2 -msse4.2 -mretpoline -mharden-sls=all -S -emit-llvm "$HERE/feat_mode.c" -o "$B/rp.ll"
+  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.core2.ll" 2> "$B/rp.err"
+  local f
+  for f in retpoline-indirect-calls retpoline-indirect-branches harden-sls-ret harden-sls-ijmp; do
+    check "feat/retpoline+sls: +$f kept (core2)" grep -q "+$f" "$B/rp.core2.ll"; done
+  check "feat/retpoline+sls: no SSE4 / crc32 / popcnt added back or kept" bash -c "! grep -q -E '\\+(sse4|crc32|popcnt)' $B/rp.core2.ll"
+  check "feat/retpoline+sls: target-cpu core2" grep -q 'target-cpu"="core2"' "$B/rp.core2.ll"
+  swarog_cc core2 "" -O2 -msse4.2 -mretpoline -mharden-sls=all -c "$HERE/feat_mode.c" -o "$B/rp.o"
+  check "feat/retpoline+sls: object still calls the retpoline thunk (no raw indirect call)" bash -c "objdump -dr $B/rp.o | grep -q __llvm_retpoline && ! objdump -d -M intel $B/rp.o | grep -E 'call +(r[a-z0-9]+|QWORD)' "
+  check "feat/retpoline+sls: object is clean for core2" "$CHECKISA" "$B/rp.o" core2
+  # LVI
+  $CLANG -O2 -msse4.2 -mlvi-hardening -S -emit-llvm "$HERE/feat_mode.c" -o "$B/lvi.ll"
+  SWAROG_TARGET_CPU=x86-64 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/lvi.ll" -S -o "$B/lvi.x64.ll" 2> /dev/null
+  check "feat/lvi: +lvi-cfi +lvi-load-hardening kept (x86-64)" bash -c "grep -q '+lvi-cfi' $B/lvi.x64.ll && grep -q '+lvi-load-hardening' $B/lvi.x64.ll"
+  swarog_cc x86-64 "" -O2 -msse4.2 -mlvi-hardening -c "$HERE/feat_mode.c" -o "$B/lvi.o"
+  check "feat/lvi: object still contains the LFENCE hardening" bash -c "objdump -d $B/lvi.o | grep -q lfence"
+  # soft-float
+  $CLANG -O2 -Xclang -target-feature -Xclang +soft-float -ffreestanding -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/sf.ll"
+  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/sf.ll" -S -o "$B/sf.core2.ll" 2> /dev/null
+  check "feat/soft-float: +soft-float preserved" grep -q '+soft-float' "$B/sf.core2.ll"
+  # -mno-sse
+  $CLANG -O2 -ffreestanding -mno-sse -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/nosse.ll"
+  SWAROG_TARGET_CPU=core2 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/nosse.ll" -S -o "$B/nosse.core2.ll" 2> /dev/null
+  check "feat/no-sse: negations kept (-sse -sse2 -avx ...), no +sse" bash -c "grep -q -- ',-sse,' $B/nosse.core2.ll && grep -q -- '-sse2' $B/nosse.core2.ll && ! grep -q -E '\\+(sse|ssse3|sse2)\\b' $B/nosse.core2.ll"
+  swarog_cc core2 "" -O2 -ffreestanding -mno-sse -c "$HERE/feat_nosse.c" -o "$B/nosse.o"
+  check "feat/no-sse: object has no xmm register use on core2" bash -c "! objdump -d $B/nosse.o | grep -q xmm"
+  swarog_cc x86-64 "" -O2 -ffreestanding -mno-sse -c "$HERE/feat_nosse.c" -o "$B/nosse64.o"
+  check "feat/no-sse: object has no xmm register use on x86-64" bash -c "! objdump -d $B/nosse64.o | grep -q xmm"
+  # control: the same source WITHOUT -mno-sse does use SSE (the check can fail)
+  swarog_cc core2 "" -O2 -ffreestanding -c "$HERE/feat_nosse.c" -o "$B/sse.o"
+  check "feat/no-sse control: without -mno-sse the loop is vectorized (xmm)" bash -c "objdump -d $B/sse.o | grep -q xmm"
+  # never add an ISA feature the target lacks: a plain function stays plain, a function
+  # compiled with -mavx2 for an SSE2 target loses every AVX feature
+  $CLANG -O2 -mavx2 -S -emit-llvm "$HERE/feat_nosse.c" -o "$B/avx.ll"
+  SWAROG_TARGET_CPU=x86-64 opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/avx.ll" -S -o "$B/avx.x64.ll" 2> /dev/null
+  check "feat/never-add: -mavx2 function on x86-64 has only baseline features" bash -c "! grep -q -E '\\+(avx|ssse3|sse4|popcnt|bmi|fma)' $B/avx.x64.ll && grep -q '+sse2' $B/avx.x64.ll"
+  # explicit feature list: the same rules apply with a synthetic target
+  SWAROG_TARGET_FEATURES="+sse2,+cx8,+fxsr,+mmx,+x87" SWAROG_TARGET_CPU= opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/rp.ll" -S -o "$B/rp.feat.ll" 2> /dev/null
+  check "feat/explicit-features: retpoline kept, sse3+ dropped" bash -c "grep -q '+retpoline-indirect-calls' $B/rp.feat.ll && ! grep -q -E '\\+(sse3|ssse3|sse4)' $B/rp.feat.ll"
+}
+
+# ---------------------------------------------------------------- tzcnt group
+run_tzcnt() {
+  echo "== tzcnt: BMI1-less targets and the F3 0F BC encoding"
+  local B="$WORK/tzcnt"; mkdir -p "$B"
+  # 1. LLVM never relies on tzcnt(0)==width on a pre-BMI target (cttz, is_zero_poison=false)
+  for cpu in core2 x86-64; do
+    swarog_cc $cpu "" -O2 "$HERE/tzcnt_zero.ll" "$HERE/tzcnt_main.c" -o "$B/tz.$cpu.bin" 2> "$B/tz.$cpu.err" || { bad "tzcnt/$cpu build" "$(head -c 200 $B/tz.$cpu.err)"; continue; }
+    check "tzcnt/$cpu native run: cttz(0)=width (zero case guarded)" bash -c "prlimit --core=0 $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64 z16(0)=16 z8(0)=8'"
+    if [ $HAVE_SDE = 1 ]; then
+      [ $cpu = core2 ] && chip=-mrm || chip=-p4p
+      check "tzcnt/$cpu on SDE $chip (rep bsf executes as bsf)" bash -c "'$SDE' $chip -- $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64'"
+    fi
+  done
+  # 2. check-isa: tzcnt-encoded instructions are reported; --strict counts them
+  swarog_cc core2 "" -O2 -c "$HERE/feat_strip.c" -o "$B/fs.o"
+  check "tzcnt/check-isa default: NOTE printed, exit 0" bash -c "$CHECKISA $B/fs.o core2 | grep -q 'NOTE: .* tzcnt-encoded'"
+  check "tzcnt/check-isa --strict: counted, exit != 0" bash -c "! $CHECKISA $B/fs.o core2 --strict > /dev/null"
+  # 3. hand-written tzcnt in inline asm: invisible to the IR pass; scan-asm sees it
+  swarog_cc core2 "" -O2 -c "$HERE/asm_tzcnt.c" -o "$B/at.o"
+  check "tzcnt/source scan finds the inline asm" bash -c "$SCAN src $HERE/asm_tzcnt.c | grep -q 'inline-asm x1'"
+  if [ $HAVE_SDE = 1 ]; then
+    check "tzcnt/scan-asm default: tzcnt reported in a NOTE" bash -c "$SCAN bin $B/at.o --cpu core2 | grep -q 'NOTE: 1 TZCNT-encoded'"
+    check "tzcnt/scan-asm --strict on core2: hand-written tzcnt is a finding" bash -c "! $SCAN bin $B/at.o --cpu core2 --strict > /dev/null"
+    check "tzcnt/scan-asm --strict on haswell (has BMI1): clean" "$SCAN" bin "$B/at.o" --cpu haswell --strict
+    check "tzcnt/scan-asm --strict on pentium-m (no BMI1): finding" bash -c "! $SCAN bin $B/at.o --cpu pentium-m --strict > /dev/null"
+    # rdtscp encoding (XED chip tables accept it everywhere)
+    swarog_cc core2 "" -O2 -c "$HERE/asm_rdtscp.c" -o "$B/ar.o"
+    check "rdtscp/scan-asm: hand-written rdtscp flagged on core2" bash -c "! $SCAN bin $B/ar.o --cpu core2 > /dev/null"
+    check "rdtscp/scan-asm: hand-written rdtscp flagged on pentium-m" bash -c "! $SCAN bin $B/ar.o --cpu pentium-m > /dev/null"
+    check "rdtscp/scan-asm: rdtscp clean on nehalem" "$SCAN" bin "$B/ar.o" --cpu nehalem
+  else skip "tzcnt/rdtscp scan-asm" "SDE unset"; fi
+  # 4. rdtscp opt-in: lfence; rdtsc, aux = 0, warning
+  if swarog_cc core2 "rdtscp-lfence" -O2 "$HERE/rdtscp_run.c" -o "$B/rd.bin" 2> "$B/rd.err"; then
+    check "rdtscp/opt-in warning names function and the aux caveat" bash -c "grep -q \"warning: opt-in 'rdtscp-lfence': lowering llvm.x86.rdtscp in function main.*processor id\" $B/rd.err"
+    check "rdtscp/opt-in binary: no rdtscp, has lfence + rdtsc" bash -c "! objdump -d $B/rd.bin | grep -q -P '\\trdtscp' && objdump -d $B/rd.bin | grep -q -P '\\tlfence' && objdump -d $B/rd.bin | grep -q -P '\\trdtsc\\b'"
+    if [ $HAVE_SDE = 1 ]; then
+      check "rdtscp/opt-in runs on SDE Merom: monotonic, aux = 0" bash -c "'$SDE' -mrm -- $B/rd.bin | grep -q 'rdtscp monotonic=1 aux=0 aux2=0'"
+      check "rdtscp/opt-in scan-asm clean for core2" "$SCAN" bin "$B/rd.bin" --cpu core2
+    fi
+  else bad "rdtscp opt-in build" "$(head -c 200 $B/rd.err)"; fi
+  if swarog_cc pentium-m "rdtscp-lfence" -O2 -m32 -ffreestanding -c "$HERE/neg_rdtscp.c" -o "$B/rd32.o" 2> "$B/rd32.err"; then
+    check "rdtscp/opt-in pentium-m (SSE2 lfence): no rdtscp, has lfence" bash -c "! objdump -d $B/rd32.o | grep -q -P '\\trdtscp' && objdump -d $B/rd32.o | grep -q -P '\\tlfence'"
+    check "rdtscp/opt-in pentium-m check-isa" "$CHECKISA" "$B/rd32.o" pentium-m
+  else bad "rdtscp pentium-m opt-in build" "$(head -c 200 $B/rd32.err)"; fi
+  # an SSE2-less target has no lfence: error
+  expect_error rdtscp-no-sse2 i586 "rdtscp-lfence" "-O2 -m32 -ffreestanding" "$HERE/neg_rdtscp.c" "rdtscp-lfence needs LFENCE"
+}
+
+# ---------------------------------------------------------------- table group
+# Every key of the lowering table must name a real LLVM 18 intrinsic.
+run_table() {
+  echo "== table: no dead lowering-table keys"
+  echo 'target triple = "x86_64-unknown-linux-gnu"' > "$WORK/empty.ll"
+  opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-classes "$WORK/empty.ll" -disable-output 2> "$WORK/classes.txt"
+  check "table/no key matches 'no LLVM intrinsic' (Intrinsic:: enum)" bash -c "! grep 'matches no LLVM intrinsic' $WORK/classes.txt"
+  check "table/every rule feature is a known LLVM feature" bash -c "! grep 'rule feature unknown' $WORK/classes.txt"
+  check "table/every llvm.x86.* intrinsic is classified" bash -c "! grep 'swarog-classes: unclassified' $WORK/classes.txt"
+  # independent check against the TableGen source (llvm-tblgen on IntrinsicsX86.td)
+  local TD=${LLVM_INC:-/usr/lib/llvm-18/include}
+  if command -v llvm-tblgen-18 > /dev/null && [ -f "$TD/llvm/IR/Intrinsics.td" ]; then
+    llvm-tblgen-18 -gen-intrinsic-enums -intrinsic-prefix=x86 -I "$TD" "$TD/llvm/IR/Intrinsics.td" 2> /dev/null | grep -o 'x86_[A-Za-z0-9_]*' | sort -u > "$WORK/td_names.txt"
+    opt-18 -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-table "$WORK/empty.ll" -disable-output 2> "$WORK/table_keys.txt"
+    check "table/tblgen: intrinsic list from IntrinsicsX86.td is non-trivial" bash -c "[ \$(wc -l < $WORK/td_names.txt) -gt 1000 ]"
+    check "table/tblgen: every table key is an IntrinsicsX86.td intrinsic" awk 'NR==FNR{td[$1]=1;next} {k=$0; sub(/^swarog-table: /,"",k); gsub(/\./,"_",k); if(!(("x86_" k) in td)){print "dead key: " $0; n++}} END{exit n>0}' "$WORK/td_names.txt" "$WORK/table_keys.txt"
+  else skip "table/tblgen" "llvm-tblgen-18 or Intrinsics.td missing"; fi
+}
+
 for g in $GROUPS_RUN; do
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
+    sse4) run_sse4 ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

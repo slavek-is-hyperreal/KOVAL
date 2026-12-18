@@ -39,6 +39,15 @@ CPU2CHIP = {
     "znver2": "AMD_ZEN2",
 }
 
+# XED chips that predate RDTSCP (Intel Nehalem, AMD Family 10h): XED's chip
+# tables accept 0F 01 F9 everywhere, so the check is done here by encoding.
+NO_RDTSCP = {"I86", "I86FP", "I186", "I186FP", "I286REAL", "I286", "I2186FP",
+             "I386REAL", "I386", "I386FP", "I486REAL", "I486", "PENTIUMREAL",
+             "PENTIUM", "QUARK", "PENTIUMMMXREAL", "PENTIUMMMX", "ALLREAL",
+             "PENTIUMPRO", "PENTIUM2", "PENTIUM3", "PENTIUM4", "P4PRESCOTT",
+             "P4PRESCOTT_NOLAHF", "P4PRESCOTT_VTX", "MEROM", "PENRYN", "PENRYN_E",
+             "BONNELL", "SALTWELL"}
+
 # ---------------------------------------------------------------- source scan
 ASM_RE = re.compile(r'(?<![A-Za-z0-9_])(?:__asm__|__asm|asm)\s*(?:volatile|__volatile__|goto|inline|__inline__)?\s*(?:volatile|goto|inline)?\s*\(')
 RUST_RE = re.compile(r'(?<![A-Za-z0-9_])(?:global_asm|asm|naked_asm)!\s*[\(\{\[]')
@@ -121,6 +130,7 @@ def scan_binary(path, chip, allow, strict):
         allow = set(allow) | {"LONGMODE"}
     dis = run([XED, "-i", path, "-isa-set"]).split("\n")
     sec, sym = "?", "?"
+    has_bmi1 = "ERROR" not in run([XED, f"-{bits}", "-chip-check", chip, "-d", "c4e260f2c1"])
     cache, findings, total, notes = {}, [], 0, 0
     for l in dis:
         if l.startswith("# SECTION"):
@@ -139,12 +149,28 @@ def scan_binary(path, chip, allow, strict):
                 mnem = text.split()[1]
             if isa in allow or ext in allow:
                 continue
+            if mnem == "rdtscp" and chip in NO_RDTSCP:
+                findings.append((sym, sec, addr, "RDTSCP", "RDTSCP", text))
+                continue
+            # TZCNT is F3 0F BC; XED's chip tables accept it everywhere (it is
+            # `rep bsf` before BMI1), so BMI1 absence is probed with ANDN.
+            if mnem == "tzcnt" and not has_bmi1:
+                notes += 1
+                if not strict:
+                    continue
+                findings.append((sym, sec, addr, ext, isa, text))
+                continue
             if chip_valid(cache, chip, bits, (isa, mnem), hexb):
                 continue
-            # `rep bsf` is encoded like TZCNT; LLVM emits it for cttz-undef.
-            if mnem == "tzcnt" and not strict:
+            # TZCNT is F3 0F BC; on a CPU without BMI1 it executes as BSF, and
+            # LLVM deliberately emits it ("rep bsf") for cttz. The bytes cannot
+            # tell the compiler idiom from a hand-written tzcnt that relies on
+            # tzcnt(0) == width (which a pre-BMI CPU does not provide), so:
+            # default = counted and reported (never silent), --strict = finding.
+            if mnem == "tzcnt":
                 notes += 1
-                continue
+                if not strict:
+                    continue
             findings.append((sym, sec, addr, ext, isa, text))
     return total, findings, notes
 
@@ -155,7 +181,7 @@ def main():
     b = sub.add_parser("bin"); b.add_argument("file")
     b.add_argument("--cpu"); b.add_argument("--chip")
     b.add_argument("--allow", default="", help="comma list of ISA sets/extensions to accept")
-    b.add_argument("--strict", action="store_true", help="also flag TZCNT-encoded `rep bsf`")
+    b.add_argument("--strict", action="store_true", help="fail on every TZCNT-encoded instruction (F3 0F BC) when the chip lacks BMI1: use for anything that may contain hand-written asm")
     b.add_argument("--max", type=int, default=15)
     a = ap.parse_args()
     if a.mode == "src":
@@ -179,7 +205,10 @@ def main():
         print(f"  ... {len(f) - a.max} more")
     for (ext, isa), n in sorted(hist.items(), key=lambda kv: -kv[1]):
         print(f"  {n:6d} x ext={ext} isa={isa}")
-    extra = f" ({notes} TZCNT-as-rep-bsf ignored)" if notes else ""
+    extra = ""
+    if notes:
+        extra = (f" ({notes} TZCNT-encoded: counted as findings, --strict)" if a.strict else
+                 f" (NOTE: {notes} TZCNT-encoded (F3 0F BC) 'rep bsf' accepted as the LLVM idiom; use --strict for hand-written asm)")
     print(f"scan-asm bin: {os.path.basename(a.file)}: {total} instructions, {len(f)} outside chip {chip}{extra}")
     return 1 if f else 0
 

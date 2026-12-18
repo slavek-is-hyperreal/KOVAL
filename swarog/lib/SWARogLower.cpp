@@ -72,6 +72,18 @@ static cl::opt<bool> OptListClasses(
     "swarog-list-classes",
     cl::desc("Print the classification of every llvm.x86.* intrinsic and exit"),
     cl::init(false));
+static cl::opt<bool> OptListTable(
+    "swarog-list-table",
+    cl::desc("Print the key of every lowering-table entry and exit"),
+    cl::init(false));
+static cl::opt<bool> OptDbgDropNegations(
+    "swarog-debug-drop-negations", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: drop negated features (-sse, ...) on rewrite"),
+    cl::init(false));
+static cl::opt<bool> OptDbgDropModeFeatures(
+    "swarog-debug-drop-mode-features", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: drop retpoline/SLS/LVI/soft-float on rewrite"),
+    cl::init(false));
 static cl::opt<std::string> OptDbgKeepFeature(
     "swarog-debug-keep-feature", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: do not strip this feature"), cl::init(""));
@@ -147,9 +159,39 @@ bool targetFromMC(TargetInfo &T, StringRef CPU, StringRef FS, const Triple &TT,
   return true;
 }
 
-TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeatures,
+// RDTSCP is not an LLVM subtarget feature. Intel: every SSE4.2 CPU (Nehalem
+// and later; Core 2 and Pentium M lack it). AMD: Family 10h and later. K8 is
+// treated as lacking it (conservative: an error, never a wrong lowering).
+bool hasRdtscp(const TargetInfo &T) {
+  if (T.has("rdtscp") || T.has("sse4.2") || T.has("sse4a"))
+    return true;
+  static const char *Amd[] = {"amdfam10", "barcelona", "btver1", "btver2",
+                              "bdver1",   "bdver2",    "bdver3", "bdver4",
+                              "znver1",   "znver2",    "znver3", "znver4"};
+  for (const char *C : Amd)
+    if (T.CPU == C)
+      return true;
+  return false;
+}
+
+TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
                       const Module &M, StringSet<> *AllKnown = nullptr) {
   TargetInfo T;
+  // "+rdtscp" is our synthetic feature (LLVM does not know it): strip it.
+  bool ExplicitRdtscp = false;
+  std::vector<std::string> Kept;
+  {
+    SmallVector<StringRef, 16> Parts;
+    ExplicitFeaturesIn.split(Parts, ',', -1, false);
+    for (StringRef P : Parts) {
+      if (P == "+rdtscp" || P == "rdtscp")
+        ExplicitRdtscp = true;
+      else
+        Kept.push_back(P.str());
+    }
+  }
+  std::string ExplicitStr = join(Kept, ",");
+  StringRef ExplicitFeatures = ExplicitStr;
   Triple TT(M.getTargetTriple());
   if (TT.getArch() != Triple::x86 && TT.getArch() != Triple::x86_64)
     TT = Triple("x86_64-unknown-linux-gnu");
@@ -169,6 +211,10 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeatures,
     if (T.has("sse3") || T.has("sse"))
       T.Features.insert("sse2");
   }
+  if (AllKnown)
+    AllKnown->insert("rdtscp");
+  if (ExplicitRdtscp || hasRdtscp(T))
+    T.Features.insert("rdtscp");
   T.finish();
   return T;
 }
@@ -277,6 +323,9 @@ const Rule Rules[] = {
     {"clflushopt", Cls::OptIn, "clflushopt", "clflush-nop", "clflushopt would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
     {"clwb", Cls::OptIn, "clwb", "clflush-nop", "clwb would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
     {"aesni.", Cls::OptIn, "aes", "aes-table", "software AES (table based) is not constant time"},
+    // LLVM has no RDTSCP feature bit; "rdtscp" is a synthetic feature derived by
+    // hasRdtscp() below (CPUID: Nehalem and later, AMD Family 10h and later).
+    {"rdtscp", Cls::OptIn, "rdtscp", "rdtscp-lfence", "rdtscp would become 'lfence; rdtsc' and the processor id (IA32_TSC_AUX) would read as 0; the instruction is not atomic with the lfence"},
     // ---- native only on targets that have the feature ----------------------
     {"cldemote", Cls::Native, "cldemote", "", "hint"},
     {"sse2.clflush", Cls::Native, "sse2", "", ""},
@@ -326,7 +375,7 @@ const Rule Rules[] = {
     {"cast.", Cls::Native, "", "", ""},
     {"seh.", Cls::Native, "", "", ""},
     {"int", Cls::Native, "", "", ""},
-    {"rdtsc", Cls::Native, "", "", ""}, // also rdtscp: LLVM has no feature bit for it
+    {"rdtsc", Cls::Native, "", "", ""}, // rdtscp is classified above
     {"rdpmc", Cls::Native, "", "", ""},
     {"wbinvd", Cls::Native, "", "", ""},
 };
@@ -350,6 +399,7 @@ struct Ctx {
   CallInst &CI;
   const TargetInfo &T;
   Module &M;
+  std::string Err; // set by a lowering that cannot handle this call
   Value *arg(unsigned I) { return CI.getArgOperand(I); }
   LLVMContext &C() { return M.getContext(); }
 };
@@ -776,34 +826,6 @@ Value *lowerGather(Ctx &X) {
   return shuf(B, R, Constant::getNullValue(R->getType()), M);
 }
 
-Value *lowerVperm2i128(Ctx &X) {
-  IRBuilder<> &B = X.B;
-  auto *Imm = dyn_cast<ConstantInt>(X.arg(2));
-  if (!Imm)
-    report_fatal_error("swarog: vperm2i128 immediate must be constant");
-  Value *A = X.arg(0), *Bv = X.arg(1);
-  unsigned Ctl = Imm->getZExtValue();
-  // Treat as <4 x i64>: sel 0=a.lo 1=a.hi 2=b.lo 3=b.hi
-  SmallVector<int, 4> M;
-  for (unsigned H = 0; H < 2; ++H) {
-    unsigned C = (Ctl >> (4 * H)) & 0xF;
-    unsigned Sel = C & 3;
-    M.push_back(Sel * 2);
-    M.push_back(Sel * 2 + 1);
-  }
-  Value *R = shuf(B, A, Bv, M);
-  bool ZLo = Ctl & 0x8, ZHi = Ctl & 0x80;
-  if (!ZLo && !ZHi)
-    return R;
-  SmallVector<int, 4> M2;
-  for (unsigned H = 0; H < 2; ++H) {
-    bool Z = H == 0 ? ZLo : ZHi;
-    for (unsigned I = 0; I < 2; ++I)
-      M2.push_back(Z ? 4 : (int)(H * 2 + I));
-  }
-  return shuf(B, R, Constant::getNullValue(R->getType()), M2);
-}
-
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
 Value *lowerFMax(Ctx &X, bool Max) {
   IRBuilder<> &B = X.B;
@@ -861,28 +883,361 @@ Value *lowerCvtPs2Ph(Ctx &X) {
   return shuf(B, I, Constant::getNullValue(I->getType()), M);
 }
 
-Value *lowerCvtPh2Ps(Ctx &X) {
-  IRBuilder<> &B = X.B;
-  Value *A = X.arg(0); // <8 x i16>
-  unsigned N = asVec(X.CI.getType())->getNumElements();
-  Value *Src = A;
-  if (N == 4) {
-    SmallVector<int, 4> M = {0, 1, 2, 3};
-    Src = shuf(B, A, A, M);
+// ---------------------------------------------------------------------------
+// SSE4.1 / SSE4.2 lowerings (stage 2)
+// ---------------------------------------------------------------------------
+bool constImm(Ctx &X, unsigned Idx, const char *What, uint64_t &V) {
+  if (auto *C = dyn_cast<ConstantInt>(X.arg(Idx))) {
+    V = C->getZExtValue();
+    return true;
   }
-  Value *H = B.CreateBitCast(Src, vty(Type::getHalfTy(X.C()), N));
-  return B.CreateFPExt(H, vty(B.getFloatTy(), N));
+  X.Err = std::string(What) + ": the immediate operand must be a compile-time constant";
+  return false;
 }
 
-// fma family: a*b+c with sign variants.
-Value *lowerFmaPacked(Ctx &X, bool NegMul, bool NegAdd) {
+// blendvps/blendvpd: the sign bit of each mask element picks b, else a.
+Value *lowerBlendvFp(Ctx &X) {
   IRBuilder<> &B = X.B;
-  Value *A = X.arg(0), *Bv = X.arg(1), *C = X.arg(2);
-  if (NegMul)
-    A = B.CreateFNeg(A);
-  if (NegAdd)
-    C = B.CreateFNeg(C);
-  return B.CreateIntrinsic(Intrinsic::fma, {A->getType()}, {A, Bv, C});
+  Value *A = X.arg(0), *Bv = X.arg(1), *M = X.arg(2);
+  FixedVectorType *VT = asVec(M->getType());
+  Value *I = B.CreateBitCast(
+      M, vty(B.getIntNTy(VT->getScalarSizeInBits()), VT->getNumElements()));
+  Value *Neg = B.CreateICmpSLT(I, Constant::getNullValue(I->getType()));
+  return B.CreateSelect(Neg, Bv, A);
+}
+
+// dpps: products selected by imm[7:4] (others are +0.0), summed as
+// ((p0 + p1) + (p2 + p3)) (Intel SDM order), written to the elements selected
+// by imm[3:0], the others become +0.0.
+Value *lowerDpps(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  if (!constImm(X, 2, "dpps", Imm))
+    return nullptr;
+  Value *A = X.arg(0), *Bv = X.arg(1);
+  Value *P = B.CreateFMul(A, Bv);
+  Value *Pm[4];
+  for (unsigned I = 0; I < 4; ++I) {
+    Value *E = B.CreateExtractElement(P, B.getInt32(I));
+    Pm[I] = (Imm >> (4 + I)) & 1 ? E : ConstantFP::get(B.getFloatTy(), 0.0);
+  }
+  Value *S = B.CreateFAdd(B.CreateFAdd(Pm[0], Pm[1]), B.CreateFAdd(Pm[2], Pm[3]));
+  Value *R = Constant::getNullValue(A->getType());
+  for (unsigned I = 0; I < 4; ++I)
+    if ((Imm >> I) & 1)
+      R = B.CreateInsertElement(R, S, B.getInt32(I));
+  return R;
+}
+
+Value *lowerDppd(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  if (!constImm(X, 2, "dppd", Imm))
+    return nullptr;
+  Value *A = X.arg(0), *Bv = X.arg(1);
+  Value *P = B.CreateFMul(A, Bv);
+  Value *Pm[2];
+  for (unsigned I = 0; I < 2; ++I) {
+    Value *E = B.CreateExtractElement(P, B.getInt32(I));
+    Pm[I] = (Imm >> (4 + I)) & 1 ? E : ConstantFP::get(B.getDoubleTy(), 0.0);
+  }
+  Value *S = B.CreateFAdd(Pm[0], Pm[1]);
+  Value *R = Constant::getNullValue(A->getType());
+  for (unsigned I = 0; I < 2; ++I)
+    if ((Imm >> I) & 1)
+      R = B.CreateInsertElement(R, S, B.getInt32(I));
+  return R;
+}
+
+// insertps: dst = a; dst[imm[5:4]] = b[imm[7:6]]; elements in imm[3:0] zeroed.
+Value *lowerInsertps(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  if (!constImm(X, 2, "insertps", Imm))
+    return nullptr;
+  Value *A = X.arg(0), *Bv = X.arg(1);
+  Value *E = B.CreateExtractElement(Bv, B.getInt32((Imm >> 6) & 3));
+  Value *R = B.CreateInsertElement(A, E, B.getInt32((Imm >> 4) & 3));
+  for (unsigned I = 0; I < 4; ++I)
+    if ((Imm >> I) & 1)
+      R = B.CreateInsertElement(R, ConstantFP::get(B.getFloatTy(), 0.0), B.getInt32(I));
+  return R;
+}
+
+// phminposuw: r[0] = min (unsigned), r[1] = index of the first minimum, rest 0.
+Value *lowerPhminposuw(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *A = X.arg(0);
+  Value *M = B.CreateIntMinReduce(A, /*IsSigned=*/false);
+  Value *Eq = B.CreateICmpEQ(A, B.CreateVectorSplat(8, M));
+  Value *Bits = B.CreateZExt(B.CreateBitCast(Eq, B.getInt8Ty()), B.getInt32Ty());
+  Value *Idx = B.CreateIntrinsic(Intrinsic::cttz, {B.getInt32Ty()}, {Bits, B.getTrue()});
+  Value *R = Constant::getNullValue(A->getType());
+  R = B.CreateInsertElement(R, M, B.getInt32(0));
+  return B.CreateInsertElement(R, B.CreateTrunc(Idx, B.getInt16Ty()), B.getInt32(1));
+}
+
+// ptest: z = ((a & b) == 0), c = ((~a & b) == 0), nzc = !z && !c.
+Value *lowerPtest(Ctx &X, int Kind) {
+  IRBuilder<> &B = X.B;
+  Type *I128 = B.getIntNTy(128);
+  Value *A = B.CreateBitCast(X.arg(0), I128), *Bv = B.CreateBitCast(X.arg(1), I128);
+  Value *Z = B.CreateICmpEQ(B.CreateAnd(A, Bv), ConstantInt::get(I128, 0));
+  Value *C = B.CreateICmpEQ(B.CreateAnd(B.CreateNot(A), Bv), ConstantInt::get(I128, 0));
+  Value *R = Kind == 0 ? Z : Kind == 1 ? C : B.CreateAnd(B.CreateNot(Z), B.CreateNot(C));
+  return B.CreateZExt(R, B.getInt32Ty());
+}
+
+// round.ss/sd(a, b, imm): lowest element = round(b[0]), the rest from a.
+Value *lowerRoundScalar(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *A = X.arg(0), *Bv = X.arg(1);
+  // Reuse the packed rounding on b and take its element 0.
+  Value *Rounded = nullptr;
+  {
+    auto *Imm = dyn_cast<ConstantInt>(X.arg(2));
+    if (!Imm) {
+      X.Err = "round: the immediate operand must be a compile-time constant";
+      return nullptr;
+    }
+    unsigned V = Imm->getZExtValue();
+    Intrinsic::ID ID;
+    if (V & 4)
+      ID = (V & 8) ? Intrinsic::nearbyint : Intrinsic::rint;
+    else
+      switch (V & 3) {
+      case 0: ID = Intrinsic::roundeven; break;
+      case 1: ID = Intrinsic::floor; break;
+      case 2: ID = Intrinsic::ceil; break;
+      default: ID = Intrinsic::trunc; break;
+      }
+    Value *E = B.CreateExtractElement(Bv, B.getInt32(0));
+    Rounded = B.CreateUnaryIntrinsic(ID, E);
+  }
+  return B.CreateInsertElement(A, Rounded, B.getInt32(0));
+}
+
+// ---- CRC32C (Castagnoli, reflected polynomial 0x82F63B78) ------------------
+// The instruction does not invert; it is the raw table step, byte by byte
+// from the least significant byte of the operand.
+Value *crcTable(Ctx &X) {
+  Module &M = X.M;
+  if (GlobalVariable *G = M.getGlobalVariable("swarog.crc32c.table", true))
+    return G;
+  std::vector<uint32_t> Tab(256);
+  for (uint32_t I = 0; I < 256; ++I) {
+    uint32_t C = I;
+    for (int K = 0; K < 8; ++K)
+      C = (C & 1) ? (C >> 1) ^ 0x82F63B78u : C >> 1;
+    Tab[I] = C;
+  }
+  Constant *Init = ConstantDataArray::get(M.getContext(), ArrayRef<uint32_t>(Tab));
+  auto *G = new GlobalVariable(M, Init->getType(), /*isConstant=*/true,
+                               GlobalValue::PrivateLinkage, Init,
+                               "swarog.crc32c.table");
+  G->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
+  G->setAlignment(Align(4));
+  return G;
+}
+
+Value *lowerCrc32(Ctx &X, unsigned Bytes, bool Wide) {
+  IRBuilder<> &B = X.B;
+  Type *I32 = B.getInt32Ty();
+  Value *Tab = crcTable(X);
+  Value *Crc = X.arg(0);
+  if (Wide)
+    Crc = B.CreateTrunc(Crc, I32);
+  Value *Data = X.arg(1);
+  for (unsigned I = 0; I < Bytes; ++I) {
+    Value *Byte = I ? B.CreateLShr(Data, ConstantInt::get(Data->getType(), 8 * I)) : Data;
+    Byte = B.CreateZExtOrTrunc(B.CreateTrunc(Byte, B.getInt8Ty()), I32);
+    Value *Idx = B.CreateAnd(B.CreateXor(Crc, Byte), ConstantInt::get(I32, 255));
+    Value *Ptr = B.CreateInBoundsGEP(ArrayType::get(I32, 256), Tab, {B.getInt32(0), Idx});
+    Value *Ent = B.CreateAlignedLoad(I32, Ptr, Align(4));
+    Crc = B.CreateXor(Ent, B.CreateLShr(Crc, ConstantInt::get(I32, 8)));
+  }
+  return Wide ? B.CreateZExt(Crc, B.getInt64Ty()) : Crc;
+}
+
+// ---- pcmpistr[im] / pcmpestr[im] -------------------------------------------
+// The whole string-compare family is implemented, driven by the immediate
+// (all 128 combinations of element format, aggregation, polarity and output
+// selection). The core is an internal helper function per (imm[5:0], implicit
+// or explicit lengths); it returns IntRes2 in bits [15:0], (la < n) in bit 16
+// and (lb < n) in bit 17. Per Intel SDM vol. 2 "PCMPISTRI/PCMPESTRI".
+Function *pcmpstrHelper(Ctx &X, unsigned Imm6, bool Explicit) {
+  Module &M = X.M;
+  std::string Name = std::string("swarog.pcmpstr.") + (Explicit ? "e." : "i.") +
+                     utostr(Imm6);
+  if (Function *F = M.getFunction(Name))
+    return F;
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  Type *V16 = FixedVectorType::get(Type::getInt8Ty(C), 16);
+  FunctionType *FT = FunctionType::get(I32, {V16, I32, V16, I32}, false);
+  Function *F = Function::Create(FT, GlobalValue::InternalLinkage, Name, &M);
+  F->addFnAttr(Attribute::NoUnwind);
+  F->addFnAttr(Attribute::WillReturn);
+  F->addFnAttr(Attribute::NoRecurse);
+  F->setDoesNotAccessMemory();
+  BasicBlock *BB = BasicBlock::Create(C, "entry", F);
+  IRBuilder<> B(BB);
+
+  bool Words = Imm6 & 1, Signed = Imm6 & 2;
+  unsigned Agg = (Imm6 >> 2) & 3, Pol = (Imm6 >> 4) & 3;
+  unsigned N = Words ? 8 : 16;
+  IntegerType *ET = B.getIntNTy(Words ? 16 : 8);
+  FixedVectorType *VT = vty(ET, N);
+  FixedVectorType *MT = vty(B.getInt1Ty(), N);
+  auto It = F->arg_begin();
+  Value *A = B.CreateBitCast(&*It++, VT);
+  Value *La = &*It++;
+  Value *Bv = B.CreateBitCast(&*It++, VT);
+  Value *Lb = &*It++;
+
+  auto Len = [&](Value *Vec, Value *Raw) -> Value * {
+    if (Explicit) {
+      Value *R = B.CreateSExt(Raw, B.getInt64Ty());
+      Value *Abs = B.CreateSelect(B.CreateICmpSLT(R, B.getInt64(0)), B.CreateNeg(R), R);
+      Value *Cl = B.CreateBinaryIntrinsic(Intrinsic::umin, Abs, B.getInt64(N));
+      return B.CreateTrunc(Cl, I32);
+    }
+    Value *Z = B.CreateICmpEQ(Vec, Constant::getNullValue(VT));
+    Value *Bits = B.CreateZExt(B.CreateBitCast(Z, B.getIntNTy(N)), I32);
+    Bits = B.CreateOr(Bits, ConstantInt::get(I32, 1u << N));
+    return B.CreateIntrinsic(Intrinsic::cttz, {I32}, {Bits, B.getFalse()});
+  };
+  Value *LA = Len(A, La), *LB = Len(Bv, Lb);
+  SmallVector<Constant *, 16> Iota;
+  for (unsigned I = 0; I < N; ++I)
+    Iota.push_back(ConstantInt::get(ET, I));
+  Constant *IotaV = ConstantVector::get(Iota);
+  Value *Av = B.CreateICmpULT(IotaV, B.CreateVectorSplat(N, B.CreateTrunc(LA, ET)));
+  Value *Bval = B.CreateICmpULT(IotaV, B.CreateVectorSplat(N, B.CreateTrunc(LB, ET)));
+  Value *AllTrue = Constant::getAllOnesValue(MT);
+  Value *R = Constant::getNullValue(MT);
+
+  switch (Agg) {
+  case 0: // equal any
+    for (unsigned I = 0; I < N; ++I) {
+      Value *Ai = B.CreateExtractElement(A, B.getInt32(I));
+      Value *Eq = B.CreateICmpEQ(Bv, B.CreateVectorSplat(N, Ai));
+      Eq = B.CreateAnd(Eq, Bval);
+      Value *AiValid = B.CreateICmpULT(B.getInt32(I), LA);
+      R = B.CreateOr(R, B.CreateSelect(AiValid, Eq, Constant::getNullValue(MT)));
+    }
+    break;
+  case 1: // ranges: pairs (lo, hi) in a
+    for (unsigned P = 0; P < N / 2; ++P) {
+      Value *Lo = B.CreateVectorSplat(N, B.CreateExtractElement(A, B.getInt32(2 * P)));
+      Value *Hi = B.CreateVectorSplat(N, B.CreateExtractElement(A, B.getInt32(2 * P + 1)));
+      Value *Ge = Signed ? B.CreateICmpSGE(Bv, Lo) : B.CreateICmpUGE(Bv, Lo);
+      Value *Le = Signed ? B.CreateICmpSLE(Bv, Hi) : B.CreateICmpULE(Bv, Hi);
+      Value *T = B.CreateAnd(B.CreateAnd(Ge, Le), Bval);
+      Value *PValid = B.CreateICmpULT(B.getInt32(2 * P + 1), LA); // lo and hi valid
+      R = B.CreateOr(R, B.CreateSelect(PValid, T, Constant::getNullValue(MT)));
+    }
+    break;
+  case 2: { // equal each: both invalid -> true, one invalid -> false
+    Value *Eq = B.CreateAnd(B.CreateAnd(B.CreateICmpEQ(A, Bv), Av), Bval);
+    Value *BothBad = B.CreateAnd(B.CreateNot(Av), B.CreateNot(Bval));
+    R = B.CreateOr(Eq, BothBad);
+    break;
+  }
+  case 3: { // equal ordered: a is a needle searched in b
+    R = AllTrue;
+    Value *ZeroV = Constant::getNullValue(VT);
+    Value *ZeroM = Constant::getNullValue(MT);
+    for (unsigned K = 0; K < N; ++K) {
+      SmallVector<int, 16> Sh;
+      SmallVector<Constant *, 16> OutOfRange;
+      for (unsigned J = 0; J < N; ++J) {
+        Sh.push_back(J + K < N ? (int)(J + K) : (int)N);
+        OutOfRange.push_back(ConstantInt::getBool(C, J + K >= N));
+      }
+      Value *Bs = shuf(B, Bv, ZeroV, Sh);
+      Value *Bvs = shuf(B, Bval, ZeroM, Sh);
+      Value *Ak = B.CreateExtractElement(A, B.getInt32(K));
+      Value *T = B.CreateAnd(B.CreateICmpEQ(Bs, B.CreateVectorSplat(N, Ak)), Bvs);
+      T = B.CreateOr(T, ConstantVector::get(OutOfRange));
+      Value *AkValid = B.CreateICmpULT(B.getInt32(K), LA);
+      R = B.CreateAnd(R, B.CreateSelect(AkValid, T, AllTrue));
+    }
+    break;
+  }
+  }
+  if (Pol == 1)
+    R = B.CreateXor(R, AllTrue);
+  else if (Pol == 3)
+    R = B.CreateXor(R, Bval);
+  Value *Mask = B.CreateZExt(B.CreateBitCast(R, B.getIntNTy(N)), I32);
+  Value *FA = B.CreateShl(B.CreateZExt(B.CreateICmpNE(LA, B.getInt32(N)), I32), 16);
+  Value *FB = B.CreateShl(B.CreateZExt(B.CreateICmpNE(LB, B.getInt32(N)), I32), 17);
+  B.CreateRet(B.CreateOr(B.CreateOr(Mask, FA), FB));
+  return F;
+}
+
+// Out: 'i' index (ECX), 'm' mask (XMM0), or a flag: 'a' 'c' 'o' 's' 'z'.
+Value *lowerPcmpstr(Ctx &X, bool Explicit, char Out) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  const char *What = Explicit ? "pcmpestr" : "pcmpistr";
+  if (!constImm(X, Explicit ? 4 : 2, What, Imm))
+    return nullptr;
+  if (Imm & 0x80) {
+    X.Err = std::string(What) + ": imm8 bit 7 is reserved (mode 0x" + utohexstr(Imm) +
+            " is not implemented)";
+    return nullptr;
+  }
+  bool Words = Imm & 1;
+  unsigned N = Words ? 8 : 16;
+  Function *H = pcmpstrHelper(X, Imm & 0x3F, Explicit);
+  Value *Z = B.getInt32(0);
+  Value *Packed = Explicit ? B.CreateCall(H, {X.arg(0), X.arg(1), X.arg(2), X.arg(3)})
+                           : B.CreateCall(H, {X.arg(0), Z, X.arg(1), Z});
+  Type *I32 = B.getInt32Ty();
+  Value *Res2 = B.CreateAnd(Packed, B.getInt32((1u << N) - 1));
+  Value *Nz = B.CreateICmpNE(Res2, Z);
+  switch (Out) {
+  case 'i': {
+    if (!(Imm & 0x40)) {
+      Value *S = B.CreateOr(Res2, B.getInt32(1u << N));
+      return B.CreateIntrinsic(Intrinsic::cttz, {I32}, {S, B.getFalse()});
+    }
+    Value *Lz = B.CreateIntrinsic(Intrinsic::ctlz, {I32}, {Res2, B.getTrue()});
+    return B.CreateSelect(Nz, B.CreateSub(B.getInt32(31), Lz), B.getInt32(N));
+  }
+  case 'm': {
+    if (!(Imm & 0x40))
+      return B.CreateBitCast(B.CreateZExt(Res2, B.getIntNTy(128)), vty(B.getInt8Ty(), 16));
+    Value *Bits = B.CreateBitCast(B.CreateTrunc(Res2, B.getIntNTy(N)), vty(B.getInt1Ty(), N));
+    Value *Ext = B.CreateSExt(Bits, vty(Words ? B.getInt16Ty() : B.getInt8Ty(), N));
+    return B.CreateBitCast(Ext, vty(B.getInt8Ty(), 16));
+  }
+  case 'c': return B.CreateZExt(Nz, I32);
+  case 'o': return B.CreateAnd(Res2, B.getInt32(1));
+  case 's': return B.CreateAnd(B.CreateLShr(Packed, B.getInt32(16)), B.getInt32(1));
+  case 'z': return B.CreateAnd(B.CreateLShr(Packed, B.getInt32(17)), B.getInt32(1));
+  case 'a': {
+    Value *LbFull = B.CreateICmpEQ(B.CreateAnd(B.CreateLShr(Packed, B.getInt32(17)), B.getInt32(1)), Z);
+    return B.CreateZExt(B.CreateAnd(B.CreateNot(Nz), LbFull), I32);
+  }
+  }
+  llvm_unreachable("bad pcmpstr output kind");
+}
+
+// rdtscp (opt-in "rdtscp-lfence"): lfence; rdtsc, processor id (aux) = 0.
+Value *lowerRdtscp(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  if (!X.T.has("sse2")) {
+    X.Err = "rdtscp-lfence needs LFENCE (SSE2)";
+    return nullptr;
+  }
+  B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_sse2_lfence));
+  Value *Tsc = B.CreateCall(Intrinsic::getDeclaration(&X.M, Intrinsic::x86_rdtsc));
+  Value *S = PoisonValue::get(X.CI.getType());
+  S = B.CreateInsertValue(S, Tsc, 0);
+  return B.CreateInsertValue(S, B.getInt32(0), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -986,7 +1341,6 @@ StringMap<Entry> &table() {
     for (const char *E : {"ps", "pd", "d", "q"})
       for (const char *W : {"", ".256"})
         Add((Twine("avx2.gather.") + I + "." + E + W).str(), lowerGather);
-  Add("avx2.vperm2i128", lowerVperm2i128);
   // AVX1 (only when the target is below AVX)
   for (const char *S : {"ps.256", "pd.256"}) {
     Add((Twine("avx.max.") + S).str(), [](Ctx &X) { return lowerFMax(X, true); });
@@ -994,18 +1348,45 @@ StringMap<Entry> &table() {
     Add((Twine("avx.round.") + S).str(), lowerRound);
   }
   Add("avx.cvt.ps2dq.256", lowerCvtPs2Dq256);
-  // F16C
+  // F16C (vcvtps2ph only; vcvtph2ps is generic IR)
   Add("vcvtps2ph.128", lowerCvtPs2Ph);
   Add("vcvtps2ph.256", lowerCvtPs2Ph);
-  Add("vcvtph2ps.128", lowerCvtPh2Ps);
-  Add("vcvtph2ps.256", lowerCvtPh2Ps);
-  // FMA (packed). Scalar variants are emitted by clang as llvm.fma already.
-  for (const char *S : {"ps", "pd", "ps.256", "pd.256"}) {
-    Add((Twine("fma.vfmadd.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, false, false); });
-    Add((Twine("fma.vfmsub.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, false, true); });
-    Add((Twine("fma.vfnmadd.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, true, false); });
-    Add((Twine("fma.vfnmsub.") + S).str(), [](Ctx &X) { return lowerFmaPacked(X, true, true); });
+  // FMA: clang emits llvm.fma / fmuladd for all FMA3 intrinsics (the old
+  // llvm.x86.fma.vfmadd.* names no longer exist); fmuladd is handled in run().
+  // F16C vcvtph2ps is generic IR (fpext) in LLVM 18.
+  // ---- SSE4.1 (stage 2): the intrinsics clang still emits as llvm.x86.sse41.*
+  Add("sse41.pblendvb", lowerPblendvb);
+  Add("sse41.blendvps", lowerBlendvFp);
+  Add("sse41.blendvpd", lowerBlendvFp);
+  Add("sse41.dpps", lowerDpps);
+  Add("sse41.dppd", lowerDppd);
+  Add("sse41.insertps", lowerInsertps);
+  Add("sse41.mpsadbw", lowerMpsadbw);
+  Add("sse41.packusdw", [](Ctx &X) { return lowerPack(X, true); });
+  Add("sse41.phminposuw", lowerPhminposuw);
+  Add("sse41.ptestz", [](Ctx &X) { return lowerPtest(X, 0); });
+  Add("sse41.ptestc", [](Ctx &X) { return lowerPtest(X, 1); });
+  Add("sse41.ptestnzc", [](Ctx &X) { return lowerPtest(X, 2); });
+  Add("sse41.round.ps", lowerRound);
+  Add("sse41.round.pd", lowerRound);
+  Add("sse41.round.ss", lowerRoundScalar);
+  Add("sse41.round.sd", lowerRoundScalar);
+  // ---- SSE4.2 (stage 2)
+  Add("sse42.crc32.32.8", [](Ctx &X) { return lowerCrc32(X, 1, false); });
+  Add("sse42.crc32.32.16", [](Ctx &X) { return lowerCrc32(X, 2, false); });
+  Add("sse42.crc32.32.32", [](Ctx &X) { return lowerCrc32(X, 4, false); });
+  Add("sse42.crc32.64.64", [](Ctx &X) { return lowerCrc32(X, 8, true); });
+  for (bool E : {false, true}) {
+    const char *P = E ? "sse42.pcmpestr" : "sse42.pcmpistr";
+    for (char O : {'i', 'a', 'c', 'o', 's', 'z', 'm'}) {
+      // pcmpistri128 (index), pcmpistrm128 (mask), pcmpistri{a,c,o,s,z}128 (flags)
+      std::string Suffix = O == 'i' ? "i" : O == 'm' ? "m" : std::string("i") + O;
+      Add((Twine(P) + Suffix + "128").str(),
+          [E, O](Ctx &X) { return lowerPcmpstr(X, E, O); });
+    }
   }
+  // RDTSCP (opt-in "rdtscp-lfence")
+  Add("rdtscp", lowerRdtscp);
   // ---- non-SIMD (stage 1) ---------------------------------------------------
   // RTM (opt-in "rtm-abort"): no transaction ever starts. xbegin reports an
   // abort with status 0 ("abort, cause unspecified, do not retry"), so the
@@ -1033,21 +1414,66 @@ StringMap<Entry> &table() {
 }
 
 // ---------------------------------------------------------------------------
-// Attribute rewriting: target-cpu / target-features become EXACTLY the target.
+// Attribute rewriting. The function's target-features become
+//   (the function's ISA features that the target has)
+//   + (the function's mode/mitigation features, kept verbatim)
+//   + (the function's negations, kept verbatim)
+// and target-cpu becomes the target CPU. An ISA feature the target lacks is
+// never added or kept; a negation is never dropped (-sse, -x87, ...).
 // ---------------------------------------------------------------------------
-void rewriteAttributes(Function &F, const TargetInfo &T) {
-  std::vector<std::string> Out;
-  for (const std::string &Name : T.Sorted)
-    Out.push_back("+" + Name);
-  // Mutation-test hook only.
-  if (!OptDbgKeepFeature.empty() && !T.has(OptDbgKeepFeature)) {
-    SmallVector<StringRef, 32> Parts;
-    F.getFnAttribute("target-features").getValueAsString().split(Parts, ',');
-    for (StringRef P : Parts)
-      if (P.size() > 1 && P[0] == '+' && P.drop_front() == OptDbgKeepFeature)
-        Out.push_back(P.str());
+// Mode / mitigation / tuning-policy features: not instruction sets, so they
+// are not subject to the target's ISA set.
+bool isModeFeature(StringRef F) {
+  return F.starts_with("retpoline") || F.starts_with("harden-sls") ||
+         F.starts_with("lvi-") || F == "soft-float" || F.starts_with("prefer-");
+}
+
+struct FnFeatures {
+  std::vector<std::string> Pos;
+  std::vector<std::string> Neg;
+};
+
+FnFeatures parseFnFeatures(const Function &F) {
+  FnFeatures R;
+  SmallVector<StringRef, 32> Parts;
+  F.getFnAttribute("target-features").getValueAsString().split(Parts, ',', -1, false);
+  for (StringRef P : Parts) {
+    if (P.size() > 1 && P[0] == '+')
+      R.Pos.push_back(P.drop_front().str());
+    else if (P.size() > 1 && P[0] == '-')
+      R.Neg.push_back(P.drop_front().str());
   }
-  F.addFnAttr("target-features", join(Out, ","));
+  return R;
+}
+
+std::string rewrittenFeatures(const FnFeatures &FF, const TargetInfo &T) {
+  StringSet<> Negated;
+  for (const std::string &N : FF.Neg)
+    Negated.insert(N);
+  std::vector<std::string> Out;
+  StringSet<> Seen;
+  for (const std::string &P : FF.Pos) {
+    bool Keep = (isModeFeature(P) && !OptDbgDropModeFeatures) ||
+                (!isModeFeature(P) && T.has(P) && !Negated.count(P));
+    // Mutation-test hook only.
+    if (!Keep && !OptDbgKeepFeature.empty() && P == OptDbgKeepFeature)
+      Keep = true;
+    if (Keep && Seen.insert(P).second)
+      Out.push_back("+" + P);
+  }
+  llvm::sort(Out);
+  std::vector<std::string> Negs;
+  for (const std::string &N : FF.Neg)
+    if (!OptDbgDropNegations && Seen.insert("-" + N).second)
+      Negs.push_back("-" + N);
+  llvm::sort(Negs);
+  Out.insert(Out.end(), Negs.begin(), Negs.end()); // negations last: they win
+  return join(Out, ",");
+}
+
+void rewriteAttributes(Function &F, const TargetInfo &T) {
+  FnFeatures FF = parseFnFeatures(F);
+  F.addFnAttr("target-features", rewrittenFeatures(FF, T));
   F.addFnAttr("target-cpu", T.CPU);
 }
 
@@ -1154,8 +1580,18 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       listClasses(T, Known);
       return PreservedAnalyses::all();
     }
+    if (OptListTable) {
+      std::vector<std::string> Keys;
+      for (auto &KV : table())
+        Keys.push_back(KV.getKey().str());
+      llvm::sort(Keys);
+      for (const std::string &K : Keys)
+        errs() << "swarog-table: " << K << "\n";
+      return PreservedAnalyses::all();
+    }
     bool Changed = false;
     auto &Tab = table();
+    std::map<std::string, TargetInfo> EffCache;
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
 
@@ -1171,21 +1607,35 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     for (Function &F : M) {
       if (F.isDeclaration())
         continue;
-      bool HadFMA = false;
-      {
-        SmallVector<StringRef, 32> Parts;
-        F.getFnAttribute("target-features").getValueAsString().split(Parts, ',');
-        for (StringRef P : Parts)
-          if (P == "+fma")
-            HadFMA = true;
+      FnFeatures FF = parseFnFeatures(F);
+      bool HadFMA = llvm::is_contained(FF.Pos, "fma");
+      // Effective target of THIS function: the target CPU minus the function's
+      // own negations (-mno-sse, ...), so a lowering never picks a rung the
+      // function was compiled without.
+      const TargetInfo *TFp = &T;
+      if (!FF.Neg.empty()) {
+        std::vector<std::string> Ng = FF.Neg;
+        llvm::sort(Ng);
+        std::string Key = join(Ng, ",");
+        auto Itf = EffCache.find(Key);
+        if (Itf == EffCache.end()) {
+          std::string Fs = Feats;
+          for (const std::string &N : Ng)
+            Fs += (Fs.empty() ? "-" : ",-") + N;
+          Itf = EffCache.emplace(Key, makeTarget(T.CPU, Fs, M)).first;
+          if (T.has("rdtscp"))
+            Itf->second.Features.insert("rdtscp");
+        }
+        TFp = &Itf->second;
       }
+      const TargetInfo &TF = *TFp;
       SmallVector<CallInst *, 16> Calls;
       for (BasicBlock &BB : F)
         for (Instruction &I : BB)
           if (auto *CI = dyn_cast<CallInst>(&I))
             if (Function *Callee = CI->getCalledFunction())
               if (Callee->getName().starts_with("llvm.x86.") ||
-                  (HadFMA && !T.has("fma") &&
+                  (HadFMA && !TF.has("fma") &&
                    Callee->getIntrinsicID() == Intrinsic::fmuladd))
                 Calls.push_back(CI);
       for (CallInst *CI : Calls) {
@@ -1211,7 +1661,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         auto It = Tab.find(Name);
         bool HasImpl = It != Tab.end();
-        bool FeatOK = !R->Feature[0] || T.has(R->Feature);
+        bool FeatOK = !R->Feature[0] || TF.has(R->Feature);
         if (FeatOK && !(HasImpl && OptLowerAll))
           continue; // legal on the target: stays a native instruction
         if (!HasImpl) {
@@ -1247,8 +1697,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         if (OptVerbose)
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
-        Ctx X{B, *CI, T, M};
+        Ctx X{B, *CI, TF, M, ""};
         Value *Res = It->second.Fn(X);
+        if (!X.Err.empty()) {
+          Fail(Full, F, X.Err);
+          continue;
+        }
         if (Res) {
           if (Res->getType() != CI->getType()) {
             Fail(Full, F, "internal type mismatch in lowering");
