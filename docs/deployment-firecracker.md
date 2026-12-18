@@ -77,7 +77,7 @@ Paths are filled in at install time:
   `/etc/koval/server.env` (`root:koval 0640`). That file is not
   overwritten on reinstall; only keys that are new in the template are
   added.
-- It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). Put a
+- It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). The template gives each VM 2 vCPUs and 4096 MiB (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`; the server's own default is 2048 MiB). Put a
   TLS-terminating reverse proxy with hybrid post-quantum key exchange in
   front of it before exposing it to other machines.
 - The admin token is written once to `<data dir>/db/admin_token`. Read
@@ -105,7 +105,7 @@ sudo userdel koval                         # only if it was created by setup
 The guest kernel is built from kernel.org sources (signature verified) with
 Firecracker's minimal microVM configuration and no loadable modules. The
 root filesystem is Debian stable (trixie), built with `mmdebstrap` from the
-signed Debian archive. Both images are hashed and will be signed with the
+signed Debian archive. All images are hashed and will be signed with the
 server's post-quantum keys (`provenance.md`).
 
 ### Status
@@ -142,9 +142,11 @@ fixed afterwards by server-side default hardware rules (profile →
 
 | Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `deploy/images/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
 
-The server uses the kernel and the **Rust plugin image**
-(`KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS`). The plain Debian image is the base
-for future plugins.
+The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
+(`KOVAL_FC_ROOTFS`) for Rust jobs, and the plain Debian image
+(`KOVAL_FC_ROOTFS_C`) for C/C++ jobs. Only `deploy/images/build-rust-image.sh`
+is in the repository; the scripts that built the kernel and the plain
+Debian image are not committed yet.
 
 Known gaps:
 
