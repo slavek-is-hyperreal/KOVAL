@@ -126,10 +126,10 @@ fails if any key is not an intrinsic (`-swarog-list-classes` against the
 
 ## Open for stage 3 (BMI)
 
-- `tzcnt`/`lzcnt` (BMI1/LZCNT) and `bextr`/`blsi`/`blsr`/`blsmsk`/`andn`/
-  `bzhi`/`pdep`/`pext`/`mulx`/`rorx`/`sarx`/`shlx`/`shrx` are generic IR except
-  `bmi.*` intrinsics; the `tzcnt` policy above must be revisited when `_tzcnt_u32`
-  is lowered (that one does rely on tzcnt(0) = width).
+- `tzcnt`/`lzcnt` and `andn`/`bextr`/`blsi`/`blsr`/`blsmsk`/`bzhi`/`rorx`/
+  `sarx`/`shlx`/`shrx`/`mulx` are mostly generic IR. `_tzcnt_u32` already
+  becomes `llvm.cttz(x, false)`, which LLVM guards on pre-BMI targets (see the
+  tzcnt section), so only the `bmi.*` intrinsics need table entries.
 - `pdep`/`pext` have no cheap software form; a table-free loop is exact but slow.
 - SSE4.1 `round` modes 0-3 still call libm on targets without SSE4.1; an inline
   integer-based form could remove the call.
