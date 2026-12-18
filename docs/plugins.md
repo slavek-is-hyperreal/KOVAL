@@ -1,7 +1,8 @@
 # Build plugins (design, draft)
 
-Status: design draft for the `dev` branch. Nothing here is implemented yet
-unless marked **(done)**.
+Status: design draft for the `dev` branch. The in-process backends (Rust, C/C++)
+and the Firecracker sandbox are implemented; the out-of-process plugin
+protocol and everything marked planned are not.
 
 Koval is a layer: user → API → Koval core (queue, probe/KHP, sandbox, cache,
 artifacts, PGO orchestration, provenance) → **language plugin**. The pattern
@@ -236,8 +237,8 @@ the control disk, nothing goes through `eval` or shell parsing):
 matching `koval.toml` rules (`cflags`, `cxxflags`, `ldflags`, see
 `docs/koval-toml.md`). Flags are single tokens; whitespace or NUL in a flag
 fails the job. `c_feature_flags(&["sse4.2","avx",...])` maps canonical CPU
-feature names to `-m...` flags plus `-mtune=generic`; it is not wired to the
-hardware profile yet.
+feature names to `-m...` flags plus `-mtune=generic`; the default hardware rules
+use it to derive the flags from the profile for C/C++ builds as well.
 
 **Determinism.** GNU C defaults to `-ffp-contract=fast`, which fuses
 `a*b+c` into FMA and changes results between machines with and without FMA.

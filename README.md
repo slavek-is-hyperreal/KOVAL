@@ -1,100 +1,111 @@
 # Koval
 
-> *Kowal* (Polish) — a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
+> *Kowal* (Polish): a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
 
-**Koval is a hardware-aware compilation service.** It profiles the target machine, then forges a binary optimized for that exact CPU microarchitecture, cache topology, memory bandwidth, GPU capabilities, and storage stack — not for some generic baseline.
+**Koval is a hardware-aware build server.** A small probe (`koval-probe`, the `probe` crate) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
 
----
-
-## The Problem
-
-Rust gives you `target-cpu=native` — but only if you compile *on* the target machine. The moment you want a dedicated build box, you lose that. You're back to lowest-common-denominator binaries that leave performance on the table.
-
-For projects where this matters — SIMD-heavy numerical code, custom tensor engines, anything that dispatches differently on AVX vs AVX2 vs SSE2, anything that sizes ring buffers to L2/L3 cache — the difference between a generic binary and a hardware-tuned one isn't 5%. It can be 10x.
-
-Koval solves this by separating **hardware knowledge** (collected on the target) from **compilation** (done on your build box).
+Status: early development. The core loop works end to end; several designed parts are not implemented yet. See the [status table](#status).
 
 ---
 
-## How It Works
+## The problem
 
-```
-[Target Device]                    [Build Box — Docker]
-                                   ┌─────────────────────────────┐
-koval-probe                        │  POST /build                │
-  → collects:                      │    ← hardware.json + token  │
-    · CPU flags (AVX, AVX2,        │    → job_id                 │
-      SSE2, F16C, FMA,             │                             │
-      NEON, SVE...)                │  GET /build/{id}/status     │
-    · Cache topology               │    ← token                  │
-      (L1/L2/L3 sizes,             │    → queued/building/done   │
-      cache line size)             │                             │
-    · Memory bandwidth             │  GET /build/{id}/binary     │
-      (measured, not theoretical)  │    ← token                  │
-    · Storage stack                │    → optimized binary       │
-      (io_uring support,           └─────────────────────────────┘
-       O_DIRECT, SSD bandwidth)
-    · GPU (Vulkan device props, VRAM, PCIe link)
+Rust gives you `target-cpu=native`, but only if you compile *on* the target machine. The moment you want a dedicated build box you lose that, and you are back to lowest-common-denominator binaries. For SIMD-heavy numerical code, tensor engines, or anything that dispatches differently on SSE2, AVX and AVX2 or sizes buffers to the cache, a generic binary can leave a lot of performance on the table.
 
-  → POST to Koval server
-  → poll status
-  → download binary
-```
-
-One command on the target. One binary back. Done.
+Koval separates **hardware knowledge** (collected on the target) from **compilation** (done on a build host), and runs the compilation, which executes untrusted build scripts, in a sandbox.
 
 ---
 
-## Architecture
-
-Koval is a single Docker container you run on your build machine.
+## How it works
 
 ```
-┌─────────────────────────────────────────────┐
-│  axum HTTP API                              │
-│                                             │
-│  · Token auth (bcrypt, SQLite-backed)       │
-│  · Rate limiting per token (sliding window) │
-│  · Job submission and status polling        │
-│  · Binary artifact download                 │
-└──────────────┬──────────────────────────────┘
-               │
-┌──────────────▼──────────────────────────────┐
-│  Job Queue (tokio bounded channel)          │
-│                                             │
-│  · Ordered FIFO                             │
-│  · Configurable concurrency limit           │
-│  · Backpressure on full queue (503)         │
-└──────────────┬──────────────────────────────┘
-               │
-┌──────────────▼──────────────────────────────┐
-│  Worker Pool                                │
-│                                             │
-│  For each job:                              │
-│  1. Read project's koval.toml               │
-│  2. Map hardware profile → RUSTFLAGS + env  │
-│  3. cargo build --release                   │
-│  4. Store artifact + SHA256                 │
-│  5. Update job status                       │
-└──────────────┬──────────────────────────────┘
-               │
-┌──────────────▼──────────────────────────────┐
-│  SQLite                                     │
-│                                             │
-│  tokens      → auth, active/revoked         │
-│  jobs        → queue, status, timestamps    │
-│  artifacts   → path, size, checksum         │
-│  rate_limit  → per-token sliding window     │
-└─────────────────────────────────────────────┘
+ [Target machine]                         [Build host]
+ koval-probe  ──► hardware profile ──►  POST /build  (bearer token or Keycloak JWT)
+   CPU flags, cache sizes,                 │
+   memory bandwidth, storage,              ▼
+   GPU, NUMA, kernel                 rules + defaults ──► compiler flags
+                                           │
+                                           ▼
+                              fetch (bwrap, allow-listed network)
+                                           │
+                                           ▼
+                        build in a Firecracker microVM (jailer, no network)
+                                           │
+                                           ▼
+ koval CLI / HTTP  ◄── artifact + SHA-256 ◄─ collect (strict extractor)
 ```
+
+1. **Probe.** The probe runs on the target and prints a JSON hardware profile. The format is specified in [docs/hardware-profile.md](docs/hardware-profile.md).
+2. **Submit.** The profile, a project Git URL, a ref, and optionally a binary name, a target triple and CMake arguments go to `POST /build`.
+3. **Flags.** The server maps the profile to compiler flags with the project's `koval.toml` rules. A project without `koval.toml` gets safe default rules derived from the profile's CPU features (flags that never change numeric results). See [docs/koval-toml.md](docs/koval-toml.md).
+4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat is served from the cache.
+5. **Sandbox.** Dependencies are vendored in a separate fetch step. The build then runs in its own Firecracker microVM, started through the Firecracker jailer, with no network interface. Only declared outputs leave the VM, through a strict extractor.
+6. **Download.** Status, log and the packaged binary come back over the API or the CLI.
+
+### Build backends
+
+| Backend | Detected by | Notes |
+|---|---|---|
+| Rust (cargo) | `Cargo.toml` | Pinned Rust 1.100.1 toolchain in the guest image; cross targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6, wasm32 are installed in the image. Dependencies are vendored before the build and built `--offline --locked`. PGO supported. |
+| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 only, no network and no fetch phase (the project must contain its dependencies). Flags come from `koval.toml` rules or, without them, from the default hardware rules (`-m...` per CPU feature); `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
+
+Details: [docs/plugins.md](docs/plugins.md).
+
+### Sandbox and guest images
+
+Each job runs in a KVM microVM (2 vCPUs by default) started through Firecracker's jailer: own chroot, PID and network namespaces, its own uid, cgroup v2 limits, wall-clock timeout. Root is limited to one small helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo.
+
+The guest images are our own: a **Debian 13 (trixie)** root filesystem built with `mmdebstrap` from the signed Debian archive, and a **Linux 6.18** guest kernel built from kernel.org sources with a verified signature and Firecracker's minimal microVM configuration (no modules, no network drivers). The Rust image adds a pinned toolchain whose release manifest signature is verified. The server fails closed: if the sandbox is not configured, jobs fail; there is no fallback to building on the host. See [docs/deployment-firecracker.md](docs/deployment-firecracker.md).
+
+### Users and roles (multi-user)
+
+- **Keycloak / OIDC.** The server is an OIDC resource server. Users, sign-up, login and roles come from Keycloak; the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, hourly signing-key rotation).
+- **Auth modes.** `KOVAL_AUTH_MODE` is `legacy` (KOVAL API tokens only, the default), `both` (migration) or `oidc`. A local break-glass command creates a short-lived admin token on the server host when `oidc` is enforced.
+- **Per-user data.** Each OIDC subject maps to its own principal, so jobs, webhooks and rate limits are per user; other users' jobs return 404.
+- **Agents and CI** use Keycloak service accounts (client credentials), with no prompts.
+
+Details: [docs/auth-keycloak.md](docs/auth-keycloak.md).
+
+### CLI: human and agent modes
+
+The `koval` CLI has two renderers over the same typed data (`koval-core`):
+
+- **Human mode** is the default on a terminal: tables and short messages.
+- **Agent mode** (`--json` or `KOVAL_OUTPUT=json`, also automatic without a TTY for colour and progress): one JSON document per command, NDJSON for `job wait`; every object has `"schema": 1` and a `"type"`; errors are JSON with a stable code such as `KV-A0002`; the CLI never prompts.
+- **Stable exit codes** (0 ok, 1 build failed, 2 usage, 5 policy, 6 auth, 7 not found, 10 infrastructure, 11 rate limited, 12 timeout, ...).
+- **Discoverability:** `koval schema` describes commands, exit codes, errors and output types; `koval explain KV-A0002` explains one error code.
+- **Login:** `koval login` (Keycloak device flow with PKCE, works over SSH) and `koval logout`; service accounts via `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`.
+
+Full reference: [docs/cli.md](docs/cli.md).
+
+### Provenance and trust levels (planned)
+
+The design calls for an in-toto / SLSA provenance attestation for every artifact, signed with a **post-quantum composite** (ML-DSA-87 plus SLH-DSA-SHA2-256s, LMS on an HSM for CNSA 2.0 strict deployments), SHA-384/512 digests, and a published key list. Downloaded inputs get a **trust level** (`strong`, `pinned`, `weak`, `none`): 256-bit elliptic-curve signatures are treated as broken for our threat model, checked but never the only basis, and every tool or image is pinned by hash on first fetch. **None of the signing is implemented yet**; guest images and artifacts are hashed, not signed. See [docs/provenance.md](docs/provenance.md) and [docs/crypto-inventory.md](docs/crypto-inventory.md).
 
 ---
 
-## Project Integration
+## Result: llama.cpp on an Ivy Bridge desktop
 
-Any Rust project that wants Koval support adds one file: `koval.toml`.
+llama.cpp `b13418` built by Koval through the API, in a jailed microVM, for an Intel Core i5-3450 (SSE4.2/AVX/F16C, no AVX2 or FMA), compared with the official release binary's `ivybridge` variant on a ternary 1.5 B model (`llama-bench -t 4`):
 
-This file declares which hardware conditions activate which compiler features and build-time constants. Koval reads it from the project repository at build time — no changes to the server are needed when you add a new project.
+| | prompt (pp64) | generation (tg32) |
+|---|---|---|
+| official release | about 9.1 tok/s | about 6.5 tok/s |
+| built by Koval | about 21.9 tok/s | about 13.3 tok/s |
+
+Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See [docs/results-llama-cpp-2026-12.md](docs/results-llama-cpp-2026-12.md).
+
+---
+
+## SWARog
+
+Koval's neighbour project in this repository, in [swarog/](swarog/README.md): a deterministic LLVM pass that lowers SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is a build-time tool that Koval can apply for targets below a project's ISA; **integrating it into Koval's build pipeline is planned, not done**. See [swarog/README.md](swarog/README.md).
+
+---
+
+## Project integration
+
+A Rust or C/C++ project may add one file, `koval.toml`, declaring which hardware conditions enable which compiler flags and features. No server change is needed per project.
 
 ```toml
 # koval.toml
@@ -112,126 +123,70 @@ min_gpu_vram_gb = 4.0
 features = ["vulkan"]
 ```
 
-→ Full reference: [docs/koval-toml.md](docs/koval-toml.md)
+Reference: [docs/koval-toml.md](docs/koval-toml.md).
 
 ---
 
-## API
+## Quick start
 
-### Submit a build job
-
-```
-POST /build
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "project": "https://github.com/you/my-project",
-  "git_ref": "main",
-  "binary": "server", // Optional: specify target binary (otherwise builds root package/workspace)
-  "target": "aarch64-unknown-linux-gnu", // Optional: specify cross-compilation target triple
-  "hardware": { ...probe output... }
-}
-```
-
-```json
-{ "id": "7f18b456-c392-4911-897b-928efad984d8" }
-```
-
-### Poll job status
-
-```
-GET /build/7f18b456-c392-4911-897b-928efad984d8/status
-Authorization: Bearer <token>
-```
-
-```json
-{
-  "status":      "building",
-  "queued_at":   "2026-05-17T10:00:00Z",
-  "started_at":  "2026-05-17T10:00:05Z",
-  "finished_at": null,
-  "error_msg":   null,
-  "position":    null
-}
-```
-
-Status values: `queued` → `building` → `done` | `failed`
-
-Rate limited per token (sliding window, configurable). Exceeding returns `429 Too Many Requests`.
-
-### Download binary
-
-```
-GET /build/7f18b456-c392-4911-897b-928efad984d8/binary
-Authorization: Bearer <token>
-```
-
-Returns the compiled binary as a `.tar.gz`. SHA256 checksum is in the `x-sha256` response header. Only available when status is `done`.
-
----
-
-## Deployment
+Requirements for a real deployment: a Linux x86_64 host with KVM, root for the one-time setup, and the Rust toolchain to build the server. The full procedure, including the guest images, is in [docs/deployment-firecracker.md](docs/deployment-firecracker.md). In short:
 
 ```bash
-docker compose up -d
+# 1. Build the server, CLI and probe
+cargo build --release
+
+# 2. One-time host setup (root): installs pinned Firecracker + jailer and the koval-jail helper
+sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-dir
+
+# 3. Install and start the service (loopback only, user `koval`)
+sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
+     deploy/systemd/install-service.sh target/release/server
 ```
 
-```yaml
-# docker-compose.yml
-services:
-  koval-server:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: koval-production-server
-    ports:
-      - "127.0.0.1:8731:8731"
-    volumes:
-      - koval-db:/koval/db
-      - koval-artifacts:/koval/artifacts
-    environment:
-      - KOVAL_PORT=8731
-      - RUST_LOG=info
+Then, from any machine that can reach the server:
 
-volumes:
-  koval-db:
-    driver: local
-  koval-artifacts:
-    driver: local
+```bash
+koval config set-server http://127.0.0.1:8090    # default of the systemd service
+koval config set-token <admin-token>             # written once to <data dir>/db/admin_token
+# or, with Keycloak deployed:  export KOVAL_OIDC_ISSUER=<realm URL>; koval login
+
+# On the target machine: collect the hardware profile
+./target/release/probe > hardware.json  # (the probe crate's binary)
+
+# Submit (see docs/api.md for the request body), then wait and download
+curl -s -X POST http://127.0.0.1:8090/build \
+     -H "Authorization: Bearer $KOVAL_TOKEN" -H 'Content-Type: application/json' \
+     -d '{"project":"https://github.com/you/my-project","git_ref":"main","hardware":'"$(cat hardware.json)"'}'
+koval job wait <job-id>
 ```
 
-> **Note on Network Ports**: When running the server binary directly on the host (`cargo run -p server`), it defaults to port `8080`. When running via Docker or docker-compose, it defaults to port `8731` (mapped to `127.0.0.1:8731`). Configure the CLI accordingly.
-
-The Docker image ships with the Rust toolchain, all registered `rustup` targets, and any native dependencies your projects need.
+**Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 when run directly, 8090 under the systemd unit and 8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox. See [docs/development.md](docs/development.md).
 
 ---
 
-## Token Management
+## Status
 
-On first start, Koval bootstraps an admin token: the value of `KOVAL_ADMIN_TOKEN` if set (never printed), otherwise a random token written once to a 0600 `admin_token` file next to the database (only the path is logged). There is no fixed default token. Set up the configuration for the CLI client tool:
-
-```bash
-# Configure the koval CLI with target server base URL
-koval config set-server http://localhost:8731
-
-# Authenticate using the bootstrapped admin token
-koval config set-token <admin-token>
-
-# Verify configuration details
-koval config show
-
-# Generate a new client Bearer token — shown once, store it safely!
-koval token create --name "old-laptop"
-
-# List all currently active tokens (Admin privilege required)
-koval token list
-
-# Revoke/deactivate a token when a device is retired
-koval token delete 1
-```
-
-Tokens are stored securely as bcrypt hashes in SQLite. Plaintext is displayed ONCE at creation and never stored.
+| Area | State |
+|---|---|
+| Probe, hardware profile format (KHP v0), JSON Schema | Works |
+| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works |
+| Rust backend with vendored dependencies, cross targets, PGO, workspaces | Works |
+| C/C++ backend (CMake, autotools, make), x86_64 | Works; other targets and meson are not supported |
+| Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works; selftest and end-to-end builds pass on the development host |
+| Default hardware rules for projects without `koval.toml` | Works |
+| Legacy bearer tokens, break-glass admin | Works |
+| Keycloak/OIDC resource server (ES384 only), roles, per-user principals | Works; needs integration against a real Keycloak in more setups |
+| CLI: human and agent modes, `login`/`logout`, `schema`, `explain`, `job wait` | Works |
+| Keycloak deployment files (compose, realm, key rotation, systemd) | Provided; Google login is configured by the operator |
+| `koval plan` (dry run) | Planned; fails with `KV-U0003` until the server has a plan endpoint |
+| SSE build-log stream | Planned |
+| OxiUI panel (per-user web/terminal panel) | Planned |
+| Post-quantum provenance signatures, `koval verify`, signed images | Planned (design in `docs/provenance.md`) |
+| Cryptographic bill of materials | Planned |
+| Reproducible guest images (snapshot pin) | Planned |
+| SWARog (separate tool) | Stages 1 to 4 done for x86; integration with Koval planned |
+| OxiScript plugin | Planned (contract agreed) |
+| Cache-aware builds (cache sizes as compile-time constants), BOLT, incremental builds, GitHub Action | Planned, see [docs/roadmap.md](docs/roadmap.md) |
 
 ---
 
@@ -239,44 +194,41 @@ Tokens are stored securely as bcrypt hashes in SQLite. Plaintext is displayed ON
 
 ```
 koval/
-├── probe/          ← runs on the target device, collects hardware profile
-├── schema/         ← shared types between probe and server (no logic)
-├── server/         ← HTTP API, queue, worker, SQLite
-└── cli/            ← koval command-line tool for token and webhook management
+├── probe/    runs on the target device, collects the hardware profile
+├── schema/   shared types between probe and server (no logic)
+├── server/   HTTP API, queue, worker, sandbox, auth, SQLite
+├── core/     koval-core: typed client, token sources, renderers
+├── cli/      the koval command-line tool
+├── deploy/   firecracker helper, guest image scripts, systemd, keycloak
+├── swarog/   SIMD laddering LLVM pass and its tests
+├── docs/     documentation
+└── ideas/    research notes (not commitments)
 ```
 
 ---
 
 ## Documentation
 
-Not sure where to start? Pick the one that matches what you're trying to do:
-
-- **Running the probe on a target device** → [docs/probe.md](docs/probe.md)
-- **Adding Koval support to your Rust project** → [docs/koval-toml.md](docs/koval-toml.md)
-- **The hardware profile format (authoritative spec, JSON Schema)** → [docs/hardware-profile.md](docs/hardware-profile.md)
-- **Calling the HTTP API from a script** → [docs/api.md](docs/api.md)
-- **Understanding how Koval works internally** → [docs/architecture.md](docs/architecture.md)
-- **Setting up a local dev environment** → [docs/development.md](docs/development.md)
-- **Contributing code** → [CONTRIBUTING.md](CONTRIBUTING.md)
-
----
-
-## Status
-
-Early development. Build server, agent pipelines, build caching, and webhook event notifications are fully operational.
-
-**Core features implemented:**
-- **Build cache**: Remembers compiled output for the exact same hardware profile, Git ref, and binary target, and skips compilation if the compiled artifact still exists on disk.
-- **Webhook notifications**: Automatically sends a signed HMAC-SHA256 event notification to registered endpoints when a build transitions to `done` or `failed`.
-- **Cross-compilation**: Supports compiling to `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl`, and `arm-unknown-linux-gnueabihf` target architectures.
+- Running the probe on a target device: [docs/probe.md](docs/probe.md)
+- Hardware profile format (authoritative spec, JSON Schema): [docs/hardware-profile.md](docs/hardware-profile.md)
+- Adding Koval support to a project: [docs/koval-toml.md](docs/koval-toml.md)
+- HTTP API: [docs/api.md](docs/api.md)
+- CLI: [docs/cli.md](docs/cli.md)
+- How Koval works internally: [docs/architecture.md](docs/architecture.md)
+- Build backends and plugins: [docs/plugins.md](docs/plugins.md)
+- Deploying the Firecracker sandbox and guest images: [docs/deployment-firecracker.md](docs/deployment-firecracker.md)
+- Authentication and roles with Keycloak: [docs/auth-keycloak.md](docs/auth-keycloak.md)
+- Provenance and signatures (design): [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
+- Security review: [docs/security-review-2026-12.md](docs/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
+- Roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+- SWARog: [swarog/README.md](swarog/README.md)
 
 ---
 
 ## Name
 
-*Kowal* is the Polish word for blacksmith — someone who doesn't produce generic parts off a shelf, but shapes metal precisely for its intended use. The name reflects the project's philosophy: a binary should be shaped for the machine that will run it, not the machine that compiled it.
-
----
+*Kowal* is the Polish word for blacksmith: someone who does not produce generic parts off a shelf, but shapes metal precisely for its intended use. A binary should be shaped for the machine that will run it, not the machine that compiled it.
 
 ## License
 

@@ -28,13 +28,13 @@ sudo cp target/release/koval /usr/local/bin/
 ## 2. Configuration Settings
 
 The CLI tool stores its settings in a local JSON configuration file located at:
-`~/.config/koval/config.json`
+`~/.config/koval/config.json` (override with `KOVAL_CONFIG`)
 
-Before calling any status or administration operations, you must perform a one-time configuration setup to define the base URL of your Koval server and save your developer Bearer token.
+Before calling any status or administration operation, set the base URL of your Koval server and provide credentials: either save a Bearer token here, or sign in with Keycloak (section 7). The default port is 8080 when the server runs directly, 8090 under the systemd service and 8731 in `docker-compose.yml`.
 
 ### A. Set Koval Server Base URL
 ```bash
-koval config set-server http://localhost:8080
+koval config set-server http://127.0.0.1:8090
 ```
 
 ### B. Save Developer Bearer Token
@@ -49,7 +49,7 @@ koval config show
 *Expected Output Format:*
 ```text
 Config file: Some("/home/developer/.config/koval/config.json")
-Server URL:  http://localhost:8080
+Server URL:  http://127.0.0.1:8090
 Token:       ********
 ```
 
@@ -212,36 +212,105 @@ Uploading 3 .profraw files...
 
 ---
 
-## 7. Complete Command Reference Table
+## 7. Authentication: token sources and Keycloak login
 
-The table below catalogs all CLI execution patterns supported by the `koval` binary:
+The CLI looks for a token in this order and uses the first that is available:
 
-| Subcommand | Option / Args | Function Description |
-|---|---|---|
-| `config set-server` | `<url>` | Sets and saves the base address of the build orchestrator server. |
-| `config set-token` | `<token>` | Sets and saves the Bearer authentication token. |
-| `config show` | *(none)* | Displays the config file path, current server URL, and masked token state. |
-| `token create` | `--name <name>` | Creates a new user token and outputs its plaintext Bearer string. |
-| `token list` | *(none)* | Prints a tabular list of all active tokens. |
-| `token delete` | `<id>` | Revokes access for the specified token ID. |
-| `job list` | *(none)* | Displays a history grid of the last 50 build jobs. |
-| `job status` | `<job_id>` | Fetches and formats the complete raw status JSON of a specific build job. |
-| `webhook create` | `--url <url> --secret <secret>` | Registers a webhook receiver URL with a signing secret key. |
-| `webhook list` | *(none)* | Prints a tabular list of all webhook subscriptions. |
-| `webhook delete` | `<id>` | Disables and revokes notifications for the webhook ID. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job. |
-| `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiling files, merges them, and triggers PGO optimization. |
+1. `KOVAL_TOKEN` (environment).
+2. A Keycloak **service account**: `KOVAL_OIDC_CLIENT_ID` plus `KOVAL_OIDC_CLIENT_SECRET_FILE` (path of a file holding the secret, not the secret itself) and `KOVAL_OIDC_ISSUER`. Short-lived access tokens are fetched automatically; no prompts.
+3. A stored Keycloak login from `koval login`.
+4. The token in the config file (`koval config set-token`).
+
+`KOVAL_SERVER` overrides the server URL of the config file.
+
+### A. Sign in
+
+```bash
+export KOVAL_OIDC_ISSUER=<realm URL>
+koval login
+```
+
+`koval login` uses the OIDC device authorization grant (RFC 8628) with PKCE (S256): it prints a URL and a user code, you confirm in any browser, and the refresh token is stored with mode 0600 at `$KOVAL_OIDC_SESSION` or next to the config file. It works over SSH. In agent mode (`--json` or `--no-input`) it never waits for a human: it fails with `KV-A0010` unless a non-interactive source is configured.
+
+### B. Sign out
+
+```bash
+koval logout
+```
+
+Revokes the stored login at Keycloak and deletes it.
+
+Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see `auth-keycloak.md`. A valid login without enough role gets `KV-A0003` (exit 6).
 
 ---
 
-## Agent mode, exit codes and discoverability
+## 8. Waiting for a Job
+
+```bash
+koval job wait 7f18b456-c392-4911-897b-928efad984d8 [--timeout 1800] [--interval 2]
+```
+
+Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+
+---
+
+## 9. Agent Mode, Discoverability and Exit Codes
 
 The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
 
-- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and `"type"`. Errors are also JSON documents (`"type":"error"`, stable `"code"` such as `KV-A0002`).
-- When stdout is not a terminal, or `NO_COLOR` is set, or `--color never`, there is no color and no progress. The CLI never prompts.
-- Token: `KOVAL_TOKEN` is tried first, then the config file. Server: `KOVAL_SERVER` overrides the config file. `KOVAL_CONFIG` overrides the config path.
-- `koval schema [--commands|--errors|--output <type>]` describes commands, exit codes, errors and output types. `koval explain <KV-code>` explains one error code.
-- `koval plan` is reserved; it fails with `KV-U0003` until the server has a plan endpoint.
+- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and a `"type"`. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
+- When stdout is not a terminal, `NO_COLOR` is set, or `--color never` is given, there is no colour and no progress. The CLI never prompts (`--no-input` is accepted for script compatibility).
+- `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
+- `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
+- `koval version` prints the CLI and output-contract versions.
+- `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet**: it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
 
-Exit codes: 0 ok, 1 build failed, 2 usage/environment, 5 policy refusal (3 and 4 are reserved), 6 auth, 7 not found, 10 infrastructure, 11 rate limited, 12 timeout, 13 pending, 14 cancelled, 20 verification failed, 130 interrupted.
+### Exit codes
+
+| Exit | Class | Retryable | Meaning |
+|---|---|---|---|
+| 0 | ok | no | Success |
+| 1 | build_failed | no | The build of the project failed |
+| 2 | usage | no | Bad flags, server not configured, bad request, local I/O, not yet implemented |
+| 3, 4 | - | - | Reserved (used by OxiScript) |
+| 5 | policy | no | Refused by policy |
+| 6 | auth | no | No token, unauthorized (401), forbidden (403), login expired or denied |
+| 7 | not_found | no | Job, artifact or profile does not exist |
+| 10 | infra | yes | Server error, network error, unparsable response |
+| 11 | rate_limited | yes | Too many requests (429) |
+| 12 | timeout | yes | Client timeout elapsed; the job may still run |
+| 13 | pending | yes | Not finished yet |
+| 14 | cancelled | no | The job was cancelled |
+| 20 | verify_failed | no | Signature or digest verification failed |
+| 130 | interrupted | no | Interrupted by the user |
+
+The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`.
+
+---
+
+## 10. Complete Command Reference Table
+
+Global options on every command: `--json`, `--color <auto|always|never>`, `--no-input`, `-h/--help`.
+
+| Subcommand | Option / Args | Function Description |
+|---|---|---|
+| `config set-server` | `<url>` | Sets and saves the base address of the build server. |
+| `config set-token` | `<token>` | Sets and saves the Bearer token. |
+| `config show` | *(none)* | Displays the config file path, server URL, and masked token state. |
+| `login` | *(none)* | Keycloak device-flow sign-in; needs `KOVAL_OIDC_ISSUER`. |
+| `logout` | *(none)* | Revokes and deletes the stored Keycloak login. |
+| `token create` | `--name <name>` | Creates a new token and outputs its plaintext Bearer string once. |
+| `token list` | *(none)* | Lists active tokens (admin). |
+| `token delete` | `<id>` | Revokes the token with this ID (admin). |
+| `job list` | *(none)* | Lists the last 50 jobs of the caller. |
+| `job status` | `<job_id>` | Shows the full status of a job. |
+| `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | Waits for a job to finish; NDJSON events with `--json`. |
+| `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
+| `webhook list` | *(none)* | Lists webhook subscriptions. |
+| `webhook delete` | `<id>` | Disables a webhook. |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job. |
+| `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
+| `plan` | `<project> [--ref <ref>]` | Reserved dry run; not implemented (`KV-U0003`). |
+| `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
+| `explain` | `<code>` | Explains a stable error code. |
+| `version` | *(none)* | Prints the CLI and output-schema versions. |

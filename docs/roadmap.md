@@ -1,125 +1,98 @@
 # Koval Roadmap
 
-This is a living document. Priorities shift as the project grows and as people
-actually use it and report what matters. MIT license — everything here is open
-for contribution.
+This is a living document. Priorities shift as the project grows and as people use it and report what matters. MIT license: everything here is open for contribution.
+
+Status words: **done** is implemented and tested; **next** is what should exist before calling this v1; **later** is longer term or speculative.
 
 ---
 
-## What exists today
+## Done
 
-The core loop works end-to-end:
-
-- **probe** — collects CPU flags, cache topology, memory bandwidth and memory latency pointer-chasing (L1, L2, L3, RAM),
-  storage stack (io_uring, O_DIRECT, SSD throughput), GPU via Vulkan/ash,
-  NUMA topology, CPU base/max frequencies, and kernel version
-- **server** — HTTP API, bounded job queue, async worker, SQLite state,
-  bcrypt token auth, sliding-window rate limiting
-- **webhooks** — HMAC-signed POST delivery on job completion or failure
-- **token management** — create/list/revoke via API and CLI
-- **job history** — GET /jobs, browser UI at GET /ui
-- **koval CLI** — config, token, job, webhook, and pgo subcommands
-- **cross-compilation** — support for compiling to `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl`, and `arm-unknown-linux-gnueabihf` target architectures
-- **workspace support** — multi-binary and workspace auto-detection
-- **build cache** — cache hits based on hardware profile and project/git reference
-- **koval.toml self-build** — Koval is configured to compile itself with optimized hardware-aware rules
-- **production deployment** — ready-to-use Dockerfile, target architecture options, and docker-compose configurations
-- **PGO support** — Profile-Guided Optimization (PGO) two-phase compilation pipeline, raw profile uploading (`.profraw`), automated profile merging (`llvm-profdata`), and CLI subcommands `pgo instrument` and `pgo upload`
-- **smart installer** — Zero-setup hardware-aware binary installer via `/install/:project` and `/forge/install`
-
-What it cannot do yet is listed below.
+- **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
+- **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, browser UI at `GET /ui`, build log endpoint.
+- **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection.
+- **Firecracker sandbox.** Each build in its own microVM through the jailer, no network, own uid, cgroup limits, strict output extraction, fail-closed default. Systemd service for the server. Own guest kernel (Linux 6.18) and Debian 13 root filesystems (Rust and C/C++).
+- **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6) and PGO (instrument, upload, merge, optimize).
+- **C and C++ backend** for CMake, autotools and Makefile projects on x86_64, with `[c] cmake_args`, `SOURCE_DATE_EPOCH`, and `-ffp-contract=off` for reproducible numerics.
+- **Default hardware rules** for projects without `koval.toml`, derived from the profile's CPU features.
+- **Multi-user authentication.** Keycloak/OIDC resource server (ES384 only), roles `koval-read` / `koval-build` / `koval-admin`, per-user principals, service accounts, break-glass admin, and a Keycloak deployment with key rotation. Legacy API tokens keep working.
+- **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `job wait`.
+- **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
+- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`security-review-2026-12.md`).
+- **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`results-llama-cpp-2026-12.md`).
+- **SWARog stages 1 to 4** (separate tool, `swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
 
 ---
 
-## Next — things that should exist before calling this v1
+## Next
 
-### Default hardware rules for projects without `koval.toml`
+### Provenance and signatures
 
-Today a project without `koval.toml` gets a generic build. The server
-should map the profile to safe defaults: `-C target-cpu=<model>`, or an
-explicit `target-feature` list when the build host and the target differ.
-These defaults are flags that never change numeric results; see the
-OxiScript rule.
+Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
+
+### Observability and agent workflow
+
+- A server **plan endpoint** so that `koval plan` can show the flags, backend and cache status of a build without running it (the command exists and returns `KV-U0003` until then).
+- An **SSE stream** of build logs (also needed by the panel).
+- Job cancellation (exit code 14 is reserved).
+
+### Panel
+
+A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
+
+### Keycloak in production
+
+Run the deployment against a real realm with Google login configured by the operator, a public hostname with TLS, and an opt-in integration test against a disposable Keycloak.
 
 ### Cache-aware builds
 
-The probe measures cache sizes and latencies. Planned steps:
+The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DKOVAL_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
 
-- structured cache fields in the KHP format;
-- `koval.toml` rules on cache sizes;
-- compile-time constants for programs (`build.rs` / `-DKOVAL_L1D_BYTES`);
-- GCC `--param l1-cache-size/l2-cache-size` in the C plugin;
-- BOLT for code layout.
+### SWARog integration
 
-### SIMD laddering (SWARog)
+Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. First the SWARog roadmap items it depends on (module split, LLVM 16 to 23, stage 5).
 
-Per-operation fallback from AVX-512/AVX2 to the best rung the target
-supports, instead of scalar code; see `ideas/swarog.md`.
+### OxiScript plugin
+
+The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest image, `oxi build --json`, exit codes, and `-m<feature>` flags only. Out-of-process plugin protocol first (`koval-plugin`).
+
+### Build hygiene
+
+- Reproducible guest rootfs (snapshot.debian.org pin) and a pinned musl cross toolchain for i686.
+- Build Firecracker from its signed source tag instead of trusting the release `SHA256SUMS` alone.
+- A C backend `llvm-profdata` chosen per backend (the merge currently uses the Rust toolchain's LLVM).
 
 ### GitHub Actions integration
 
-A `koval-action` that runs the probe in CI, submits the build to
-a self-hosted Koval server, and downloads the result. The probe
-would collect the runner's hardware profile, which is deterministic
-per runner type — so cached builds would hit reliably.
+A `koval-action` that runs the probe in CI, submits the build to a self-hosted Koval server and downloads the result. The runner's profile is stable per runner type, so cached builds would hit reliably.
 
 ### Incremental builds
 
-Clone the repo, check if `target/` from a previous build is available
-for this `git_ref`, use `--incremental`. Requires artifact storage to
-keep the `target/` directory between builds, not just the final binary.
-High complexity, high payoff for large projects.
+Keep `target/` between builds of the same ref and use `--incremental`. Needs artifact storage for the build directory. High complexity, high payoff for large projects.
 
 ---
 
-## Long term — things that would make this something else entirely
+## Later
 
-### C and C++ support
-
-Clang compiles to LLVM IR. The koval.toml rule engine is language-agnostic
-already — it maps hardware properties to compiler flags. Supporting C/C++
-means adding clang invocation alongside cargo in `worker.rs` and extending
-`koval.toml` to specify which build system to use.
-
-The Linux kernel compiles with clang. A Koval-built kernel optimized for
-the exact machine it runs on is not a ridiculous idea.
-
-### BOLT binary optimization
-
-Facebook's BOLT post-link optimizer rewrites binary layout based on
-execution profiles. Same two-pass structure as PGO, applied after
-linking. For latency-sensitive binaries, BOLT improvements can be
-substantial on top of PGO.
-
-### GPU-accelerated LLVM passes
-
-This is speculative. The detailed hypothesis and research protocol for this concept are parked in [ideas/gpu_compilation_research.md](../ideas/gpu_compilation_research.md).
-
-### Hardware-bound licensing
-
-Vendor-side license key validation tied to the target machine hardware
-fingerprint. A license key issued at purchase is bound to the probe's
-hardware profile on first activation. Subsequent builds verify the key
-matches the original fingerprint. Enables Koval as a distribution and
-activation layer for commercial software.
+- **Go and Zig plugins** (`dev_plans.md`), and other language toolchains behind the plugin protocol.
+- **Shared LLVM link layer:** full LTO, PGO and BOLT against the hardware profile for every LLVM language, including mixed Rust and C programs.
+- **BOLT** binary optimization after PGO.
+- **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
+- **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
+- **GPU-accelerated LLVM passes.** Speculative; see `ideas/gpu_compilation_research.md`.
+- **Hardware-bound licensing:** a license key bound to the probe's hardware fingerprint on first activation, so that Koval can serve as a distribution and activation layer for commercial software.
+- **A Koval-built kernel** for the exact machine it runs on (the kernel compiles with clang).
 
 ---
 
 ## What this will never try to be
 
-A general-purpose CI system. There are excellent options for that.
-Koval does one thing: it knows the hardware and forges binaries for it.
+A general-purpose CI system. There are excellent options for that. Koval does one thing: it knows the hardware and forges binaries for it.
 
 ---
 
 ## Contributing
 
-All of the above is open. If something on this list matters to you,
-open an issue before starting — not to ask permission, but to avoid
-duplicating work and to get early feedback on the approach.
+If something on this list matters to you, open an issue before starting, not to ask permission but to avoid duplicating work and to get early feedback on the approach.
 
-The things most likely to be useful to more people, roughly in order:
-GitHub Actions integration, incremental builds, C/C++ support.
-
-The things most likely to be interesting to work on, in no particular
-order: BOLT, GPU-accelerated LLVM passes, hardware-bound licensing.
+Likely to be useful to the most people: provenance and verification, the GitHub Actions integration, incremental builds, more language plugins. Likely to be interesting to work on: BOLT, SWARog families (doc-driven work packages), GPU-accelerated LLVM passes.

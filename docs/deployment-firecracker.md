@@ -128,10 +128,10 @@ vendored in the fetch phase, built in a jailed microVM in 56 s. The
 downloaded archive matched the server's SHA-256, and the binary ran on the
 host.
 
-Finding: hexyl has no `koval.toml`, so no rule applied and the binary
-targets baseline x86-64, with no AVX despite the profile. Server-side
-default rules (profile → `-C target-cpu` / `target-feature`) for projects
-without `koval.toml` are still to do.
+Finding at the time: hexyl has no `koval.toml`, so no rule applied and the
+binary targeted baseline x86-64, with no AVX despite the profile. This was
+fixed afterwards by server-side default hardware rules (profile →
+`target-feature`) for projects without `koval.toml`; see `koval-toml.md`.
 
 ### Current images (2026-12-17)
 
