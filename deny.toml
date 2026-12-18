@@ -21,7 +21,9 @@ allow = [
   "Unicode-DFS-2016",
 ]
 # Not on the owner's list but required by a dependency; NOT added on purpose,
-# the owner decides: CDLA-Permissive-2.0 (webpki-roots, via rustls/reqwest).
+# Known exceptions (owner decision 2026-12-18): a licence outside the list is
+# accepted only for the named crate, with a reason, and is listed in
+# docs/roadmap.md "Decisions in force" and THIRD_PARTY_NOTICES.
 
 [bans]
 multiple-versions = "warn"
@@ -31,3 +33,11 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+# Known licence exceptions (see docs/roadmap.md, "Decisions in force").
+[[licenses.exceptions]]
+# Mozilla's root certificate list as data, compiled into binaries that make
+# TLS requests (via rustls/reqwest); CDLA-Permissive-2.0 is a permissive data
+# licence. Reviewed 2026-12-18.
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]

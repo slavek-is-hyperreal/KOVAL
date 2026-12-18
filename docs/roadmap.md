@@ -67,6 +67,11 @@ The current version of each decision; the date is when it was last changed.
   2026-12-18 also NCSA, Apache-2.0 WITH LLVM-exception and UPL-1.0). Code
   taken from such projects keeps its copyright and licence notice and is
   listed in `THIRD_PARTY_NOTICES`. Copyleft and closed code may only inspire.
+  **Known licence exceptions** (2026-12-18): a dependency under another
+  licence is accepted only per crate, with a written reason and review date,
+  in `deny.toml` and here; never copyleft for code compiled into Koval's
+  binaries. Current list: `webpki-roots` (Mozilla root certificates as data,
+  CDLA-Permissive-2.0).
 - **Cache sharing between users is configurable** (2026-12-18): the instance
   administrator sets the scope per instance and per project: `user` (only
   the requester), `org` (one organisation / Keycloak group), `instance`, or
