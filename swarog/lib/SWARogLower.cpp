@@ -92,6 +92,12 @@ static cl::opt<bool> OptDbgDropModeFeatures(
     "swarog-debug-drop-mode-features", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: drop retpoline/SLS/LVI/soft-float on rewrite"),
     cl::init(false));
+static cl::opt<int> OptDbgBmiMut(
+    "swarog-debug-bmi-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 bextr length clamp off by one, 2 bzhi index>=width "
+             "returns 0, 3 pdep consumes source bits MSB first (loop), 4 pdep/pext "
+             "unrolled shift off by one, 5 pext result bit position off by one (loop)"),
+    cl::init(0));
 static cl::opt<std::string> OptDbgKeepFeature(
     "swarog-debug-keep-feature", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: do not strip this feature"), cl::init(""));
@@ -1259,6 +1265,177 @@ Value *lowerRdtscp(Ctx &X) {
   return B.CreateInsertValue(S, B.getInt32(0), 1);
 }
 
+
+// ---- BMI1/BMI2/TBM (stage 3) -------------------------------------------------
+// bextr (SDM): START = ctl[7:0], LEN = ctl[15:8]; the field is taken from the
+// source as if it were infinitely wide: START >= width gives 0, LEN >= width
+// gives an all-ones mask, LEN = 0 gives 0. (Same field rule for TBM BEXTR with
+// an immediate control word.)
+Value *bextrCore(IRBuilder<> &B, Value *Src, Value *Ctl) {
+  Type *Ty = Src->getType();
+  unsigned W = Ty->getIntegerBitWidth();
+  Value *C255 = ConstantInt::get(Ty, 255);
+  Value *Start = B.CreateAnd(Ctl, C255);
+  Value *Len = B.CreateAnd(B.CreateLShr(Ctl, ConstantInt::get(Ty, 8)), C255);
+  Value *WM1 = ConstantInt::get(Ty, W - 1);
+  Value *Sh = B.CreateLShr(Src, B.CreateAnd(Start, WM1));
+  Sh = B.CreateSelect(B.CreateICmpULT(Start, ConstantInt::get(Ty, W)), Sh,
+                      Constant::getNullValue(Ty));
+  Value *Low = B.CreateSub(B.CreateShl(ConstantInt::get(Ty, 1), B.CreateAnd(Len, WM1)),
+                           ConstantInt::get(Ty, 1));
+  unsigned Lim = OptDbgBmiMut == 1 ? W - 1 : W;
+  Value *Mask = B.CreateSelect(B.CreateICmpULT(Len, ConstantInt::get(Ty, Lim)), Low,
+                               Constant::getAllOnesValue(Ty));
+  return B.CreateAnd(Sh, Mask);
+}
+Value *lowerBextr(Ctx &X) { return bextrCore(X.B, X.arg(0), X.arg(1)); }
+Value *lowerBextri(Ctx &X) {
+  if (!isa<ConstantInt>(X.arg(1))) {
+    X.Err = "bextri: the control word must be a compile-time constant";
+    return nullptr;
+  }
+  return bextrCore(X.B, X.arg(0), X.arg(1));
+}
+
+// bzhi (SDM): INDEX = ctl[7:0]; INDEX >= width leaves the source unchanged (CF = 1).
+Value *lowerBzhi(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *Src = X.arg(0);
+  Type *Ty = Src->getType();
+  unsigned W = Ty->getIntegerBitWidth();
+  Value *Idx = B.CreateAnd(X.arg(1), ConstantInt::get(Ty, 255));
+  Value *Low = B.CreateSub(
+      B.CreateShl(ConstantInt::get(Ty, 1), B.CreateAnd(Idx, ConstantInt::get(Ty, W - 1))),
+      ConstantInt::get(Ty, 1));
+  Value *Cut = B.CreateAnd(Src, Low);
+  Value *Big = OptDbgBmiMut == 2 ? (Value *)Constant::getNullValue(Ty) : Src;
+  return B.CreateSelect(B.CreateICmpULT(Idx, ConstantInt::get(Ty, W)), Cut, Big);
+}
+
+// pdep / pext. LLVM 18 has no generic llvm.pdep/llvm.pext, so there is an
+// internal helper function per width: a loop over the set bits of the mask
+// (popcount(mask) iterations, mask &= mask - 1). If the mask is a constant
+// after inlining, swarogConstMasks() replaces the call by straight-line code:
+// one shift+and per run of consecutive mask bits.
+Function *bitHelper(Module &M, bool Pdep, unsigned W) {
+  std::string Name = std::string(Pdep ? "swarog.pdep.i" : "swarog.pext.i") + std::to_string(W);
+  if (Function *F = M.getFunction(Name))
+    return F;
+  LLVMContext &C = M.getContext();
+  Type *Ty = Type::getIntNTy(C, W);
+  Function *F = Function::Create(FunctionType::get(Ty, {Ty, Ty}, false),
+                                 GlobalValue::InternalLinkage, Name, &M);
+  F->addFnAttr(Attribute::NoUnwind);
+  F->addFnAttr(Attribute::NoInline);
+  F->addFnAttr(Attribute::NoRecurse);
+  F->setDoesNotAccessMemory();
+  Value *Src = F->getArg(0), *Mask = F->getArg(1);
+  BasicBlock *Entry = BasicBlock::Create(C, "entry", F);
+  BasicBlock *Head = BasicBlock::Create(C, "head", F);
+  BasicBlock *Body = BasicBlock::Create(C, "body", F);
+  BasicBlock *Exit = BasicBlock::Create(C, "exit", F);
+  IRBuilder<> B(Entry);
+  B.CreateBr(Head);
+  B.SetInsertPoint(Head);
+  PHINode *Res = B.CreatePHI(Ty, 2, "res");
+  PHINode *M2 = B.CreatePHI(Ty, 2, "m");
+  PHINode *S = B.CreatePHI(Ty, 2, "s"); // pdep: remaining source; pext: unused
+  PHINode *K = B.CreatePHI(Ty, 2, "k"); // pext: output bit position
+  B.CreateCondBr(B.CreateICmpEQ(M2, ConstantInt::get(Ty, 0)), Exit, Body);
+  B.SetInsertPoint(Body);
+  Value *Zero = ConstantInt::get(Ty, 0), *One = ConstantInt::get(Ty, 1);
+  Value *Low = B.CreateAnd(M2, B.CreateSub(Zero, M2)); // lowest set bit of the mask
+  Value *NRes, *NS = S, *NK = K;
+  if (Pdep) {
+    Value *Bit = OptDbgBmiMut == 3 ? B.CreateLShr(S, ConstantInt::get(Ty, W - 1))
+                                   : B.CreateAnd(S, One);
+    Value *Sel = B.CreateSub(Zero, B.CreateAnd(Bit, One)); // all ones if the bit is set
+    NRes = B.CreateOr(Res, B.CreateAnd(Low, Sel));
+    NS = OptDbgBmiMut == 3 ? B.CreateShl(S, One) : B.CreateLShr(S, One);
+  } else {
+    Value *Hit = B.CreateZExt(B.CreateICmpNE(B.CreateAnd(Src, Low), Zero), Ty);
+    Value *Pos = OptDbgBmiMut == 5 ? B.CreateAdd(K, One) : K;
+    NRes = B.CreateOr(Res, B.CreateShl(Hit, Pos));
+    NK = B.CreateAdd(K, One);
+  }
+  Value *NM = B.CreateAnd(M2, B.CreateSub(M2, One));
+  B.CreateBr(Head);
+  Res->addIncoming(Zero, Entry);
+  Res->addIncoming(NRes, Body);
+  M2->addIncoming(Mask, Entry);
+  M2->addIncoming(NM, Body);
+  S->addIncoming(Src, Entry);
+  S->addIncoming(NS, Body);
+  K->addIncoming(Zero, Entry);
+  K->addIncoming(NK, Body);
+  B.SetInsertPoint(Exit);
+  B.CreateRet(Res);
+  return F;
+}
+
+Value *lowerPdepPext(Ctx &X, bool Pdep) {
+  unsigned W = X.CI.getType()->getIntegerBitWidth();
+  Function *H = bitHelper(X.M, Pdep, W);
+  return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
+}
+
+// Straight-line pdep/pext for a constant mask.
+Value *constMaskBits(IRBuilder<> &B, bool Pdep, Value *Src, const APInt &Mask) {
+  Type *Ty = Src->getType();
+  unsigned W = Mask.getBitWidth();
+  Value *Res = Constant::getNullValue(Ty);
+  unsigned Taken = 0; // source bits (pdep) / result bits (pext) used so far
+  for (unsigned P = 0; P < W;) {
+    if (!Mask[P]) { ++P; continue; }
+    unsigned N = 0;
+    while (P + N < W && Mask[P + N]) ++N;
+    // run of N mask bits at position P; it pairs with compact bits [Taken, Taken+N)
+    unsigned From = Pdep ? Taken : P, To = Pdep ? P : Taken;
+    if (OptDbgBmiMut == 4)
+      ++To;
+    APInt Run = APInt::getLowBitsSet(W, N).shl(To < W ? To : W - 1);
+    Value *V;
+    if (To >= From)
+      V = B.CreateShl(Src, ConstantInt::get(Ty, To - From));
+    else
+      V = B.CreateLShr(Src, ConstantInt::get(Ty, From - To));
+    Res = B.CreateOr(Res, B.CreateAnd(V, ConstantInt::get(Ty, Run)));
+    Taken += N;
+    P += N;
+  }
+  return Res;
+}
+
+// Replace calls of the swarog.pdep/pext helpers whose mask is a constant.
+bool swarogConstMasks(Module &M) {
+  if (OptDbgBmiMut == 3 || OptDbgBmiMut == 5)
+    return false; // mutation of the loop path: keep the (broken) loop
+  bool Changed = false;
+  SmallVector<Function *, 4> Helpers;
+  for (Function &F : M)
+    if (F.getName().starts_with("swarog.pdep.i") || F.getName().starts_with("swarog.pext.i"))
+      Helpers.push_back(&F);
+  for (Function *H : Helpers) {
+    bool Pdep = H->getName().starts_with("swarog.pdep.i");
+    SmallVector<CallInst *, 8> Calls;
+    for (User *U : H->users())
+      if (auto *CI = dyn_cast<CallInst>(U))
+        if (CI->getCalledFunction() == H && isa<ConstantInt>(CI->getArgOperand(1)))
+          Calls.push_back(CI);
+    for (CallInst *CI : Calls) {
+      IRBuilder<> B(CI);
+      Value *R = constMaskBits(B, Pdep, CI->getArgOperand(0),
+                               cast<ConstantInt>(CI->getArgOperand(1))->getValue());
+      CI->replaceAllUsesWith(R);
+      CI->eraseFromParent();
+      Changed = true;
+    }
+    if (H->use_empty())
+      H->eraseFromParent();
+  }
+  return Changed;
+}
+
 // ---------------------------------------------------------------------------
 // The semantics table
 // ---------------------------------------------------------------------------
@@ -1406,6 +1583,17 @@ StringMap<Entry> &table() {
   }
   // RDTSCP (opt-in "rdtscp-lfence")
   Add("rdtscp", lowerRdtscp);
+  // ---- BMI1 / BMI2 / TBM (stage 3)
+  Add("bmi.bextr.32", lowerBextr);
+  Add("bmi.bextr.64", lowerBextr);
+  Add("bmi.bzhi.32", lowerBzhi);
+  Add("bmi.bzhi.64", lowerBzhi);
+  Add("bmi.pdep.32", [](Ctx &X) { return lowerPdepPext(X, true); });
+  Add("bmi.pdep.64", [](Ctx &X) { return lowerPdepPext(X, true); });
+  Add("bmi.pext.32", [](Ctx &X) { return lowerPdepPext(X, false); });
+  Add("bmi.pext.64", [](Ctx &X) { return lowerPdepPext(X, false); });
+  Add("tbm.bextri.u32", lowerBextri);
+  Add("tbm.bextri.u64", lowerBextri);
   // ---- non-SIMD (stage 1) ---------------------------------------------------
   // RTM (opt-in "rtm-abort"): no transaction ever starts. xbegin reports an
   // abort with status 0 ("abort, cause unspecified, do not retry"), so the
@@ -1527,6 +1715,14 @@ std::string siteName(const Site &S) {
     N += " (via " + S.Via->getName().str() + ")";
   return N;
 }
+
+// Runs after the inliner has made masks visible as constants (see bitHelper).
+struct SWARogConstMasksPass : PassInfoMixin<SWARogConstMasksPass> {
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    return swarogConstMasks(M) ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
 
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
   static bool allowed(StringRef Key) {
@@ -1752,6 +1948,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         Changed = true;
       }
     }
+    if (swarogConstMasks(M))
+      Changed = true;
     // Drop unused declarations of lowered intrinsics.
     SmallVector<Function *, 8> Dead;
     for (Function &F : M)
@@ -1769,13 +1967,17 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
 } // namespace
 
 extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
-  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.2",
+  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.3",
           [](PassBuilder &PB) {
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM,
                    ArrayRef<PassBuilder::PipelineElement>) {
                   if (Name == "swarog-lower") {
                     MPM.addPass(SWARogLowerPass());
+                    return true;
+                  }
+                  if (Name == "swarog-const-masks") {
+                    MPM.addPass(SWARogConstMasksPass());
                     return true;
                   }
                   return false;
@@ -1785,6 +1987,12 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
             PB.registerPipelineStartEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel) {
                   MPM.addPass(SWARogLowerPass());
+                });
+            // pdep/pext with a constant mask: after inlining and constant
+            // propagation, before the rest of the optimizer.
+            PB.registerOptimizerEarlyEPCallback(
+                [](ModulePassManager &MPM, OptimizationLevel) {
+                  MPM.addPass(SWARogConstMasksPass());
                 });
           }};
 }
