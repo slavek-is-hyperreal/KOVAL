@@ -251,7 +251,9 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma fneg" '^(fmsub|fnmadd|fnmsub|fmsubadd)' '^fnmadd_ps$' -swarog-debug-fma-mutation=3
   echo "== mutation 26: FMA invalid result is the positive default NaN"
   expect_fmut "fma default nan" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=4
-else echo "== mutations 19-26 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+  echo "== mutation 27: exact FMA helper loses the sticky bit (rounding of the fused result)"
+  expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=5
+else echo "== mutations 19-27 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

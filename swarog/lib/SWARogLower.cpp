@@ -123,7 +123,8 @@ static cl::opt<int> OptDbgFpMut(
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 no NaN fix-up (plain llvm.fma, the old behaviour), "
-             "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN"),
+             "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN, "
+             "5 exact-FMA helper without the sticky bit (double-rounding style error)"),
     cl::init(0));
 static cl::opt<bool> OptCtCheck(
     "swarog-ct-check",
@@ -1125,8 +1126,8 @@ Value *lowerGather(Ctx &X) {
 // of the intrinsic definition). The hardware result for two NaN multiplicands also
 // depends on which 132/213/231 form the compiler picked (it may swap a and b), so
 // native code itself is not stable there; see docs/fixes-2026-12.md.
-// The value for non-NaN inputs is llvm.fma (exact; libm fmaf/fma on a target
-// without FMA, as before). Negations written as fneg on an operand (clang and Rust
+// The value for non-NaN inputs is computed exactly in integers (fmaSoftHelper), so
+// no libm fmaf/fma is needed (freestanding builds link). Negations written as fneg on an operand (clang and Rust
 // express fmsub/fnmadd/fnmsub that way, the backend folds them into vfmsub/...) are
 // taken as part of the instruction, so a NaN operand keeps its sign.
 Value *stripFNeg(IRBuilder<> &B, Value *V, bool &Neg) {
@@ -1150,6 +1151,137 @@ Value *stripFNeg(IRBuilder<> &B, Value *V, bool &Neg) {
   }
 }
 
+// Exact fused multiply-add of one float/double element, in integers (i128), round to
+// nearest even: no libm (fmaf/fma would be missing in a freestanding build) and no
+// dependence on the x87 precision. Finite inputs: value = m * 2^E with an integer
+// significand m; the product is exact in 106 bits; both terms are normalized to bit
+// 125, the smaller one shifted right with a sticky bit (its 20+ zero low bits and the
+// 70+ guard bits below the result's 53 make one sticky bit enough), added, normalized
+// to bit 127 and rounded once (denormal results: extra right shift; overflow: inf).
+// Non-finite inputs: inf/NaN arithmetic of the plain operations (the caller replaces
+// every NaN by the instruction's NaN rule).
+Function *fmaSoftHelper(Module &M, Type *FT) {
+  bool F64 = FT->isDoubleTy();
+  std::string Name = F64 ? "swarog.fma.f64" : "swarog.fma.f32";
+  if (Function *F = M.getFunction(Name))
+    return F;
+  LLVMContext &C = M.getContext();
+  Function *F = Function::Create(FunctionType::get(FT, {FT, FT, FT}, false),
+                                 GlobalValue::InternalLinkage, Name, M);
+  F->addFnAttr(Attribute::NoUnwind);
+  F->setDoesNotAccessMemory();
+  IRBuilder<> B(BasicBlock::Create(C, "entry", F));
+  const unsigned W = F64 ? 64 : 32, MB = F64 ? 52 : 23, P = MB + 1;
+  const int Bias = F64 ? 1023 : 127, EMax = F64 ? 2047 : 255;
+  Type *IW = B.getIntNTy(W), *I128 = B.getIntNTy(128), *I32 = B.getInt32Ty();
+  auto K = [&](Type *T, uint64_t V) { return ConstantInt::get(T, V); };
+  auto KS = [&](int64_t V) { return ConstantInt::getSigned(I32, V); };
+  Value *A = F->getArg(0), *Bv = F->getArg(1), *Cv = F->getArg(2);
+  struct Dec { Value *S, *M, *E, *Fin; };
+  auto Decode = [&](Value *X) {
+    Value *U = B.CreateBitCast(X, IW);
+    Value *Ex = B.CreateTrunc(B.CreateLShr(U, K(IW, MB)), I32);
+    Ex = B.CreateAnd(Ex, K(I32, EMax));
+    Value *Fr = B.CreateAnd(U, K(IW, (uint64_t(1) << MB) - 1));
+    Value *EZ = B.CreateICmpEQ(Ex, K(I32, 0));
+    Value *Mi = B.CreateSelect(EZ, Fr, B.CreateOr(Fr, K(IW, uint64_t(1) << MB)));
+    Value *E = B.CreateSub(B.CreateSelect(EZ, K(I32, 1), Ex), KS(Bias + MB));
+    return Dec{B.CreateTrunc(B.CreateLShr(U, K(IW, W - 1)), B.getInt1Ty()),
+               B.CreateZExt(Mi, I128), E, B.CreateICmpNE(Ex, K(I32, EMax))};
+  };
+  Dec DA = Decode(A), DB = Decode(Bv), DC = Decode(Cv);
+  Value *Sp = B.CreateXor(DA.S, DB.S), *Sc = DC.S;
+  Value *Mp = B.CreateMul(DA.M, DB.M), *Ep = B.CreateAdd(DA.E, DB.E);
+  auto Ctlz = [&](Value *V) {
+    return B.CreateTrunc(B.CreateBinaryIntrinsic(Intrinsic::ctlz, V, B.getFalse()), I32);
+  };
+  // normalize to bit 125 (a zero term: N = 0, exponent far below the other term)
+  auto Norm = [&](Value *Mv, Value *E, Value *&N, Value *&X) {
+    Value *Sh = B.CreateSub(Ctlz(Mv), KS(2));
+    Value *Z = B.CreateICmpEQ(Mv, K(I128, 0));
+    Sh = B.CreateSelect(Z, KS(0), Sh);
+    N = B.CreateShl(Mv, B.CreateZExt(Sh, I128));
+    X = B.CreateSub(E, Sh);
+  };
+  Value *Np, *Xp, *Nc, *Xc;
+  Norm(Mp, Ep, Np, Xp);
+  Norm(DC.M, DC.E, Nc, Xc);
+  Value *PZ = B.CreateICmpEQ(Mp, K(I128, 0)), *CZ = B.CreateICmpEQ(DC.M, K(I128, 0));
+  Xp = B.CreateSelect(PZ, B.CreateSub(Xc, KS(400)), Xp);
+  Xc = B.CreateSelect(CZ, B.CreateSub(Xp, KS(400)), Xc);
+  Value *PBig = B.CreateICmpSGE(Xp, Xc);
+  Value *Nb = B.CreateSelect(PBig, Np, Nc), *Ns = B.CreateSelect(PBig, Nc, Np);
+  Value *Sb = B.CreateSelect(PBig, Sp, Sc), *Ss = B.CreateSelect(PBig, Sc, Sp);
+  Value *Xb = B.CreateSelect(PBig, Xp, Xc);
+  Value *D = B.CreateSub(Xb, B.CreateSelect(PBig, Xc, Xp)); // >= 0
+  Value *Far = B.CreateICmpSGE(D, KS(127));
+  Value *D128 = B.CreateZExt(B.CreateSelect(Far, KS(127), D), I128);
+  Value *Lost = B.CreateICmpNE(B.CreateAnd(Ns, B.CreateSub(B.CreateShl(K(I128, 1), D128), K(I128, 1))),
+                               K(I128, 0));
+  if (OptDbgFmaMut == 5) // MUTATION TEST ONLY: drop the sticky bit (wrong rounding)
+    Lost = B.getFalse();
+  Value *NsS = B.CreateOr(B.CreateLShr(Ns, D128), B.CreateZExt(Lost, I128));
+  NsS = B.CreateSelect(Far, OptDbgFmaMut == 5 ? K(I128, 0)
+                                               : B.CreateZExt(B.CreateICmpNE(Ns, K(I128, 0)), I128),
+                       NsS);
+  Value *Same = B.CreateICmpEQ(Sb, Ss);
+  Value *BGe = B.CreateICmpUGE(Nb, NsS);
+  Value *S = B.CreateSelect(Same, B.CreateAdd(Nb, NsS),
+                            B.CreateSelect(BGe, B.CreateSub(Nb, NsS), B.CreateSub(NsS, Nb)));
+  Value *Sign = B.CreateSelect(Same, Sb, B.CreateSelect(BGe, Sb, Ss));
+  Value *SZ = B.CreateICmpEQ(S, K(I128, 0));
+  // normalize to bit 127; exponent of the leading bit T = X + 127
+  Value *Lz = B.CreateSelect(SZ, KS(0), Ctlz(S));
+  S = B.CreateShl(S, B.CreateZExt(Lz, I128));
+  Value *Be = B.CreateAdd(B.CreateSub(Xb, Lz), KS(127 + Bias));
+  Value *Den = B.CreateICmpSLT(Be, KS(1));
+  Value *Sh = B.CreateAdd(KS(128 - P), B.CreateSelect(Den, B.CreateSub(KS(1), Be), KS(0)));
+  Be = B.CreateSelect(Den, KS(1), Be);
+  Value *ShC = B.CreateZExt(B.CreateSelect(B.CreateICmpSGT(Sh, KS(127)), KS(127), Sh), I128);
+  Value *Q = B.CreateLShr(S, ShC);
+  Value *Rem = B.CreateAnd(S, B.CreateSub(B.CreateShl(K(I128, 1), ShC), K(I128, 1)));
+  Value *Half = B.CreateShl(K(I128, 1), B.CreateSub(ShC, K(I128, 1)));
+  Value *Up = B.CreateOr(B.CreateICmpUGT(Rem, Half),
+                         B.CreateAnd(B.CreateICmpEQ(Rem, Half),
+                                     B.CreateICmpNE(B.CreateAnd(Q, K(I128, 1)), K(I128, 0))));
+  // shift >= 128: everything is below the smallest denormal's half, except S > 2^127 at 128
+  Value *Sh128 = B.CreateICmpEQ(Sh, KS(128)), *ShHuge = B.CreateICmpSGT(Sh, KS(127));
+  APInt Top = APInt::getOneBitSet(128, 127);
+  Up = B.CreateSelect(ShHuge, B.CreateAnd(Sh128, B.CreateICmpUGT(S, ConstantInt::get(I128, Top))), Up);
+  Q = B.CreateSelect(ShHuge, K(I128, 0), Q);
+  Value *Bits = B.CreateAdd(B.CreateShl(B.CreateZExt(B.CreateSub(Be, KS(1)), IW), K(IW, MB)),
+                            B.CreateAdd(B.CreateTrunc(Q, IW), B.CreateZExt(Up, IW)));
+  Value *Inf = K(IW, uint64_t(EMax) << MB);
+  Bits = B.CreateSelect(B.CreateICmpSGE(Be, KS(EMax)), Inf, Bits);
+  Bits = B.CreateSelect(SZ, K(IW, 0), Bits);
+  Value *SignF = B.CreateSelect(SZ, B.CreateAnd(Sp, Sc), Sign);
+  Bits = B.CreateOr(Bits, B.CreateShl(B.CreateZExt(SignF, IW), K(IW, W - 1)));
+  Value *Fin = B.CreateBitCast(Bits, FT);
+  // non-finite inputs: plain arithmetic gives inf / NaN correctly, except a finite
+  // product that overflows against an infinite addend (the exact result is the addend)
+  Value *AllFin = B.CreateAnd(DA.Fin, B.CreateAnd(DB.Fin, DC.Fin));
+  Value *Plain = B.CreateFAdd(B.CreateFMul(A, Bv), Cv);
+  Value *COnly = B.CreateAnd(B.CreateAnd(DA.Fin, DB.Fin), B.CreateNot(DC.Fin));
+  Plain = B.CreateSelect(COnly, Cv, Plain);
+  B.CreateRet(B.CreateSelect(AllFin, Fin, Plain));
+  return F;
+}
+
+Value *fmaSoft(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  Function *H = fmaSoftHelper(M, Ty->getScalarType());
+  if (!Ty->isVectorTy())
+    return B.CreateCall(H, {A, Bv, C});
+  Value *R = PoisonValue::get(Ty);
+  for (unsigned I = 0, N = asVec(Ty)->getNumElements(); I < N; ++I) {
+    Value *Ix = B.getInt32(I);
+    R = B.CreateInsertElement(R, B.CreateCall(H, {B.CreateExtractElement(A, Ix),
+                                                  B.CreateExtractElement(Bv, Ix),
+                                                  B.CreateExtractElement(C, Ix)}), Ix);
+  }
+  return R;
+}
+
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
 Value *fmaHw(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C, bool NegP,
              ArrayRef<bool> NegC) {
@@ -1168,9 +1300,10 @@ Value *fmaHw(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C, bool NegP
       Mk.push_back(NegC[I] ? (int)(N + I) : (int)I);
     Cs = B.CreateShuffleVector(C, B.CreateFNeg(C), Mk);
   }
-  Value *R = B.CreateIntrinsic(Intrinsic::fma, {Ty}, {NegP ? B.CreateFNeg(A) : A, Bv, Cs});
-  if (OptDbgFmaMut == 1)
-    return R;
+  Value *An = NegP ? B.CreateFNeg(A) : A;
+  if (OptDbgFmaMut == 1) // the old lowering: llvm.fma (libm), no NaN rules
+    return B.CreateIntrinsic(Intrinsic::fma, {Ty}, {An, Bv, Cs});
+  Value *R = fmaSoft(B, M, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
   if (OptDbgFmaMut == 4)

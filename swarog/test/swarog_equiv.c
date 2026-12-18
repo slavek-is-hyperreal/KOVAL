@@ -438,8 +438,8 @@ static const struct Test tests[] = {
     {N(avx_cvt_ps2dq_256), G_NORM, 0},
     {N(vcvtps2ph_128), G_NORM, 0},   {N(vcvtps2ph_256), G_NORM, 0},
     {N(vcvtph2ps_128), G_NORM, 0},   {N(vcvtph2ps_256), G_NORM, 0},
-    // finite-input variants (NaN payload/sign propagation of fma through libm
-    // differs and is not part of the exactness claim; see docs)
+    // finite-input variants (the NaN rules of FMA are tested in fp_equiv.c,
+    // against a fixed-form oracle; see docs/fixes-2026-12.md)
     {N(fma_fmadd_ps_256), G_NORM, 1}, {N(fma_fmsub_ps_256), G_NORM, 1},
     {N(fma_fnmadd_ps_256), G_NORM, 1}, {N(fma_fnmsub_ps_256), G_NORM, 1},
     {N(fma_fmadd_pd_256), G_NORM, 2},  {N(fma_fmadd_ps_128), G_NORM, 1},

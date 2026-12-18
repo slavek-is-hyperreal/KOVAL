@@ -266,6 +266,62 @@ static uint64_t run_test(const struct Test *t) {
       for (int k = 0; k < 32; k++) h = fnv_byte(h, o[k]);
     }
   }
+  // FMA rounding stress: products near the addend (cancellation), near-ties, results in
+  // the denormal range and near overflow; the exact value has far more bits than the result
+  if (t->kind == K_FMA32 || t->kind == K_FMA64) {
+    for (int it = 0; it < ITERS; it++) {
+      int mode = it % 5; // 4: the product is exactly halfway between two results and c is
+                         // shifted out completely: only its sticky bit decides the rounding direction
+      if (t->kind == K_FMA32) {
+        uint32_t va[8], vb[8], vc[8];
+        for (int l = 0; l < 8; l++) {
+          uint32_t ea = mode == 2 ? 30 + (uint32_t)(rnd() % 40) : mode == 3 ? 180 + (uint32_t)(rnd() % 20) : 120 + (uint32_t)(rnd() % 14);
+          uint32_t eb = mode == 2 ? 30 + (uint32_t)(rnd() % 40) : 120 + (uint32_t)(rnd() % 14);
+          va[l] = (uint32_t)(rnd() & 0x807FFFFFu) | (ea << 23);
+          vb[l] = (uint32_t)(rnd() & 0x807FFFFFu) | (eb << 23);
+          float pa, pb, pc; uint32_t uc;
+          memcpy(&pa, &va[l], 4); memcpy(&pb, &vb[l], 4);
+          pc = -(pa * pb);
+          memcpy(&uc, &pc, 4);
+          if (mode == 1) uc ^= (uint32_t)(rnd() & 7);          // near-cancellation
+          else if (mode == 0) uc = (uc & 0xFF800000u) - (24u << 23) + (uint32_t)(rnd() & 0x7FFFFF); // tail below the lsb
+          vc[l] = uc;
+          if (mode == 4) { // (1+2^-12)^2 = 1 + 2^-11 + 2^-24: a tie at float precision
+            uint32_t e1 = 150 + (uint32_t)(rnd() % 20), e2 = 150 + (uint32_t)(rnd() % 20);
+            va[l] = (uint32_t)(rnd() & 0x80000000u) | (e1 << 23) | 0x800u;
+            vb[l] = (uint32_t)(rnd() & 0x80000000u) | (e2 << 23) | 0x800u;
+            vc[l] = (uint32_t)(rnd() & 0x807FFFFFu) | ((e1 + e2 - 127 - 130 - (uint32_t)(rnd() % 40)) << 23);
+          }
+        }
+        memcpy(a, va, 32); memcpy(b, vb, 32); memcpy(c, vc, 32);
+      } else {
+        uint64_t va[4], vb[4], vc[4];
+        for (int l = 0; l < 4; l++) {
+          uint64_t ea = mode == 2 ? 200 + rnd() % 400 : mode == 3 ? 1500 + rnd() % 30 : 1016 + rnd() % 14;
+          uint64_t eb = mode == 2 ? 200 + rnd() % 400 : 1016 + rnd() % 14;
+          va[l] = (rnd() & 0x800FFFFFFFFFFFFFull) | (ea << 52);
+          vb[l] = (rnd() & 0x800FFFFFFFFFFFFFull) | (eb << 52);
+          double pa, pb, pc; uint64_t uc;
+          memcpy(&pa, &va[l], 8); memcpy(&pb, &vb[l], 8);
+          pc = -(pa * pb);
+          memcpy(&uc, &pc, 8);
+          if (mode == 1) uc ^= rnd() & 7;
+          else if (mode == 0) uc = (uc & 0xFFF0000000000000ull) - (53ull << 52) + (rnd() & 0xFFFFFFFFFFFFFull);
+          vc[l] = uc;
+          if (mode == 4) { // (1+2^-26)(1+2^-27) = 1 + 2^-26 + 2^-27 + 2^-53: a tie at double precision
+            uint64_t e1 = 1000 + rnd() % 200, e2 = 1000 + rnd() % 200;
+            va[l] = (rnd() & 0x8000000000000000ull) | (e1 << 52) | (1ull << 26);
+            vb[l] = (rnd() & 0x8000000000000000ull) | (e2 << 52) | (1ull << 25);
+            vc[l] = (rnd() & 0x800FFFFFFFFFFFFFull) | ((e1 + e2 - 1023 - 130 - rnd() % 100) << 52);
+          }
+        }
+        memcpy(a, va, 32); memcpy(b, vb, 32); memcpy(c, vc, 32);
+      }
+      memset(o, 0, 32);
+      t->fn(a, b, c, o);
+      for (int k = 0; k < 32; k++) h = fnv_byte(h, o[k]);
+    }
+  }
   // phase 2: random
   for (int it = 0; it < ITERS; it++) {
     if (t->kind == K_F64 || t->kind == K_FMA64) {
