@@ -332,6 +332,14 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    results kept apart from "not checked".
 4. **Build diffs** from the shard manifests: functions added, removed or
    changed between two builds and how their instruction mix changed.
+5. **One unified graph** (2026-12-18): the function graph joined with a
+   tree-sitter source graph (structure as written: macros, code not compiled
+   in this configuration, languages without a compiler view) and Koval's own
+   layer (machine instructions, ISA features, SWARog lowerings, CPUID guards,
+   provenance), linked through DWARF file:line:column and symbol names. It
+   answers "which part of my source produced this AVX2 instruction in this
+   binary, and is it behind a CPUID check". Known difficulties: macros and
+   inlining break one-to-one mapping; graph size; maintaining grammars.
 
 ### OxiScript plugin
 
@@ -360,6 +368,14 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 - **BOLT** binary optimization after PGO.
 - **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
+- **`koval-ops`, an operations assistant** (2026-12-18): a small Rust service
+  that reads Koval's events and logs through the JSON API, groups failed
+  builds by cause, answers questions from the docs, `koval explain` and the
+  error codes, and prepares replies or fixes for a human to approve. Agents
+  prepare, a person decides: no autonomous actions on customer systems,
+  security incidents and legal reports stay with a human, ticket text is
+  untrusted input. Written from scratch (clean-room) from a specification of
+  ideas only. Starts when there is someone to support.
 - **Code graph follow-ups:** signed binary-to-source anchors in the provenance (after per-artifact attestation), Fortran through flang, a SCIP export or an MCP server over the same JSON, Go and Zig from DWARF.
 - **GPU-accelerated LLVM passes.** Speculative; see `ideas/gpu_compilation_research.md`.
 - **Hardware-bound licensing:** a license key bound to the probe's hardware fingerprint on first activation, so that Koval can serve as a distribution and activation layer for commercial software.
