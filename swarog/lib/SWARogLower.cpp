@@ -55,9 +55,15 @@
 #include "llvm/ADT/DenseSet.h"
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <cstdio>
 #include <map>
+#include <set>
 #include <memory>
 #include <functional>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 
 using namespace llvm;
 
@@ -212,6 +218,18 @@ static cl::opt<bool> OptGenericOnly(
 static cl::opt<bool> OptVerbose("swarog-verbose",
                                 cl::desc("Print each lowered intrinsic"),
                                 cl::init(false));
+static cl::opt<std::string> OptReport(
+    "swarog-report",
+    cl::desc("Directory for a JSON report per module: per function, each "
+             "x86 intrinsic and what was done with it (also: $SWAROG_REPORT)"),
+    cl::init(""));
+
+// Version of the pass, written into the report and the plugin info. The
+// commit is passed by the build (-DSWAROG_COMMIT=...), "unknown" otherwise.
+#define SWAROG_VERSION "0.5"
+#ifndef SWAROG_COMMIT
+#define SWAROG_COMMIT "unknown"
+#endif
 
 namespace {
 
@@ -3233,6 +3251,142 @@ std::string siteName(const Site &S) {
   return N;
 }
 
+// ---------------------------------------------------------------------------
+// Report (-swarog-report=<dir> / $SWAROG_REPORT=<dir>): one JSON file per
+// module, so that parallel compilations never write the same file. Written
+// with plain POSIX calls (no llvm::json, no llvm::sys::fs): the statically
+// linked release tools do not export every LLVM symbol a plugin could use.
+// ---------------------------------------------------------------------------
+struct Report {
+  bool On = false; // only collect when a report was asked for
+  // user function -> (intrinsic, action) -> count
+  std::map<std::string, std::map<std::pair<std::string, std::string>, unsigned>> Calls;
+  // function -> ISA features removed from its target-features
+  std::map<std::string, std::vector<std::string>> Dropped;
+  void add(const Function &F, StringRef Intr, StringRef Action) {
+    if (!On)
+      return;
+    std::vector<Site> Sites;
+    collectSites(&F, nullptr, Sites, 0);
+    for (const Site &S : Sites)
+      ++Calls[S.Fn->getName().str()][{Intr.str(), Action.str()}];
+  }
+};
+
+std::string jsonStr(StringRef S) {
+  std::string O = "\"";
+  for (unsigned char C : S) {
+    switch (C) {
+    case '"': O += "\\\""; break;
+    case '\\': O += "\\\\"; break;
+    case '\n': O += "\\n"; break;
+    case '\t': O += "\\t"; break;
+    case '\r': O += "\\r"; break;
+    default:
+      if (C < 0x20) {
+        char B[8];
+        snprintf(B, sizeof B, "\\u%04x", C);
+        O += B;
+      } else {
+        O += (char)C; // UTF-8 bytes pass through
+      }
+    }
+  }
+  return O + "\"";
+}
+
+std::string reportJson(const Module &M, const TargetInfo &T, StringRef Feats,
+                       const Report &R) {
+  std::string O = "{\"schema\":1,\"swarog\":" + jsonStr(SWAROG_VERSION) +
+                  ",\"commit\":" + jsonStr(SWAROG_COMMIT) +
+                  ",\"llvm\":" + jsonStr(LLVM_VERSION_STRING) +
+                  ",\"source\":" + jsonStr(M.getSourceFileName()) +
+                  ",\"target_cpu\":" + jsonStr(T.CPU) +
+                  ",\"target_features\":" + jsonStr(Feats) + ",\"allow\":[";
+  std::vector<std::string> Allow(OptAllow.begin(), OptAllow.end());
+  if (const char *E = std::getenv("SWAROG_ALLOW")) {
+    SmallVector<StringRef, 4> V;
+    StringRef(E).split(V, ',', -1, false);
+    for (StringRef A : V)
+      Allow.push_back(A.str());
+  }
+  llvm::sort(Allow);
+  Allow.erase(std::unique(Allow.begin(), Allow.end()), Allow.end());
+  for (size_t I = 0; I < Allow.size(); ++I)
+    O += (I ? "," : "") + jsonStr(Allow[I]);
+  O += "],\"functions\":[";
+  std::set<std::string> Names;
+  for (auto &KV : R.Calls)
+    Names.insert(KV.first);
+  for (auto &KV : R.Dropped)
+    Names.insert(KV.first);
+  bool FirstF = true;
+  for (const std::string &N : Names) {
+    O += FirstF ? "" : ",";
+    FirstF = false;
+    O += "{\"name\":" + jsonStr(N) + ",\"intrinsics\":[";
+    auto It = R.Calls.find(N);
+    if (It != R.Calls.end()) {
+      bool First = true;
+      for (auto &E : It->second) {
+        O += First ? "" : ",";
+        First = false;
+        O += "{\"intrinsic\":" + jsonStr(E.first.first) + ",\"action\":" +
+             jsonStr(E.first.second) + ",\"count\":" + std::to_string(E.second) + "}";
+      }
+    }
+    O += "],\"dropped_features\":[";
+    auto Dt = R.Dropped.find(N);
+    if (Dt != R.Dropped.end())
+      for (size_t I = 0; I < Dt->second.size(); ++I)
+        O += (I ? "," : "") + jsonStr(Dt->second[I]);
+    O += "]}";
+  }
+  return O + "]}\n";
+}
+
+// Creates <dir>/<pid>-<n>.json with O_EXCL (never overwrites another
+// module's report) and writes it in full. Any failure is a fatal error: a
+// build that asked for a report must not silently lose it.
+void writeReport(StringRef Dir, const std::string &Text) {
+  std::string Err;
+  for (unsigned N = 0; N < 100000; ++N) {
+    std::string Path = Dir.str() + "/" + std::to_string((long)getpid()) + "-" +
+                       std::to_string(N) + ".json";
+    int Fd = ::open(Path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (Fd < 0) {
+      if (errno == EEXIST)
+        continue;
+      Err = Path + ": " + strerror(errno);
+      break;
+    }
+    size_t Off = 0;
+    bool Ok = true;
+    while (Off < Text.size()) {
+      ssize_t W = ::write(Fd, Text.data() + Off, Text.size() - Off);
+      if (W < 0 && errno == EINTR)
+        continue;
+      if (W <= 0) {
+        Ok = false;
+        Err = Path + ": " + strerror(errno);
+        break;
+      }
+      Off += (size_t)W;
+    }
+    if (::close(Fd) != 0 && Ok) {
+      Ok = false;
+      Err = Path + ": " + strerror(errno);
+    }
+    if (Ok)
+      return;
+    break;
+  }
+  if (Err.empty())
+    Err = "no free file name in " + Dir.str();
+  report_fatal_error(Twine("swarog: cannot write the report: ") + Err,
+                     /*gen_crash_diag=*/false);
+}
+
 // Runs after the inliner has made masks visible as constants (see bitHelper).
 struct SWARogConstMasksPass : PassInfoMixin<SWARogConstMasksPass> {
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
@@ -3370,6 +3524,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     }
     bool Changed = false;
     auto &Tab = table();
+    std::string ReportDir = OptReport;
+    if (ReportDir.empty())
+      if (const char *E = std::getenv("SWAROG_REPORT"))
+        ReportDir = E;
+    Report Rep;
+    Rep.On = !ReportDir.empty();
     std::map<std::string, TargetInfo> EffCache;
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
@@ -3429,6 +3589,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           // Native FMA fuses (single rounding); keep that: fmuladd -> fma (libm
           // fmaf/fma on targets without FMA; exact but slow), plus the
           // instruction's NaN rules (lowerFmaGeneric).
+          Rep.add(F, Callee->getName(), "lowered");
           Value *R = lowerFmaGeneric(B, M, *CI);
           CI->replaceAllUsesWith(R);
           CI->eraseFromParent();
@@ -3440,6 +3601,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           // llvm.x86.bmi.pdep/pext; native pdep/pext where the target has BMI2.
           if (OptVerbose)
             errs() << "swarog: lowering " << Callee->getName() << " in " << F.getName() << "\n";
+          Rep.add(F, Callee->getName(), "lowered");
           Ctx X{B, *CI, TF, M, ""};
           Value *R = lowerPdepPext(X, PD == 1);
           CI->replaceAllUsesWith(R);
@@ -3467,8 +3629,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         if (const char *Extra = immFeature(Name, *CI); *Extra)
           Need = Need.empty() ? Extra : Need + "+" + Extra;
         bool FeatOK = featuresOK(TF, Need);
-        if (FeatOK && !(HasImpl && (OptLowerAll || std::getenv("SWAROG_LOWER_ALL"))))
+        if (FeatOK && !(HasImpl && (OptLowerAll || std::getenv("SWAROG_LOWER_ALL")))) {
+          Rep.add(F, Full, "native");
           continue; // legal on the target: stays a native instruction
+        }
         if (!HasImpl) {
           switch (R->C) {
           case Cls::Hard:
@@ -3516,6 +3680,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                                "': lowering " + Full.str() + " in function " + siteName(S) +
                                ": " + X.OptInReason + " (target " + T.CPU + ")");
         }
+        if (R->C == Cls::OptIn)
+          Rep.add(F, Full, std::string("lowered-optin:") + R->Key);
+        else if (X.OptInKey)
+          Rep.add(F, Full, std::string("lowered-optin:") + X.OptInKey);
+        else
+          Rep.add(F, Full, "lowered");
         if (Res) {
           if (Res->getType() != CI->getType()) {
             Fail(Full, F, "internal type mismatch in lowering");
@@ -3542,6 +3712,24 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       for (Function &F : M) {
         if (F.isDeclaration())
           continue;
+        // Header wrappers (always_inline, internal) disappear into their
+        // callers; the report names the user's functions only.
+        bool HeaderWrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
+                             (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+        if (!ReportDir.empty() && !HeaderWrapper) {
+          FnFeatures Before = parseFnFeatures(F);
+          SmallVector<StringRef, 32> AfterParts;
+          std::string After = rewrittenFeatures(Before, T);
+          StringRef(After).split(AfterParts, ',', -1, false);
+          std::vector<std::string> Gone;
+          for (const std::string &P : Before.Pos)
+            if (!isModeFeature(P) && !llvm::is_contained(AfterParts, "+" + P))
+              Gone.push_back(P);
+          llvm::sort(Gone);
+          Gone.erase(std::unique(Gone.begin(), Gone.end()), Gone.end());
+          if (!Gone.empty())
+            Rep.Dropped[F.getName().str()] = Gone;
+        }
         rewriteAttributes(F, T);
         Changed = true;
       }
@@ -3554,6 +3742,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         exit(1);
       }
     }
+    if (!ReportDir.empty())
+      writeReport(ReportDir, reportJson(M, T, Feats, Rep));
     // Drop unused declarations of lowered intrinsics.
     SmallVector<Function *, 8> Dead;
     for (Function &F : M)
@@ -3571,7 +3761,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
 } // namespace
 
 extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
-  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", "0.4",
+  return {LLVM_PLUGIN_API_VERSION, "SWARogLower", SWAROG_VERSION,
           [](PassBuilder &PB) {
             PB.registerPipelineParsingCallback(
                 [](StringRef Name, ModulePassManager &MPM,

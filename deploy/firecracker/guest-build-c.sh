@@ -12,6 +12,10 @@
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
 # There is no network and no fetch phase: dependencies must be in the source.
 # Only executables from <stage>/usr/bin are copied to $OUT.
+# With KOVAL_SWAROG=1 (set by the host, never by koval.toml) CC/CXX are the
+# image's SWARog wrappers; the pass writes one JSON report per module, and
+# the reports are returned in $OUT/.koval-swarog/ (not part of the artifact;
+# the host treats them as claims and scans the binaries itself).
 set -euo pipefail
 
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
@@ -33,6 +37,14 @@ PREFIX=/usr
 export CC=${CC:-gcc} CXX=${CXX:-g++}
 JOBS=$(nproc)
 mkdir -p "$BUILD" "$STAGE"
+if [ "${KOVAL_SWAROG:-}" = 1 ]; then
+    for w in /usr/lib/koval/swarog/bin/cc /usr/lib/koval/swarog/bin/c++ /usr/lib/koval/swarog/SWARogLower-llvm19.so; do
+        [ -e "$w" ] || { echo "swarog: $w is missing from the build image" >&2; exit 4; }
+    done
+    export SWAROG_REPORT=/run/in/swarog-report
+    mkdir -p "$SWAROG_REPORT"
+    echo "swarog: building with $CC / $CXX, target ${SWAROG_TARGET_CPU:-} ${SWAROG_TARGET_FEATURES:-}, allow '${SWAROG_ALLOW:-}'"
+fi
 : > /run/in/.koval-start
 
 case "$system" in
@@ -54,11 +66,15 @@ autotools)
     make install DESTDIR="$STAGE"
     ;;
 make)
-    # Plain Makefiles build in the (disposable) source copy.
+    # Plain Makefiles build in the (disposable) source copy. In SWARog mode the
+    # compilers are also given on the command line, where they override a
+    # Makefile's own `CC = gcc` (the environment would not).
     cd "$SRC"
-    make -j "$JOBS"
+    MAKEVARS=()
+    [ "${KOVAL_SWAROG:-}" = 1 ] && MAKEVARS=("CC=$CC" "CXX=$CXX")
+    make -j "$JOBS" "${MAKEVARS[@]}"
     if make -n install >/dev/null 2>&1; then
-        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX"
+        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX" "${MAKEVARS[@]}"
     else
         # No install target: take executables the build just produced in the root.
         mkdir -p "$STAGE$PREFIX/bin"
@@ -95,3 +111,13 @@ multi)
     echo "unknown collect mode: $mode" >&2; exit 2
     ;;
 esac
+
+if [ "${KOVAL_SWAROG:-}" = 1 ]; then
+    mkdir -p "$OUT/.koval-swarog"
+    n=0
+    for f in "$SWAROG_REPORT"/*.json; do
+        [ -f "$f" ] || continue
+        cp -- "$f" "$OUT/.koval-swarog/"; n=$((n + 1))
+    done
+    echo "swarog: $n module report(s)"
+fi

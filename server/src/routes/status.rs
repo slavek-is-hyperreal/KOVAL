@@ -64,6 +64,15 @@ pub async fn status_handler(
                         map.insert("artifact_sha256".to_string(), serde_json::Value::String(sha256));
                     }
                 }
+                let meta = {
+                    let conn = state.conn.lock().unwrap();
+                    db::get_job_build_metadata(&conn, &job_id)
+                };
+                if let (Ok(Some(m)), serde_json::Value::Object(ref mut map)) = (meta, &mut val) {
+                    if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&m) {
+                        map.insert("build_metadata".to_string(), doc);
+                    }
+                }
             }
             (StatusCode::OK, Json(val)).into_response()
         }

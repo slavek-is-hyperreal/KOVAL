@@ -142,11 +142,21 @@ fixed afterwards by server-side default hardware rules (profile →
 
 | Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `deploy/images/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
 
+| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-18 | Debian 13 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 216 packages (gcc 14.2, clang-19 / llvm-19-dev `1:19.1.7-3+b1`, cmake 3.31, python3 3.13), archive keys limited to the two RSA-4096 trixie automatic keys. SWARog 0.5 from commit `dc3afb0d81fb` built inside against Debian's shared libLLVM 19 (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `370775e1...2e58`); smoke test and SWARog `ctest` without SDE (13/13) passed during the build. File `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`, built by `deploy/images/build-c-image.sh`. Not installed yet | `8f12c21eeb262076297d8e94916079d347332cbaefac15d6246a2db8bec7964a` |
+
 The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
-(`KOVAL_FC_ROOTFS`) for Rust jobs, and the plain Debian image
-(`KOVAL_FC_ROOTFS_C`) for C/C++ jobs. Only `deploy/images/build-rust-image.sh`
-is in the repository; the scripts that built the kernel and the plain
-Debian image are not committed yet.
+(`KOVAL_FC_ROOTFS`) for Rust jobs, and the C/C++ image (`KOVAL_FC_ROOTFS_C`)
+for C/C++ jobs. The C/C++ image with SWARog replaces the plain Debian image
+once `KOVAL_FC_ROOTFS_C` points to it. Without the SWARog manifest in the image,
+C/C++ jobs still build. Under `[swarog] enable = "auto"`, an out-of-target build
+then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`.
+
+The server reads the SWARog manifest out of the C/C++ image with
+`unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
+build also uses.
+
+`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh` are
+in the repository. The script that built the kernel is not committed yet.
 
 Known gaps:
 

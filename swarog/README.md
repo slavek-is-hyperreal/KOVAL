@@ -1,6 +1,6 @@
 # SWARog
 
-SWARog is a deterministic LLVM pass that lowers x86 SIMD intrinsics to code a weaker CPU can execute, one operation at a time, with no rewriting of source code by people or by AI. It lives in the Koval repository and is meant as a build-time tool that Koval can apply for targets below a project's instruction set. **Wiring it into Koval's build pipeline is planned, not done**; today SWARog is used on its own, by hand or from a build script.
+SWARog is a deterministic LLVM pass that lowers x86 SIMD intrinsics to code a weaker CPU can execute, one operation at a time, with no rewriting of source code by people or by AI. It lives in the Koval repository and is a build-time tool that Koval applies for targets below a project's instruction set. **C/C++ builds** go through it (`[swarog]` in `koval.toml`, [docs/koval-integration.md](docs/koval-integration.md)): the C/C++ guest image carries the plugin, and the server checks the returned binaries against the target CPU and rebuilds with SWARog when they do not fit. Rust is the next step; elsewhere SWARog is used on its own, by hand or from a build script.
 
 Status: stages 1 to 4 are done for x86 and verified against Intel SDE (see [Stages](#stages)). It is a long-running side project, built for correctness first; coverage grows by instruction family (see [Roadmap](#roadmap)).
 
@@ -55,6 +55,7 @@ Configuration (environment variables; each also has a command-line option for `o
 | `SWAROG_LOWER_ALL` | `-swarog-lower-all` | Lower every table intrinsic even if the target has the feature (test aid) |
 | `SWAROG_GENERIC_ONLY` | `-swarog-generic-only` | Never emit native 128-bit SSSE3 intrinsics; generic IR only |
 | `SWAROG_CT_CHECK` | `-swarog-ct-check` | Run the constant-time checker over the crypto helpers; a violation aborts the build |
+| `SWAROG_REPORT` | `-swarog-report` | Directory: one JSON report per module (`<pid>-<n>.json`): version, commit, LLVM, target, opt-ins, and per function each x86 intrinsic with its action (`lowered`, `lowered-optin:<key>`, `native`) and count, plus the ISA features removed from it. A write failure aborts the build |
 
 `-swarog-verbose` prints each lowered intrinsic. `-swarog-list-classes` (class counts), `-swarog-list-table` (the lowering-table keys) and `-swarog-list-features` (class and required feature spec of every `llvm.x86.*` name) print their listing and exit; `-swarog-strip-features` (default on) controls the target-feature rewrite. Hidden `-swarog-debug-*` options exist only for the mutation tests.
 
@@ -140,7 +141,7 @@ A long-running hobby project spread over months; quality over speed.
 4. **Doc-driven work packages** cut by family and operation, sized by weight: simple (saturating arithmetic, compares, min/max, logic) about 25 per package; medium (pack/unpack, in-lane shuffles, variable shifts, conversions) 10 to 15; hard (`pcmpistr`, cross-lane permutes, gather/scatter, AVX-512 masking with zeroing, VNNI, AES) 2 to 5. A package is done when the semantics are cited from the SDM/APM, edge cases are listed, SDE-oracle equivalence holds on every rung and every LLVM version, there is at least one mutation check, and ISA scans are clean.
 5. **Priority:** what llama.cpp, ggml and bitnet.cpp use first, then the rest of AVX2, then the core AVX-512 families. Stage 5 adds the lower SIMD rungs for the Pentium M and an AVX-512 subset.
 6. **Acceptance test:** Microsoft's bitnet.cpp (BitNet b1.58 2B-4T, I2_S) built through SWARog on an Ivy Bridge; its `--temp 0` output must match the native AVX2 build run under SDE, and its speed is measured on a quiet machine.
-7. **Later:** other architectures (ARM NEON/SVE, RISC-V V) as in the original idea, and Koval integration (detect intrinsics in a project, apply SWARog between the fetch and build phases, check the result with the ISA scanners).
+7. **Later:** other architectures (ARM NEON/SVE, RISC-V V) as in the original idea. Koval integration: C/C++ is in review ([docs/koval-integration.md](docs/koval-integration.md)), Rust is next.
 
 ## Build and test
 

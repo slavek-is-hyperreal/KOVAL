@@ -219,6 +219,18 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
+  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ builds on x86. Fields of `swarog`:
+    - `policy`: the `[swarog]` table in effect.
+    - `applied`: whether the artifact was built with SWARog.
+    - `decision`: why, in words.
+    - `plugin`: version, commit, LLVM version and sha256, from the build image.
+    - `target_cpu` and `target_features`.
+    - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions.
+    - `scan_without_swarog`: the scan of the plain build when it was rebuilt.
+    - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
+    - `warnings`.
+
+    See `swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
   ```json
   {
     "status": "done",

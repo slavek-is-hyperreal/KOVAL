@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 /// Bump when the set or meaning of key fields changes, so that old cache
 /// entries can never be confused with new ones.
-const CACHE_KEY_VERSION: u32 = 3;
+const CACHE_KEY_VERSION: u32 = 4;
 
 /// Everything that determines the bytes of a build artifact.
 ///
@@ -36,6 +36,9 @@ pub struct CacheKeyInput<'a> {
     pub target: Option<&'a str>,
     pub binary: Option<&'a str>,
     pub package: Option<&'a str>,
+    /// SWARog plan of a C/C++ job (policy, opt-ins, target features, plugin
+    /// identity from the image); empty otherwise. See `swarog::Plan::cache_string`.
+    pub swarog: &'a str,
     /// Effective extra CMake arguments (koval.toml, then request), in order.
     /// Empty for everything but CMake projects.
     pub cmake_args: Vec<&'a str>,
@@ -127,6 +130,7 @@ mod tests {
             target: None,
             binary: None,
             package: None,
+            swarog: "",
             cmake_args: vec![],
         }
     }
@@ -170,6 +174,7 @@ mod tests {
             Box::new(|i| i.binary = Some("")),
             Box::new(|i| i.package = Some("server")),
             Box::new(|i| i.cmake_args = vec!["-DA=1"]),
+            Box::new(|i| i.swarog = "enable=Auto;plugin=none"),
         ];
         for (n, f) in variants.iter().enumerate() {
             let mut i = base(hw(&["avx2"], 1.0));
