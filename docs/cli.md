@@ -2,7 +2,7 @@
 
 **Target Audience:** Developer using koval to manage their build server from the terminal.
 
-Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility signs you in (Keycloak), submits and tracks builds, registers webhooks and, for administrators, manages legacy API tokens. It has a human mode and an agent mode (section 8).
+Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility signs you in (Keycloak), submits and tracks builds, registers webhooks and, for administrators, manages legacy API tokens. It has a human mode and an agent mode (section 9).
 
 ---
 
@@ -39,7 +39,7 @@ koval config set-server http://127.0.0.1:8090
 
 ### B. Credentials: which one to use
 
-What the server accepts depends on its `KOVAL_AUTH_MODE` (see `auth-keycloak.md`):
+What the server accepts depends on its `KOVAL_AUTH_MODE` (see [auth-keycloak.md](auth-keycloak.md)):
 
 | Server mode | Keycloak login / service account | Legacy API token |
 |---|---|---|
@@ -62,10 +62,12 @@ koval config show
 ```
 *Expected Output Format:*
 ```text
-Config file: Some("/home/developer/.config/koval/config.json")
+Config file: /home/developer/.config/koval/config.json
 Server URL:  http://127.0.0.1:8090
 Token:       ********
+OIDC issuer: <not set; discovered from the server on login>
 ```
+`Token` shows `********` when a token is stored, never its value. With a stored or discovered issuer the last line reads `<url> (manual)` or `<url> (discovered)`.
 
 ---
 
@@ -103,13 +105,14 @@ koval token list
 ```
 *Expected Output:*
 ```text
-+----+--------------------+----------------------+
-| ID | Name               | Created At           |
-+----+--------------------+----------------------+
-| 1  | admin              | 2026-05-17T18:00:00Z |
-| 2  | staging-server-1   | 2026-05-17T18:30:15Z |
-+----+--------------------+----------------------+
++----+------------------+-------+--------+----------------------+
+| ID | NAME             | TYPE  | STATE  | CREATED AT           |
++----+------------------+-------+--------+----------------------+
+| 1  | admin            | token | active | 2026-05-17T18:00:00Z |
+| 2  | staging-server-1 | token | active | 2026-05-17T18:30:15Z |
++----+------------------+-------+--------+----------------------+
 ```
+`TYPE` is `token` or `keycloak`, `STATE` is `active` or `blocked`.
 
 ### C. Revoke / Deactivate a Token by ID
 ```bash
@@ -124,7 +127,7 @@ Token successfully revoked/deactivated.
 
 ## 4. Job History & Status Monitoring
 
-Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). Users with `koval-admin` see all users' jobs.
+Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included; `job status` can read any job by id when you are an administrator.
 
 ### A. List Recent Compilation Jobs
 ```bash
@@ -140,32 +143,31 @@ koval job list
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
 ```
 
-### B. Inspect Detailed Job Status JSON
+### B. Inspect Detailed Job Status
 ```bash
 koval job status 7f18b456-c392-4911-897b-928efad984d8
 ```
-*Expected Output JSON:*
-```json
-{
-  "status": "done",
-  "queued_at": "2026-05-17T18:04:55Z",
-  "started_at": "2026-05-17T18:05:00Z",
-  "finished_at": "2026-05-17T18:07:30Z",
-  "error_msg": null,
-  "position": null,
-  "job_type": "standard"
-}
+*Expected Output:*
+```text
+Job 7f18b456-c392-4911-897b-928efad984d8
+  Status:    done
+  Type:      standard
+  Queued at: 2026-05-17T18:04:55Z
+  Started:   2026-05-17T18:05:00Z
+  Finished:  2026-05-17T18:07:30Z
+  SHA-256:   4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e
 ```
+With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` once the job is done.
 
 ---
 
 ## 5. Webhook Subscriptions
 
-Manage dynamic HTTP webhook targets notified automatically when build jobs complete.
+Manage dynamic HTTP webhook targets notified automatically when build jobs complete. The URL must be `https`, the secret at least 32 bytes; see [api.md](api.md#4-webhook-management) for the rules and the signature check on the receiving side.
 
 ### A. Register a Webhook Target
 ```bash
-koval webhook create --url "https://ci.example.com/hooks/koval" --secret "my_signing_secret_123"
+koval webhook create --url "https://ci.example.com/hooks/koval" --secret "$(openssl rand -hex 32)"
 ```
 *Expected Output:*
 ```text
@@ -204,6 +206,7 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 ```bash
 koval pgo instrument "https://github.com/org/proj.git" --git-ref "main" --cpu "native"
 ```
+`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). The CLI has no general build command: builds are submitted through the HTTP API or the installer, and PGO instrumentation through this command.
 *Expected Output:*
 ```text
 =======================================================
@@ -258,7 +261,9 @@ koval logout
 
 Revokes the stored login at Keycloak and deletes it.
 
-Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see `auth-keycloak.md`. A valid login without enough role gets `KV-A0003` (exit 6).
+If `KOVAL_TOKEN` is set, the Keycloak sources are not consulted at all. `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
+
+Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth-keycloak.md](auth-keycloak.md). A valid login without enough role gets `KV-A0003` (exit 6).
 
 ---
 
@@ -269,6 +274,8 @@ koval job wait 7f18b456-c392-4911-897b-928efad984d8 [--timeout 1800] [--interval
 ```
 
 Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+
+Every poll is an authenticated request and counts against the server's rate limit (default 20 per 60 seconds). The default `--interval 2` makes 30 requests a minute, so against a default server use `--interval 4` or more, or ask the operator to raise `KOVAL_RATE_LIMIT`; a `429` ends the command with exit 11 (retryable).
 
 ---
 
@@ -281,7 +288,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 - `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
-- `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet**: it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
+- `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet** (planned, see [roadmap.md](roadmap.md)): it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
 
 ### Exit codes
 
@@ -302,7 +309,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 20 | verify_failed | no | Signature or digest verification failed |
 | 130 | interrupted | no | Interrupted by the user |
 
-The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`.
+`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`.
 
 ---
 
@@ -328,7 +335,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job. |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `main`, `--cpu` default `native`). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `plan` | `<project> [--ref <ref>]` | Reserved dry run; not implemented (`KV-U0003`). |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
