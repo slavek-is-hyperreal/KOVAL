@@ -11,6 +11,13 @@ Generated tables below come from `report.py` (see README.md). SWARog tip `b12be7
 
 ## Real SWARog findings (bugs, not fixed, reproduced by hand)
 
+Status (branch swarog-fixes, see `docs/fixes-2026-12.md`): findings 1, 2, 4 and 5 are fixed; 3 is
+expected reassociation and stays documented. Re-run of the affected units (fma, f16c, avx, sse,
+sse2, pclmulqdq, vpclmulqdq) on the fixed plugin: fma core2/x86-64/ivybridge 32/32 OK, pentium-m
+31 OK + 1 MISMATCH (oracle did not fold the fneg, see the doc); f16c 4/4 OK; avx MISMATCH 3 -> 0,
+UNSUPPORTED 42 -> 40 (`_mm256_cmp_ps/pd` now lowered); vpclmulqdq 2/2 OK on every target.
+The tables below are still those of the stage-3 run.
+
 1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 are wrong without AVX** (core2, x86-64, pentium-m; not ivybridge/haswell where it stays native). With a=[1,NaN,2,NaN], b=[1,1,NaN,NaN] the lowered result for e.g. EQ_UQ(8) is [T,F,F,F] where the hardware gives [T,T,T,T]; FALSE_OQ(11) returns non-zero lanes. The SSE `cmpps` immediate is evidently reduced to 0..7 and the ordered/unordered and signalling bits are lost. Silent wrong code.
 2. **FMA lowering differs from hardware for NaN inputs.** `fma` becomes `llvm.fma` and then libm `fmaf`/`fma`. When more than one operand is a NaN, the NaN payload that is returned differs from vfmadd (200 of 1728 operand combinations in a test with distinct NaN payloads; all non-NaN inputs match). Affects `_mm*_fmadd/fmsub/fnmadd/fnmsub_*` and the AVX-512 FMA family on core2, x86-64, ivybridge, pentium-m. Also links `fmaf` from libm (fine here, absent in freestanding builds).
 3. **`_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` mismatch on haswell**: stdarch uses an unordered FP reduction, so the legalised reduction order differs from the native AVX-512 one. Probably expected FP reassociation, listed for completeness.
