@@ -1,0 +1,33 @@
+# cargo-deny configuration (see docs/ci.md).
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "NCSA",
+  "UPL-1.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+]
+# Not on the owner's list but required by a dependency; NOT added on purpose,
+# the owner decides: CDLA-Permissive-2.0 (webpki-roots, via rustls/reqwest).
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,36 @@
+name: rust
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  fmt:
+    # Non-blocking while the tree is not rustfmt-clean (see docs/ci.md).
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal -c rustfmt
+      - run: cargo fmt --all --check
+  clippy-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (VM and network tests skip unless KOVAL_TEST_FC / KOVAL_TEST_NETWORK are set)
+        run: cargo test --workspace

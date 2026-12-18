@@ -2,6 +2,7 @@
 name = "koval-core"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Typed client for the KOVAL HTTP API. Prints nothing, never touches the tty."
 
 [dependencies]
