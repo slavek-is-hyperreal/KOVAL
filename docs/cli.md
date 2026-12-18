@@ -39,7 +39,7 @@ koval config set-server http://127.0.0.1:8090
 
 ### B. Credentials: which one to use
 
-What the server accepts depends on its `KOVAL_AUTH_MODE` (see `auth-keycloak.md`):
+What the server accepts depends on its `KOVAL_AUTH_MODE` (see [auth-keycloak.md](auth-keycloak.md)):
 
 | Server mode | Keycloak login / service account | Legacy API token |
 |---|---|---|
@@ -263,7 +263,7 @@ Revokes the stored login at Keycloak and deletes it.
 
 If `KOVAL_TOKEN` is set, the Keycloak sources are not consulted at all. `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
 
-Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see `auth-keycloak.md`. A valid login without enough role gets `KV-A0003` (exit 6).
+Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth-keycloak.md](auth-keycloak.md). A valid login without enough role gets `KV-A0003` (exit 6).
 
 ---
 
