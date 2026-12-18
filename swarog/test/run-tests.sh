@@ -257,6 +257,24 @@ run_optin() {
   check "optin warnings name the function" bash -c "grep -q \"warning: opt-in 'rtm-abort': lowering llvm.x86.xbegin in function\" optin.err && grep -q \"opt-in 'clflush-nop': lowering llvm.x86.clflushopt in function\" optin.err"
   check "optin binary has no xbegin/clflushopt/clwb" bash -c "! objdump -d optin.bin | grep -q -E 'xbegin|xend|xtest|clflushopt|clwb'"
   check "optin binary uses clflush (target core2 has it)" bash -c "objdump -d optin.bin | grep -q 'clflush'"
+  # report (SWAROG_REPORT=<dir>): one JSON file per module, -O0 and -O2
+  for o in O0 O2; do
+    rm -rf "rep.$o"; mkdir -p "rep.$o"
+    SWAROG_REPORT="$PWD/rep.$o" swarog_cc core2 "rtm-abort,clflush-nop" -$o -mrtm -mclflushopt -mclwb -c "$HERE/optin_run.c" -o "optin.$o.o" 2> /dev/null
+    check "report -$o: one JSON file, opt-ins and lowered calls listed" python3 -I -c '
+import json, glob, sys
+fs = glob.glob(sys.argv[1] + "/*.json"); assert len(fs) == 1, fs
+d = json.load(open(fs[0]))
+assert d["schema"] == 1 and d["target_cpu"] == "core2" and d["allow"] == ["clflush-nop", "rtm-abort"], d
+assert d["llvm"].split(".")[0] == sys.argv[2], d["llvm"]
+acts = {(i["intrinsic"], i["action"]) for f in d["functions"] for i in f["intrinsics"]}
+assert ("llvm.x86.xbegin", "lowered-optin:rtm-abort") in acts, acts
+assert ("llvm.x86.clflushopt", "lowered-optin:clflush-nop") in acts, acts
+assert all(i["count"] >= 1 for f in d["functions"] for i in f["intrinsics"])
+' "$PWD/rep.$o" "$LLVM_MAJOR"
+  done
+  rm -rf rep.bad; printf x > rep.bad
+  check "report into a non-directory is a hard error" bash -c "! SWAROG_REPORT=$PWD/rep.bad SWAROG_TARGET_CPU=core2 SWAROG_ALLOW=rtm-abort,clflush-nop $CLANG -fpass-plugin=$PLUGIN -O2 -mrtm -mclflushopt -mclwb -c $HERE/optin_run.c -o /dev/null 2> rep.err && grep -q 'cannot write the report' rep.err"
   if [ $HAVE_SDE = 1 ]; then
     sde -mrm ./optin.bin > optin.out 2> optin.rerr
     check "optin run on merom: xbegin aborts every time" grep -q "^rtm started=0 fallback=4 xtest=0 buf=0$" optin.out

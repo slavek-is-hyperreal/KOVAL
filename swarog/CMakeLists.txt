@@ -32,6 +32,14 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti -fno-exceptions -Wall")
 add_library(SWARogLower MODULE lib/SWARogLower.cpp)
 set_target_properties(SWARogLower PROPERTIES PREFIX ""
                       OUTPUT_NAME "SWARogLower-llvm${LLVM_VERSION_MAJOR}")
+# Source identity recorded in the report (-swarog-report); set by image builds.
+set(SWAROG_COMMIT "" CACHE STRING "git commit of the SWARog source (recorded in reports)")
+if(SWAROG_COMMIT)
+  if(NOT SWAROG_COMMIT MATCHES "^[0-9a-f]+(-dirty)?$")
+    message(FATAL_ERROR "SWAROG_COMMIT must be a hex commit id")
+  endif()
+  target_compile_definitions(SWARogLower PRIVATE SWAROG_COMMIT="${SWAROG_COMMIT}")
+endif()
 
 # ---- tests ----------------------------------------------------------------
 # ctest runs the matrix. Set -DSDE=/path/to/sde64 (or env SDE) to enable the
