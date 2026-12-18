@@ -57,7 +57,26 @@ The current version of each decision; the date is when it was last changed.
   server's own `KOVAL_*` settings** (2026-12-18), as defence in depth even
   though builds run in a VM (`koval-toml.md`).
 - **Unfixed vulnerabilities are not described publicly** until fixed.
-- **Permissive licences only** (MIT, Apache-2.0, BSD, ISC, Zlib).
+- **Permissive licences only** (MIT, Apache-2.0, BSD, ISC, Zlib; from
+  2026-12-18 also NCSA, Apache-2.0 WITH LLVM-exception and UPL-1.0). Code
+  taken from such projects keeps its copyright and licence notice and is
+  listed in `THIRD_PARTY_NOTICES`. Copyleft and closed code may only inspire.
+- **Cache sharing between users is configurable** (2026-12-18): the instance
+  administrator sets the scope per instance and per project: `user` (only
+  the requester), `org` (one organisation / Keycloak group), `instance`, or
+  `public` (open-source projects only). Default: `user`. The scope is part of
+  the cache lookup, never only of the result filter, so a build of another
+  scope is never served or even confirmed to exist.
+- **Own transparency log, crypto-agile** (2026-12-18): an append-only Merkle
+  log of build provenance, designed after Certificate Transparency / Trillian
+  / Rekor (Apache-2.0, may be reused with notices) but not using Rekor's
+  ECDSA P-256. Every entry, checkpoint and signature carries an algorithm
+  identifier; signing and hashing sit behind one interface, so algorithms can
+  be replaced without rebuilding the log: today ML-DSA-87 + SLH-DSA for
+  signatures and SHA-384/SHA-512 for the tree, later others; old checkpoints
+  can be countersigned with new algorithms, and a verifier accepts only the
+  algorithms its policy allows. The Merkle tree itself is hash-only, so it
+  stays sound against quantum attacks as long as the hash does.
 
 **Users and interfaces**
 
