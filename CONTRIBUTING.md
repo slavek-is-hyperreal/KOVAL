@@ -21,8 +21,8 @@ To discuss new feature concepts or significant architecture changes before writi
 ## 2. Prerequisites
 
 To contribute effectively, your local development system must have:
-- **Rust Toolchain**: Stable version 1.70 or newer.
-- **Docker & Docker Compose**: Used to compile and run tests in isolated sandbox environments.
+- **Rust Toolchain**: a current stable release (the server's guest image pins 1.100.1; the workspace declares no minimum version and the test container uses `rust:latest`).
+- **Docker & Docker Compose**: Used to compile and run tests in an isolated environment with the cross-compilation toolchains.
 - **Git**: Used for tracking code updates and branch management.
 
 ---
@@ -34,6 +34,8 @@ Every pull request must pass our continuous integration suite. Before committing
 ```bash
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 ```
+
+The compose file passes the host's GPU render nodes (`/dev/dri/...`) into the container (they must exist on the host); adjust the `devices:` entries for your machine, or run `cargo test --workspace` directly. Tests that need a Firecracker host or network access (`KOVAL_TEST_FC=1`, `KOVAL_TEST_NETWORK=1`) are skipped by default. See [docs/development.md](docs/development.md).
 
 ---
 
