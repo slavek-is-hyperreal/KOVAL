@@ -74,7 +74,7 @@ Public facts a client needs to find the identity provider; no secrets.
 Returns the identity of the calling token.
 
 ```json
-{ "name": "oidc:alice", "is_admin": false, "sub": "3f2a9c1e-7b64-4d0a-9e52-0c8a1d6b7f41" }
+{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000" }
 ```
 
 - **name**: the token name; for a Keycloak principal `oidc:` plus the preferred user name.
@@ -156,7 +156,7 @@ Triggers a new background compilation job using a target hardware profile suppli
   - Body: JSON containing a unique job identifier.
     ```json
     {
-      "id": "7f18b456-c392-4911-897b-928efad984d8"
+      "id": "00000000-0000-0000-0000-000000000000"
     }
     ```
 - **400 Bad Request**: Invalid `target`, `binary`, `package`, `pgo_phase` or `cmake_args`. `binary` and `package` must be 1 to 64 characters of `A-Z a-z 0-9 - _` and must not start with `-`.
@@ -207,7 +207,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
 - `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
-- **id** (String, Required): The unique UUID returned by the build initiation endpoint (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
+- **id** (String, Required): The unique UUID returned by the build initiation endpoint (e.g. `00000000-0000-0000-0000-000000000000`).
 
 #### Response Schema
 - **200 OK**: Job found. Returns status details.
@@ -248,7 +248,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
 
 #### Example Command
 ```bash
-curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/status \
+curl -X GET http://localhost:8080/build/00000000-0000-0000-0000-000000000000/status \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
@@ -263,13 +263,13 @@ Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
 - `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
-- **id** (String, Required): The unique UUID of a successfully completed job (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
+- **id** (String, Required): The unique UUID of a successfully completed job (e.g. `00000000-0000-0000-0000-000000000000`).
 
 #### Response Schema
 - **200 OK**: Binary archive exists and is downloaded as a `.tar.gz` byte payload.
   - **Headers**:
     - `Content-Type: application/octet-stream`
-    - `Content-Disposition: attachment; filename="7f18b456-c392-4911-897b-928efad984d8.tar.gz"`
+    - `Content-Disposition: attachment; filename="00000000-0000-0000-0000-000000000000.tar.gz"`
     - `x-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (SHA-256 integrity checksum).
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **404 Not Found**: No artifact for this job: the job does not exist, belongs to another token (administrators can download every job), is not finished, failed, or the archive is missing from storage.
@@ -279,7 +279,7 @@ When integrating with this endpoint, your deployment script must calculate the S
 
 ```bash
 # 1. Download packaged binary archive to /tmp/output.tar.gz
-curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/binary \
+curl -X GET http://localhost:8080/build/00000000-0000-0000-0000-000000000000/binary \
   -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o /tmp/output.tar.gz
 
@@ -295,7 +295,7 @@ sha256sum /tmp/output.tar.gz
 Returns the full build log of a sandboxed job as `text/plain` (at most the last 8 MiB). Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
 
 ```bash
-curl http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/log \
+curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
@@ -432,7 +432,7 @@ def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
 
 ```json
 {
-  "job_id": "7f18b456-c392-4911-897b-928efad984d8",
+  "job_id": "00000000-0000-0000-0000-000000000000",
   "status": "done",
   "finished_at": "2026-05-17T18:05:00Z",
   "project": "https://github.com/example/project.git",
@@ -477,7 +477,7 @@ Generates and registers a new active client Bearer token.
   ```json
   {
     "id": 2,
-    "plaintext_token": "8b7e2840-79ff-4bc0-b0b9-38f382a884fa",
+    "plaintext_token": "00000000-0000-0000-0000-000000000000",
     "name": "prod-build-box-1"
   }
   ```
@@ -611,7 +611,7 @@ Retrieves the last 50 build jobs submitted by the authenticated token, newest fi
   ```json
   [
     {
-      "id": "7f18b456-c392-4911-897b-928efad984d8",
+      "id": "00000000-0000-0000-0000-000000000000",
       "project": "https://github.com/example/project.git",
       "git_ref": "main",
       "status": "done",
@@ -732,7 +732,7 @@ JSON object representing the hardware profile collected by the client probe (the
   ```json
   {
     "status": "building",
-    "job_id": "9d219895-63e6-4458-ae43-ecdda3afc5f1"
+    "job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
 - **400 Bad Request**: Invalid `binary` or `package`.
@@ -774,8 +774,8 @@ Multipart form-data containing 1 to 32 files under the field name `profile` (par
 - **202 Accepted**: Raw profiles are successfully validated, written, and merged. A new `"pgo_optimize"` job is queued.
   ```json
   {
-    "merged_profile_url": "/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata",
-    "optimization_job_id": "77e38202-b2d9-4809-9134-8c8a74b48cc1"
+    "merged_profile_url": "/pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata",
+    "optimization_job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
 - **400 Bad Request**: A file without the `.profraw` extension, no files, more than 32 files, the job is not a `pgo_instrument` job, or the instrumentation job is not `done` yet.
@@ -786,7 +786,7 @@ Multipart form-data containing 1 to 32 files under the field name `profile` (par
 
 ##### Example Command
 ```bash
-curl -X POST http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8 \
+curl -X POST http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-000000000000 \
   -H "Authorization: Bearer $KOVAL_TOKEN" \
   -F "profile=@default_123.profraw" \
   -F "profile=@default_456.profraw"
@@ -814,7 +814,7 @@ Downloads the merged binary profile data (`merged.profdata`) compiled from the r
 
 ##### Example Command
 ```bash
-curl -X GET http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata \
+curl -X GET http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata \
   -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o merged.profdata
 ```

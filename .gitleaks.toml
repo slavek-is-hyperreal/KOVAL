@@ -22,7 +22,7 @@ commits = [
   "bee50c7fb5bab52155b9cd7d39f8a4b81ce0d27e",
 ]
 
-# UNVERIFIED, owner to confirm: token values in the token-creation examples
+# checked 2026-12-18: not accepted by the running instance (HTTP 401); replaced by placeholders in current docs, history kept
 # (docs/api.md, docs/cli.md, added in this commit). They have the exact shape
 # the server issued then (UUID v4) and are still in the current docs. If they
 # were ever issued by a deployment, revoke them there; then replace them in
