@@ -121,6 +121,55 @@ The current version of each decision; the date is when it was last changed.
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
 
+### Build identity note in binaries (`.note.koval`)
+
+A documented ELF note section in every binary Koval builds, so that a binary
+found anywhere (production, a customer, a leak) can be traced to the build
+that produced it with `koval verify` or `swarog doctor`. Design rules:
+
+- **Open, not hidden.** Anything in a binary is visible to `readelf`,
+  `objdump` or `strings`; the note is described in Koval's public
+  documentation and read by `koval verify`. An organisation that uses it
+  tells its developers through its own policy.
+- **Deterministic.** The build identifier is derived from the build's inputs
+  (a digest of the cache key), never random, so two builds of the same inputs
+  stay byte-identical and the cache and the rebuild-and-compare check keep
+  working.
+- **Signed.** The note carries a digest that links it to the build's signed
+  provenance record (post-quantum signatures, see "Provenance and
+  signatures"); an unsigned identifier could be copied or forged.
+- **No personal data by default.**
+
+Fields (each one optional):
+
+| field | content |
+|---|---|
+| `build_id` | digest derived from the cache key |
+| `instance` | identifier of the Koval instance that built it |
+| `provenance` | digest/URI of the signed provenance record |
+| `org.*` | organisation fields set by the instance administrator (project, cost centre, policy level, ...) |
+| `requester` | the Keycloak subject that requested the build (personal data: off by default) |
+| `recipient` | per-recipient mark for leak tracing (see below) |
+
+**Policy per field, set by the instance administrator.** For every field
+separately the administrator chooses one of:
+
+- `forced`: always written, the requester cannot turn it off;
+- `forbidden`: never written, the requester cannot turn it on;
+- `requester`: the requester decides per build (in `koval.toml` or the build
+  request), with a **default per Keycloak role** (for example
+  `koval-build` → off, `koval-admin` → on), so different roles get different
+  defaults.
+
+The effective choice of every field is part of the build request, so it is
+part of the cache key and is recorded in the provenance; `koval plan` shows
+it before the build.
+
+**Per-recipient marking** (`recipient`): a different, signed mark per
+customer or recipient, to trace leaks. Only as a deliberate organisation
+policy; binaries for different recipients then differ by design, which the
+provenance records.
+
 ### Observability and agent workflow
 
 - A server **plan endpoint** so that `koval plan` can show the flags, backend and cache status of a build without running it (the command exists and returns `KV-U0003` until then).
