@@ -225,7 +225,28 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 
 1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
 2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `swarog/docs/koval-integration.md`.
-3. **Rust integration**: `rustc` accepts LLVM plugins only through the unstable `-Z llvm-plugins`; the stable route is bitcode → `opt` with SWARog → `llc` → link, as the intrinsic matrix does. Which route to take is an open decision.
+3. **Rust integration** (route decided 2026-12-18, see
+   `swarog/docs/koval-integration.md` once implemented):
+   - **Now:** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
+     only to codegen units for `--target` crates (never build scripts or
+     proc-macros), with `RUSTC_BOOTSTRAP=<crate name>` scoped per crate and
+     `-Z allow-features=` so no unstable language feature is enabled; never a
+     global `RUSTC_BOOTSTRAP=1`. The plugin is built against the exact LLVM
+     commit of the image's rustc, with a smoke test in the image build.
+     Incremental compilation is off for SWARog builds (the plugin's settings
+     are not part of rustc's incremental hash). Measured on Rust 1.100.1:
+     real crates (regex, memchr, sha2, ...) byte-identical results, no
+     instruction outside the target, reproducible.
+   - **Target:** a rustc built in the image against the image's own LLVM 23
+     shared library with a small patch that loads the plugin directly: no
+     `RUSTC_BOOTSTRAP`, no ABI risk.
+   - **Not now:** linker-plugin LTO (`ld.lld --load-pass-plugin`): today the
+     plugin loads but lowers nothing there (it registers only at pipeline
+     start), and running at link time it would see optimised IR the tests do
+     not cover. Revisit after SWARog gains an LTO registration with tests.
+   - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
+     (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
+     expiry) until `swarog doctor` recognises CPUID guards.
 4. **Helper library and support matrix** (2026-12-18): Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
 5. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
