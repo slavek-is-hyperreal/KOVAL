@@ -1,8 +1,87 @@
 # Koval Roadmap
 
-This is a living document. Priorities shift as the project grows and as people use it and report what matters. MIT license: everything here is open for contribution.
+This is the **binding plan** of the project: it holds the current version of every decision about direction, scope and policy. When an older plan, an issue or an idea note disagrees with it, this document wins; superseded decisions are replaced here, not kept side by side. Idea notes in `ideas/` are proposals until they appear here. MIT license: everything here is open for contribution.
 
 Status words: **done** is implemented and tested; **next** is what should exist before calling this v1; **later** is longer term or speculative.
+
+---
+
+## Decisions in force
+
+The current version of each decision; the date is when it was last changed.
+
+**Architecture**
+
+- **Koval is a layer, a language is a plugin** (2026-12-16). Core: API,
+  authentication, queue, probe, hardware profile format (KHP), sandbox,
+  cache, artifacts, PGO workflow. A language plugin detects and builds
+  (`koval-plugin detect|build`, JSON in and out, a manifest with supported
+  KHP versions and capabilities), runs inside the same sandbox, and its image
+  version and digest are part of the cache key. The current Rust and C/C++
+  backends are in-process; the out-of-process protocol is next
+  (`plugins.md`).
+- **Two layers for LLVM languages** (2026-12-16): a thin adapter per
+  language (detection, CPU flags at the front end, bitcode for LTO) plus a
+  shared LLVM link layer (LTO, PGO, later BOLT for the hardware profile),
+  also for mixed Rust and C programs. LLVM IR alone is not enough: some
+  CPU-dependent choices are made before IR, bitcode is not compatible across
+  LLVM versions, standard libraries are precompiled, build systems drive
+  compilation themselves, and not every language uses LLVM.
+- **Languages** (2026-12-16): Rust, C, C++ and Zig, plus the Linux kernel as
+  its own plugin; Go later.
+- **Default hardware rules** (2026-12-17): projects without `koval.toml` get
+  flags that never change numeric results; opt out with
+  `[defaults] hardware = false`.
+
+**Security and supply chain**
+
+- **Sandbox** (2026-12-17): every build in its own Firecracker microVM via
+  the jailer, no network during the build, dependencies fetched beforehand
+  in a separate controlled phase, one output channel with size limits and
+  checksums, fail-closed. Guest images are our own (Debian 13, Linux 6.18).
+- **Everything from a user's project is untrusted** (2026-12-16); the build
+  VM is a block nothing leaves sideways; plugin and tool images are signed
+  and verified before start.
+- **Trusted build server** (2026-12-16): source allow-list, hermetic builds,
+  signed provenance per artifact, `koval verify`.
+- **Signatures are post-quantum** (2026-12-18, replaces the earlier hybrid
+  Ed25519 + ML-DSA proposal): ML-DSA-87 + SLH-DSA for Koval's own
+  signatures. **256-bit elliptic curves (P-256, Curve25519/Ed25519,
+  secp256k1) are treated as broken**; P-384 is interim only, with fast key
+  rotation (Keycloak token keys: ES384, rotated every 6 hours).
+- **Input trust levels** (2026-12-18): upstream releases signed with weak
+  keys are still accepted and checked, never as the only evidence; every
+  input records `strong` / `pinned` / `weak` / `none` (`provenance.md`).
+- **Unfixed vulnerabilities are not described publicly** until fixed.
+- **Permissive licences only** (MIT, Apache-2.0, BSD, ISC, Zlib).
+
+**Users and interfaces**
+
+- **Multi-user from the start** (2026-12-17); identities, sign-up (including
+  Google) and roles come from Keycloak (2026-12-18), which runs next to Koval,
+  starts and stops with it, and is reachable only locally.
+- **One `koval` CLI with two renderers** (2026-12-18): human and agent mode
+  (`--json`, NDJSON, stable exit and error codes, no prompts); the human
+  mode never shows data that is not in the JSON.
+- **The main panel is an OxiUI application** (2026-12-18), updated as OxiUI
+  evolves.
+
+**Relations with OxiScript** (2026-12-16, contract 2026-12-17)
+
+- OxiScript never depends on Koval's code; it reads the published KHP
+  format. Koval calls the `oxi` tool as an external program
+  (`oxi build --json`).
+- For OxiScript only flags that do not change computed results are allowed
+  (no `-ffast-math`, `-ffp-contract=fast`, `-ffinite-math-only`, no denormal
+  mode changes, no x87); a future exception is code OxiScript marks as
+  allowing approximation.
+
+**SWARog** (2026-12-18)
+
+- Mechanical lowering only; no AI rewrites code. Intel and AMD documentation
+  is cited, never stored in the repository. One plugin build per LLVM major
+  from 16 up. Work goes in doc-driven packages; the acceptance test is
+  Microsoft's bitnet.cpp on an Ivy Bridge (`swarog/README.md`).
 
 ---
 
