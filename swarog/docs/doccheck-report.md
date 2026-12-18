@@ -1,5 +1,26 @@
 # SWARog doc cross-check report (2026-12-18)
 
+**Status: dated snapshot, partly superseded.** The body below is the report of 2026-12-18, written
+against the plugin before the 2026-12 fixes ([fixes-2026-12.md](fixes-2026-12.md)). Current numbers
+(same Intrinsics Guide file, sha256 in [references.md](references.md), plugin of `dev` after the fixes,
+`doccheck.py --check`):
+
+| Category | Snapshot below | After the fixes |
+|---|---|---|
+| Guide intrinsics / reaching an `llvm.x86.*` name | 7126 / 2737 | 7126 / 2737 (unchanged: same guide file) |
+| Table entries (`-swarog-list-table`) | 150 | 190 (OK 166, OK-JUSTIFIED 12, NO-DOC 12) |
+| FEATURE-MISMATCH in the table | 0 | 0 |
+| NO-DOC in the table | 2 (`tbm.bextri.*`) | 12 (`tbm.bextri.*`, `sse.cmp.ps`, `sse2.cmp.pd`, `avx.cmp.ps/pd.256`, 6 `avx512.vfmadd*`/`vfmaddsub*` names: no guide intrinsic maps to them) |
+| Reachable names whose rule feature differs from Intel CPUID | 314 (290 weaker, 21 different, 2 stronger, 1 unmapped) | 40, all in the `JUSTIFIED` list of `doccheck.py`, 0 unjustified |
+| UNLISTED-IN-SWAROG | 2452 | 2394 (sum of the groups printed by the tool) |
+
+Items 1 to 7, 9 and 11 of the FEATURE-MISMATCH list and D1 of the DIFFERS table are fixed (marked
+"Status" where they appear). D2 (MXCSR.DAZ) and D3 (`rdtscp`) are unchanged. The verdict rows and the
+work list are still the 2026-12-18 reading. To reproduce the current numbers run
+`python3 -I swarog/tools/doccheck/doccheck.py --check` (needs `SWAROG_DOC_CACHE` and `SWAROG_PLUGIN`).
+
+---
+
 Tool: `python3 -I swarog/tools/doccheck/doccheck.py` (needs `SWAROG_DOC_CACHE`,
 `SWAROG_PLUGIN`; see its `--help`). Sources and hashes: `references.md`.
 Method: Intel Intrinsics Guide [IIG] name -> clang 18 header -> `__builtin_ia32_*`
@@ -25,6 +46,8 @@ reading the [SDM], [APM] and [IIG] text and the pass source.
 rule feature is a synthetic `rdtscp` and Intel's CPUID is RDTSCP: OK.
 
 ## FEATURE-MISMATCH (rule feature vs Intel CPUID), outside the table
+
+Status 2026-12: items 1 to 7, 9 and 11 are fixed (`avx512Feature()` per name, per-width VAES/VPCLMULQDQ/GFNI rules, MMX extension features, `sse42.crc32` -> `crc32`, AMX sub-features); item 8 is a mapping artifact and stays in the justified list; item 10 is cosmetic and stays. The text below is the original finding.
 
 These matter when the pass is extended to lower the family, or when `Rules[]`
 decides "target has the feature, keep native".
@@ -70,8 +93,8 @@ decides "target has the feature, keep native".
 
 | # | Intrinsic | Doc | Verdict | Detail |
 |---|---|---|---|---|
-| D1 | `vcvtps2ph` with imm bit 2 set | [SDM] Vol. 2C 5-68..5-69 (Table 1-1: Imm[2]=1 uses MXCSR.RC) | DIFFERS (risk) | The lowering accepts imm bit 2 and emits `fptrunc` (round to nearest even) regardless of MXCSR.RC. Correct only while MXCSR.RC is nearest. imm[1:0] != 0 with bit 2 clear is a hard error (good). Imm[7:3] ignored: matches. |
-| D2 | `round{ps,pd,ss,sd}` | [SDM] Vol. 2B 4-585: "If DAZ is set ... denormals converted to zero before rounding" | DIFFERS (corner) | DAZ is not modelled. Only visible for ceil/floor of denormals with MXCSR.DAZ=1 (hardware gives 0, lowering gives +-1 or 0). SNaN->QNaN: handled by the lowering, not separately tested here. |
+| D1 | `vcvtps2ph` with imm bit 2 set | [SDM] Vol. 2C 5-68..5-69 (Table 1-1: Imm[2]=1 uses MXCSR.RC) | DIFFERS (risk); **fixed 2026-12**: MXCSR.RC is read with `stmxcsr`, every immediate is lowered, imm[1:0] != 0 is no longer an error | The lowering accepts imm bit 2 and emits `fptrunc` (round to nearest even) regardless of MXCSR.RC. Correct only while MXCSR.RC is nearest. imm[1:0] != 0 with bit 2 clear is a hard error (good). Imm[7:3] ignored: matches. |
+| D2 | `round{ps,pd,ss,sd}` | [SDM] Vol. 2B 4-586: "If DAZ is set ... denormals converted to zero before rounding" | DIFFERS (corner) | DAZ is not modelled. Only visible for ceil/floor of denormals with MXCSR.DAZ=1 (hardware gives 0, lowering gives +-1 or 0). SNaN->QNaN: handled by the lowering, not separately tested here. |
 | D3 | `rdtscp` (opt-in) | [SDM] Vol. 2B 4-559: ECX := IA32_TSC_AUX | DIFFERS (documented) | processor id is 0, `lfence; rdtsc` not atomic. Already behind `rdtscp-lfence` with a warning. |
 | D4 | CRC32 feature name | see item 11 above | DIFFERS (feature table) | semantics are CONSISTENT. |
 
@@ -93,12 +116,14 @@ decides "target has the feature, keep native".
 | `pcmpestr*` length = abs(EAX/EDX) saturated to 16 (8); ZF/SF from `abs(len) < n` | [SDM] Vol. 2B 4-254 | CONSISTENT (the lowering widens to 64 bits first, so INT_MIN works) |
 | pcmpistr flags A/O | [SDM] "PCMPISTRI": CF = IntRes2 != 0, ZF/SF by null, OF = IntRes2[0], AF/PF reset | CONSISTENT for C/O/S/Z. The `a` intrinsic (CF = 0 and ZF = 0) is defined by [IIG] `_mm_cmpistra`; the SDM only says AF is reset: DOC-SILENT, SDE is the reference. |
 | `dpps`/`dppd`: masked products are +0.0, sum order `(p0+p1)+(p2+p3)`, broadcast mask imm[3:0], other lanes +0.0 | [SDM] Vol. 2A 3-279..3-280 "DPPS" (Temp2 = T0+T1, Temp3 = T2+T3, Temp4 = Temp2+Temp3); [IIG] `_mm_dp_ps` | CONSISTENT. NaN position/payload across the sum is "implementation dependent" in the SDM: DOC-SILENT (the tests canonicalize NaNs, as stated). |
-| `round` modes 0-3 and MXCSR (imm bit 2) | [SDM] Vol. 2B 4-585 | CONSISTENT for the modes; see D2 for DAZ; imm bit 3 (suppress precision exception) is not reproduced (flags are out of scope, as documented). |
-| `vcvtps2ph` rounding | see D1 | DIFFERS when MXCSR.RC is not nearest |
+| `round` modes 0-3 and MXCSR (imm bit 2) | [SDM] Vol. 2B 4-586 | CONSISTENT for the modes; see D2 for DAZ; imm bit 3 (suppress precision exception) is not reproduced (flags are out of scope, as documented). |
+| `vcvtps2ph` rounding | see D1 | was DIFFERS when MXCSR.RC is not nearest; fixed 2026-12 (MXCSR.DAZ still not modelled) |
 | `rdtscp` | see D3 | DIFFERS (documented) |
-| AES / PCLMUL / SHA | stage 4 has not landed on `dev` yet (`git log dev -- swarog` ends at stage 3) | not checked; `aesni.*` classification issues listed above |
+| AES / PCLMUL / SHA | written before stage 4 reached `dev` | semantics not re-read against the docs in this report (stage 4 checks them by FIPS-197, NIST and GCM known answers and by the SDE oracle, see [stage4-crypto.md](stage4-crypto.md)); the `aesni.*` classification issues listed above are fixed |
 
 ## UNLISTED-IN-SWAROG, by Intel CPUID (intrinsics with an `llvm.x86.*` name and no table entry)
+
+Snapshot of 2026-12-18 (2452). With the 190-entry table of today the total is 2394; the largest groups are the same.
 
 Total 2452. Largest groups: AVX512F 516, AVX512F+VL 358, AVX512_FP16 338,
 AVX512_FP16+VL 240, MMX 106, AVX512DQ 98, AVX512BW+VL 86, AVX512BW 83,
