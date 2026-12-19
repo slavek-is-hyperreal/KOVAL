@@ -23,7 +23,7 @@ quiet cmake -S llvm-project/llvm -B llvm-build -DCMAKE_BUILD_TYPE=Release -DLLVM
   -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
 grep -qx "#define LLVM_VERSION_STRING \"$LLVM_VERSION$LLVM_SUFFIX\"" llvm-build/include/llvm/Config/llvm-config.h \
   || die "the LLVM sources are not version $LLVM_VERSION"
-quiet cmake --build llvm-build -j2 --target intrinsics_gen target_parser_gen
+quiet cmake --build llvm-build -j2 --target intrinsics_gen target_parser_gen analysis_gen vt_gen
 LIBLLVM=$(echo "$(dirname "$(dirname "$RUSTC")")"/lib/libLLVM.so.*"$LLVM_SUFFIX")
 [ -f "$LIBLLVM" ] || die "rustc's libLLVM not found"
 nm -D "$LIBLLVM" > llvm-syms.txt
