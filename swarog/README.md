@@ -74,15 +74,15 @@ Nothing is accepted on reading the manual alone:
 - **Constant-time checker** (`-swarog-ct-check`) for the crypto helpers: a taint walk that rejects secret-dependent branches, selects, addresses, shift amounts and divisions, run after lowering and after the full `O2` pipeline, plus a machine-code check of the final AES and SHA helpers (no conditional jump, no indexed memory operand). It is tested on bad code. It does not claim per-microarchitecture timing proofs.
 - **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with the clang headers of the LLVM under test and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)). `doccheck.py --check` is also a test (`table/doccheck`, needs `SWAROG_DOC_CACHE`).
 
-Latest numbers (2026-12-18, after the port to LLVM 19 and 23, Intel SDE 10.17, with the doc cache): `ctest` has 14 tests and all 14 pass on every tested LLVM, with SDE and (for the parts that need no SDE) without it; mutation checks 1 to 27 are all detected, none skipped.
+Latest numbers (2026-12-19, with the rules in `rules/*.automagicon`, Intel SDE 10.17, with the doc cache): `ctest` has 15 tests and all 15 pass on every tested LLVM, with SDE and (for the parts that need no SDE) without it; mutation checks 1 to 32 are all detected, none skipped. Moving the rules from C++ tables to rule files changed no output: the lowered IR and diagnostics of 925 pass invocations (307, 309 and 309 on LLVM 18, 19 and 23) are identical to those of the previous plugin, except that `-swarog-list-table` now also lists `fma` and `fmuladd`.
 
 | LLVM | checks with SDE (failures, skipped) | equivalence | without SDE | mutations |
 |---|---|---|---|---|
-| 18.1.3 (Debian/Ubuntu) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
-| 19.1.7 (release binaries) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
-| 23.1.8 (release binaries) | 6556 (0, 1) | 6258 | 230 (0, 22) | 27/27 |
+| 18.1.3 (Debian/Ubuntu) | 7296 (0, 1) | 6976 | 249 (0, 24) | 32/32 |
+| 19.1.7 (release binaries) | 7296 (0, 1) | 6976 | 249 (0, 24) | 32/32 |
+| 23.1.8 (release binaries) | 7306 (0, 1) | 6976 | 259 (0, 24) | 32/32 |
 
-The one skipped check needs a ggml object. Checks per group (18 and 19; 23 differs only in `bmi`, 742, because pdep/pext are generic IR there, see [docs/llvm-versions.md](docs/llvm-versions.md)): `fp` 2652, `crypto` 782 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 38, `feat` 20, `neg` 12, `strip` 12, `optin` 5, `scan` 5 (1 skipped), `equiv` 960 (959 AVX2 equivalence), `sse4` 1229 (CRC32C 105, `pcmpstr` 896, SSE4.1 224 equivalence), `bmi` 732 (BMI/TBM 690 equivalence). These counts are a snapshot and change whenever tests are added.
+The one skipped check needs a ggml object. Checks per group (18 and 19; 23 differs only in `bmi`, 746, because pdep/pext are generic IR there, see [docs/llvm-versions.md](docs/llvm-versions.md)): `fp` 3340 (3322 equivalence), `crypto` 788 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 39, `feat` 20, `neg` 12, `strip` 12, `optin` 10, `scan` 5 (1 skipped), `equiv` 1003 (1001 equivalence), `sse4` 1232 (1225 equivalence), `bmi` 736 (690 equivalence). These counts are a snapshot and change whenever tests are added.
 
 ## Stages
 
