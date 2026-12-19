@@ -6,4 +6,5 @@ members = [
     "core",
     "server",
     "cli",
+    "doctor",
 ]
