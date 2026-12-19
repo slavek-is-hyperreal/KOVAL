@@ -14,7 +14,7 @@ dc() { docker compose -f "$here/compose.yaml" "$@"; }
 state=""
 while :; do
   busy=0
-  flock -n "$KOVAL_PAUSE_LOCK" true || busy=1
+  flock -n -s "$KOVAL_PAUSE_LOCK" true || busy=1  # only an exclusive holder (a measurement) counts
   [ -n "${KOVAL_PAUSE_FLAG:-}" ] && [ -e "$KOVAL_PAUSE_FLAG" ] && busy=1
   if [ "$busy" = 1 ] && [ "$state" != paused ]; then
     dc pause >/dev/null 2>&1 && state=paused && echo "$(date +%T) paused"

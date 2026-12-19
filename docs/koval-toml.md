@@ -266,31 +266,47 @@ before any build starts:
 
 ### SIMD intrinsics above the target: `[swarog]`
 
-C/C++ projects for x86 are checked against the target CPU: the server
+C/C++ and Rust projects for x86 are checked against the target CPU: the server
 disassembles the returned binaries (on the host, not in the VM) and compares
 every instruction with the profile's CPU features. When a build contains
 instructions the target cannot execute (for example an AVX2 kernel compiled
-with `-mavx2` for an Ivy Bridge), Koval rebuilds it once with
+with `-mavx2`, or a Rust function with `#[target_feature(enable = "avx2")]`,
+for an Ivy Bridge), Koval rebuilds it once with
 [SWARog](../swarog/README.md), which lowers the intrinsics to what the target
 has, and returns that build if it is clean.
 
 ```toml
 [swarog]
-enable = "auto"          # default; true = always build with SWARog; false = no SWARog, no check
+enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
 allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
 ```
 
-- `"auto"` never changes a build whose binaries fit the target. The rebuild
-  uses the image's clang 19 with the SWARog plugin instead of gcc, and adds
-  `-ffp-contract=off`.
+- **Default.** A `[swarog]` table without `enable` means `"auto"`. Without any
+  `[swarog]` table, C/C++ projects get `"auto"` and Rust projects get `"scan"`:
+  the build is returned as it is, and instructions above the target only produce
+  a warning. Many crates keep fast versions behind `is_x86_feature_detected!`,
+  which are safe but look the same to the scan. A Rust project whose intrinsics
+  are *not* behind such a check should set `enable = "auto"`.
+- `"scan"` never rebuilds and never fails a job; `allow` and `on_violation` do
+  not apply to it.
+- `"auto"` never changes a build whose binaries fit the target. For C/C++ the
+  rebuild uses the image's clang 19 with the SWARog plugin instead of gcc, and
+  adds `-ffp-contract=off`. For Rust it uses the same rustc with the plugin
+  loaded for the target crates (not for build scripts and proc-macros);
+  `#![feature]` stays refused and incremental compilation is off.
 - A build that still does not fit fails with `KV-B0002` (`isa_violation`),
   naming the instructions and functions. Set `on_violation = "warn"` when the
   out-of-target code only runs after a CPUID check.
-- SWARog cannot be applied when the project sets `CC`/`CXX` itself, for PGO
+- SWARog cannot be applied when a C/C++ project sets `CC`/`CXX` itself, for PGO
   jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
   `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when
   the pass refuses an intrinsic (no lowering, `RDRAND`, an opt-in not given).
+- A Rust project cannot replace the compiler in a SWARog build: `build.rustc`,
+  `build.rustc-wrapper` and `build.rustc-workspace-wrapper` in
+  `.cargo/config.toml` have no effect. `-Z` options in
+  `rustflags` fail as on any stable compiler, and `-C no-prepopulate-passes`
+  (which would disable the plugin) is refused with `KV-B0003`.
 - Lowerings are exact. The documented exceptions (FMA ignores MXCSR rounding
   modes and DAZ, exception flags, `dpps` NaN payloads) and the opt-ins, which
   approximate on purpose, are listed in `swarog/README.md`.
@@ -332,8 +348,27 @@ until    = "swarog doctor guard detection - roadmap Binary insight item 1"
 - Covered findings do not fail the build. They are recorded as warnings
   and in `build_metadata.swarog.exceptions` (file, pattern, features,
   instruction count, `reason`, `until`).
+- An exception applies to the scan, not to SWARog itself: it does not make the
+  pass accept an intrinsic it has no lowering for. Under `enable = "auto"` a
+  build whose findings are all covered is returned as it is, without a rebuild.
 - Exceptions are part of the cache key. They need SWARog not switched off
   (`enable = false` with an exception is an error).
+
+**Rust.** Code behind `is_x86_feature_detected!` needs an exception when SWARog has
+no lowering for it, which is the case for most AVX-512 intrinsics. So do a few
+CPUID-guarded functions of the precompiled standard library, which SWARog does
+not see. The most common one is `mul_add` on a target without FMA:
+
+```toml
+[[swarog.exception]]
+file     = "my-program"
+features = ["fma", "fma4"]
+reason   = "f64::mul_add: compiler_builtins picks its FMA version after a CPUID check"
+until    = "swarog doctor guard detection - roadmap Binary insight item 1"
+```
+
+Keep `enable = "auto"` with such exceptions, and see
+`swarog/docs/koval-integration.md`, sections 8.5 and 8.6.
 
 ### Git submodules: `[source]`
 
