@@ -158,7 +158,7 @@ pub struct Classification {
     /// Opt-in keys (`[swarog] allow`): required for `opt_in`, optional
     /// faster variants for `lowerable`.
     pub opt_in_keys: Vec<String>,
-    /// Reasons given by `error` rules and opt-ins.
+    /// Reasons given by `error` and `opt-in` rules.
     pub reasons: Vec<String>,
     /// Why the class is `unknown`, or other context.
     pub note: Option<String>,
@@ -204,7 +204,10 @@ pub fn classify(rules: &[Rule], missing_llvm: &[Option<&str>]) -> Classification
                 c.opt_in_keys.push(k.clone());
             }
         }
-        for reason in [&r.reason, &r.opt_in_reason].into_iter().flatten() {
+        // The opt-in reason describes the weaker variant, which a `lower`
+        // rule does not use by default.
+        let opt_in_reason = r.opt_in_reason.as_ref().filter(|_| r.action == "opt-in");
+        for reason in [r.reason.as_ref(), opt_in_reason].into_iter().flatten() {
             if !c.reasons.contains(reason) {
                 c.reasons.push(reason.clone());
             }
@@ -253,6 +256,8 @@ mod tests {
         let fma = c(&["fma"]);
         assert_eq!(fma.class, Class::Lowerable);
         assert_eq!(fma.opt_in_keys, ["fma-unfused"]);
+        // The default lowering is exact: no warning about the variant.
+        assert!(fma.reasons.is_empty());
         assert_eq!(c(&["rdrnd"]).class, Class::Error);
         assert!(!c(&["rdrnd"]).reasons.is_empty());
         assert_eq!(c(&["rtm"]).class, Class::OptIn);
