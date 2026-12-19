@@ -93,7 +93,7 @@ RS
 for o in 0 3; do
   quiet rustc --edition 2021 --crate-name fma --target $T -C opt-level=$o fma.rs -o fma-plain$o
   if bash swarog/tools/check-isa.sh fma-plain$o ivb > isa-fma-plain.txt; then die "the FMA test has no FMA instruction at opt-level $o"; fi
-  quiet $WRAPPER "$RUSTC" --edition 2021 --crate-name fma --target $T -C opt-level=$o fma.rs -o fma$o
+  quiet $WRAPPER "$RUSTC" --edition 2021 --crate-name fma --crate-type bin --emit=link --target $T -C opt-level=$o fma.rs -o fma$o
   bash swarog/tools/check-isa.sh fma$o ivb > isa-fma.txt || { cat isa-fma.txt >&2; die "FMA: instructions outside Ivy Bridge at opt-level $o"; }
   [ "$(./fma$o)" = 3c90000000000000 ] || die "FMA: wrong result at opt-level $o"
   mkdir repf$o
