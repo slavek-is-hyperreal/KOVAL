@@ -1,0 +1,251 @@
+//! What the screens show: pure functions from API data to state patches.
+//! Project names, refs, errors and logs come from users and builds, so every
+//! value passes `clean`.
+
+use koval_core::JobStatusView;
+use schema::JobSummary;
+use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
+
+pub type Patch = Map<String, Value>;
+
+/// A patch from `"key" => value` pairs.
+macro_rules! patch {
+    ($($k:expr => $v:expr),* $(,)?) => {{
+        let mut p = $crate::view::Patch::new();
+        $(p.insert(($k).to_string(), serde_json::json!($v));)*
+        p
+    }};
+}
+pub(crate) use patch;
+
+/// One printable line of at most `max` characters: no control, bidirectional
+/// or zero-width characters; tabs become spaces.
+pub fn clean(s: &str, max: usize) -> String {
+    let keep = |c: char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let mut it = s.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| keep(*c));
+    let mut out: String = it.by_ref().take(max).collect();
+    if it.next().is_some() {
+        out.pop();
+        out.push('~');
+    }
+    out
+}
+
+/// `https://github.com/owner/name.git` -> `owner/name`.
+pub fn short_project(p: &str) -> String {
+    let p = p.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts: Vec<&str> = p.rsplit('/').take(2).filter(|s| !s.is_empty()).collect();
+    parts.reverse();
+    parts.join("/")
+}
+
+/// A full commit id is cut to 12 characters.
+pub fn short_ref(r: &str) -> &str {
+    if r.len() >= 40 && r.bytes().all(|b| b.is_ascii_hexdigit()) { &r[..12] } else { r }
+}
+
+/// Unix seconds of an RFC 3339 time; `None` for anything else.
+pub fn unix(t: &str) -> Option<i64> {
+    let n = |a: usize, b: usize| t.get(a..b)?.parse::<i64>().ok();
+    let (y, m, d, h, mi, s) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    let zone = t.get(19..)?.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = match zone.as_bytes().first()? {
+        b'Z' | b'z' => 0,
+        sign @ (b'+' | b'-') => {
+            let min = zone.get(1..3)?.parse::<i64>().ok()? * 60 + zone.get(4..6)?.parse::<i64>().ok()?;
+            if *sign == b'-' { -min } else { min }
+        }
+        _ => return None,
+    };
+    // days since 1970-01-01 of a proleptic Gregorian date; the year starts in March
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = 365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d - 719_469;
+    Some(days * 86_400 + h * 3600 + mi * 60 + s - offset * 60)
+}
+
+pub fn span(secs: i64) -> String {
+    match secs.max(0) {
+        s @ 0..=59 => format!("{s} s"),
+        s @ 60..=3599 => format!("{} min {} s", s / 60, s % 60),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+fn ago(t: &str, now: i64) -> String {
+    match unix(t).map(|u| (now - u).max(0)) {
+        None => String::new(),
+        Some(0..=59) => "just now".into(),
+        Some(s @ 60..=3599) => format!("{} min ago", s / 60),
+        Some(s @ 3600..=86_399) => format!("{} h ago", s / 3600),
+        Some(86_400..=172_799) => "1 day ago".into(),
+        Some(s) => format!("{} days ago", s / 86_400),
+    }
+}
+
+pub fn is_final(status: &str) -> bool {
+    matches!(status, "done" | "failed" | "cancelled")
+}
+
+/// The build list: rows of the `builds` table (OxiTerm U.Table items).
+pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
+    let rows: Vec<Value> = jobs
+        .iter()
+        .map(|j| {
+            let st = clean(&j.status, 10);
+            json!({
+                "id": clean(&j.id, 36),
+                "cells": [
+                    {"t": st, "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
+                    clean(&short_project(&j.project), 36),
+                    {"t": clean(short_ref(&j.git_ref), 14), "c": "c-dim"},
+                    {"t": ago(&j.queued_at, now), "c": "c-dim"},
+                ],
+            })
+        })
+        .collect();
+    patch! {
+        "title" => match jobs.len() { 0 => "builds".to_string(), 1 => "1 build".to_string(), n => format!("{n} builds") },
+        "no_jobs" => jobs.is_empty(),
+        "builds" => rows,
+    }
+}
+
+/// The facts above the log of one build.
+pub fn build(job: &JobSummary, s: &JobStatusView, now: i64) -> Patch {
+    let st = &s.status;
+    let took = |end: i64| st.started_at.as_deref().and_then(unix).map(|b| span(end - b));
+    let info = match st.status.as_str() {
+        "queued" => match st.position {
+            Some(n) => format!("number {n} in the queue, {}", ago(&st.queued_at, now)),
+            None => "waiting in the queue".into(),
+        },
+        "building" => format!("running for {}", took(now).unwrap_or_default()),
+        _ => {
+            let end = st.finished_at.as_deref().and_then(unix);
+            let when = st.finished_at.as_deref().map(|t| ago(t, now)).unwrap_or_default();
+            let sha = s.artifact_sha256.as_deref().map(|h| format!(", sha256 {}", clean(h, 17))).unwrap_or_default();
+            match end.and_then(took) {
+                Some(t) => format!("took {t}, finished {when}{sha}"),
+                None => format!("finished {when}{sha}"),
+            }
+        }
+    };
+    let error = st.error_msg.as_deref().and_then(|e| e.lines().find(|l| !l.trim().is_empty())).unwrap_or("");
+    patch! {
+        "d_title" => format!("build {}", clean(&job.id, 8).trim_end_matches('~')),
+        "d_st" => clean(&st.status, 10),
+        "d_proj" => clean(&short_project(&job.project), 34),
+        "d_ref" => clean(short_ref(&job.git_ref), 24),
+        "d_info" => info,
+        "d_error" => clean(error, 150),
+        "error" => "",
+    }
+}
+
+/// The newest part of a build log, small enough for one state patch
+/// (OxiTerm accepts 64 KiB per string). One text, not a list: a patch
+/// replaces a list whole, and one text is cheaper to lay out.
+#[derive(Default)]
+pub struct LogTail {
+    lines: VecDeque<String>,
+    bytes: usize,
+    cut: bool,
+}
+
+impl LogTail {
+    const MAX_LINES: usize = 200;
+    const MAX_BYTES: usize = 32 * 1024;
+    const MAX_LINE: usize = 400;
+
+    pub fn push(&mut self, line: &str) {
+        // an empty text node has no height
+        let l = match clean(line, Self::MAX_LINE) {
+            l if l.trim().is_empty() => " ".to_string(),
+            l => l,
+        };
+        self.bytes += l.len();
+        self.lines.push_back(l);
+        while self.lines.len() > Self::MAX_LINES || self.bytes > Self::MAX_BYTES {
+            self.bytes -= self.lines.pop_front().map_or(0, |l| l.len());
+            self.cut = true;
+        }
+    }
+
+    pub fn patch(&self) -> Patch {
+        let note = match (self.lines.is_empty(), self.cut) {
+            (true, _) => "No output yet.",
+            (_, true) => "... older lines: koval job log",
+            _ => "",
+        };
+        let text: Vec<&str> = self.lines.iter().map(String::as_str).collect();
+        patch! { "log_text" => text.join("\n"), "log_note" => note }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(i: usize, status: &str) -> JobSummary {
+        JobSummary {
+            id: format!("{i:08}-0000-0000-0000-000000000000"),
+            project: format!("https://example.org/team/project-{i}.git"),
+            git_ref: "main".into(),
+            status: status.into(),
+            queued_at: "2026-12-19T10:00:00Z".into(),
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix("2000-02-29T12:00:00+00:00"), Some(951_825_600));
+        assert_eq!(unix("2026-12-19T18:00:00.123456789+01:00"), Some(1_797_699_600));
+        assert_eq!(unix("2026-12-19T17:00:00Z"), Some(1_797_699_600));
+        for bad in ["", "now", "2026-12-19", "2026-12-19T17:00:00", "ąąąąąąąąąąąą"] {
+            assert_eq!(unix(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn untrusted_text_is_one_plain_line() {
+        assert_eq!(clean("a\u{1b}[31m\u{202e}b\tc\r\n", 99), "a[31mb c");
+        assert_eq!(clean("abcdef", 4), "abc~");
+        assert_eq!(clean("abcd", 4), "abcd");
+    }
+
+    #[test]
+    fn names_are_shortened() {
+        assert_eq!(short_project("https://github.com/a/b.git"), "a/b");
+        assert_eq!(short_project("/srv/b/"), "srv/b");
+        assert_eq!(short_ref(&"a".repeat(40)), "aaaaaaaaaaaa");
+        assert_eq!(short_ref("v1.2"), "v1.2");
+    }
+
+    #[test]
+    fn list_rows_are_table_items() {
+        let mut j = job(1, "failed\u{1b}");
+        j.project = "https://x/a/b.git".into();
+        let p = builds(&[j], 1_797_699_600);
+        assert_eq!(p["builds"][0]["cells"][0], json!({"t": "failed", "c": "s-failed"}));
+        assert_eq!(p["builds"][0]["cells"][1], "a/b");
+        assert_eq!(p["builds"][0]["id"], "00000001-0000-0000-0000-000000000000");
+        assert_eq!(builds(&[], 0)["builds"], json!([]));
+    }
+
+    #[test]
+    fn log_tail_fits_into_a_patch() {
+        let mut t = LogTail::default();
+        assert_eq!(t.patch()["log_note"], "No output yet.");
+        for i in 0..5000 {
+            t.push(&format!("{i} {}", "\u{1f980}".repeat(500)));
+        }
+        let body = serde_json::to_string(&t.patch()).unwrap();
+        assert!(body.len() < 64 * 1024, "{}", body.len());
+        assert!(body.contains("4999 ") && !body.contains("\"0 "));
+        assert!(t.patch()["log_text"].as_str().unwrap().lines().count() <= 200);
+    }
+}

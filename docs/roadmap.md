@@ -231,6 +231,8 @@ provenance records.
 
 A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
 
+**First slice done (2026-12-19, branch `koval-panel`):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
+
 ### Keycloak in production
 
 Run the deployment against a real realm with Google login configured by the operator, a public hostname with TLS, and an opt-in integration test against a disposable Keycloak.
