@@ -215,18 +215,18 @@ class Matrix(WithFiles):
     ALL = (NATIVE, ERROR, LOWER, OPTIN)
 
     def test_states(self):
-        self.assertEqual(self.states(*self.ALL), {"a.pack": ["lowered", "native", "n/a"], "a.opt": ["opt-in", "native", "opt-in"],
-                                                  "a.x": ["refused", "native", "refused"], "b.x": ["refused", "native", "refused"]})
+        self.assertEqual(self.states(*self.ALL), {"a.pack": ["n/a", "lowered", "native"], "a.opt": ["opt-in", "opt-in", "native"],
+                                                  "a.x": ["refused", "refused", "native"], "b.x": ["refused", "refused", "native"]})
 
     def test_what_is_no_evidence(self):
         for conf in ({"passed": False}, {"passed": None}, {"env": "SWAROG_FMA_IMPL=int"}, {"calls": set()},
                      {"calls": {("llvm.x86.a.pack", "native")}}, {"calls": {("llvm.x86.a.pack", "lowered-optin:k")}},
                      {"calls": {("llvm.x86.a.packs", "lowered")}}):
-            self.assertEqual(self.states(*self.ALL, **conf)["a.pack"], ["untested", "native", "n/a"], conf)
-        self.assertEqual(self.states(*self.ALL, env="SWAROG_LOWER_ALL=1")["a.pack"], ["lowered", "native", "n/a"])
+            self.assertEqual(self.states(*self.ALL, **conf)["a.pack"], ["n/a", "untested", "native"], conf)
+        self.assertEqual(self.states(*self.ALL, env="SWAROG_LOWER_ALL=1")["a.pack"], ["n/a", "lowered", "native"])
         # a test that the rule does not name
         other = edit(LOWER, oracle=["bmi/bmi32"])
-        self.assertEqual(self.states(NATIVE, ERROR, other, OPTIN)["a.pack"], ["untested", "native", "n/a"])
+        self.assertEqual(self.states(NATIVE, ERROR, other, OPTIN)["a.pack"], ["n/a", "untested", "native"])
 
     def test_plugin_from_other_rules(self):
         with self.assertRaisesRegex(automagicon.RuleError, "a.pack: the plugin was built from other rule files"):
@@ -244,7 +244,7 @@ class Matrix(WithFiles):
             self.assertRegex("\n".join(matrix.verify(got, [m], "")), regex)
         # a cell that claims a test without evidence
         row = m["intrinsics"]["llvm.x86.a.pack"]
-        row["evidence"][0] = {}
+        row["evidence"][1] = {}
         self.assertRegex(matrix.verify(rules, [m], "")[0], "a.pack on core2: state lowered does not match")
 
     def test_evidence_files(self):
