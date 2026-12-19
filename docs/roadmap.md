@@ -256,10 +256,11 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    any new lowering is written, so that there is never a second, older rule
    system to migrate. Starts once the FMA work is merged, because both change
    the same file.
-4. **Rust integration** (route decided 2026-12-18; it only loads the plugin,
-   so it can run in parallel with step 3; see
-   `swarog/docs/koval-integration.md` once implemented):
-   - **Now:** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
+4. **Rust integration** (route decided 2026-12-18). The "now" part is
+   **implemented (2026-12-19), in review, not deployed**: it needs the new Rust
+   guest image. Design, limits and results: `swarog/docs/koval-integration.md`,
+   section 8.
+   - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
      proc-macros), with `RUSTC_BOOTSTRAP=<crate name>` scoped per crate and
      `-Z allow-features=` so no unstable language feature is enabled; never a

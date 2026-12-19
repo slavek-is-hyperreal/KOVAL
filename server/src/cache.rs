@@ -36,7 +36,7 @@ pub struct CacheKeyInput<'a> {
     pub target: Option<&'a str>,
     pub binary: Option<&'a str>,
     pub package: Option<&'a str>,
-    /// SWARog plan of a C/C++ job (policy, opt-ins, target features, plugin
+    /// SWARog plan of the job (policy, opt-ins, target features, plugin
     /// identity from the image); empty otherwise. See `swarog::Plan::cache_string`.
     pub swarog: &'a str,
     /// Effective extra CMake arguments (koval.toml, then request), in order.

@@ -149,9 +149,12 @@ The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
 for C/C++ jobs. The C/C++ image with SWARog replaces the plain Debian image
 once `KOVAL_FC_ROOTFS_C` points to it. Without the SWARog manifest in the image,
 C/C++ jobs still build. Under `[swarog] enable = "auto"`, an out-of-target build
-then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`.
+then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`. The same
+holds for Rust jobs and the Rust image since 2026-12-19. Many Rust crates contain
+CPUID-guarded AVX2 code, so switch `KOVAL_FC_ROOTFS` to an image with SWARog
+together with that server version.
 
-The server reads the SWARog manifest out of the C/C++ image with
+The server reads the SWARog manifest out of the images with
 `unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
 build also uses.
 

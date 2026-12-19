@@ -1,4 +1,4 @@
-//! SWARog in C/C++ builds: policy, target features, guest environment,
+//! SWARog in C/C++ and Rust builds: policy, target features, guest environment,
 //! the host-side ISA scan of returned binaries, and the build metadata.
 //!
 //! Design: `swarog/docs/koval-integration.md`. In short:
@@ -9,7 +9,7 @@
 //!   with SWARog. A build whose binaries fit the target is never changed;
 //!   one that does not fit and cannot be fixed fails (`KV-B0002`) unless
 //!   `on_violation = "warn"`.
-//! - `enable = true`: always build with SWARog (clang + the pass plugin).
+//! - `enable = true`: always build with SWARog (the pass plugin in clang or rustc).
 //! - `enable = false`: no SWARog and no scan (the behaviour before SWARog).
 //!
 //! The guest is untrusted: the verdict on a binary comes from the host scan
@@ -389,7 +389,7 @@ pub fn features_env(features: &[String]) -> String {
 // Plugin identity (from the trusted image)
 // ---------------------------------------------------------------------------
 
-/// `/etc/koval/swarog.json` of the C image, written by the image build.
+/// `/etc/koval/swarog.json` of a guest image, written by the image build.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginIdentity {
     pub swarog_version: String,
@@ -397,16 +397,23 @@ pub struct PluginIdentity {
     pub llvm_version: String,
     pub plugin_path: String,
     pub plugin_sha256: String,
+    /// The Rust image's `RUSTC_WRAPPER` (empty in the C/C++ image).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrapper_sha256: String,
     #[serde(default)]
     pub smoke_test: String,
 }
 
 impl PluginIdentity {
     pub fn cache_string(&self) -> String {
-        format!(
+        let mut s = format!(
             "swarog={};commit={};llvm={};sha256={}",
             self.swarog_version, self.commit, self.llvm_version, self.plugin_sha256
-        )
+        );
+        if !self.wrapper_sha256.is_empty() {
+            s.push_str(&format!(";wrapper={}", self.wrapper_sha256));
+        }
+        s
     }
 }
 
@@ -430,7 +437,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
     let tool = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the C image")?;
+        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
     let out = std::process::Command::new(tool)
         .arg("-cat")
         .arg(rootfs)
@@ -439,7 +446,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
         .map_err(|e| format!("unsquashfs: {}", e))?;
     let v = if out.status.success() && !out.stdout.is_empty() {
         let id: PluginIdentity = serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("C image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e))?;
+            .map_err(|e| format!("build image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e))?;
         Some(id)
     } else {
         None
@@ -452,7 +459,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
 // Plan of one job
 // ---------------------------------------------------------------------------
 
-/// What the worker does for one C/C++ job.
+/// What the worker does for one job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub policy: Policy,
@@ -486,7 +493,7 @@ impl Plan {
     /// True when a SWARog build can run at all in this image.
     pub fn can_apply(&self) -> Result<(), String> {
         if self.plugin.is_none() {
-            return Err("the C/C++ build image has no SWARog plugin (rebuild it with deploy/images/build-c-image.sh)".to_string());
+            return Err("the build image has no SWARog plugin (rebuild it with deploy/images/build-c-image.sh or build-rust-image.sh)".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
@@ -497,13 +504,21 @@ impl Plan {
         Ok(())
     }
 
-    /// Guest environment for a SWARog build (`KOVAL_SWAROG=1` makes the
-    /// guest script check the plugin and collect the reports).
+    /// Guest environment of a C/C++ SWARog build: the pass's settings and the
+    /// compiler wrappers. (A Rust build needs only `pass_env`; its guest
+    /// script sets `RUSTC_WRAPPER`.)
     pub fn guest_env(&self) -> Vec<(String, String)> {
+        let mut e = self.pass_env();
+        e.push(("CC".to_string(), GUEST_CC.to_string()));
+        e.push(("CXX".to_string(), GUEST_CXX.to_string()));
+        e
+    }
+
+    /// The pass's settings for the guest (`KOVAL_SWAROG=1` makes the guest
+    /// script check the plugin and collect the reports).
+    pub fn pass_env(&self) -> Vec<(String, String)> {
         let mut e = vec![
             ("KOVAL_SWAROG".to_string(), "1".to_string()),
-            ("CC".to_string(), GUEST_CC.to_string()),
-            ("CXX".to_string(), GUEST_CXX.to_string()),
             ("SWAROG_TARGET_CPU".to_string(), "x86-64".to_string()),
             ("SWAROG_TARGET_FEATURES".to_string(), features_env(&self.features)),
         ];
@@ -1182,6 +1197,7 @@ mod tests {
             plan(Policy::default(), &profile(HASWELL), None, &env, Some(plugin.clone())).cache_string(),
             plan(Policy::default(), &profile(IVY), None, &env, None).cache_string(),
             plan(Policy::default(), &profile(IVY), None, &env, Some(PluginIdentity { commit: "def".into(), ..plugin.clone() })).cache_string(),
+            plan(Policy::default(), &profile(IVY), None, &env, Some(PluginIdentity { wrapper_sha256: "w".into(), ..plugin.clone() })).cache_string(),
             plan(parse_policy("[swarog]\nenable = false\n").unwrap(), &profile(IVY), None, &env, Some(plugin.clone())).cache_string(),
         ];
         let uniq: BTreeSet<_> = keys.iter().collect();

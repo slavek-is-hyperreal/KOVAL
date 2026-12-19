@@ -1,4 +1,4 @@
-# SWARog in Koval's C/C++ builds
+# SWARog in Koval's C/C++ and Rust builds
 
 Dated 2026-12-18. Roadmap step 2 of "SWARog integration" (`docs/roadmap.md`): the
 C/C++ guest image runs SWARog through `clang -fpass-plugin`, the host checks the
@@ -6,6 +6,9 @@ returned binaries against the target profile, and the job's metadata records wha
 was lowered. Code: `server/src/swarog.rs`, `server/src/worker.rs` (`build_c_in_vm`),
 `deploy/firecracker/guest-build-c.sh`, `deploy/images/build-c-image.sh`,
 `swarog/lib/SWARogLower.cpp` (report).
+
+Sections 1 to 7 describe the C/C++ integration. Rust builds (2026-12-19, roadmap step 4)
+share its policy, host scan, error codes and metadata; section 8 describes what differs.
 
 ## 1. The plugin in the guest image
 
@@ -269,6 +272,156 @@ run there.
 **Koval:** `cargo test --workspace` passes (server: 227 tests, VM tests skipped
 without `KOVAL_TEST_FC`), and `cargo clippy --workspace --all-targets -D warnings`
 is clean.
+
+## 8. Rust builds
+
+Dated 2026-12-19. Code: `swarog/rustc-wrapper/` (the `RUSTC_WRAPPER`),
+`deploy/firecracker/guest-build-rust.sh`, `deploy/images/build-rust-image.sh` and
+`swarog-rust-in-image.sh`, `server/src/worker.rs` (`run_rust_in_vm`).
+
+### 8.1 The same policy
+
+`build_checked` in `worker.rs` runs the policy of section 2 for both backends: the same
+`[swarog]` table, host scan, exceptions, `KV-B0002`/`KV-B0003`/`KV-B0004`, metadata,
+`koval-swarog.json` and cache string. Only the function that runs one build differs.
+Dependencies are fetched once, also when a project is built twice.
+
+**Behaviour change.** Rust builds for x86 were not scanned before. Now a binary with
+instructions the target lacks is rebuilt with SWARog or fails. Most projects that use
+`memchr`, `regex` or a hashing crate contain AVX2 code behind a CPUID check, so on a
+target without AVX2 they are built twice. Without the plugin in the image such projects
+fail with `KV-B0002`: install the new image together with the server.
+
+Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan;
+`enable = true` is then an error.
+
+### 8.2 How the plugin is loaded
+
+rustc loads a pass plugin only through the unstable `-Z llvm-plugins`. In a SWARog build
+the guest script sets `RUSTC_WRAPPER` to `/usr/lib/koval/swarog/bin/swarog-rustc`, which
+runs a target crate as
+
+```text
+RUSTC_BOOTSTRAP=<crate name> rustc ... -Z llvm-plugins=<plugin> -Z allow-features=
+```
+
+- **Which crates.** Only invocations with `--target` that emit machine code (`--emit`
+  with `link`, `obj` or `asm`) and are not proc-macros. The server always passes
+  `--target` to cargo in a SWARog build (the image's own triple when the job names none);
+  cargo then gives `--target` to target crates only, never to build scripts, proc-macros
+  or their dependencies. Those, and all queries and metadata-only probes, run unchanged.
+- **The compiler stays stable.** `RUSTC_BOOTSTRAP` names the one crate being compiled,
+  never `1`, and an inherited value is removed. The empty `-Z allow-features=` keeps
+  `#![feature]` refused (E0725), so a crate cannot see a different language than without
+  SWARog. A `-Z` option from the project is refused, as on any stable rustc.
+- **Incremental compilation is off** (`CARGO_INCREMENTAL=0`, and the wrapper removes
+  `-C incremental`): the pass's settings are not part of rustc's incremental hash, so a
+  reused object could have been made for another target.
+- `-C no-prepopulate-passes` is refused, because rustc then does not run plugins.
+- **Pass position**: the start of the pipeline, as with clang, before inlining, at every
+  `opt-level` and with LTO (in the per-crate compile).
+
+### 8.3 What a project cannot change
+
+- `koval.toml` `env` cannot set `RUSTC*`, `CARGO_*` (except the job count and profile
+  settings), `SWAROG_*` or `KOVAL_SWAROG*` (`is_blocked_env`).
+- `.cargo/config.toml`: the guest script sets `RUSTC`, `RUSTC_WRAPPER` and an empty
+  `RUSTC_WORKSPACE_WRAPPER` in the environment, which cargo prefers to `build.rustc`,
+  `build.rustc-wrapper` and `build.rustc-workspace-wrapper`. The wrapper also refuses to
+  run a compiler other than the image's.
+- `[env]` in `.cargo/config.toml` and `cargo:rustc-env=` from a dependency's build script
+  do reach rustc's environment. The wrapper therefore drops every inherited `SWAROG_*`
+  variable and reads the settings from the read-only control disk, as data, with a fixed
+  list of keys.
+
+This protects the settings from mistakes and from ordinary project configuration. The
+build runs project code as root in the VM, so it is not a security boundary: the verdict
+on a binary is still the host scan's.
+
+### 8.4 The plugin in the Rust image
+
+- rustc has its own LLVM: a fork, linked as `libLLVM.so.23.1-rust-1.100.1-stable`. The
+  plugin is compiled inside the image against the headers of exactly that LLVM, the
+  `src/llvm-project` tree in the release's source tarball. The tarball's sha256 comes from
+  the channel manifest whose signature the script already verifies, and its
+  `git-commit-hash` must equal the one `rustc -vV` prints. Only the headers and the
+  generated intrinsic tables are built, not LLVM itself.
+- Checked during the image build: the version string in the headers, that rustc's LLVM
+  has no ABI-breaking checks (as in our headers), and that the plugin links no LLVM
+  library of its own.
+- **Smoke test**: the `avx2-demo` fixture is built with cargo through the wrapper at
+  `opt-level` 0 and 3 for Ivy Bridge features. The plain build must contain AVX2. The
+  SWARog build must have 0 instructions outside Ivy Bridge, report
+  `llvm.x86.avx2.permd` and `pshuf.b` as lowered, and give the scalar result.
+  `#![feature]` must be refused. Any failure stops the image build.
+- SWARog's `ctest` is not run here: it needs a clang of the same LLVM. The plugin source
+  is tested with the upstream LLVM 23 release.
+- `/etc/koval/swarog.json` has the fields of section 1 plus the wrapper's sha256, which is
+  part of the plugin identity in the cache key.
+
+### 8.5 The precompiled standard library
+
+`core`, `alloc` and `std` come precompiled with the toolchain and do not pass through
+SWARog. What that means:
+
+- **Intrinsics of the project are lowered.** The functions of `core::arch` are
+  `#[inline]`: they are compiled into the crate that calls them, where the plugin sees
+  them. The same holds for generic and `#[inline]` functions of `std`.
+- **The precompiled part is x86-64 baseline code** and runs on every x86-64 CPU. Leaving
+  it alone is correct; it is only not optimised for the target (as in any Rust build).
+- **Exceptions to that**, found by disassembling the 1.100.1 libraries: `std_detect` and
+  `compiler_builtins` contain `xgetbv`, and `compiler_builtins` contains FMA and FMA4
+  versions of `fma`/`fmaf`. All run only after a CPUID check. The linker keeps them only
+  when they are used, but then the scan reports them and a SWARog rebuild cannot remove
+  them:
+  - A program that calls `f32::mul_add` or `f64::mul_add` on a target without FMA gets
+    `vfmadd213ss`, `vfmaddss` and so on in `fmaf_with_fma` and its siblings. It
+    needs an exception for `fma` and `fma4`.
+  - A program that uses `is_x86_feature_detected!` on a CPU without XSAVE (before Sandy
+    Bridge) gets one `xgetbv`. It needs an exception for `xsave`.
+- A rebuild of `std` with the plugin (`-Z build-std`) is not used: it needs the library
+  sources and more unstable flags, and gains nothing for x86-64 targets.
+
+### 8.6 Code behind `is_x86_feature_detected!`
+
+Neither the scan nor the pass recognises a CPUID check today.
+
+- **Intrinsics with a lowering** (for example AVX2 in `memchr`) are lowered. The check
+  still asks the real CPU, so the lowered branch is simply never taken.
+- **Intrinsics without a lowering** (most of AVX-512, `xgetbv` on a target without XSAVE)
+  are a hard error, even when the code would never run. Under `enable = true` the build
+  fails with `KV-B0003`; under `auto` with `KV-B0002`, which quotes the refusal. This
+  affects crates with an AVX-512 path, and on targets without XSAVE everything that uses
+  RustCrypto's `cpufeatures`.
+- **Today's answer is `[[swarog.exception]]`** under `enable = "auto"`: it names the
+  binary and the features, with a reason and an expiry. The plain build is then accepted
+  and not rebuilt. An exception applies to the scan only. It does not stop the pass from
+  refusing an intrinsic, so it does not help with `enable = true`.
+- The exceptions go away when `swarog doctor` recognises CPUID guards (roadmap, Binary
+  insight item 1).
+
+### 8.7 Other limits
+
+- C code compiled by a build script (the `cc` crate) is built by the image's gcc without
+  SWARog, and `asm!` and `global_asm!` are never lowered. This includes the few
+  `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
+  scan covers all of them.
+- 32-bit targets (`i686-*`) take the same path but have not been tested with rustc.
+- PGO jobs are not rebuilt under `auto`; `enable = true` uses the plugin in both builds.
+- The wrapper depends on an unstable flag. The target design (a rustc that loads the
+  plugin itself, roadmap step 4) removes it.
+
+### 8.8 Tests and results
+
+- **Unit tests** of the wrapper's decision (`cargo test -p koval-swarog-rustc`): target
+  crate, host crate, build script, proc-macro, crate names, queries and probes, refused
+  options, incremental, argument files, settings.
+- **VM end to end** (`test_build_rust_swarog_in_vm`, behind `KOVAL_TEST_FC=1`): the
+  `avx2-demo` fixture, an AVX2 kernel without a fallback. Its build script and its
+  proc-macro contain an AVX-512 intrinsic SWARog cannot lower, so the build fails if the
+  plugin is ever loaded for them.
+
+@@RESULTS@@
 
 ## Open decisions (owner)
 

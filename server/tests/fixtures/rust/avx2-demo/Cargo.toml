@@ -1,0 +1,15 @@
+# An AVX2 kernel without a fallback and without a CPUID check, for the SWARog
+# tests (server/src/worker.rs, deploy/images/build-rust-image.sh).
+[package]
+name = "avx2-demo"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+avx2-kernels = { path = "kernels" }
+host-macro = { path = "host-macro" }
+
+[workspace]
+members = ["kernels", "host-macro"]

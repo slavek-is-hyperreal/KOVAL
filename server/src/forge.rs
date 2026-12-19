@@ -293,11 +293,11 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
         "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
-        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR", "KOVAL_SWAROG",
+        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
     ];
     // SWAROG_*: SWARog's opt-ins, target and report come only from the
     // `[swarog]` table and the server (never through `env`).
-    const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_", "SWAROG_"];
+    const SERVER_PREFIXES: &[&str] = &["KOVAL_WEBHOOK_", "KOVAL_OIDC_", "KOVAL_FC_", "KOVAL_TEST_", "KOVAL_SWAROG", "SWAROG_"];
     // Toolchain selection and configuration: a project must not swap the
     // compiler, add wrappers, turn on unstable features of a stable
     // toolchain (RUSTC_BOOTSTRAP) or override cargo's configuration and flags
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!(build.env.get("SAFE_ENV_VAR").unwrap(), "ok");
         assert_eq!(build.env.get("CARGO_BUILD_JOBS").map(String::as_str), Some("4"));
         assert_eq!(build.env.get("CARGO_PROFILE_RELEASE_LTO").map(String::as_str), Some("true"));
-        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT",
+        for k in ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_audit", "KOVAL_OIDC_ISSUER", "SWAROG_ALLOW", "swarog_lower_all", "SWAROG_REPORT", "KOVAL_SWAROG", "KOVAL_SWAROG_CONF",
                   "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC", "CARGO_ENCODED_RUSTFLAGS", "cargo_build_rustflags", "RUSTFLAGS",
                   "CARGO_PROFILE_RELEASE_RUSTFLAGS", "CARGO_INCREMENTAL"] {
             assert!(!build.env.contains_key(k), "{k} must be blocked");
