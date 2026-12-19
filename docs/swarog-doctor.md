@@ -114,6 +114,8 @@ Two ways a reference can still be missed, which could give a false
 `guarded`: code is decoded linearly, so data inside code can hide the
 instructions after it; and 32-bit relative offsets to functions stored in data
 (relative vtables, tables of offsets) are not recognised as references.
+On 32-bit files, addresses computed from the GOT base (`GOTOFF`) are not
+recognised either, and no test covers 32-bit guards.
 
 One named exception, applied only to the file whose soname is `libc.so.6`: `__libc_ifunc_impl_list` (GLIBC_PRIVATE, used
 by glibc's own tests) takes the address of every ifunc variant to fill a
@@ -193,7 +195,10 @@ Field contract:
   with `+`).
 - `advice[].action` (stable codes): `rebuild_with_swarog`,
   `rebuild_with_opt_in`, `no_fix`, `investigate`, `needs_exception`,
-  `prebuilt_library`, `resolve_libraries`, `none`.
+  `prebuilt_library`, `resolve_libraries`, `none`. A file from the system's
+  library directories (found by `default` or `ld.so.conf`, or the
+  interpreter) gets no `rebuild_*` and no `needs_exception`: Koval neither
+  builds nor scans it.
 - Errors: `{"schema": 1, "type": "error", "code": "KV-U0001" | "KV-U0005",
   "message": "..."}` (usage, local I/O), as in the `koval` CLI.
 

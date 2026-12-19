@@ -273,6 +273,27 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
     })
 }
 
+/// Found in the system's own library directories (or the interpreter): a
+/// library of the distribution, not an output of the build. A proxy, from
+/// the search step that found it.
+fn is_system(n: &Node) -> bool {
+    n.role == Role::Interpreter || matches!(n.found_by.as_str(), "default" | "ld.so.conf")
+}
+
+/// The `file` glob of a `[[swarog.exception]]` for this file. The server
+/// scans regular files, so a library appears there under its full version
+/// (`libx.so.0.1.2`), not under its soname: `libx.so*`.
+fn exception_glob(n: &Node) -> String {
+    let base = Path::new(&n.real_path)
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .unwrap_or_else(|| n.name.clone());
+    match base.find(".so") {
+        Some(i) => format!("{}*", &base[..i + 3]),
+        None => base,
+    }
+}
+
 fn advise(
     files: &[FileReport],
     classes: &Classes,
@@ -285,6 +306,7 @@ fn advise(
             continue;
         }
         let name = f.short_name();
+        let system = is_system(&f.node);
         // Needs-action instructions per class and feature set.
         let mut per_class: BTreeMap<Class, BTreeMap<String, u64>> = BTreeMap::new();
         let mut unknown_guard: BTreeMap<String, u64> = BTreeMap::new();
@@ -307,6 +329,10 @@ fn advise(
             }
         }
         for (class, feats) in per_class {
+            // Koval does not build or scan the system's libraries.
+            if system && matches!(class, Class::Lowerable | Class::OptIn) {
+                continue;
+            }
             let sites: u64 = feats.values().sum();
             let features: Vec<String> = feats.keys().cloned().collect();
             let cls: Vec<&rules::Classification> =
@@ -364,7 +390,7 @@ fn advise(
                 text,
             });
         }
-        if !unknown_guard.is_empty() {
+        if !system && !unknown_guard.is_empty() {
             let feats: Vec<String> = unknown_guard.keys().cloned().collect();
             out.push(Advice {
                 action: "needs_exception",
@@ -376,7 +402,7 @@ fn advise(
                 text: format!(
                     "if these instructions in {} run only after a CPUID check, Koval's host scan needs a [[swarog.exception]] (file = \"{}\", features = [{}], reason, until) until guard detection recognises the guard; confirm with a run under Intel SDE emulating {}",
                     name,
-                    name,
+                    exception_glob(&f.node),
                     feats.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "),
                     target.name
                 ),
@@ -390,7 +416,11 @@ fn advise(
                 features: f.analysis.needs_action_by_features.keys().cloned().collect(),
                 opt_in_keys: Vec::new(),
                 reasons: Vec::new(),
-                text: format!("{} is a library of the closure: rebuild it as above if you build it; if it is prebuilt, ask for or build a variant for {}", name, target.name),
+                text: if system {
+                    format!("{} comes from the system's library directories: its unknown sites are often behind run-time checks this tool does not recognise; confirm with a run under Intel SDE emulating {}, and use a build of the library for that CPU if one executes", name, target.name)
+                } else {
+                    format!("{} is a library of the closure: rebuild it as above if you build it; if it is prebuilt, ask for or build a variant for {}", name, target.name)
+                },
             });
         }
     }
@@ -620,4 +650,31 @@ pub fn human(r: &Report, verbose: bool) -> String {
     }
     let _ = writeln!(o, "guard detection: {}", r.guard_detection.note);
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(role: Role, found_by: &str, real: &str) -> Node {
+        Node {
+            path: real.into(),
+            real_path: real.into(),
+            name: "libx.so.0".into(),
+            soname: None,
+            role,
+            found_by: found_by.into(),
+            needed_by: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn exception_globs_match_the_file_the_server_scans() {
+        let lib = node(Role::Needed, "runpath", "/b/libx.so.0.1.2");
+        assert_eq!(exception_glob(&lib), "libx.so*");
+        assert_eq!(exception_glob(&node(Role::Root, "root", "/b/prog")), "prog");
+        assert!(!is_system(&lib));
+        assert!(is_system(&node(Role::Needed, "ld.so.conf", "/l/libc.so.6")));
+        assert!(is_system(&node(Role::Interpreter, "interp", "/l/ld.so.2")));
+    }
 }

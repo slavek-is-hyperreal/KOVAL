@@ -181,6 +181,16 @@ fn target_clones_are_guarded() {
     assert_eq!(code, 0, "{}", r["advice"]);
     assert!(f["outside"].as_u64().unwrap() > 0);
     assert_eq!(r["advice"][0]["action"], "none");
+
+    // Without symbols: extents from .eh_frame, resolver from IRELATIVE.
+    cc(&d, &["-O3", "-s", "clones.c", "-o", "clones-stripped"]);
+    let (code, r) = doctor(&d.join("clones-stripped"), &["--no-closure"]);
+    let f = file(&r, "clones-stripped");
+    assert_ne!(f["symbols"], "symtab");
+    let fns = f["functions"].as_array().unwrap();
+    assert!(!fns.is_empty());
+    assert!(fns.iter().all(|x| x["guard"] == "guarded"), "{fns:?}");
+    assert_eq!(code, 0);
 }
 
 const IFUNC: &str = r#"
@@ -317,6 +327,16 @@ fn library_with_avx2_is_found_through_the_closure() {
                 .any(|f| f["name"].as_str().unwrap().starts_with("libc.so")),
             "libc is in the closure"
         );
+        // System libraries get no advice that Koval's build would apply.
+        for x in r["advice"].as_array().unwrap() {
+            if x["file"].as_str().is_some_and(|n| n.starts_with("libc.so")) {
+                let action = x["action"].as_str().unwrap();
+                assert!(
+                    !action.starts_with("rebuild_") && action != "needs_exception",
+                    "{x}"
+                );
+            }
+        }
         assert!(r["advice"]
             .as_array()
             .unwrap()
