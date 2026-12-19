@@ -176,6 +176,7 @@ run_equiv() {
     "ivb-O2|ivybridge|-O2|-ivb" \
     "ivb-O0|ivybridge|-O0|-ivb" \
     "ivb-native|ivybridge|-O2|native" \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" \
     "x86-64-O2|x86-64|-O2|-p4p" \
     "x86-64-O0|x86-64|-O0|-p4p" \
     "pentium-m-m32|pentium-m|-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H|-p4" \
@@ -716,7 +717,7 @@ run_crypto() {
     "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
   local RS=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "core2-native|core2|-O2|native"
     "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|-p4p"
-    "ivb-lowerall-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O0|ivybridge|-O0|-ivb"
+    "ivb-lowerall-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O0|ivybridge|-O0|-ivb" "hsw-O2|haswell|-O2|-hsw"
     "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O2 $M32|native")
   group_equiv aes "$HERE/crypto_equiv.c" "-DCR_AES -maes -mssse3 $W" -wsm "${R[@]}"
   group_equiv pclmul "$HERE/crypto_equiv.c" "-DCR_PCLMUL -mpclmul $W" -wsm "${R[@]}"
@@ -725,7 +726,7 @@ run_crypto() {
   SWAROG_ALLOW=aes-table group_equiv aes_table "$HERE/crypto_equiv.c" "-DCR_AES -maes -mssse3 $W" -wsm \
     "core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "pentium-m-m32|pentium-m|-O2 $M32|-p4"
   # VAES / VPCLMULQDQ 256-bit (needs AVX2 front end), oracle Ice Lake
-  local RV=("core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O2|ivybridge|-O2|-ivb")
+  local RV=("core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "ivb-lowerall-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw")
   group_equiv vaes "$HERE/crypto_equiv.c" "-DCR_VAES -DCR_AVX512 -mvaes -maes -mavx512f -mavx512bw $W" ${VAES_CHIP:--icl} "${RV[@]}"
   group_equiv vpclmul "$HERE/crypto_equiv.c" "-DCR_VPCLMUL -DCR_AVX512 -mvpclmulqdq -mpclmul -mavx512f -mavx512bw $W" ${VAES_CHIP:--icl} "${RV[@]}"
   # known-answer lines: 1 on the oracle and on every rung

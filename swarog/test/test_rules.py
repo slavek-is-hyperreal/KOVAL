@@ -204,7 +204,8 @@ class Matrix(WithFiles):
         cells = {"llvm.x86.a.pack": ("a.lower", "avx2", "lower"), "llvm.x86.a.opt": ("a.optin", "rtm", "opt-in"),
                  "llvm.x86.a.x": ("a.native", "avx2", "none"), "llvm.x86.b.x": ("a.error", "avx2", "error")}
         native = {n: (r, f, "native") for n, (r, f, _) in cells.items()}
-        listing = {("core2", 64): (["sse2"], cells), ("haswell", 64): (["avx2", "rtm", "sse2"], native)}
+        listing = {("core2", 64): (["sse2"], cells), ("haswell", 64): (["avx2", "rtm", "sse2"], native),
+                   ("pentium-m", 32): (["sse2"], cells, {"llvm.x86.a.pack"})}
         tests, _ = matrix.plan(evidence)
         return rules, matrix.build(rules, 19, "19.0.0", listing, evidence, tests)
 
@@ -214,18 +215,18 @@ class Matrix(WithFiles):
     ALL = (NATIVE, ERROR, LOWER, OPTIN)
 
     def test_states(self):
-        self.assertEqual(self.states(*self.ALL), {"a.pack": ["lowered", "native"], "a.opt": ["opt-in", "native"],
-                                                  "a.x": ["refused", "native"], "b.x": ["refused", "native"]})
+        self.assertEqual(self.states(*self.ALL), {"a.pack": ["lowered", "native", "n/a"], "a.opt": ["opt-in", "native", "opt-in"],
+                                                  "a.x": ["refused", "native", "refused"], "b.x": ["refused", "native", "refused"]})
 
     def test_what_is_no_evidence(self):
         for conf in ({"passed": False}, {"passed": None}, {"env": "SWAROG_FMA_IMPL=int"}, {"calls": set()},
                      {"calls": {("llvm.x86.a.pack", "native")}}, {"calls": {("llvm.x86.a.pack", "lowered-optin:k")}},
                      {"calls": {("llvm.x86.a.packs", "lowered")}}):
-            self.assertEqual(self.states(*self.ALL, **conf)["a.pack"], ["untested", "native"], conf)
-        self.assertEqual(self.states(*self.ALL, env="SWAROG_LOWER_ALL=1")["a.pack"], ["lowered", "native"])
+            self.assertEqual(self.states(*self.ALL, **conf)["a.pack"], ["untested", "native", "n/a"], conf)
+        self.assertEqual(self.states(*self.ALL, env="SWAROG_LOWER_ALL=1")["a.pack"], ["lowered", "native", "n/a"])
         # a test that the rule does not name
         other = edit(LOWER, oracle=["bmi/bmi32"])
-        self.assertEqual(self.states(NATIVE, ERROR, other, OPTIN)["a.pack"], ["untested", "native"])
+        self.assertEqual(self.states(NATIVE, ERROR, other, OPTIN)["a.pack"], ["untested", "native", "n/a"])
 
     def test_plugin_from_other_rules(self):
         with self.assertRaisesRegex(automagicon.RuleError, "a.pack: the plugin was built from other rule files"):

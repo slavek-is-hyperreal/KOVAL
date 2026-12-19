@@ -38,7 +38,7 @@ import automagicon  # noqa: E402
 
 RuleError = automagicon.RuleError
 REWRITTEN = ("lowered", "helper", "untested")
-STATES = ("native", "lowered", "helper", "untested", "opt-in", "refused", "not in this LLVM")
+STATES = ("native", "lowered", "helper", "untested", "n/a", "opt-in", "refused", "not in this LLVM")
 
 
 # ---- evidence of the equivalence tests ----------------------------------------------------
@@ -83,8 +83,9 @@ def rung_name(cpu, bits):
 
 
 # ---- listing of the pass ------------------------------------------------------------------
-def parse_cells(text):
-    """Output of -swarog-list-cells: (features, {name: (rule, spec, decision)})."""
+def parse_cells(text, probes=None):
+    """Output of -swarog-list-cells: (features, {name: (rule, spec, decision)}); the probe IR of a
+    32-bit listing goes into probes {name: [IR]}."""
     features, cells = None, {}
     for line in text.splitlines():
         w = line.split(" ")
@@ -92,7 +93,34 @@ def parse_cells(text):
             features = w[2].split(",") if w[2] else []
         elif w[0] == "swarog-cell:":
             cells[w[1]] = (w[2], "" if w[3] == "-" else w[3], w[4])
+        elif w[0] == "swarog-probe:" and probes is not None:
+            probes.setdefault(w[1], []).append(line.split(" ", 3)[3].replace("\\n", "\n"))
     return features, cells
+
+
+def uncallable(llc, cells, probes):
+    """Intrinsics that llc cannot select for a 32-bit target even with every feature of their spec
+    (64-bit integer forms such as bmi.bextr.64): no 32-bit program can call them."""
+    out = set()
+    with tempfile.TemporaryDirectory() as d:
+        for name, irs in sorted(probes.items()):
+            alts = cells[name][1].split("|")
+            ok = False
+            for k, ir in enumerate(irs):
+                path = os.path.join(d, "%d.ll" % k)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(ir)
+                for alt in alts:
+                    attrs = ",".join("+" + a for a in alt.split("+") if a)
+                    if subprocess.run([llc, "-mtriple=i686-unknown-linux-gnu", "-mattr=" + attrs, "-filetype=null", path],
+                                      capture_output=True).returncode == 0:
+                        ok = True
+                        break
+                if ok:
+                    break
+            if not ok:
+                out.add(name)
+    return out
 
 
 def list_cells(opt, plugin, cpu, bits):
@@ -104,10 +132,13 @@ def list_cells(opt, plugin, cpu, bits):
         r = subprocess.run([opt, "-load-pass-plugin=" + plugin, "-passes=swarog-lower", "-swarog-list-cells",
                             "-swarog-target-cpu=" + cpu, "-disable-output", f.name],
                            capture_output=True, text=True, env=env)
-    features, cells = parse_cells(r.stderr)
+    probes = {}
+    features, cells = parse_cells(r.stderr, probes)
     if r.returncode or features is None or not cells:
         raise RuleError("the listing for %s failed: %s" % (cpu, r.stderr[:500]))
-    return features, cells
+    if bits == 32 and not probes:
+        raise RuleError("the 32-bit listing for %s has no probes" % cpu)
+    return features, cells, uncallable(os.path.join(os.path.dirname(opt), "llc"), cells, probes)
 
 
 # ---- one LLVM major ------------------------------------------------------------------------
@@ -124,6 +155,7 @@ def build(rules, major, version, listing, evidence, tests):
     by_id = {r["id"]: r for r in automagicon.for_llvm(rules, major)}
     # weakest first, so that a row reads from lowered to native
     rungs = sorted(listing, key=lambda r: (r[1], len(listing[r][0]), r[0]))
+    na = {r: listing[r][2] if len(listing[r]) > 2 else set() for r in rungs}
     cells = {r: listing[r][1] for r in rungs}
     names = sorted(set().union(*cells.values()))
     if any(set(c) != set(names) for c in cells.values()):
@@ -158,7 +190,7 @@ def build(rules, major, version, listing, evidence, tests):
             tests_here = {}
             if decision in ("lower", "operand"):
                 tests_here = {t: sorted(c) for t, c in sorted(proof[r].get(n, {}).items()) if t in rule["oracle"]}
-                state = rewritten(rule) if tests_here else "untested"
+                state = rewritten(rule) if tests_here else "n/a" if n in na[r] else "untested"
             row["states"].append(state)
             proven.append(tests_here)
             seen.append(sorted(types[r].get(n, ())) if tests_here else [])
@@ -259,6 +291,7 @@ def render(rules, matrices):
         "| lowered | The pass replaces it, and an equivalence test proves it on this rung and LLVM (below). |",
         "| helper | As lowered, and the rule names a bitcode helper ([helpers.md](helpers.md)). Whether a call uses it depends on its type and target: the FMA helpers serve `double`, and `float` without SSE2. |",
         "| untested | The pass replaces it, but no equivalence test proves it on this rung. |",
+        "| n/a | The pass would replace it, but no program for this rung can call it: LLVM cannot compile it for a 32-bit target even with the features it requires (64-bit integer forms such as `bmi.bextr.64`). |",
         "| opt-in | Refused, unless the user accepts a weaker replacement by its key. Never bit-exact, so never called tested. |",
         "| refused | The build fails: no lowering exists, or a rule forbids one. |", "",
         "**What \"lowered\" proves.** A test that the rule names as its oracle was compiled for the rung; the pass",
@@ -303,7 +336,7 @@ def render(rules, matrices):
     out += ["", "Families with one state on every rung:", "", "| State | LLVM | Requires, with the number of intrinsics |", "|---|---|---|"]
     out += ["| %s | %s | %s |" % (state, ms, ", ".join(v)) for (state, ms), v in sorted(uniform.items())]
     for state, title, note in (
-            ("untested", "Untested cells", "On a 32-bit rung these include 64-bit integer forms, which a 32-bit program cannot call."),
+            ("untested", "Untested cells", ""),
             ("opt-in", "Opt-in cells", "")):
         groups = {}
         for n in names:
