@@ -189,7 +189,7 @@ sqlite3 koval.db
   ```sql
   SELECT id, project, status, queued_at, started_at, finished_at, error_msg FROM jobs;
   ```
-  *(Expected status results: `"queued"`, `"building"`, `"done"`, `"failed"`)*.
+  *(Expected status results: `"queued"`, `"building"`, `"done"`, `"failed"`, `"cancelled"`)*.
 
 * **Add an API token**: do not insert rows by hand. Use `koval token create --name <name>` (an admin token is needed), or `server admin break-glass` on the host for a short-lived admin token. Tokens are stored as a SHA-256 hash with an indexed lookup prefix.
 

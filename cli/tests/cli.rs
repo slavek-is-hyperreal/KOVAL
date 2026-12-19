@@ -370,3 +370,85 @@ fn verify_valid_tampered_and_one_signature_removed() {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(json(&o)["code"], "KV-V0008");
 }
+
+// ---- job cancel, job log --follow ----
+
+/// Like `scripted_server`, with a raw content type, and records whole requests.
+fn sse_server(script: Vec<(&'static str, &'static str, &'static str)>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().flatten().enumerate() {
+            let mut s = s;
+            let mut buf = [0u8; 4096];
+            let len = s.read(&mut buf).unwrap_or(0);
+            log.lock().unwrap().push(String::from_utf8_lossy(&buf[..len]).to_lowercase());
+            let (status, ctype, body) = script[n.min(script.len() - 1)];
+            let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+const SSE: &str = "text/event-stream";
+
+#[test]
+fn job_cancel_reports_and_finished_job_is_kv_c0002() {
+    let (srv, seen) = sse_server(vec![
+        ("202 Accepted", "application/json", r#"{"id":"j1","status":"cancelling"}"#),
+        ("409 Conflict", "application/json", r#"{"schema":1,"code":"KV-C0002","message":"job j1 already finished (done); it cannot be cancelled"}"#),
+    ]);
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    let o = koval(&["job", "cancel", "j1", "--json"], &env);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert_eq!((v["type"].as_str(), v["status"].as_str()), (Some("job_cancel"), Some("cancelling")));
+    assert!(seen.lock().unwrap()[0].starts_with("post /build/j1/cancel http"));
+    let o = koval(&["job", "cancel", "j1", "--json"], &env);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-C0002");
+    let o = koval(&["explain", "KV-C0002", "--json"], &[]);
+    assert_eq!(json(&o)["name"], "job_already_finished");
+}
+
+#[test]
+fn job_log_follow_streams_ndjson_resumes_and_exits_by_status() {
+    // First connection drops after line 2 (no end): the CLI resumes with
+    // Last-Event-ID: 2 and gets the rest.
+    let (srv, seen) = sse_server(vec![
+        ("200 OK", SSE, ": keep-alive\n\nevent: status\ndata: {\"status\":\"building\",\"phase\":\"build\"}\n\nevent: log\nid: 2\ndata: {\"seq\":2,\"first\":1,\"lines\":[\"a\",\"b\"]}\n\n"),
+        ("200 OK", SSE, "event: gap\nid: 9\ndata: {\"from\":3,\"to\":9}\n\nevent: log\nid: 10\ndata: {\"seq\":10,\"first\":10,\"lines\":[\"c\"]}\n\nevent: end\ndata: {\"status\":\"done\"}\n\n"),
+    ]);
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    let o = koval(&["job", "log", "j1", "--follow", "--json"], &env);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let docs: Vec<serde_json::Value> = String::from_utf8_lossy(&o.stdout).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let types: Vec<&str> = docs.iter().map(|d| d["type"].as_str().unwrap()).collect();
+    assert_eq!(types, vec!["status", "log", "gap", "log", "log_end"]);
+    assert_eq!(docs[1]["lines"], serde_json::json!(["a", "b"]));
+    assert_eq!(docs[4]["status"], "done");
+    let reqs = seen.lock().unwrap().clone();
+    assert!(reqs[0].starts_with("get /build/j1/log/stream http") && !reqs[0].contains("last-event-id"), "{reqs:?}");
+    assert!(reqs[1].contains("last-event-id: 2"), "{reqs:?}");
+
+    // Human mode: lines on stdout, exit 14 for a cancelled job, 1 for failed.
+    for (status, exit) in [("cancelled", 14), ("failed", 1)] {
+        let body: &'static str = Box::leak(format!("event: log\nid: 1\ndata: {{\"seq\":1,\"first\":1,\"lines\":[\"hello\"]}}\n\nevent: end\ndata: {{\"status\":\"{status}\"}}\n\n").into_boxed_str());
+        let (srv, _) = sse_server(vec![("200 OK", SSE, body)]);
+        let o = koval(&["job", "log", "j1", "-f"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+        assert_eq!(o.status.code(), Some(exit), "{status}");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "hello\n");
+    }
+}
+
+#[test]
+fn job_log_prints_the_stored_log() {
+    let (srv, _) = sse_server(vec![("200 OK", "text/plain", "one\ntwo\n")]);
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    assert_eq!(String::from_utf8_lossy(&koval(&["job", "log", "j1"], &env).stdout), "one\ntwo\n");
+    let v = json(&koval(&["job", "log", "j1", "--json"], &env));
+    assert_eq!((v["type"].as_str(), v["lines"].clone()), (Some("job_log"), serde_json::json!(["one", "two"])));
+}

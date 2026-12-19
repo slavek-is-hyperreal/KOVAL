@@ -274,11 +274,20 @@ Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth
 koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval 4]
 ```
 
-Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
 Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. Only `--timeout` ends the wait (exit 12, the job keeps running).
 
-Status `cancelled` (exit 14) is reserved for the planned job cancellation (see [roadmap.md](roadmap.md)); the server does not produce it yet.
+## 8a. Cancelling a Job and Following its Log
+
+```bash
+koval job cancel 00000000-0000-0000-0000-000000000000
+koval job log 00000000-0000-0000-0000-000000000000 [--follow]
+```
+
+`job cancel` asks the server to cancel a job (`POST /build/{id}/cancel`, see [api.md](api.md) 3e). A queued job never starts (`cancelled`); a running job is stopped and ends `cancelled` (`cancelling`). Cancelling a cancelled job again is fine. A job that already finished gives `KV-C0002` (exit 2). With `--json`: `{"type": "job_cancel", "job", "status"}`.
+
+`job log` prints the stored build log (`--json`: `{"type": "job_log", "job", "lines"}`). With `--follow` (`-f`) it streams the log live (`GET /build/{id}/log/stream`, api.md 3d) until the job ends: lines on stdout, status changes and skipped parts on stderr. With `--json` it writes NDJSON: `status` (`job`, `status`), `log` (`job`, `seq`, `first`, `lines`), `gap` (`job`, `from`, `to`: lines the client missed) and a final `log_end` (`job`, `status`). Exit 0 when the job is `done`, 1 when it `failed` (an error document `KV-B0001`), 14 when it was `cancelled` (`KV-C0001`). A dropped connection is resumed from the last line seen (`Last-Event-ID`), up to 5 times in a row; 60 s without any data (the server sends a keep-alive every 15 s) counts as a dropped connection.
 
 ---
 
@@ -346,7 +355,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 11 | rate_limited | yes | Too many requests (429) |
 | 12 | timeout | yes | Client timeout elapsed; the job may still run |
 | 13 | pending | yes | Not finished yet |
-| 14 | cancelled | no | The job was cancelled (reserved: cancellation is planned, the server never reports it yet) |
+| 14 | cancelled | no | The job was cancelled (`job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed |
 | 130 | interrupted | no | Interrupted by the user |
 
@@ -373,6 +382,8 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `job status` | `<job_id>` | Shows the full status of a job. |
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
+| `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
+| `job log` | `<job_id> [--follow]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled). |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |

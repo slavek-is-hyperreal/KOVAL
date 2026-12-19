@@ -18,6 +18,8 @@ user may run that helper, and only that helper, through sudo.
 | Network | empty network namespace for the VMM, and no NIC in the guest |
 | Resources | cgroup v2 `koval/<job>`: `cpu.max`, `memory.max`, `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
 | Data out | one raw output disk. The host extracts it strictly: regular files and directories only, size caps, no links or absolute paths |
+| Live log | the guest's serial port (no network device): Firecracker's stdout, passed through the helper's stdout to the server, read as untrusted text (cleaned, capped at 16 MiB per job) |
+| Cancel | the server sends SIGTERM to sudo, which relays it to the helper; its exit trap kills the VM and removes the jail, staging directory and cgroup, as on a timeout |
 
 The helper never trusts the caller:
 
@@ -25,6 +27,26 @@ The helper never trusts the caller:
 - It writes the Firecracker configuration itself.
 - It reads and writes the job directory only as the service user, so a
   swapped-in symlink cannot make root touch other files.
+
+### Change of 2026-12-20: live log and cancel (reinstall the helper)
+
+`koval-jail` changed: the kernel command line no longer has
+`8250.nr_uarts=0` (the guest gets its serial port), Firecracker's stdout is
+no longer sent to `/dev/null` but to the helper's stdout, and SIGTERM, INT
+and HUP run the cleanup. `guest-init.sh` (on the control disk, so it comes
+with the server) mirrors the build log to the serial port. Until the
+reviewed helper is installed with `setup-host.sh` and `selftest.sh` passes
+again, the server works as before; the live stream then shows status changes
+and the stored log at the end. The serial device itself was already
+emulated by Firecracker; only the guest driver is new. Kernel messages stay
+on tty0 (no `console=ttyS0`).
+
+Measured on the development host (Firecracker 1.18, kernel 6.18.68, direct
+mode, 2026-12-19): the serial port carries about 78 KiB/s and 256 KiB arrived
+byte-identical. Writing 1 MiB at full speed slowed a CPU-bound loop from 778
+to 1869 ms with one vCPU and not measurably with two (735 / 755 ms), so the
+guest limits the mirror to 8 KiB per 0.25 s. Boot time is unchanged (0.14 to
+0.30 s to init in both modes).
 
 ## One-time setup (root)
 

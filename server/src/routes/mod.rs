@@ -15,6 +15,7 @@ pub mod pgo;
 pub mod whoami;
 pub mod auth_config;
 pub mod log;
+pub mod cancel;
 pub mod provenance;
 
 /// Parses a JSON request body. Handlers take the raw body and call this only
@@ -33,6 +34,8 @@ pub struct AppState {
     pub artifacts_dir: PathBuf,
     pub rate_limit_limit: usize,
     pub auth: crate::auth::AuthSettings,
+    /// Open log streams per principal and in total.
+    pub streams: Arc<crate::live::StreamSlots>,
 }
 
 /// Middleware: loads missing OIDC signing keys (async) before the handler

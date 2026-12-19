@@ -41,6 +41,15 @@ impl BuildWorker {
         let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
             while let Some(job) = self.receiver.recv().await {
+                // A job cancelled while it waited in the queue never starts
+                // and does not wait for a build slot.
+                let still_queued = {
+                    let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+                    db::get_job_status(&conn, &job.id).ok().flatten().map(|s| s.status == "queued").unwrap_or(false)
+                };
+                if !still_queued {
+                    continue;
+                }
                 // Wait for a free build slot before starting the next job, so
                 // the number of simultaneous builds is bounded.
                 let permit = match slots.clone().acquire_owned().await {
@@ -78,11 +87,18 @@ pub fn process_job(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now_str = Utc::now().to_rfc3339();
 
-    // 1. Transition state in DB: building
+    // 1. Transition state in DB: building. Registered first, so that a
+    //    cancel request always finds a running job in the live registry.
+    //    Only a job that is still queued starts (it may have been cancelled).
+    let registration = crate::live::register(&job.id);
+    let live = registration.live().clone();
     {
         let conn = conn_mutex.lock().unwrap();
-        db::update_job_status(&conn, &job.id, "building", Some(&now_str), None, None)?;
+        if !db::start_job(&conn, &job.id, &now_str)? {
+            return Ok(());
+        }
     }
+    live.set_phase("fetch");
 
     // Define temporary build path
     let build_dir = build_dir_for(&job.id);
@@ -91,17 +107,21 @@ pub fn process_job(
     let meta_dir = meta_dir_for(&job.id);
     cleanup_job_dirs(&build_dir, &meta_dir);
 
-    // Helper closure to fail the job and update DB
+    // Helper closure to fail the job and update DB. A job whose cancel was
+    // requested ends `cancelled` instead, whatever error stopped it.
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
         let finished_str = Utc::now().to_rfc3339();
         let webhooks = {
             let conn = conn_mutex.lock().unwrap();
             db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
         };
+        // The failure is final too: take the commit point, so that a cancel
+        // that comes later is refused (409) instead of answered 202.
+        let (status, msg) = if live.begin_commit() { ("failed", err_msg) } else { ("cancelled", CANCELLED_MSG) };
 
         {
             let conn = conn_mutex.lock().unwrap();
-            db::update_job_status(&conn, &job.id, "failed", None, Some(&finished_str), Some(err_msg))?;
+            db::finish_job(&conn, &job.id, status, &finished_str, Some(msg))?;
         }
 
         cleanup_job_dirs(&build_dir, &meta_dir);
@@ -109,7 +129,7 @@ pub fn process_job(
         // Trigger Webhook Delivery
         let payload = schema::WebhookPayload {
             job_id: job.id.clone(),
-            status: "failed".to_string(),
+            status: status.to_string(),
             finished_at: Some(finished_str),
             project: job.project.clone(),
             sha256: None,
@@ -137,6 +157,9 @@ pub fn process_job(
     if let Err(err) = validate_git_ref(&job.git_ref) {
         return fail_job(&err);
     }
+
+    // Cancel checkpoint: also stops between steps whose commands already ended.
+    let cancelled = || live.cancel_requested();
 
     // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
     let resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
@@ -182,6 +205,10 @@ pub fn process_job(
     };
 
     let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+    if cancelled() {
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("prepare");
 
     // Where untrusted code runs. Misconfiguration fails the job; there is
     // never a fallback from the VM to a host build.
@@ -430,6 +457,12 @@ pub fn process_job(
             // (and its artifact replaces the cache entry).
             let intact = std::fs::copy(&cached_path, &archive_path).is_ok() && archive_matches(&archive_path, &cached_sha);
             if intact {
+                // Point of no return: from here the job is signed and finishes.
+                if !live.begin_commit() {
+                    std::fs::remove_file(&archive_path).ok();
+                    return fail_job(CANCELLED_MSG);
+                }
+                live.set_phase("sign");
                 let file_size = archive_path.metadata()?.len();
                 if let Err(e) = attach_provenance(&archive_path, "cache_hit", cached_meta.as_deref()) {
                     return fail_job(&e);
@@ -448,6 +481,11 @@ pub fn process_job(
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(3600);
+
+    if cancelled() {
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("build");
 
     // 7. Build and package
     let archive_name = format!("{}.tar.gz", job.id);
@@ -510,6 +548,14 @@ pub fn process_job(
     // 8. Calculate SHA256 of the created artifact
     let sha256_hash = sha256_file(&archive_path)?;
     let file_size = archive_path.metadata()?.len();
+
+    // Point of no return: a cancel that came first wins (the artifact is
+    // removed, nothing is signed, cached or stored); later ones are refused.
+    if !live.begin_commit() {
+        std::fs::remove_file(&archive_path).ok();
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("sign");
 
     // 8.5. Signed provenance (statement, log entry, bundle next to the archive).
     if let Err(e) = attach_provenance(&archive_path, "built", build_metadata.as_deref()) {
@@ -995,6 +1041,21 @@ fn finish_vm_run(
         Ok(r) => r,
         Err(e) => {
             std::fs::remove_dir_all(&work).ok();
+            // No output disk (timeout, cancel, sandbox error): keep what the
+            // live view saw as the job's log, so it can still be read.
+            if vm_id == v.job.id {
+                if let Some(live) = crate::live::current() {
+                    let b = live.read_after(0, crate::live::RING_MAX_LINES, crate::live::RING_MAX_BYTES);
+                    if !b.lines.is_empty() && !job_log_path(artifacts_dir, &v.job.id).exists() {
+                        let mut text = format!("[koval: the VM did not finish ({e}); this is the live console view, lines {} to {}]\n", b.first, b.first + b.lines.len() as u64 - 1);
+                        for l in &b.lines {
+                            text.push_str(l);
+                            text.push('\n');
+                        }
+                        save_job_log(artifacts_dir, &v.job.id, &text);
+                    }
+                }
+            }
             return Err(e);
         }
     };
@@ -1067,6 +1128,9 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
     }
 }
 
+/// `error_msg` of a cancelled job.
+pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
+
 /// Returns (artifact path, sha256) of a finished cached build, if any.
 fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
     let job_id = db::get_cache_entry(conn, cache_key).ok()??;
@@ -1108,7 +1172,7 @@ fn finish_job_done(
         if let Some(key) = cache_key {
             db::insert_cache_entry(&conn, key, &job.id, &finished_str)?;
         }
-        db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
+        db::finish_job(&conn, &job.id, "done", &finished_str, None)?;
     }
 
     let payload = schema::WebhookPayload {
@@ -1153,6 +1217,16 @@ const INHERITED_ENV: &[&str] = &[
     "NO_PROXY",
 ];
 
+/// Receives a command's stdout while it runs (instead of collecting it).
+pub type StdoutSink = Box<dyn FnMut(&[u8]) + Send>;
+
+/// How long a cancelled command gets after SIGTERM before the timeout path
+/// (SIGKILL to its process group) runs.
+const CANCEL_GRACE_SECS: u64 = 20;
+
+/// Error kind of a command stopped by a cancel request.
+pub const CANCELLED_KIND: std::io::ErrorKind = std::io::ErrorKind::Interrupted;
+
 pub fn run_with_timeout(
     program: &str,
     args: &[&str],
@@ -1160,8 +1234,32 @@ pub fn run_with_timeout(
     dir: &std::path::Path,
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
+    run_with_timeout_ex(program, args, envs, dir, timeout_secs, None)
+}
+
+/// Runs a command with a time limit. With `stdout_sink`, stdout is passed
+/// to the sink as it arrives (and drained to the end, so the child never
+/// blocks on a full pipe); the returned `stdout` is then empty.
+///
+/// On a worker thread that runs a job (`live::register`), a cancel request
+/// for that job stops the command: SIGTERM to the child (for the jail
+/// helper, sudo relays it and the helper's exit trap stops the VM and
+/// cleans up), then after a grace period the same SIGKILL path as a
+/// timeout. The error then has kind [`CANCELLED_KIND`].
+pub fn run_with_timeout_ex(
+    program: &str,
+    args: &[&str],
+    envs: &HashMap<String, String>,
+    dir: &std::path::Path,
+    timeout_secs: u64,
+    stdout_sink: Option<StdoutSink>,
+) -> Result<std::process::Output, std::io::Error> {
     use tokio::io::AsyncReadExt;
 
+    let cancel = crate::live::current().map(|l| l.cancel_flag());
+    if cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+        return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+    }
     let execute = async {
         let mut cmd = tokio::process::Command::new(program);
         cmd.args(args).env_clear();
@@ -1189,7 +1287,20 @@ pub fn run_with_timeout(
         let mut stderr = child.stderr.take().expect("stderr is piped");
         let stdout_task = tokio::spawn(async move {
             let mut buf = Vec::new();
-            let _ = stdout.read_to_end(&mut buf).await;
+            match stdout_sink {
+                None => {
+                    let _ = stdout.read_to_end(&mut buf).await;
+                }
+                Some(mut sink) => {
+                    let mut chunk = vec![0u8; 16 * 1024];
+                    loop {
+                        match stdout.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => sink(&chunk[..n]),
+                        }
+                    }
+                }
+            }
             buf
         });
         let stderr_task = tokio::spawn(async move {
@@ -1198,7 +1309,41 @@ pub fn run_with_timeout(
             buf
         });
 
-        match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), child.wait()).await {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+        let cancelled = || cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+        let mut was_cancelled = false;
+        let waited = loop {
+            let step = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+            match tokio::time::timeout_at(step.min(deadline), child.wait()).await {
+                Ok(r) => break Ok(r),
+                Err(_) if tokio::time::Instant::now() >= deadline => break Err(()),
+                Err(_) if cancelled() => {
+                    was_cancelled = true;
+                    // SIGTERM first: sudo relays it to the jail helper, whose
+                    // exit trap kills the VM and removes the jail and cgroup.
+                    #[cfg(unix)]
+                    if let Some(pid) = child.id() {
+                        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+                    }
+                    let grace = tokio::time::Instant::now() + std::time::Duration::from_secs(CANCEL_GRACE_SECS);
+                    match tokio::time::timeout_at(grace.min(deadline), child.wait()).await {
+                        Ok(r) => break Ok(r),
+                        Err(_) => break Err(()),
+                    }
+                }
+                Err(_) => {}
+            }
+        };
+        if was_cancelled {
+            // Same draining as below, then report the cancel.
+            if let Ok(Ok(_)) = &waited {
+                let grace = std::time::Duration::from_secs(10);
+                let _ = tokio::time::timeout(grace, stdout_task).await;
+                let _ = tokio::time::timeout(grace, stderr_task).await;
+                return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+            }
+        }
+        match waited {
             Ok(Ok(status)) => {
                 // A leftover grandchild could keep the pipes open; do not wait forever.
                 let grace = std::time::Duration::from_secs(10);
@@ -1215,7 +1360,7 @@ pub fn run_with_timeout(
                 Ok(std::process::Output { status, stdout, stderr })
             }
             Ok(Err(e)) => Err(e),
-            Err(_) => {
+            Err(()) => {
                 #[cfg(unix)]
                 if let Some(pid) = child.id() {
                     let _ = std::process::Command::new("kill")
@@ -1226,6 +1371,9 @@ pub fn run_with_timeout(
                 let _ = child.wait().await;
                 stdout_task.abort();
                 stderr_task.abort();
+                if was_cancelled {
+                    return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+                }
                 Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Build command timed out"))
             }
         }

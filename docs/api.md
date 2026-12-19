@@ -211,7 +211,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
 
 #### Response Schema
 - **200 OK**: Job found. Returns status details.
-  - **status** (String): Current state (one of `"queued"`, `"building"`, `"done"`, `"failed"`).
+  - **status** (String): Current state (one of `"queued"`, `"building"`, `"done"`, `"failed"`, `"cancelled"`). `done`, `failed` and `cancelled` are final.
   - **queued_at** (String): ISO 8601 timestamp representing job creation time.
   - **started_at** (String or Null): ISO 8601 timestamp representing when compilation began.
   - **finished_at** (String or Null): ISO 8601 timestamp representing job completion time.
@@ -305,6 +305,10 @@ curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
+A job whose VM did not finish (timeout, cancel) has no log from the output
+disk; its log is then what the live view saw (see 3d), with a first line
+saying so.
+
 ---
 
 ### 3c. Signed Provenance
@@ -356,9 +360,117 @@ empty. It holds only a tree size and a root hash, never build data.
 
 ---
 
+### 3d. Live Build Log (Server-Sent Events)
+`GET /build/{id}/log/stream`
+
+The build log as it is written, as `text/event-stream`. Scope `koval-read`;
+the same access rule as `GET /build/{id}/log` (the owner or an
+administrator, otherwise **404**, the same answer as for a missing job).
+Opening a stream counts as **one** request against the rate limit, however
+long it stays open.
+
+Events. `data` is always one line of JSON:
+
+| Event | `data` | `id` |
+|---|---|---|
+| `log` | `{"seq": n, "first": f, "lines": ["...", ...]}`: lines `f` to `n` (numbered from 1) | `n` |
+| `gap` | `{"from": a, "to": b}`: lines `a` to `b` left the server's buffer before this client read them | `b` |
+| `status` | `{"status": "building", "phase": "build"}`, sent at the start and on every change. `phase` (only while building) is one of `fetch`, `prepare`, `build`, `sign` | none |
+| `end` | `{"status": "done"}`: the final status (`done`, `failed`, `cancelled`); the server then closes the stream | none |
+
+A comment line (`: `) is sent at least every 15 s while nothing else is.
+`Last-Event-ID: n` (sent by `EventSource` on reconnect, or by hand) resumes
+after line `n`.
+
+```text
+event: status
+data: {"status":"building","phase":"build"}
+
+event: log
+id: 3
+data: {"seq":3,"first":1,"lines":["   Compiling itoa v1.0.11","   Compiling vmhello v0.1.0 (/run/in/src)","    Finished `release` profile [optimized] target(s) in 1.52s"]}
+
+event: end
+data: {"status":"done"}
+```
+
+- **Queued job**: `status` events until it starts, then as for a running job.
+- **Running job**: the lines come from the build VM's serial console (see
+  below), at most 512 lines or about 64 KiB per event.
+- **Finished job**: the stored log (`GET /build/{id}/log`) is replayed from
+  line 1 (or after `Last-Event-ID`), then `end`.
+- **429** (with `Retry-After`) when the caller already has 4 open streams
+  (`KOVAL_LOG_STREAMS_PER_USER`) or the server has 64
+  (`KOVAL_LOG_STREAMS_TOTAL`).
+
+**How live it is.** Build output leaves the microVM in two ways. The full log
+is written inside the guest and returned on the output disk when the VM has
+finished; that is the authoritative log (`GET /build/{id}/log`). For the live
+view the guest copies the same log to its serial port every 0.25 s, at most
+8 KiB each time (about 32 KiB/s); Firecracker writes the serial port to its
+stdout, which the server reads. So:
+
+- lines arrive with 0.25 to 1 s delay while the build prints slowly;
+- a build that prints faster than about 32 KiB/s is shown in parts, with a
+  line `[koval: N bytes not shown in the live view; ...]` where bytes were
+  skipped;
+- at most 16 MiB of console output is read per job;
+- the fetch and dependency vendoring before the VM starts are not shown;
+- the live lines and the stored log can differ (skipped parts, and the
+  build itself can write to the serial port). After the end, the stored log
+  is the reference. Line numbers in a replay count the stored log's lines.
+
+The server keeps the newest 10 000 lines (at most 1 MiB) of each running
+job. A client never slows a build: each client only has a position in that
+buffer, and one that falls behind gets a `gap` event and continues with the
+lines still there.
+
+**Everything in the stream is untrusted output of the build.** The server
+cleans each line before it is stored or sent: ANSI escape sequences (CSI,
+OSC such as window titles and hyperlinks, DCS/SOS/PM/APC strings and other
+`ESC x` pairs), 8-bit C1 controls, all other control characters (C0, DEL;
+a tab becomes a space, `\r` is dropped) and the Unicode direction overrides
+U+202A to U+202E and U+2066 to U+2069 are removed; invalid UTF-8 becomes
+U+FFFD; a line is cut at 4096 bytes (`[koval: line cut]` is appended).
+Clients must still treat the text as untrusted (escape it in HTML).
+
+```bash
+curl -N http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log/stream \
+  -H "Authorization: Bearer $KOVAL_TOKEN"
+```
+
+---
+
+### 3e. Cancel a Job
+`POST /build/{id}/cancel`
+
+Scope `koval-build`. The owner or an administrator; anyone else gets
+**404**, as for a missing job. No request body.
+
+| Job status | Answer | What happens |
+|---|---|---|
+| `queued` | **200** `{"id": "...", "status": "cancelled"}` | The job never starts. |
+| `building` | **202** `{"id": "...", "status": "cancelling"}` | The running step is stopped (the VM gets the same stop and cleanup as on a timeout: VM process killed, jail, uid slot and cgroup released); the job ends `cancelled`. Poll the status or watch the stream for the end. |
+| `cancelled` | **200** `{"status": "cancelled"}` | Nothing (idempotent). |
+| `done`, `failed` | **409** `KV-C0002` | Nothing. |
+
+A cancelled job has `error_msg` `KV-C0001: cancelled on request`, no
+artifact, no cache entry and no signed provenance; its log stays readable.
+A cancel and the end of the build never both win: once the server starts
+signing a finished build's provenance (the transparency log is append-only),
+a cancel gets **409** `KV-C0002` and the job ends `done`. Webhooks are sent
+for `cancelled` like for the other final statuses.
+
+```bash
+curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/cancel \
+  -H "Authorization: Bearer $KOVAL_TOKEN"
+```
+
+---
+
 ### 4. Webhook Management
 
-Manage webhook notification channels. When build jobs complete (status transitions to `"done"` or `"failed"`), the server POSTs a signed, secure JSON payload to the registered targets.
+Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets.
 
 #### A. Register a Webhook URL
 `POST /webhooks`
@@ -460,7 +572,7 @@ curl -X DELETE http://localhost:8080/webhooks/1 \
 
 #### Webhook Delivery Specification
 
-Whenever a job transitions to `"done"` or `"failed"`, the orchestrator schedules asynchronous HTTP POST deliveries:
+Whenever a job transitions to `"done"`, `"failed"` or `"cancelled"`, the orchestrator schedules asynchronous HTTP POST deliveries:
 
 ##### Headers and Signature Verification
 Each delivery carries:
@@ -480,7 +592,7 @@ def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
 
 ##### Delivery Payload (`WebhookPayload`)
 * **job_id** (String): Unique build job UUID.
-* **status** (String): The final execution state (`"done"` or `"failed"`).
+* **status** (String): The final execution state (`"done"`, `"failed"` or `"cancelled"`).
 * **finished_at** (String or Null): ISO 8601 completion timestamp.
 * **project** (String): Git repository build URL.
 * **sha256** (String or Null): Compilation archive SHA-256 hash (only populated when status is `"done"`).
@@ -659,7 +771,7 @@ Retrieves the last 50 build jobs submitted by the authenticated token, newest fi
   - **id** (String): Unique job UUID.
   - **project** (String): Project repository URL.
   - **git_ref** (String): Target branch/tag/hash.
-  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`; `"cancelled"` is reserved for the planned job cancellation and is never produced yet).
+  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`; `"cancelled"`).
   - **queued_at** (String): ISO 8601 submission timestamp.
   - **started_at** (String or Null): ISO 8601 start timestamp.
   - **finished_at** (String or Null): ISO 8601 completion timestamp.

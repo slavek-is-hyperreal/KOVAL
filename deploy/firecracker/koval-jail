@@ -15,7 +15,10 @@
 #   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
 #   user): vmlinux, rootfs.squashfs, ctl.img, in.img, out.img.
 #   On exit, out.img is copied back to the same directory, owned by the
-#   service user. Exit codes: 0 VM finished, 11 timeout, 2 usage, 13 error.
+#   service user. Exit codes: 0 VM finished, 11 timeout, 2 usage, 13 error,
+#   143 stopped by SIGTERM (cancelled job).
+#   stdout carries only the VM's serial console (Firecracker's stdout), which
+#   the server reads live as untrusted text; nothing else is written there.
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -99,6 +102,9 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
+# A cancelled job: the server sends SIGTERM to sudo, which relays it here.
+# Exiting runs the cleanup above (VM killed, jail, cgroup and staging removed).
+trap 'exit 143' TERM INT HUP
 [ ! -e "$CHROOT_BASE/firecracker/$JOB_ID" ] || die "jail for this job already exists"
 # Every level must be traversable by the job uid after the jailer drops privileges.
 install -d -o root -g root -m 0711 "$CHROOT_BASE/firecracker" "$CHROOT_BASE/firecracker/$JOB_ID"
@@ -131,7 +137,7 @@ done
 chmod 0400 "$JAIL_ROOT/vmlinux" "$JAIL_ROOT/rootfs.squashfs" "$JAIL_ROOT/ctl.img"
 
 # Fixed VM configuration. Paths are relative to the jail root. No network.
-BOOT_ARGS='reboot=k panic=1 pci=off 8250.nr_uarts=0 ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c "mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh"'
+BOOT_ARGS='reboot=k panic=1 pci=off ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c "mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh"'
 python3 -I - "$JAIL_ROOT/vm.json" "$VCPUS" "$MEM" "$BOOT_ARGS" <<'PY'
 import json, sys
 path, vcpus, mem, boot = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -166,7 +172,7 @@ unshare --net --pid --fork --kill-child --mount-proc -- "$JAILER" \
     --cgroup-version 2 --parent-cgroup koval \
     --cgroup "cpu.max=$CPU_MAX" --cgroup "memory.max=$MEM_MAX" --cgroup "pids.max=64" \
     --resource-limit "fsize=$MAX_IMAGE_BYTES" --resource-limit "no-file=256" \
-    -- --no-api --config-file vm.json --level Error </dev/null >/dev/null 2>&1 {LOCKFD}>&- &
+    -- --no-api --config-file vm.json --level Error </dev/null 2>/dev/null {LOCKFD}>&- &
 VM_PID=$!
 
 rc=0

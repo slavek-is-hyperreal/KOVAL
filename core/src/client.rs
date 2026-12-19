@@ -25,7 +25,96 @@ pub struct JobSubmitted {
 
 pub struct ApiClient {
     client: Client,
+    /// Same headers, no total timeout: for the log stream, which stays open
+    /// for the whole build (silence is watched by [`LogStream`] instead).
+    stream_client: Client,
     server_url: String,
+}
+
+/// `POST /build/{id}/cancel` answer: `cancelled` (queued job, or already
+/// cancelled) or `cancelling` (running job; it ends `cancelled`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CancelAnswer {
+    pub id: String,
+    pub status: String,
+}
+
+/// One server-sent event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseEvent {
+    pub name: String,
+    pub id: Option<String>,
+    pub data: String,
+}
+
+/// Parses one SSE block (the lines before a blank line). Comments
+/// (keep-alives) and blocks without data give `None`.
+pub fn parse_sse_block(block: &str) -> Option<SseEvent> {
+    let mut ev = SseEvent { name: "message".to_string(), id: None, data: String::new() };
+    let mut has_data = false;
+    for line in block.lines() {
+        if line.starts_with(':') {
+            continue;
+        }
+        let (field, value) = match line.split_once(':') {
+            Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
+            None => (line, ""),
+        };
+        match field {
+            "event" => ev.name = value.to_string(),
+            "id" => ev.id = Some(value.to_string()),
+            "data" => {
+                if has_data {
+                    ev.data.push('\n');
+                }
+                ev.data.push_str(value);
+                has_data = true;
+            }
+            _ => {}
+        }
+    }
+    has_data.then_some(ev)
+}
+
+/// Largest SSE event accepted (the server sends at most about 64 KiB).
+const MAX_EVENT_BYTES: usize = 1024 * 1024;
+
+/// `GET /build/{id}/log/stream`, read on a thread so that silence can be
+/// detected (the server sends a keep-alive at least every 15 s).
+pub struct LogStream {
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+    buf: Vec<u8>,
+    closed: bool,
+}
+
+impl LogStream {
+    /// The next event; `Ok(None)` when the server closed the stream.
+    /// Fails with `Timeout` after `silence` without any byte.
+    pub fn next(&mut self, silence: Duration) -> Result<Option<SseEvent>, KovalError> {
+        loop {
+            if let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
+                let block: Vec<u8> = self.buf.drain(..end + 2).collect();
+                if let Some(e) = parse_sse_block(&String::from_utf8_lossy(&block)) {
+                    return Ok(Some(e));
+                }
+                continue;
+            }
+            if self.closed {
+                return Ok(None);
+            }
+            if self.buf.len() > MAX_EVENT_BYTES {
+                return Err(KovalError::new(ErrorCode::BadResponse, "log stream: event too large"));
+            }
+            match self.rx.recv_timeout(silence) {
+                Ok(Ok(chunk)) => self.buf.extend(chunk.into_iter().filter(|b| *b != b'\r')),
+                Ok(Err(e)) => return Err(KovalError::new(ErrorCode::Network, format!("log stream: {e}"))),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(KovalError::new(ErrorCode::Timeout, format!("log stream: no data for {} s", silence.as_secs())))
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.closed = true,
+            }
+        }
+    }
 }
 
 fn net_err(e: reqwest::Error) -> KovalError {
@@ -66,11 +155,17 @@ impl ApiClient {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, auth);
         let client = Client::builder()
-            .default_headers(headers)
+            .default_headers(headers.clone())
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
-        Ok(Self { client, server_url: server_url.trim_end_matches('/').to_string() })
+        let stream_client = Client::builder()
+            .default_headers(headers)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(None)
+            .build()
+            .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
+        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string() })
     }
 
     fn url(&self, path: &str) -> String {
@@ -114,6 +209,46 @@ impl ApiClient {
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
         self.get(&format!("/build/{job_id}/status"))
+    }
+
+    /// `POST /build/{id}/cancel`.
+    pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
+        parse(check(self.client.post(self.url(&format!("/build/{job_id}/cancel"))).send().map_err(net_err)?)?)
+    }
+
+    /// `GET /build/{id}/log`: the stored log of a job (text).
+    pub fn job_log(&self, job_id: &str) -> Result<String, KovalError> {
+        let resp = self.stream_client.get(self.url(&format!("/build/{job_id}/log"))).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
+        check(resp)?.text().map_err(net_err)
+    }
+
+    /// `GET /build/{id}/log/stream`, resuming after line `last_event_id`.
+    pub fn log_stream(&self, job_id: &str, last_event_id: Option<u64>) -> Result<LogStream, KovalError> {
+        use std::io::Read;
+        let mut req = self.stream_client.get(self.url(&format!("/build/{job_id}/log/stream"))).header("accept", "text/event-stream");
+        if let Some(n) = last_event_id {
+            req = req.header("last-event-id", n.to_string());
+        }
+        let mut resp = check(req.send().map_err(net_err)?)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        std::thread::spawn(move || {
+            let mut chunk = vec![0u8; 16 * 1024];
+            loop {
+                match resp.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(Ok(chunk[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(LogStream { rx, buf: Vec::new(), closed: false })
     }
 
     /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
@@ -165,6 +300,29 @@ mod tests {
         .unwrap();
         assert_eq!(v.status.status, "done");
         assert_eq!(v.artifact_sha256.as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn sse_blocks_parse_like_the_spec() {
+        let e = parse_sse_block("event: log\nid: 7\ndata: {\"seq\":7}\n").unwrap();
+        assert_eq!((e.name.as_str(), e.id.as_deref(), e.data.as_str()), ("log", Some("7"), "{\"seq\":7}"));
+        assert!(parse_sse_block(":keep-alive\n").is_none());
+        let e = parse_sse_block("data:a\ndata: b\n").unwrap();
+        assert_eq!((e.name.as_str(), e.data.as_str()), ("message", "a\nb"));
+    }
+
+    #[test]
+    fn log_stream_splits_events_and_detects_silence() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut s = LogStream { rx, buf: Vec::new(), closed: false };
+        tx.send(Ok(b": ping\r\n\r\nevent: log\r\nid: 2\r\ndata: {\"seq\":2}".to_vec())).unwrap();
+        tx.send(Ok(b"\r\n\r\nevent: end\ndata: {}\n\n".to_vec())).unwrap();
+        assert_eq!(s.next(Duration::from_secs(1)).unwrap().unwrap().id.as_deref(), Some("2"));
+        assert_eq!(s.next(Duration::from_secs(1)).unwrap().unwrap().name, "end");
+        let e = s.next(Duration::from_millis(50)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Timeout);
+        drop(tx);
+        assert!(s.next(Duration::from_millis(50)).unwrap().is_none());
     }
 
     #[test]
