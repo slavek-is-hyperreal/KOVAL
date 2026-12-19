@@ -1,0 +1,5 @@
+Third-party notices for code and data distributed with Koval binaries.
+
+webpki-roots (Mozilla root CA certificates as data), via rustls/reqwest
+  Licence: CDLA-Permissive-2.0 (crate manifest, version 1.0.12).
+  Source: https://github.com/rustls/webpki-roots

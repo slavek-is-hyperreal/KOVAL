@@ -37,6 +37,8 @@ pub const REPORT_SUBDIR: &str = ".koval-swarog";
 /// `core/src/error.rs`).
 pub const CODE_ISA: &str = "KV-B0002";
 pub const CODE_FAILED: &str = "KV-B0003";
+/// An invalid or expired `[[swarog.exception]]`.
+pub const CODE_EXCEPTION: &str = "KV-B0004";
 
 /// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused.
 pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"];
@@ -72,12 +74,95 @@ pub struct Policy {
     /// Opt-ins, sorted and deduplicated; only from `koval.toml`.
     pub allow: Vec<String>,
     pub on_violation: OnViolation,
+    /// `[[swarog.exception]]`: findings of the host scan that are accepted
+    /// (as warnings) for named files, temporarily and with a reason.
+    pub exceptions: Vec<Exception>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Error }
+        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Error, exceptions: Vec::new() }
     }
+}
+
+/// One `[[swarog.exception]]`: ISA features accepted in the files matching a
+/// glob, for code that sits behind a CPUID check (the scan cannot see that).
+/// `reason` and `until` are required: an exception is a documented, temporary
+/// allowance, not a setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Exception {
+    /// Glob (`*`, `?`) against the file name of an output file.
+    pub file: String,
+    /// Lower-case feature names as the scan reports them (`lzcnt`, `avx2`).
+    pub features: Vec<String>,
+    pub reason: String,
+    /// `YYYY-MM-DD` (expires after that day), or a roadmap item (text that
+    /// names the roadmap; never expires by date).
+    pub until: String,
+}
+
+impl Exception {
+    /// The date of `until`, when it is a date.
+    pub fn until_date(&self) -> Option<chrono::NaiveDate> {
+        parse_date(&self.until)
+    }
+}
+
+fn parse_date(s: &str) -> Option<chrono::NaiveDate> {
+    if s.len() != 10 {
+        return None;
+    }
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
+/// A date `until` may be at most this many days ahead.
+pub const EXCEPTION_MAX_DAYS: i64 = 366;
+const EXCEPTION_MAX_COUNT: usize = 32;
+
+fn exc_err(msg: String) -> String {
+    format!("{}: koval.toml [[swarog.exception]]: {}", CODE_EXCEPTION, msg)
+}
+
+/// Refuses an expired date (`until` before `today`). Called by the worker on
+/// every job, so an exception stops working on the day after its date.
+pub fn check_exceptions_current(policy: &Policy, today: chrono::NaiveDate) -> Result<(), String> {
+    for e in &policy.exceptions {
+        if let Some(d) = e.until_date() {
+            if d < today {
+                return Err(exc_err(format!(
+                    "the exception for {:?} expired on {} (reason: {}); fix the cause and remove it, or renew it with a new until",
+                    e.file, d, e.reason
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Shell-style match of `*` (any run) and `?` (one character).
+pub fn glob_match(pat: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pat.chars().collect(), text.chars().collect());
+    let (mut pi, mut ti, mut star, mut mark) = (0, 0, None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 #[derive(Deserialize)]
@@ -93,6 +178,16 @@ struct RawTable {
     enable: Option<RawEnable>,
     allow: Option<Vec<String>>,
     on_violation: Option<String>,
+    exception: Option<Vec<RawException>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawException {
+    file: Option<String>,
+    features: Option<Vec<String>>,
+    reason: Option<String>,
+    until: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -125,10 +220,72 @@ pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
         Some("warn") => OnViolation::Warn,
         Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
     };
-    if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some()) {
-        return Err("koval.toml [swarog]: allow and on_violation need SWARog enabled (enable = false)".to_string());
+    let raw_ex = t.exception.unwrap_or_default();
+    if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some() || !raw_ex.is_empty()) {
+        return Err("koval.toml [swarog]: allow, on_violation and exception need SWARog enabled (enable = false)".to_string());
     }
-    Ok(Policy { enable, allow, on_violation })
+    let exceptions = parse_exceptions(raw_ex, chrono::Utc::now().date_naive())?;
+    Ok(Policy { enable, allow, on_violation, exceptions })
+}
+
+fn parse_exceptions(raw: Vec<RawException>, today: chrono::NaiveDate) -> Result<Vec<Exception>, String> {
+    if raw.len() > EXCEPTION_MAX_COUNT {
+        return Err(exc_err(format!("at most {} entries", EXCEPTION_MAX_COUNT)));
+    }
+    let mut out = Vec::new();
+    for (n, r) in raw.into_iter().enumerate() {
+        let at = |m: &str| exc_err(format!("entry {}: {}", n + 1, m));
+        let file = r.file.ok_or_else(|| at("file is required (a file name or glob such as \"libmtmd.so*\")"))?;
+        if file.is_empty()
+            || file.len() > 128
+            || !file.chars().all(|c| c.is_ascii_alphanumeric() || "._+-*?".contains(c))
+            || file.chars().all(|c| c == '*' || c == '?')
+        {
+            return Err(at("file must be a file name or glob of letters, digits and . _ + - * ? (not just wildcards, no '/')"));
+        }
+        let mut features = r.features.ok_or_else(|| at("features is required (the ISA features allowed in these files)"))?;
+        if features.is_empty() || features.len() > 16 {
+            return Err(at("features must name 1 to 16 features"));
+        }
+        for f in features.iter_mut() {
+            *f = f.to_ascii_lowercase();
+            if f.is_empty() || f.len() > 32 || !f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+                return Err(at(&format!("invalid feature name {:?}", f)));
+            }
+        }
+        features.sort();
+        features.dedup();
+        let reason = r.reason.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).ok_or_else(|| at("reason is required (why the code is safe, e.g. \"lzcnt behind a CPUID check\")"))?;
+        if reason.len() > 500 || reason.chars().any(|c| c.is_control()) {
+            return Err(at("reason is longer than 500 characters or has control characters"));
+        }
+        let until = r
+            .until
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .ok_or_else(|| at("until is required (a date YYYY-MM-DD, or a roadmap item such as \"swarog doctor guard detection - roadmap Binary insight item 1\")"))?;
+        if until.len() > 300 || until.chars().any(|c| c.is_control()) {
+            return Err(at("until is longer than 300 characters or has control characters"));
+        }
+        match parse_date(&until) {
+            Some(d) => {
+                if (d - today).num_days() > EXCEPTION_MAX_DAYS {
+                    return Err(at(&format!("until {} is more than {} days ahead; use a nearer date or a roadmap item", until, EXCEPTION_MAX_DAYS)));
+                }
+            }
+            None => {
+                let looks_like_date = until.len() >= 8 && until.chars().take(4).all(|c| c.is_ascii_digit()) && until.as_bytes().get(4) == Some(&b'-');
+                if looks_like_date && !until.to_ascii_lowercase().contains("roadmap") {
+                    return Err(at(&format!("until {:?} is not a valid date (YYYY-MM-DD)", until)));
+                }
+                if !until.to_ascii_lowercase().contains("roadmap") {
+                    return Err(at("until must be a date (YYYY-MM-DD) or name a roadmap item (the text must contain \"roadmap\")"));
+                }
+            }
+        }
+        out.push(Exception { file, features, reason, until });
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -314,10 +471,11 @@ impl Plan {
     /// Text for the cache key: everything that decides what this job builds.
     pub fn cache_string(&self) -> String {
         format!(
-            "enable={:?};allow={:?};on_violation={:?};scan={};features={:?};cc_override={:?};plugin={}",
+            "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};plugin={}",
             self.policy.enable,
             self.policy.allow,
             self.policy.on_violation,
+            self.policy.exceptions.iter().map(|e| (&e.file, &e.features)).collect::<Vec<_>>(),
             self.scan,
             self.features,
             self.compiler_overridden,
@@ -481,6 +639,10 @@ pub struct ScanResult {
     pub violations: Vec<Violation>,
     /// Instructions outside the target, counted per mnemonic.
     pub by_mnemonic: BTreeMap<String, u64>,
+    /// The same instructions counted per missing feature set (`"lzcnt"`,
+    /// `"avx2+fma"`): complete, unlike `violations`, so that exceptions are
+    /// judged on every instruction.
+    pub by_needs: BTreeMap<String, u64>,
     /// `tzcnt` encodings (F3 0F BC) on a target without BMI1: LLVM emits
     /// `rep bsf` this way for a nonzero input, where both agree. Reported,
     /// not counted as violations (as `swarog/tools/check-isa.sh` does).
@@ -653,6 +815,10 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
             fmt.format(&ins, &mut text);
             let mn = text.split_whitespace().next().unwrap_or("?").to_string();
             *r.by_mnemonic.entry(mn).or_insert(0) += 1;
+            let mut key = missing.clone();
+            key.sort();
+            key.dedup();
+            *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
                 let ip = ins.ip();
                 let idx = syms.partition_point(|(a, _)| *a <= ip);
@@ -680,6 +846,87 @@ pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>,
         }
     }
     Ok(out)
+}
+
+/// A finding accepted by an exception (recorded in the job metadata).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedException {
+    /// The scanned file.
+    pub file: String,
+    /// The exception's glob.
+    pub pattern: String,
+    pub features: Vec<String>,
+    /// Instructions of this file the exception covers.
+    pub instructions: u64,
+    pub reason: String,
+    pub until: String,
+}
+
+fn needs_covered(key: &str, allowed: &BTreeSet<&str>) -> bool {
+    !key.is_empty() && key.split('+').all(|f| allowed.contains(f))
+}
+
+/// The scan results with the findings covered by `exceptions` removed: what
+/// stays (`outside > 0`) is still a violation. A finding is covered when its
+/// file matches an exception's glob and every feature it needs is named by
+/// the matching exceptions. Only the counts and listed violations are
+/// reduced; `by_mnemonic` is cleared only when nothing remains.
+pub fn uncovered(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<ScanResult> {
+    scans
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            if r.outside == 0 || exceptions.is_empty() {
+                return r;
+            }
+            let allowed: BTreeSet<&str> = exceptions
+                .iter()
+                .filter(|e| glob_match(&e.file, &r.file))
+                .flat_map(|e| e.features.iter().map(|f| f.as_str()))
+                .collect();
+            if allowed.is_empty() {
+                return r;
+            }
+            let covered: u64 = r.by_needs.iter().filter(|(k, _)| needs_covered(k, &allowed)).map(|(_, v)| *v).sum();
+            r.by_needs.retain(|k, _| !needs_covered(k, &allowed));
+            r.outside = r.outside.saturating_sub(covered);
+            r.violations.retain(|v| !(needs_covered(&v.needs.join("+"), &allowed)));
+            if r.outside == 0 {
+                r.by_mnemonic.clear();
+                r.violations.clear();
+            }
+            r
+        })
+        .collect()
+}
+
+/// The findings of `scans` that `exceptions` cover, per file and exception
+/// (each covered finding is attributed to the first matching exception that
+/// names one of its features).
+pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<AppliedException> {
+    let mut out: Vec<AppliedException> = Vec::new();
+    for r in scans.iter().filter(|r| r.outside > 0) {
+        let matching: Vec<&Exception> = exceptions.iter().filter(|e| glob_match(&e.file, &r.file)).collect();
+        let allowed: BTreeSet<&str> = matching.iter().flat_map(|e| e.features.iter().map(|f| f.as_str())).collect();
+        for (key, n) in &r.by_needs {
+            if !needs_covered(key, &allowed) {
+                continue;
+            }
+            let Some(e) = matching.iter().find(|e| key.split('+').any(|f| e.features.iter().any(|x| x == f))) else { continue };
+            match out.iter_mut().find(|a| a.file == r.file && a.pattern == e.file) {
+                Some(a) => a.instructions += n,
+                None => out.push(AppliedException {
+                    file: r.file.clone(),
+                    pattern: e.file.clone(),
+                    features: e.features.clone(),
+                    instructions: *n,
+                    reason: e.reason.clone(),
+                    until: e.until.clone(),
+                }),
+            }
+        }
+    }
+    out
 }
 
 /// Short text of the violations for an error message (first 5 per file).
@@ -839,6 +1086,9 @@ pub struct Metadata {
     pub scan_without_swarog: Option<Vec<ScanResult>>,
     /// Reports the pass wrote in the guest (untrusted claims).
     pub guest_report: Option<ReportSummary>,
+    /// Findings of the scan accepted by `[[swarog.exception]]`, with the
+    /// exception's reason and until.
+    pub exceptions: Vec<AppliedException>,
     pub warnings: Vec<String>,
 }
 
@@ -1059,5 +1309,176 @@ mod tests {
         assert_eq!(s.reported_llvm, ["19.1.7"]);
         assert_eq!(read_reports(&d.join("none")), ReportSummary::default());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    // ---- [[swarog.exception]] ----
+
+    fn ex(extra: &str) -> String {
+        format!("[swarog]\nenable = true\n[[swarog.exception]]\n{}", extra)
+    }
+
+    const GOOD_EX: &str = "file = \"libmtmd.so*\"\nfeatures = [\"lzcnt\"]\nreason = \"lzcnt behind a CPUID check in miniaudio\"\nuntil = \"swarog doctor guard detection - roadmap Binary insight item 1\"\n";
+
+    #[test]
+    fn exception_parses_and_defaults_stay() {
+        assert!(parse_policy("[swarog]\nenable = true\n").unwrap().exceptions.is_empty());
+        let p = parse_policy(&ex(GOOD_EX)).unwrap();
+        assert_eq!(p.on_violation, OnViolation::Error, "an exception does not change on_violation");
+        assert_eq!(p.exceptions.len(), 1);
+        assert_eq!(p.exceptions[0].features, ["lzcnt"]);
+        assert!(p.exceptions[0].until_date().is_none());
+        let soon = (chrono::Utc::now().date_naive() + chrono::Duration::days(30)).to_string();
+        let p = parse_policy(&ex(&format!("file = \"a\"\nfeatures = [\"AVX2\", \"avx2\"]\nreason = \"r\"\nuntil = \"{}\"\n", soon))).unwrap();
+        assert_eq!(p.exceptions[0].features, ["avx2"]);
+        assert!(p.exceptions[0].until_date().is_some());
+        // forge still parses
+        assert!(toml::from_str::<crate::forge::KovalToml>(&ex(GOOD_EX)).is_ok());
+    }
+
+    #[test]
+    fn exception_requires_reason_and_until() {
+        let all = |skip: &str| {
+            let mut s = String::new();
+            for (k, v) in [
+                ("file", "\"libx.so\""),
+                ("features", "[\"lzcnt\"]"),
+                ("reason", "\"guarded\""),
+                ("until", "\"roadmap item 1\""),
+            ] {
+                if k != skip {
+                    s.push_str(&format!("{} = {}\n", k, v));
+                }
+            }
+            s
+        };
+        assert!(parse_policy(&ex(&all(""))).is_ok());
+        for missing in ["file", "features", "reason", "until"] {
+            let e = parse_policy(&ex(&all(missing))).expect_err(missing);
+            assert!(e.starts_with(CODE_EXCEPTION) && e.contains(missing), "{}", e);
+        }
+        for bad in [
+            "reason = \"\"",
+            "reason = \"   \"",
+            "until = \"\"",
+            "until = \"soon\"",
+            "until = \"2026-13-45\"",
+            "until = \"2026-1-5\"",
+            "until = \"2099-01-01\"",
+            "until = \"someday\"",
+            "features = []",
+            "features = [\"avx 2\"]",
+            "features = [\"\"]",
+            "file = \"\"",
+            "file = \"*\"",
+            "file = \"a/b\"",
+            "file = \"../x\"",
+            "reason = \"a\\nb\"",
+            "colour = \"red\"",
+        ] {
+            let key = bad.split(' ').next().unwrap();
+            let body: String = all(key) + bad + "\n";
+            assert!(parse_policy(&ex(&body)).is_err(), "must be refused: {}", bad);
+        }
+        // exceptions need SWARog enabled
+        assert!(parse_policy(&format!("[swarog]\nenable = false\n[[swarog.exception]]\n{}", GOOD_EX)).is_err());
+    }
+
+    #[test]
+    fn exception_expiry_is_an_error_with_a_code() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let mk = |until: &str| Policy {
+            exceptions: vec![Exception { file: "a".into(), features: vec!["lzcnt".into()], reason: "r".into(), until: until.into() }],
+            ..Policy::default()
+        };
+        assert!(check_exceptions_current(&mk("2026-12-18"), today).is_ok(), "valid through the day itself");
+        assert!(check_exceptions_current(&mk("2027-01-01"), today).is_ok());
+        assert!(check_exceptions_current(&mk("roadmap item"), today).is_ok());
+        let e = check_exceptions_current(&mk("2026-12-17"), today).unwrap_err();
+        assert!(e.starts_with(CODE_EXCEPTION) && e.contains("expired"), "{}", e);
+    }
+
+    #[test]
+    fn glob() {
+        assert!(glob_match("libmtmd.so*", "libmtmd.so"));
+        assert!(glob_match("libmtmd.so*", "libmtmd.so.1.2"));
+        assert!(glob_match("*.so", "libx.so"));
+        assert!(glob_match("lib?.so", "libx.so"));
+        assert!(glob_match("a*b*c", "aXbYc"));
+        assert!(!glob_match("libmtmd.so*", "libmtmd.a"));
+        assert!(!glob_match("lib?.so", "libxy.so"));
+        assert!(!glob_match("libmtmd.so", "libmtmd.so.1"));
+        assert!(!glob_match("a*b", "a"));
+    }
+
+    fn lz_scan(file: &str) -> ScanResult {
+        let mut r = scan_bytes(&[LZCNT, VPADDD_YMM, RET].concat(), IVY);
+        r.file = file.to_string();
+        r
+    }
+
+    fn lz_exc(file: &str, feats: &[&str]) -> Exception {
+        Exception { file: file.into(), features: feats.iter().map(|s| s.to_string()).collect(), reason: "guarded".into(), until: "roadmap x".into() }
+    }
+
+    #[test]
+    fn exception_covers_only_named_file_and_features() {
+        let r = lz_scan("libmtmd.so");
+        assert_eq!(r.outside, 2, "{:?}", r);
+        assert_eq!(r.by_needs.get("lzcnt"), Some(&1));
+        assert_eq!(r.by_needs.get("avx2"), Some(&1));
+        let scans = vec![r.clone(), lz_scan("llama-cli")];
+        // lzcnt only: the avx2 finding stays an error
+        let left = uncovered(&scans, &[lz_exc("libmtmd.so*", &["lzcnt"])]);
+        assert_eq!((left[0].outside, left[1].outside), (1, 2));
+        assert_eq!(left[0].violations.len(), 1);
+        assert_eq!(left[0].violations[0].needs, ["avx2"]);
+        // both features: libmtmd is clean, the other file is untouched
+        let left = uncovered(&scans, &[lz_exc("libmtmd.so*", &["lzcnt", "avx2"])]);
+        assert_eq!((left[0].outside, left[1].outside), (0, 2));
+        assert!(left[0].by_mnemonic.is_empty());
+        // a different file pattern covers nothing
+        assert_eq!(uncovered(&scans, &[lz_exc("libother*", &["lzcnt", "avx2"])]), scans);
+        // no exceptions: unchanged
+        assert_eq!(uncovered(&scans, &[]), scans);
+        // two exceptions on the same file add up
+        let left = uncovered(&scans, &[lz_exc("libmtmd.so", &["lzcnt"]), lz_exc("*.so", &["avx2"])]);
+        assert_eq!(left[0].outside, 0);
+    }
+
+    #[test]
+    fn exception_is_judged_on_all_instructions_not_the_listed_ones() {
+        // more findings than SCAN_LIST_MAX: the covered feature is listed first,
+        // the uncovered one only shows in by_needs.
+        let mut r = ScanResult { file: "lib.so".into(), outside: 0, ..Default::default() };
+        for i in 0..(SCAN_LIST_MAX as u64 + 5) {
+            r.outside += 1;
+            *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
+            if r.violations.len() < SCAN_LIST_MAX {
+                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None });
+            }
+        }
+        r.outside += 1;
+        r.by_needs.insert("avx2".into(), 1);
+        let left = uncovered(std::slice::from_ref(&r), &[lz_exc("lib.so", &["lzcnt"])]);
+        assert_eq!(left[0].outside, 1, "the hidden avx2 finding must stay an error");
+    }
+
+    #[test]
+    fn applied_exceptions_record_reason_and_until() {
+        let scans = vec![lz_scan("libmtmd.so"), lz_scan("llama-cli")];
+        let a = applied_exceptions(&scans, &[lz_exc("libmtmd.so*", &["lzcnt"])]);
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].file.as_str(), a[0].instructions, a[0].reason.as_str(), a[0].until.as_str()), ("libmtmd.so", 1, "guarded", "roadmap x"));
+        assert!(applied_exceptions(&scans, &[]).is_empty());
+    }
+
+    #[test]
+    fn exceptions_are_part_of_the_cache_string() {
+        let env = HashMap::new();
+        let mk = |p: Policy| plan(p, &profile(IVY), None, &env, None).cache_string();
+        let base = Policy { enable: Enable::On, ..Policy::default() };
+        let mut with = base.clone();
+        with.exceptions.push(lz_exc("libmtmd.so*", &["lzcnt"]));
+        assert_ne!(mk(base), mk(with));
     }
 }

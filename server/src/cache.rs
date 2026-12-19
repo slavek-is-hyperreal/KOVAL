@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 /// Bump when the set or meaning of key fields changes, so that old cache
 /// entries can never be confused with new ones.
-const CACHE_KEY_VERSION: u32 = 4;
+const CACHE_KEY_VERSION: u32 = 5;
 
 /// Everything that determines the bytes of a build artifact.
 ///
@@ -42,6 +42,9 @@ pub struct CacheKeyInput<'a> {
     /// Effective extra CMake arguments (koval.toml, then request), in order.
     /// Empty for everything but CMake projects.
     pub cmake_args: Vec<&'a str>,
+    /// Fetched git submodules as `path|url|commit` lines (see
+    /// `submodules::cache_string`); empty when there are none.
+    pub submodules: &'a str,
 }
 
 #[derive(Serialize)]
@@ -132,6 +135,7 @@ mod tests {
             package: None,
             swarog: "",
             cmake_args: vec![],
+            submodules: "",
         }
     }
 
@@ -175,6 +179,7 @@ mod tests {
             Box::new(|i| i.package = Some("server")),
             Box::new(|i| i.cmake_args = vec!["-DA=1"]),
             Box::new(|i| i.swarog = "enable=Auto;plugin=none"),
+            Box::new(|i| i.submodules = "3rdparty/x|https://example.com/x|1111111111111111111111111111111111111111"),
         ];
         for (n, f) in variants.iter().enumerate() {
             let mut i = base(hw(&["avx2"], 1.0));

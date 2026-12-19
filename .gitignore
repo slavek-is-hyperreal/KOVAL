@@ -1,6 +1,5 @@
 # Rust
 target/
-Cargo.lock
 
 # Koval Aggregation
 merge_files.py

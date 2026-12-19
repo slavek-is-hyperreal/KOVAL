@@ -274,7 +274,10 @@ is clean.
 
 - Whether `on_violation` should default to `"warn"` under `auto`, so that
   CPUID-dispatch projects that built before keep building. The current default is
-  `"error"`, as specified.
+  `"error"`, as specified. **Decided (2026-12-18): the default stays `"error"`.**
+  CPUID-guarded code is accepted per file with `[[swarog.exception]]`, which needs a
+  `reason` and an `until` (a date or a roadmap item, here "swarog doctor guard
+  detection, Binary insight item 1"); see `docs/koval-toml.md`.
 - PGO jobs under `auto` are not rebuilt with SWARog.
 - The scan covers the returned files only. Statically linked third-party archives
   are included because they are in the binary; dynamically loaded libraries are not.

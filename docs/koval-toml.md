@@ -80,7 +80,7 @@ hardware = false
 For operational safety, the build engine ignores (with a warning in the log) any attempt in `env` to set these variables. Names are compared case-insensitively. The build itself runs in a microVM that does not see the server's environment, so this is defence in depth: it keeps a project from redirecting which compiler, linker or libraries the guest toolchain runs.
 - `PATH` and every `LD_*` variable (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, ...).
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
-- Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
+- Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_MAX_SUBMODULE_DEPTH`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
 - `KOVAL_HARDWARE_JSON`, which the server provides (below).
 
@@ -299,6 +299,72 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `koval-swarog.json` inside the artifact.
 
 Design and details: `swarog/docs/koval-integration.md`.
+
+#### Exceptions for CPUID-guarded code: `[[swarog.exception]]`
+
+The scan cannot tell code that sits behind a CPUID check (it will never run
+on a CPU that lacks the feature) from code that will crash. Until `swarog
+doctor` recognises CPUID guards, a project can name such code explicitly:
+
+```toml
+[swarog]
+enable = true            # on_violation stays "error"
+
+[[swarog.exception]]
+file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
+features = ["lzcnt"]       # the ISA features allowed there, as the scan names them
+reason   = "lzcnt in miniaudio's FLAC decoder, run only after a CPUID check"
+until    = "swarog doctor guard detection - roadmap Binary insight item 1"
+```
+
+- `file`, `features`, `reason` and `until` are all required; the server
+  refuses the build with `KV-B0004` (`isa_exception_invalid`) when one is
+  missing or empty.
+- `until` is a date (`YYYY-MM-DD`, at most 366 days ahead) or text naming a
+  roadmap item (it must contain "roadmap"). A date is valid through that day;
+  from the next day every build that carries the entry fails with `KV-B0004`
+  and says it expired. A roadmap item has no date: remove the entry when the
+  item is done.
+- A finding is covered only when its file matches and every feature it needs
+  is in `features`; anything else (another file, another feature) is still an
+  error under the default `on_violation = "error"`. The exception does not
+  change `on_violation`.
+- Covered findings do not fail the build. They are recorded as warnings
+  and in `build_metadata.swarog.exceptions` (file, pattern, features,
+  instruction count, `reason`, `until`).
+- Exceptions are part of the cache key. They need SWARog not switched off
+  (`enable = false` with an exception is an error).
+
+### Git submodules: `[source]`
+
+By default only the project's own commit is fetched, and submodule
+directories stay empty. A project that vendors dependencies as submodules
+(for example `3rdparty/llama.cpp` in bitnet.cpp) opts in:
+
+```toml
+[source]
+submodules = true        # default false
+submodule_depth = 2      # default 1: only the project's own submodules
+```
+
+- The server fetches each submodule on the host in the fetch phase (the build
+  VM has no network), at **exactly the commit the parent pins**: no branch is
+  followed, `--depth 1` where the server allows fetching a commit, otherwise
+  one fetch of the branches. Submodules of submodules are fetched down to
+  `submodule_depth` levels.
+- `submodule_depth` is capped by the server admin with
+  `KOVAL_MAX_SUBMODULE_DEPTH` (default 3, never above 8). Asking for more is
+  `KV-B0006` (`submodule_depth`), and so is a tree nested deeper than
+  `submodule_depth`.
+- Every submodule URL must pass the same https-only rule as project URLs and
+  have no credentials; `file://`, `ext::`, ssh, `git://`, local and relative
+  paths, URLs starting with `-` are refused. Submodule paths must be relative
+  with no `..`, empty, or `.git` components, and no parent may be a symbolic
+  link. `update = ...` of anything but `checkout` (in particular `!command`)
+  is refused, as is a submodule without a `.gitmodules` entry. All of these
+  fail the job with `KV-B0005` (`submodule_refused`) before any build starts.
+- Each submodule's path, URL and commit is recorded in
+  `build_metadata.source.submodules` and in the cache key.
 
 ### Reproducible timestamps: `SOURCE_DATE_EPOCH`
 

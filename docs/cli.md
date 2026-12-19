@@ -92,7 +92,7 @@ koval token create --name "staging-server-1"
   TOKEN CREATED SUCCESSFULLY
   Name:      staging-server-1
   ID:        2
-  Token:     9ab1c3d5-e4f6-47b8-89c0-11d2e3f4a5b6
+  Token:     00000000-0000-0000-0000-000000000000
 =======================================================
   WARNING: Copy this token immediately. It will NOT
   be shown again and cannot be retrieved!
@@ -139,18 +139,18 @@ koval job list [--all]
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
 | JOB ID                               | PROJECT                         | GIT REF | STATUS | QUEUED AT            |
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
-| 7f18b456-c392-4911-897b-928efad984d8 | https://github.com/org/proj.git | main    | done   | 2026-05-17T18:04:55Z |
+| 00000000-0000-0000-0000-000000000000 | https://github.com/org/proj.git | main    | done   | 2026-05-17T18:04:55Z |
 | 1a8c6b3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d | https://github.com/org/proj.git | staging | failed | 2026-05-17T18:10:00Z |
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
 ```
 
 ### B. Inspect Detailed Job Status
 ```bash
-koval job status 7f18b456-c392-4911-897b-928efad984d8
+koval job status 00000000-0000-0000-0000-000000000000
 ```
 *Expected Output:*
 ```text
-Job 7f18b456-c392-4911-897b-928efad984d8
+Job 00000000-0000-0000-0000-000000000000
   Status:    done
   Type:      standard
   Queued at: 2026-05-17T18:04:55Z
@@ -212,22 +212,22 @@ koval pgo instrument "https://github.com/org/proj.git" --git-ref "main" --cpu "n
 ```text
 =======================================================
   PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY
-  Job ID: 7f18b456-c392-4911-897b-928efad984d8
+  Job ID: 00000000-0000-0000-0000-000000000000
 =======================================================
 ```
 
 ### B. Upload Profiles & Trigger Optimization
 Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command:
 ```bash
-koval pgo upload 7f18b456-c392-4911-897b-928efad984d8 ./profiles_dir
+koval pgo upload 00000000-0000-0000-0000-000000000000 ./profiles_dir
 ```
 *Expected Output:*
 ```text
 Uploading 3 .profraw files...
 =======================================================
   PGO PROFILES UPLOADED & MERGED SUCCESSFULLY
-  Merged Profile URL:   /pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata
-  Optimization Job ID:  77e38202-b2d9-4809-9134-8c8a74b48cc1
+  Merged Profile URL:   /pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata
+  Optimization Job ID:  00000000-0000-0000-0000-000000000000
 =======================================================
 ```
 
@@ -271,7 +271,7 @@ Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth
 ## 8. Waiting for a Job
 
 ```bash
-koval job wait 7f18b456-c392-4911-897b-928efad984d8 [--timeout 1800] [--interval 4]
+koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval 4]
 ```
 
 Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.

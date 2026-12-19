@@ -41,6 +41,14 @@ The current version of each decision; the date is when it was last changed.
 
 **Security and supply chain**
 
+- **Git submodules are opt-in, depth capped by the admin** (2026-12-18):
+  `[source] submodules = true` in `koval.toml` (default off), with
+  `submodule_depth` (default 1) up to `KOVAL_MAX_SUBMODULE_DEPTH` (default 3,
+  set by the server admin). Fetched on the host in the fetch phase at the
+  commits the parent pins, every URL under the same https-only rule as
+  project URLs, `update` commands refused, each submodule recorded in the
+  provenance and the cache key.
+
 - **Sandbox** (2026-12-17): every build in its own Firecracker microVM via
   the jailer, no network during the build, dependencies fetched beforehand
   in a separate controlled phase, one output channel with size limits and
@@ -67,6 +75,11 @@ The current version of each decision; the date is when it was last changed.
   2026-12-18 also NCSA, Apache-2.0 WITH LLVM-exception and UPL-1.0). Code
   taken from such projects keeps its copyright and licence notice and is
   listed in `THIRD_PARTY_NOTICES`. Copyleft and closed code may only inspire.
+  **Known licence exceptions** (2026-12-18): a dependency under another
+  licence is accepted only per crate, with a written reason and review date,
+  in `deny.toml` and here; never copyleft for code compiled into Koval's
+  binaries. Current list: `webpki-roots` (Mozilla root certificates as data,
+  CDLA-Permissive-2.0).
 - **Cache sharing between users is configurable** (2026-12-18): the instance
   administrator sets the scope per instance and per project: `user` (only
   the requester), `org` (one organisation / Keycloak group), `instance`, or
@@ -106,6 +119,17 @@ The current version of each decision; the date is when it was last changed.
   allowing approximation.
 
 **SWARog** (2026-12-18)
+
+- **ISA exceptions only with reason and expiry** (2026-12-18): the default
+  stays `on_violation = "error"`. A project may accept findings in named
+  files with `[[swarog.exception]]` (file glob, allowed features), and the
+  server refuses an entry without both `reason` and `until`. `until` is a
+  date or a roadmap item; the one in use is "until `swarog doctor`
+  recognises CPUID guards (Binary insight 1)". Covered findings are warnings
+  recorded with their reason and until; an expired date is an error
+  (`KV-B0004`). The exception exists because the scan cannot see CPUID
+  guards (for example the `lzcnt` in bitnet.cpp's miniaudio); it should
+  disappear when Binary insight item 1 marks sites `guarded`.
 
 - Hard lowerings may be written as Rust `no_std` helpers shipped as LLVM
   bitcode (one build per LLVM major with the Rust release on that major),
@@ -221,13 +245,42 @@ feeding PGO and BOLT-style code layout (Pettis–Hansen).
 
 ### SWARog integration
 
+Exceptions (`[[swarog.exception]]`, 2026-12-18): until `swarog doctor` can tell a CPUID-guarded site from an unguarded one (Binary insight item 1), a project can accept named, reasoned, expiring exceptions to the host ISA scan. They are a stopgap: when guard detection lands, the scan should use it and the exceptions should be removed.
+
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
 1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
 2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `swarog/docs/koval-integration.md`.
-3. **Rust integration**: `rustc` accepts LLVM plugins only through the unstable `-Z llvm-plugins`; the stable route is bitcode → `opt` with SWARog → `llc` → link, as the intrinsic matrix does. Which route to take is an open decision.
-4. **Helper library and support matrix** (2026-12-18): Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
-5. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
+3. **Shared rule core** (2026-12-19, next): SWARog's rules move to the
+   `.automagicon` format and engine described in "SWARog Ext" below, before
+   any new lowering is written, so that there is never a second, older rule
+   system to migrate. Starts once the FMA work is merged, because both change
+   the same file.
+4. **Rust integration** (route decided 2026-12-18; it only loads the plugin,
+   so it can run in parallel with step 3; see
+   `swarog/docs/koval-integration.md` once implemented):
+   - **Now:** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
+     only to codegen units for `--target` crates (never build scripts or
+     proc-macros), with `RUSTC_BOOTSTRAP=<crate name>` scoped per crate and
+     `-Z allow-features=` so no unstable language feature is enabled; never a
+     global `RUSTC_BOOTSTRAP=1`. The plugin is built against the exact LLVM
+     commit of the image's rustc, with a smoke test in the image build.
+     Incremental compilation is off for SWARog builds (the plugin's settings
+     are not part of rustc's incremental hash). Measured on Rust 1.100.1:
+     real crates (regex, memchr, sha2, ...) byte-identical results, no
+     instruction outside the target, reproducible.
+   - **Target:** a rustc built in the image against the image's own LLVM 23
+     shared library with a small patch that loads the plugin directly: no
+     `RUSTC_BOOTSTRAP`, no ABI risk.
+   - **Not now:** linker-plugin LTO (`ld.lld --load-pass-plugin`): today the
+     plugin loads but lowers nothing there (it registers only at pipeline
+     start), and running at link time it would see optimised IR the tests do
+     not cover. Revisit after SWARog gains an LTO registration with tests.
+   - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
+     (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
+     expiry) until `swarog doctor` recognises CPUID guards.
+5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
+6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
 
 Verification additions (2026-12-18):
@@ -240,6 +293,56 @@ Verification additions (2026-12-18):
 - **Debug-info preservation**: run LLVM's `debugify` checks after
   `swarog-lower`, so lowered code keeps correct source locations (needed by
   `swarog doctor` and the unified graph).
+
+### SWARog Ext: verified rewrite rules (`.automagicon`)
+
+Decision (2026-12-18, names and order 2026-12-19): part of the free MIT core.
+
+- **SWARog** keeps its present meaning: instructions and intrinsics the
+  target CPU lacks, lowered in LLVM IR to bit-exact equivalents (including
+  SWARog Runtime).
+- **SWARog Ext** is every other replacement of "implementation X, wherever
+  it is used, by Y": source code, linked symbols, build flags.
+- **Both use one rule core**: the same rule file format (`.automagicon`,
+  versioned JSON), checks, signing and provenance. SWARog is the first user
+  of the core, not a separate system that is adapted to it later.
+
+A rule names what it matches, when it may apply, the replacement, the layer
+and the oracle. The format is ours; patterns are not a new language, each
+layer reuses an existing engine.
+
+- **Layers**: LLVM IR (SWARog), link (symbol substitution such as `--wrap`),
+  build flags, source (ast-grep).
+- **Every rewriting rule carries an oracle** matched to its layer: SDE or
+  Alive2 for IR, a differential run of X against Y in the Firecracker
+  sandbox for symbol substitution, `abidiff` for ABI-changing flags. A rule
+  without an oracle may only detect and report, never rewrite.
+- **Provenance**: the build record lists each applied rule, every site it
+  changed and the evidence that checked it.
+- **Signing**: rule files are signed with ML-DSA-87 and SLH-DSA, per the
+  post-quantum policy.
+- **Known limit of the link layer**: `--wrap` redirects only undefined
+  references, so calls inside the same object file or inside an already
+  linked shared library keep using X; the rule must detect and report
+  these sites.
+
+Stages:
+
+1. **Rule core** (SWARog integration step 3). The hard-coded tables in
+   `SWARogLower.cpp` (which intrinsic, which CPU feature, hard error or
+   opt-in, which lowering) become `.automagicon` files, compiled into the
+   plugin at build time. The lowering code itself stays C++ (later also
+   bitcode helpers); a rule refers to it by name, because algorithms such as
+   the FMA emulation are code, not patterns. The old tables are removed in
+   the same change, with no compatibility path. Accepted when the plugin
+   produces identical IR before and after on the whole test corpus and the
+   full test suite passes on LLVM 18, 19 and 23. Signing and the
+   per-rule provenance record follow on the same format.
+2. **Link layer** with the differential sandbox test: the first SWARog Ext
+   rules.
+3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
+   belongs, together with the time-travel test), then ast-grep source rules,
+   then Alive2 proofs, then an LLM that only proposes rules for review.
 
 ### SWARog Runtime
 
@@ -384,7 +487,10 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    binary and its whole library closure, after a crash, or in source/IR;
    locate them (function, file, line), classify them with SWARog's table,
    mark each site `guarded` / `unguarded` / `unknown` (CPUID dispatch), and
-   advise as data. Confirmation by a run under Intel SDE. Also as
+   advise as data. Confirmation by a run under Intel SDE. **This item
+   retires the `[[swarog.exception]]` stopgap**: the host scan can then pass
+   a `guarded` site itself, and the exceptions (each with an `until` naming
+   this item) should be removed. Also as
    `koval doctor <binary>` with the machine's hardware profile as target.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
@@ -424,6 +530,7 @@ The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest
 - Reproducible guest rootfs (snapshot.debian.org pin) and a pinned musl cross toolchain for i686.
 - Build Firecracker from its signed source tag instead of trusting the release `SHA256SUMS` alone.
 - A C backend `llvm-profdata` chosen per backend (the merge currently uses the Rust toolchain's LLVM).
+- Replace `chrono` (unmaintained, RUSTSEC-2026-0543) in the server with `time` or `jiff`, keeping the RFC 3339 text already stored in SQLite readable and comparable; then remove the dated ignore from `deny.toml` (added 2026-12-18, review by 2027-03-31).
 
 ### GitHub Actions integration
 
