@@ -45,6 +45,13 @@ pub struct CacheKeyInput<'a> {
     /// Fetched git submodules as `path|url|commit` lines (see
     /// `submodules::cache_string`); empty when there are none.
     pub submodules: &'a str,
+    /// `[time_travel]` test of the job (argv, instants, failure policy,
+    /// timeout; see `timetravel::Policy::cache_string`); empty without one.
+    /// Left out of the encoding when empty, so the keys of jobs without a
+    /// time-travel test are the same as before the field existed and their
+    /// cache entries stay valid (no `CACHE_KEY_VERSION` bump).
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub time_travel: &'a str,
 }
 
 #[derive(Serialize)]
@@ -136,6 +143,7 @@ mod tests {
             swarog: "",
             cmake_args: vec![],
             submodules: "",
+            time_travel: "",
         }
     }
 
@@ -145,6 +153,14 @@ mod tests {
         let mut b = base(hw(&["avx2"], 1.0));
         b.features = vec!["b", "a"];
         assert_eq!(compute_cache_key(&a), compute_cache_key(&b));
+    }
+
+    /// Golden value of the key for `base()`, captured before optional fields
+    /// were added. Optional fields that are empty must not change the key of
+    /// existing builds (their cache entries stay valid).
+    #[test]
+    fn test_cache_key_golden_for_jobs_without_optional_fields() {
+        assert_eq!(compute_cache_key(&base(hw(&["avx2"], 1.0))), "4b7192eba003c543cb51d556eb1cdd90180a3b75e44a2931ba46f9d1fae75a0a");
     }
 
     #[test]
@@ -180,6 +196,7 @@ mod tests {
             Box::new(|i| i.cmake_args = vec!["-DA=1"]),
             Box::new(|i| i.swarog = "enable=Auto;plugin=none"),
             Box::new(|i| i.submodules = "3rdparty/x|https://example.com/x|1111111111111111111111111111111111111111"),
+            Box::new(|i| i.time_travel = "run=[\"t\"];at=2147483640;on_failure=error;timeout=60"),
         ];
         for (n, f) in variants.iter().enumerate() {
             let mut i = base(hw(&["avx2"], 1.0));

@@ -21,6 +21,7 @@ pub mod pgo;
 pub mod sandbox;
 pub mod swarog;
 pub mod submodules;
+pub mod timetravel;
 pub mod fetch;
 pub mod oidc;
 pub mod admin;
