@@ -1,0 +1,149 @@
+//! The provenance statement of one finished build: an in-toto Statement v1
+//! with an SLSA Provenance v1 predicate (`docs/provenance.md`, "Statement").
+
+use crate::digest::DigestSet;
+use crate::keys::Algorithm;
+use serde_json::{json, Map, Value};
+
+pub const STATEMENT_V1: &str = "https://in-toto.io/Statement/v1";
+pub const SLSA_PROVENANCE_V1: &str = "https://slsa.dev/provenance/v1";
+/// Koval's build type; its meaning is documented in `docs/provenance.md`.
+pub const BUILD_TYPE: &str = "urn:koval:build-type:v1";
+
+/// Everything the server knows about a finished build that goes into the
+/// statement. Values that contain floating-point numbers (the hardware
+/// profile) enter only as digests, see [`crate::jcs`].
+#[derive(Debug, Clone, Default)]
+pub struct BuildFacts {
+    /// File name of the artifact as served (`<job>.tar.gz`).
+    pub artifact_name: String,
+    pub artifact_digests: DigestSet,
+    pub repository: String,
+    pub git_ref: String,
+    pub commit: String,
+    /// (path, url, commit) of each fetched submodule.
+    pub submodules: Vec<(String, String, String)>,
+    pub job_id: String,
+    pub job_type: String,
+    pub target: Option<String>,
+    pub binary: Option<String>,
+    pub package: Option<String>,
+    pub cmake_args: Vec<String>,
+    pub builder_id: String,
+    pub builder_version: String,
+    /// Guest image name -> digest set (kernel, rootfs).
+    pub images: Vec<(String, DigestSet)>,
+    /// Toolchain description when no image digest exists (host builds).
+    pub tool_versions: Option<String>,
+    pub hardware_profile_digest: DigestSet,
+    /// (algorithm id, value) of the build cache key.
+    pub cache_key: (String, String),
+    /// `built` or `cache_hit`.
+    pub cache_status: String,
+    /// The job that built the artifact, for a cache hit.
+    pub cache_original_job: Option<String>,
+    /// The server's build metadata document (SWARog plugin and what it
+    /// lowered, time-travel results, submodules), if any.
+    pub build_metadata: Option<Value>,
+    pub started_on: Option<String>,
+    pub finished_on: Option<String>,
+    /// The (algorithm, key id) pairs that will sign this statement. They are
+    /// part of the signed content, so a signature cannot be removed or
+    /// swapped for another key without the statement noticing.
+    pub signers: Vec<(Algorithm, String)>,
+}
+
+fn opt(v: &Option<String>) -> Value {
+    v.as_ref().map(|s| json!(s)).unwrap_or(Value::Null)
+}
+
+/// Builds the statement as a JSON value (serialise it with
+/// [`crate::jcs::canonicalize`]).
+pub fn build(f: &BuildFacts) -> Value {
+    let mut deps = vec![json!({
+        "uri": format!("git+{}", f.repository),
+        "annotations": { "ref": f.git_ref },
+        "digest": { "gitCommit": f.commit },
+    })];
+    for (path, url, commit) in &f.submodules {
+        deps.push(json!({ "name": format!("submodule:{path}"), "uri": format!("git+{url}"), "digest": { "gitCommit": commit } }));
+    }
+    for (name, d) in &f.images {
+        deps.push(json!({ "name": format!("image:{name}"), "digest": d }));
+    }
+    let mut internal = Map::new();
+    internal.insert("cacheKey".into(), json!({ "alg": f.cache_key.0, "value": f.cache_key.1 }));
+    internal.insert("hardwareProfile".into(), json!({ "digest": f.hardware_profile_digest, "form": "normalized-json" }));
+    if let Some(t) = &f.tool_versions {
+        internal.insert("toolVersions".into(), json!(t));
+    }
+    internal.insert(
+        "signing".into(),
+        json!({
+            "context": String::from_utf8_lossy(crate::keys::CONTEXT),
+            "signers": f.signers.iter().map(|(a, k)| json!({ "alg": a.id(), "keyid": k })).collect::<Vec<_>>(),
+        }),
+    );
+    let mut byproducts = vec![json!({
+        "name": "koval:cache",
+        "annotations": { "status": f.cache_status, "originalJob": opt(&f.cache_original_job) },
+    })];
+    if let Some(m) = &f.build_metadata {
+        byproducts.push(json!({ "name": "koval:build-metadata", "annotations": m }));
+    }
+    json!({
+        "_type": STATEMENT_V1,
+        "subject": [{ "name": f.artifact_name, "digest": f.artifact_digests }],
+        "predicateType": SLSA_PROVENANCE_V1,
+        "predicate": {
+            "buildDefinition": {
+                "buildType": BUILD_TYPE,
+                "externalParameters": {
+                    "source": { "repository": f.repository, "ref": f.git_ref },
+                    "jobType": f.job_type,
+                    "target": opt(&f.target),
+                    "binary": opt(&f.binary),
+                    "package": opt(&f.package),
+                    "cmakeArgs": f.cmake_args,
+                },
+                "internalParameters": internal,
+                "resolvedDependencies": deps,
+            },
+            "runDetails": {
+                "builder": { "id": f.builder_id, "version": { "koval-server": f.builder_version } },
+                "metadata": { "invocationId": f.job_id, "startedOn": opt(&f.started_on), "finishedOn": opt(&f.finished_on) },
+                "byproducts": byproducts,
+            },
+        },
+    })
+}
+
+/// The first subject's digest set, as a verifier reads it.
+pub fn subject_digests(statement: &Value) -> Option<DigestSet> {
+    let d = statement.get("subject")?.get(0)?.get("digest")?.as_object()?;
+    Some(d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+}
+
+/// The signed list of (algorithm id, key id) signers.
+pub fn signed_signers(statement: &Value) -> Option<Vec<(String, String)>> {
+    let list = statement.pointer("/predicate/buildDefinition/internalParameters/signing/signers")?.as_array()?;
+    list.iter().map(|s| Some((s.get("alg")?.as_str()?.to_string(), s.get("keyid")?.as_str()?.to_string()))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_is_canonicalizable_and_readable_back() {
+        let mut f = BuildFacts { artifact_name: "j.tar.gz".into(), job_id: "j".into(), ..Default::default() };
+        f.artifact_digests.insert("sha512".into(), "aa".into());
+        f.signers = vec![(Algorithm::MlDsa87, "k1".into()), (Algorithm::SlhDsaSha2_256s, "k2".into())];
+        f.build_metadata = Some(json!({ "schema": 1, "time_travel": { "verdict": "pass" } }));
+        let v = build(&f);
+        crate::jcs::canonicalize(&v).unwrap();
+        assert_eq!(subject_digests(&v).unwrap()["sha512"], "aa");
+        assert_eq!(signed_signers(&v).unwrap(), vec![("ML-DSA-87".into(), "k1".into()), ("SLH-DSA-SHA2-256s".into(), "k2".into())]);
+        assert_eq!(v["predicateType"], SLSA_PROVENANCE_V1);
+    }
+}

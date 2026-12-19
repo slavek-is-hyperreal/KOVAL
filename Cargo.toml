@@ -4,6 +4,21 @@ members = [
     "schema",
     "probe",
     "core",
+    "provenance",
     "server",
     "cli",
 ]
+
+# The post-quantum signature crates and their hash functions are far too slow
+# unoptimised (SLH-DSA-SHA2-256s signing makes millions of hash calls), so
+# test and debug builds optimise them, as their own crates do.
+[profile.dev.package.fips204]
+opt-level = 3
+[profile.dev.package.fips205]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3

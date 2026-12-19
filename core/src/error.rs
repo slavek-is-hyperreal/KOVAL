@@ -91,6 +91,13 @@ pub enum ErrorCode {
     RateLimited,
     Cancelled,
     VerifyFailed,
+    SignatureMissing,
+    SignatureInvalid,
+    DigestMismatch,
+    UntrustedKey,
+    LogProofInvalid,
+    BundleMalformed,
+    NoTrustedKeys,
 }
 
 /// Static catalogue entry, used by `koval explain` and `koval schema`.
@@ -173,6 +180,27 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "The job was cancelled.", hint: "Resubmit if needed." }),
     (ErrorCode::VerifyFailed, CodeInfo { code: "KV-V0001", name: "verify_failed", exit: ExitCode::VerifyFailed,
         summary: "Signature or digest verification failed (integrity error).", hint: "Do not use the artifact." }),
+    (ErrorCode::SignatureMissing, CodeInfo { code: "KV-V0002", name: "signature_missing", exit: ExitCode::VerifyFailed,
+        summary: "A signature the policy requires is absent: Koval provenance must carry both an ML-DSA-87 and an SLH-DSA-SHA2-256s signature, on the statement and on the log checkpoint.",
+        hint: "Do not use the artifact. Fetch the bundle again from the server (GET /build/{id}/provenance); a bundle with one signature is never accepted." }),
+    (ErrorCode::SignatureInvalid, CodeInfo { code: "KV-V0003", name: "signature_invalid", exit: ExitCode::VerifyFailed,
+        summary: "A signature does not verify: the statement or checkpoint was changed after signing, or the signature is corrupt.",
+        hint: "Do not use the artifact. The `checks` list in --json output names the failing signature." }),
+    (ErrorCode::DigestMismatch, CodeInfo { code: "KV-V0004", name: "digest_mismatch", exit: ExitCode::VerifyFailed,
+        summary: "The artifact's SHA-512 / SHA-384 digest differs from the digest in the signed statement (wrong file or tampered artifact).",
+        hint: "Do not use the artifact. Check that the bundle belongs to this file." }),
+    (ErrorCode::UntrustedKey, CodeInfo { code: "KV-V0005", name: "untrusted_key", exit: ExitCode::VerifyFailed,
+        summary: "A signature was made with a key id that is not trusted, of the wrong algorithm, or not the one named inside the signed statement.",
+        hint: "Pin the server's keys with --keys <file> (from GET /keys over a channel you trust); after a key rotation, add the new keys to the pinned file." }),
+    (ErrorCode::LogProofInvalid, CodeInfo { code: "KV-V0006", name: "log_proof_invalid", exit: ExitCode::VerifyFailed,
+        summary: "The transparency log inclusion proof does not lead to the signed checkpoint root, or the checkpoint does not match the proof.",
+        hint: "Do not use the artifact; the statement is not shown to be in the server's append-only log." }),
+    (ErrorCode::BundleMalformed, CodeInfo { code: "KV-V0007", name: "bundle_malformed", exit: ExitCode::VerifyFailed,
+        summary: "The provenance bundle cannot be read: unknown format, not canonical JSON, wrong payload type or an unsupported algorithm.",
+        hint: "Fetch the bundle again; check that this koval version supports the bundle's media type." }),
+    (ErrorCode::NoTrustedKeys, CodeInfo { code: "KV-V0008", name: "no_trusted_keys", exit: ExitCode::Usage,
+        summary: "No public keys to verify against: no --keys file was given and none could be fetched from the server.",
+        hint: "Pass --keys <file> (a saved GET /keys document) or configure the server URL and use --fetch-keys." }),
 ];
 
 impl ErrorCode {
@@ -207,11 +235,14 @@ pub struct KovalError {
     pub hint: Option<String>,
     pub retry_after_s: Option<u64>,
     pub http_status: Option<u16>,
+    /// Structured detail for the JSON error document (`details`), e.g. the
+    /// checks of `koval verify`.
+    pub details: Option<serde_json::Value>,
 }
 
 impl KovalError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        KovalError { code, message: message.into(), hint: None, retry_after_s: None, http_status: None }
+        KovalError { code, message: message.into(), hint: None, retry_after_s: None, http_status: None, details: None }
     }
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
@@ -256,7 +287,7 @@ impl KovalError {
         });
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
-        KovalError { code, message, hint: None, retry_after_s, http_status: Some(status) }
+        KovalError { code, message, hint: None, retry_after_s, http_status: Some(status), details: None }
     }
 }
 

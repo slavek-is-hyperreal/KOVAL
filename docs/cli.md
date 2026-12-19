@@ -282,6 +282,43 @@ Status `cancelled` (exit 14) is reserved for the planned job cancellation (see [
 
 ---
 
+## 8b. Verifying an Artifact
+
+```bash
+koval verify output.tar.gz [--bundle output.provenance.json | --job <job_id>] [--keys trusted-keys.json | --fetch-keys] [--json]
+```
+
+Checks an artifact against its signed provenance (`provenance.md`): the
+**ML-DSA-87 and the SLH-DSA-SHA2-256s** signature on the statement (both are
+required), that the signatures are exactly the signers listed inside the
+statement, the SHA-512 and SHA-384 digests of the file, and the inclusion
+proof in the server's transparency log against a checkpoint that is itself
+signed with both algorithms. Every check is run and reported.
+
+- **Bundle**: `--bundle <file>`; `--job <id>` downloads it from the server
+  (`GET /build/{id}/provenance`, needs a token); by default
+  `<name>.provenance.json` next to `<name>.tar.gz`, else
+  `<artifact>.provenance.json`.
+- **Keys**: `--keys <file>` pins a saved `GET /keys` document; without it the
+  CLI uses `trusted-keys.json` next to its config file. `--fetch-keys` takes
+  the keys from the configured server for this run only; the output then says
+  `fetched`, not `pinned`. Save the key list once, over a channel you trust,
+  and pin it:
+
+  ```bash
+  curl -s https://koval.example/keys > ~/.config/koval/trusted-keys.json
+  ```
+
+- **Result**: exit 0 and a `verified` document (`--json`: `verified`,
+  `artifact`, `bundle`, `keys`, `checks`, `statement`). Any failure exits
+  with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
+  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted
+  or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
+  (malformed bundle); with `--json` the error document's `details` lists all
+  checks and the first failure. No keys at all: `KV-V0008`, exit 2.
+
+---
+
 ## 9. Agent Mode, Discoverability and Exit Codes
 
 The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
@@ -340,6 +377,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `webhook delete` | `<id>` | Disables a webhook. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `main`, `--cpu` default `native`). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
+| `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `plan` | `<project> [--ref <ref>]` | Reserved dry run; not implemented (`KV-U0003`). |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
 | `explain` | `<code>` | Explains a stable error code. |

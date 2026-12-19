@@ -9,6 +9,7 @@ pub mod error;
 pub mod issuer;
 pub mod oidc;
 pub mod token;
+pub mod verify;
 
 pub use client::{ApiClient, JobStatusView};
 pub use config::Config;

@@ -25,6 +25,7 @@ pub mod timetravel;
 pub mod fetch;
 pub mod oidc;
 pub mod admin;
+pub mod provenance;
 pub mod apierr;
 #[cfg(test)]
 mod oidc_tests;
@@ -208,6 +209,9 @@ async fn main() {
         .route("/build/:id/status", get(routes::status::status_handler))
         .route("/build/:id/binary", get(routes::binary::binary_handler))
         .route("/build/:id/log", get(routes::log::log_handler))
+        .route("/build/:id/provenance", get(routes::provenance::bundle_handler))
+        .route("/keys", get(routes::provenance::keys_handler))
+        .route("/log/checkpoint", get(routes::provenance::checkpoint_handler))
         .route("/webhooks", post(routes::webhooks::register_webhook_handler).get(routes::webhooks::list_webhooks_handler))
         .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
         .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))

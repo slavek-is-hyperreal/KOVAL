@@ -116,6 +116,11 @@ impl ApiClient {
         self.get(&format!("/build/{job_id}/status"))
     }
 
+    /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
+    pub fn provenance_bundle(&self, job_id: &str) -> Result<koval_provenance::bundle::Bundle, KovalError> {
+        self.get(&format!("/build/{job_id}/provenance"))
+    }
+
     pub fn create_webhook(&self, url: &str, secret: &str) -> Result<serde_json::Value, KovalError> {
         self.post("/webhooks", &WebhookRequest { url: url.to_string(), secret: secret.to_string() })
     }

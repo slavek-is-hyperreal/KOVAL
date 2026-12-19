@@ -290,6 +290,9 @@ curl -X GET http://localhost:8080/build/00000000-0000-0000-0000-000000000000/bin
 sha256sum /tmp/output.tar.gz
 ```
 
+The `x-sha256` header only detects transfer errors. To check that the server
+built the file, verify its signed provenance (section 3c): `koval verify`.
+
 ---
 
 ### 3b. Build Log
@@ -301,6 +304,55 @@ Returns the full build log of a sandboxed job as `text/plain` (at most the last 
 curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
+
+---
+
+### 3c. Signed Provenance
+`GET /build/{id}/provenance`
+
+Returns the provenance bundle of a finished job (`application/json`, media
+type `application/vnd.koval.bundle.v1+json`): the in-toto / SLSA v1 statement
+signed with **ML-DSA-87 and SLH-DSA-SHA2-256s**, the inclusion proof of the
+statement in the server's transparency log, and the log checkpoint signed with
+both algorithms. Format, canonical JSON and the checks a verifier makes:
+`provenance.md`. The same file is stored as `<job>.provenance.json` next to
+the archive.
+
+- Same access rule as status and binary: the owning token or an
+  administrator, otherwise **404**.
+- **404** also when the job is not finished, or finished while the server had
+  no signing keys (unsigned; see `server admin provenance-keys` in
+  `provenance.md`).
+
+```bash
+curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/provenance \
+  -H "Authorization: Bearer $KOVAL_TOKEN" -o output.provenance.json
+koval verify output.tar.gz --bundle output.provenance.json --keys trusted-keys.json
+```
+
+#### `GET /keys` (public)
+
+The server's public signing keys, active and retired, without
+authentication. Verifiers pin them by key id (`koval verify --keys`).
+
+```json
+{
+  "keys": [
+    { "keyid": "koval:ml-dsa-87:sha384:<hex>", "alg": "ML-DSA-87", "publicKey": "<base64, 2592 bytes>", "status": "active", "created": "2026-12-19T08:00:00+00:00" },
+    { "keyid": "koval:slh-dsa-sha2-256s:sha384:<hex>", "alg": "SLH-DSA-SHA2-256s", "publicKey": "<base64, 64 bytes>", "status": "active", "created": "2026-12-19T08:00:00+00:00" }
+  ]
+}
+```
+
+`status` is `active` (signs new statements) or `retired` (kept so that older
+bundles still verify). An empty list means no keys were generated.
+
+#### `GET /log/checkpoint` (public)
+
+The newest signed checkpoint of the transparency log: a DSSE envelope whose
+payload is `{"origin", "treeAlg": "rfc6962-sha512", "treeSize", "rootHash"}`
+in canonical JSON, signed with both algorithms. **404** while the log is
+empty. It holds only a tree size and a root hash, never build data.
 
 ---
 

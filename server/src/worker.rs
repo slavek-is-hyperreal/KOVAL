@@ -390,6 +390,56 @@ pub fn process_job(
     };
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
+    // Provenance statement of this job (docs/provenance.md): everything known
+    // now; the artifact digests, the cache status and the build metadata are
+    // added when the job finishes, on either exit below.
+    let image_digests = if in_vm { crate::provenance::image_digests(&tool_versions) } else { None };
+    let base_facts = koval_provenance::statement::BuildFacts {
+        artifact_name: format!("{}.tar.gz", job.id),
+        repository: job.project.clone(),
+        git_ref: job.git_ref.clone(),
+        commit: resolved_sha.clone(),
+        submodules: submodules.iter().map(|s| (s.path.clone(), s.url.clone(), s.commit.clone())).collect(),
+        job_id: job.id.clone(),
+        job_type: job.job_type.clone(),
+        target: job.target.clone(),
+        binary: job.binary.clone(),
+        package: job.package.clone(),
+        cmake_args: cmake_args.clone(),
+        builder_id: crate::provenance::builder_id(),
+        builder_version: env!("CARGO_PKG_VERSION").to_string(),
+        tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
+        images: image_digests.unwrap_or_default(),
+        hardware_profile_digest: crate::provenance::hardware_digest(&job.hardware),
+        cache_key: ("sha256".to_string(), cache_key.clone()),
+        started_on: Some(now_str.clone()),
+        ..Default::default()
+    };
+    // Signs and stores the bundle. Without keys, or when signing fails, the
+    // job still finishes (unsigned) unless KOVAL_PROVENANCE_REQUIRED is set.
+    let attach_provenance = |archive: &Path, cache_status: &str, original: Option<String>, meta: Option<&str>| -> Result<(), String> {
+        let mut facts = base_facts.clone();
+        facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
+        facts.cache_status = cache_status.to_string();
+        facts.cache_original_job = original;
+        facts.build_metadata = meta.and_then(|m| serde_json::from_str(m).ok());
+        facts.finished_on = Some(Utc::now().to_rfc3339());
+        let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
+        match outcome {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) if crate::provenance::required() => Err("KOVAL_PROVENANCE_REQUIRED is set but the server has no provenance signing keys".to_string()),
+            Ok(None) => {
+                eprintln!("Job {}: no provenance keys (server admin provenance-keys generate); artifact is unsigned", job.id);
+                Ok(())
+            }
+            Err(e) if crate::provenance::required() => Err(format!("provenance signing failed: {e}")),
+            Err(e) => {
+                eprintln!("Job {}: provenance signing failed, artifact is unsigned: {}", job.id, e);
+                Ok(())
+            }
+        }
+    };
+
     if cacheable {
         let cached = {
             let conn = conn_mutex.lock().unwrap();
@@ -401,6 +451,13 @@ pub fn process_job(
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
             if std::fs::copy(&cached_path, &archive_path).is_ok() {
                 let file_size = archive_path.metadata()?.len();
+                let original = {
+                    let conn = conn_mutex.lock().unwrap();
+                    db::get_cache_entry(&conn, &cache_key).ok().flatten()
+                };
+                if let Err(e) = attach_provenance(&archive_path, "cache_hit", original, cached_meta.as_deref()) {
+                    return fail_job(&e);
+                }
                 cleanup_job_dirs(&build_dir, &meta_dir);
                 return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None, cached_meta.as_deref());
             }
@@ -477,6 +534,11 @@ pub fn process_job(
     // 8. Calculate SHA256 of the created artifact
     let sha256_hash = sha256_file(&archive_path)?;
     let file_size = archive_path.metadata()?.len();
+
+    // 8.5. Signed provenance (statement, log entry, bundle next to the archive).
+    if let Err(e) = attach_provenance(&archive_path, "built", None, build_metadata.as_deref()) {
+        return fail_job(&e);
+    }
 
     // 9. Store artifact record (and cache entry), transition to done
     cleanup_job_dirs(&build_dir, &meta_dir);
