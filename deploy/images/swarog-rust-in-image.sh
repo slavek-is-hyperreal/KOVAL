@@ -77,11 +77,13 @@ for o in 0 3; do
   done
 done
 # f64 FMA: the lowering links a bitcode helper into the crate. 1 + 2^-27 squared, minus 1 + 2^-26, is
-# 2^-54 with one rounding and 0 with two.
+# 2^-54 with one rounding and 0 with two. (f64::mul_add would not do: std compiles it as a function without
+# the fma feature, which the pass leaves alone, and libm computes it.)
 cat > fma.rs <<'RS'
+use std::arch::x86_64::*;
 #[target_feature(enable = "fma")]
 #[inline(never)]
-unsafe fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }
+unsafe fn fma(a: f64, b: f64, c: f64) -> f64 { _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(a), _mm_set_sd(b), _mm_set_sd(c))) }
 fn main() {
     let a = std::hint::black_box(f64::from_bits(0x3FF0_0000_0200_0000));
     let r = unsafe { fma(a, a, -f64::from_bits(0x3FF0_0000_0400_0000)) };
@@ -126,6 +128,6 @@ cat > /etc/koval/swarog.json <<JSON
   "wrapper_path": "$WRAPPER",
   "wrapper_sha256": "$(sha256sum $WRAPPER | cut -d' ' -f1)",
   "rustc_unstable_flags": "-Z llvm-plugins, -Z allow-features= (RUSTC_BOOTSTRAP=<crate name>, target crates only)",
-  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar; f64 mul_add through the bitcode helper: exact; #![feature] refused"
+  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar; f64 FMA through the bitcode helper: exact; #![feature] refused"
 }
 JSON
