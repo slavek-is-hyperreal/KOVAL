@@ -108,7 +108,7 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 - Exception flags are not reproduced.
 - NaN payloads of `dpps` are outside the exactness claim.
 - The opt-ins (`aes-table` is not constant time; `fma-unfused` rounds twice, so
-  results differ from FMA hardware; `rtm-abort`, `clflush-nop` and
+  results differ from FMA hardware, also in NaN bits; `rtm-abort`, `clflush-nop` and
   `rdtscp-lfence` approximate behaviour) are only applied when listed in `allow`,
   and the pass prints a warning for each use.
 
