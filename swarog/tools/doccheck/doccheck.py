@@ -24,12 +24,17 @@ Method (no compilation needed):
   * clang headers    -> _mm* name -> __builtin_ia32_* (transitively through
                         wrapper intrinsics and macros).
   * IntrinsicsX86.td -> __builtin_ia32_* -> llvm.x86.* name.
-  * SWARogLower.cpp  -> Rules[] (prefix -> LLVM feature), parsed as text.
+  * rule files       -> rules/*.automagicon (name -> rule, LLVM feature).
   * plugin           -> the semantics table (-swarog-list-table).
 """
 import argparse
-import fnmatch, collections, hashlib, json, os, re, subprocess, sys, urllib.request
+import fnmatch, collections, glob, hashlib, json, os, re, subprocess, sys, urllib.request
 import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "automagicon"))
+sys.dont_write_bytecode = True
+import automagicon  # noqa: E402
 
 GUIDE_URL = ("https://www.intel.com/content/dam/develop/public/us/en/include/"
              "intrinsics-guide/data-latest.xml")
@@ -241,21 +246,14 @@ def parse_td(path):
     return b2l, allnames
 
 
-def parse_rules(src):
-    t = open(src).read()
-    body = t[t.index("const Rule Rules[] = {"):]
-    body = body[:body.index("\n};")]
-    rules = []
-    for m in re.finditer(r'\{"([^"]*)",\s*Cls::(\w+),\s*"([^"]*)",\s*"([^"]*)"', body):
-        rules.append({"prefix": m.group(1), "cls": m.group(2), "feature": m.group(3), "key": m.group(4)})
-    return rules
+def load_rules(directory):
+    return automagicon.load(glob.glob(os.path.join(directory, "*.automagicon")))
 
 
 def classify(name, rules):
-    for r in rules:
-        if name.startswith(r["prefix"]):
-            return r
-    return None
+    """The rule of an llvm.x86.* name (given without that prefix)."""
+    r = automagicon.classify(rules, "llvm.x86." + name)
+    return r and {"id": r["id"], "action": r["action"], "feature": r["requires"]}
 
 
 def get_table(args):
@@ -274,7 +272,8 @@ def get_table(args):
 
 def get_features(args):
     """llvm.x86 name -> feature spec, as the plugin decides it (-swarog-list-features).
-    None if the plugin is unavailable (then the Rules[] text is used)."""
+    None if the plugin is unavailable (then "requires" of the rule files is used, without
+    the refinement for narrow forms)."""
     if args.table_file:
         return None
     plugin = args.plugin or os.environ.get("SWAROG_PLUGIN")
@@ -357,7 +356,7 @@ def main():
     ap.add_argument("--refresh", action="store_true", help="re-download even if cached")
     ap.add_argument("--plugin")
     ap.add_argument("--table-file", help="file with one table key per line (instead of running opt)")
-    ap.add_argument("--source", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "lib", "SWARogLower.cpp"))
+    ap.add_argument("--rules", default=os.path.join(HERE, "..", "..", "rules"), help="directory of the .automagicon files")
     ap.add_argument("--details", nargs="?", const="most", help="list every non-EXACT llvm name ('all' includes the avx512 prefix)")
     ap.add_argument("--json", help="write the full result as JSON (put it in the cache dir, not the repo)")
     ap.add_argument("--check", action="store_true",
@@ -397,7 +396,7 @@ def main():
     b2l, td_all = parse_td(os.path.join(llvm_inc, "llvm", "IR", "IntrinsicsX86.td"))
     defs = parse_headers(incdir)
     d2b = resolve_builtins(defs)
-    rules = parse_rules(a.source)
+    rules = load_rules(a.rules)
     table = get_table(a)
     pfeat = get_features(a)
 
@@ -436,10 +435,10 @@ def main():
 
     mism = 0
     for k in table:
-        rule = classify("" + k, rules)
+        rule = classify(k, rules)
         names = sorted(l2i.get(k, []))
-        e = {"key": k, "rule_prefix": rule["prefix"] if rule else None,
-             "rule_class": rule["cls"] if rule else None,
+        e = {"key": k, "rule_id": rule["id"] if rule else None,
+             "rule_action": rule["action"] if rule else None,
              "rule_feature": feat_of(k, rule) if rule else None,
              "intel": names}
         if not names:
@@ -471,12 +470,12 @@ def main():
         tp = tuples(names)
         rels = [relation(feat_of(l, rule), list(t))[0] for t in tp]
         v = "EXACT" if "EXACT" in rels else rels[0]
-        pk = rule["prefix"] if rule else "(no rule)"
+        pk = rule["id"] if rule else "(no rule)"
         b = byrule[pk]
         b["names"] += 1
         b["rel"][v] += 1
         b["feature"] = rule["feature"] if rule else None
-        b["cls"] = rule["cls"] if rule else None
+        b["action"] = rule["action"] if rule else None
         if v != "EXACT":
             for t, n in tp.items():
                 b["cpuid"]["+".join(t)] += n
@@ -484,7 +483,7 @@ def main():
                                  "rule_feature": feat_of(l, rule),
                                  "doc_cpuid": ["+".join(t) for t in tp], "intel": sorted(names)[:6]})
     out["by_rule"] = {k: {"names": v["names"], "rel": dict(v["rel"]), "feature": v["feature"],
-                          "cls": v["cls"], "doc_cpuid_when_not_exact": dict(v["cpuid"])}
+                          "action": v["action"], "doc_cpuid_when_not_exact": dict(v["cpuid"])}
                       for k, v in sorted(byrule.items())}
 
     # unlisted: intrinsic has llvm.x86 names, none in the table
@@ -493,7 +492,7 @@ def main():
         if ls & tset:
             continue
         rule = classify(sorted(ls)[0], rules)
-        cl = rule["cls"] if rule else "(no rule)"
+        cl = rule["action"] if rule else "(no rule)"
         un["+".join(guide[n]["cpuid"]) or "(none)"][cl] += 1
     out["unlisted_by_cpuid"] = {k: dict(v) for k, v in sorted(un.items(), key=lambda kv: -sum(kv[1].values()))}
     out["intel_without_llvm_name"] = len([n for n in guide if n not in i2l])
@@ -511,15 +510,15 @@ def main():
     P("\n== table entries ==")
     for e in out["table"]:
         if e["verdict"] == "NO-DOC":
-            P("NO-DOC            %-28s rule=%s/%s%s" % (e["key"], e["rule_prefix"], e["rule_feature"],
+            P("NO-DOC            %-28s rule=%s/%s%s" % (e["key"], e["rule_id"], e["rule_feature"],
                                                         "  (AMD-only candidate: see APM)" if e["amd_only_candidate"] else ""))
         else:
             P("%-17s %-28s rule=%s/%s  doc=%s  insn=%s%s" % (
-                e["verdict"], e["key"], e["rule_prefix"], e["rule_feature"], ";".join(e["cpuid"]),
+                e["verdict"], e["key"], e["rule_id"], e["rule_feature"], ";".join(e["cpuid"]),
                 ",".join(e["insn"]), ("  rel=" + ";".join(e["relation"])) if "relation" in e else ""))
-    P("\n== all reachable llvm.x86 names, rule feature vs Intel CPUID (by Rules[] prefix) ==")
+    P("\n== all reachable llvm.x86 names, rule feature vs Intel CPUID (by rule id) ==")
     for k, v in out["by_rule"].items():
-        P("%-18s feat=%-12s %-6s names=%-4d %s" % (k, v["feature"], v["cls"], v["names"], v["rel"]))
+        P("%-18s feat=%-12s %-6s names=%-4d %s" % (k, v["feature"], v["action"], v["names"], v["rel"]))
     P("\n== UNLISTED-IN-SWAROG (intrinsics with an llvm.x86 name, no table entry), by CPUID ==")
     for k, v in out["unlisted_by_cpuid"].items():
         P("%-40s %5d  %s" % (k, sum(v.values()), v))
@@ -534,7 +533,7 @@ def main():
         json.dump(out, open(a.json, "w"), indent=1)
     if a.check:
         bad = [r for r in out["rules_all"] if r["relation"] != "EXACT" and not justified(r["key"])]
-        P("\n== --check: feature source %s ==" % ("plugin -swarog-list-features" if pfeat else "Rules[] text"))
+        P("\n== --check: feature source %s ==" % ("plugin -swarog-list-features" if pfeat else "rule files"))
         P("FEATURE-MISMATCH in the table: %d" % mism)
         P("non-EXACT reachable names: %d (justified %d, unjustified %d)" % (
             sum(1 for r in out["rules_all"] if r["relation"] != "EXACT"),

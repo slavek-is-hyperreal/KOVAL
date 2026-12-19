@@ -324,6 +324,9 @@ TST(gather_q_d_128, ST128(_mm_mask_i64gather_epi32(X(a), (const int *)gtab, X(gi
 TST(gather_q_ps_128, ST128(_mm_castps_si128(_mm_mask_i64gather_ps(_mm_castsi128_ps(X(a)), (const float *)gtab, X(gidx64(b, c, 32)), _mm_castsi128_ps(X(c)), 4))))
 TST(gather_d_q_128, ST128(_mm_mask_i32gather_epi64(X(a), (const long long *)gtab, X(gidx32(b, c, 64)), X(c), 8)))
 TST(gather_q_q_128, ST128(_mm_mask_i64gather_epi64(X(a), (const long long *)gtab, X(gidx64(b, c, 64)), X(c), 8)))
+TST(gather_d_d_128, ST128(_mm_mask_i32gather_epi32(X(a), (const int *)gtab, X(gidx32(b, c, 32)), X(c), 4)))
+TST(gather_d_pd_128, ST128(_mm_castpd_si128(_mm_mask_i32gather_pd(_mm_castsi128_pd(X(a)), (const double *)gtab, X(gidx32(b, c, 64)), _mm_castsi128_pd(X(c)), 8))))
+TST(gather_q_pd_128, ST128(_mm_castpd_si128(_mm_mask_i64gather_pd(_mm_castsi128_pd(X(a)), (const double *)gtab, X(gidx64(b, c, 64)), _mm_castsi128_pd(X(c)), 8))))
 
 // AVX1 / F16C / FMA (matter for targets below AVX) ---------------------------
 TST(avx_max_ps_256, ST(FC(_mm256_max_ps(CF(a), CF(b)))))
@@ -341,6 +344,9 @@ TST(avx_round_ps_floor_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_NEG_INF))
 TST(avx_round_ps_ceil_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_POS_INF))))
 TST(avx_round_ps_trunc_exc, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_TO_ZERO))))
 TST(avx_round_ps_cur, ST(FC(_mm256_round_ps(CF(a), _MM_FROUND_CUR_DIRECTION))))
+TST(avx_min_pd_256, ST(_mm256_castpd_si256(_mm256_min_pd(_mm256_castsi256_pd(a), _mm256_castsi256_pd(b)))))
+TST(avx_round_pd_floor_exc, ST(_mm256_castpd_si256(_mm256_round_pd(_mm256_castsi256_pd(a), _MM_FROUND_TO_NEG_INF))))
+TST(avx_round_pd_cur, ST(_mm256_castpd_si256(_mm256_round_pd(_mm256_castsi256_pd(a), _MM_FROUND_CUR_DIRECTION))))
 TST(avx_cvt_ps2dq_256, ST(_mm256_cvtps_epi32(CF(a))))
 TST(vcvtps2ph_128, ST128(_mm_cvtps_ph(_mm_castsi128_ps(X(a)), 0)))
 TST(vcvtps2ph_256, ST128(_mm256_cvtps_ph(CF(a), 0)))
@@ -462,6 +468,10 @@ static const struct Test tests[] = {
     {N(g_abs_epi16), G_NORM, 0},     {N(g_max_epu8), G_NORM, 0},
     {N(g_cvtepi8_epi16), G_NORM, 0}, {N(g_cvtepu8_epi32), G_NORM, 0},
     {N(g_hadd_via_reduce), G_NORM, 0},
+    // appended: a test's random seed is its index
+    {N(gather_d_d_128), G_NORM, 0},  {N(gather_d_pd_128), G_NORM, 0},
+    {N(gather_q_pd_128), G_NORM, 0}, {N(avx_min_pd_256), G_NORM, 0},
+    {N(avx_round_pd_floor_exc), G_NORM, 0}, {N(avx_round_pd_cur), G_NORM, 0},
 };
 #define NTESTS (sizeof(tests) / sizeof(tests[0]))
 

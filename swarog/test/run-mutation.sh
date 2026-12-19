@@ -4,7 +4,9 @@
 #
 # Mutation checks: prove that the test gates can fail.
 #  1. keep +sse4.1/+popcnt (hidden pass option) -> the ISA check must FAIL
-#  2. drop the RDRAND classification rule       -> the negative test's message regex must FAIL
+#  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
+#  ...
+#  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
 set -u
@@ -263,6 +265,36 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
 else echo "== mutations 19-30 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+
+# ---- rule files: a plugin built from a changed copy of rules/ ------------------------------------
+# build_mutant <name> <file> <sed expression>: sets MUTANT to the plugin
+build_mutant() {
+  local d=$WORK/$1; mkdir -p "$d/rules"; cp "$ROOT"/rules/*.automagicon "$d/rules/"
+  sed -i "$3" "$d/rules/$2"
+  if cmp -s "$ROOT/rules/$2" "$d/rules/$2"; then echo "the mutation did not change $2"; fail=1; return 1; fi
+  if ! cmake -S "$ROOT" -B "$d/build" -DLLVM_DIR="$("$LLVM_CONFIG" --cmakedir)" -DSWAROG_RULES_DIR="$d/rules" > "$d/build.log" 2>&1 ||
+     ! cmake --build "$d/build" >> "$d/build.log" 2>&1; then echo "mutant build FAILED"; tail -5 "$d/build.log"; fail=1; return 1; fi
+  MUTANT=$d/build/SWARogLower-llvm$LLVM_MAJOR.so
+}
+echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
+table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
+[ -z "$(table_fails "$PLUGIN" control)" ] && echo "control: test group table passes (ok)" || { echo "control FAILED"; fail=1; }
+if build_mutant rules31 sse.automagicon 's/"requires": "crc32"/"requires": "sse4.2"/'; then
+  m31=$(table_fails "$MUTANT" mutant)
+  if [ "$(echo "$m31" | grep -c -E '^table/(feature sse42.crc32.32.8 |crc32 on [+]sse4.2 without [+]crc32)')" = 2 ] && [ "$(echo "$m31" | wc -l)" = 2 ]; then
+    echo "detected by test group table:"; echo "$m31" | sed 's/^/  /'
+  else echo "MUTATION NOT DETECTED, or unexpected failures: $m31"; fail=1; fi
+fi
+if [ $CHK = 1 ]; then
+  echo "== mutation 32: rule file with a swapped signedness argument (sse41.packusdw saturates as signed)"
+  if mutate_equiv sse41m sse41_equiv.c; then echo "control: lowered SSE4.1 equals the oracle (ok)"; else echo "control FAILED"; fail=1; fi
+  if build_mutant rules32 sse.automagicon '/"id": "sse41.packusdw"/,/"oracle"/s/"saturation": "unsigned"/"saturation": "signed"/'; then
+    PLUGIN=$MUTANT mutate_equiv sse41m sse41_equiv.c; rc=$?
+    m32=$(diff sse41m.oracle.out sse41m.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    if [ $rc = 1 ] && [ "$m32" = "packus_epi32 " ]; then echo "detected: differing tests: $m32"
+    else echo "MUTATION NOT DETECTED, or unexpected set of differing tests (exit $rc): $m32"; fail=1; fi
+  fi
+else echo "== mutation 32 SKIPPED (no SSE4.2 oracle: set SDE or run on an SSE4.2 host)"; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

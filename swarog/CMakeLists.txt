@@ -29,7 +29,26 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # LLVM distribution packages are built without RTTI.
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti -fno-exceptions -Wall")
 
-add_library(SWARogLower MODULE lib/SWARogLower.cpp)
+# Rules: rules/*.automagicon (docs/rules.md) compiled into C++ tables for this LLVM major.
+# The plugin never reads a rule file at run time.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(SWAROG_RULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rules" CACHE PATH
+    "directory of the .automagicon rule files (other than the default: mutation tests only)")
+file(GLOB SWAROG_RULES CONFIGURE_DEPENDS "${SWAROG_RULES_DIR}/*.automagicon")
+set(SWAROG_AUTOMAGICON "${CMAKE_CURRENT_SOURCE_DIR}/tools/automagicon/automagicon.py")
+set(SWAROG_GEN "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${SWAROG_GEN}")
+add_custom_command(
+  OUTPUT "${SWAROG_GEN}/SWARogRules.inc"
+  COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" generate --llvm ${LLVM_VERSION_MAJOR}
+          -o "${SWAROG_GEN}/SWARogRules.inc" ${SWAROG_RULES}
+  DEPENDS ${SWAROG_RULES} "${SWAROG_AUTOMAGICON}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/rules/automagicon.v0.schema.json"
+  COMMENT "Compiling the rule files for LLVM ${LLVM_VERSION_MAJOR}"
+  VERBATIM)
+
+add_library(SWARogLower MODULE lib/SWARogLower.cpp "${SWAROG_GEN}/SWARogRules.inc")
+target_include_directories(SWARogLower PRIVATE "${SWAROG_GEN}")
 set_target_properties(SWARogLower PROPERTIES PREFIX ""
                       OUTPUT_NAME "SWARogLower-llvm${LLVM_VERSION_MAJOR}")
 # Source identity recorded in the report (-swarog-report); set by image builds.
@@ -54,6 +73,8 @@ foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp)
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
 endforeach()
+add_test(NAME swarog-rules
+         COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_rules.py)
 add_test(NAME swarog-mutation
          COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV}
                  ${CMAKE_CURRENT_SOURCE_DIR}/test/run-mutation.sh)
