@@ -583,81 +583,9 @@ pub fn plan(
 // Host-side ISA scan
 // ---------------------------------------------------------------------------
 
-/// Probe flag(s) that allow an instruction of an iced CPUID feature, or
-/// `None` for the x86-64 baseline (always allowed), or `Some(&[])` for
-/// features no supported target has (always a violation).
-fn feature_flags(f: iced_x86::CpuidFeature) -> Option<&'static [&'static str]> {
-    use iced_x86::CpuidFeature as C;
-    Some(match f {
-        // x86-64 baseline, and hint-space encodings that execute as NOPs on
-        // CPUs without the feature (endbr64, rdssp/incssp, bnd/xacquire prefixes).
-        C::INTEL8086 | C::INTEL186 | C::INTEL286 | C::INTEL386 | C::INTEL486 | C::X64 | C::CMOV | C::CX8 | C::FPU
-        | C::FPU287 | C::FPU387 | C::FXSR | C::MMX | C::SSE | C::SSE2 | C::CPUID | C::MULTIBYTENOP | C::PAUSE
-        | C::TSC | C::SYSCALL | C::CLFSH | C::SEP | C::MSR | C::RDPMC | C::CET_IBT | C::CET_SS | C::HLE | C::MPX => {
-            return None
-        }
-        C::SSE3 => &["pni", "sse3"],
-        C::SSSE3 => &["ssse3"],
-        C::SSE4_1 => &["sse4_1", "sse4.1"],
-        C::SSE4_2 => &["sse4_2", "sse4.2"],
-        C::SSE4A => &["sse4a"],
-        C::POPCNT => &["popcnt"],
-        C::AVX => &["avx"],
-        C::AVX2 => &["avx2"],
-        C::FMA => &["fma"],
-        C::FMA4 => &["fma4"],
-        C::F16C => &["f16c"],
-        C::BMI1 => &["bmi1"],
-        C::BMI2 => &["bmi2"],
-        C::LZCNT => &["abm", "lzcnt"],
-        C::MOVBE => &["movbe"],
-        C::AES => &["aes"],
-        C::PCLMULQDQ => &["pclmulqdq"],
-        C::SHA => &["sha_ni", "sha"],
-        C::ADX => &["adx"],
-        C::RDRAND => &["rdrand"],
-        C::RDSEED => &["rdseed"],
-        C::RDTSCP => &["rdtscp"],
-        C::RDPID => &["rdpid"],
-        C::XSAVE => &["xsave"],
-        C::XSAVEOPT => &["xsaveopt"],
-        C::XSAVEC => &["xsavec"],
-        C::XSAVES => &["xsaves"],
-        C::FSGSBASE => &["fsgsbase"],
-        C::CMPXCHG16B => &["cx16"],
-        C::CLFLUSHOPT => &["clflushopt"],
-        C::CLWB => &["clwb"],
-        C::RTM => &["rtm"],
-        C::PREFETCHW => &["3dnowprefetch", "prefetchw"],
-        C::MONITOR => &["monitor"],
-        C::MOVDIRI => &["movdiri"],
-        C::MOVDIR64B => &["movdir64b"],
-        C::INVPCID => &["invpcid"],
-        C::GFNI => &["gfni"],
-        C::VAES => &["vaes"],
-        C::VPCLMULQDQ => &["vpclmulqdq"],
-        C::TBM => &["tbm"],
-        C::XOP => &["xop"],
-        C::AVX_VNNI => &["avx_vnni"],
-        C::AVX512F => &["avx512f"],
-        C::AVX512BW => &["avx512bw"],
-        C::AVX512CD => &["avx512cd"],
-        C::AVX512DQ => &["avx512dq"],
-        C::AVX512VL => &["avx512vl"],
-        C::AVX512_IFMA => &["avx512ifma"],
-        C::AVX512_VBMI => &["avx512vbmi"],
-        C::AVX512_VBMI2 => &["avx512_vbmi2"],
-        C::AVX512_VNNI => &["avx512_vnni"],
-        C::AVX512_BITALG => &["avx512_bitalg"],
-        C::AVX512_VPOPCNTDQ => &["avx512_vpopcntdq"],
-        C::AVX512_BF16 => &["avx512_bf16"],
-        C::AVX512_FP16 => &["avx512_fp16"],
-        C::AVX512_VP2INTERSECT => &["avx512_vp2intersect"],
-        C::SERIALIZE => &["serialize"],
-        C::WAITPKG => &["waitpkg"],
-        _ => &[],
-    })
-}
+/// The ISA feature table is shared with `swarog doctor` (crate
+/// `swarog-doctor`), so the scan and the doctor agree on what a target lacks.
+use swarog_doctor::isa::feature_flags;
 
 /// One instruction the target cannot execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

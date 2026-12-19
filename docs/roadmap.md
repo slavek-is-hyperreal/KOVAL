@@ -505,6 +505,10 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    a `guarded` site itself, and the exceptions (each with an `until` naming
    this item) should be removed. Also as
    `koval doctor <binary>` with the machine's hardware profile as target.
+   Status (2026-12-19): MVP implemented, in review: binaries and their
+   library closure, rule classes, guard detection level 1 (ifunc only),
+   JSON schema 1 (`docs/swarog-doctor.md`). Not yet: core files, source/IR,
+   the SDE run, `koval doctor`, and the host scan using the guard states.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
    instances), `calls` and `inlined_into` edges, stored as shards per compile
