@@ -71,6 +71,15 @@ expect_error() {
   ok "$name"
 }
 
+# new_symbols <label> <lowered.o> <src> <clang flags>: the lowered object needs no library
+# function that a native build of the same source with the same flags does not need
+new_symbols() {
+  local label=$1 obj=$2 src=$3 flags=$4
+  local nat; nat="native-$(basename "$src" .c)-$(echo "$flags" | cksum | cut -d' ' -f1).o"
+  [ "$nat" -nt "$src" ] || $CLANG $flags -c "$src" -o "$nat" 2> "$nat.err"
+  check "$label: no new library call" "$HERE/check-new-symbols.sh" "$nat" "$obj"
+}
+
 # ---------------------------------------------------------------- equiv group
 # group_equiv <name> <src> <frontend flags> <oracle chip> <rung>...
 group_equiv() {
@@ -110,9 +119,11 @@ group_equiv() {
               /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"; then
         echo "$n: BUILD FAIL"; head -5 "$n.err"; continue
       fi
-    elif ! env "${ENVX[@]}" SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" "$src" -o "$n.bin" -lm 2> "$n.err"; then
+    elif ! env "${ENVX[@]}" SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" -c "$src" -o "$n.o" 2> "$n.err" ||
+         ! $CLANG "$n.o" -o "$n.bin" -lm 2>> "$n.err"; then
       echo "$n: COMPILE FAIL"; head -5 "$n.err"; continue
     fi
+    new_symbols "equiv/$n" "$n.o" "$src" "$flags $FE"
     if [ "$mode" = native ]; then prlimit --core=0 ./"$n.bin" > "$n.out" 2> "$n.rerr"
     elif [[ "$flags" == *-m32* ]]; then sde32 "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"
     else sde "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"; fi
@@ -180,6 +191,7 @@ run_strip() {
     if ! swarog_cc "$cpu" "" -O2 $ALLF $extra -c "$HERE/feat_strip.c" -o "strip-$cpu.o" 2> "strip-$cpu.err"; then
       bad "strip/$cpu build" "$(head -c 200 strip-$cpu.err)"; continue; fi
     check "strip/$cpu check-isa ($lvl)" "$CHECKISA" "strip-$cpu.o" "$lvl"
+    new_symbols "strip/$cpu" "strip-$cpu.o" "$HERE/feat_strip.c" "-O2 $ALLF $extra"
     if [ $HAVE_SDE = 1 ]; then check "strip/$cpu scan-asm" "$SCAN" bin "strip-$cpu.o" --cpu "$cpu"
     else skip "strip/$cpu scan-asm" "SDE unset"; fi
   done
@@ -404,6 +416,7 @@ run_bmi() {
       [ -n "$EXPG" ] && check "inventory/$cpu -$o: no generic llvm.pdep/pext left (lowered, LLVM $LLVM_MAJOR)" bash -c "! grep -q -E 'call .*@llvm\\.(pdep|pext)\\.' $B/$nm.ll"
       swarog_cc $cpu "" -$o $AF $extra -c "$HERE/bmi_inventory.c" -o "$B/$nm.o"
       check "inventory/$cpu -$o: check-isa ($lvl)" "$CHECKISA" "$B/$nm.o" "$lvl"
+      new_symbols "inventory/$cpu -$o" "$B/$nm.o" "$HERE/bmi_inventory.c" "-$o $AF $extra"
       [ $HAVE_SDE = 1 ] && check "inventory/$cpu -$o: scan-asm" "$SCAN" bin "$B/$nm.o" --cpu "$cpu" || true
     done
   done
@@ -747,6 +760,7 @@ run_crypto() {
       if ! SWAROG_LOWER_ALL=1 swarog_cc $cpu "" -$o -maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1 $extra -c "$HERE/crypto_inventory.c" -o "$nm.o" 2> "$nm.err"; then
         bad "crypto/inventory $cpu -$o build" "$(head -c 200 $nm.err)"; continue; fi
       check "crypto/inventory $cpu -$o: lowered, check-isa ($lvl)" "$CHECKISA" "$nm.o" "$lvl"
+      new_symbols "crypto/inventory $cpu -$o" "$nm.o" "$HERE/crypto_inventory.c" "-$o -maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1 $extra"
       [ $HAVE_SDE = 1 ] && check "crypto/inventory $cpu -$o: scan-asm" "$SCAN" bin "$nm.o" --cpu "$cpu" || true
       check "crypto/inventory $cpu -$o: no AES/PCLMUL/SHA mnemonic" bash -c "! objdump -d $nm.o | grep -P '\\t(v?aes|v?pclmul|sha)[a-z0-9]*\\s'"
     done
@@ -881,6 +895,12 @@ run_fp() {
   # the forms with an AVX-512 rounding operand (Rust and hand-written IR call them)
   ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fma512 "$HERE/fma512_equiv.c" "-mavx512f -Wall -Wno-unused-function" -skx \
     "core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
+  # rounding to an integer and half <-> float under 8 MXCSR settings (RC, DAZ, FTZ)
+  group_equiv round "$HERE/round_equiv.c" "-mavx -mf16c -Wall -Wno-unused-function" -hsw \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "core2-native|core2|-O2|native" \
+    "x86-64-O2|x86-64|-O2|-p4p" "ivb-native|ivybridge|-O2|native" "nehalem-O2|nehalem|-O2|-nhm" \
+    "ivb-lowerall-O2|ivybridge|-O2|native" \
+    "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|native"
   # the double sequence uses SSE2 arithmetic, never x87 (TwoSum is not error-free in extended precision)
   if [ -s "$WORK/fp.pentium-m-m32.bin" ]; then
     check "fp/fma round-to-odd on pentium-m -m32: SSE2 double arithmetic (addsd/cvtps2pd), no x87 fadd/fmul" bash -c "objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E 'addsd|addpd' && ! objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E '\s(fadd|fmul|fsub)[lsp]?\s'"
@@ -946,6 +966,35 @@ EOS
   if swarog_cc core2 "fma-unfused" -O2 -mfma -c "$B/fmaas.c" -o "$B/fmaas.o" 2> "$B/fmaas.err"; then
     check "fp/fma-unfused: warning for llvm.x86.fma.vfmaddsub.ps in function g, no helper call" bash -c "grep -q \"warning: opt-in 'fma-unfused': lowering llvm.x86.fma.vfmaddsub.ps in function g\" $B/fmaas.err && ! objdump -dr $B/fmaas.o | grep -q call && $CHECKISA $B/fmaas.o core2"
   else bad "fp/fma-unfused vfmaddsub build" "$(head -c 300 $B/fmaas.err)"; fi
+  # -ffast-math: the rounding sequences must keep their steps ((x + 2^52) - 2^52 is not x) and
+  # their NaN test; native instructions do not depend on the flag
+  cat > "$B/rndfast.c" <<'EOS'
+#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+__attribute__((noinline)) __m128d fpd(__m128d a) { return _mm_round_pd(a, 1); }
+__attribute__((noinline)) __m128d rpd(__m128d a) { return _mm_round_pd(a, 4); }
+__attribute__((noinline)) __m128 nps(__m128 a) { return _mm_round_ps(a, 0); }
+__attribute__((noinline)) __m128 rps(__m128 a) { return _mm_round_ps(a, 4); }
+int main(void) {
+  volatile double d[2] = {-0.25, 2.5}; volatile unsigned u[4] = {0x40200000u, 0x7F800001u, 0x80000001u, 0x4B000001u};
+  double r[2], q[2]; unsigned v[4], w[4], i[4] = {u[0], u[1], u[2], u[3]};
+  __m128d x = _mm_set_pd(d[1], d[0]); __m128 y = _mm_castsi128_ps(_mm_loadu_si128((const __m128i *)i));
+  _mm_storeu_pd(r, fpd(x)); _mm_storeu_pd(q, rpd(x)); _mm_storeu_si128((__m128i *)v, _mm_castps_si128(nps(y)));
+  _mm_storeu_si128((__m128i *)w, _mm_castps_si128(rps(y)));
+  printf("%g %g %g %g %08x %08x %08x %08x %08x %08x %08x %08x\n", r[0], r[1], q[0], q[1], v[0], v[1], v[2], v[3], w[0], w[1], w[2], w[3]);
+  return 0;
+}
+EOS
+  if swarog_cc core2 "" -O2 -msse4.1 -ffast-math -c "$B/rndfast.c" -o "$B/rndfast.o" 2> "$B/rndfast.err" && $CLANG "$B/rndfast.o" -o "$B/rndfast"; then
+    check "fp/round -ffast-math: still exact" bash -c "o=\$(prlimit --core=0 $B/rndfast); echo \"\$o\"; [ \"\$o\" = '-1 2 -0 2 40000000 7fc00001 80000000 4b000001 40000000 7fc00001 80000000 4b000001' ]"
+    new_symbols "fp/round -ffast-math" "$B/rndfast.o" "$B/rndfast.c" "-O2 -msse4.1 -ffast-math"
+  else bad "fp/round -ffast-math build" "$(head -c 300 $B/rndfast.err)"; fi
+  # a function that was not compiled for SSE4.1 calls floorf by itself; with SSE4.1 but no AVX
+  # on the target the instruction stays
+  printf '#include <immintrin.h>\nfloat f(float x) { return __builtin_floorf(x); }\n' > "$B/flr.c"
+  check "fp/round: floorf in a function without SSE4.1 is left alone" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -c $B/flr.c -o $B/flr.o && nm -u $B/flr.o | grep -q -w floorf"
+  check "fp/round: nehalem keeps roundss for floorf" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -mavx -c $B/flr.c -o $B/flr.o && objdump -d $B/flr.o | grep -q -w roundss"
   # predicates >= 8: lowered without AVX, native vcmpps with AVX; predicates < 8 stay native SSE
   cat > "$B/cmpk.c" <<'EOS'
 #include <immintrin.h>

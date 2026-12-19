@@ -30,6 +30,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
@@ -180,7 +181,10 @@ static cl::opt<int> OptDbgFpMut(
     cl::desc("MUTATION TEST ONLY: 1 cmpps/cmppd predicate reduced to imm[2:0] (the old bug), "
              "2 cmp imm >= 8 treated as native SSE (feature rule ignores the immediate), "
              "3 vcvtps2ph imm bit 2 ignores MXCSR.RC (nearest even), 4 vcvtps2ph directed "
-             "rounding (imm 1..3) rounds to nearest even"),
+             "rounding (imm 1..3) rounds to nearest even, 5 floor/ceil compare the fraction with "
+             "0 instead of x with trunc(x) (wrong under FTZ), 6 f32 rounding truncates with "
+             "cvtps2dq (depends on MXCSR.RC), 7 half to float does not quiet a signalling NaN, "
+             "8 float to half ignores MXCSR.DAZ"),
     cl::init(0));
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
@@ -497,7 +501,7 @@ const char *sseCmpPredicate(const CallInst &CI) {
 // ---------------------------------------------------------------------------
 struct Ctx {
   IRBuilder<> &B;
-  CallInst &CI;
+  Instruction &CI; // a call, or for the llvm.*.half rules a conversion instruction
   const TargetInfo &T;
   Module &M;
   const Rule &R;
@@ -505,7 +509,7 @@ struct Ctx {
   bool Variant = false; // the lowering took the opt-in variant of its rule
   // Was the opt-in variant of this rule (action "lower" with "opt_in") asked for?
   bool variant() { return Variant = R.Key[0] && allowedKey(R.Key); }
-  Value *arg(unsigned I) { return CI.getArgOperand(I); }
+  Value *arg(unsigned I) { return CI.getOperand(I); }
   LLVMContext &C() { return M.getContext(); }
 };
 
@@ -1140,6 +1144,28 @@ bool looseFPFunction(const Function &F) {
   return false;
 }
 
+// Emits Body(V) inline, or, in a function with loose FP attributes, in a separate noinline
+// function without them, for a sequence that is only right if every step is done as written.
+Value *exactFP(IRBuilder<> &B, Module &M, StringRef Name, Value *V,
+               function_ref<Value *(IRBuilder<> &, Value *)> Body) {
+  if (!looseFPFunction(*B.GetInsertBlock()->getParent()))
+    return Body(B, V);
+  Type *Ty = V->getType();
+  std::string N = ("swarog." + Name + "." +
+                   (Ty->isVectorTy() ? "v" + Twine(asVec(Ty)->getNumElements()) : Twine("")) +
+                   (Ty->getScalarType()->isFloatTy() ? "f32" : "f64")).str();
+  Function *F = M.getFunction(N);
+  if (!F) {
+    F = Function::Create(FunctionType::get(Ty, {Ty}, false), GlobalValue::InternalLinkage, N, M);
+    F->addFnAttr(Attribute::NoUnwind);
+    F->addFnAttr(Attribute::NoInline);
+    F->setDoesNotAccessMemory();
+    IRBuilder<> HB(BasicBlock::Create(M.getContext(), "entry", F));
+    HB.CreateRet(Body(HB, F->getArg(0)));
+  }
+  return B.CreateCall(F, {V});
+}
+
 // The round-to-odd sequence is emitted inline (vector IR, legalized to SSE2 pairs);
 // in a function with loose FP attributes it goes into a separate noinline function
 // without them (the instructions themselves never carry fast-math flags).
@@ -1253,7 +1279,7 @@ Value *lowerFmaGeneric(Ctx &X) {
 // clang and Rust. AVX-512 forms carry a rounding operand: only 4 (current
 // direction) has the same meaning as the VEX form.
 Value *lowerFmaAddSub(Ctx &X) {
-  if (X.CI.arg_size() > 3) {
+  if (cast<CallInst>(X.CI).arg_size() > 3) {
     uint64_t Rc;
     if (!constImm(X, 3, "vfmaddsub", Rc))
       return nullptr;
@@ -1306,11 +1332,8 @@ Value *lowerFMax(Ctx &X, bool Max) {
 // per MXCSR: for |x| < 2^23 (2^52) the sum with copysign(2^23, x) lands on the
 // integer grid. The sign of zero is restored; NaN is quieted (x + x), Inf and
 // integral values pass through. Like rint, it may raise "inexact".
-Value *roundCurrentDirection(Ctx &X, Value *V) {
-  IRBuilder<> &B = X.B;
+Value *roundCurrentBody(IRBuilder<> &B, Value *V) {
   Type *Ty = V->getType();
-  if (!X.T.has("sse2"))
-    return B.CreateUnaryIntrinsic(Intrinsic::rint, V); // no MXCSR to honour
   bool F32 = Ty->getScalarType()->isFloatTy();
   Constant *Mg = ConstantFP::get(Ty, F32 ? 8388608.0 : 4503599627370496.0);
   Value *Small = B.CreateFCmpOLT(B.CreateUnaryIntrinsic(Intrinsic::fabs, V), Mg);
@@ -1321,11 +1344,125 @@ Value *roundCurrentDirection(Ctx &X, Value *V) {
   return B.CreateSelect(Small, R, Other);
 }
 
+Value *roundCurrentDirection(Ctx &X, Value *V) {
+  if (!X.T.has("sse2"))
+    return X.B.CreateUnaryIntrinsic(Intrinsic::rint, V); // no MXCSR to honour
+  return exactFP(X.B, X.M, "round.cur", V, roundCurrentBody);
+}
+
+// Applies Fn to V in pieces of K elements (a scalar is one piece; missing elements are
+// zero) and joins the results.
+Value *inChunks(IRBuilder<> &B, Value *V, unsigned K, function_ref<Value *(Value *)> Fn) {
+  auto *VT = dyn_cast<FixedVectorType>(V->getType());
+  if (!VT) {
+    Value *W = Constant::getNullValue(vty(V->getType(), K));
+    return B.CreateExtractElement(Fn(B.CreateInsertElement(W, V, B.getInt32(0))), B.getInt32(0));
+  }
+  unsigned N = VT->getNumElements();
+  auto Seq = [](unsigned From, unsigned Len, unsigned End) {
+    SmallVector<int, 32> M;
+    for (unsigned I = From; I < From + Len; ++I)
+      M.push_back(std::min(I, End));
+    return M;
+  };
+  SmallVector<Value *, 8> Parts;
+  for (unsigned I = 0; I < N; I += K)
+    Parts.push_back(Fn(N == K ? V : shuf(B, V, Constant::getNullValue(VT), Seq(I, K, N))));
+  while (Parts.size() > 1) {
+    if (Parts.size() % 2)
+      Parts.push_back(PoisonValue::get(Parts[0]->getType()));
+    for (unsigned I = 0; I < Parts.size() / 2; ++I)
+      Parts[I] = shuf(B, Parts[2 * I], Parts[2 * I + 1], Seq(0, 2 * nelts(Parts[0]), ~0u));
+    Parts.resize(Parts.size() / 2);
+  }
+  return nelts(Parts[0]) == N ? Parts[0] : shuf(B, Parts[0], Parts[0], Seq(0, N, ~0u));
+}
+
+// Rounding to an integer in a fixed direction with SSE2 only (roundps/roundpd imm 0..3 and
+// C round()), for one <4 x float> or <2 x double>. Without it LLVM calls libm (floorf,
+// roundevenf, ...) once per element on a target below SSE4.1.
+// MXCSR: the steps have exact results, or a result that is corrected whatever its
+// rounding was, so RC does not matter. DAZ: the instruction reads a denormal input as zero;
+// so do the compares below. FTZ: the instruction ignores it, therefore no compare may use
+// x - trunc(x): for a denormal x that difference is x itself and would be flushed.
+enum class Rnd { Nearest = 0, Floor = 1, Ceil = 2, Trunc = 3, Away = 4 };
+Value *roundStaticBody(IRBuilder<> &B, Value *V, Rnd R) {
+  Type *Ty = V->getType();
+  bool F32 = Ty->getScalarType()->isFloatTy();
+  unsigned W = F32 ? 32 : 64;
+  auto *IT = vty(B.getIntNTy(W), F32 ? 4 : 2);
+  Constant *SignC = ConstantInt::get(IT, APInt::getSignMask(W));
+  Constant *One = ConstantFP::get(Ty, 1.0), *Mg = ConstantFP::get(Ty, F32 ? 0x1p23 : 0x1p52);
+  auto Int = [&](Value *A) { return B.CreateBitCast(A, IT); };
+  auto Fp = [&](Value *A) { return B.CreateBitCast(A, Ty); };
+  auto OneIf = [&](Value *C) { return Fp(B.CreateAnd(B.CreateSExt(C, IT), Int(One))); };
+  Value *I = Int(V), *Sign = B.CreateAnd(I, SignC);
+  Value *Ax = Fp(B.CreateAnd(I, B.CreateNot(SignC)));
+  Value *Small = B.CreateFCmpOLT(Ax, Mg); // else: already integral, inf or NaN
+  // T = trunc(V) with the sign of V, for the small elements; OddV: T is odd
+  Value *T, *OddV = nullptr;
+  if (F32) {
+    Module *M = B.GetInsertBlock()->getModule();
+    Intrinsic::ID Cvt = OptDbgFpMut == 6 ? Intrinsic::x86_sse2_cvtps2dq : Intrinsic::x86_sse2_cvttps2dq;
+    Value *N = B.CreateCall(swarog_compat::intrinsicDecl(M, Cvt), {V}); // truncates whatever RC is
+    T = B.CreateSIToFP(N, Ty);
+    OddV = B.CreateAnd(N, ConstantInt::get(IT, 1));
+  } else {
+    // |V| + 2^52 - 2^52 is |V| rounded to one of its two integer neighbours (RC picks which)
+    Value *Q = B.CreateFSub(B.CreateFAdd(Ax, Mg), Mg);
+    Value *At = B.CreateFSub(Q, OneIf(B.CreateFCmpOGT(Q, Ax)));
+    if (R == Rnd::Nearest)
+      OddV = B.CreateAnd(Int(B.CreateFAdd(At, Mg)), ConstantInt::get(IT, 1));
+    T = Fp(B.CreateOr(Int(At), Sign));
+  }
+  Value *Res = T;
+  if (R == Rnd::Floor || R == Rnd::Ceil) {
+    bool Fl = R == Rnd::Floor;
+    Value *L = V, *Rt = T;
+    if (OptDbgFpMut == 5) { // MUTATION TEST ONLY (the fence keeps the optimizer from undoing it)
+      L = B.CreateIntrinsic(Intrinsic::arithmetic_fence, {Ty}, {B.CreateFSub(V, T)});
+      Rt = Constant::getNullValue(Ty);
+    }
+    Value *Adj = OneIf(Fl ? B.CreateFCmpOLT(L, Rt) : B.CreateFCmpOGT(L, Rt));
+    Res = Fl ? B.CreateFSub(T, Adj) : B.CreateFAdd(T, Adj);
+  } else if (R != Rnd::Trunc) {
+    auto Abs = [&](Value *A) { return Fp(B.CreateAnd(Int(A), B.CreateNot(SignC))); };
+    Value *At = Abs(T), *D = B.CreateFSub(Ax, At); // the fraction, exact (flushed only far below 0.5)
+    Constant *Half = ConstantFP::get(Ty, 0.5);
+    Value *Up = R == Rnd::Away
+                    ? B.CreateFCmpOGE(D, Half)
+                    : B.CreateOr(B.CreateFCmpOGT(D, Half),
+                                 B.CreateAnd(B.CreateFCmpOEQ(D, Half),
+                                             B.CreateICmpNE(OddV, Constant::getNullValue(IT))));
+    Res = B.CreateFAdd(At, OneIf(Up));
+  }
+  // the result has the sign of V, also when it is zero
+  Value *RI = B.CreateOr(B.CreateAnd(Int(Res), B.CreateNot(SignC)), Sign);
+  Constant *Quiet = ConstantInt::get(IT, APInt::getOneBitSet(W, F32 ? 22 : 51));
+  Value *Big = B.CreateOr(I, B.CreateAnd(B.CreateSExt(B.CreateFCmpUNO(V, V), IT), Quiet));
+  return Fp(B.CreateSelect(Small, RI, Big));
+}
+
+Value *roundStatic(Ctx &X, Value *V, Rnd R) {
+  static const char *Names[] = {"round.nearest", "round.floor", "round.ceil", "round.trunc", "round.away"};
+  return inChunks(X.B, V, V->getType()->getScalarType()->isFloatTy() ? 4 : 2, [&](Value *P) {
+    return exactFP(X.B, X.M, Names[(int)R], P, [&](IRBuilder<> &B, Value *A) { return roundStaticBody(B, A, R); });
+  });
+}
+
+bool lowerAll() {
+  static bool Env = std::getenv("SWAROG_LOWER_ALL") != nullptr;
+  return OptLowerAll || Env;
+}
+
 Value *roundByImm(Ctx &X, unsigned V, Value *Val) {
   IRBuilder<> &B = X.B;
   Intrinsic::ID ID;
   if (V & 4)
     return roundCurrentDirection(X, Val);
+  // with SSE4.1 (vroundps for a target without AVX) LLVM has the instruction
+  if (X.T.has("sse2") && (!X.T.has("sse4.1") || lowerAll()))
+    return roundStatic(X, Val, (Rnd)(V & 3));
   switch (V & 3) {
   case 0: ID = Intrinsic::roundeven; break;
   case 1: ID = Intrinsic::floor; break;
@@ -1342,6 +1479,20 @@ Value *lowerRound(Ctx &X) {
     return nullptr;
   }
   return roundByImm(X, Imm->getZExtValue(), X.arg(0));
+}
+
+// llvm.floor, ceil, trunc, roundeven, rint, nearbyint and round in a function compiled for
+// SSE4.1, where the backend would have used roundps/roundpd.
+Value *lowerRoundGeneric(Ctx &X) {
+  Value *V = X.arg(0);
+  switch (cast<CallInst>(X.CI).getIntrinsicID()) {
+  case Intrinsic::floor: return roundStatic(X, V, Rnd::Floor);
+  case Intrinsic::ceil: return roundStatic(X, V, Rnd::Ceil);
+  case Intrinsic::trunc: return roundStatic(X, V, Rnd::Trunc);
+  case Intrinsic::roundeven: return roundStatic(X, V, Rnd::Nearest);
+  case Intrinsic::round: return roundStatic(X, V, Rnd::Away);
+  default: return roundCurrentDirection(X, V); // rint, nearbyint
+  }
 }
 
 Value *lowerCvtPs2Dq256(Ctx &X) {
@@ -1421,6 +1572,14 @@ Value *cvtPs2PhInt(IRBuilder<> &B, Value *A, Value *Mode) {
   return B.CreateTrunc(R, vty(B.getInt16Ty(), N));
 }
 
+Value *readMxcsr(Ctx &X) {
+  Function *F = X.CI.getFunction();
+  IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+  AllocaInst *Slot = EB.CreateAlloca(X.B.getInt32Ty(), nullptr, "swarog.mxcsr");
+  X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse_stmxcsr), {Slot});
+  return X.B.CreateLoad(X.B.getInt32Ty(), Slot);
+}
+
 Value *lowerCvtPs2Ph(Ctx &X) {
   IRBuilder<> &B = X.B;
   uint64_t Imm;
@@ -1433,12 +1592,7 @@ Value *lowerCvtPs2Ph(Ctx &X) {
       X.Err = "vcvtps2ph imm8 bit 2 (rounding from MXCSR.RC) needs MXCSR, and the target has no SSE";
       return nullptr;
     }
-    Function *F = X.CI.getFunction();
-    IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
-    AllocaInst *Slot = EB.CreateAlloca(B.getInt32Ty(), nullptr, "swarog.mxcsr");
-    B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse_stmxcsr), {Slot});
-    Value *Csr = B.CreateLoad(B.getInt32Ty(), Slot);
-    Mode = B.CreateAnd(B.CreateLShr(Csr, 13), 3);
+    Mode = B.CreateAnd(B.CreateLShr(readMxcsr(X), 13), 3);
     if (OptDbgFpMut == 3)
       Mode = B.getInt32(0);
   } else {
@@ -1451,6 +1605,93 @@ Value *lowerCvtPs2Ph(Ctx &X) {
     return I;
   SmallVector<int, 8> M = {0, 1, 2, 3, 4, 4, 4, 4};
   return shuf(B, I, Constant::getNullValue(I->getType()), M);
+}
+
+// fptrunc float to half in a function compiled for F16C: vcvtps2ph with imm 4, i.e.
+// MXCSR.RC; like the instruction it reads a denormal input as zero when MXCSR.DAZ is set.
+// Without this LLVM calls __truncsfhf2 (compiler-rt / libgcc) per element.
+Value *lowerFpTruncHalf(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *Csr = readMxcsr(X), *V = X.arg(0);
+  Value *Mode = B.CreateAnd(B.CreateLShr(Csr, 13), 3);
+  Value *Daz = B.CreateICmpNE(B.CreateAnd(Csr, 0x40), B.getInt32(0));
+  if (OptDbgFpMut == 8)
+    Daz = B.getFalse();
+  Value *R = inChunks(B, V, 4, [&](Value *P) {
+    auto *IT = vty(B.getInt32Ty(), 4);
+    Value *I = B.CreateBitCast(P, IT);
+    Value *Den = B.CreateICmpEQ(B.CreateAnd(I, ConstantInt::get(IT, 0x7F800000)), Constant::getNullValue(IT));
+    Value *Z = B.CreateAnd(Den, B.CreateVectorSplat(4, Daz));
+    I = B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I);
+    return cvtPs2PhInt(B, B.CreateBitCast(I, P->getType()), Mode);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// fpext of half in a function compiled for F16C: vcvtph2ps, exact for every input. A
+// signalling NaN is quieted; a denormal half gives its (normal) value whatever DAZ and FTZ are.
+// Without this LLVM calls __extendhfsf2 (compiler-rt / libgcc) per element.
+Value *halfToFloat4(IRBuilder<> &B, Value *H) { // <4 x i16>
+  auto *IT = vty(B.getInt32Ty(), 4);
+  Type *FT = vty(B.getFloatTy(), 4);
+  auto C = [&](uint32_t V) { return ConstantInt::get(IT, V); };
+  Value *U = B.CreateZExt(H, IT), *Em = B.CreateAnd(U, C(0x7FFF));
+  Value *Sign = B.CreateShl(B.CreateAnd(U, C(0x8000)), C(16));
+  // normal: exponent bias 15 -> 127; exponent field 31 (inf, NaN) -> 255
+  Value *Max = B.CreateSExt(B.CreateICmpSGT(Em, C(0x7BFF)), IT);
+  Value *Nm = B.CreateAdd(B.CreateAdd(B.CreateShl(Em, C(13)), C(112u << 23)), B.CreateAnd(Max, C(112u << 23)));
+  if (OptDbgFpMut != 7)
+    Nm = B.CreateOr(Nm, B.CreateAnd(B.CreateSExt(B.CreateICmpSGT(Em, C(0x7C00)), IT), C(0x400000)));
+  // denormal or zero: m * 2^-24, an exact product of two normal numbers (or +0)
+  Value *Dn = B.CreateFMul(B.CreateSIToFP(Em, FT), ConstantFP::get(FT, 0x1p-24));
+  Value *R = B.CreateSelect(B.CreateICmpSLT(Em, C(0x400)), B.CreateBitCast(Dn, IT), Nm);
+  return B.CreateBitCast(B.CreateOr(R, Sign), FT);
+}
+
+Value *lowerFpExtHalf(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *V = X.arg(0);
+  Type *IT = B.getInt16Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(V->getType()))
+    IT = vty(IT, VT->getNumElements());
+  Value *R = inChunks(B, B.CreateBitCast(V, IT), 4, [&](Value *P) { return halfToFloat4(B, P); });
+  return B.CreateFPExt(R, X.CI.getType()); // no-op for float; double: cvtps2pd, exact
+}
+
+// Arithmetic, compares and integer conversions written directly on half: the backend does
+// them in float with a conversion before and after. Writes these conversions out, so that the
+// two rules above see them.
+void expandHalfOps(Function &F) {
+  SmallVector<Instruction *, 8> Ops;
+  auto IsHalf = [](Type *T) { return T->getScalarType()->isHalfTy(); };
+  for (BasicBlock &BB : F)
+    for (Instruction &I : BB)
+      if ((isa<BinaryOperator, SIToFPInst, UIToFPInst>(I) && IsHalf(I.getType())) ||
+          (isa<FCmpInst, FPToSIInst, FPToUIInst>(I) && IsHalf(I.getOperand(0)->getType())))
+        Ops.push_back(&I);
+  for (Instruction *I : Ops) {
+    IRBuilder<> B(I);
+    auto Float = [&](Type *T) -> Type * {
+      auto *VT = dyn_cast<FixedVectorType>(T);
+      return VT ? (Type *)vty(B.getFloatTy(), VT->getNumElements()) : B.getFloatTy();
+    };
+    auto Ext = [&](unsigned K) { return B.CreateFPExt(I->getOperand(K), Float(I->getOperand(K)->getType())); };
+    Value *R;
+    if (auto *Bo = dyn_cast<BinaryOperator>(I))
+      R = B.CreateBinOp(Bo->getOpcode(), Ext(0), Ext(1));
+    else if (auto *Cm = dyn_cast<FCmpInst>(I))
+      R = B.CreateFCmp(Cm->getPredicate(), Ext(0), Ext(1));
+    else if (isa<FPToSIInst, FPToUIInst>(I))
+      R = B.CreateCast(cast<CastInst>(I)->getOpcode(), Ext(0), I->getType());
+    else
+      R = B.CreateCast(cast<CastInst>(I)->getOpcode(), I->getOperand(0), Float(I->getType()));
+    if (auto *RI = dyn_cast<Instruction>(R); RI && isa<FPMathOperator>(RI) && isa<FPMathOperator>(I))
+      RI->copyFastMathFlags(I);
+    if (IsHalf(I->getType()))
+      R = B.CreateFPTrunc(R, I->getType());
+    I->replaceAllUsesWith(R);
+    I->eraseFromParent();
+  }
 }
 
 // cmpps/cmppd/cmpss/cmpsd with the AVX predicate immediate (SDM Vol. 2A CMPPS,
@@ -2719,19 +2960,47 @@ const Rule *classify(StringRef Name) {
   return nullptr;
 }
 
+// Two instructions have rules as well, under names in the style of an intrinsic.
+const char *halfKey(const Instruction &I) {
+  if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
+    return "llvm.fpext.half";
+  // double to half is a library call (__truncdfhf2) with F16C, too
+  if (isa<FPTruncInst>(I) && I.getType()->getScalarType()->isHalfTy() &&
+      I.getOperand(0)->getType()->getScalarType()->isFloatTy())
+    return "llvm.fptrunc.half";
+  return nullptr;
+}
+
 // The rule for a call of a generic intrinsic that must be lowered, else null. These are
 // legal on every target, so the pass touches only the calls whose LLVM expansion would be
 // wrong or slow, and only if the target lacks the feature (or everything is lowered):
 //  * llvm.fma / llvm.fmuladd in a function compiled for FMA (there it would be vfmadd*)
 //  * LLVM 23+ llvm.pdep / llvm.pext on i32 / i64; other types are left to LLVM
-const Rule *genericRule(const CallInst &CI, const TargetInfo &T, bool HadFMA, bool LowerAll) {
-  Intrinsic::ID ID = CI.getCalledFunction()->getIntrinsicID();
+//  * llvm.floor & co. on float / double in a function compiled for SSE4.1, and fpext /
+//    fptrunc of half in one compiled for F16C (else a libm / compiler-rt call per element).
+//    Without SSE2 they are left to LLVM. Had(f): was the function compiled for feature f?
+const Rule *genericRule(const Instruction &I, const TargetInfo &T, bool HadFMA, bool LowerAll,
+                        function_ref<bool(StringRef)> Had) {
+  if (const char *Key = halfKey(I)) {
+    const Rule *R = classify(Key);
+    return R && T.has("sse2") && Had(R->Feature) && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
+  }
+  auto *CI = dyn_cast<CallInst>(&I);
+  if (!CI || !CI->getCalledFunction())
+    return nullptr;
+  Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
   const Rule *R = ID == Intrinsic::not_intrinsic ? nullptr : classify(Intrinsic::getBaseName(ID));
   if (!R || (featuresOK(T, R->Feature) && !LowerAll))
     return nullptr;
-  bool Applies = ID == Intrinsic::fma || ID == Intrinsic::fmuladd
-                     ? HadFMA
-                     : CI.getType()->isIntegerTy(32) || CI.getType()->isIntegerTy(64);
+  Type *Ty = I.getType(), *El = Ty->getScalarType();
+  bool Applies;
+  if (ID == Intrinsic::fma || ID == Intrinsic::fmuladd)
+    Applies = HadFMA;
+  else if (El->isFloatingPointTy())
+    Applies = (El->isFloatTy() || El->isDoubleTy()) && !isa<ScalableVectorType>(Ty) && T.has("sse2") &&
+              Had(R->Feature);
+  else
+    Applies = Ty->isIntegerTy(32) || Ty->isIntegerTy(64);
   return Applies ? R : nullptr;
 }
 
@@ -3047,7 +3316,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return false;
     };
     for (const Rule &R : ExactRules)
-      if (!Used.count(&R) && !Generic.count(R.Match))
+      if (!Used.count(&R) && !Generic.count(R.Match) && !StringRef(R.Match).ends_with(".half"))
         errs() << "swarog-classes: table key matches no LLVM intrinsic: " << R.Match << "\n";
     for (const Rule &R : PrefixRules)
       if (!Used.count(&R) && !Overload(R.Match))
@@ -3100,7 +3369,24 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         ReportDir = E;
     Report Rep;
     Rep.On = !ReportDir.empty();
-    std::map<std::string, TargetInfo> EffCache;
+    std::map<std::string, TargetInfo> EffCache, HadCache;
+    // What the function was compiled for: its target-cpu and target-features.
+    auto CompiledFor = [&](const Function &F, const FnFeatures &FF) -> const TargetInfo & {
+      StringRef Cpu = F.getFnAttribute("target-cpu").getValueAsString();
+      std::string Fs;
+      for (bool Neg : {false, true})
+        for (const std::string &N : Neg ? FF.Neg : FF.Pos)
+          if (Known.count(N) && N != "rdtscp")
+            Fs += (Fs.empty() ? "" : ",") + std::string(Neg ? "-" : "+") + N;
+      auto [It, New] = HadCache.try_emplace(Cpu.str() + "|" + Fs);
+      if (New) {
+        Triple TT(M.getTargetTriple());
+        if (TT.getArch() != Triple::x86 && TT.getArch() != Triple::x86_64)
+          TT = Triple("x86_64-unknown-linux-gnu");
+        targetFromMC(It->second, x86CpuKnown(Cpu, TT) ? Cpu : "generic", Fs, TT, nullptr);
+      }
+      return It->second;
+    };
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
 
@@ -3119,7 +3405,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       FnFeatures FF = parseFnFeatures(F);
       // compiled for FMA3 (AVX512F implies it): llvm.fma there would be vfmadd*
       bool HadFMA = llvm::is_contained(FF.Pos, "fma") || llvm::is_contained(FF.Pos, "avx512f");
-      bool LowerAllNow = OptLowerAll || std::getenv("SWAROG_LOWER_ALL");
+      bool LowerAllNow = lowerAll();
       // Effective target of THIS function: the target CPU minus the function's
       // own negations (-mno-sse, ...), so a lowering never picks a rung the
       // function was compiled without.
@@ -3140,26 +3426,35 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         TFp = &Itf->second;
       }
       const TargetInfo &TF = *TFp;
-      SmallVector<CallInst *, 16> Calls;
+      auto Had = [&](StringRef Fe) { return CompiledFor(F, FF).has(Fe); };
+      if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
+          llvm::any_of(instructions(F), [](const Instruction &I) {
+            return I.getType()->getScalarType()->isHalfTy() ||
+                   (I.getNumOperands() && I.getOperand(0)->getType()->getScalarType()->isHalfTy());
+          }) && Had("f16c"))
+        expandHalfOps(F);
+      SmallVector<Instruction *, 16> Calls;
       for (BasicBlock &BB : F)
-        for (Instruction &I : BB)
-          if (auto *CI = dyn_cast<CallInst>(&I))
-            if (Function *Callee = CI->getCalledFunction())
-              if (Callee->getName().starts_with("llvm.x86.") ||
-                  genericRule(*CI, TF, HadFMA, LowerAllNow))
-                Calls.push_back(CI);
-      for (CallInst *CI : Calls) {
-        Function *Callee = CI->getCalledFunction();
+        for (Instruction &I : BB) {
+          auto *CI = dyn_cast<CallInst>(&I);
+          Function *Callee = CI ? CI->getCalledFunction() : nullptr;
+          if ((Callee && Callee->getName().starts_with("llvm.x86.")) ||
+              genericRule(I, TF, HadFMA, LowerAllNow, Had))
+            Calls.push_back(&I);
+        }
+      for (Instruction *CI : Calls) {
+        auto *Call = dyn_cast<CallInst>(CI);
+        Function *Callee = Call ? Call->getCalledFunction() : nullptr;
         IRBuilder<> B(CI);
-        StringRef Full = Callee->getName();
+        StringRef Full = Callee ? Callee->getName() : StringRef(halfKey(*CI));
         // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
         // AVX512ER/PF since 19) parses as a plain external function: never keep it.
-        if (Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
+        if (Callee && Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
           Fail(Full, F, "not an intrinsic of LLVM " LLVM_VERSION_STRING
                         " (removed from this LLVM and not auto-upgraded)");
           continue;
         }
-        const Rule *G = genericRule(*CI, TF, HadFMA, LowerAllNow);
+        const Rule *G = genericRule(*CI, TF, HadFMA, LowerAllNow, Had);
         const Rule *R = G ? G : classify(Full);
         if (!R) {
           Fail(Full, F, "unclassified x86 intrinsic (not in the SWARog classification table)");
@@ -3167,7 +3462,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         std::string Need = featureOf(Full, R);
         if (R->OperandFeature)
-          if (const char *Extra = R->OperandFeature(*CI); *Extra)
+          if (const char *Extra = R->OperandFeature(*Call); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
         if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
           Rep.add(F, Full, "native");

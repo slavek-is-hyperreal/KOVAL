@@ -6,6 +6,7 @@
 #  1. keep +sse4.1/+popcnt (hidden pass option) -> the ISA check must FAIL
 #  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
 #  ...
+#  34-38. rounding and half conversions (33 is the number of the support matrix check)
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
@@ -216,12 +217,13 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   $CLANG -O2 $FPFE -DFMA_ASM_ORACLE "$HERE/fp_equiv.c" -o fpm.oracle &&
   prlimit --core=0 "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
   $CLANG -O2 $FPFE -S -emit-llvm "$HERE/fp_equiv.c" -o fpm.ll
+  FPN=fpm
   mutate_fp() { # opt flags...
-    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" fpm.ll -o fpm.bc 2> /dev/null &&
-    $CLANG -O2 fpm.bc -o fpm.bin -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -mrm -- ./fpm.bin > fpm.out 2>/dev/null
-    DIFFS=$(diff fpm.oracle.out fpm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
-    [ -s fpm.out ] && [ -z "$DIFFS" ] && cmp -s fpm.oracle.out fpm.out
+    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" $FPN.ll -o $FPN.bc 2> /dev/null &&
+    $CLANG -O2 $FPN.bc -o $FPN.bin -lm 2> /dev/null || return 2
+    prlimit --core=0 "$SDE" -mrm -- ./$FPN.bin > $FPN.out 2>/dev/null
+    DIFFS=$(diff $FPN.oracle.out $FPN.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s $FPN.out ] && [ -z "$DIFFS" ] && cmp -s $FPN.oracle.out $FPN.out
   }
   if mutate_fp; then echo "fp control: core2 lowering equals the oracle (ok)"; else echo "fp control FAILED: $DIFFS"; fail=1; fi
   # expect_fmut <label> <allowed-regex> <must-differ-regex> <opt flags...>
@@ -264,7 +266,30 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma odd step" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=8
   echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
-else echo "== mutations 19-30 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+  # rounding and half <-> float (round_equiv.c), same method
+  FPN=rnm
+  $CLANG -O2 -mavx -mf16c "$HERE/round_equiv.c" -o rnm.oracle &&
+  prlimit --core=0 "$SDE" -hsw -- ./rnm.oracle > rnm.oracle.out 2>/dev/null
+  $CLANG -O2 -mavx -mf16c -S -emit-llvm "$HERE/round_equiv.c" -o rnm.ll
+  if mutate_fp; then echo "round control: core2 lowering equals the oracle (ok)"; else echo "round control FAILED: $DIFFS"; fail=1; fi
+  echo "== mutation 34: floor/ceil compare x - trunc(x) with 0 (a denormal x is flushed under FTZ)"
+  expect_fmut "round ftz" '^([ps][sd](256)?_[12]|(floor|ceil)_v?[0-9]?f[0-9]+)_ftz$' '^ps_1_ftz$' -swarog-debug-fp-mutation=5
+  echo "== mutation 35: f32 rounding truncates with cvtps2dq instead of cvttps2dq"
+  expect_fmut "round cvtps2dq" '^([ps]s(256)?_[0-3]|(floor|ceil|trunc|roundeven|round)_(f32|v[38]f32))_' '^ps_3_rc2$' -swarog-debug-fp-mutation=6
+  echo "== mutation 36: half to float does not quiet a signalling NaN"
+  expect_fmut "half snan" '^(ph2ps(256)?|sh2ss|h2d)_' '^ph2ps_rc0$' -swarog-debug-fp-mutation=7
+  echo "== mutation 37: float to half ignores MXCSR.DAZ"
+  expect_fmut "half daz" '^(f2h(_v[48])?|h_ops)_(daz|dazftz|all)$' '^f2h_all$' -swarog-debug-fp-mutation=8
+  echo "== mutation 38: the rules for floor & co. / half removed: library calls appear"
+  $CLANG -O2 -mavx -mf16c -c "$HERE/round_equiv.c" -o rnm.native.o
+  new_syms() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" rnm.ll -o rns.bc 2> /dev/null &&
+    $CLANG -O2 -c rns.bc -o rns.o 2> /dev/null || return 2; "$HERE/check-new-symbols.sh" rnm.native.o rns.o; }
+  if new_syms; then echo "control: no new undefined symbol (ok)"; else echo "control FAILED"; fail=1; fi
+  for m in generic.round:floorf generic.half-to-float:__extendhfsf2 generic.float-to-half:__truncsfhf2; do
+    if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
+    else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
+  done
+else echo "== mutations 19-30, 34-38 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 # ---- rule files: a plugin built from a changed copy of rules/ ------------------------------------
 # build_mutant <name> <file> <sed expression>: sets MUTANT to the plugin

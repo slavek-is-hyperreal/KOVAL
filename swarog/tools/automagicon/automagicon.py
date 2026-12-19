@@ -32,7 +32,7 @@ SHIFT = {"shl": "ShKind::Shl", "lshr": "ShKind::LShr", "ashr": "ShKind::AShr"}
 UNSIGNED = {"signed": "false", "unsigned": "true"}
 PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 lowerPavg lowerPermVar
   lowerMovmsk lowerPsad lowerPmulhrsw lowerMpsadbw lowerPblendvb lowerMaskLoad lowerMaskStore lowerGather
-  lowerRound lowerRoundScalar lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
+  lowerRound lowerRoundScalar lowerRoundGeneric lowerFpExtHalf lowerFpTruncHalf lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
   lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
   lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
   lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerClflush lowerZero lowerNop""".split()
@@ -331,6 +331,9 @@ def check_oracles(rules, script):
 def cover(rules, major, oracle, ir):
     with open(ir, encoding="utf-8", errors="replace") as f:
         called = set(re.findall(r"call [^\n]*?@(llvm\.[A-Za-z0-9._]+)\(", f.read()))
+        f.seek(0)
+        # rules for instructions (docs/rules.md)
+        called |= {"llvm.%s.half" % op for op in re.findall(r"= (fpext|fptrunc) (?=[^\n]*half)", f.read())}
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
