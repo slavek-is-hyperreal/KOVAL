@@ -77,6 +77,7 @@ from a less specific one.
 | The oracle's program really calls the rule's intrinsics | every `group_equiv` test (`automagicon.py cover`) |
 | Every intrinsic of this LLVM has a rule, every rule decides at least one, feature names exist | `ctest -R swarog-table` |
 | The tests notice a wrong rule (feature spec, argument) | mutations 31 and 32 of `test/run-mutation.sh` |
+| The support matrix is up to date | `ctest -R swarog-rules`, `ctest -R swarog-matrix` (below) |
 | The server's `OPT_INS` and `docs/koval-toml.md` list exactly the opt-in keys | `cargo test` (`server/src/swarog.rs`) |
 
 ## Adding a rule
@@ -91,7 +92,66 @@ from a less specific one.
 3. Add the rule to the file of its family. Check the feature spec against the SDM
    (`tools/doccheck`) and the backend (`tools/llvm-port/verify-features.sh`).
 4. Add the test that is its oracle, and name it.
-5. Build and run `ctest` for every supported LLVM major.
+5. Build and run `ctest` for every supported LLVM major, and update the support
+   matrix (below).
 
 A new opt-in key also goes into `OPT_INS` (`server/src/swarog.rs`) and
 `docs/koval-toml.md`; `cargo test` fails until it does.
+
+## Support matrix
+
+[support-matrix.md](support-matrix.md) says what SWARog does with every x86
+intrinsic on every rung (target CPU of the tests) in every tested LLVM major.
+`tools/automagicon/matrix.py` generates it; nothing in it is typed by hand:
+
+| Part | Source |
+|---|---|
+| Intrinsics of an LLVM major, feature set of a rung, decision per cell | the pass itself: `opt -swarog-list-cells -swarog-target-cpu=<cpu>` |
+| Rungs, test configurations | the `group_equiv` calls of `test/run-tests.sh` |
+| Rule, opt-in key, oracle | `rules/*.automagicon` |
+| Evidence | every `group_equiv` test writes, per rung, whether the output was that of the oracle and which intrinsics the pass lowered in the program (its report). |
+
+A cell is `lowered` only if a test that the rule names as oracle lowered the
+intrinsic on that rung and passed; otherwise it is `untested`. Settings that
+replace the default lowering (`SWAROG_ALLOW`, `SWAROG_FMA_IMPL`) and tests without
+an oracle program (`optin`, `tzcnt`, `ct`) are no evidence. Evidence carries the
+hash of the plugin and of the test source, so results of another build are refused.
+
+The machine-readable data is committed, one file per LLVM major,
+`matrix/llvm<major>.json`:
+
+- One build has one LLVM, so the summary over all majors needs the results of the
+  others; and only a run with Intel SDE can produce them, which CI and image
+  builds do not have.
+- One line per intrinsic and sorted names keep the diff to the lines of the
+  changed rule (about 0.8 MB in total, 30 kB compressed in git).
+
+### Checks and update
+
+| Check | Needs |
+|---|---|
+| `ctest -R swarog-rules`: the JSON files agree with the rule files, every tested cell names a rung of an oracle, the Markdown is what the JSON files give | nothing |
+| `ctest -R swarog-matrix`, after the equivalence groups: the JSON file of this LLVM is what the plugin and the tests give | LLVM; without SDE it compares everything except the test results |
+
+After a change of a rule, a rung or a test, for every LLVM major:
+
+```bash
+SWAROG_MATRIX_UPDATE=1 ctest --test-dir build-llvm19 -R 'swarog-(equiv|sse4|bmi|crypto|fp|matrix)'
+```
+
+### A new LLVM major
+
+`drift` compares the intrinsics of an LLVM with the rules before anything is built
+for it: names that are new (and the rule whose prefix takes them, which may be
+wrong for them), names that are gone, names without a rule, and rules without a
+name. It exits with 1 for the last two.
+
+```bash
+for p in "" -intrinsic-prefix=x86; do
+  llvm-tblgen -gen-intrinsic-enums $p -I $LLVM/include $LLVM/include/llvm/IR/Intrinsics.td
+done > names.txt
+python3 swarog/tools/automagicon/matrix.py drift --llvm 24 --names names.txt
+```
+
+`ctest` of a build for a major without a committed file prints the same comparison
+and fails.

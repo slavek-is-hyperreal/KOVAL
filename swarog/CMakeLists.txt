@@ -68,11 +68,13 @@ enable_testing()
 set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
 set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}"
     "LLVM_BIN=${SWAROG_LLVM_BIN}" "LLVM_MAJOR=${LLVM_VERSION_MAJOR}")
-foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp)
+foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix)
   add_test(NAME swarog-${g}
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
 endforeach()
+# the support matrix is checked against the results of the equivalence groups
+set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;swarog-bmi;swarog-crypto;swarog-fp")
 add_test(NAME swarog-rules
          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_rules.py)
 add_test(NAME swarog-mutation

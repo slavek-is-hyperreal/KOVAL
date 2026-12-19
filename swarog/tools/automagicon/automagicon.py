@@ -57,7 +57,7 @@ FUNCTIONS.update({
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
 SPLIT_RE = re.compile(r"llvm\.(x86\.[a-z0-9.]+)")
-# 'requires_operand': const char *f(const CallInst &)
+# 'requires_operand': const char *f(const CallInst *)
 OPERAND_FUNCTIONS = ("sseCmpPredicate",)
 
 

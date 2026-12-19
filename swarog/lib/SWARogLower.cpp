@@ -146,6 +146,12 @@ static cl::opt<bool> OptListTable(
     "swarog-list-table",
     cl::desc("Print the key of every lowering-table entry and exit"),
     cl::init(false));
+static cl::opt<bool> OptListCells(
+    "swarog-list-cells",
+    cl::desc("Print what the pass does with every intrinsic on the target CPU (input of the "
+             "support matrix, tools/automagicon/matrix.py) and exit: 'swarog-target: <cpu> "
+             "<features>', then 'swarog-cell: <name> <rule> <feature spec> <decision>'"),
+    cl::init(false));
 static cl::opt<unsigned> OptDbgCrcPoly(
     "swarog-debug-crc-poly", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: CRC32C polynomial (default 0x82F63B78)"),
@@ -420,7 +426,8 @@ struct Rule {
   Action A;
   const char *Feature;       // feature spec that makes the intrinsic legal ("" = always)
   const char *NarrowFeature; // instead of Feature for 128/256-bit forms, or null
-  const char *(*OperandFeature)(const CallInst &); // one more feature by operand, or null
+  // One more feature by operand, or null. For a null call: the feature it may ask for.
+  const char *(*OperandFeature)(const CallInst *);
   const char *Key;    // opt-in key ("" = none)
   const char *Reason; // Error, or what the opt-in costs
   Value *(*Fn)(Ctx &);
@@ -485,8 +492,10 @@ std::string featureOf(StringRef Name, const Rule *R) {
 // requires_operand: the SSE cmpps/cmppd/cmpss/cmpsd encodings take a 3-bit predicate;
 // predicates 8..31 exist only in the VEX encoding (SDM Vol. 2A CMPPS, Table 3-1), so
 // they need AVX. Without AVX the backend silently used imm[2:0] (EQ_UQ became EQ_OQ, ...).
-const char *sseCmpPredicate(const CallInst &CI) {
-  auto *C = dyn_cast<ConstantInt>(CI.getArgOperand(2));
+const char *sseCmpPredicate(const CallInst *CI) {
+  if (!CI)
+    return "avx";
+  auto *C = dyn_cast<ConstantInt>(CI->getArgOperand(2));
   if (OptDbgFpMut == 2)
     return "";
   return !C || (C->getZExtValue() & 0x18) ? "avx" : "";
@@ -2988,6 +2997,44 @@ struct SWARogCtCheckPass : PassInfoMixin<SWARogCtCheckPass> {
 };
 
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
+  // One line per intrinsic of this LLVM: every llvm.x86.*, the generic intrinsics that have
+  // a rule, and the overloads that a rule names separately (mask.compress.v16i8 needs
+  // VBMI2, mask.compress AVX512F). Decisions as in run(), for a function compiled with the
+  // needed feature: native, operand (native or lowered, depending on an immediate), lower,
+  // opt-in, error (a rule forbids a lowering), none (no lowering exists, or no rule).
+  void listCells(const TargetInfo &T) {
+    std::set<std::string> Names;
+    StringSet<> Overloaded;
+    for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
+      StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
+      if (N.starts_with("llvm.x86.") || classify(N))
+        Names.insert(N.str());
+      if (Intrinsic::isOverloaded((Intrinsic::ID)ID))
+        Overloaded.insert(N);
+    }
+    auto AddOverload = [&](const Rule &R) {
+      for (StringRef N = R.Match; N.contains('.');) {
+        N = N.rsplit('.').first;
+        if (Overloaded.count(N))
+          Names.insert(R.Match);
+      }
+    };
+    llvm::for_each(ExactRules, AddOverload);
+    llvm::for_each(PrefixRules, AddOverload);
+    errs() << "swarog-target: " << T.CPU << " " << join(T.Sorted, ",") << "\n";
+    for (const std::string &N : Names) {
+      const Rule *R = classify(N);
+      std::string Spec = featureOf(N, R);
+      const char *D = "none";
+      if (R && featuresOK(T, Spec))
+        D = R->OperandFeature && !featuresOK(T, R->OperandFeature(nullptr)) ? "operand" : "native";
+      else if (R && R->A != Action::Native)
+        D = R->A == Action::Lower ? "lower" : R->A == Action::OptIn ? "opt-in" : "error";
+      errs() << "swarog-cell: " << N << " " << (R ? R->Id : "-") << " " << (Spec.empty() ? "-" : Spec)
+             << " " << D << "\n";
+    }
+  }
+
   // Print the class of every LLVM x86 intrinsic and check the table itself.
   void listClasses(const TargetInfo &T, const StringSet<> &Known) {
     std::map<std::string, unsigned> Count;
@@ -3093,6 +3140,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
       return PreservedAnalyses::all();
     }
+    if (OptListCells) {
+      listCells(T);
+      return PreservedAnalyses::all();
+    }
     bool Changed = false;
     std::string ReportDir = OptReport;
     if (ReportDir.empty())
@@ -3167,7 +3218,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         std::string Need = featureOf(Full, R);
         if (R->OperandFeature)
-          if (const char *Extra = R->OperandFeature(*CI); *Extra)
+          if (const char *Extra = R->OperandFeature(CI); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
         if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
           Rep.add(F, Full, "native");

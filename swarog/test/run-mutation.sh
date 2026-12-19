@@ -7,6 +7,7 @@
 #  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
 #  ...
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
+#  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
 set -u
@@ -284,6 +285,12 @@ if build_mutant rules31 sse.automagicon 's/"requires": "crc32"/"requires": "sse4
   if [ "$(echo "$m31" | grep -c -E '^table/(feature sse42.crc32.32.8 |crc32 on [+]sse4.2 without [+]crc32)')" = 2 ] && [ "$(echo "$m31" | wc -l)" = 2 ]; then
     echo "detected by test group table:"; echo "$m31" | sed 's/^/  /'
   else echo "MUTATION NOT DETECTED, or unexpected failures: $m31"; fail=1; fi
+  echo "== mutation 33: the plugin of mutation 31 against the committed support matrix"
+  check_matrix() { python3 -I "$ROOT/tools/automagicon/matrix.py" --rules "$1" check --llvm "$LLVM_MAJOR" --opt "$OPT" --plugin "$2"; }
+  if check_matrix "$ROOT/rules" "$PLUGIN" > m33.txt 2>&1; then echo "control: the matrix is up to date (ok)"; else echo "control FAILED: $(tail -3 m33.txt)"; fail=1; fi
+  if check_matrix "$(dirname "$MUTANT")/../rules" "$MUTANT" > m33.txt 2>&1; then echo "MUTATION NOT DETECTED"; fail=1
+  elif [ "$(grep -c '^stale: llvm.x86.sse42.crc32.*requires: committed "crc32", now "sse4.2"' m33.txt)" = 4 ]; then echo "detected: $(head -1 m33.txt)"
+  else echo "UNEXPECTED output of the matrix check: $(head -3 m33.txt)"; fail=1; fi
 fi
 if [ $CHK = 1 ]; then
   echo "== mutation 32: rule file with a swapped signedness argument (sse41.packusdw saturates as signed)"

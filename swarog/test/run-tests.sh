@@ -10,7 +10,8 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix
+#   SWAROG_MATRIX_UPDATE=1  the group matrix writes the support matrix instead of checking it
 #
 # Test groups are data driven. To add a stage, add a group function and one
 # line to GROUP_TABLE:
@@ -32,7 +33,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -44,6 +45,7 @@ export SDE_DIR
 CHECKISA=$ROOT/tools/check-isa.sh
 SCAN=$ROOT/tools/scan-asm.sh
 AUTOMAGICON=$ROOT/tools/automagicon/automagicon.py
+MATRIX=$ROOT/tools/automagicon/matrix.py
 
 TOTAL=0; FAILS=0; SKIPPED=0
 ok()   { TOTAL=$((TOTAL+1)); printf '  %-58s PASS\n' "$1"; }
@@ -76,6 +78,13 @@ expect_error() {
 group_equiv() {
   local gname=$1 src=$2 FE=$3 oracle=$4; shift 4
   local RUNGS=("$@")
+  # Evidence for the support matrix (tools/automagicon/matrix.py): the rungs of this test and,
+  # per rung that ran, its result and what the pass did with every intrinsic of the program.
+  # It names the plugin and the source it was made with, so old evidence is never taken.
+  local EV="$WORK/evidence/$GROUP.$gname" R
+  mkdir -p "$WORK/evidence"
+  { printf 'made\t%s\t%s\t%s\n' "$(sha256sum < "$PLUGIN" | cut -d' ' -f1)" "$(basename "$src")" "$(sha256sum < "$src" | cut -d' ' -f1)"
+    for R in "${RUNGS[@]}"; do printf 'rung\t%s\n' "${R//|/$'\t'}"; done; } > "$EV"
   # a rule may name this test as its oracle only if the program calls its intrinsics
   # (front-end IR, before any LLVM pass, as the pass sees it)
   if $CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o "$gname.front.ll" 2> "$gname.front.err"; then
@@ -93,7 +102,7 @@ group_equiv() {
   local nx; nx=$(grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)' "$gname.front.ll" 2> /dev/null)
   [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
     bad "equiv/$gname: no llvm.x86.* (or llvm.fma) call left after the front end (folded or generic)"
-  local rungs_used=() R name cpu flags mode
+  local rungs_used=() name cpu flags mode
   for R in "${RUNGS[@]}"; do
     IFS='|' read -r name cpu flags mode <<<"$R"
     local n="$gname.$name"; rungs_used+=("$n")
@@ -101,6 +110,8 @@ group_equiv() {
     local ENVX=(); [[ $name == *lowerall* ]] && ENVX=(SWAROG_LOWER_ALL=1)
     # a rung named *fmaint* forces the integer f32 FMA helper (default with SSE2: round to odd)
     [[ $name == *fmaint* ]] && ENVX+=(SWAROG_FMA_IMPL=int)
+    printf 'env\t%s\t%s\n' "$name" "${ENVX[*]}" >> "$EV"
+    mkdir -p "$n.rep"; rm -f "$n.rep"/*.json; ENVX+=("SWAROG_REPORT=$PWD/$n.rep")
     if [[ "$flags" == *-m32* ]]; then
       # 32-bit: no 32-bit libc development files on the host; compile, then
       # link by hand against the 32-bit runtime libraries with our own _start.
@@ -150,6 +161,13 @@ group_equiv() {
     done; echo
   done < "$gname.oracle.out"
   echo "equiv/$gname checks: $c, failures: $f"
+  for n in "${rungs_used[@]}"; do
+    # passed: the output has exactly the lines of the oracle
+    name=${n#"$gname."}
+    printf 'result\t%s\t%s\n' "$name" "$(cmp -s "$gname.oracle.out" "$n.out" && echo pass || echo fail)" >> "$EV"
+    cat "$n.rep"/*.json 2> /dev/null | grep -o '"intrinsic":"[^"]*","action":"[^"]*"' | sort -u |
+      sed "s/^\"intrinsic\":\"\(.*\)\",\"action\":\"\(.*\)\"\$/call\t$name\t\1\t\2/" >> "$EV"
+  done
   TOTAL=$((TOTAL+c)); FAILS=$((FAILS+f)); EQUIV_CHECKS=$((${EQUIV_CHECKS:-0}+c))
 }
 
@@ -977,12 +995,27 @@ EOS
   else bad "fp/vcvtps2ph imm 1/4 build for core2" "$(head -c 300 $B/ph.err)"; fi
 }
 
+# ---------------------------------------------------------------- matrix group
+# The committed support matrix must be what this plugin and the equivalence groups above (same
+# WORK directory) give. Without SDE there are no results: rules, rungs and decisions only.
+run_matrix() {
+  echo "== matrix: support matrix (matrix/llvm$LLVM_MAJOR.json, docs/support-matrix.md)"
+  local A=(--llvm "$LLVM_MAJOR" --opt "$OPT" --plugin "$PLUGIN" --evidence "$WORK/evidence")
+  if [ "${SWAROG_MATRIX_UPDATE:-}" = 1 ]; then
+    [ $HAVE_SDE = 1 ] || { bad "matrix/update" "needs SDE"; return; }
+    check "matrix/update" python3 -I "$MATRIX" update "${A[@]}"; return
+  fi
+  [ $HAVE_SDE = 1 ] || { A+=(--no-sde); skip "matrix/test results" "SDE unset"; }
+  python3 -I "$MATRIX" check "${A[@]}" 2>&1 | tee matrix.out
+  check "matrix/committed files are up to date" grep -q '^matrix: .* ok$' matrix.out
+}
+
 for g in $GROUPS_RUN; do
   GROUP=$g   # group_equiv: the oracle name of a test is <group>/<name>
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
-    crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;;
+    crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; matrix) run_matrix ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done
