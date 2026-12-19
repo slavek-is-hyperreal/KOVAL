@@ -31,16 +31,16 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 ```bash
 koval-panel pages /srv/koval-panel             # writes panel.thtml
 export OXITERM_APP_TOKEN=$(openssl rand -hex 32)
-KOVAL_URL=http://127.0.0.1:8080 OXITERM_URL=http://127.0.0.1:8081 koval-panel serve   # listens on 127.0.0.1:8090
-OXITERM_APP_SERVER=http://127.0.0.1:8090/events oxiterm-cli serve /srv/koval-panel/panel.thtml --web-port 8081
+KOVAL_URL=http://127.0.0.1:8090 OXITERM_URL=http://127.0.0.1:8081 koval-panel serve   # listens on 127.0.0.1:8092
+OXITERM_APP_SERVER=http://127.0.0.1:8092/events oxiterm-cli serve /srv/koval-panel/panel.thtml --web-port 8081
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KOVAL_URL` | `http://127.0.0.1:8080` | KOVAL server |
+| `KOVAL_URL` | `http://127.0.0.1:8090` | KOVAL server |
 | `OXITERM_URL` | `http://127.0.0.1:8081` | OxiTerm web port (pushes) |
 | `OXITERM_APP_TOKEN` | (required) | shared secret with OxiTerm |
-| `KOVAL_PANEL_LISTEN` | `127.0.0.1:8090` | address of `/events` |
+| `KOVAL_PANEL_LISTEN` | `127.0.0.1:8092` | address of `/events` |
 | `KOVAL_PANEL_CLIENT_ID` | `koval-panel` | Keycloak client (device flow) |
 | `KOVAL_PANEL_CLIENT_SECRET_FILE` | none | secret of that client, when it is confidential |
 

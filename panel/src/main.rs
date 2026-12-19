@@ -51,9 +51,9 @@ async fn serve() -> Result<(), String> {
         f => Some(koval_core::oidc::read_secret_file(f).map_err(|e| e.to_string())?),
     };
     let cfg = Config { client_id: env("KOVAL_PANEL_CLIENT_ID", "koval-panel"), client_secret: secret };
-    let koval = api::Koval::new(&env("KOVAL_URL", "http://127.0.0.1:8080")).map_err(|e| e.to_string())?;
+    let koval = api::Koval::new(&env("KOVAL_URL", "http://127.0.0.1:8090")).map_err(|e| e.to_string())?;
     let oxiterm = api::Oxiterm::new(&env("OXITERM_URL", "http://127.0.0.1:8081"), &token).map_err(|e| e.to_string())?;
-    let listen = env("KOVAL_PANEL_LISTEN", "127.0.0.1:8090");
+    let listen = env("KOVAL_PANEL_LISTEN", "127.0.0.1:8092");
     let l = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("koval-panel: listening on {listen}");
     axum::serve(l, router(Panel::new(cfg, koval, oxiterm), token)).await.map_err(|e| e.to_string())
