@@ -1936,6 +1936,17 @@ fn main() {
             ("warn", &warn_toml, "clock_dependent_failure"),
             ("pass", pass_toml, "pass"),
         ];
+        // The "warn" case also takes the default path of x86 jobs (ISA scan).
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let plan = crate::swarog::plan(
+            crate::swarog::parse_policy("").unwrap(),
+            &hardware,
+            None,
+            &HashMap::new(),
+            None,
+        );
+        assert!(plan.scan);
         for (name, toml_text, want) in cases {
             let policy = crate::timetravel::parse_policy(toml_text).unwrap().expect("[time_travel]");
             let job = Job {
@@ -1943,7 +1954,7 @@ fn main() {
                 token_id: 1,
                 project: "https://example.invalid/y2038".to_string(),
                 git_ref: "main".to_string(),
-                hardware: schema::HardwareProfile::default(),
+                hardware: hardware.clone(),
                 binary: Some("y2038check".to_string()),
                 package: None,
                 target: None,
@@ -1961,7 +1972,7 @@ fn main() {
                 build_config: &build_config,
                 rustflags: "",
                 c_flags: &Default::default(),
-                swarog: None,
+                swarog: (name == "warn").then_some(&plan),
                 cmake_args: &[],
                 source_date_epoch: "1700000000",
                 pgo_merged: None,
@@ -1982,12 +1993,13 @@ fn main() {
                 assert!(log.contains("time does not fit in int32_t"), "{}", log);
                 continue;
             }
-            let (out, _, tt) = res.expect("sandboxed build");
+            let (out, meta, tt) = res.expect("sandboxed build");
             let report = tt.expect("time-travel report");
             eprintln!("[{}] report: {}", name, serde_json::to_string(&report).unwrap());
             assert_eq!(report.verdict, want, "{:?}", report);
             assert!(report.baseline.passed(), "{:?}", report);
             assert!(report.instants[0].passed(), "y2038 (03:14:00) is before the overflow: {:?}", report);
+            assert_eq!(meta.is_some(), name == "warn", "ISA scan metadata");
             if name == "warn" {
                 assert_eq!(report.instants[1].exit_status, 1, "{:?}", report);
                 assert!(report.warnings[0].starts_with("KV-B0007"), "{:?}", report.warnings);
