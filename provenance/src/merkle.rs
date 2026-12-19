@@ -133,7 +133,9 @@ mod tests {
                 assert!(verify_inclusion(&l[i], i as u64, n as u64, &p, &r), "n={n} i={i}");
                 let other = leaf_hash(b"other");
                 assert!(!verify_inclusion(&other, i as u64, n as u64, &p, &r));
-                assert!(!verify_inclusion(&l[i], i as u64, n as u64 + 1, &p, &r));
+                // The tree size alone is not authenticated by the path (for
+                // some (i, n) the same path also fits n + 1); it is bound by
+                // the signed checkpoint, which the bundle verifier compares.
                 if n > 1 {
                     assert!(!verify_inclusion(&l[i], ((i + 1) % n) as u64, n as u64, &p, &r), "n={n} i={i}");
                     let mut bad = p.clone();
