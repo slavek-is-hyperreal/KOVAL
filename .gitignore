@@ -1,6 +1,5 @@
 # Rust
 target/
-Cargo.lock
 
 # Koval Aggregation
 merge_files.py
@@ -12,3 +11,4 @@ koval_docs*.txt
 artifacts/
 data/
 repos/
+__pycache__/

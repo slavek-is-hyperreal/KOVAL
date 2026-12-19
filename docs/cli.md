@@ -2,7 +2,7 @@
 
 **Target Audience:** Developer using koval to manage their build server from the terminal.
 
-Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility provides a lightweight, highly efficient interface to configure server connection details, inspect build histories, register webhook destinations, and administer Bearer tokens.
+Welcome to the command-line interface (CLI) manual for **Koval**! The `koval` terminal utility signs you in (Keycloak), submits and tracks builds, registers webhooks and, for administrators, manages legacy API tokens. It has a human mode and an agent mode (section 9).
 
 ---
 
@@ -28,19 +28,33 @@ sudo cp target/release/koval /usr/local/bin/
 ## 2. Configuration Settings
 
 The CLI tool stores its settings in a local JSON configuration file located at:
-`~/.config/koval/config.json`
+`~/.config/koval/config.json` (override with `KOVAL_CONFIG`)
 
-Before calling any status or administration operations, you must perform a one-time configuration setup to define the base URL of your Koval server and save your developer Bearer token.
+Before calling anything, set the server URL and choose how you authenticate. The default port is 8080 when the server runs directly, 8090 under the systemd service and 8731 in `docker-compose.yml`.
 
 ### A. Set Koval Server Base URL
 ```bash
-koval config set-server http://localhost:8080
+koval config set-server http://127.0.0.1:8090
 ```
 
-### B. Save Developer Bearer Token
+### B. Credentials: which one to use
+
+What the server accepts depends on its `KOVAL_AUTH_MODE` (see [auth-keycloak.md](auth-keycloak.md)):
+
+| Server mode | Keycloak login / service account | Legacy API token |
+|---|---|---|
+| `oidc` (target) | yes | no (only a local break-glass admin token) |
+| `both` (migration) | yes | yes |
+| `legacy` (default until Keycloak is configured) | no | yes |
+
+- **People:** `koval login` (section 7). Your roles (`koval-read`, `koval-build`, `koval-admin`) are managed in Keycloak, not in Koval.
+- **Agents and CI:** a Keycloak service account (`KOVAL_OIDC_CLIENT_ID` + `KOVAL_OIDC_CLIENT_SECRET_FILE`), never an interactive login.
+- **Legacy API token** (servers in `legacy` or `both` mode):
 ```bash
-koval config set-token koval_tkn_default_admin
+koval config set-token <token>
 ```
+
+The CLI needs the Keycloak realm URL in `KOVAL_OIDC_ISSUER` (for example `http://127.0.0.1:8180/realms/koval`); you can store it with `koval config set-issuer <url>`. If neither is set, `koval login` asks the server (`GET /auth/config`) and caches the answer in the config file; see section 7.
 
 ### C. Display Configuration Settings
 ```bash
@@ -48,20 +62,25 @@ koval config show
 ```
 *Expected Output Format:*
 ```text
-Config file: Some("/home/developer/.config/koval/config.json")
-Server URL:  http://localhost:8080
+Config file: /home/developer/.config/koval/config.json
+Server URL:  http://127.0.0.1:8090
 Token:       ********
+OIDC issuer: <not set; discovered from the server on login>
 ```
+`Token` shows `********` when a token is stored, never its value. With a stored or discovered issuer the last line reads `<url> (manual)` or `<url> (discovered)`.
 
 ---
 
 ## 3. Token Administration
 
-Manage developer Bearer tokens authorized to submit build jobs and manage webhook subscriptions.
+Manage **legacy** API tokens. With Keycloak, people and agents do not need these: people sign in, agents use service accounts, and roles come from Keycloak.
 
 > [!IMPORTANT]
-> **Admin Privileges Limitation:**
-> In accordance with personal-use environment parameters, token management commands strictly require your authenticated Bearer token in the configuration settings to correspond directly to the bootstrapped default admin token (`koval_tkn_default_admin`). Subordinate tokens created via these commands do not possess privileges to query or modify token registries.
+> **Who may run these commands:** a caller with admin rights, which is a Keycloak login or service account with the `koval-admin` role, or a legacy token with the admin flag.
+>
+> **They have no effect in `oidc` mode:** tokens created here are rejected there. The only legacy-style token that works in `oidc` mode is the break-glass admin token, which is created locally on the server host (`server admin break-glass`), never through the CLI or the API.
+>
+> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; `token list --include-oidc` shows them (type `keycloak`, state `active` or `blocked`; JSON fields `oidc` and `active`). Deleting such a row with `token delete <id>` blocks that user in Koval; `token restore <id>` unblocks them again (the server records who restored and when). Only Keycloak rows can be restored: a revoked legacy token stays revoked (`KV-U0004`), create a new one. To remove access properly, change the user's roles in Keycloak.
 
 ### A. Create a New Bearer Token
 ```bash
@@ -73,7 +92,7 @@ koval token create --name "staging-server-1"
   TOKEN CREATED SUCCESSFULLY
   Name:      staging-server-1
   ID:        2
-  Token:     9ab1c3d5-e4f6-47b8-89c0-11d2e3f4a5b6
+  Token:     00000000-0000-0000-0000-000000000000
 =======================================================
   WARNING: Copy this token immediately. It will NOT
   be shown again and cannot be retrieved!
@@ -86,13 +105,14 @@ koval token list
 ```
 *Expected Output:*
 ```text
-+----+--------------------+----------------------+
-| ID | Name               | Created At           |
-+----+--------------------+----------------------+
-| 1  | admin              | 2026-05-17T18:00:00Z |
-| 2  | staging-server-1   | 2026-05-17T18:30:15Z |
-+----+--------------------+----------------------+
++----+------------------+-------+--------+----------------------+
+| ID | NAME             | TYPE  | STATE  | CREATED AT           |
++----+------------------+-------+--------+----------------------+
+| 1  | admin            | token | active | 2026-05-17T18:00:00Z |
+| 2  | staging-server-1 | token | active | 2026-05-17T18:30:15Z |
++----+------------------+-------+--------+----------------------+
 ```
+`TYPE` is `token` or `keycloak`, `STATE` is `active` or `blocked`.
 
 ### C. Revoke / Deactivate a Token by ID
 ```bash
@@ -107,47 +127,48 @@ Token successfully revoked/deactivated.
 
 ## 4. Job History & Status Monitoring
 
-Track, monitor, and query compilation jobs associated with the currently authenticated Bearer token.
+Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included (administrators can add `--all` to list the jobs of every user); `job status` can read any job by id when you are an administrator.
 
 ### A. List Recent Compilation Jobs
 ```bash
-koval job list
+koval job list [--all]
+```
+`--all` (administrators only; others get `KV-A0003`, exit 6) lists the last 50 jobs of every user instead of your own.
+*Expected Output:*
+```text
++--------------------------------------+---------------------------------+---------+--------+----------------------+
+| JOB ID                               | PROJECT                         | GIT REF | STATUS | QUEUED AT            |
++--------------------------------------+---------------------------------+---------+--------+----------------------+
+| 00000000-0000-0000-0000-000000000000 | https://github.com/org/proj.git | main    | done   | 2026-05-17T18:04:55Z |
+| 1a8c6b3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d | https://github.com/org/proj.git | staging | failed | 2026-05-17T18:10:00Z |
++--------------------------------------+---------------------------------+---------+--------+----------------------+
+```
+
+### B. Inspect Detailed Job Status
+```bash
+koval job status 00000000-0000-0000-0000-000000000000
 ```
 *Expected Output:*
 ```text
-+--------------------------------------+---------------------------------+---------+----------------------+----------------------+
-| Job ID                               | Project                         | Status  | Started At           | Finished At          |
-+--------------------------------------+---------------------------------+---------+----------------------+----------------------+
-| 7f18b456-c392-4911-897b-928efad984d8 | https://github.com/org/proj.git | done    | 2026-05-17T18:05:00Z | 2026-05-17T18:07:30Z |
-| 1a8c6b3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d | https://github.com/org/proj.git | failed  | 2026-05-17T18:10:00Z | 2026-05-17T18:11:15Z |
-+--------------------------------------+---------------------------------+---------+----------------------+----------------------+
+Job 00000000-0000-0000-0000-000000000000
+  Status:    done
+  Type:      standard
+  Queued at: 2026-05-17T18:04:55Z
+  Started:   2026-05-17T18:05:00Z
+  Finished:  2026-05-17T18:07:30Z
+  SHA-256:   4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e
 ```
-
-### B. Inspect Detailed Job Status JSON
-```bash
-koval job status 7f18b456-c392-4911-897b-928efad984d8
-```
-*Expected Output JSON:*
-```json
-{
-  "status": "done",
-  "queued_at": "2026-05-17T18:04:55Z",
-  "started_at": "2026-05-17T18:05:00Z",
-  "finished_at": "2026-05-17T18:07:30Z",
-  "error_msg": null,
-  "position": null
-}
-```
+With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` once the job is done.
 
 ---
 
 ## 5. Webhook Subscriptions
 
-Manage dynamic HTTP webhook targets notified automatically when build jobs complete.
+Manage dynamic HTTP webhook targets notified automatically when build jobs complete. The URL must be `https`, the secret at least 32 bytes; see [api.md](api.md#4-webhook-management) for the rules and the signature check on the receiving side.
 
 ### A. Register a Webhook Target
 ```bash
-koval webhook create --url "https://ci.example.com/hooks/koval" --secret "my_signing_secret_123"
+koval webhook create --url "https://ci.example.com/hooks/koval" --secret "$(openssl rand -hex 32)"
 ```
 *Expected Output:*
 ```text
@@ -160,11 +181,11 @@ koval webhook list
 ```
 *Expected Output:*
 ```text
-+----+-------------------------------------+----------------------+--------+
-| ID | URL                                 | Created At           | Active |
-+----+-------------------------------------+----------------------+--------+
-| 1  | https://ci.example.com/hooks/koval  | 2026-05-17T18:15:00Z | true   |
-+----+-------------------------------------+----------------------+--------+
++----+-------------------------------------+----------------------+
+| ID | TARGET URL                          | CREATED AT           |
++----+-------------------------------------+----------------------+
+| 1  | https://ci.example.com/hooks/koval  | 2026-05-17T18:15:00Z |
++----+-------------------------------------+----------------------+
 ```
 
 ### C. Delete / Deactivate a Webhook Channel
@@ -186,47 +207,140 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 ```bash
 koval pgo instrument "https://github.com/org/proj.git" --git-ref "main" --cpu "native"
 ```
+`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). The CLI has no general build command: builds are submitted through the HTTP API or the installer, and PGO instrumentation through this command.
 *Expected Output:*
 ```text
 =======================================================
   PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY
-  Job ID: 7f18b456-c392-4911-897b-928efad984d8
+  Job ID: 00000000-0000-0000-0000-000000000000
 =======================================================
 ```
 
 ### B. Upload Profiles & Trigger Optimization
 Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command:
 ```bash
-koval pgo upload 7f18b456-c392-4911-897b-928efad984d8 ./profiles_dir
+koval pgo upload 00000000-0000-0000-0000-000000000000 ./profiles_dir
 ```
 *Expected Output:*
 ```text
 Uploading 3 .profraw files...
 =======================================================
   PGO PROFILES UPLOADED & MERGED SUCCESSFULLY
-  Merged Profile URL:   /pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata
-  Optimization Job ID:  77e38202-b2d9-4809-9134-8c8a74b48cc1
+  Merged Profile URL:   /pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata
+  Optimization Job ID:  00000000-0000-0000-0000-000000000000
 =======================================================
 ```
 
 ---
 
-## 7. Complete Command Reference Table
+## 7. Authentication: token sources and Keycloak login
 
-The table below catalogs all CLI execution patterns supported by the `koval` binary:
+The CLI looks for a token in this order and uses the first that is available:
+
+1. `KOVAL_TOKEN` (environment).
+2. A Keycloak **service account**: `KOVAL_OIDC_CLIENT_ID` plus `KOVAL_OIDC_CLIENT_SECRET_FILE` (path of a file holding the secret, not the secret itself) and `KOVAL_OIDC_ISSUER`. Short-lived access tokens are fetched automatically; no prompts.
+3. A stored Keycloak login from `koval login`.
+4. The token in the config file (`koval config set-token`).
+
+`KOVAL_SERVER` overrides the server URL of the config file.
+
+### A. Sign in
+
+```bash
+koval login
+```
+
+The issuer (Keycloak realm URL) is taken from, in this order: `KOVAL_OIDC_ISSUER`; a value stored with `koval config set-issuer <url>`; the server's unauthenticated `GET /auth/config`. A discovered issuer is cached in the config file (`oidc_issuer`, shown by `koval config show`). Every source must be `https`, or `http` on loopback (`127.0.0.1`, `localhost`, `[::1]`), otherwise `KV-A0014`. Human mode prints `Identity provider: <url> (from <source>)` before anything is sent, so you see where you authenticate. If the server later announces a different issuer than the cached one, `koval login` refuses with `KV-A0015` (possible server compromise or misconfiguration); if the change is expected, run `koval login --accept-new-issuer`. An explicit env var or a manually set issuer is never replaced by discovery.
+
+`koval login` uses the OIDC device authorization grant (RFC 8628) with PKCE (S256): it prints a URL and a user code, you confirm in any browser, and the refresh token is stored with mode 0600 at `$KOVAL_OIDC_SESSION` or next to the config file. It works over SSH. In agent mode (`--json` or `--no-input`) it never waits for a human: it fails with `KV-A0010` unless a non-interactive source is configured.
+
+### B. Sign out
+
+```bash
+koval logout
+```
+
+Revokes the stored login at Keycloak and deletes it.
+
+If `KOVAL_TOKEN` is set, the Keycloak sources are not consulted at all. `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
+
+Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth-keycloak.md](auth-keycloak.md). A valid login without enough role gets `KV-A0003` (exit 6).
+
+---
+
+## 8. Waiting for a Job
+
+```bash
+koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval 4]
+```
+
+Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+
+Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. Only `--timeout` ends the wait (exit 12, the job keeps running).
+
+Status `cancelled` (exit 14) is reserved for the planned job cancellation (see [roadmap.md](roadmap.md)); the server does not produce it yet.
+
+---
+
+## 9. Agent Mode, Discoverability and Exit Codes
+
+The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
+
+- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and a `"type"`. The CLI uses the `code` of the server's JSON error body when present (`{"schema":1,"code":"KV-…","message":"…"}`), and falls back to the HTTP status for plain-text answers from proxies. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
+- When stdout is not a terminal, `NO_COLOR` is set, or `--color never` is given, there is no colour and no progress. The CLI never prompts (`--no-input` is accepted for script compatibility).
+- `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
+- `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
+- `koval version` prints the CLI and output-contract versions.
+- `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet** (planned, see [roadmap.md](roadmap.md)): it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
+
+### Exit codes
+
+| Exit | Class | Retryable | Meaning |
+|---|---|---|---|
+| 0 | ok | no | Success |
+| 1 | build_failed | no | The build of the project failed |
+| 2 | usage | no | Bad flags, server not configured, bad request, local I/O, not yet implemented |
+| 3, 4 | - | - | Reserved (used by OxiScript) |
+| 5 | policy | no | Refused by policy |
+| 6 | auth | no | No token, unauthorized (401), forbidden (403), login expired or denied |
+| 7 | not_found | no | Job, artifact or profile does not exist |
+| 10 | infra | yes | Server error, network error, unparsable response |
+| 11 | rate_limited | yes | Too many requests (429) |
+| 12 | timeout | yes | Client timeout elapsed; the job may still run |
+| 13 | pending | yes | Not finished yet |
+| 14 | cancelled | no | The job was cancelled (reserved: cancellation is planned, the server never reports it yet) |
+| 20 | verify_failed | no | Signature or digest verification failed |
+| 130 | interrupted | no | Interrupted by the user |
+
+`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`.
+
+---
+
+## 10. Complete Command Reference Table
+
+Global options on every command: `--json`, `--color <auto|always|never>`, `--no-input`, `-h/--help`.
 
 | Subcommand | Option / Args | Function Description |
 |---|---|---|
-| `config set-server` | `<url>` | Sets and saves the base address of the build orchestrator server. |
-| `config set-token` | `<token>` | Sets and saves the Bearer authentication token. |
-| `config show` | *(none)* | Displays the config file path, current server URL, and masked token state. |
-| `token create` | `--name <name>` | Creates a new user token and outputs its plaintext Bearer string. |
-| `token list` | *(none)* | Prints a tabular list of all active tokens. |
-| `token delete` | `<id>` | Revokes access for the specified token ID. |
-| `job list` | *(none)* | Displays a history grid of the last 50 build jobs. |
-| `job status` | `<job_id>` | Fetches and formats the complete raw status JSON of a specific build job. |
-| `webhook create` | `--url <url> --secret <secret>` | Registers a webhook receiver URL with a signing secret key. |
-| `webhook list` | *(none)* | Prints a tabular list of all webhook subscriptions. |
-| `webhook delete` | `<id>` | Disables and revokes notifications for the webhook ID. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job. |
-| `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiling files, merges them, and triggers PGO optimization. |
+| `config set-server` | `<url>` | Sets and saves the base address of the build server. |
+| `config set-token` | `<token>` | Sets and saves the Bearer token. |
+| `config set-issuer` | `<url>` | Stores the OIDC issuer (https, or http on loopback); wins over server discovery. |
+| `config show` | *(none)* | Displays the config file path, server URL, masked token state and OIDC issuer with its source. |
+| `login` | `--accept-new-issuer` | Keycloak device-flow sign-in; issuer from env, config or the server (`/auth/config`). |
+| `logout` | *(none)* | Revokes and deletes the stored Keycloak login. |
+| `token create` | `--name <name>` | Creates a new token and outputs its plaintext Bearer string once. |
+| `token list` | `--include-oidc` | Lists active tokens (admin); with the flag also Keycloak users and service accounts, including blocked ones. |
+| `token restore` | `<id>` | Unblocks a Keycloak principal revoked by `token delete` (admin; legacy tokens cannot be restored). |
+| `token delete` | `<id>` | Revokes the token with this ID (admin). |
+| `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
+| `job status` | `<job_id>` | Shows the full status of a job. |
+| `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
+| `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
+| `webhook list` | *(none)* | Lists webhook subscriptions. |
+| `webhook delete` | `<id>` | Disables a webhook. |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `main`, `--cpu` default `native`). |
+| `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
+| `plan` | `<project> [--ref <ref>]` | Reserved dry run; not implemented (`KV-U0003`). |
+| `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
+| `explain` | `<code>` | Explains a stable error code. |
+| `version` | *(none)* | Prints the CLI and output-schema versions. |

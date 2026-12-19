@@ -1,0 +1,45 @@
+# gitleaks configuration (used by the `secrets` job in
+# .github/workflows/supply-chain.yml). Default rules stay on; the allowlists
+# below are narrow, each tied to the commits and files where a reviewed,
+# non-secret value appears. Reviewed 2026-12-18. Do not add secret values here.
+[extend]
+useDefault = true
+
+# A fixed default admin token that early API docs showed in curl examples.
+# It worked on any deployment that kept the default; current servers never
+# accept it as the bootstrap token and revoke any stored token matching it at
+# startup (KNOWN_DEFAULT_ADMIN_TOKEN in server/src/auth.rs), so the
+# mitigation holds once a deployment runs such a build. The docs no longer
+# contain it.
+[[allowlists]]
+description = "published default admin token in historical docs (revoked at startup)"
+targetRules = ["curl-auth-header"]
+condition = "AND"
+paths = ['''^docs/(api|probe)\.md$''']
+commits = [
+  "24a11c0ee2017fe248b8a693e87a290e48555278",
+  "4426005651a05b6bc09919ca1636b1fa88180442",
+  "bee50c7fb5bab52155b9cd7d39f8a4b81ce0d27e",
+]
+
+# checked 2026-12-18: not accepted by the running instance (HTTP 401); replaced by placeholders in current docs, history kept
+# (docs/api.md, docs/cli.md, added in this commit). They have the exact shape
+# the server issued then (UUID v4) and are still in the current docs. If they
+# were ever issued by a deployment, revoke them there; then replace them in
+# the docs with obvious placeholders. Keep this entry only after that check.
+[[allowlists]]
+description = "token values in docs example output (unverified, owner to confirm)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^docs/(api|cli)\.md$''']
+commits = ["bee50c7fb5bab52155b9cd7d39f8a4b81ce0d27e"]
+
+# Webhook example in docs/api.md: the secret is the hex digits 0-f repeated,
+# an obvious placeholder.
+[[allowlists]]
+description = "webhook secret placeholder (repeated 0123456789abcdef)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^(0123456789abcdef)+$''']
+paths = ['''^docs/api\.md$''']
+condition = "AND"

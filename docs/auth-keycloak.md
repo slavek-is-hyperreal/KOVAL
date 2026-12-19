@@ -1,0 +1,271 @@
+# Authentication and authorization with Keycloak
+
+Status: server verifier, CLI device flow, service accounts, break-glass,
+issuer discovery and the Keycloak deployment files are implemented (2026-12).
+**Planned, not implemented:** the OxiUI panel, the SSE log stream, Google
+login (needs an operator-registered OAuth client and a public hostname), a
+production-grade Keycloak setup (the shipped deployment uses `start-dev`),
+and ML-DSA token signatures (Keycloak does not offer them yet). Owner decision
+2026-12-18: users, sign-up, login (including Google) and roles come from
+Keycloak; the panel is per user; the main panel is an OxiUI client.
+
+## Goals
+
+- One identity source for the CLI, the panel and agents.
+- Roles managed in Keycloak, not in KOVAL's SQLite.
+- Agents and CI authenticate without prompts.
+- Nothing breaks before Keycloak is deployed: existing KOVAL API tokens keep
+  working behind a flag during migration.
+
+## Components
+
+```
+  human CLI ──device flow──▶ Keycloak ◀──client credentials── agent / CI
+      │                        │  ▲
+      │ Bearer JWT             │  │ OIDC login (browser, Google broker)
+      ▼                        │  │
+  KOVAL server (resource server: verifies JWT via JWKS)
+      ▲
+      │ Bearer JWT (per OxiUI session)
+  OxiUI App Server (panel)
+```
+
+### KOVAL server = OIDC resource server
+
+- Configuration (env): `KOVAL_OIDC_ISSUER` (realm URL), `KOVAL_OIDC_AUDIENCE`
+  (client id of the KOVAL API), `KOVAL_AUTH_MODE` = `legacy` | `oidc` | `both`
+  (default `legacy` until Keycloak exists; `both` during migration).
+- JWKS fetched from the issuer's discovery document, cached, refreshed on
+  unknown `kid` (rate-limited, so a flood of bogus `kid`s cannot make KOVAL
+  hammer Keycloak).
+- Checks: signature, `iss` exact match, `aud` contains the KOVAL audience,
+  `exp`/`nbf` with a 60-second clock skew, `alg` from an allow-list (only
+  `ES384`; never `none` or HS*), `typ` is `Bearer` when present, and `azp`
+  must be present and one of the allowed clients (`KOVAL_OIDC_CLIENTS`,
+  `KOVAL_OIDC_SERVICE_CLIENTS`).
+- Identity: `sub` (stable Keycloak user id) identifies the principal; each
+  `sub` has its own row, which ownership checks (`GET /build/:id/log` etc.),
+  quotas and rate limits use. `preferred_username` is display only, never used
+  for authorization.
+
+### Roles → KOVAL scopes
+
+Keycloak client roles on the `koval-api` client (read from the token's
+`resource_access`; realm roles are not read). Each role implies the one above it:
+
+| Keycloak role   | KOVAL permission                                                   |
+|-----------------|--------------------------------------------------------------------|
+| `koval-read`    | read own builds, logs, artifacts, job list, webhook list           |
+| `koval-build`   | submit builds, create webhooks, upload PGO profiles (implies read) |
+| `koval-admin`   | read any job by id, manage tokens and blocked users (implies build) |
+
+Planned for `koval-admin`: users' quotas, sandbox health, images, cache
+management, and provenance reads (not implemented yet).
+
+Rate limits stay in KOVAL, keyed by the principal row of the `sub`. A token
+without any KOVAL role gets `403` `KV-A0003`; a bad token gets `401`. The
+per-endpoint role table is in [api.md](api.md#authentication).
+
+### Human CLI: device authorization grant (RFC 8628)
+
+`koval login` asks Keycloak for a device code, prints the URL and user code,
+polls the token endpoint, and stores the
+refresh token in the user's config dir with mode 0600. Works headless and over
+SSH. `koval logout` revokes it. In agent mode `koval login` never waits for a
+human: it fails with a clear code unless a non-interactive source is set.
+
+#### Issuer discovery
+
+The server publishes `GET /auth/config` (unauthenticated, no secrets):
+`{"schema":1,"mode":"legacy|both|oidc","issuer":<string|null>,"audience":"koval-api","cli_client_id":"koval-cli"}`.
+When `KOVAL_OIDC_ISSUER` is not set, the CLI uses a manually stored issuer
+(`koval config set-issuer`) and otherwise this endpoint, caching the result in
+its config file. Rules: the issuer must be https (http only on loopback), the
+same rule the server applies at startup; the CLI prints the issuer before login;
+an env var or manual value always wins; a discovered issuer that differs from
+the cached one is refused (`KV-A0015`) unless `koval login --accept-new-issuer`,
+because a changed issuer can mean a compromised server redirecting logins.
+
+### Agents and CI: service accounts (client credentials)
+
+A confidential Keycloak client per agent/CI pipeline with only the roles it
+needs. CLI reads `KOVAL_OIDC_CLIENT_ID` and the secret from
+`KOVAL_OIDC_CLIENT_SECRET_FILE` (a file, not an env value, so it does not
+leak into process listings or child environments). Short-lived access tokens
+are fetched automatically; zero prompts.
+
+In the CLI all sources sit behind one `TokenSource` interface (env token,
+config file, device flow, service account); the lookup order is in
+[cli.md](cli.md#7-authentication-token-sources-and-keycloak-login).
+
+### Panel (OxiUI App Server)
+
+The OxiUI App Server is a separate process. For a terminal over SSH a browser
+redirect is impossible, so the default is the same device flow: the session
+shows a URL and code, the user confirms on any device, the App Server keeps
+the user's tokens per session and calls KOVAL with them. Device flow is the single path for
+all OxiUI clients (SSH, browser, native GUI); in web sessions the App Server
+may additionally ask the client to open `verification_uri_complete`.
+
+Rules for the App Server (agreed with the OxiUI maintainers):
+
+- Access and refresh tokens live only in the App Server, in a
+  `session_id → token` map. They never go into a state patch, because
+  everything in a patch is rendered to the client.
+- A failed session lookup is an error. There is never a fallback to "the last
+  session" or "all sessions".
+- Authenticated and anonymous screens are switched by the App Server alone
+  (`is_authenticated`); the client cannot set reserved or auth state.
+- A 404 on a push means the session is gone: drop its tokens.
+- Keycloak tokens are never stored in client local storage. At most a
+  short-lived, revocable, opaque KOVAL handle for resuming a session.
+- If authorization code + PKCE is ever used: `state` per request, bound to the
+  `session_id`, single use, 10-minute TTL.
+- Live build logs: the App Server subscribes to a KOVAL event stream (needs a
+  server-side SSE endpoint) and pushes a ring buffer of recent lines in
+  batches, a few times per second, only to sessions watching that build.
+
+### Google login
+
+Google is configured as an identity provider (broker) in Keycloak. The OAuth
+client is registered in Google Cloud by the operator; its secret lives only in
+Keycloak's configuration, never in this repository or in example env files.
+Google requires HTTPS redirect URIs except for `localhost`, so remote users
+need a public hostname with TLS in front of Keycloak.
+
+## Post-quantum note
+
+KOVAL's signature policy is post-quantum (see `provenance.md`). As of
+December 2026 no released Keycloak signs tokens with ML-DSA: the realm keys
+are RSA, ECDSA or EdDSA. Tracking: keycloak/keycloak issues #43692 (ML-DSA in
+OIDC/OAuth) and #44143 (issuing and verifying tokens with ML-DSA); RFC 9964
+registers ML-DSA algorithm names for JOSE. Until that ships, access tokens are
+signed classically (preferred: EdDSA or ES384) and kept short-lived; they are
+session credentials, not long-term signatures. Provenance signatures on
+artifacts stay ML-DSA-87 + SLH-DSA. The server's `alg` allow-list is
+configuration, but only `ES384` is implemented today (ML-DSA is a marked
+extension point), so enabling ML-DSA tokens needs a code change as well. TLS in front of Keycloak and KOVAL should use hybrid
+ML-KEM key exchange where the proxy supports it.
+
+Owner decision 2026-12-18: classical token signatures only on **P-384
+(ES384)**, with **fast key rotation**, until Keycloak ships ML-DSA. The NSA
+advisory of December 2026 lists curves other than P-384/P-521 and EdDSA among
+algorithms to inventory; public commentary reads it as 256-bit curves (P-256,
+Curve25519/Ed25519) being likely weakened, while no public break exists.
+`deploy/keycloak/rotate-keys.sh` (hourly timer) therefore:
+
+- keeps exactly one active generated P-384 signing key, replaced every
+  6 hours (`ROTATE_EVERY`);
+- keeps the previous key passive (verify only) for one hour (`GRACE`, longer
+  than the 5-minute access-token lifetime), then deletes it;
+- disables every other signing provider (Keycloak's default RSA-2048, any
+  P-256 or EdDSA key) and the RSA-OAEP encryption key.
+
+KOVAL's verifier accepts only `ES384` (later `ML-DSA-*`) and refetches the
+JWKS on an unknown `kid`, so rotation needs no restart. The device flow uses
+PKCE (S256), which the `koval-cli` client requires. The realm template sets
+access tokens to 5 minutes, device codes to 10 minutes and ES384 as the
+default signature algorithm.
+
+## Implementation notes
+
+Server environment:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KOVAL_AUTH_MODE` | `legacy` | `legacy`, `both` or `oidc` |
+| `KOVAL_OIDC_ISSUER` | none | realm URL; https, or http on loopback only |
+| `KOVAL_OIDC_AUDIENCE` | `koval-api` | required `aud` |
+| `KOVAL_OIDC_ALGS` | `ES384` | allow-list; only ES384 is supported |
+| `KOVAL_OIDC_CLIENTS` | `koval-cli,koval-panel` | allowed `azp` |
+| `KOVAL_OIDC_SERVICE_CLIENTS` | empty | extra `azp` values for service-account clients |
+| `KOVAL_OIDC_ROLE_CLIENT` | `koval-api` | client whose `resource_access` roles are read |
+
+Algorithm policy: 256-bit curves (ES256/P-256, EdDSA/Ed25519) are treated as
+broken (see `provenance.md`, trust levels). A configuration that lists them
+fails at startup ("256-bit curves are not accepted; use ES384"), `none` and
+`HS*` are refused, and P-256/Ed25519 keys in a JWKS are ignored. ML-DSA-44/65/87
+(RFC 9964 names) are a marked extension point in `parse_alg`, not implemented.
+Any other algorithm name is rejected as unsupported.
+
+CLI environment: `KOVAL_OIDC_ISSUER`, `KOVAL_OIDC_CLIENT_ID` and
+`KOVAL_OIDC_CLIENT_SECRET_FILE` (service account), `KOVAL_OIDC_SESSION` (path of
+the stored login; default `oidc-session.json` next to the config file).
+
+Break-glass: `server admin break-glass [--ttl 1h] [--print]` (the `server`
+binary with the `admin` subcommand) runs on the server host and opens the
+database directly (`KOVAL_DB`); there is no HTTP route. It
+creates one expiring admin token (default 1 h, maximum 24 h) that is the only
+legacy-style token accepted in `oidc` mode, revokes any earlier break-glass
+token, and writes the secret to `break_glass_token` in the data directory with
+mode 0600. The token is printed only with `--print`. It is admin through
+`oidc_admin`, so it never counts as a bootstrap admin.
+
+- JWKS is fetched lazily from the discovery document and refetched on an
+  unknown `kid`, at most once per 30 s for the whole process. Tokens with a
+  disallowed `alg` or no `kid` never cause a fetch.
+- Each `sub` is a row in `tokens` (new nullable `subject` column and
+  `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
+  their integer owner key. These rows are hidden from `GET /tokens` unless
+  `?include_oidc=true`; revoking one (`DELETE /tokens/:id`) blocks the user
+  and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
+  `koval-admin` sets `oidc_admin` per request; it never counts as a
+  bootstrap admin. `GET /whoami` returns `sub` (`legacy:<id>` for tokens).
+- Which routes need which role is listed in [api.md](api.md#authentication).
+  A valid token without enough role gets 403 `KV-A0003`.
+- CLI: `koval login` / `koval logout`, service account via
+  `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`, with the
+  settings and token order described in [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login).
+
+## Migration
+
+1. `KOVAL_AUTH_MODE=legacy` (today): KOVAL API tokens only.
+2. `both`: JWTs accepted; legacy tokens still work, mapped to a synthetic
+   `sub` (`legacy:<token id>`) with their current admin flag.
+3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens
+   only via a local command on the server host (`server admin break-glass`).
+
+## Tests
+
+Implemented (`server/src/oidc_tests.rs`): JWT verification against a local
+in-process identity provider with a test JWKS (no Keycloak needed), covering
+valid and invalid tokens, role mapping and the algorithm policy.
+
+Planned: mutation checks that disable each validation in turn, and an
+integration test against a real Keycloak in a disposable container, gated and
+opt-in.
+
+## Open questions
+
+- Public hostname and TLS for Google login.
+- A production-grade Keycloak (a real database instead of the dev file store,
+  not `start-dev`).
+
+Decided (see [roadmap.md](roadmap.md)): Keycloak runs next to Koval, starts and
+stops with it and is reachable only locally; classical token signatures are
+accepted until Keycloak ships ML-DSA, on P-384 with fast rotation.
+
+## Deployment (repo vs. installation)
+
+- Repository (`deploy/keycloak/`): definitions only, no secrets: `compose.yaml`
+  (image pinned by digest), `realm-koval.json` (realm template: roles, clients
+  `koval-api`, `koval-cli`, `koval-panel`; no client secrets), `setup.sh`.
+- Installation (`${KOVAL_DATA_DIR}/keycloak/`, e.g. `/srv/koval/keycloak`):
+  `data/` (Keycloak database), `keycloak.env` (bootstrap admin password, mode
+  600), later the Google identity-provider secret. Never committed.
+- General rule: the repo holds code and definitions; `KOVAL_DATA_DIR` holds
+  everything created at run time (state, keys, logs, tokens); scratch space is
+  disposable. Paths are passed by variable; docs use `/srv/koval` as example.
+- Keycloak listens on `127.0.0.1:8180` only, with a 512 MiB heap and one CPU.
+  The compose file runs it in `start-dev` mode with a file database: fine for
+  a single host behind the local-only listener, not yet a production setup.
+  Self-registration creates accounts without any KOVAL role; an admin grants
+  `koval-read`/`koval-build`.
+- `deploy/keycloak/install.sh` (root) installs `koval-keycloak.service`
+  (`PartOf=koval.service`; a `koval.service` drop-in pulls it in), so
+  Keycloak starts and stops together with KOVAL. Compose files are copied to
+  a root-owned directory; root never runs files from the checkout at service
+  time.
+- On a host that runs timing measurements, `deploy/keycloak/pause-watch.sh`
+  freezes the container (`docker compose pause`) while the measurement lock
+  (`KOVAL_PAUSE_LOCK`) is held and unpauses it afterwards.

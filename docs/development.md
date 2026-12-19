@@ -1,6 +1,6 @@
 # Koval Development Manual
 
-**Target Audience:** New kontrybutor entering the project from scratch.
+**Target Audience:** New contributor entering the project from scratch.
 
 Welcome, developer! This guide provides everything you need to set up, test, debug, and extend Koval. By following these steps, you will establish a local sandbox environment and gain an understanding of how to implement new features inside the orchestrator.
 
@@ -13,7 +13,8 @@ Koval is structured as a multi-package Cargo workspace. Here are the core develo
 * **schema** (`schema/src/lib.rs`): Logicless, shared data contract crate.
 * **probe** (`probe/src/main.rs`): Lightweight targets diagnostic agent.
 * **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
-* **cli** (`cli/src/main.rs`): koval CLI — token, webhook, and job management.
+* **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
+* **cli** (`cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
 
 ---
 
@@ -38,25 +39,55 @@ KOVAL_PORT="8080" \
 KOVAL_ARTIFACTS_DIR="artifacts" \
 KOVAL_QUEUE_CAPACITY="10" \
 KOVAL_RATE_LIMIT="20" \
+KOVAL_MAX_CONCURRENT_BUILDS="1" \
+KOVAL_SANDBOX="host-unsafe-dev" \
 cargo run -p server
 ```
 
-Upon boot, the server checks the `tokens` table in SQLite (`koval.db`). If empty, it automatically bootstraps a default developer API token and prints it to standard output:
+Build-related settings:
 
-```text
-=======================================================
-  BOOTSTRAPPED DEFAULT DEVELOPER ADMIN TOKEN:
-  Bearer Token: koval_tkn_default_admin
-=======================================================
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
+| `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
+| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
+| `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |
+| `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
+| `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
+| `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
+| `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
+| `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
+| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (plain Debian build image). C jobs fail with a clear message when unset. |
+| `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
+| `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
+| `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
+| `KOVAL_LLVM_PROFDATA` | `llvm-profdata` of the Rust toolchain | `llvm-profdata` used to merge PGO profiles. |
+| `KOVAL_AUTH_MODE`, `KOVAL_OIDC_*` | `legacy` | Keycloak/OIDC settings, see [auth-keycloak.md](auth-keycloak.md). |
+| `KOVAL_FETCH_SYSROOT` | `rustc --print sysroot` | Pinned toolchain whose `cargo` vendors dependencies in the bwrap fetch phase. Set it for the service user, which has no rustup. |
 
-Keep this token handy; you will use it to authorize curl API commands.
+In sandbox modes, dependencies are vendored first (`cargo vendor` in a
+`bwrap` sandbox; `Cargo.lock` required; crates.io only). The build then runs
+`--offline --locked` inside the VM. The cache key uses the SHA-256 of the
+guest kernel and root filesystem as the toolchain identity.
+
+Build commands start with a cleared environment. Only `PATH`, `HOME`,
+`USER`, `LANG`, `LC_ALL`, `TMPDIR`, the cargo/rustup variables, the TLS CA
+variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `GIT_SSL_CAINFO`) and the proxy
+variables are passed through. Server secrets such as `KOVAL_DB` or
+`KOVAL_ADMIN_TOKEN` are never visible to build scripts.
+
+Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an active admin token (a token row with the `is_admin` flag). If none exists, it bootstraps one:
+
+- If `KOVAL_ADMIN_TOKEN` is set (at least 16 characters), that value is stored (hashed) as the admin token. It is never printed.
+- Otherwise a random token is generated and written once to `admin_token` in the database directory (mode 0600). The startup log prints only the file path, never the token. Read it, store it safely, then delete the file.
+
+There is no fixed or default token value. The value `<admin-token>` that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
 
 ---
 
 ## 3. Step-by-Step Tutorial: Adding a Hardware Parameter
 
-This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
+The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `schema/src/lib.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
 
 ### Step 1: Add Fields to the Shared Crate
 Open `schema/src/lib.rs` and update the `CpuProfile` structure to include the new boolean field:
@@ -76,7 +107,7 @@ pub struct CpuProfile {
 Update the `CpuProfile` constructor under the unit test mod (`test_hardware_profile_roundtrip`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
-Open [probe/src/cpu.rs](file:///my_data/KOVAL/probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
+Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
 
 Update the `collect` constructor to parse the hyperthreading property:
 
@@ -157,13 +188,7 @@ sqlite3 koval.db
   ```
   *(Expected status results: `"queued"`, `"building"`, `"done"`, `"failed"`)*.
 
-* **Add a custom active API token**:
-  ```sql
-  -- Insert a bcrypt-hashed active API token
-  -- Hash: "$2b$04$CgYgqKq.3yB6dF23U7PXeugO..." corresponds to raw token "my_dev_key"
-  INSERT INTO tokens (token_hash, name, created_at, is_active) 
-  VALUES ('$2b$04$CgYgqKq.3yB6dF23U7PXeugO06Y.442lZsc7kY7XyF1.mZkG4/qae', 'My Key', '2026-05-17T17:53:00Z', 1);
-  ```
+* **Add an API token**: do not insert rows by hand. Use `koval token create --name <name>` (an admin token is needed), or `server admin break-glass` on the host for a short-lived admin token. Tokens are stored as a SHA-256 hash with an indexed lookup prefix.
 
 ---
 
@@ -173,14 +198,14 @@ The `koval` command-line tool provides a quick interface to configure access, mo
 
 ### Configuration (One-Time Setup)
 
-By default, the CLI reads and writes its settings in `~/.config/koval/config.json`. Configure the CLI tool with your Koval build server details:
+By default, the CLI reads and writes its settings in `~/.config/koval/config.json` (override with `KOVAL_CONFIG`). Configure the CLI tool with your Koval build server details:
 
 ```bash
 # Set the server location
-koval config set-server http://localhost:8080
+koval config set-server http://127.0.0.1:8080
 
 # Authenticate using your Bearer token
-koval config set-token koval_tkn_default_admin
+koval config set-token <admin-token>
 
 # Verify the configured settings
 koval config show
@@ -197,16 +222,21 @@ koval config show
   * `list` — List all registered active tokens.
   * `delete <id>` — Revoke and deactivate a token by ID.
 * **job**: Tracking and histories.
-  * `list` — List last 50 jobs for the active authenticated token.
+  * `list` — List the last 50 jobs of the authenticated principal.
   * `status <job_id>` — Inspect the detailed raw JSON status payload for a specific job.
+  * `wait <job_id> [--timeout <s>] [--interval <s>]` — Wait until the job finishes.
 * **webhook**: Integration notifications.
   * `create --url <url> --secret <secret>` — Register a new webhook target endpoint with HMAC signing secret.
   * `list` — List registered webhooks for the active token.
   * `delete <id>` — Revoke and deactivate a webhook endpoint by ID.
+* **pgo**: Profile-Guided Optimization workflow.
+  * `instrument <project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` — Submit a PGO instrumentation build job.
+  * `upload <instrument_job_id> <profiles_dir>` — Upload raw `.profraw` profiling traces and trigger optimized recompilation.
+* **login**, **logout**, **schema**, **explain**, **version**, **plan** (planned; fails with `KV-U0003`): see [cli.md](cli.md).
 
 ## 6. Adding a New Cross-Compilation Target
 
-Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches three files.
+Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `deploy/images/build-rust-image.sh`).
 
 Before starting, verify that:
 - A GCC cross-linker package for the target exists in the Debian/Ubuntu apt repositories.
@@ -221,6 +251,9 @@ pub const SUPPORTED_TARGETS: &[&str] = &[
     "aarch64-unknown-linux-gnu",
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
+    "i686-unknown-linux-musl",
+    "arm-unknown-linux-gnueabihf",
+    "wasm32-unknown-unknown",
     "your-new-triple-here",   // <-- add here
 ];
 ```
@@ -232,6 +265,8 @@ let linker_bin = match triple {
     "aarch64-unknown-linux-gnu"     => "aarch64-linux-gnu-gcc",
     "armv7-unknown-linux-gnueabihf" => "arm-linux-gnueabihf-gcc",
     "x86_64-unknown-linux-musl"     => "musl-gcc",
+    "i686-unknown-linux-musl"       => "i686-linux-musl-gcc",
+    "arm-unknown-linux-gnueabihf"   => "arm-linux-gnueabihf-gcc",
     "your-new-triple-here"          => "the-apt-linker-binary",  // <-- add here
     _ => return None,
 };
@@ -300,4 +335,5 @@ the `400 Bad Request` validation path — no route changes are needed.
 | `x86_64-unknown-linux-musl` | x86_64 musl | Static binaries, Alpine containers | `musl-tools` |
 | `i686-unknown-linux-musl` | x86 (32-bit) musl | Old Intel CPUs, netbooks, legacy servers | `gcc-multilib` |
 | `arm-unknown-linux-gnueabihf` | ARM32 (ARMv6 hard float) | Raspberry Pi 1, Raspberry Pi Zero (ARMv6) | `gcc-arm-linux-gnueabihf` |
+| `wasm32-unknown-unknown` | WebAssembly | Browser and runtime modules | none (installed in the guest image only) |
 | *(none)* | native | Build box architecture | *(no cross-linker needed)* |

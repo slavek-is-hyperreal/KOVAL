@@ -1,7 +1,7 @@
 # Koval development plan: language-independent builds
 
 **Date:** 2026-12-03
-**Status:** proposal, not started. Written as the brief for a separate agent session.
+**Status (reviewed 2026-12-18):** historical plan of 2026-12-03; the current plan is `docs/roadmap.md`, which wins where they differ. Progress since: Priority 0 is done (items marked below), Stage 1 and the C/C++ part of Stage 2 are done (`BuildBackend` trait in `server/src/backend/`, Rust and C backends), Stage 5 is done (`docs/hardware-profile.md`). Stage 3 (Go, Zig), Stage 4 (OxiScript), Stage 5b and Stage 6 are not done.
 
 ## Goal
 
@@ -17,19 +17,19 @@ Rust-specific: `server/src/worker.rs` (`prepare_cargo_envs`, `run_cargo_build`, 
 
 ## Priority 0: fix before adding languages
 
-1. **Admin privileges are a fixed public string.** `server/src/routes/tokens.rs` (lines 39, 89, 125) grants admin rights only when the bearer token equals the literal `"koval_tkn_default_admin"`, which README, `docs/api.md`, `docs/cli.md`, `docs/development.md` and `test_install.sh` publish. The random bootstrap token from `bootstrap_admin_token` (`server/src/main.rs`) is therefore never an admin, and any server started with `KOVAL_ADMIN_TOKEN=koval_tkn_default_admin` (as the docs suggest) has a publicly known admin password. Fix: store an `is_admin` flag with the token row, set it for the bootstrap token, check the flag (never a string), remove the literal from docs and scripts, print the generated token once and never to a log that is kept.
-2. **Every job runs in the server's own container.** `worker.rs` runs `git`, `cargo` and `tar` directly. A build executes code from the repository being built (`build.rs`, proc macros; with C: Makefiles, CMake scripts, configure). One malicious repository can read other jobs' sources, artifacts, the SQLite database and the tokens. Fix before any new language: one sandbox per job (rootless container or gVisor/microVM), read-only toolchain, no network after the dependency fetch step, CPU/memory/time/disk limits, artifacts copied out by the server, the database never mounted into the sandbox.
-3. **No `LICENSE` file.** README says MIT but the repository has no licence file, so GitHub (and anyone else) sees it as unlicensed. Add `LICENSE` (MIT) with the copyright line.
-4. **Prebuilt probe binaries in git.** `server/src/assets/probe_*` are committed executables nobody can audit. Build them in CI from `probe/`, publish them with SHA-256 sums, and have `install.sh` verify the sum.
+1. **Done (see `docs/security-review-2026-12.md`, A-1).** **Admin privileges are a fixed public string.** `server/src/routes/tokens.rs` (lines 39, 89, 125) grants admin rights only when the bearer token equals the literal `"koval_tkn_default_admin"`, which README, `docs/api.md`, `docs/cli.md`, `docs/development.md` and `test_install.sh` publish. The random bootstrap token from `bootstrap_admin_token` (`server/src/main.rs`) is therefore never an admin, and any server started with `KOVAL_ADMIN_TOKEN=koval_tkn_default_admin` (as the docs suggest) has a publicly known admin password. Fix: store an `is_admin` flag with the token row, set it for the bootstrap token, check the flag (never a string), remove the literal from docs and scripts, print the generated token once and never to a log that is kept.
+2. **Done (Firecracker microVM per job; `docs/deployment-firecracker.md`).** **Every job runs in the server's own container.** `worker.rs` runs `git`, `cargo` and `tar` directly. A build executes code from the repository being built (`build.rs`, proc macros; with C: Makefiles, CMake scripts, configure). One malicious repository can read other jobs' sources, artifacts, the SQLite database and the tokens. Fix before any new language: one sandbox per job (rootless container or gVisor/microVM), read-only toolchain, no network after the dependency fetch step, CPU/memory/time/disk limits, artifacts copied out by the server, the database never mounted into the sandbox.
+3. **Done (`LICENSE` exists).** **No `LICENSE` file.** README says MIT but the repository has no licence file, so GitHub (and anyone else) sees it as unlicensed. Add `LICENSE` (MIT) with the copyright line.
+4. **Open (see `docs/crypto-inventory.md`; the plan there uses SHA-384 and a post-quantum attestation instead of SHA-256 sums).** **Prebuilt probe binaries in git.** `server/src/assets/probe_*` are committed executables nobody can audit. Build them in CI from `probe/`, publish them with SHA-256 sums, and have `install.sh` verify the sum.
 
-## Stage 1: a build-backend interface (cargo stays the only backend)
+## Stage 1: a build-backend interface (done)
 
 - A `Backend` trait in the server: `detect(repo) -> bool`, `plan(profile, koval_toml, target) -> BuildPlan` (command, args, env, output paths), `run(plan, sandbox) -> Artifact`, optional `pgo_*` hooks.
 - Move the cargo code behind it with no behaviour change; the existing tests must pass unchanged.
 - `koval.toml` gets `[build] backend = "cargo" | "cc" | "cmake" | "go" | "zig" | "oxi"` (default: detected), and rule outputs become backend-neutral: `features`, `defines`, `flags` (backend-specific list), `env`.
 - The cache key includes the backend name and its toolchain version.
 
-## Stage 2: C and C++ (`cc`, `make`, `cmake`)
+## Stage 2: C and C++ (`cc`, `make`, `cmake`) (done for x86_64 CMake, autotools and make; cross targets and meson not yet)
 
 - Map the profile to `-march`/`-mtune` (or explicit `-m<feature>` lists for a build box with a different CPU), cache sizes and line size as `-D KOVAL_L1D_BYTES=...`, NUMA/io_uring as defines.
 - Cross targets through the existing triples (`aarch64`, `armv7`, `i686`, `armv6`) with clang or gcc cross toolchains in the image.
@@ -45,7 +45,7 @@ Rust-specific: `server/src/worker.rs` (`prepare_cargo_envs`, `run_cargo_build`, 
 
 OxiScript (https://github.com/slavek-is-hyperreal/oxiterm) compiles to Wasm and, for native code, through w2c2 to C and a C compiler. A Koval `oxi` backend is therefore mostly the C backend plus an `oxi build` step. Its native path is still changing, so start this stage only once it has settled. Keep the projects independent: Koval gets an `oxi` backend, OxiScript does not depend on Koval.
 
-## Stage 5: a documented hardware-profile format
+## Stage 5: a documented hardware-profile format (done: `docs/hardware-profile.md`)
 
 Publish the profile schema (`schema/`) as a versioned, documented JSON format, so other tools can read it. One planned reader is OxiScript's measured CPU/GPU placement (`@place(auto)`), which needs exactly this data (cache sizes, memory bandwidth, Vulkan limits, VRAM).
 
@@ -75,7 +75,7 @@ README says a tuned binary can be up to 10x faster. Back it with a benchmark: th
 - Never run untrusted repositories outside the sandbox, not even to test the sandbox.
 - Licences: permissive only for anything added to the repository.
 
-## Open questions for the owner
+## Open questions for the owner (1 and 4 are answered: Firecracker microVMs and multi-user, see `docs/roadmap.md`)
 
 1. Sandbox technology: rootless Podman per job, gVisor, or Firecracker microVMs?
 2. Should C/C++ builds allow network access during the build (many CMake projects fetch dependencies), or only in a separate, cached fetch step?

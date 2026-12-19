@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Receiver;
 
+use crate::backend::{BuildError, BuildRequest, Detection};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -36,13 +37,22 @@ impl BuildWorker {
 
     /// Starts the background build processing loop
     pub fn start(mut self) {
+        let limit = max_concurrent_builds(std::env::var("KOVAL_MAX_CONCURRENT_BUILDS").ok().as_deref());
+        let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
             while let Some(job) = self.receiver.recv().await {
+                // Wait for a free build slot before starting the next job, so
+                // the number of simultaneous builds is bounded.
+                let permit = match slots.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
                 let conn_clone = self.conn.clone();
                 let artifacts_dir_clone = self.artifacts_dir.clone();
-                
+
                 // Process each job in a separate blocking task to ensure it doesn't block tokio executor threads
                 tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
                     if let Err(e) = process_job(&conn_clone, job, &artifacts_dir_clone) {
                         eprintln!("Error processing build job: {:?}", e);
                     }
@@ -50,6 +60,15 @@ impl BuildWorker {
             }
         });
     }
+}
+
+/// Number of builds that may run at the same time (`KOVAL_MAX_CONCURRENT_BUILDS`,
+/// default 1, minimum 1).
+pub fn max_concurrent_builds(value: Option<&str>) -> usize {
+    value
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(1)
 }
 
 pub fn process_job(
@@ -66,10 +85,11 @@ pub fn process_job(
     }
 
     // Define temporary build path
-    let build_dir = std::env::temp_dir().join(format!("koval_build_{}", job.id));
-    if build_dir.exists() {
-        std::fs::remove_dir_all(&build_dir).ok();
-    }
+    let build_dir = build_dir_for(&job.id);
+    // Server-written metadata (e.g. hardware.json) lives outside the
+    // untrusted checkout so that repository symlinks cannot redirect writes.
+    let meta_dir = meta_dir_for(&job.id);
+    cleanup_job_dirs(&build_dir, &meta_dir);
 
     // Helper closure to fail the job and update DB
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
@@ -84,7 +104,7 @@ pub fn process_job(
             db::update_job_status(&conn, &job.id, "failed", None, Some(&finished_str), Some(err_msg))?;
         }
 
-        std::fs::remove_dir_all(&build_dir).ok();
+        cleanup_job_dirs(&build_dir, &meta_dir);
 
         // Trigger Webhook Delivery
         let payload = schema::WebhookPayload {
@@ -113,71 +133,182 @@ pub fn process_job(
         return fail_job(&err);
     }
 
-    // 2. Clone Git Repository
-    let clone_status = Command::new("git")
-        .args(["clone", "--depth=1", &job.project, &build_dir.to_string_lossy()])
-        .status();
-
-    match clone_status {
-        Ok(status) if status.success() => {}
-        _ => return fail_job("Failed to git clone project repository"),
-    }
-
-    // 2.5. Validate git_ref
+    // 2. Validate git_ref before any network access
     if let Err(err) = validate_git_ref(&job.git_ref) {
         return fail_job(&err);
     }
 
-    // 3. Checkout requested branch/commit
-    let checkout_status = Command::new("git")
-        .args(["-C", &build_dir.to_string_lossy(), "checkout", "--", &job.git_ref])
-        .status();
-
-    match checkout_status {
-        Ok(status) if status.success() => {}
-        _ => return fail_job(&format!("Failed to checkout git ref: {}", job.git_ref)),
-    }
-
-    // 4. Parse koval.toml and evaluate Build Configuration
-    let koval_toml_path = build_dir.join("koval.toml");
-    let config = if koval_toml_path.exists() {
-        match std::fs::read_to_string(&koval_toml_path) {
-            Ok(content) => match toml::from_str::<KovalToml>(&content) {
-                Ok(parsed) => parsed,
-                Err(err) => return fail_job(&format!("Failed to parse koval.toml: {}", err)),
-            },
-            Err(err) => return fail_job(&format!("Failed to read koval.toml: {}", err)),
-        }
-    } else {
-        KovalToml::default()
-    };
-
-    let build_config = forge::build_config(&job.hardware, &config);
-
-    // 5. Parse and determine build mode
-    let cargo_toml_path = build_dir.join("Cargo.toml");
-    if !cargo_toml_path.exists() {
-        return fail_job("Cargo.toml not found in project repository root");
-    }
-
-    let cargo_toml_content = match std::fs::read_to_string(&cargo_toml_path) {
-        Ok(c) => c,
-        Err(err) => return fail_job(&format!("Failed to read Cargo.toml: {}", err)),
-    };
-
-    let build_mode = match detect_build_mode(&cargo_toml_content, job.binary.as_deref(), job.package.as_deref()) {
-        Ok(mode) => mode,
+    // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
+    let resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
+        Ok(sha) => sha,
         Err(err) => return fail_job(&err),
     };
 
-    // 6. Run Cargo Build compilation based on build mode
-    let mut rustflags = build_config.rustflags.clone();
-    if job.job_type == "pgo_instrument" {
-        let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
-        if !rustflags.is_empty() {
-            rustflags.push(' ');
+    // 3.5. Git submodules, only with `[source] submodules = true`: fetched
+    // here on the host at the commits the parent pins, so the build VM needs
+    // no network. Recorded in the job metadata and in the cache key.
+    let submodules = {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        let cfg = match crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()) {
+            Ok(c) => c,
+            Err(err) => return fail_job(&err),
+        };
+        match crate::submodules::fetch_submodules(&build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production()) {
+            Ok(s) => s,
+            Err(err) => return fail_job(&err),
         }
-        rustflags.push_str(&inst_flags.join(" "));
+    };
+    let submodules_cache = crate::submodules::cache_string(&submodules);
+
+    // The commit's committer time, for reproducible timestamps in the build
+    // (SOURCE_DATE_EPOCH). Deterministic per commit, so it is covered by the
+    // commit in the cache key.
+    let source_date_epoch = match commit_epoch(&build_dir) {
+        Ok(t) => t,
+        Err(err) => return fail_job(&err),
+    };
+
+    // 4. Parse koval.toml and evaluate Build Configuration
+    let config = match read_project_file(&build_dir.join("koval.toml")) {
+        Ok(Some(content)) => match toml::from_str::<KovalToml>(&content) {
+            Ok(parsed) => parsed,
+            Err(err) => return fail_job(&format!("Failed to parse koval.toml: {}", err.message())),
+        },
+        Ok(None) => KovalToml::default(),
+        Err(err) => return fail_job(&err),
+    };
+
+    let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+
+    // Where untrusted code runs. Misconfiguration fails the job; there is
+    // never a fallback from the VM to a host build.
+    let sandbox_cfg = match crate::sandbox::Config::from_env() {
+        Ok(c) => c,
+        Err(e) => return fail_job(&e),
+    };
+    let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
+
+    // 4.5. Time-travel test (`[time_travel]`): validated here, before any VM
+    // starts. It needs the VM (the guest clock is set, never the host's) and
+    // a target the VM can execute. Instrumented PGO builds are not run.
+    let time_travel = {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        match crate::timetravel::parse_policy(&raw) {
+            Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
+            Ok(Some(p)) => {
+                if !in_vm {
+                    return fail_job(&format!(
+                        "{}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev",
+                        crate::timetravel::CODE_FAILED
+                    ));
+                }
+                if let Err(e) = crate::timetravel::check_runnable(job.target.as_deref()) {
+                    return fail_job(&e);
+                }
+                Some(p)
+            }
+            Ok(None) => None,
+            Err(e) => return fail_job(&e),
+        }
+    };
+    let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+
+    // 5. Detect the project and determine build mode
+    let (backend, detection) = match crate::backend::select(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
+        Ok(x) => x,
+        Err(err) => return fail_job(&err),
+    };
+    // Each backend boots its own root filesystem; the cache key below must
+    // name the same image, so both use this configuration.
+    let vm_cfg = match sandbox_cfg.for_backend(backend.id()) {
+        Ok(c) => c,
+        Err(e) => return fail_job(&e),
+    };
+    let is_c = matches!(detection, Detection::C(_));
+    if is_c {
+        if !in_vm {
+            return fail_job("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev");
+        }
+        if let Err(e) = crate::backend::c::check_target(job.target.as_deref()) {
+            return fail_job(&e);
+        }
+    }
+    // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
+    // Default hardware rules first (the same CPU features as for Rust), then
+    // the project's own rules. TODO: move cflags/ldflags into forge.
+    let mut c_flags = crate::backend::c::CFlags::default();
+    let mut c_flags_rules = String::new();
+    let mut swarog_plan: Option<crate::swarog::Plan> = None;
+    if is_c {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        // SWARog policy (`[swarog]`) and plan; see swarog/docs/koval-integration.md.
+        let policy = match crate::swarog::parse_policy(&raw) {
+            Ok(p) => p,
+            Err(e) => return fail_job(&e),
+        };
+        if let Err(e) = crate::swarog::check_exceptions_current(&policy, chrono::Utc::now().date_naive()) {
+            return fail_job(&e);
+        }
+        let plugin = if policy.enable == crate::swarog::Enable::Off {
+            None
+        } else {
+            match crate::swarog::plugin_identity(&vm_cfg.rootfs) {
+                Ok(p) => p,
+                Err(e) if policy.enable == crate::swarog::Enable::On => return fail_job(&e),
+                Err(e) => {
+                    eprintln!("SWARog unavailable for job {}: {}", job.id, e);
+                    None
+                }
+            }
+        };
+        let plan = crate::swarog::plan(policy, &job.hardware, job.target.as_deref(), &build_config.env, plugin);
+        if plan.first_with_swarog {
+            if let Err(e) = plan.can_apply() {
+                return fail_job(&format!("{}: SWARog cannot be applied: {}", crate::swarog::CODE_FAILED, e));
+            }
+        }
+        swarog_plan = Some(plan);
+        c_flags = match crate::backend::c::rule_flags(&job.hardware, &config, &raw) {
+            Ok(f) => f,
+            Err(e) => return fail_job(&e),
+        };
+        let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
+        c_flags.cflags.splice(0..0, defaults);
+        c_flags.finalize();
+        c_flags_rules = c_flags.cache_string();
+    }
+
+    // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
+    // Refused host-side, before any VM starts, when the project is not built
+    // with CMake (Rust, autotools, make).
+    let cmake_args = match resolve_cmake_args(&detection, &build_dir, job.cmake_args.as_deref().unwrap_or_default()) {
+        Ok(a) => a,
+        Err(e) => return fail_job(&e),
+    };
+
+    // 6. Assemble compiler flags (PGO)
+    let mut rustflags = build_config.rustflags.clone();
+    let mut pgo_profile_sha256: Option<String> = None;
+    let mut pgo_merged: Option<PathBuf> = None;
+    if job.job_type == "pgo_instrument" {
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_instrument_flags(&artifacts_dir.join("pgo").join(&job.id)));
+        } else {
+            let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&inst_flags.join(" "));
+        }
     } else if job.job_type == "pgo_optimize" {
         let pgo_source_id = match &job.pgo_source_job_id {
             Some(id) => id,
@@ -201,366 +332,787 @@ pub fn process_job(
         };
 
         let merged_path = std::path::PathBuf::from(merged_path_str);
+        pgo_merged = Some(merged_path.clone());
         if !merged_path.exists() {
             return fail_job(&format!("Merged profile data at {} does not exist", merged_path.display()));
         }
 
-        let opt_flags = crate::pgo::optimize_flags(&merged_path);
-        if !rustflags.is_empty() {
-            rustflags.push(' ');
+        pgo_profile_sha256 = match sha256_file(&merged_path) {
+            Ok(h) => Some(h),
+            Err(e) => return fail_job(&format!("Failed to hash merged PGO profile: {}", e)),
+        };
+
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
+        } else {
+            let opt_flags = crate::pgo::optimize_flags(&merged_path);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&opt_flags.join(" "));
         }
-        rustflags.push_str(&opt_flags.join(" "));
     }
 
-    let features_joined = build_config.features.join(",");
-    let cargo_args = prepare_cargo_args(
-        &build_mode,
-        &build_config.features,
-        &features_joined,
-        job.target.as_deref(),
-    );
-    let envs = prepare_cargo_envs(&build_config.env, &rustflags, job.target.as_deref());
+    // 5.5. Build cache lookup, keyed on the resolved commit and the
+    // effective build configuration (not on mutable request fields).
+    // In the VM the toolchain is part of the guest image: identify it by the
+    // image digests, never by running rustc inside the untrusted checkout.
+    let tool_versions = if in_vm {
+        match crate::sandbox::image_identity(&vm_cfg) {
+            Ok(id) => id,
+            Err(e) => return fail_job(&e),
+        }
+    } else {
+        backend.tool_versions(&build_dir)
+    };
+    let swarog_cache = swarog_plan.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+    let cache_key = {
+        let input = crate::cache::CacheKeyInput {
+            backend: backend.id(),
+            tool_versions: &tool_versions,
+            job_type: &job.job_type,
+            pgo_profile_sha256: pgo_profile_sha256.as_deref(),
+            project: &job.project,
+            resolved_commit: &resolved_sha,
+            rustflags: if is_c { &c_flags_rules } else { &build_config.rustflags },
+            swarog: swarog_cache.as_str(),
+            features: build_config.features.iter().map(|s| s.as_str()).collect(),
+            env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
+            hardware: crate::cache::normalize_hardware(&job.hardware),
+            target: job.target.as_deref(),
+            binary: job.binary.as_deref(),
+            package: job.package.as_deref(),
+            cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
+            submodules: submodules_cache.as_str(),
+            time_travel: time_travel_cache.as_str(),
+        };
+        crate::cache::compute_cache_key(&input)
+    };
+    let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
+
+    if cacheable {
+        let cached = {
+            let conn = conn_mutex.lock().unwrap();
+            lookup_cached_artifact(&conn, &cache_key)
+        };
+        if let Some((cached_path, cached_sha, cached_meta)) = cached {
+            // Serve a copy under this job's own id, so that job ids of other
+            // tokens are never handed out. The build metadata goes with it.
+            let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
+            if std::fs::copy(&cached_path, &archive_path).is_ok() {
+                let file_size = archive_path.metadata()?.len();
+                cleanup_job_dirs(&build_dir, &meta_dir);
+                return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None, cached_meta.as_deref());
+            }
+        }
+    }
+
+    // Build scripts see the same normalized profile that the cache key covers:
+    // benchmark-noise fields (bandwidth, latency, disk speed) are zeroed.
+    let normalized_hw = serde_json::to_string_pretty(&crate::cache::normalize_hardware(&job.hardware)).ok();
 
     let timeout_secs = std::env::var("KOVAL_BUILD_TIMEOUT_SECS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(3600);
 
-    let build_output = run_cargo_build(&cargo_args, &envs, &build_dir, timeout_secs);
-
-    let build_success = match build_output {
-        Ok(output) if output.status.success() => true,
-        Ok(output) => {
-            let stderr_msg = String::from_utf8_lossy(&output.stderr);
-            let truncated_stderr = truncate_stderr(&stderr_msg);
-            let full_err = format!("Cargo compilation failed:\n{}", truncated_stderr);
-            return fail_job(&full_err);
+    // 7. Build and package
+    let archive_name = format!("{}.tar.gz", job.id);
+    let build_metadata: Option<String>;
+    let archive_path = if in_vm {
+        let vm = VmJob {
+            job: &job,
+            build_dir: &build_dir,
+            meta_dir: &meta_dir,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: &rustflags,
+            c_flags: &c_flags,
+            swarog: swarog_plan.as_ref(),
+            cmake_args: &cmake_args,
+            source_date_epoch: &source_date_epoch,
+            pgo_merged: pgo_merged.as_deref(),
+            hardware_json: normalized_hw.as_deref(),
+            archive: artifacts_dir.join(&archive_name),
+            timeout_secs,
+            time_travel: time_travel.as_ref(),
+        };
+        match build_in_vm(&vm_cfg, &vm) {
+            Ok((p, meta, tt)) => {
+                build_metadata = metadata_json(meta.as_ref(), &submodules, tt.as_ref());
+                p
+            }
+            Err(msg) => return fail_job(&msg),
         }
-        Err(err) => return fail_job(&format!("Cargo system execution failed: {}", err)),
+    } else {
+        let mut build_env = build_config.env.clone();
+        build_env.insert("SOURCE_DATE_EPOCH".to_string(), source_date_epoch.clone());
+        let hardware_json_path = meta_dir.join("hardware.json");
+        if let Some(serialized) = &normalized_hw {
+            if std::fs::create_dir_all(&meta_dir).is_ok() && std::fs::write(&hardware_json_path, serialized).is_ok() {
+                build_env.insert("KOVAL_HARDWARE_JSON".to_string(), hardware_json_path.to_string_lossy().to_string());
+            }
+        }
+        let request = BuildRequest {
+            src: &build_dir,
+            detection: &detection,
+            flags: &rustflags,
+            features: &build_config.features,
+            env: &build_env,
+            target: job.target.as_deref(),
+            artifacts_dir,
+            archive_name: &archive_name,
+            timeout_secs,
+        };
+        match backend.build(&request) {
+            Ok(out) => {
+                build_metadata = metadata_json(None, &submodules, None);
+                out.archive_path
+            }
+            Err(BuildError::Failed(msg)) => return fail_job(&msg),
+            Err(BuildError::Internal(msg)) => return Err(msg.into()),
+        }
     };
 
-    if build_success {
-        // 7. Find binaries and compress into tar.gz
-        let archive_filename = format!("{}.tar.gz", job.id);
-        let archive_path = artifacts_dir.join(&archive_filename);
-        let release_dir = match &job.target {
-            Some(t) => build_dir.join("target").join(t).join("release"),
-            None => build_dir.join("target").join("release"),
-        };
+    // 8. Calculate SHA256 of the created artifact
+    let sha256_hash = sha256_file(&archive_path)?;
+    let file_size = archive_path.metadata()?.len();
 
-        match &build_mode {
-            BuildMode::Workspace | BuildMode::PackageInWorkspace(_) | BuildMode::MultiBin => {
-                let mut binaries = Vec::new();
-                let dir_entries = match std::fs::read_dir(&release_dir) {
-                    Ok(entries) => entries,
-                    Err(err) => return fail_job(&format!("Failed to read target/release/ directory: {}", err)),
-                };
+    // 9. Store artifact record (and cache entry), transition to done
+    cleanup_job_dirs(&build_dir, &meta_dir);
+    let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
+    finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry, build_metadata.as_deref())
+}
 
-                for entry in dir_entries {
-                    let entry = match entry {
-                        Ok(e) => e,
-                        Err(_) => continue,
-                    };
-                    let path = entry.path();
-                    if path.is_file() {
-                        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                            if file_name.starts_with('.') || file_name == "build" {
-                                continue;
-                            }
-                            if path.extension().is_none() {
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::PermissionsExt;
-                                    if let Ok(metadata) = path.metadata() {
-                                        let mode = metadata.permissions().mode();
-                                        if mode & 0o111 != 0 {
-                                            binaries.push(path);
-                                        }
-                                    }
-                                }
-                                #[cfg(not(unix))]
-                                {
-                                    binaries.push(path);
-                                }
-                            }
-                        }
+/// The job's build metadata document (`GET /build/{id}/status`, field
+/// `build_metadata`): the SWARog part (C/C++ builds) and the fetched
+/// submodules (`source.submodules`, only when there are any) and the
+/// time-travel report (`time_travel`, only with `[time_travel]`).
+fn metadata_json(
+    m: Option<&crate::swarog::Metadata>,
+    submodules: &[crate::submodules::SubmoduleInfo],
+    time_travel: Option<&crate::timetravel::Report>,
+) -> Option<String> {
+    if m.is_none() && submodules.is_empty() && time_travel.is_none() {
+        return None;
+    }
+    let mut doc = serde_json::json!({ "schema": 1 });
+    if let Some(m) = m {
+        doc["swarog"] = serde_json::json!(m);
+    }
+    if !submodules.is_empty() {
+        doc["source"] = serde_json::json!({ "submodules": submodules });
+    }
+    if let Some(t) = time_travel {
+        doc["time_travel"] = serde_json::json!(t);
+    }
+    Some(doc.to_string())
+}
+
+/// `-m...` flags for the C/C++ backend from the default hardware rules
+/// (empty when the project opts out or the target is another architecture).
+fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalToml, target: Option<&str>) -> Vec<String> {
+    if !config.defaults.hardware {
+        return Vec::new();
+    }
+    let features = crate::hwdefaults::cpu_features(profile, target);
+    if features.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<&str> = features.iter().map(|f| f.name()).collect();
+    crate::backend::c::c_feature_flags(&names)
+}
+
+/// Inputs of one sandboxed build.
+struct VmJob<'a> {
+    job: &'a Job,
+    build_dir: &'a Path,
+    meta_dir: &'a Path,
+    detection: &'a crate::backend::Detection,
+    build_config: &'a forge::BuildConfig,
+    rustflags: &'a str,
+    /// Flags of the C/C++ backend (unused by Rust).
+    c_flags: &'a crate::backend::c::CFlags,
+    /// SWARog plan of a C/C++ job (`None` for Rust).
+    swarog: Option<&'a crate::swarog::Plan>,
+    /// Effective extra CMake arguments (C/C++ only; empty otherwise).
+    cmake_args: &'a [String],
+    /// Committer time of the built commit, seconds since the epoch.
+    source_date_epoch: &'a str,
+    pgo_merged: Option<&'a Path>,
+    hardware_json: Option<&'a str>,
+    archive: PathBuf,
+    timeout_secs: u64,
+    /// `[time_travel]` test run in the VM after the build, if any.
+    time_travel: Option<&'a crate::timetravel::Policy>,
+}
+
+/// A packaged VM build: the archive, the SWARog metadata (C/C++ on x86) and
+/// the time-travel report (with `[time_travel]`).
+type VmBuilt = (PathBuf, Option<crate::swarog::Metadata>, Option<crate::timetravel::Report>);
+
+/// The time-travel report of a successful VM run, read from its returned
+/// outputs; `Err` fails the job (`KV-B0007`/`KV-B0008`, see `timetravel`).
+fn time_travel_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::timetravel::Report>, String> {
+    match v.time_travel {
+        Some(p) => crate::timetravel::report_from_outputs(p, out_dir).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Vendors dependencies (fetch phase), builds in a microVM and packages the
+/// returned artifacts. Every path handed to the guest is a guest path.
+fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
+    use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, BuildMode};
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
+
+    if let Detection::C(c) = v.detection {
+        return build_c_in_vm(cfg, v, c);
+    }
+    let mode = v.detection.rust_mode().ok_or("rust build given a non-Rust detection")?;
+
+    // 1. Fetch phase: crates.io only, vendored in a bwrap sandbox.
+    let fetch_dir = v.meta_dir.join("fetch");
+    std::fs::create_dir_all(&fetch_dir).map_err(|e| format!("Failed to create fetch directory: {}", e))?;
+    let vendored = crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs())?;
+
+    // 2. Flags and environment with guest paths.
+    let mut flags = v.rustflags.to_string();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        flags = flags.replace(&*p.to_string_lossy(), &format!("{}/merged.profdata", GUEST_META));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    let mut env = v.build_config.env.clone();
+    if let Some(h) = v.hardware_json {
+        let hp = v.meta_dir.join("hardware.json");
+        std::fs::create_dir_all(v.meta_dir).map_err(|e| format!("Failed to create metadata directory: {}", e))?;
+        std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
+        meta_files.push(("hardware.json".to_string(), hp));
+        env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
+    }
+    let mut env = prepare_cargo_envs(&env, &flags, v.job.target.as_deref());
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+
+    // 3. cargo arguments: offline, locked, vendored sources only.
+    let features_joined = v.build_config.features.join(",");
+    let mut args: Vec<String> = prepare_cargo_args(
+        mode,
+        &v.build_config.features,
+        &features_joined,
+        v.job.target.as_deref(),
+    )
+    .into_iter()
+    .map(String::from)
+    .collect();
+    for a in [
+        "--offline".to_string(),
+        "--locked".to_string(),
+        "--config".to_string(),
+        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
+        "--config".to_string(),
+        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
+    ] {
+        args.push(a);
+    }
+    let collect = match mode {
+        BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        _ => Collect::Multi,
+    };
+
+    // 4. Build in the VM, then package what came back.
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::Rust,
+            job_id: &v.job.id,
+            src: v.build_dir,
+            vendor: Some(&vendored.vendor_dir),
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target: v.job.target.as_deref(),
+            timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
+        },
+    );
+    let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
+    let result = run.and_then(|res| {
+        save_job_log(artifacts_dir, &v.job.id, &res.guest_log);
+        if res.guest_exit != Some(0) {
+            return Err(format!(
+                "Cargo compilation failed in the sandbox (exit {:?}):\n{}",
+                res.guest_exit,
+                truncate_stderr(&res.guest_log)
+            ));
+        }
+        let tt = time_travel_report(v, &res.out_dir)?;
+        package_outputs(&res.out_dir, &v.archive).map(|p| (p, tt))
+    });
+    std::fs::remove_dir_all(&work).ok();
+    result.map(|(p, tt)| (p, None, tt))
+}
+
+/// C/C++ build in a microVM: no fetch phase (the guest has no network, the
+/// project vendors its dependencies), the guest script configures, builds and
+/// installs out of tree, and the executables are packaged.
+///
+/// With a SWARog plan the returned binaries are scanned on the host against
+/// the target profile, and (`enable = "auto"`) the project is rebuilt once
+/// with SWARog when the plain build contains instructions the target lacks.
+fn build_c_in_vm(
+    cfg: &crate::sandbox::Config,
+    v: &VmJob,
+    c: &crate::backend::c::CDetection,
+) -> Result<VmBuilt, String> {
+    use crate::swarog::{self, Enable, OnViolation};
+    let plan = match v.swarog {
+        Some(p) if p.scan => p,
+        // SWARog off or not an x86 target: the build as before.
+        _ => {
+            let run = run_c_in_vm(cfg, v, c, &v.job.id, false)?;
+            let r = time_travel_report(v, &run.out_dir)
+                .and_then(|tt| package_outputs(&run.out_dir, &v.archive).map(|p| (p, None, tt)));
+            run.cleanup();
+            return r;
+        }
+    };
+    let flags = &v.job.hardware.cpu.flags;
+    let mut meta = swarog::Metadata {
+        policy: plan.policy.clone(),
+        applied: false,
+        decision: String::new(),
+        plugin: plan.plugin.clone(),
+        target_cpu: "x86-64".to_string(),
+        target_features: plan.features.clone(),
+        scan: Vec::new(),
+        scan_without_swarog: None,
+        guest_report: None,
+        exceptions: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let first = run_c_in_vm(cfg, v, c, &v.job.id, plan.first_with_swarog)?;
+    let scan1 = match swarog::scan_dir(&first.out_dir, flags) {
+        Ok(s) => s,
+        Err(e) => {
+            first.cleanup();
+            return Err(format!("ISA scan failed: {}", e));
+        }
+    };
+    // Findings covered by [[swarog.exception]] do not count (they become
+    // warnings below); everything else is judged as before.
+    let excs = &plan.policy.exceptions;
+    let dirty = |s: &[swarog::ScanResult]| swarog::uncovered(s, excs).iter().any(|r| r.outside > 0);
+    let remaining_text = |s: &[swarog::ScanResult]| swarog::violations_text(&swarog::uncovered(s, excs));
+    let mut chosen = first;
+    let mut second: Option<CRun> = None;
+    if plan.first_with_swarog {
+        meta.applied = true;
+        meta.guest_report = Some(swarog::read_reports(&chosen.out_dir));
+        meta.decision = "enable = true: built with SWARog".to_string();
+        if dirty(&scan1) {
+            let text = remaining_text(&scan1);
+            if plan.policy.on_violation == OnViolation::Error {
+                chosen.cleanup();
+                return Err(format!(
+                    "{}: the binaries built with SWARog still contain instructions the target CPU cannot execute \
+                     (inline assembly, .S files or prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}",
+                    swarog::CODE_ISA, text
+                ));
+            }
+            meta.warnings.push(format!("instructions outside the target remain after SWARog:\n{}", text));
+        }
+        meta.scan = scan1;
+    } else if !dirty(&scan1) {
+        meta.decision = "scan clean: SWARog not needed".to_string();
+        meta.scan = scan1;
+    } else {
+        // auto: one rebuild with SWARog when it can be applied.
+        let text = remaining_text(&scan1);
+        let pgo = v.job.job_type != "standard";
+        let attempt: Result<(CRun, Vec<swarog::ScanResult>), String> = if pgo {
+            Err("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string())
+        } else {
+            plan.can_apply().and_then(|_| {
+                let id = uuid::Uuid::new_v4().to_string();
+                let run = run_c_in_vm(cfg, v, c, &id, true)?;
+                match swarog::scan_dir(&run.out_dir, flags) {
+                    Ok(s) => Ok((run, s)),
+                    Err(e) => {
+                        run.cleanup();
+                        Err(format!("ISA scan failed: {}", e))
                     }
                 }
-
-                if binaries.is_empty() {
-                    return fail_job(&format!("Build succeeded but no executable binaries found in release directory: {}", release_dir.display()));
-                }
-
-                // Compress workspace binaries using local tar utility
-                let archive_str = archive_path.to_str()
-                    .ok_or("Invalid archive path: non-UTF8")?
-                    .to_string();
-                let release_str = release_dir.to_str()
-                    .ok_or("Invalid release dir: non-UTF8")?
-                    .to_string();
-
-                let mut tar_args: Vec<String> = vec![
-                    "-czf".to_string(),
-                    archive_str,
-                    "-C".to_string(),
-                    release_str,
-                ];
-                for bin in &binaries {
-                    let name = bin.file_name()
-                        .and_then(|s| s.to_str())
-                        .ok_or("Invalid binary filename: non-UTF8")?
-                        .to_string();
-                    tar_args.push(name);
-                }
-
-                let tar_status = Command::new("tar")
-                    .args(&tar_args)
-                    .status();
-
-                match tar_status {
-                    Ok(status) if status.success() => {}
-                    _ => return fail_job("Failed to compress and package target compilation binaries"),
-                }
+            })
+        };
+        match attempt {
+            Ok((run, scan2)) if !dirty(&scan2) => {
+                meta.applied = true;
+                meta.decision = "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean".to_string();
+                meta.guest_report = Some(swarog::read_reports(&run.out_dir));
+                meta.scan = scan2;
+                meta.scan_without_swarog = Some(scan1);
+                second = Some(std::mem::replace(&mut chosen, run));
             }
-            BuildMode::SpecificBinary(name) | BuildMode::SinglePackage(name) => {
-                let binary_path = release_dir.join(name);
-                if !binary_path.exists() {
-                    return fail_job(&format!(
-                        "Cargo succeeded but binary not found at {}",
-                        binary_path.display()
+            other => {
+                let why = match other {
+                    Ok((run, scan2)) => {
+                        let t = remaining_text(&scan2);
+                        run.cleanup();
+                        format!("the SWARog build still has instructions outside the target:\n{}", t)
+                    }
+                    Err(e) => e,
+                };
+                if plan.policy.on_violation == OnViolation::Error {
+                    chosen.cleanup();
+                    return Err(format!(
+                        "{}: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that ({}):\n{}",
+                        swarog::CODE_ISA, why, text
                     ));
                 }
-
-                let tar_status = Command::new("tar")
-                    .args([
-                        "-czf",
-                        &archive_path.to_string_lossy(),
-                        "-C",
-                        &release_dir.to_string_lossy(),
-                        name,
-                    ])
-                    .status();
-
-                match tar_status {
-                    Ok(status) if status.success() => {}
-                    _ => return fail_job("Failed to compress and package target compilation binary"),
-                }
-            }
-        }
-
-        // 8. Calculate SHA256 of the created artifact
-        let mut file = File::open(&archive_path)?;
-        let mut sha_hasher = Sha256::new();
-        let mut buffer = [0; 4096];
-        loop {
-            let bytes_read = file.read(&mut buffer)?;
-            if bytes_read == 0 {
-                break;
-            }
-            sha_hasher.update(&buffer[..bytes_read]);
-        }
-        let sha256_hash = format!("{:x}", sha_hasher.finalize());
-        let file_size = archive_path.metadata()?.len();
-
-        // 9. Store artifact record, build cache entry, and transition to done
-        let finished_str = Utc::now().to_rfc3339();
-        let webhooks = {
-            let conn = conn_mutex.lock().unwrap();
-            db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
-        };
-
-        let hardware_json = serde_json::to_string(&job.hardware).unwrap_or_default();
-        let cache_key = crate::cache::compute_cache_key(
-            &hardware_json,
-            &job.project,
-            &job.git_ref,
-            job.binary.as_deref(),
-            job.package.as_deref(),
-            job.target.as_deref(),
-        );
-
-        {
-            let conn = conn_mutex.lock().unwrap();
-            db::insert_artifact(&conn, &job.id, &archive_path.to_string_lossy(), file_size, &sha256_hash)?;
-            db::insert_cache_entry(&conn, &cache_key, &job.id, &finished_str)?;
-            db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
-        }
-
-        // Trigger Webhook Delivery
-        let payload = schema::WebhookPayload {
-            job_id: job.id.clone(),
-            status: "done".to_string(),
-            finished_at: Some(finished_str),
-            project: job.project.clone(),
-            sha256: Some(sha256_hash),
-        };
-
-        if !webhooks.is_empty() {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    crate::webhook::deliver(payload, webhooks).await;
-                });
-            } else {
-                eprintln!("Failed to get Tokio handle for webhook delivery");
+                meta.decision = format!("auto: instructions outside the target, SWARog not applied: {}", why);
+                meta.warnings.push(format!(
+                    "the artifact contains instructions the target CPU cannot execute (fine only if they sit behind a CPUID check):\n{}",
+                    text
+                ));
+                meta.scan = scan1;
             }
         }
     }
+    debug_assert!(plan.policy.enable != Enable::Off);
+    meta.exceptions = swarog::applied_exceptions(&meta.scan, excs);
+    for a in &meta.exceptions {
+        meta.warnings.push(format!(
+            "{}: {} instruction(s) outside the target accepted by [[swarog.exception]] {:?} (features {}; reason: {}; until: {})",
+            a.file, a.instructions, a.pattern, a.features.join("+"), a.reason, a.until
+        ));
+    }
+    if let Some(s) = second {
+        s.cleanup();
+    }
+    let result = (|| {
+        let tt = time_travel_report(v, &chosen.out_dir)?;
+        if meta.applied {
+            let f = chosen.out_dir.join("koval-swarog.json");
+            if f.exists() {
+                return Err("the build produced a file named koval-swarog.json, which Koval reserves for SWARog metadata".to_string());
+            }
+            let text = serde_json::to_string_pretty(&serde_json::json!({ "schema": 1, "swarog": &meta }))
+                .map_err(|e| e.to_string())?;
+            std::fs::write(&f, text).map_err(|e| format!("write SWARog metadata: {}", e))?;
+        }
+        package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt))
+    })();
+    chosen.cleanup();
+    result.map(|(p, tt)| (p, Some(meta), tt))
+}
 
-    // 10. Clean up workspace directory
-    std::fs::remove_dir_all(&build_dir).ok();
+/// Outputs of one C/C++ VM run (removed by `cleanup`).
+struct CRun {
+    out_dir: PathBuf,
+    work: PathBuf,
+}
+
+impl CRun {
+    fn cleanup(&self) {
+        std::fs::remove_dir_all(&self.work).ok();
+    }
+}
+
+/// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
+/// VM's job directories (the job id, or a fresh UUID for a rebuild).
+fn run_c_in_vm(
+    cfg: &crate::sandbox::Config,
+    v: &VmJob,
+    c: &crate::backend::c::CDetection,
+    vm_id: &str,
+    with_swarog: bool,
+) -> Result<CRun, String> {
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
+
+    let mut flags = v.c_flags.clone();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        let host = p.to_string_lossy().to_string();
+        flags = flags.map(|f| f.replace(&host, &format!("{}/merged.profdata", GUEST_META)));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    if with_swarog {
+        // clang contracts a*b+c into an FMA by default; keep results
+        // independent of the target's FMA (unless the project chose).
+        // (CXXFLAGS = cflags + cxxflags, so one entry covers both.)
+        if !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract=")) {
+            flags.cflags.push("-ffp-contract=off".to_string());
+        }
+    }
+    let mut env = v.build_config.env.clone();
+    if let Some(h) = v.hardware_json {
+        let hp = v.meta_dir.join("hardware.json");
+        std::fs::create_dir_all(v.meta_dir).map_err(|e| format!("Failed to create metadata directory: {}", e))?;
+        std::fs::write(&hp, h).map_err(|e| format!("Failed to write hardware profile: {}", e))?;
+        meta_files.push(("hardware.json".to_string(), hp));
+        env.insert("KOVAL_HARDWARE_JSON".to_string(), format!("{}/hardware.json", GUEST_META));
+    }
+    let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
+    let mut env = crate::backend::c::guest_env(&env, &flags, pgo)?;
+    if with_swarog {
+        let plan = v.swarog.ok_or("SWARog build without a plan")?;
+        for (k, val) in plan.guest_env() {
+            env.insert(k, val);
+        }
+    }
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+    // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
+    // configure step only, as separate words.
+    let mut args = vec![c.system.guest_name().to_string()];
+    args.extend(v.cmake_args.iter().cloned());
+    let collect = match &c.binary {
+        Some(n) => Collect::Single(n.clone()),
+        None => Collect::Multi,
+    };
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::C,
+            job_id: vm_id,
+            src: v.build_dir,
+            vendor: None,
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target: None,
+            timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
+        },
+    );
+    let work = cfg.jobs_dir.join(vm_id).with_extension("work");
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
+    let res = match run {
+        Ok(r) => r,
+        Err(e) => {
+            std::fs::remove_dir_all(&work).ok();
+            return Err(e);
+        }
+    };
+    let log_name = if vm_id == v.job.id { v.job.id.clone() } else { format!("{}.swarog", v.job.id) };
+    save_job_log(artifacts_dir, &log_name, &res.guest_log);
+    if res.guest_exit != Some(0) {
+        std::fs::remove_dir_all(&work).ok();
+        let code = if with_swarog && res.guest_log.contains("swarog: ") {
+            format!("{}: ", crate::swarog::CODE_FAILED)
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "{}C/C++ build{} failed in the sandbox (exit {:?}):\n{}",
+            code,
+            if with_swarog { " with SWARog" } else { "" },
+            res.guest_exit,
+            truncate_stderr(&res.guest_log)
+        ));
+    }
+    Ok(CRun { out_dir: res.out_dir, work })
+}
+
+/// Packs the validated guest outputs (regular files only) into a tar.gz.
+fn package_outputs(out_dir: &Path, archive: &Path) -> Result<PathBuf, String> {
+    let mut names: Vec<String> = std::fs::read_dir(out_dir)
+        .map_err(|e| format!("Failed to read build outputs: {}", e))?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        return Err("Build succeeded but returned no artifacts".to_string());
+    }
+    let archive_s = archive.to_string_lossy().to_string();
+    let out_s = out_dir.to_string_lossy().to_string();
+    let mut tar_args: Vec<&str> = vec!["-czf", &archive_s, "-C", &out_s, "--"];
+    tar_args.extend(names.iter().map(|s| s.as_str()));
+    match run_with_timeout("tar", &tar_args, &HashMap::new(), out_dir, 600) {
+        Ok(o) if o.status.success() => Ok(archive.to_path_buf()),
+        _ => Err("Failed to package build artifacts".to_string()),
+    }
+}
+
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Returns (artifact path, sha256) of a finished cached build, if any.
+fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
+    let job_id = db::get_cache_entry(conn, cache_key).ok()??;
+    let status = db::get_job_status(conn, &job_id).ok()??;
+    if status.status != "done" {
+        return None;
+    }
+    let (file_path, _, sha) = db::get_artifact(conn, &job_id).ok()??;
+    let path = PathBuf::from(file_path);
+    let meta = db::get_job_build_metadata(conn, &job_id).ok().flatten();
+    if path.is_file() {
+        Some((path, sha, meta))
+    } else {
+        None
+    }
+}
+
+fn finish_job_done(
+    conn_mutex: &Arc<Mutex<Connection>>,
+    job: &Job,
+    archive_path: &Path,
+    file_size: u64,
+    sha256_hash: String,
+    cache_key: Option<&str>,
+    build_metadata: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let finished_str = Utc::now().to_rfc3339();
+    let webhooks = {
+        let conn = conn_mutex.lock().unwrap();
+        db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
+    };
+
+    {
+        let conn = conn_mutex.lock().unwrap();
+        db::insert_artifact(&conn, &job.id, &archive_path.to_string_lossy(), file_size, &sha256_hash)?;
+        if let Some(m) = build_metadata {
+            db::set_job_build_metadata(&conn, &job.id, m)?;
+        }
+        if let Some(key) = cache_key {
+            db::insert_cache_entry(&conn, key, &job.id, &finished_str)?;
+        }
+        db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
+    }
+
+    let payload = schema::WebhookPayload {
+        job_id: job.id.clone(),
+        status: "done".to_string(),
+        finished_at: Some(finished_str),
+        project: job.project.clone(),
+        sha256: Some(sha256_hash),
+    };
+
+    if !webhooks.is_empty() {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                crate::webhook::deliver(payload, webhooks).await;
+            });
+        } else {
+            eprintln!("Failed to get Tokio handle for webhook delivery");
+        }
+    }
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub enum BuildMode {
-    Workspace,
-    PackageInWorkspace(String),
-    SpecificBinary(String),
-    MultiBin,
-    SinglePackage(String),
-}
+/// Environment variables inherited from the server process by build
+/// commands. Everything else (database paths, admin tokens, secrets) is
+/// cleared; per-job variables are passed explicitly via `envs`.
+const INHERITED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "CARGO_BUILD_JOBS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "GIT_SSL_CAINFO",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+];
 
-pub fn detect_build_mode(
-    cargo_toml_content: &str,
-    binary: Option<&str>,
-    package: Option<&str>,
-) -> Result<BuildMode, String> {
-    if let Some(bin_name) = binary {
-        return Ok(BuildMode::SpecificBinary(bin_name.to_string()));
-    }
-
-    let value: toml::Value = toml::from_str(cargo_toml_content)
-        .map_err(|e| format!("Failed to parse Cargo.toml: {}", e))?;
-
-    let is_workspace = value.get("workspace").is_some();
-    let is_package = value.get("package").is_some();
-
-    if is_workspace && !is_package {
-        if let Some(pkg_name) = package {
-            Ok(BuildMode::PackageInWorkspace(pkg_name.to_string()))
-        } else {
-            Ok(BuildMode::Workspace)
-        }
-    } else if is_package {
-        let name = value
-            .get("package")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str())
-            .ok_or_else(|| "Missing name field under [package] in Cargo.toml".to_string())?;
-
-        let bin_sections = value.get("bin").and_then(|b| b.as_array());
-        let has_multiple_bins = if let Some(bins) = bin_sections {
-            bins.len() >= 1
-        } else {
-            false
-        };
-
-        if has_multiple_bins {
-            Ok(BuildMode::MultiBin)
-        } else {
-            Ok(BuildMode::SinglePackage(name.to_string()))
-        }
-    } else {
-        Err("Cargo.toml has neither a [package] nor a root [workspace] section".to_string())
-    }
-}
-
-pub fn prepare_cargo_args<'a>(
-    build_mode: &'a BuildMode,
-    features: &'a [String],
-    features_joined: &'a str,
-    target: Option<&'a str>,
-) -> Vec<&'a str> {
-    let mut cargo_args = vec!["build", "--release"];
-    match build_mode {
-        BuildMode::Workspace => {
-            cargo_args.push("--workspace");
-        }
-        BuildMode::PackageInWorkspace(pkg) => {
-            cargo_args.push("-p");
-            cargo_args.push(pkg);
-        }
-        BuildMode::SpecificBinary(name) => {
-            cargo_args.push("--bin");
-            cargo_args.push(name);
-        }
-        BuildMode::MultiBin | BuildMode::SinglePackage(_) => {
-            // default build
-        }
-    }
-
-    if !features.is_empty() {
-        cargo_args.push("--features");
-        cargo_args.push(features_joined);
-    }
-
-    if let Some(t) = target {
-        cargo_args.push("--target");
-        cargo_args.push(t);
-    }
-
-    cargo_args
-}
-
-pub fn prepare_cargo_envs(
-    base_envs: &HashMap<String, String>,
-    rustflags: &str,
-    target: Option<&str>,
-) -> HashMap<String, String> {
-    let mut envs = base_envs.clone();
-    if !rustflags.is_empty() {
-        envs.insert("RUSTFLAGS".to_string(), rustflags.to_string());
-    }
-    if let Some(t) = target {
-        if let Some((env_var, linker_bin)) = crate::targets::linker_env_for_target(t) {
-            envs.insert(env_var, linker_bin);
-        }
-    }
-    envs
-}
-
-pub fn run_cargo_build(
-    cargo_args: &[&str],
+pub fn run_with_timeout(
+    program: &str,
+    args: &[&str],
     envs: &HashMap<String, String>,
-    build_dir: &std::path::Path,
+    dir: &std::path::Path,
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
+    use tokio::io::AsyncReadExt;
+
     let execute = async {
-        let mut child = match tokio::process::Command::new("cargo")
-            .args(cargo_args)
-            .envs(envs)
-            .current_dir(build_dir)
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.args(args).env_clear();
+        for key in INHERITED_ENV {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        cmd.envs(envs)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => return Err(e),
-        };
+            .kill_on_drop(true);
+        // Own process group, so that a timeout also stops build scripts and
+        // compiler subprocesses, not only the top-level command.
+        #[cfg(unix)]
+        cmd.process_group(0);
+
+        let mut child = cmd.spawn()?;
+
+        // Drain both pipes while waiting; otherwise a child that writes more
+        // than a pipe buffer blocks forever.
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let stdout_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf).await;
+            buf
+        });
+        let stderr_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = stderr.read_to_end(&mut buf).await;
+            buf
+        });
 
         match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), child.wait()).await {
             Ok(Ok(status)) => {
-                let mut stdout_buf = Vec::new();
-                if let Some(mut stdout) = child.stdout.take() {
-                    use tokio::io::AsyncReadExt;
-                    let _ = stdout.read_to_end(&mut stdout_buf).await;
-                }
-                let mut stderr_buf = Vec::new();
-                if let Some(mut stderr) = child.stderr.take() {
-                    use tokio::io::AsyncReadExt;
-                    let _ = stderr.read_to_end(&mut stderr_buf).await;
-                }
-                Ok(std::process::Output {
-                    status,
-                    stdout: stdout_buf,
-                    stderr: stderr_buf,
-                })
+                // A leftover grandchild could keep the pipes open; do not wait forever.
+                let grace = std::time::Duration::from_secs(10);
+                let stdout = tokio::time::timeout(grace, stdout_task)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default();
+                let stderr = tokio::time::timeout(grace, stderr_task)
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default();
+                Ok(std::process::Output { status, stdout, stderr })
             }
             Ok(Err(e)) => Err(e),
             Err(_) => {
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", "--", &format!("-{}", pid)])
+                        .status();
+                }
                 let _ = child.kill().await;
                 let _ = child.wait().await;
-                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Cargo compilation timed out"))
+                stdout_task.abort();
+                stderr_task.abort();
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Build command timed out"))
             }
         }
     };
@@ -576,35 +1128,179 @@ pub fn run_cargo_build(
     }
 }
 
-pub fn truncate_stderr(stderr: &str) -> String {
-    let lines: Vec<&str> = stderr.lines().collect();
-    let was_truncated_by_lines = lines.len() > 100;
-    
-    let line_truncated_str = if was_truncated_by_lines {
-        lines[..100].join("\n")
-    } else {
-        stderr.to_string()
+const MAX_PROJECT_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Reads a configuration file from the untrusted project checkout.
+/// Returns Ok(None) if it does not exist. Symlinks, non-regular files and
+/// oversized files are rejected, so a repository cannot make the server read
+/// files outside the checkout.
+pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("Failed to read {}", name)),
     };
-
-    let char_count = line_truncated_str.chars().count();
-    let was_truncated_by_chars = char_count > 4096;
-
-    let final_str = if was_truncated_by_chars {
-        line_truncated_str.chars().take(4096).collect::<String>()
-    } else {
-        line_truncated_str
-    };
-
-    if was_truncated_by_lines || was_truncated_by_chars {
-        let mut truncated = final_str;
-        if !truncated.ends_with('\n') {
-            truncated.push('\n');
-        }
-        truncated.push_str("[... stderr truncated due to size limits ...]\n");
-        truncated
-    } else {
-        final_str
+    if !meta.file_type().is_file() {
+        return Err(format!("{} must be a regular file (symlinks are not allowed)", name));
     }
+    if meta.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(format!("{} is too large", name));
+    }
+    std::fs::read_to_string(path)
+        .map(Some)
+        .map_err(|_| format!("Failed to read {}", name))
+}
+
+fn build_dir_for(job_id: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("koval_build_{}", job_id))
+}
+
+fn meta_dir_for(job_id: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("koval_meta_{}", job_id))
+}
+
+fn cleanup_job_dirs(build_dir: &Path, meta_dir: &Path) {
+    std::fs::remove_dir_all(build_dir).ok();
+    std::fs::remove_dir_all(meta_dir).ok();
+}
+
+/// Fetches `git_ref` (branch, tag or commit SHA) of `url` into `dest` and
+/// returns the resolved commit SHA of the checked-out tree.
+pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, String> {
+    // A shallow `git clone` only contains the default branch tip, and
+    // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
+    // exactly the requested ref (branch, tag or commit SHA) and detach on it.
+    let timeout = fetch_timeout_secs();
+    let dest_str = dest.to_string_lossy().to_string();
+    let mut env = HashMap::new();
+    env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
+    let git = |args: &[&str]| -> bool {
+        let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-C", &dest_str];
+        full.extend_from_slice(args);
+        run_with_timeout("git", &full, &env, dest, timeout)
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+
+    std::fs::create_dir_all(dest)
+        .map_err(|e| format!("Failed to create build directory: {}", e))?;
+
+    if !git(&["init", "-q"]) {
+        return Err("Failed to initialise build repository".to_string());
+    }
+    if !git(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
+        return Err(format!("Failed to fetch git ref: {}", git_ref));
+    }
+    if !git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]) {
+        return Err(format!("Failed to checkout git ref: {}", git_ref));
+    }
+
+    resolve_head(dest)
+}
+
+fn fetch_timeout_secs() -> u64 {
+    std::env::var("KOVAL_FETCH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(600)
+}
+
+/// Effective CMake arguments of a job (koval.toml, then the request's), or the
+/// reason they are refused: Rust projects and non-CMake C projects take none.
+fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
+    match detection {
+        Detection::C(c) => {
+            let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
+            crate::backend::c::effective_cmake_args(c.system, &raw, request_args)
+        }
+        _ if !request_args.is_empty() => {
+            Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
+fn commit_epoch(dest: &Path) -> Result<String, String> {
+    let dest_str = dest.to_string_lossy().to_string();
+    let out = run_with_timeout(
+        "git",
+        &["-c", "protocol.ext.allow=never", "-C", &dest_str, "log", "-1", "--format=%ct", "HEAD"],
+        &HashMap::new(),
+        dest,
+        fetch_timeout_secs(),
+    )
+    .map_err(|e| format!("Failed to run git log: {}", e))?;
+    if !out.status.success() {
+        return Err("Failed to read the commit time of the checked-out commit".to_string());
+    }
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if t.is_empty() || t.len() > 15 || !t.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Unexpected output from git log".to_string());
+    }
+    Ok(t)
+}
+
+fn resolve_head(dest: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dest)
+        .args(["rev-parse", "--verify", "HEAD^{commit}"])
+        .output()
+        .map_err(|e| format!("Failed to run git rev-parse: {}", e))?;
+    if !output.status.success() {
+        return Err("Failed to resolve checked-out commit".to_string());
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if sha.len() < 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Unexpected output from git rev-parse".to_string());
+    }
+    Ok(sha)
+}
+
+/// Shortens a build log for the job's error message. Keeps the first 20 and
+/// the last 80 lines (compiler errors are at the end), and at most 4096
+/// characters (1024 from the start, 3072 from the end).
+pub fn truncate_stderr(stderr: &str) -> String {
+    const HEAD_LINES: usize = 20;
+    const TAIL_LINES: usize = 80;
+    const HEAD_CHARS: usize = 1024;
+    const TAIL_CHARS: usize = 3072;
+    const MARKER: &str = "[... build log truncated; full log: GET /build/<id>/log ...]";
+
+    let lines: Vec<&str> = stderr.lines().collect();
+    let (head, tail) = if lines.len() > HEAD_LINES + TAIL_LINES {
+        (lines[..HEAD_LINES].join("\n"), lines[lines.len() - TAIL_LINES..].join("\n"))
+    } else {
+        (stderr.to_string(), String::new())
+    };
+    let joined = if tail.is_empty() { head.clone() } else { format!("{}\n{}\n{}", head, MARKER, tail) };
+    if joined.chars().count() <= HEAD_CHARS + TAIL_CHARS {
+        return if tail.is_empty() && joined == stderr { joined } else { format!("{}\n", joined) };
+    }
+    let all: Vec<char> = joined.chars().collect();
+    let h: String = all[..HEAD_CHARS].iter().collect();
+    let t: String = all[all.len() - TAIL_CHARS..].iter().collect();
+    format!("{}\n{}\n{}\n", h, MARKER, t)
+}
+
+/// Largest build log kept per job (the end is kept).
+const MAX_JOB_LOG_BYTES: usize = 8 * 1024 * 1024;
+
+/// Path of a job's full build log in the artifacts directory.
+pub fn job_log_path(artifacts_dir: &Path, job_id: &str) -> PathBuf {
+    artifacts_dir.join(format!("{}.log", job_id))
+}
+
+/// Stores the full guest build log next to the job's artifact.
+fn save_job_log(artifacts_dir: &Path, job_id: &str, log: &str) {
+    let bytes = log.as_bytes();
+    let start = bytes.len().saturating_sub(MAX_JOB_LOG_BYTES);
+    std::fs::write(job_log_path(artifacts_dir, job_id), &bytes[start..]).ok();
 }
 
 pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
@@ -632,7 +1328,7 @@ pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
 }
 
 pub fn validate_project_url(url: &str) -> Result<(), String> {
-    if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+    if url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
         Ok(())
     } else {
         Err("Only https:// project URLs are permitted".to_string())
@@ -642,177 +1338,6 @@ pub fn validate_project_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_detect_build_mode_workspace() {
-        let toml = r#"
-            [workspace]
-            members = ["crate1", "crate2"]
-        "#;
-        let mode = detect_build_mode(toml, None, None).unwrap();
-        assert_eq!(mode, BuildMode::Workspace);
-    }
-
-    #[test]
-    fn test_detect_build_mode_workspace_with_specific_binary() {
-        let toml = r#"
-            [workspace]
-            members = ["crate1", "crate2"]
-        "#;
-        let mode = detect_build_mode(toml, Some("server"), None).unwrap();
-        assert_eq!(mode, BuildMode::SpecificBinary("server".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_workspace_with_package() {
-        let toml = r#"
-            [workspace]
-            members = ["crate1", "crate2"]
-        "#;
-        let mode = detect_build_mode(toml, None, Some("crate1")).unwrap();
-        assert_eq!(mode, BuildMode::PackageInWorkspace("crate1".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_workspace_with_package_and_specific_binary() {
-        let toml = r#"
-            [workspace]
-            members = ["crate1", "crate2"]
-        "#;
-        let mode = detect_build_mode(toml, Some("server"), Some("crate1")).unwrap();
-        assert_eq!(mode, BuildMode::SpecificBinary("server".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_single_package() {
-        let toml = r#"
-            [package]
-            name = "myapp"
-            version = "0.1.0"
-        "#;
-        let mode = detect_build_mode(toml, None, None).unwrap();
-        assert_eq!(mode, BuildMode::SinglePackage("myapp".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_single_package_with_specific_binary() {
-        let toml = r#"
-            [package]
-            name = "myapp"
-            version = "0.1.0"
-        "#;
-        let mode = detect_build_mode(toml, Some("alt"), None).unwrap();
-        assert_eq!(mode, BuildMode::SpecificBinary("alt".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_multibin() {
-        let toml = r#"
-            [package]
-            name = "myapp"
-            version = "0.1.0"
-
-            [[bin]]
-            name = "bin1"
-            path = "src/bin1.rs"
-
-            [[bin]]
-            name = "bin2"
-            path = "src/bin2.rs"
-        "#;
-        let mode = detect_build_mode(toml, None, None).unwrap();
-        assert_eq!(mode, BuildMode::MultiBin);
-    }
-
-    #[test]
-    fn test_detect_build_mode_multibin_with_specific_binary() {
-        let toml = r#"
-            [package]
-            name = "myapp"
-            version = "0.1.0"
-
-            [[bin]]
-            name = "bin1"
-            path = "src/bin1.rs"
-
-            [[bin]]
-            name = "bin2"
-            path = "src/bin2.rs"
-        "#;
-        let mode = detect_build_mode(toml, Some("bin1"), None).unwrap();
-        assert_eq!(mode, BuildMode::SpecificBinary("bin1".to_string()));
-    }
-
-    #[test]
-    fn test_detect_build_mode_malformed() {
-        let toml = r#"
-            [package
-            name = "myapp"
-        "#;
-        let res = detect_build_mode(toml, None, None);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn test_detect_build_mode_single_explicit_bin() {
-        let toml = r#"
-            [package]
-            name = "myapp"
-            version = "0.1.0"
-
-            [[bin]]
-            name = "custom-bin-name"
-            path = "src/main.rs"
-        "#;
-        let mode = detect_build_mode(toml, None, None).unwrap();
-        assert_eq!(mode, BuildMode::MultiBin);
-    }
-
-    #[test]
-    fn test_cargo_prepare_target() {
-        // Test argument preparation with target
-        let mode = BuildMode::Workspace;
-        let features = vec!["feat1".to_string()];
-        let feat_str = "feat1";
-        let args = prepare_cargo_args(&mode, &features, feat_str, Some("aarch64-unknown-linux-gnu"));
-        assert_eq!(args, vec!["build", "--release", "--workspace", "--features", "feat1", "--target", "aarch64-unknown-linux-gnu"]);
-
-        // Test argument preparation without target
-        let args_no_target = prepare_cargo_args(&mode, &features, feat_str, None);
-        assert_eq!(args_no_target, vec!["build", "--release", "--workspace", "--features", "feat1"]);
-
-        // Test environment preparation with target
-        let mut base_envs = HashMap::new();
-        base_envs.insert("SOME_VAR".to_string(), "val".to_string());
-        let envs = prepare_cargo_envs(&base_envs, "-C target-feature=+avx2", Some("aarch64-unknown-linux-gnu"));
-        assert_eq!(envs.get("SOME_VAR").unwrap(), "val");
-        assert_eq!(envs.get("RUSTFLAGS").unwrap(), "-C target-feature=+avx2");
-        assert_eq!(envs.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER").unwrap(), "aarch64-linux-gnu-gcc");
-
-        // Test environment preparation without target
-        let envs_no_target = prepare_cargo_envs(&base_envs, "-C target-feature=+avx2", None);
-        assert_eq!(envs_no_target.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"), None);
-    }
-
-    #[test]
-    fn test_pgo_rustflags_injection() {
-        let base_flags = "-C target-cpu=native";
-        let mut rustflags = base_flags.to_string();
-        let inst_flags = vec!["-C".to_string(), "profile-generate=/tmp/pgo/job1".to_string()];
-        if !rustflags.is_empty() {
-            rustflags.push(' ');
-        }
-        rustflags.push_str(&inst_flags.join(" "));
-        assert_eq!(rustflags, "-C target-cpu=native -C profile-generate=/tmp/pgo/job1");
-
-        let mut rustflags_opt = base_flags.to_string();
-        let opt_flags = vec!["-C".to_string(), "profile-use=/tmp/pgo/job1/merged.profdata".to_string(), "-C".to_string(), "llvm-args=-pgo-warn-missing-function".to_string()];
-        if !rustflags_opt.is_empty() {
-            rustflags_opt.push(' ');
-        }
-        rustflags_opt.push_str(&opt_flags.join(" "));
-        assert_eq!(rustflags_opt, "-C target-cpu=native -C profile-use=/tmp/pgo/job1/merged.profdata -C llvm-args=-pgo-warn-missing-function");
-    }
 
     #[test]
     fn test_git_ref_validation() {
@@ -852,6 +1377,866 @@ mod tests {
         assert!(validate_project_url("not-a-url").is_err());
         // Check case-insensitivity
         assert!(validate_project_url("HTTPS://github.com/user/repo").is_ok());
+    }
+
+    fn make_two_branch_repo(root: &std::path::Path) -> (std::path::PathBuf, String, String) {
+        use std::process::Command;
+        let src = root.join("src_repo");
+        std::fs::create_dir_all(&src).unwrap();
+        let git = |args: &[&str]| {
+            let st = Command::new("git").args(args).current_dir(&src).status().unwrap();
+            assert!(st.success(), "git {:?} failed", args);
+        };
+        let head = || {
+            let out = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&src).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "Test User"]);
+        git(&["config", "user.email", "test@example.com"]);
+        std::fs::write(src.join("file.txt"), b"main 1").unwrap();
+        git(&["add", "file.txt"]);
+        git(&["commit", "-q", "-m", "main 1"]);
+        let first = head();
+        std::fs::write(src.join("file.txt"), b"main 2").unwrap();
+        git(&["commit", "-q", "-am", "main 2"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        std::fs::write(src.join("file.txt"), b"feature").unwrap();
+        git(&["commit", "-q", "-am", "feature"]);
+        let feature = head();
+        git(&["checkout", "-q", "main"]);
+        (src, first, feature)
+    }
+
+    #[test]
+    fn test_fetch_source_resolves_branch_and_commit() {
+        use uuid::Uuid;
+        let root = std::env::temp_dir().join(format!("git_fetch_test_{}", Uuid::new_v4()));
+        let (src, first_sha, feature_sha) = make_two_branch_repo(&root);
+        let url = format!("file://{}", src.to_string_lossy());
+
+        // Default branch by name.
+        let d1 = root.join("d1");
+        let sha = fetch_source(&url, "main", &d1).expect("fetching main must succeed");
+        assert_eq!(std::fs::read_to_string(d1.join("file.txt")).unwrap(), "main 2");
+        assert_eq!(sha.len(), 40);
+
+        // Non-default branch.
+        let d2 = root.join("d2");
+        let sha = fetch_source(&url, "feature", &d2).expect("fetching feature must succeed");
+        assert_eq!(sha, feature_sha);
+        assert_eq!(std::fs::read_to_string(d2.join("file.txt")).unwrap(), "feature");
+
+        // An older commit by full SHA.
+        let d3 = root.join("d3");
+        let sha = fetch_source(&url, &first_sha, &d3).expect("fetching a commit SHA must succeed");
+        assert_eq!(sha, first_sha);
+        assert_eq!(std::fs::read_to_string(d3.join("file.txt")).unwrap(), "main 1");
+
+        // Unknown ref fails cleanly.
+        let d4 = root.join("d4");
+        assert!(fetch_source(&url, "no-such-branch", &d4).is_err());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_lookup_cached_artifact_requires_done_job_and_file() {
+        use uuid::Uuid;
+        let conn = db::init_db(":memory:").unwrap();
+        let token_id = db::insert_token(&conn, "$2b$12$x", "t", "2026-12-17T00:00:00Z").unwrap();
+        let hw = schema::HardwareProfile::default();
+        db::insert_job(&conn, "job-a", token_id, "p", "main", &hw, "2026-12-17T00:00:00Z", "standard", None).unwrap();
+
+        let dir = std::env::temp_dir().join(format!("koval_cache_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("job-a.tar.gz");
+        std::fs::write(&archive, b"artifact").unwrap();
+        db::insert_artifact(&conn, "job-a", &archive.to_string_lossy(), 8, "abc").unwrap();
+        db::insert_cache_entry(&conn, "key", "job-a", "2026-12-17T00:00:00Z").unwrap();
+
+        // Not done yet -> miss.
+        assert!(lookup_cached_artifact(&conn, "key").is_none());
+
+        db::update_job_status(&conn, "job-a", "done", None, Some("2026-12-17T00:01:00Z"), None).unwrap();
+        let (path, sha, meta) = lookup_cached_artifact(&conn, "key").expect("cache hit");
+        assert_eq!(path, archive);
+        assert_eq!(sha, "abc");
+        assert_eq!(meta, None);
+        // The build metadata of the original job comes with a cache hit.
+        db::set_job_build_metadata(&conn, "job-a", "{\"schema\":1}").unwrap();
+        assert_eq!(lookup_cached_artifact(&conn, "key").unwrap().2.as_deref(), Some("{\"schema\":1}"));
+
+        // Unknown key -> miss; missing file -> miss.
+        assert!(lookup_cached_artifact(&conn, "other").is_none());
+        std::fs::remove_file(&archive).unwrap();
+        assert!(lookup_cached_artifact(&conn, "key").is_none());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_validate_project_url_non_ascii_does_not_panic() {
+        // Byte 8 falls inside a multi-byte character in both inputs.
+        assert!(validate_project_url("https:/é").is_err());
+        assert!(validate_project_url("aaaaaaaé/repo").is_err());
+    }
+
+    #[test]
+    fn test_run_with_timeout_large_output_does_not_deadlock() {
+        let dir = std::env::temp_dir();
+        // ~1 MiB on stderr and stdout, far beyond a pipe buffer.
+        let script = "head -c 1048576 /dev/zero | tr '\\0' x >&2; head -c 1048576 /dev/zero | tr '\\0' y";
+        let out = run_with_timeout("sh", &["-c", script], &HashMap::new(), &dir, 20)
+            .expect("command must finish well before the timeout");
+        assert!(out.status.success());
+        assert_eq!(out.stderr.len(), 1048576);
+        assert_eq!(out.stdout.len(), 1048576);
+    }
+
+    #[test]
+    fn test_run_with_timeout_does_not_leak_server_environment() {
+        std::env::set_var("KOVAL_TEST_SERVER_SECRET", "do-not-leak");
+        let dir = std::env::temp_dir();
+        let mut envs = HashMap::new();
+        envs.insert("KOVAL_EXPLICIT".to_string(), "ok".to_string());
+        let out = run_with_timeout(
+            "sh",
+            &["-c", "test -z \"$KOVAL_TEST_SERVER_SECRET\" && test \"$KOVAL_EXPLICIT\" = ok"],
+            &envs,
+            &dir,
+            20,
+        )
+        .unwrap();
+        assert!(out.status.success(), "server environment leaked into build process");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_read_project_file_rejects_symlinks() {
+        use uuid::Uuid;
+        let dir = std::env::temp_dir().join(format!("koval_symlink_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "token = \"s3cr3t\"").unwrap();
+        let link = dir.join("koval.toml");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(read_project_file(&link).is_err(), "symlinked project file must be rejected");
+
+        let regular = dir.join("Cargo.toml");
+        std::fs::write(&regular, "[package]").unwrap();
+        assert_eq!(read_project_file(&regular).unwrap().as_deref(), Some("[package]"));
+        assert_eq!(read_project_file(&dir.join("missing.toml")).unwrap(), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_hardware_metadata_is_written_outside_the_checkout() {
+        let build_dir = build_dir_for("job-x");
+        let meta_dir = meta_dir_for("job-x");
+        assert!(!meta_dir.starts_with(&build_dir));
+        assert!(!build_dir.starts_with(&meta_dir));
+    }
+
+    /// Full sandboxed path: vendor a real crates.io dependency, build in a
+    /// microVM (direct-dev launcher), package the artifact. Needs KVM, network
+    /// and images: KOVAL_TEST_FC=1 KOVAL_TEST_NETWORK=1 KOVAL_FC_KERNEL=...
+    /// KOVAL_FC_ROOTFS=<rust plugin image> KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_build_in_vm_with_vendored_dependency() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1")
+            || std::env::var("KOVAL_TEST_NETWORK").ok().as_deref() != Some("1")
+        {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_TEST_NETWORK=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        // KOVAL_TEST_FC_MODE=firecracker runs through the jailer: run the test
+        // binary as the service user with KOVAL_FC_JOBS_DIR = the helper's JOBS_BASE.
+        let jailed = std::env::var("KOVAL_TEST_FC_MODE").ok().as_deref() == Some("firecracker");
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some(if jailed { "firecracker" } else { "direct-dev" }.to_string())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let root = std::env::temp_dir().join(format!("koval_vm_e2e_{}", Uuid::new_v4()));
+        if !jailed {
+            cfg.jobs_dir = root.join("jobs");
+        }
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("src")).unwrap();
+        std::fs::write(
+            src.join("Cargo.toml"),
+            "[package]\nname = \"vmhello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("src/main.rs"),
+            "fn main() { let mut b = itoa::Buffer::new(); println!(\"{}\", b.format(42u32)); }\n",
+        )
+        .unwrap();
+        // Lockfile as cargo would write it (crates.io source + checksum).
+        std::fs::write(
+            src.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n\n[[package]]\nname = \"vmhello\"\nversion = \"0.1.0\"\ndependencies = [\n \"itoa\",\n]\n",
+        )
+        .unwrap();
+        let meta = root.join("meta");
+        std::fs::create_dir_all(&meta).unwrap();
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/vmhello".to_string(),
+            git_ref: "main".to_string(),
+            hardware: schema::HardwareProfile::default(),
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+            cmake_args: None,
+        };
+        let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()));
+        let build_config = forge::BuildConfig {
+            rustflags: "-C opt-level=3".to_string(),
+            env: HashMap::new(),
+            features: vec![],
+        };
+        let archive = root.join("out.tar.gz");
+        let v = VmJob {
+            job: &job,
+            build_dir: &src,
+            meta_dir: &meta,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: "-C opt-level=3",
+            c_flags: &Default::default(),
+            swarog: None,
+            cmake_args: &[],
+            source_date_epoch: "1700000000",
+            pgo_merged: None,
+            hardware_json: Some("{}"),
+            archive: archive.clone(),
+            timeout_secs: 900,
+            time_travel: None,
+        };
+        let out = build_in_vm(&cfg, &v).expect("sandboxed build").0;
+        assert_eq!(out, archive);
+        let list = Command::new("tar").args(["-tzf"]).arg(&archive).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "vmhello");
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+        let run = Command::new(x.join("vmhello")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The default hardware rules reach the compiler: a crate built in a
+    /// microVM for an Ivy Bridge profile (AVX, no AVX2) must contain ymm
+    /// instructions and no AVX2-only ones, and must run on this host (which
+    /// is the Ivy Bridge machine). KOVAL_TEST_FC=1, KOVAL_TEST_NETWORK=1 plus the KOVAL_FC_* paths.
+    #[test]
+    fn test_default_hardware_rules_emit_avx_not_avx2_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1")
+            || std::env::var("KOVAL_TEST_NETWORK").ok().as_deref() != Some("1")
+        {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_TEST_NETWORK=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() }
+        };
+        let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let root = std::env::temp_dir().join(format!("koval_hwdef_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("src")).unwrap();
+        std::fs::write(
+            src.join("Cargo.toml"),
+            "[package]\nname = \"hwsum\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n",
+        )
+        .unwrap();
+        // The fetch phase currently rejects crates without any dependency
+        // ("cargo vendor did not print a source replacement"), hence itoa.
+        std::fs::write(
+            src.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"hwsum\"\nversion = \"0.1.0\"\ndependencies = [\n \"itoa\",\n]\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n",
+        )
+        .unwrap();
+        // Lane-wise f32 accumulation: LLVM turns the 8 independent lanes into
+        // one 256-bit add per iteration (needs AVX, not AVX2).
+        std::fs::write(
+            src.join("src/main.rs"),
+            r#"
+#[inline(never)]
+fn lane_sum(data: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    for c in data.chunks_exact(8) {
+        for i in 0..8 {
+            acc[i] += c[i];
+        }
+    }
+    acc.iter().sum()
+}
+fn main() {
+    let n: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1024);
+    let v: Vec<f32> = (0..n).map(|i| (i % 8) as f32).collect();
+    let mut b = itoa::Buffer::new();
+    println!("{}", b.format(lane_sum(&v) as u32));
+}
+"#,
+        )
+        .unwrap();
+        let meta = root.join("meta");
+        std::fs::create_dir_all(&meta).unwrap();
+
+        // The Ivy Bridge profile: KOVAL_TEST_PROFILE when set, else its flags.
+        let profile_text = std::env::var_os("KOVAL_TEST_PROFILE").and_then(|p| std::fs::read_to_string(p).ok());
+        let hardware: schema::HardwareProfile = match profile_text {
+            Some(t) => serde_json::from_str(&t).unwrap(),
+            None => {
+                let mut p = schema::HardwareProfile::default();
+                p.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+                p
+            }
+        };
+        let build_config = forge::effective_build_config(
+            &hardware,
+            &KovalToml {
+                rules: vec![forge::ForgeRule {
+                    rustflags: Some(vec!["-C".to_string(), "opt-level=3".to_string()]),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            None,
+        );
+        eprintln!("effective rustflags: {}", build_config.rustflags);
+        assert!(build_config.rustflags.contains("+avx,") && !build_config.rustflags.contains("avx2"));
+
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/hwsum".to_string(),
+            git_ref: "main".to_string(),
+            hardware,
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+            cmake_args: None,
+        };
+        let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()));
+        let archive = root.join("out.tar.gz");
+        let v = VmJob {
+            job: &job,
+            build_dir: &src,
+            meta_dir: &meta,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: &build_config.rustflags,
+            c_flags: &Default::default(),
+            swarog: None,
+            cmake_args: &[],
+            source_date_epoch: "1700000000",
+            pgo_merged: None,
+            hardware_json: Some("{}"),
+            archive: archive.clone(),
+            timeout_secs: 900,
+            time_travel: None,
+        };
+        build_in_vm(&cfg, &v).expect("sandboxed build");
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+
+        let dis = Command::new("objdump").args(["-d", "--no-show-raw-insn"]).arg(x.join("hwsum")).output().unwrap();
+        let text = String::from_utf8_lossy(&dis.stdout);
+        let ymm = text.lines().filter(|l| l.contains("%ymm")).count();
+        let avx2_only = [
+            "vpbroadcast", "vbroadcasti128", "vperm2i128", "vpermd", "vpermq", "vpgather", "vgather",
+            "vfmadd", "vfmsub", "vfnmadd", "vfnmsub", "vinserti128", "vextracti128", "vpmaskmov",
+            "vpsllv", "vpsrlv", "vpsravd",
+        ];
+        let bad: Vec<&str> = text
+            .lines()
+            .filter(|l| avx2_only.iter().any(|m| l.split_whitespace().any(|w| w.starts_with(m))))
+            .collect();
+        eprintln!("ymm instruction lines: {}; AVX2-only instruction lines: {}", ymm, bad.len());
+        assert!(ymm > 0, "no ymm instructions: the AVX default did not reach the compiler");
+        assert!(bad.is_empty(), "AVX2-only instructions in an Ivy Bridge build: {:?}", &bad[..bad.len().min(5)]);
+
+        // 1024 floats of (i % 8): 128 * (0+1+...+7) = 3584.
+        let run = Command::new(x.join("hwsum")).output().unwrap();
+        eprintln!("run: {}", String::from_utf8_lossy(&run.stdout).trim());
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "3584\n");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// C backend in a microVM (direct-dev launcher): the CMake fixture compiled
+    /// with `-msse4.2 -mavx` and the Makefile C++ fixture; binaries run on this
+    /// host (needs AVX). No network.
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS=<any existing file>
+    /// KOVAL_FC_ROOTFS_C=<plain Debian build image> KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_build_c_fixtures_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                // The Rust image is not used here; fall back to the C image when unset.
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_c_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let meta = root.join("meta");
+        // Not created here: the worker must create it itself, as for a real job.
+        // (fixture, binary, feature names, program, expected output prefix)
+        type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str, &'a str);
+        let cases: [Case; 2] = [
+            ("cmake-simd", None, &["sse4.2", "avx"], "simd_demo", "simd_demo checksum="),
+            ("make-cpp", Some("wordcount"), &[], "wordcount", "wordcount 9"),
+        ];
+        // A fixed, recognisable commit time: the guest must see exactly this.
+        const EPOCH: &str = "1234567890";
+        for (fixture, binary, features, prog, expect) in cases {
+            // The CMake fixture is built with an extra definition that its
+            // CMakeLists.txt turns into a compile definition the program prints.
+            let cmake_args: Vec<String> =
+                if fixture == "cmake-simd" { vec!["-DKOVAL_TEST_OPT=ON".to_string()] } else { vec![] };
+            let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c").join(fixture);
+            let (backend, detection) = crate::backend::select(&src, binary, None).unwrap();
+            assert_eq!(backend.id(), "c");
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/c".to_string(),
+                git_ref: "main".to_string(),
+                hardware: schema::HardwareProfile::default(),
+                binary: binary.map(str::to_string),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+            };
+            let build_config = forge::BuildConfig::default();
+            let mut flags = crate::backend::c::CFlags {
+                cflags: crate::backend::c::c_feature_flags(features),
+                ..Default::default()
+            };
+            flags.finalize();
+            let archive = root.join(format!("{}.tar.gz", fixture));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &meta,
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &flags,
+                swarog: None,
+                cmake_args: &cmake_args,
+                source_date_epoch: EPOCH,
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+                time_travel: None,
+            };
+            let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
+            assert_eq!(out, archive);
+            let x = root.join(format!("x-{}", fixture));
+            std::fs::create_dir_all(&x).unwrap();
+            Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+            let run = Command::new(x.join(prog)).output().unwrap();
+            let text = String::from_utf8_lossy(&run.stdout).to_string();
+            assert!(text.starts_with(expect), "output: {}", text);
+            if fixture == "cmake-simd" {
+                // The cmake argument reached the configure step, and
+                // SOURCE_DATE_EPOCH reached the guest environment.
+                assert!(text.contains("koval_test_opt=1\n"), "cmake arg did not reach cmake: {}", text);
+                assert!(text.contains(&format!("source_date_epoch={}\n", EPOCH)), "SOURCE_DATE_EPOCH did not reach the guest: {}", text);
+            }
+            eprintln!("C VM build {}: {}", fixture, text.trim());
+            if let (Ok(keep), "simd_demo") = (std::env::var("KOVAL_TEST_KEEP_C_BINARY"), prog) {
+                std::fs::copy(x.join(prog), keep).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `metadata_json` carries the time-travel report under `time_travel`,
+    /// also for Rust builds without SWARog metadata or submodules.
+    #[test]
+    fn test_metadata_json_includes_time_travel() {
+        assert_eq!(metadata_json(None, &[], None), None);
+        let p = crate::timetravel::parse_policy("[time_travel]\nrun = [\"t\"]\n").unwrap().unwrap();
+        let ok = [crate::timetravel::Reported::Exit(0); 3];
+        let (r, e) = crate::timetravel::evaluate(&p, &ok);
+        assert!(e.is_none());
+        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], r.as_ref()).unwrap()).unwrap();
+        assert_eq!(doc["schema"], 1);
+        assert_eq!(doc["time_travel"]["verdict"], "pass");
+        assert_eq!(doc["time_travel"]["instants"][0]["at"], "2038-01-19T03:14:00Z");
+        assert!(doc.get("swarog").is_none());
+    }
+
+    /// Time-travel test end to end in a real microVM (direct-dev launcher):
+    /// the make-y2038 fixture stores time(NULL) in an int32_t. It must pass
+    /// at the real time and at "y2038" (03:14:00) and fail at "y2038-after"
+    /// (03:15:00), which proves the guest clock was really set. No network.
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image>
+    /// KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_time_travel_c_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_tt_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-y2038");
+        let (_, detection) = crate::backend::select(&src, Some("y2038check"), None).unwrap();
+        // The fixture's own koval.toml (on_failure = "error"), then variants.
+        let fixture_toml = std::fs::read_to_string(src.join("koval.toml")).unwrap();
+        let warn_toml = fixture_toml.replace("on_failure = \"error\"", "on_failure = \"warn\"");
+        let pass_toml = "[time_travel]\nrun = [\"y2038check\"]\nat = [\"y2038\", \"2030-01-01T00:00:00Z\"]\n";
+        // (name, koval.toml, expected verdict or error code)
+        let cases: [(&str, &str, &str); 3] = [
+            ("error", &fixture_toml, "KV-B0007"),
+            ("warn", &warn_toml, "clock_dependent_failure"),
+            ("pass", pass_toml, "pass"),
+        ];
+        // The "warn" case also takes the default path of x86 jobs (ISA scan).
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let plan = crate::swarog::plan(
+            crate::swarog::parse_policy("").unwrap(),
+            &hardware,
+            None,
+            &HashMap::new(),
+            None,
+        );
+        assert!(plan.scan);
+        for (name, toml_text, want) in cases {
+            let policy = crate::timetravel::parse_policy(toml_text).unwrap().expect("[time_travel]");
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/y2038".to_string(),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: Some("y2038check".to_string()),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+            };
+            let build_config = forge::BuildConfig::default();
+            let archive = root.join(format!("{}.tar.gz", name));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &root.join(format!("meta-{}", name)),
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &Default::default(),
+                swarog: (name == "warn").then_some(&plan),
+                cmake_args: &[],
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+                time_travel: Some(&policy),
+            };
+            let res = build_in_vm(&cfg, &v);
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            let tt_log: Vec<&str> = log.lines().filter(|l| l.starts_with("time-travel:") || l.starts_with("now=")).collect();
+            eprintln!("[{}] guest log:\n  {}", name, tt_log.join("\n  "));
+            if name == "error" {
+                let e = res.expect_err("a clock-dependent failure fails the job under on_failure = error");
+                eprintln!("[{}] error: {}", name, e);
+                assert!(e.starts_with(want), "{}", e);
+                assert!(e.contains("y2038-after (2038-01-19T03:15:00Z): exit status 1"), "{}", e);
+                assert!(log.contains("time does not fit in int32_t"), "{}", log);
+                continue;
+            }
+            let (out, meta, tt) = res.expect("sandboxed build");
+            let report = tt.expect("time-travel report");
+            eprintln!("[{}] report: {}", name, serde_json::to_string(&report).unwrap());
+            assert_eq!(report.verdict, want, "{:?}", report);
+            assert!(report.baseline.passed(), "{:?}", report);
+            assert!(report.instants[0].passed(), "y2038 (03:14:00) is before the overflow: {:?}", report);
+            assert_eq!(meta.is_some(), name == "warn", "ISA scan metadata");
+            if name == "warn" {
+                assert_eq!(report.instants[1].exit_status, 1, "{:?}", report);
+                assert!(report.warnings[0].starts_with("KV-B0007"), "{:?}", report.warnings);
+            } else {
+                assert!(report.instants.iter().all(|r| r.passed()), "{:?}", report);
+            }
+            // Only the program is in the artifact, never the results directory.
+            let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "y2038check");
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// SWARog end to end (direct-dev launcher): the cmake-avx2 fixture (an
+    /// AVX2 kernel compiled with -mavx2, no fallback) built for an Ivy Bridge
+    /// profile (AVX, no AVX2) under four policies. Flags come from the profile
+    /// through the worker's own functions. The binaries run on this host,
+    /// which must be an AVX machine (the test was written on an Ivy Bridge).
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image with SWARog>
+    /// KOVAL_FC_BIN=<firecracker>; optional KOVAL_TEST_PROFILE=<probe JSON>.
+    #[test]
+    fn test_build_c_swarog_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use crate::swarog::{self, Enable};
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the C image has no SWARog manifest");
+        eprintln!("plugin: {:?}", plugin);
+        let hardware: schema::HardwareProfile = match std::env::var("KOVAL_TEST_PROFILE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
+            Some(t) => serde_json::from_str(&t).unwrap(),
+            None => {
+                let mut p = schema::HardwareProfile::default();
+                p.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+                p
+            }
+        };
+        assert!(!hardware.cpu.flags.iter().any(|f| f == "avx2"), "the test profile must lack AVX2");
+        let root = std::env::temp_dir().join(format!("koval_swarog_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/cmake-avx2");
+        let (_, detection) = crate::backend::select(&src, Some("avx2_demo"), None).unwrap();
+        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swarog/tools/check-isa.sh");
+
+        // (name, koval.toml, extra env, expect success)
+        type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], bool);
+        let cases: [Case; 5] = [
+            ("auto", "", &[], true),
+            ("on", "[swarog]\nenable = true\n", &[], true),
+            ("off", "[swarog]\nenable = false\n", &[], true),
+            // CC set by the project: SWARog cannot apply; the default verdict is an error ...
+            ("auto-cc-gcc-error", "", &[("CC", "gcc")], false),
+            // ... and an explicit warn returns the plain (AVX2) build with a warning.
+            ("auto-cc-gcc-warn", "[swarog]\non_violation = \"warn\"\n", &[("CC", "gcc")], true),
+        ];
+        for (name, toml_text, extra_env, ok) in cases {
+            let config: KovalToml = toml::from_str(toml_text).unwrap();
+            let mut build_config = forge::effective_build_config(&hardware, &config, None);
+            for (k, v) in extra_env {
+                build_config.env.insert(k.to_string(), v.to_string());
+            }
+            let mut flags = crate::backend::c::rule_flags(&hardware, &config, toml_text).unwrap();
+            flags.cflags.splice(0..0, c_default_flags(&hardware, &config, None));
+            flags.finalize();
+            eprintln!("[{}] CFLAGS from the profile: {:?}", name, flags.cflags);
+            assert!(flags.cflags.contains(&"-mavx".to_string()) && !flags.cflags.contains(&"-mavx2".to_string()));
+            let policy = swarog::parse_policy(toml_text).unwrap();
+            let plan = swarog::plan(policy, &hardware, None, &build_config.env, Some(plugin.clone()));
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/avx2".to_string(),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: Some("avx2_demo".to_string()),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+            };
+            let archive = root.join(format!("{}.tar.gz", name));
+            let meta_dir = root.join(format!("meta-{}", name));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &meta_dir,
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &flags,
+                swarog: Some(&plan),
+                cmake_args: &[],
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+                time_travel: None,
+            };
+            let res = build_in_vm(&cfg, &v);
+            if !ok {
+                let e = res.expect_err("must fail");
+                eprintln!("[{}] error: {}", name, e.lines().take(4).collect::<Vec<_>>().join(" | "));
+                assert!(e.starts_with("KV-B0002"), "{}", e);
+                assert!(e.contains("vp") && e.contains("CC"), "{}", e);
+                continue;
+            }
+            let (out, meta, _) = res.expect("sandboxed build");
+            let x = root.join(format!("x-{}", name));
+            std::fs::create_dir_all(&x).unwrap();
+            Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();
+            let isa = Command::new("bash").arg(&check_isa).arg(x.join("avx2_demo")).arg("ivb").output().unwrap();
+            let isa_text = String::from_utf8_lossy(&isa.stdout).to_string();
+            eprintln!("[{}] check-isa.sh: {}", name, isa_text.lines().take(3).collect::<Vec<_>>().join(" | "));
+            let run = Command::new(x.join("avx2_demo")).output().unwrap();
+            let run_text = String::from_utf8_lossy(&run.stdout).to_string();
+            eprintln!("[{}] run: status {:?} {}", name, run.status, run_text.trim());
+            if plan.policy.enable == Enable::Off {
+                assert!(meta.is_none());
+                assert!(isa.status.code() == Some(1) && !isa_text.contains("outside ivb: 0"), "{}", isa_text);
+                assert!(!x.join("koval-swarog.json").exists());
+                continue;
+            }
+            let meta = meta.expect("metadata");
+            eprintln!("[{}] decision: {}", name, meta.decision);
+            if name == "auto-cc-gcc-warn" {
+                assert!(!meta.applied && meta.decision.contains("CC"), "{:?}", meta.decision);
+                assert!(meta.scan.iter().any(|r| r.outside > 0) && !meta.warnings.is_empty());
+                assert!(isa.status.code() == Some(1), "{}", isa_text);
+                assert!(!x.join("koval-swarog.json").exists());
+                continue;
+            }
+            assert!(meta.applied, "{:?}", meta);
+            assert!(isa.status.success() && isa_text.contains("outside ivb: 0"), "{}", isa_text);
+            assert_eq!(run_text.split_whitespace().last(), Some("match"), "{}", run_text);
+            assert!(meta.scan.iter().all(|r| r.outside == 0), "{:?}", meta.scan);
+            let rep = meta.guest_report.as_ref().expect("guest report");
+            let lowered: Vec<String> = rep
+                .intrinsics
+                .iter()
+                .filter(|i| i.action == "lowered")
+                .map(|i| format!("{} x{}", i.intrinsic, i.count))
+                .collect();
+            eprintln!("[{}] lowered (guest report): {}", name, lowered.join(", "));
+            for want in ["llvm.x86.avx2.permd", "llvm.x86.avx2.pshuf.b", "llvm.x86.avx2.psllv.d.256", "llvm.x86.avx2.psrai.d"] {
+                assert!(lowered.iter().any(|l| l.starts_with(want)), "{} not reported: {:?}", want, lowered);
+            }
+            assert!(rep.reported_llvm.iter().all(|v| v.starts_with("19.")), "{:?}", rep.reported_llvm);
+            let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
+            assert_eq!(doc["swarog"]["plugin"]["commit"], plugin.commit.as_str());
+            if name == "auto" {
+                let before = meta.scan_without_swarog.as_ref().expect("scan of the plain build");
+                let n: u64 = before.iter().map(|r| r.outside).sum();
+                eprintln!("[auto] plain gcc build: {} instructions outside the target, e.g. {:?}", n, before[0].by_mnemonic);
+                assert!(n > 0);
+            }
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_resolve_cmake_args_per_build_system() {
+        use crate::backend::c::{CBuildSystem, CDetection};
+        let dir = std::env::temp_dir().join(format!("koval_cmake_args_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let req = vec!["-DB=1".to_string()];
+        let det = |system| Detection::C(CDetection { system, binary: None });
+
+        // No koval.toml: the request's arguments pass through for CMake.
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), req);
+        // koval.toml first, then the request.
+        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), ["-DA=1", "-DB=1"]);
+        // Autotools and make refuse them, whichever source they come from.
+        for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
+            assert!(resolve_cmake_args(&det(sys), &dir, &req).unwrap_err().contains("only supported for CMake"));
+            assert!(resolve_cmake_args(&det(sys), &dir, &[]).is_err()); // from koval.toml
+        }
+        // A Rust job with request arguments is refused; without them it is fine.
+        let rust = Detection::Rust(crate::backend::rust::BuildMode::Workspace);
+        std::fs::remove_file(dir.join("koval.toml")).unwrap();
+        assert!(resolve_cmake_args(&rust, &dir, &req).unwrap_err().contains("only supported for C/C++"));
+        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_commit_epoch_is_the_committer_time_not_now() {
+        let root = std::env::temp_dir().join(format!("koval_epoch_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let sh = |script: &str| {
+            let ok = Command::new("sh").arg("-c").arg(script).current_dir(&root).status().unwrap().success();
+            assert!(ok, "{}", script);
+        };
+        sh("git init -q && git config user.email t@t && git config user.name t && echo x > f && git add f \
+            && GIT_COMMITTER_DATE='2009-02-13T23:31:30Z' GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' git commit -q -m c");
+        assert_eq!(commit_epoch(&root).unwrap(), "1234567890");
+        std::fs::remove_dir_all(&root).ok();
+        assert!(commit_epoch(&root).is_err());
+    }
+
+    #[test]
+    fn test_c_default_flags_follow_profile_and_opt_out() {
+        let mut p = schema::HardwareProfile::default();
+        p.cpu.flags = ["sse2", "lm", "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "avx", "f16c"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let on = KovalToml::default();
+        let flags = c_default_flags(&p, &on, None);
+        assert!(flags.contains(&"-mavx".to_string()), "{:?}", flags);
+        assert!(flags.contains(&"-msse4.2".to_string()), "{:?}", flags);
+        assert!(!flags.iter().any(|f| f == "-mavx2" || f == "-mfma"), "{:?}", flags);
+        assert!(c_default_flags(&p, &on, Some("aarch64-unknown-linux-gnu")).is_empty());
+        let off: KovalToml = toml::from_str("[defaults]\nhardware = false\n").unwrap();
+        assert!(c_default_flags(&p, &off, None).is_empty());
+    }
+
+    #[test]
+    fn test_max_concurrent_builds_parsing() {
+        assert_eq!(max_concurrent_builds(None), 1);
+        assert_eq!(max_concurrent_builds(Some("3")), 3);
+        assert_eq!(max_concurrent_builds(Some("0")), 1);
+        assert_eq!(max_concurrent_builds(Some("abc")), 1);
     }
 
     #[test]
@@ -905,58 +2290,23 @@ mod tests {
     }
 
     #[test]
-    fn test_compilation_timeout_case_28() {
-        use uuid::Uuid;
-        let temp_dir = std::env::temp_dir().join(format!("timeout_test_{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&temp_dir.join("src")).unwrap();
-
-        std::fs::write(
-            temp_dir.join("Cargo.toml"),
-            r#"[package]
-name = "timeout_test"
-version = "0.1.0"
-"#
-        ).unwrap();
-
-        std::fs::write(
-            temp_dir.join("src/main.rs"),
-            "fn main() {}"
-        ).unwrap();
-
-        std::fs::write(
-            temp_dir.join("build.rs"),
-            r#"fn main() {
-    std::thread::sleep(std::time::Duration::from_secs(10));
-}"#
-        ).unwrap();
-
-        let start = std::time::Instant::now();
-        let build_config_env = HashMap::new();
-        let res = run_cargo_build(&["build", "--release"], &build_config_env, &temp_dir, 1);
-        let duration = start.elapsed();
-
-        assert!(res.is_err());
-        let err = res.unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-        assert!(duration < std::time::Duration::from_secs(5));
-
-        std::fs::remove_dir_all(&temp_dir).ok();
-    }
-
-    #[test]
     fn test_stderr_truncation_case_29() {
         let short_err = "some error\nline 2";
         assert_eq!(truncate_stderr(short_err), short_err);
 
-        let hundred_and_five_lines = (1..=105).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
-        let truncated_lines = truncate_stderr(&hundred_and_five_lines);
-        assert!(truncated_lines.contains("[... stderr truncated due to size limits ...]"));
-        let line_count = truncated_lines.lines().count();
-        assert_eq!(line_count, 101);
+        // Long logs keep the start and, more importantly, the end.
+        let lines = (1..=105).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
+        let t = truncate_stderr(&lines);
+        assert!(t.contains("build log truncated"));
+        assert!(t.contains("line 1\n"));
+        assert!(t.contains("line 105"), "the last line (where errors are) must be kept");
+        assert!(!t.contains("line 25\n"));
+        assert_eq!(t.lines().count(), 101);
 
-        let long_chars = "a".repeat(5000);
-        let truncated_chars = truncate_stderr(&long_chars);
-        assert!(truncated_chars.contains("[... stderr truncated due to size limits ...]"));
-        assert_eq!(truncated_chars.lines().next().unwrap().len(), 4096);
+        let long_chars = format!("{}END", "a".repeat(5000));
+        let t = truncate_stderr(&long_chars);
+        assert!(t.contains("build log truncated"));
+        assert!(t.trim_end().ends_with("END"));
+        assert!(t.chars().count() < 4096 + 200);
     }
 }

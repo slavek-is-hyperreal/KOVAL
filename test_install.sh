@@ -5,7 +5,7 @@ set -e
 SERVER_URL="http://localhost:8090"
 PROJECT="/koval"
 REF="main"
-TOKEN="koval_tkn_default_admin"
+TOKEN="${KOVAL_TOKEN:?set KOVAL_TOKEN to a valid Koval API token}"
 
 echo "======================================================"
 echo " Starting Koval Smart Installer for ${PROJECT} (${REF})"

@@ -1,0 +1,34 @@
+[Unit]
+Description=KOVAL hardware-aware build server
+After=network-online.target koval-cgroup.service
+Wants=network-online.target
+Requires=koval-cgroup.service
+
+[Service]
+Type=simple
+User=koval
+Group=koval
+EnvironmentFile=/etc/koval/server.env
+WorkingDirectory=@DATA@
+ExecStart=/usr/local/lib/koval/koval-server
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Hardening. NoNewPrivileges is NOT set: the service must run the
+# koval-jail helper through sudo. Everything else is locked down.
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+# Not set: ProtectKernelTunables (its read-only overmounts on /proc make
+# the kernel refuse a fresh procfs mount in a user namespace, which the
+# bwrap fetch sandbox needs), ProtectControlGroups (the root helper runs in this service's mount
+# namespace and must create /sys/fs/cgroup/koval/<job>), PrivateDevices
+# (/dev/kvm is needed).
+LockPersonality=yes
+RestrictRealtime=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -15,7 +15,7 @@ use crate::routes::AppState;
 pub async fn build_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<JobRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     // 1. Authenticate and enforce rate-limiting
     let auth_header = headers
@@ -25,7 +25,7 @@ pub async fn build_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -33,85 +33,60 @@ pub async fn build_handler(
     // Scoped lock for DB operations
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
             Ok(t) => t,
-            Err(auth::AuthError::InvalidToken) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
-            Err(auth::AuthError::InactiveToken) => return (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
-            Err(auth::AuthError::RateLimitExceeded) => return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
-            Err(auth::AuthError::DatabaseError(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
+    };
+
+    let payload: JobRequest = match crate::routes::parse_json(&body) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
 
     // 1.5. Validate compilation target if provided
     if let Some(ref t) = payload.target {
         if !crate::targets::is_supported(t) {
-            return (StatusCode::BAD_REQUEST, "Unsupported compilation target").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Unsupported compilation target");
         }
     }
 
     if let Some(ref b) = payload.binary {
         if !is_valid_cargo_name(b) {
-            return (StatusCode::BAD_REQUEST, "Invalid binary name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid binary name");
         }
     }
 
     if let Some(ref p) = payload.package {
         if !is_valid_cargo_name(p) {
-            return (StatusCode::BAD_REQUEST, "Invalid package name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid package name");
         }
     }
+
+    // 1.55. Validate extra CMake arguments (the backend is not known yet; the
+    //       worker refuses them for projects that are not built with CMake).
+    let cmake_args = match payload.cmake_args.as_deref() {
+        None | Some([]) => None,
+        Some(args) => match crate::backend::c::validate_cmake_args(args) {
+            Ok(v) => Some(v),
+            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, format!("Invalid cmake_args: {}", e)),
+        },
+    };
 
     // 1.6. Validate pgo_phase
     let job_type = match payload.pgo_phase.as_deref() {
         None => "standard",
         Some("instrument") => "pgo_instrument",
         Some(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "Invalid pgo_phase. Only 'instrument' is permitted on build request",
-            )
-                .into_response()
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid pgo_phase. Only 'instrument' is permitted on build request")
         }
     };
 
     // 2. Gather hardware profile using target probe binary (from target device payload)
     let hardware = payload.hardware.clone();
 
-    // 3. Build Cache Lookup (bypassed for PGO)
-    let mut cache_hit = false;
-    let mut cached_id = String::new();
-
-    if job_type == "standard" {
-        let hardware_json = serde_json::to_string(&hardware).unwrap_or_default();
-        let cache_key = crate::cache::compute_cache_key(
-            &hardware_json,
-            &payload.project,
-            &payload.git_ref,
-            payload.binary.as_deref(),
-            payload.package.as_deref(),
-            payload.target.as_deref(),
-        );
-
-        let conn = state.conn.lock().unwrap();
-        if let Ok(Some(job_id)) = db::get_cache_entry(&conn, &cache_key) {
-            if let Ok(Some(job_status)) = db::get_job_status(&conn, &job_id) {
-                if job_status.status == "done" {
-                    if let Ok(Some((file_path, _, _))) = db::get_artifact(&conn, &job_id) {
-                        let path = std::path::Path::new(&file_path);
-                        if path.exists() {
-                            cache_hit = true;
-                            cached_id = job_id;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if cache_hit {
-        let response_body = serde_json::json!({ "id": cached_id });
-        return (StatusCode::ACCEPTED, Json(response_body)).into_response();
-    }
+    // 3. The build cache is consulted by the worker once the requested ref
+    //    has been resolved to a commit and the build configuration is known.
 
     // 4. Create job entity
     let job_id = Uuid::new_v4().to_string();
@@ -126,6 +101,7 @@ pub async fn build_handler(
         target: payload.target.clone(),
         job_type: job_type.to_string(),
         pgo_source_job_id: None,
+        cmake_args: cmake_args.clone(),
     };
 
     // 5. Save job state in database
@@ -142,7 +118,12 @@ pub async fn build_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        }
+        if let Some(args) = &cmake_args {
+            if let Err(e) = db::set_job_cmake_args(&conn, &job.id, args) {
+                return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+            }
         }
     }
 
@@ -166,10 +147,10 @@ pub async fn build_handler(
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
             }
-            (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.").into_response()
+            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
         Err(QueueError::SendError(e)) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)).into_response()
+            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
 }

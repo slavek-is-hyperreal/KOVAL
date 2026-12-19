@@ -9,25 +9,82 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 ## Global API Rules
 
 ### Authentication
-Every request to the Koval API requires an `Authorization` header containing a valid bearer token. If the token is invalid, missing, or revoked, the server returns `401 Unauthorized`.
+Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is either a KOVAL API token or, when Keycloak authentication is enabled (`KOVAL_AUTH_MODE=both` or `oidc`), a Keycloak access token (see [auth-keycloak.md](auth-keycloak.md)).
 
 ```http
-Authorization: Bearer koval_tkn_default_admin
+Authorization: Bearer <token>
 ```
 
+- A missing, invalid, expired or revoked token gets `401`.
+- A valid Keycloak token without enough role gets `403` with the code `KV-A0003` in the body. Legacy API tokens are not role-scoped: they can use every route except the administrator routes, which need the admin flag.
+- A request body that is not valid JSON for the endpoint gets `422`.
+- Request bodies are limited to 50 MiB.
+
+Required permission per endpoint (Keycloak role, each role includes the one above it):
+
+| Permission | Endpoints |
+|---|---|
+| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /ui` (and `GET /`, with its static scripts) |
+| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-build` | `POST /build`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
+| `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
+
+### Error Bodies
+Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
+
+```json
+{"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
+```
+
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is always generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+
 ### Rate Limiting
-To ensure fair resource sharing, the API enforces a sliding-window rate limit (typically 20 requests per 60 seconds per token, customizable by `KOVAL_RATE_LIMIT`). 
-- **Exceeding the limit**: If you exceed this threshold, the server immediately returns a `429 Too Many Requests` status.
+The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+- **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
+- `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
-- **Cache Key**: A deterministic SHA-256 hash computed from the target `hardware` profile, `project` git URL, `git_ref` revision, optional `package` target name, and optional `binary` target name.
-- **Cache Hit**: If a build request perfectly matches an existing cache key, the server checks the status of the cached job. If it is `done` and the physical `.tar.gz` archive is present on disk, the compilation is bypassed entirely and the server immediately returns `202 Accepted` along with the *cached* `job_id`.
-- **Cache Fallback**: If the cache check succeeds but the physical binary artifact was removed or deleted from the server's filesystem, Koval ignores the cache entry, queues a fresh compilation job, and registers the newly generated artifact upon completion.
+- **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
+- **Cache Key**: SHA-256 of a canonical JSON document containing the build backend, toolchain versions (for Rust `rustc -vV` and `cargo -vV` in the project directory), job type, PGO profile hash (for `pgo_optimize`), project URL, the **resolved commit SHA**, the effective `RUSTFLAGS`/features/environment produced by the `koval.toml` rules, the hardware profile without noisy benchmark fields, target, binary, package and the effective CMake arguments.
+- **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
+- **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
+- **Cache Fallback**: if the cached archive is missing on disk, the job is built normally and its artifact replaces the cache entry.
 
 ---
 
+
 ## Endpoint Directory
+
+### 0. Discovery and Identity
+
+#### `GET /auth/config` (public)
+
+Public facts a client needs to find the identity provider; no secrets.
+
+```json
+{ "schema": 1, "mode": "oidc", "issuer": "https://idp.example/realms/koval", "audience": "koval-api", "cli_client_id": "koval-cli" }
+```
+
+- `mode` is `legacy`, `both` or `oidc`; `issuer` is `null` in `legacy` mode.
+- The CLI uses it when no issuer is configured (see [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login) and [auth-keycloak.md](auth-keycloak.md#issuer-discovery)).
+
+#### `GET /whoami`
+
+Returns the identity of the calling token.
+
+```json
+{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000" }
+```
+
+- **name**: the token name; for a Keycloak principal `oidc:` plus the preferred user name.
+- **is_admin**: whether the caller has administrator rights.
+- **sub**: the Keycloak subject, or `legacy:<id>` for an API token.
+- **200 OK**: token valid. **401**: missing, invalid or revoked token.
+
+The web UI uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
+
+---
 
 ### 1. Trigger Hardware-Aware Build
 `POST /build`
@@ -35,29 +92,50 @@ To optimize delivery and avoid redundant CPU resource consumption, Koval automat
 Triggers a new background compilation job using a target hardware profile supplied in the request body.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 #### Request Body Schema (JSON)
-- **hardware** (Object, Required): The exact hardware profile of the target device.
+- **hardware** (Object, Required): The hardware profile of the target device (the probe output; the format is specified in [hardware-profile.md](hardware-profile.md)). `cpu`, `memory`, `storage` and `gpu` are required; a missing required field is rejected with **422**.
   - **cpu** (Object):
     - **flags** (Array of Strings): Active CPU instruction sets (e.g. `["avx2", "sse4.1"]`).
-    - **cache_topology** (String): CPU cache sizes (e.g. `"L1:32KB,L2:256KB,L3:8MB"`).
+    - **cache_topology** (String): CPU cache sizes (e.g. `"L1d:32K, L1i:32K, L2:512K, L3:16M"`).
     - **core_count** (Integer): Number of logical cores.
+    - **cache_line_size** (Integer or Null): Cache line size in bytes (e.g. `64`).
+    - **kernel_version** (String or Null): Host OS kernel release.
+    - **cpu_base_freq_mhz** (Integer or Null): Nominal base CPU frequency in MHz.
+    - **cpu_max_freq_mhz** (Integer or Null): Peak turbo CPU frequency in MHz.
   - **memory** (Object):
     - **total_bytes** (Integer): Total physical RAM on the device in bytes.
     - **available_bytes** (Integer): Free physical RAM on the device in bytes.
-    - **bandwidth_mbs** (Float): Measured memory bandwidth in MB/s.
+    - **bandwidth_mbs** (Float): Measured memory copy bandwidth in MB/s.
+    - **latency_ns_l1** (Float or Null): Measured L1 data cache access latency in nanoseconds.
+    - **latency_ns_l2** (Float or Null): Measured L2 cache access latency in nanoseconds.
+    - **latency_ns_l3** (Float or Null): Measured L3 cache access latency in nanoseconds.
+    - **latency_ns_ram** (Float or Null): Measured main memory random-access latency in nanoseconds.
   - **storage** (Object):
     - **io_uring** (Boolean): Whether the target kernel supports `io_uring`.
     - **o_direct** (Boolean): Whether the target file system supports aligned `O_DIRECT`.
     - **read_speed_mbs** (Float): Measured read throughput in MB/s.
     - **write_speed_mbs** (Float): Measured write throughput in MB/s.
   - **gpu** (Object):
-    - **devices** (Array of Objects): Enumerated Vulkan/DRI GPU profiles. Each object has:
+    - **devices** (Array of Objects): Enumerated Vulkan GPU profiles (may be empty). Every field below and those listed after it is required unless marked Null:
       - **name** (String): Graphics card model name.
+      - **vendor_id** (Integer): PCI vendor ID.
+      - **device_id** (Integer): PCI device ID.
+      - **driver_name** (String or Null): Vulkan driver identifier (e.g. `"radv"`, `"NVIDIA"`).
+      - **api_version** (String): Supported Vulkan API version (e.g. `"1.3.275"`).
       - **vram_bytes** (Integer): Device-local memory capacity in bytes.
-      - **pcie_info** (String or Null): PCIe generation and lane count.
+      - **subgroup_size** (Integer): Native SIMD subgroup width (e.g. `32` or `64`).
+      - **has_shader_int64** (Boolean): 64-bit integer arithmetic support in shaders.
+      - **has_buffer_int64_atomics** (Boolean): 64-bit SSBO atomic operations support.
+      - **has_shared_int64_atomics** (Boolean): 64-bit LDS/shared atomic operations support.
+      - **pcie_info** (String or Null): PCIe generation and link width.
+      - Also required: `device_type` (String), `driver_info` (String or Null), `visible_vram_bytes`, `max_compute_shared_memory_bytes`, `max_workgroup_invocations`, `max_workgroup_size` (3 integers), `supported_subgroup_operations` (Array of Strings), `has_vulkan_memory_model`, `has_timeline_semaphores`, `has_buffer_device_address`, `max_storage_buffer_range`.
+  - **numa** (Object, Optional):
+    - **node_count** (Integer): Number of NUMA memory nodes.
+    - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
+  - **browser** (Object or Null, Optional): browser capabilities, sent by the web UI probe.
 - **project** (String, Required): URL or path of the target Rust project to build (e.g. `"https://github.com/example/project.git"`).
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`).
 - **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
@@ -66,28 +144,32 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
+  - `i686-unknown-linux-musl`
+  - `arm-unknown-linux-gnueabihf` (ARMv6, Raspberry Pi 1 and Zero class)
+  - `wasm32-unknown-unknown` (Rust projects)
   If omitted or `null`, Koval compiles natively for the host architecture.
-- **pgo_phase** (String, Optional): Trigger Profile-Guided Optimization (PGO) phases. Supported values are:
-  - `"instrument"`: Inject compilation flags to generate an instrumented binary.
-  - `"optimize"`: Compile/optimize the binary using merged profile data.
-  If omitted or `null`, standard compilation is performed.
+- **cmake_args** (Array of Strings, Optional): Extra CMake cache definitions for C/C++ projects built with CMake, for upstream projects that have no `koval.toml` (e.g. `["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF"]`). They come after the `[c] cmake_args` of `koval.toml`. Each entry must be `-DNAME[:TYPE]=VALUE` (`TYPE` is `BOOL`, `STRING`, `PATH` or `FILEPATH`; the value may only contain `A-Z a-z 0-9 . _ + , / : = @ -`), at most 256 bytes, at most 64 entries, no `CMAKE_*` variables and no variable defined twice (also not twice across the request and `koval.toml`). An invalid list is rejected with **400**. A request that carries arguments for a project that is not built with CMake (Rust, autotools, Makefile) is accepted, then the job fails with an error before the build starts. See `docs/koval-toml.md`.
+- **pgo_phase** (String, Optional): `"instrument"` builds an instrumented binary. Any other value is rejected with **400**. The optimization build is not requested here: it is created by uploading profiles (see section 9). If omitted or `null`, a standard build is performed.
 
 #### Response Schema
 - **202 Accepted**: The job is successfully authenticated, saved to SQLite, and pushed into the build queue.
   - Body: JSON containing a unique job identifier.
     ```json
     {
-      "id": "7f18b456-c392-4911-897b-928efad984d8"
+      "id": "00000000-0000-0000-0000-000000000000"
     }
     ```
+- **400 Bad Request**: Invalid `target`, `binary`, `package`, `pgo_phase` or `cmake_args`. `binary` and `package` must be 1 to 64 characters of `A-Z a-z 0-9 - _` and must not start with `-`.
 - **401 Unauthorized**: Missing or invalid authentication token.
+- **403 Forbidden**: Keycloak token without the `koval-build` role (`KV-A0003`).
+- **422 Unprocessable Entity**: The body is not valid JSON for this schema.
 - **429 Too Many Requests**: Rate limit exceeded.
-- **503 Service Unavailable**: Bounded memory queue is full; request dropped.
+- **503 Service Unavailable**: Bounded memory queue is full (`KOVAL_QUEUE_CAPACITY`, default 10); the job is recorded as failed.
 
 #### Example Command
 ```bash
 curl -X POST http://localhost:8080/build \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "hardware": {
@@ -107,15 +189,7 @@ curl -X POST http://localhost:8080/build \
         "read_speed_mbs": 520.0,
         "write_speed_mbs": 480.0
       },
-      "gpu": {
-        "devices": [
-          {
-            "name": "NVIDIA GeForce RTX 4070",
-            "vram_bytes": 12884901888,
-            "pcie_info": "PCIe Link: x16 @ 16.0 GT/s"
-          }
-        ]
-      }
+      "gpu": { "devices": [] }
     },
     "project": "https://github.com/example/project.git",
     "git_ref": "main"
@@ -130,10 +204,10 @@ curl -X POST http://localhost:8080/build \
 Retrieves the current execution state, timing, and compilation outcome for a specific build job.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
-- **id** (String, Required): The unique UUID returned by the build initiation endpoint (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
+- **id** (String, Required): The unique UUID returned by the build initiation endpoint (e.g. `00000000-0000-0000-0000-000000000000`).
 
 #### Response Schema
 - **200 OK**: Job found. Returns status details.
@@ -143,10 +217,27 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **finished_at** (String or Null): ISO 8601 timestamp representing job completion time.
   - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details.
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
-  - **artifact_sha256** (String or Null): The SHA-256 hash of the generated binary artifact (populated when status is `"done"`).
+  - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
+  - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
+  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ builds on x86. Fields of `swarog`:
+    - `policy`: the `[swarog]` table in effect.
+    - `applied`: whether the artifact was built with SWARog.
+    - `decision`: why, in words.
+    - `plugin`: version, commit, LLVM version and sha256, from the build image.
+    - `target_cpu` and `target_features`.
+    - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions.
+    - `scan_without_swarog`: the scan of the plain build when it was rebuilt.
+    - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
+    - `exceptions`: findings accepted by `[[swarog.exception]]` (file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
+    - `warnings`.
+  - With `[time_travel]` in `koval.toml`, `build_metadata` also has `time_travel`, for Rust builds too: `run`, `on_failure`, `timeout_secs`, `baseline` and `instants` (each run as `{label, at, exit_status, outcome, signal}`, with `outcome` one of `pass`, `fail`, `timeout`, `signal`; `at` is null for the baseline), `verdict` (`pass`, `clock_dependent_failure`, `baseline_failed` or `not_runnable_here`) and `warnings`. A job that fails the test has no metadata; `error_msg` starts with `KV-B0007` or `KV-B0008` and lists the runs. The statuses are claims from the build VM.
+  - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
+
+    See `swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
   ```json
   {
     "status": "done",
+    "job_type": "standard",
     "queued_at": "2026-05-17T17:29:45Z",
     "started_at": "2026-05-17T17:29:48Z",
     "finished_at": "2026-05-17T17:30:00Z",
@@ -156,12 +247,12 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   }
   ```
 - **401 Unauthorized**: Missing or invalid authentication token.
-- **404 Not Found**: No job matches the provided identifier.
+- **404 Not Found**: No such job, or the job belongs to another token (administrators can read every job).
 
 #### Example Command
 ```bash
-curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/status \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+curl -X GET http://localhost:8080/build/00000000-0000-0000-0000-000000000000/status \
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -172,31 +263,43 @@ curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/sta
 Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
 
 #### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 #### Path Parameters
-- **id** (String, Required): The unique UUID of a successfully completed job (e.g. `7f18b456-c392-4911-897b-928efad984d8`).
+- **id** (String, Required): The unique UUID of a successfully completed job (e.g. `00000000-0000-0000-0000-000000000000`).
 
 #### Response Schema
 - **200 OK**: Binary archive exists and is downloaded as a `.tar.gz` byte payload.
   - **Headers**:
     - `Content-Type: application/octet-stream`
-    - `Content-Disposition: attachment; filename="7f18b456-c392-4911-897b-928efad984d8.tar.gz"`
+    - `Content-Disposition: attachment; filename="00000000-0000-0000-0000-000000000000.tar.gz"`
     - `x-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (SHA-256 integrity checksum).
 - **401 Unauthorized**: Missing or invalid authentication token.
-- **404 Not Found / 400 Bad Request**: Job not found, failed compilation, or binary is still compiling.
+- **404 Not Found**: No artifact for this job: the job does not exist, belongs to another token (administrators can download every job), is not finished, failed, or the archive is missing from storage.
 
 #### Verification Protocol
 When integrating with this endpoint, your deployment script must calculate the SHA-256 checksum of the downloaded file and compare it against the value returned in the `x-sha256` header to ensure absolute file integrity before extracting:
 
 ```bash
 # 1. Download packaged binary archive to /tmp/output.tar.gz
-curl -X GET http://localhost:8080/build/7f18b456-c392-4911-897b-928efad984d8/binary \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+curl -X GET http://localhost:8080/build/00000000-0000-0000-0000-000000000000/binary \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o /tmp/output.tar.gz
 
 # 2. Check sha256 checksum on Linux
 sha256sum /tmp/output.tar.gz
+```
+
+---
+
+### 3b. Build Log
+`GET /build/{id}/log`
+
+Returns the full build log of a sandboxed job as `text/plain` (at most the last 8 MiB). Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
+
+```bash
+curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -215,8 +318,12 @@ Registers a new webhook endpoint with a shared HMAC secret.
 - `Content-Type: application/json` (Required)
 
 ##### Request Schema (JSON)
-- **url** (String, Required): Fully qualified webhook destination HTTP/HTTPS URL.
-- **secret** (String, Required): Secret string used for signing payload deliveries.
+- **url** (String, Required): Fully qualified webhook destination URL. Must be `https://` (plain `http://` only if the server sets `KOVAL_WEBHOOK_ALLOW_HTTP=1`), must have no embedded credentials, and must not point at loopback, private, link-local, CGNAT, multicast or other non-public addresses. Hostnames are resolved at delivery time and rejected if any resolved address is non-public; the connection is pinned to the validated address and redirects are not followed. (`KOVAL_WEBHOOK_ALLOW_PRIVATE=1` disables the address check; for development only.)
+- **secret** (String, Required): Secret used for signing deliveries, at least 32 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
+
+At most 10 active webhooks per token.
+
+Needs the `koval-build` role.
 
 ##### Response Schema
 - **201 Created**: Webhook successfully registered.
@@ -225,16 +332,18 @@ Registers a new webhook endpoint with a shared HMAC secret.
     "id": 1
   }
   ```
+- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 bytes, or the per-token webhook limit was reached.
 - **401 Unauthorized**: Missing or invalid authentication token.
+- **403 Forbidden**: Keycloak token without the `koval-build` role.
 
 ##### Example Command
 ```bash
 curl -X POST http://localhost:8080/webhooks \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "url": "https://ci.example.com/hooks/koval",
-    "secret": "my_webhook_secret_key_123"
+    "secret": "0123456789abcdef0123456789abcdef0123456789abcdef"
   }'
 ```
 
@@ -268,7 +377,7 @@ Returns an array of registered webhooks associated with the authenticated Bearer
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/webhooks \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -292,7 +401,7 @@ Deactivates and disables a registered webhook by its identifier.
 ##### Example Command
 ```bash
 curl -X DELETE http://localhost:8080/webhooks/1 \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -300,6 +409,22 @@ curl -X DELETE http://localhost:8080/webhooks/1 \
 #### Webhook Delivery Specification
 
 Whenever a job transitions to `"done"` or `"failed"`, the orchestrator schedules asynchronous HTTP POST deliveries:
+
+##### Headers and Signature Verification
+Each delivery carries:
+* `X-Koval-Timestamp`: Unix time in seconds at which the attempt was signed.
+* `X-Koval-Signature`: `sha256=<hex>`, the HMAC-SHA256 (key = your secret) of the string `"<timestamp>" + "." + <raw request body bytes>`.
+
+Receivers must: (1) reject the request if `|now - timestamp| > 300` seconds (replay protection); (2) recompute the HMAC over the timestamp, a dot and the raw body (not re-serialized JSON); (3) compare with the header value in constant time (e.g. `hmac.compare_digest` in Python, `Mac::verify_slice` in Rust, `crypto.timingSafeEqual` in Node). Retries are re-signed with a fresh timestamp.
+
+```python
+import hmac, hashlib, time
+def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    expected = "sha256=" + hmac.new(secret, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig_header)
+```
 
 ##### Delivery Payload (`WebhookPayload`)
 * **job_id** (String): Unique build job UUID.
@@ -310,7 +435,7 @@ Whenever a job transitions to `"done"` or `"failed"`, the orchestrator schedules
 
 ```json
 {
-  "job_id": "7f18b456-c392-4911-897b-928efad984d8",
+  "job_id": "00000000-0000-0000-0000-000000000000",
   "status": "done",
   "finished_at": "2026-05-17T18:05:00Z",
   "project": "https://github.com/example/project.git",
@@ -318,17 +443,12 @@ Whenever a job transitions to `"done"` or `"failed"`, the orchestrator schedules
 }
 ```
 
-##### Security Signature Header
-Every webhook delivery includes the custom signature header `X-Koval-Signature`. The value is computed as:
-`X-Koval-Signature: sha256=<hmac>`
-where `<hmac>` is the hexadecimal HMAC-SHA256 signature of the raw JSON body payload signed using the registered webhook `secret`.
-
 ##### Delivery Retry Policy
 If the destination server fails to respond (or returns a status outside the `2xx` range), the orchestrator retries transmission with the following retry pattern:
 * **Attempt 1**: Immediate delivery attempt.
 * **Attempt 2**: Retried after a **2-second** backoff sleep.
 * **Attempt 3**: Retried after a **5-second** backoff sleep.
-* After 3 failed attempts, the notification is abandoned.
+* Each attempt times out after 5 seconds. After 3 failed attempts, the notification is abandoned.
 
 ---
 
@@ -337,8 +457,8 @@ If the destination server fails to respond (or returns a status outside the `2xx
 Administrative endpoints to manage access tokens for target compilation environments.
 
 > [!IMPORTANT]
-> **Administrative Restrictions:** 
-> These endpoints are restricted strictly to personal-use deployments. Plaintext authentication matches must correspond directly to the bootstrapped default administrator token (`koval_tkn_default_admin`). Tokens generated via the API cannot act as administrative roots.
+> **Administrative Restrictions:**
+> The caller must be an administrator: a Keycloak token with the `koval-admin` role, or a legacy token that carries the admin flag (the bootstrapped administrator token, taken from `KOVAL_ADMIN_TOKEN` or generated at first start; the break-glass token of `oidc` mode also counts). Tokens created through `POST /tokens` are never administrators. In `oidc` mode these endpoints are for managing Keycloak principal rows; see [auth-keycloak.md](auth-keycloak.md).
 
 #### A. Create a Bearer Token
 `POST /tokens`
@@ -346,7 +466,7 @@ Administrative endpoints to manage access tokens for target compilation environm
 Generates and registers a new active client Bearer token.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 ##### Request Schema (JSON)
@@ -355,12 +475,12 @@ Generates and registers a new active client Bearer token.
 ##### Response Schema
 - **201 Created**: Token created successfully.
   - **id** (Integer): Database row identifier.
-  - **plaintext_token** (String): **Plaintext string displayed ONCE. It is stored in hashed format (bcrypt) and cannot be recovered if lost.**
+  - **plaintext_token** (String): **Plaintext string displayed ONCE. It is stored only as a hash and cannot be recovered if lost.**
   - **name** (String): Saved token identifier label.
   ```json
   {
     "id": 2,
-    "plaintext_token": "8b7e2840-79ff-4bc0-b0b9-38f382a884fa",
+    "plaintext_token": "00000000-0000-0000-0000-000000000000",
     "name": "prod-build-box-1"
   }
   ```
@@ -370,7 +490,7 @@ Generates and registers a new active client Bearer token.
 ##### Example Command
 ```bash
 curl -X POST http://localhost:8080/tokens \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "prod-build-box-1"
@@ -385,32 +505,41 @@ curl -X POST http://localhost:8080/tokens \
 Lists all registered active tokens in the system.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 ##### Response Schema
 - **200 OK**: Active tokens retrieved. Returns a JSON array of objects:
   - **id** (Integer): Token ID.
   - **name** (String): Token identifier label.
   - **created_at** (String): ISO 8601 registration timestamp.
+  - **oidc** (Boolean): `true` for a Keycloak principal row, `false` for a legacy token.
+  - **active** (Boolean): `false` for a blocked principal (only listed with `include_oidc`).
+
+  Without a query parameter only active legacy tokens are returned. `GET /tokens?include_oidc=true` also returns Keycloak principal rows (users and service accounts that have used Koval), including blocked ones.
   ```json
   [
     {
       "id": 1,
       "name": "default-admin",
-      "created_at": "2026-05-17T18:00:00Z"
+      "created_at": "2026-05-17T18:00:00Z",
+      "oidc": false,
+      "active": true
     },
     {
       "id": 2,
       "name": "prod-build-box-1",
-      "created_at": "2026-05-17T18:05:00Z"
+      "created_at": "2026-05-17T18:05:00Z",
+      "oidc": false,
+      "active": true
     }
   ]
   ```
+- **401 / 403**: not authenticated / not an administrator.
 
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/tokens \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -421,20 +550,39 @@ curl -X GET http://localhost:8080/tokens \
 Revokes/deactivates a registered Bearer token by its ID.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 
 ##### Path Parameters
 - **id** (Integer, Required): The unique ID of the target token to revoke.
+
+Revoking a Keycloak principal row blocks that user or service account in Koval (restore with section D); revoking a legacy token is permanent.
 
 ##### Response Schema
 - **204 No Content**: Token successfully revoked.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Access denied — Administrator privileges required.
+- **404 Not Found** (`KV-N0001`): No token with this id.
 
 ##### Example Command
 ```bash
 curl -X DELETE http://localhost:8080/tokens/2 \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
+```
+
+---
+
+#### D. Restore a Keycloak Principal
+`POST /tokens/{id}/restore`
+
+Unblocks a Keycloak principal row that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when.
+
+- **204 No Content**: restored (also when the row was not blocked).
+- **400 Bad Request** (`KV-U0004`): the row is a legacy or break-glass token; revoked legacy tokens stay revoked.
+- **401 / 403**: not authenticated / not an administrator.
+- **404 Not Found**: no such row.
+
+```bash
+curl -X POST http://localhost:8080/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
@@ -446,24 +594,27 @@ Query compilation histories.
 #### List Recent Compilation Jobs
 `GET /jobs`
 
-Retrieves the history of the last 50 build jobs submitted by or visible to the authenticated Bearer token.
+Retrieves the last 50 build jobs submitted by the authenticated token, newest first. By default (administrators included) only your own jobs are listed; administrators can read any single job by id through the status, log and binary endpoints.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
+
+##### Query Parameters
+- **all** (Boolean, Optional, default `false`): `?all=true` lists the last 50 jobs of every token. Administrators only (Keycloak `koval-admin`, or a legacy token with the admin flag); anyone else gets `403` (`KV-A0003`).
 
 ##### Response Schema
 - **200 OK**: List of compilation summaries successfully retrieved. Returns a JSON array of objects:
   - **id** (String): Unique job UUID.
   - **project** (String): Project repository URL.
   - **git_ref** (String): Target branch/tag/hash.
-  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`).
+  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`; `"cancelled"` is reserved for the planned job cancellation and is never produced yet).
   - **queued_at** (String): ISO 8601 submission timestamp.
   - **started_at** (String or Null): ISO 8601 start timestamp.
   - **finished_at** (String or Null): ISO 8601 completion timestamp.
   ```json
   [
     {
-      "id": "7f18b456-c392-4911-897b-928efad984d8",
+      "id": "00000000-0000-0000-0000-000000000000",
       "project": "https://github.com/example/project.git",
       "git_ref": "main",
       "status": "done",
@@ -477,19 +628,19 @@ Retrieves the history of the last 50 build jobs submitted by or visible to the a
 ##### Example Command
 ```bash
 curl -X GET http://localhost:8080/jobs \
-  -H "Authorization: Bearer koval_tkn_default_admin"
+  -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
 
 ### 7. Web UI Dashboard
 
-Serves a premium, responsive Web UI dashboard directly from the Axum orchestrator.
+Serves the web UI dashboard directly from the server.
 
 #### Serve Web Dashboard Page
-`GET /ui`
+`GET /ui` (also `GET /`)
 
-Serves the standalone HTML/JS single-page application dashboard interface.
+Serves the standalone HTML/JS single-page application dashboard interface, together with its static scripts (`/koval-browser-probe.js`, `/bend2-in-browser-compiler.js`, `/bend2-webgpu-engine.js`, `/bend2-official-kernel.js`). The main panel is planned to become an OxiUI application (see [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server) and [roadmap.md](roadmap.md)); this page stays until then.
 
 ##### Request Headers
 *No authentication headers required to load the static interface.*
@@ -501,7 +652,6 @@ Authentication details (the user's Bearer token) are keyed securely via standard
 ```bash
 # Serves application index HTML to browser clients
 curl -X GET http://localhost:8080/ui
-```
 ```
 
 ---
@@ -516,18 +666,30 @@ Orchestrates the dynamic hardware profiling, build enqueuing, and download pipel
 Generates and serves a POSIX-compliant shell script configured specifically for the target project.
 
 ##### Path Parameters
-- **project** (String, Required): URL-encoded repository URL or path (e.g. `%2Fkoval` or `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`).
+- **project** (String, Required): URL-encoded repository URL or path (e.g. `%2Fkoval` or `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`). Public endpoint: no token is needed to download the script.
 
 ##### Query Parameters
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
-- **token** (String, Optional): Bearer token passed down to the script to authorize internal callbacks.
+- **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
+
+##### Input validation
+All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
+- **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`.
+- **ref**: same rules as git refs for builds (`[A-Za-z0-9._/-]`, max 256, no leading `-`, no `..`).
+- **token**: up to 512 chars from `[A-Za-z0-9._~+/=-]`.
+- **Host header**: `host[:port]` (`[A-Za-z0-9.:\[\]-]`, max 255). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
 
 ##### Response Schema
 - **200 OK**: Returns shell installer script as `text/x-shellscript`.
 
 ##### Example Command
 ```bash
-curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=koval_tkn_default_admin" > install.sh
+curl -s "http://localhost:8080/install/%2Fkoval?ref=main" | KOVAL_TOKEN="$KOVAL_TOKEN" sh
+```
+
+Legacy form (token in the URL, not recommended):
+```bash
+curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=$KOVAL_TOKEN" > install.sh
 ```
 
 ---
@@ -535,14 +697,14 @@ curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=koval_tkn_default
 #### Download Static Hardware Probe
 `GET /probe/static/{arch}`
 
-Serves a pre-built static `musl` build of the hardware profiling probe for client architectures.
+Public endpoint. Serves a pre-built static `musl` build of the hardware profiling probe for client architectures.
 
 ##### Path Parameters
-- **arch** (String, Required): Target CPU architecture (one of `"x86_64"`, `"aarch64"`).
+- **arch** (String, Required): Target CPU architecture, one of `"x86_64"`, `"aarch64"`, `"i686"` or `"armv6"`.
 
 ##### Response Schema
 - **200 OK**: Serves the binary over `application/octet-stream`.
-- **404 Not Found**: Unsupported architecture.
+- **400 Bad Request**: Unsupported architecture.
 
 ##### Example Command
 ```bash
@@ -554,42 +716,38 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and either returns an instant cached binary download URL or registers and enqueues a new compilation job.
+Accepts a hardware profile from the client probe and enqueues a standard build job (no cross target, no PGO). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
 
 ##### Request Headers
-- `Authorization: Bearer koval_tkn_default_admin` (Required)
+- `Authorization: Bearer <token>` (Required)
 - `Content-Type: application/json` (Required)
 
 ##### Query Parameters
 - **project** (String, Required): Target repository path/URL.
 - **ref** (String, Required): Target Git branch/tag/hash.
+- **binary**, **package** (String, Optional): same meaning and rules as in `POST /build`.
 
 ##### Request Body
-JSON object representing the `HardwareProfile` collected by the client probe.
+JSON object representing the hardware profile collected by the client probe (the `hardware` object of `POST /build`; see [hardware-profile.md](hardware-profile.md)).
 
 ##### Response Schema
 - **200 OK (Cache Miss)**: Job successfully enqueued.
   ```json
   {
     "status": "building",
-    "job_id": "9d219895-63e6-4458-ae43-ecdda3afc5f1"
+    "job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
-- **200 OK (Cache Hit)**: Cached build found.
-  ```json
-  {
-    "status": "cached",
-    "download_url": "/build/dc989442-a8a0-4aa5-a59c-43ce508c0ac7/binary",
-    "sha256": "4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e"
-  }
-  ```
+- **400 Bad Request**: Invalid `binary` or `package`.
 - **401 Unauthorized**: Missing or invalid Bearer token.
+- **403 Forbidden**: Keycloak token without the `koval-build` role.
 - **429 Too Many Requests**: Token rate limit exceeded.
+- **503 Service Unavailable**: Build queue is full.
 
 ##### Example Command
 ```bash
 curl -X POST "http://localhost:8080/forge/install?project=%2Fkoval&ref=main" \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d @profile.json
 ```
@@ -613,25 +771,26 @@ Uploads one or more raw `.profraw` profiling files generated from executing an i
 - **instrument_job_id** (String, Required): The UUID of the successfully completed `"pgo_instrument"` build job that generated the binary.
 
 ##### Request Body
-Multipart form-data containing one or more files under the field name `profile`. All uploaded files must end with the `.profraw` extension.
+Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile and CMake arguments; the request cannot change them.
 
 ##### Response Schema
 - **202 Accepted**: Raw profiles are successfully validated, written, and merged. A new `"pgo_optimize"` job is queued.
   ```json
   {
-    "merged_profile_url": "/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata",
-    "optimization_job_id": "77e38202-b2d9-4809-9134-8c8a74b48cc1"
+    "merged_profile_url": "/pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata",
+    "optimization_job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
-- **400 Bad Request**: Non-`.profraw` extension file uploaded, or job ID corresponds to a non-instrumented build job.
+- **400 Bad Request**: A file without the `.profraw` extension, no files, more than 32 files, the job is not a `pgo_instrument` job, or the instrumentation job is not `done` yet.
 - **401 Unauthorized**: Missing or invalid Bearer token.
-- **403 Forbidden**: Accessing job created by another token.
-- **404 Not Found**: Instrumented job UUID does not exist.
+- **403 Forbidden**: Keycloak token without the `koval-build` role.
+- **404 Not Found**: The instrumented job does not exist or belongs to another token (also for administrators).
+- **503 Service Unavailable**: Build queue is full.
 
 ##### Example Command
 ```bash
-curl -X POST http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8 \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+curl -X POST http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-000000000000 \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -F "profile=@default_123.profraw" \
   -F "profile=@default_456.profraw"
 ```
@@ -650,16 +809,15 @@ Downloads the merged binary profile data (`merged.profdata`) compiled from the r
 - **instrument_job_id** (String, Required): The UUID of the completed instrumentation job.
 
 ##### Response Schema
-- **200 OK**: Profile exists. Downloded as a raw binary octet stream.
+- **200 OK**: Profile exists. Downloaded as a raw binary octet stream.
   - **Headers**:
     - `Content-Type: application/octet-stream`
 - **401 Unauthorized**: Missing or invalid Bearer token.
-- **403 Forbidden**: Accessing profile created by another token.
-- **404 Not Found**: Merged profile does not exist for the job ID.
+- **404 Not Found**: No merged profile for this job ID, the job belongs to another token, or the profile was not generated yet.
 
 ##### Example Command
 ```bash
-curl -X GET http://localhost:8080/pgo/profiles/7f18b456-c392-4911-897b-928efad984d8/merged.profdata \
-  -H "Authorization: Bearer koval_tkn_default_admin" \
+curl -X GET http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata \
+  -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o merged.profdata
 ```

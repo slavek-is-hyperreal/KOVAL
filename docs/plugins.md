@@ -1,0 +1,329 @@
+# Build plugins (design, draft)
+
+Status: design draft for the `dev` branch. The in-process backends (Rust, C/C++)
+and the Firecracker sandbox are implemented; the out-of-process plugin
+protocol and everything marked planned are not.
+
+Koval is a layer: user → API → Koval core (queue, probe/KHP, sandbox, cache,
+artifacts, PGO orchestration, provenance) → **language plugin**. The pattern
+follows Cloud Native Buildpacks (`detect` / `build`), with the hardware
+profile (KHP) as an explicit input.
+
+## Why not "everything through LLVM IR"
+
+LLVM IR alone is not enough. Several CPU-dependent choices are made in the
+language frontend, before IR exists: `#[cfg(target_feature)]`,
+`#ifdef __AVX2__`, and runtime dispatch in libraries. Bitcode from different
+LLVM versions (rustc, zig, system clang) is not compatible. Standard
+libraries ship precompiled for a generic CPU. Build systems drive
+compilation and linking themselves. And some toolchains do not use LLVM at
+all (Go, JVM, .NET, GHC native).
+
+So Koval uses two layers:
+
+1. **Thin per-language adapter (plugin).** It detects the project, passes CPU
+   flags to the frontend and, where possible, emits LTO bitcode
+   (`-Clinker-plugin-lto` for Rust, `-flto` for clang/zig).
+2. **Shared LLVM link layer (`llvm-link` plugin, later).** It runs full LTO,
+   PGO and BOLT against the hardware profile once for every LLVM language,
+   including mixed programs (Rust + C). The LLVM version of `lld` and the
+   linker plugin must match the frontend's.
+
+## Phases and the sandbox
+
+Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is planned (see the roadmap) and not a configurable feature yet, and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, crates.io only, instead of in a VM. Phases 2 and 3 work as described.
+
+| Phase | Where | Network | Writes |
+|---|---|---|---|
+| 0. source | core | allow-listed git hosts only | `/work/src` (clone at resolved commit SHA) |
+| 1. fetch | sandbox, plugin `fetch` | allow-listed registries only | `/work/deps` |
+| 2. build | sandbox, plugin `build` | **none** | `/work` (rw), `/out` (rw); rest read-only |
+| 3. collect | core | none | artifact store |
+
+The collect phase is the only exit. Core copies only the files the plugin
+declares in `/out`. It refuses symlinks, enforces a size limit, records a
+SHA-256 for each file and discards everything else when the sandbox is
+destroyed.
+
+Sandbox levels, in order of preference:
+
+1. MicroVM per job (Firecracker or Cloud Hypervisor). Needs KVM.
+2. gVisor (`runsc`) as the container runtime.
+3. Minimum: a rootless Docker container per job with `--network none`,
+   `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges`, a
+   non-root uid, cgroup limits (CPU, memory, pids), a sized tmpfs and a
+   wall-clock timeout. It has no access to the database, secrets or other
+   jobs' artifacts.
+
+## Plugin package
+
+A plugin is a pinned container image (OCI) or microVM image with its own
+toolchain. Its entry point is `koval-plugin`. The image digest is pinned in
+server configuration and its signature is verified before use.
+
+### Manifest (`koval-plugin.toml`, inside the image)
+
+```toml
+id = "rust"                    # unique id
+version = "0.1.0"
+khp_versions = ["0"]           # KHP schema major versions understood
+detect_files = ["Cargo.toml"]
+capabilities = ["pgo", "cross", "lto-bitcode"]
+targets = ["x86_64-unknown-linux-gnu", "i686-unknown-linux-musl"]
+[resources]
+min_memory_mb = 2048
+default_timeout_secs = 3600
+```
+
+### Protocol
+
+`koval-plugin <command>` reads one JSON object on stdin and writes one JSON
+object on stdout. Logs go to stderr. A non-zero exit code means failure.
+
+`detect` input: `{ "src": "/work/src" }`
+
+`detect` output:
+`{ "detected": true, "confidence": 100, "project": { ... plugin-specific ... } }`
+
+`fetch` input: `{ "src": "/work/src", "deps": "/work/deps", "project": {...} }`
+
+`fetch` output:
+`{ "lockfile_sha256": "…", "sources": ["https://index.crates.io/…"] }`
+
+`build` input:
+
+```json
+{
+  "src": "/work/src",
+  "deps": "/work/deps",
+  "out": "/out",
+  "project": { },
+  "khp": { },
+  "flags": { "rustflags": "-C target-cpu=…", "cflags": "…", "env": { } },
+  "target": "x86_64-unknown-linux-gnu",
+  "mode": { "kind": "normal" },
+  "selection": { "binary": null, "package": null }
+}
+```
+
+`mode.kind` is one of:
+
+- `normal`
+- `pgo_instrument`, with `profile_dir`
+- `pgo_optimize`, with `profdata` (a path inside the sandbox)
+
+`build` output:
+
+```json
+{
+  "artifacts": [ { "path": "/out/foo", "kind": "executable" } ],
+  "flags_used": { },
+  "tool_versions": { "rustc": "rustc 1.9x.0 (…)", "cargo": "…" }
+}
+```
+
+`flags` are computed by the **core** from KHP plus the `koval.toml` rules
+(`forge.rs`). The plugin may only map them onto its toolchain; it must not
+invent extra CPU flags. This keeps the rule engine in one place and lets
+tests check that a profile without AVX2 never yields AVX2 code.
+
+## In-process backend trait (step 1)
+
+**Status: done.** `server/src/backend/mod.rs` defines the trait and
+`server/src/backend/rust.rs` holds `RustBackend`. The signatures differ from
+the sketch below (explicit `binary`/`package` in `detect`, `tool_versions`,
+and a `BuildError` enum), see the code.
+
+Before any container work, `worker.rs` is split behind a trait. The
+existing cargo logic moves into `RustBackend` **without behaviour change**,
+and all existing tests must stay green.
+
+```rust
+pub trait BuildBackend: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn detect(&self, src: &Path) -> Option<Detection>;
+    fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError>;
+}
+```
+
+The core keeps clone/checkout, config evaluation, PGO bookkeeping,
+packaging, hashing, cache, artifacts and webhooks. Later an
+`ExternalPluginBackend` implements the same trait by running
+`koval-plugin` inside the sandbox.
+
+## Cache key (plugin protocol)
+
+This is the key for the out-of-process protocol. The in-process backends use the key described in [architecture.md](architecture.md#cache-key-and-optimization-mapping) (backend, toolchain identity, SHA-256 of the booted guest image, and so on). The planned key is the SHA-256 of canonical JSON with these fields:
+
+- plugin id, plugin version, image digest
+- `tool_versions`, as reported by the plugin
+- KHP hash
+- hash of the effective rules (the `koval.toml` content)
+- resolved commit SHA (never a mutable branch name)
+- target
+- build mode, plus the PGO profile hash when the mode is `pgo_optimize`
+- binary/package selection
+
+## Compatibility tests (shared by all plugins)
+
+- A profile without AVX2 produces a binary with no AVX2 instructions
+  (checked by disassembly, and by running it on an i686 machine).
+- PGO round trip: instrument, run, merge, optimize. The optimize build
+  succeeds and uses the profile.
+- The cache key is deterministic for identical inputs and changes when any
+  single input changes.
+- The build phase has no network access.
+- Symlinks and undeclared files in `/out` are rejected.
+
+## Toolchains inside the microVM
+
+**Today** each backend has its own guest root filesystem: the Rust image
+(Debian 13 with the pinned Rust toolchain, `KOVAL_FC_ROOTFS`) and the plain
+C/C++ image (`KOVAL_FC_ROOTFS_C`); the SHA-256 of the image that was booted is
+part of the cache key. **Planned** for the plugin protocol: the guest root
+filesystem provides only the base system and C/C++ tools, and language
+toolchains come on a separate **read-only toolchain drive** for each plugin
+version:
+
+- **Rust:** a pinned rustup toolchain with its targets (musl, i686, armv6,
+  ...) and `llvm-tools`, checked against the hashes in rustup's signed
+  channel manifest. `llvm-profdata` from `llvm-tools` matches rustc's LLVM,
+  which PGO requires.
+- The drive's digest is part of the cache key. `tool_versions` runs inside
+  the VM, against that drive.
+- **Fetch phase (planned as a VM):** a separate VM with egress limited to allow-listed
+  registries. It runs `cargo fetch` / `cargo vendor` and writes the vendored
+  dependencies to the input disk. It reads the repository's
+  `.cargo/config.toml` and `rust-toolchain.toml`, so it must never run on
+  the host.
+- **Build phase:** `cargo build --offline --locked`, with no network.
+
+## C/C++ backend (done, phase 1: x86_64, microVM only)
+
+Implemented in `server/src/backend/c.rs`, `deploy/firecracker/guest-build-c.sh`
+and `server/src/sandbox/mod.rs`.
+
+**Detection** (in the repository root; the first match wins): `Cargo.toml`
+(Rust backend, even if a `Makefile` also exists) > `CMakeLists.txt` >
+`meson.build` (recognised, **unsupported**: the image has no meson, the job
+fails with a clear message) > `configure` (autotools) > `Makefile`.
+
+**Image.** The guest root filesystem is the Debian trixie C/C++ image
+(gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19), built by
+`deploy/images/build-c-image.sh` with the SWARog pass plugin compiled inside
+it against Debian's LLVM 19 (`/usr/lib/koval/swarog/`, manifest
+`/etc/koval/swarog.json`). Set it with
+`KOVAL_FC_ROOTFS_C`; `KOVAL_FC_ROOTFS` stays the Rust image. The cache key
+uses the SHA-256 of the image that was actually booted. The image has no
+ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
+future image has it).
+
+**No network, no fetch phase.** Unlike Rust there is nothing to vendor
+automatically: the project must contain its dependencies (vendored sources,
+git submodules are not fetched). `FetchContent`, `git clone` in a build
+script and package downloads fail inside the VM.
+
+**Guest flow** (`guest-build-c.sh`; all inputs are NUL-separated files on
+the control disk, nothing goes through `eval` or shell parsing):
+
+1. Load `env` (`CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS`, rule `env`).
+   `CC`/`CXX` default to `gcc`/`g++`, or `clang`/`clang++` for PGO jobs.
+2. `cmake`: `cmake -S src -B /run/in/build -DCMAKE_BUILD_TYPE=Release
+   -DCMAKE_INSTALL_PREFIX=/usr`, `cmake --build`, `DESTDIR=stage cmake
+   --install`. `autotools`: `configure --prefix=/usr` run in
+   `/run/in/build` (out of tree; the script itself is untrusted code that
+   runs in the VM), `make`, `make install DESTDIR=stage`. `make`: build in
+   the disposable source copy, `make install DESTDIR=stage prefix=/usr`;
+   without an `install` target, the executables the build created in the
+   top-level directory are taken.
+3. Collect: with the job's `binary` set, only `stage/usr/bin/<binary>`;
+   otherwise every regular executable in `stage/usr/bin`. Only these files
+   leave the VM, through the strict extractor.
+
+**Flags.** `CFLAGS`, `CXXFLAGS` (C flags first) and `LDFLAGS` come from the
+matching `koval.toml` rules (`cflags`, `cxxflags`, `ldflags`, see
+`docs/koval-toml.md`). Flags are single tokens; whitespace or NUL in a flag
+fails the job. `c_feature_flags(&["sse4.2","avx",...])` maps canonical CPU
+feature names to `-m...` flags plus `-mtune=generic`; the default hardware rules
+use it to derive the flags from the profile for C/C++ builds as well.
+
+**Determinism.** GNU C defaults to `-ffp-contract=fast`, which fuses
+`a*b+c` into FMA and changes results between machines with and without FMA.
+Koval therefore appends `-ffp-contract=off` whenever `-mfma`, `-march=` or
+`-mcpu=` is present and the project did not choose a contraction mode.
+Koval never adds `-ffast-math`, `-Ofast` or similar; a project that adds
+them itself owns the consequences.
+
+**PGO (clang).** `pgo_instrument` adds `-fprofile-instr-generate=<dir>/koval_%m.profraw`
+to compile and link flags; `pgo_optimize` adds
+`-fprofile-instr-use=/run/in/meta/merged.profdata`. Known gap: the server
+merges uploaded `.profraw` files with `crate::pgo::llvm_profdata_path()`,
+which matches **rustc's LLVM (23)**, while the guest clang is **19**. An
+indexed profile written by a newer LLVM may not be readable by clang 19.
+Until the merge step can choose the tool per backend (the job record does
+not store the backend yet), a server that builds only C should set
+`KOVAL_LLVM_PROFDATA` to the guest's `llvm-profdata-19`. gcc PGO
+(`-fprofile-generate` / `-fprofile-use`, `.gcda` files) is a different
+format and is out of scope for phase 1.
+
+**Targets.** Only the native `x86_64-unknown-linux-gnu`; any other `target`
+fails the job. `i686` (Eee PC) would need `gcc-multilib`/`libc6-dev-i386`
+(or a dedicated i686 image) in the C image, `-m32` in the flags and, for
+cmake, a toolchain file; the test binary must then run on a 32-bit userland.
+Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
+
+**SWARog mode.** After an x86 build the host scans the returned binaries
+against the profile. With `[swarog] enable = "auto"` (default) an
+out-of-target build is rebuilt once with `KOVAL_SWAROG=1`. In that mode:
+
+- `CC`/`CXX` are the image's wrappers (`clang-19 -fpass-plugin=...`), with
+  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile.
+- The guest script checks that the plugin exists and passes `CC`/`CXX` on
+  make's command line for plain Makefiles.
+- It returns the pass's reports in `$OUT/.koval-swarog/`, which are not part
+  of the artifact.
+
+The worker decides and records the result (`build_metadata`). See
+`swarog/docs/koval-integration.md`.
+
+**Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
+tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd`, `make-cpp` and
+`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), all 0BSD.
+
+## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
+
+OxiScript: <https://github.com/slavek-is-hyperreal/oxiterm> (compiler `oxi`, [OxiScript docs](https://github.com/slavek-is-hyperreal/oxiterm/tree/main/docs/oxiscript)).
+
+Not implemented yet. Order: this plugin first; remote test builder (B) after
+provenance signatures; signed isolate micro-binaries (C) after that.
+
+- **Detection:** `oxi.toml` takes priority over `Cargo.toml` (an OxiScript
+  project may contain Rust crates), then the C build systems.
+- **Guest image:** Debian 13 + Rust 1.100.1 with `wasm32`, the `oxi` compiler
+  pinned to an `oxiscript-v*` tag (and commit), w2c2 (MIT) from pinned
+  sources, gcc/clang. The crates of the built-in `rust:` modules are vendored
+  when the image is built. A project's own `./crates/*` go through Koval's
+  fetch phase.
+- **Invocation:** `oxi build --json --target <triple> [--cc-flag <f>]...`.
+  - Koval passes only `-m<feature>` flags. No `CFLAGS` from the
+    environment.
+  - `oxi` enforces its own allow-list (`-O<n> -ffp-contract=off
+    -fno-strict-aliasing`, `-m<feature>`; never `-ffast-math`, `-Ofast` or
+    `-funsafe-math-*`).
+  - i686 requires SSE2 (`-msse2 -mfpmath=sse`). **Without SSE2 the build is
+    refused** (x87 is not IEEE-identical), both by Koval and by `oxi`.
+- **Output** (`schema: 1`, JSON on stdout, logs on stderr):
+  - `status`, `exit`, `entry`, `target`, `opt`;
+  - `artifacts[]`: relative `path`, `kind` (wasm|native|report), `sha256`,
+    `bytes`;
+  - `tools`: oxi tag and commit, rustc, w2c2 revision, cc and the first line
+    of `cc --version`, sha256 of the vendored `rust:` Cargo.lock. All of it
+    goes into the cache key;
+  - `flags.cc`: the complete effective list;
+  - `diagnostics`;
+  - `timings`: the only non-deterministic field, never hashed.
+- **Exit codes:** 0 ok, 1 compile errors, 2 usage/environment, 5 policy
+  refusal (3 and 4 are reserved by OxiScript).
+- **Determinism:** honours `SOURCE_DATE_EPOCH`; no absolute paths or
+  timestamps in artifacts. This allows authorisation by build result
+  (compare the hashes of two independent builds).

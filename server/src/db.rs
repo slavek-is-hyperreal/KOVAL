@@ -2,6 +2,68 @@ use rusqlite::{params, Connection, OptionalExtension};
 use schema::{HardwareProfile, JobStatus, Token};
 use std::path::Path;
 
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Adds columns that older databases lack. Safe to run repeatedly.
+pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // Older databases have no admin flag on tokens.
+    if !column_exists(conn, "tokens", "is_admin")? {
+        conn.execute(
+            "ALTER TABLE tokens ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;",
+            [],
+        )?;
+        // The token created by the bootstrap step was the intended administrator.
+        conn.execute(
+            "UPDATE tokens SET is_admin = 1 WHERE name = 'Default Admin Token';",
+            [],
+        )?;
+    }
+    // Lookup key so that authentication finds one row instead of scanning all tokens.
+    if !column_exists(conn, "tokens", "token_prefix")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN token_prefix TEXT;", [])?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tokens_prefix ON tokens(token_prefix);",
+        [],
+    )?;
+    // OIDC principals: one row per Keycloak `sub`, so jobs, webhooks and rate
+    // limits keep their integer owner key. `oidc_admin` is refreshed from the
+    // token's roles on every request and is separate from `is_admin` so a
+    // Keycloak admin never counts as a bootstrap (legacy) admin.
+    if !column_exists(conn, "tokens", "subject")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN subject TEXT;", [])?;
+    }
+    if !column_exists(conn, "tokens", "oidc_admin")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN oidc_admin INTEGER NOT NULL DEFAULT 0;", [])?;
+    }
+    // Break-glass tokens (local admin command) carry an expiry.
+    if !column_exists(conn, "tokens", "expires_at")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN expires_at TEXT;", [])?;
+    }
+    // Audit of `POST /tokens/:id/restore` (who unblocked a principal, and when).
+    if !column_exists(conn, "tokens", "restored_by")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN restored_by TEXT;", [])?;
+    }
+    if !column_exists(conn, "tokens", "restored_at")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN restored_at TEXT;", [])?;
+    }
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_subject ON tokens(subject) WHERE subject IS NOT NULL;",
+        [],
+    )?;
+    Ok(())
+}
+
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
     
@@ -19,6 +81,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         );",
         [],
     )?;
+    migrate_tokens_table(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
@@ -81,6 +144,44 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
             "ALTER TABLE jobs ADD COLUMN pgo_source_job_id TEXT REFERENCES jobs(id);",
             [],
         )?;
+    }
+
+    // Extra CMake arguments of the request, as a JSON array (NULL: none).
+    let has_cmake_args_json = {
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)")?;
+        let mut rows = stmt.query([])?;
+        let mut exists = false;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name == "cmake_args_json" {
+                exists = true;
+                break;
+            }
+        }
+        exists
+    };
+
+    if !has_cmake_args_json {
+        conn.execute("ALTER TABLE jobs ADD COLUMN cmake_args_json TEXT;", [])?;
+    }
+
+    // Build metadata of a finished job (JSON document, NULL: none), e.g. what
+    // SWARog lowered and the host-side ISA scan.
+    let has_build_metadata = {
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)")?;
+        let mut rows = stmt.query([])?;
+        let mut exists = false;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name == "build_metadata_json" {
+                exists = true;
+                break;
+            }
+        }
+        exists
+    };
+    if !has_build_metadata {
+        conn.execute("ALTER TABLE jobs ADD COLUMN build_metadata_json TEXT;", [])?;
     }
 
     conn.execute(
@@ -152,6 +253,152 @@ pub fn insert_token(conn: &Connection, token_hash: &str, name: &str, created_at:
     Ok(conn.last_insert_rowid())
 }
 
+/// Inserts a token with an optional lookup prefix and admin flag.
+pub fn insert_token_ex(
+    conn: &Connection,
+    token_hash: &str,
+    name: &str,
+    created_at: &str,
+    token_prefix: Option<&str>,
+    is_admin: bool,
+) -> Result<i64, rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix) VALUES (?1, ?2, ?3, 1, ?4, ?5)",
+        params![token_hash, name, created_at, is_admin as i64, token_prefix],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn token_from_row(row: &rusqlite::Row) -> Result<Token, rusqlite::Error> {
+    Ok(Token {
+        id: row.get(0)?,
+        token_hash: row.get(1)?,
+        name: row.get(2)?,
+        created_at: row.get(3)?,
+        is_active: true,
+    })
+}
+
+/// Active tokens with the given lookup prefix (normally zero or one row).
+pub fn get_active_tokens_by_prefix(conn: &Connection, prefix: &str) -> Result<Vec<Token>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, token_hash, name, created_at FROM tokens WHERE is_active = 1 AND token_prefix = ?1",
+    )?;
+    let rows = stmt.query_map(params![prefix], token_from_row)?;
+    rows.collect()
+}
+
+/// Active tokens created before lookup prefixes existed.
+pub fn get_active_legacy_tokens(conn: &Connection) -> Result<Vec<Token>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, token_hash, name, created_at FROM tokens WHERE is_active = 1 AND token_prefix IS NULL",
+    )?;
+    let rows = stmt.query_map([], token_from_row)?;
+    rows.collect()
+}
+
+/// Sets the lookup prefix of a token and optionally replaces its stored hash.
+pub fn update_token_lookup(
+    conn: &Connection,
+    id: i64,
+    prefix: &str,
+    new_hash: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    match new_hash {
+        Some(h) => conn.execute(
+            "UPDATE tokens SET token_prefix = ?1, token_hash = ?2 WHERE id = ?3",
+            params![prefix, h, id],
+        )?,
+        None => conn.execute(
+            "UPDATE tokens SET token_prefix = ?1 WHERE id = ?2",
+            params![prefix, id],
+        )?,
+    };
+    Ok(())
+}
+
+/// Returns true if the token row exists, is active and carries the admin flag.
+pub fn is_token_admin(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
+    let v: Option<i64> = conn
+        .query_row(
+            "SELECT (is_admin = 1 OR oidc_admin = 1) FROM tokens WHERE id = ?1 AND is_active = 1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(v == Some(1))
+}
+
+/// Marker prefix of OIDC principal rows. `lookup_prefix` never yields it, so
+/// these rows can never be matched by a presented legacy token.
+pub const OIDC_ROW_PREFIX: &str = "oidc";
+
+/// Finds or creates the principal row for a Keycloak `sub` and refreshes its
+/// display name and admin flag. Returns the row as a `Token` (`is_active`
+/// reflects an administrator having revoked the principal).
+pub fn upsert_oidc_principal(
+    conn: &Connection,
+    sub: &str,
+    hash: &str,
+    name: &str,
+    created_at: &str,
+    admin: bool,
+) -> Result<Token, rusqlite::Error> {
+    conn.execute(
+        "INSERT OR IGNORE INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, subject, oidc_admin)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6)",
+        params![hash, name, created_at, OIDC_ROW_PREFIX, sub, admin as i64],
+    )?;
+    conn.execute(
+        "UPDATE tokens SET oidc_admin = ?1, name = ?2 WHERE subject = ?3",
+        params![admin as i64, name, sub],
+    )?;
+    conn.query_row(
+        "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE subject = ?1",
+        params![sub],
+        |row| {
+            let active: i32 = row.get(4)?;
+            Ok(Token { id: row.get(0)?, token_hash: row.get(1)?, name: row.get(2)?, created_at: row.get(3)?, is_active: active == 1 })
+        },
+    )
+}
+
+/// Name of break-glass token rows.
+pub const BREAK_GLASS_NAME: &str = "break-glass";
+
+/// Inserts a break-glass token: admin (through `oidc_admin`, so it never
+/// counts as a bootstrap admin) and expiring. Earlier break-glass tokens are
+/// revoked, so at most one exists.
+pub fn insert_break_glass(conn: &Connection, hash: &str, prefix: &str, created_at: &str, expires_at: &str) -> Result<i64, rusqlite::Error> {
+    conn.execute("UPDATE tokens SET is_active = 0 WHERE name = ?1", params![BREAK_GLASS_NAME])?;
+    conn.execute(
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, oidc_admin, expires_at)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, 1, ?5)",
+        params![hash, BREAK_GLASS_NAME, created_at, prefix, expires_at],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Expiry (RFC 3339) of a token row, if it has one.
+pub fn token_expiry(conn: &Connection, id: i64) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row("SELECT expires_at FROM tokens WHERE id = ?1", params![id], |r| r.get(0))
+}
+
+/// Stable principal identity: the Keycloak `sub`, or `legacy:<id>` for tokens.
+pub fn principal_subject(conn: &Connection, id: i64) -> Result<String, rusqlite::Error> {
+    let s: Option<String> = conn.query_row("SELECT subject FROM tokens WHERE id = ?1", params![id], |r| r.get(0))?;
+    Ok(s.unwrap_or_else(|| format!("legacy:{id}")))
+}
+
+pub fn has_active_admin(conn: &Connection) -> Result<bool, rusqlite::Error> {
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tokens WHERE is_active = 1 AND is_admin = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 pub fn get_token_by_hash(conn: &Connection, token_hash: &str) -> Result<Option<Token>, rusqlite::Error> {
     conn.query_row(
         "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE token_hash = ?1",
@@ -168,6 +415,10 @@ pub fn get_token_by_hash(conn: &Connection, token_hash: &str) -> Result<Option<T
         },
     )
     .optional()
+}
+
+pub fn token_exists(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
+    conn.query_row("SELECT 1 FROM tokens WHERE id = ?1", params![id], |_| Ok(())).optional().map(|v| v.is_some())
 }
 
 pub fn revoke_token(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
@@ -233,6 +484,7 @@ pub fn update_pgo_merged_path(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn insert_job(
     conn: &Connection,
     id: &str,
@@ -251,6 +503,36 @@ pub fn insert_job(
         params![id, token_id, project, git_ref, hardware_json, queued_at, job_type, pgo_source_job_id],
     )?;
     Ok(())
+}
+
+/// Stores the build metadata document of a job.
+pub fn set_job_build_metadata(conn: &Connection, id: &str, json: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE jobs SET build_metadata_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+/// The build metadata document of a job, `None` when it has none.
+pub fn get_job_build_metadata(conn: &Connection, id: &str) -> Result<Option<String>, rusqlite::Error> {
+    Ok(conn
+        .query_row("SELECT build_metadata_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten())
+}
+
+/// Stores the extra CMake arguments of a job (call after `insert_job`).
+pub fn set_job_cmake_args(conn: &Connection, id: &str, args: &[String]) -> Result<(), rusqlite::Error> {
+    let json = serde_json::to_string(args).unwrap_or_else(|_| "[]".to_string());
+    conn.execute("UPDATE jobs SET cmake_args_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+/// The extra CMake arguments stored for a job, `None` when it has none.
+pub fn get_job_cmake_args(conn: &Connection, id: &str) -> Result<Option<Vec<String>>, rusqlite::Error> {
+    let json: Option<String> = conn
+        .query_row("SELECT cmake_args_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    Ok(json.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter(|v| !v.is_empty()))
 }
 
 pub fn get_job_status(conn: &Connection, id: &str) -> Result<Option<JobStatus>, rusqlite::Error> {
@@ -303,6 +585,19 @@ pub fn get_job_details(conn: &Connection, id: &str) -> Result<Option<JobDetails>
         },
     )
     .optional()
+}
+
+/// True if the job exists and the caller owns it, or the caller is an admin.
+/// A missing job and a foreign job are indistinguishable to the caller.
+pub fn job_accessible_to(conn: &Connection, job_id: &str, token_id: i64) -> Result<bool, rusqlite::Error> {
+    let owner: Option<i64> = conn
+        .query_row("SELECT token_id FROM jobs WHERE id = ?1", params![job_id], |row| row.get(0))
+        .optional()?;
+    match owner {
+        None => Ok(false),
+        Some(o) if o == token_id => Ok(true),
+        Some(_) => is_token_admin(conn, token_id),
+    }
 }
 
 pub fn get_job_hardware(conn: &Connection, id: &str) -> Result<Option<HardwareProfile>, rusqlite::Error> {
@@ -426,10 +721,14 @@ pub fn prune_rate_limits(conn: &Connection, before_window: &str) -> Result<(), r
     Ok(())
 }
 
-pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str) -> Result<usize, rusqlite::Error> {
+/// Marks `rate_limit.window_start` values of the status-poll bucket.
+pub const POLL_BUCKET_SUFFIX: &str = "~poll";
+
+pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str, poll: bool) -> Result<usize, rusqlite::Error> {
     let count: usize = conn.query_row(
-        "SELECT COALESCE(SUM(request_count), 0) FROM rate_limit WHERE token_id = ?1 AND window_start >= ?2",
-        params![token_id, since_time],
+        "SELECT COALESCE(SUM(request_count), 0) FROM rate_limit
+         WHERE token_id = ?1 AND window_start >= ?2 AND ((window_start LIKE '%~poll') = ?3)",
+        params![token_id, since_time, poll],
         |row| row.get(0),
     )?;
     Ok(count)
@@ -527,17 +826,28 @@ pub fn get_webhooks_delivery_info(
 
 // ADDITIONAL TOKEN ADMIN QUERIES
 
+/// Token rows for `GET /tokens`. Plain: active legacy tokens. With
+/// `include_oidc`: also Keycloak principal rows, including blocked (revoked)
+/// ones, so an administrator can find the id to restore.
 pub fn get_active_token_records(
     conn: &Connection,
+    include_oidc: bool,
 ) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, created_at FROM tokens WHERE is_active = 1"
-    )?;
+    let sql = if include_oidc {
+        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 OR subject IS NOT NULL ORDER BY id"
+    } else {
+        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 AND subject IS NULL ORDER BY id"
+    };
+    let mut stmt = conn.prepare(sql)?;
     let iter = stmt.query_map([], |row| {
+        let oidc: i64 = row.get(3)?;
+        let active: i64 = row.get(4)?;
         Ok(schema::TokenRecord {
             id: row.get(0)?,
             name: row.get(1)?,
             created_at: row.get(2)?,
+            oidc: oidc == 1,
+            active: active == 1,
         })
     })?;
     let mut list = Vec::new();
@@ -545,6 +855,41 @@ pub fn get_active_token_records(
         list.push(item?);
     }
     Ok(list)
+}
+
+/// Test helper: row id of a principal.
+#[cfg(test)]
+pub fn principal_id_for_test(conn: &Connection, sub: &str) -> i64 {
+    conn.query_row("SELECT id FROM tokens WHERE subject = ?1", params![sub], |r| r.get(0)).unwrap()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    Restored,
+    /// Principal row that was not blocked; nothing changed.
+    AlreadyActive,
+    /// Legacy or break-glass token: revoked ones stay revoked.
+    NotAPrincipal,
+    NotFound,
+}
+
+/// Re-activates a blocked Keycloak principal row and records who did it.
+pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
+    let row: Option<(Option<String>, i64)> = conn
+        .query_row("SELECT subject, is_active FROM tokens WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    match row {
+        None => Ok(RestoreOutcome::NotFound),
+        Some((None, _)) => Ok(RestoreOutcome::NotAPrincipal),
+        Some((Some(_), 1)) => Ok(RestoreOutcome::AlreadyActive),
+        Some((Some(_), _)) => {
+            conn.execute(
+                "UPDATE tokens SET is_active = 1, restored_by = ?1, restored_at = ?2 WHERE id = ?3 AND subject IS NOT NULL",
+                params![by, at, id],
+            )?;
+            Ok(RestoreOutcome::Restored)
+        }
+    }
 }
 
 // RECENT JOBS QUERY
@@ -562,6 +907,35 @@ pub fn get_recent_jobs(
          LIMIT ?2"
     )?;
     let iter = stmt.query_map(params![token_id, limit as i64], |row| {
+        Ok(schema::JobSummary {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            git_ref: row.get(2)?,
+            status: row.get(3)?,
+            queued_at: row.get(4)?,
+            started_at: row.get(5)?,
+            finished_at: row.get(6)?,
+        })
+    })?;
+    let mut list = Vec::new();
+    for item in iter {
+        list.push(item?);
+    }
+    Ok(list)
+}
+
+/// Newest jobs of every token (administrators only; the route checks).
+pub fn get_recent_jobs_all(
+    conn: &Connection,
+    limit: usize,
+) -> Result<Vec<schema::JobSummary>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, project, git_ref, status, queued_at, started_at, finished_at 
+         FROM jobs 
+         ORDER BY queued_at DESC 
+         LIMIT ?1"
+    )?;
+    let iter = stmt.query_map(params![limit as i64], |row| {
         Ok(schema::JobSummary {
             id: row.get(0)?,
             project: row.get(1)?,
@@ -609,8 +983,8 @@ mod tests {
     use schema::{CpuProfile, GpuProfile, MemoryProfile, StorageProfile};
 
     fn setup_mem_db() -> Connection {
-        let conn = init_db(":memory:").expect("Failed to create in-memory database");
-        conn
+        
+        init_db(":memory:").expect("Failed to create in-memory database")
     }
 
     #[test]
@@ -635,6 +1009,35 @@ mod tests {
         // Verify token is inactive
         let token_after = get_token_by_hash(&conn, &token_hash).unwrap().expect("Token should exist");
         assert!(!token_after.is_active);
+    }
+
+    #[test]
+    fn test_db_admin_flag() {
+        let conn = setup_mem_db();
+        let plain = insert_token(&conn, "$2b$12$plain", "Plain", "2026-05-17T16:53:00Z").unwrap();
+        assert!(!is_token_admin(&conn, plain).unwrap());
+        assert!(!has_active_admin(&conn).unwrap());
+        let admin = insert_token_ex(&conn, "$2b$12$admin", "Admin", "2026-05-17T16:53:00Z", None, true).unwrap();
+        assert!(is_token_admin(&conn, admin).unwrap());
+        assert!(has_active_admin(&conn).unwrap());
+        revoke_token(&conn, admin).unwrap();
+        assert!(!is_token_admin(&conn, admin).unwrap());
+        assert!(!has_active_admin(&conn).unwrap());
+    }
+
+    #[test]
+    fn test_migration_adds_admin_flag_to_old_tokens_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL, is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)));",
+            [],
+        ).unwrap();
+        conn.execute("INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES ('h1', 'Default Admin Token', 'x', 1)", []).unwrap();
+        conn.execute("INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES ('h2', 'Dev', 'x', 1)", []).unwrap();
+        migrate_tokens_table(&conn).unwrap();
+        migrate_tokens_table(&conn).unwrap(); // idempotent
+        assert!(is_token_admin(&conn, 1).unwrap());
+        assert!(!is_token_admin(&conn, 2).unwrap());
     }
 
     #[test]
@@ -807,5 +1210,32 @@ mod tests {
         // 10. insert_job with invalid job_type value -> constraint violation error
         let err = insert_job(&conn, "job-invalid", token_id, "project", "ref", &hardware, "2026-05-17T16:53:00Z", "invalid_type", None);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_job_cmake_args_roundtrip_and_migration() {
+        let conn = setup_mem_db();
+        let t = insert_token(&conn, "$2b$12$cm", "CM", "2026-05-17T16:53:00Z").unwrap();
+        let hw = HardwareProfile::default();
+        insert_job(&conn, "j1", t, "p", "r", &hw, "2026-05-17T16:53:00Z", "standard", None).unwrap();
+        assert_eq!(get_job_cmake_args(&conn, "j1").unwrap(), None);
+        assert_eq!(get_job_cmake_args(&conn, "missing").unwrap(), None);
+        let args = vec!["-DA=1".to_string(), "-DB:BOOL=OFF".to_string()];
+        set_job_cmake_args(&conn, "j1", &args).unwrap();
+        assert_eq!(get_job_cmake_args(&conn, "j1").unwrap(), Some(args));
+
+        // A database from before the column existed gains it on init.
+        let dir = std::env::temp_dir().join(format!("koval_db_mig_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute("CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL, is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)));", []).unwrap();
+            old.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, token_id INTEGER NOT NULL, project TEXT NOT NULL, git_ref TEXT NOT NULL, hardware_json TEXT NOT NULL, status TEXT NOT NULL, queued_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error_msg TEXT);", []).unwrap();
+        }
+        let migrated = init_db(&path).unwrap();
+        assert_eq!(get_job_cmake_args(&migrated, "none").unwrap(), None);
+        drop(migrated);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

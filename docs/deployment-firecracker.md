@@ -1,0 +1,171 @@
+# Deploying the Firecracker build sandbox
+
+Each build job runs in its own Firecracker microVM, started through the
+Firecracker **jailer**. The jailer needs root: it sets up the chroot, mount
+namespace, cgroups and device nodes, then drops to the job's uid. KOVAL
+keeps root to one small helper, `deploy/firecracker/koval-jail`. The service
+user may run that helper, and only that helper, through sudo.
+
+## Isolation per job
+
+| Layer | How |
+|---|---|
+| Hardware virtualisation | KVM microVM with 2 vCPUs by default, no network interface |
+| VMM process | Firecracker's default seccomp filters (release build) |
+| Filesystem | jailer chroot holding only the job's images; root image read-only |
+| Identity | its own numeric uid/gid from 400000–400999, released when the job ends |
+| Processes | new PID namespace; killing the supervisor kills everything in it |
+| Network | empty network namespace for the VMM, and no NIC in the guest |
+| Resources | cgroup v2 `koval/<job>`: `cpu.max`, `memory.max`, `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
+| Data out | one raw output disk. The host extracts it strictly: regular files and directories only, size caps, no links or absolute paths |
+
+The helper never trusts the caller:
+
+- It accepts only a job UUID and bounded numbers.
+- It writes the Firecracker configuration itself.
+- It reads and writes the job directory only as the service user, so a
+  swapped-in symlink cannot make root touch other files.
+
+## One-time setup (root)
+
+1. Review `deploy/firecracker/koval-jail` and `deploy/firecracker/setup-host.sh`.
+2. Run:
+   ```bash
+   sudo deploy/firecracker/setup-host.sh /path/to/release-v1.18.0-x86_64 [service-user]
+   ```
+   The script checks the pinned SHA-256 of `firecracker` and `jailer`
+   v1.18.0, installs them under `/usr/local/lib/koval/firecracker/`, creates
+   `/srv/koval/{jobs,jail}`, installs the helper and one sudoers line, and
+   enables `koval-cgroup.service`.
+3. Run the self-test:
+   ```bash
+   sudo deploy/firecracker/selftest.sh <guest vmlinux> <guest rootfs.squashfs>
+   ```
+   It checks that malformed arguments, a missing job and a symlinked input
+   are refused, and that other users cannot call the helper. It then runs
+   one hello-world job end to end and confirms that the jail and the cgroup
+   are cleaned up.
+
+**Use the dedicated `koval` user, also on a development machine.** The
+service user can run the helper as root without a password. If that user
+were your own login account, every process running as you could reach that
+root entry point: build scripts of untrusted projects, other agents, the
+browser. A bug in the helper would then become root without a password.
+`setup-host.sh` accepts another user name only for special cases.
+
+## Running the server as a service
+
+`deploy/systemd/` holds the unit, an environment template and an installer:
+
+```bash
+cargo build --release -p server
+sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
+     deploy/systemd/install-service.sh target/release/server
+```
+
+Paths are filled in at install time:
+
+- `KOVAL_DATA_DIR`: defaults to the data directory that `setup-host.sh`
+  configured (`/etc/koval/jail.conf`), otherwise `/srv/koval`.
+- `KOVAL_IMAGES_DIR`: the guest kernel and root filesystems; defaults to
+  `/usr/local/lib/koval/images`.
+- `KOVAL_FETCH_SYSROOT`: a pinned Rust toolchain readable by `koval`;
+  needed when `server.env` is first created.
+
+- The service runs as `koval`. Its data lives in
+  `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in
+  `/etc/koval/server.env` (`root:koval 0640`). That file is not
+  overwritten on reinstall; only keys that are new in the template are
+  added.
+- It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). The template gives each VM 2 vCPUs and 4096 MiB (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`; the server's own default is 2048 MiB). Put a
+  TLS-terminating reverse proxy with hybrid post-quantum key exchange in
+  front of it before exposing it to other machines.
+- The admin token is written once to `<data dir>/db/admin_token`. Read
+  it, store it, then delete the file.
+- `NoNewPrivileges`, `ProtectKernelTunables`, `ProtectControlGroups` and
+  `PrivateDevices` are not set, on purpose. `ProtectKernelTunables`
+  overmounts parts of `/proc`, after which the kernel refuses the fresh
+  procfs mount that the bwrap fetch sandbox needs. The service reaches the root helper through sudo, the
+  helper creates per-job cgroups in the service's mount namespace, and VMs
+  need `/dev/kvm`.
+
+## Undo
+
+```bash
+sudo systemctl disable --now koval-cgroup.service
+sudo rm /etc/systemd/system/koval-cgroup.service /etc/sudoers.d/koval-jail /etc/koval/jail.conf
+sudo rm -r /usr/local/libexec/koval /usr/local/lib/koval
+sudo rmdir /sys/fs/cgroup/koval            # once no jobs are running
+sudo userdel koval                         # only if it was created by setup
+# /srv/koval holds job data; remove it after checking its contents.
+```
+
+## Guest images
+
+The guest kernel is built from kernel.org sources (signature verified) with
+Firecracker's minimal microVM configuration and no loadable modules. The
+root filesystem is Debian stable (trixie), built with `mmdebstrap` from the
+signed Debian archive. All images are hashed and will be signed with the
+server's post-quantum keys (`provenance.md`).
+
+### Status
+
+On 2026-12-17 setup was run on the development host with the dedicated
+`koval` user. `selftest.sh` passed 9/9: refusals, the symlinked-input
+refusal, helper access limited to `koval`, a hello-world job through the
+jailer, and cleanup of both the jail and the cgroup.
+
+End-to-end on 2026-12-17, as the `koval` user, in `firecracker` (jailed)
+mode: a project depending on `itoa` from crates.io was vendored in the bwrap
+fetch phase and built `--offline --locked` in a jailed microVM. The returned
+binary ran on the host and printed the expected output (test
+`test_build_in_vm_with_vendored_dependency`, 8.7 s). After the self-test
+changes, an 8 GiB sparse input disk is staged in about 1 s (12/12).
+
+First build through the API on 2026-12-17, with the service running as
+`koval` in jailed mode: `sharkdp/hexyl` v0.17.0, 68 crates.io packages
+vendored in the fetch phase, built in a jailed microVM in 56 s. The
+downloaded archive matched the server's SHA-256, and the binary ran on the
+host.
+
+Finding at the time: hexyl has no `koval.toml`, so no rule applied and the
+binary targeted baseline x86-64, with no AVX despite the profile. This was
+fixed afterwards by server-side default hardware rules (profile →
+`target-feature`) for projects without `koval.toml`; see `koval-toml.md`.
+
+### Current images (2026-12-17)
+
+| Image | Version | SHA-256 |
+|---|---|---|
+| Guest kernel `vmlinux` | Linux 6.18.68 (LTS), signature by Greg Kroah-Hartman `647F 2865 4894 E3BD 4571 99BE 38DB BDC8 6092 693E` verified; config based on Firecracker v1.18.0 `microvm-kernel-ci-x86_64-6.18.config`, no modules, no virtio-net or vsock, `INIT_ON_ALLOC_DEFAULT_ON`; gcc 13.3 | `3c110bd01fd64064ffa554cd6243d4bc7da3e5da7e4dab7da34da48e572d2608` |
+| Root filesystem (squashfs, zstd) | Debian 13.8 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 195 packages (gcc 14.2, clang/lld/llvm 19.1.7, cmake 3.31, git 2.47); trust chain from the bookworm release key | `fa945da8cfc74eb9fec53f69e54a210b5fe872f6d729c1767657c230120f4982` |
+
+| Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `deploy/images/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
+
+| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-18 | Debian 13 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 216 packages (gcc 14.2, clang-19 / llvm-19-dev `1:19.1.7-3+b1`, cmake 3.31, python3 3.13), archive keys limited to the two RSA-4096 trixie automatic keys. SWARog 0.5 from commit `dc3afb0d81fb` built inside against Debian's shared libLLVM 19 (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `370775e1...2e58`); smoke test and SWARog `ctest` without SDE (13/13) passed during the build. File `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`, built by `deploy/images/build-c-image.sh`. Not installed yet | `8f12c21eeb262076297d8e94916079d347332cbaefac15d6246a2db8bec7964a` |
+
+The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
+(`KOVAL_FC_ROOTFS`) for Rust jobs, and the C/C++ image (`KOVAL_FC_ROOTFS_C`)
+for C/C++ jobs. The C/C++ image with SWARog replaces the plain Debian image
+once `KOVAL_FC_ROOTFS_C` points to it. Without the SWARog manifest in the image,
+C/C++ jobs still build. Under `[swarog] enable = "auto"`, an out-of-target build
+then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`.
+
+The server reads the SWARog manifest out of the C/C++ image with
+`unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
+build also uses.
+
+`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh` are
+in the repository. The script that built the kernel is not committed yet.
+
+Known gaps:
+
+- `i686-unknown-linux-musl` links through a `gcc -m32` wrapper, as the
+  Dockerfile does. That is enough for pure Rust; crates that link C code
+  would see glibc headers. A pinned musl cross toolchain is still to do.
+- The Rust release key fingerprint was checked against the key served by
+  static.rust-lang.org only, with no second channel.
+
+- The rootfs is not bit-reproducible yet, because there is no snapshot.debian.org pin.
+- The kernel keeps PCI and ACPI on (the VM boots with `pci=off`).
+- Neither image is signed yet. They will be signed with the PQ keys once `provenance.md` is implemented.

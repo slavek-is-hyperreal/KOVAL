@@ -1,8 +1,8 @@
 # koval.toml Reference Guide
 
-**Target Audience:** Developer adding Koval support to their Rust project.
+**Target Audience:** Developer adding Koval support to their Rust or C/C++ project (C/C++ specifics are in [C and C++ projects](#c-and-c-projects)).
 
-Welcome! This guide explains how to add Koval optimization rules to your Rust project. By placing a `koval.toml` file in your repository, you allow Koval's compilation coordinator to automatically match client hardware profiles against specific compilation criteria and apply customized compiler configurations.
+Welcome! This guide explains how to add Koval optimization rules to your project. By placing a `koval.toml` file in your repository, you allow Koval's compilation coordinator to automatically match client hardware profiles against specific compilation criteria and apply customized compiler configurations.
 
 ---
 
@@ -23,7 +23,7 @@ my_computation_engine/
 
 ## 2. Configuration Schema
 
-A `koval.toml` file is composed of an array of tables named `[[rules]]`. Each rule acts as a conditional matching layer: if the target machine meets all the hardware requirements specified in a rule, the rule's associated compiler actions (`rustflags`, `env`, and `features`) are collected and applied.
+A `koval.toml` file is composed of an array of tables named `[[rules]]`. Each rule acts as a conditional matching layer: if the target machine meets all the hardware requirements specified in a rule, the rule's associated compiler actions (`rustflags`, `env` and `features`, or the C/C++ fields below) are collected and applied.
 
 ### Hardware Match Criteria (Conditional Fields)
 All specified criteria in a single rule must be met for the rule to apply (logical AND).
@@ -38,6 +38,14 @@ All specified criteria in a single rule must be met for the rule to apply (logic
 | `require_o_direct` | Boolean | Whether target file system must support aligned `O_DIRECT`. |
 | `min_storage_read_mbs` | Float | Minimum physical storage read throughput in MB/s. |
 | `min_gpu_vram_gb` | Float | Minimum dedicated VRAM capacity of at least one target GPU in Gigabytes. |
+| `min_gpu_shared_memory_kb` | Integer | Minimum compute shared memory / LDS per workgroup in Kilobytes (e.g. `32`, `64`). |
+| `gpu_subgroup_size` | Integer | Required SIMD wave/subgroup width (e.g. `32` for Wave32, `64` for Wave64 on AMD GCN). |
+| `require_gpu_features` | Array of Strings | Required Vulkan hardware features (e.g. `["shader_int64", "buffer_int64_atomics", "shared_int64_atomics", "vulkan_memory_model", "timeline_semaphores", "buffer_device_address"]`). |
+| `require_gpu_driver` | String | Case-insensitive substring match for Vulkan driver name (e.g. `"radv"`, `"amdvlk"`, `"nvidia"`). |
+| `min_cpu_base_freq_mhz` | Integer | Minimum base CPU frequency in MHz. |
+| `min_cpu_max_freq_mhz` | Integer | Minimum turbo/maximum CPU frequency in MHz. |
+| `min_numa_nodes` | Integer | Minimum number of detected NUMA nodes. |
+| `require_cache_line_size` | Integer | Target CPU cache line size in bytes (typically `64` or `128`). |
 
 ### Compilation Actions (Output Fields)
 If all conditions in the rule match, these actions are collected.
@@ -47,6 +55,44 @@ If all conditions in the rule match, these actions are collected.
 | `rustflags` | Array of Strings | Compiler flags passed as space-separated tokens in the `RUSTFLAGS` environment variable. |
 | `env` | Table (Key-Value) | Custom system environment variables injected into the compiler execution shell. |
 | `features` | Array of Strings | Cargo feature flags enabled during compilation (passed to `--features`). |
+
+### Default hardware rules
+
+A project does not need a `koval.toml` to benefit from the target machine. The server derives CPU features from the hardware profile of the job and passes them to the compiler as one explicit list, for example for an Ivy Bridge CPU (AVX, no AVX2):
+
+```
+RUSTFLAGS="-C target-feature=+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt,+avx,+f16c,+aes,+pclmulqdq"
+```
+
+- **What is applied.** Only features that the probe reports and that are on an allow-list: sse3, ssse3, sse4.1, sse4.2, popcnt, avx, avx2, fma, f16c, bmi1, bmi2, lzcnt, movbe, aes, pclmulqdq, sha, avx512f/bw/cd/dq/vl on x86; neon, crc, aes, sha2, dotprod on aarch64. Unknown flags are ignored, and a feature whose prerequisite is missing (for example `avx2` without `avx`) is dropped. `-C target-cpu=native` is never used, because the build host is not the target machine.
+- **Architecture.** The profile's architecture is inferred from its flags and must match the job's `target` triple (a job without `target` is built for the build host's architecture). Building `aarch64-unknown-linux-gnu` from an x86 profile gets no default flags.
+- **Order.** The defaults come first and the project's own `rustflags` rules are appended after them, so the project's flags win.
+- **Opt out.** Add this to `koval.toml` to build without the defaults:
+
+```toml
+[defaults]
+hardware = false
+```
+
+- **Determinism.** The defaults never change numeric results. Rust does not fuse `a * b + c` into an FMA unless the code calls `mul_add`, and LLVM does not reassociate floating point without fast-math flags, so enabling `fma`, `avx2` or `avx512*` changes speed only. The defaults are part of the effective `RUSTFLAGS`, so they are part of the build cache key: the same commit built for a different CPU is a different artifact.
+
+### Environment Variable Security & Blocklist
+For operational safety, the build engine ignores (with a warning in the log) any attempt in `env` to set these variables. Names are compared case-insensitively. The build itself runs in a microVM that does not see the server's environment, so this is defence in depth: it keeps a project from redirecting which compiler, linker or libraries the guest toolchain runs.
+- `PATH` and every `LD_*` variable (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, ...).
+- Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
+- Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_MAX_SUBMODULE_DEPTH`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
+- SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below).
+
+Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
+
+### Automated Hardware Context: `KOVAL_HARDWARE_JSON`
+The compilation worker writes the hardware profile of the job to a `hardware.json` file and sets the environment variable (in the microVM the path is `/run/in/meta/hardware.json`):
+```bash
+KOVAL_HARDWARE_JSON=/path/to/hardware.json
+```
+The file is the normalised profile that the cache key covers: benchmark-noise fields (memory bandwidth and latency, disk speed) are zeroed, so do not branch on them in `build.rs`.
+Your `build.rs` script can parse this file directly using `serde_json` to configure target-specific parameters at compile time without relying solely on static flags.
 
 ---
 
@@ -158,3 +204,233 @@ MY_APP_VECTORIZED=true \
 MY_APP_CACHE_SIZE=4194304 \
 cargo check --features "avx2-acceleration direct-io-driver"
 ```
+
+---
+
+## C and C++ projects
+
+For a project with a `CMakeLists.txt`, `configure` or `Makefile` (and no
+`Cargo.toml`), the same `[[rules]]` conditions apply, and these output
+fields are used instead of `rustflags`:
+
+| Field Name | Type | Description |
+|---|---|---|
+| `cflags` | Array of Strings | Added to `CFLAGS` and `CXXFLAGS`. |
+| `cxxflags` | Array of Strings | Added to `CXXFLAGS` after `cflags`. |
+| `ldflags` | Array of Strings | Added to `LDFLAGS`. |
+| `env` | Table | Environment for the build (for example `CC = "clang"`). |
+
+Each flag must be one token without whitespace. `-ffp-contract=off` is added
+automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
+`-ffp-contract=` yourself; Koval never adds `-ffast-math`. Build tools read
+`CFLAGS` from the environment, so a plain `Makefile` must use `CFLAGS ?=` or
+`CFLAGS +=` for them to take effect. There is no network in the build:
+vendor your dependencies. See `docs/plugins.md` for the whole flow.
+
+```toml
+[[rules]]
+cpu_flags = ["avx", "sse4.2"]
+cflags = ["-O3", "-mavx", "-msse4.2"]
+ldflags = ["-Wl,-O1"]
+```
+
+### CMake options: `[c] cmake_args`
+
+The guest runs a fixed `cmake` command. To pass project options (the
+`-D...` cache definitions a project documents, for example
+`-DBUILD_SHARED_LIBS=OFF`), list them in the `[c]` table:
+
+```toml
+[c]
+cmake_args = ["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_BUILD_TESTS=OFF"]
+```
+
+Upstream projects usually have no `koval.toml`; send the same list as the
+`cmake_args` field of the `POST /build` request instead (see `docs/api.md`).
+The two lists are joined, the file's first. Rules, enforced by the server
+before any build starts:
+
+- Each entry is one `-DNAME[:TYPE]=VALUE` with `TYPE` one of `BOOL`,
+  `STRING`, `PATH`, `FILEPATH`. `NAME` is `[A-Za-z_][A-Za-z0-9_]*`; `VALUE`
+  may only use `A-Z a-z 0-9 . _ + , / : = @ -` (no spaces, `;`, `$`, quotes).
+- At most 64 entries, each at most 256 bytes.
+- Variables starting with `CMAKE_` (any case) are refused: Koval owns the
+  compilers, flags, toolchain files, project includes, install prefix and
+  build type. Use `cflags`/`cxxflags`/`ldflags` for flags.
+- A variable may be defined once; a request entry that redefines a variable
+  of `koval.toml` is refused as a duplicate.
+- Only CMake projects take them. For autotools, a plain Makefile or a Rust
+  project, the job fails with an error before the VM starts.
+- The arguments are part of the build cache key, in order. A PGO optimize job
+  inherits the arguments of its instrumented job.
+
+### SIMD intrinsics above the target: `[swarog]`
+
+C/C++ projects for x86 are checked against the target CPU: the server
+disassembles the returned binaries (on the host, not in the VM) and compares
+every instruction with the profile's CPU features. When a build contains
+instructions the target cannot execute (for example an AVX2 kernel compiled
+with `-mavx2` for an Ivy Bridge), Koval rebuilds it once with
+[SWARog](../swarog/README.md), which lowers the intrinsics to what the target
+has, and returns that build if it is clean.
+
+```toml
+[swarog]
+enable = "auto"          # default; true = always build with SWARog; false = no SWARog, no check
+on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
+allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
+```
+
+- `"auto"` never changes a build whose binaries fit the target. The rebuild
+  uses the image's clang 19 with the SWARog plugin instead of gcc, and adds
+  `-ffp-contract=off`.
+- A build that still does not fit fails with `KV-B0002` (`isa_violation`),
+  naming the instructions and functions. Set `on_violation = "warn"` when the
+  out-of-target code only runs after a CPUID check.
+- SWARog cannot be applied when the project sets `CC`/`CXX` itself, for PGO
+  jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
+  `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when
+  the pass refuses an intrinsic (no lowering, `RDRAND`, an opt-in not given).
+- Lowerings are exact. The documented exceptions (FMA ignores MXCSR rounding
+  modes and DAZ, exception flags, `dpps` NaN payloads) and the opt-ins, which
+  approximate on purpose, are listed in `swarog/README.md`.
+- What was lowered, the scan and the plugin version are in the job's
+  `build_metadata` (`docs/api.md`) and, when SWARog was applied, in
+  `koval-swarog.json` inside the artifact.
+
+Design and details: `swarog/docs/koval-integration.md`.
+
+#### Exceptions for CPUID-guarded code: `[[swarog.exception]]`
+
+The scan cannot tell code that sits behind a CPUID check (it will never run
+on a CPU that lacks the feature) from code that will crash. Until `swarog
+doctor` recognises CPUID guards, a project can name such code explicitly:
+
+```toml
+[swarog]
+enable = true            # on_violation stays "error"
+
+[[swarog.exception]]
+file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
+features = ["lzcnt"]       # the ISA features allowed there, as the scan names them
+reason   = "lzcnt in miniaudio's FLAC decoder, run only after a CPUID check"
+until    = "swarog doctor guard detection - roadmap Binary insight item 1"
+```
+
+- `file`, `features`, `reason` and `until` are all required; the server
+  refuses the build with `KV-B0004` (`isa_exception_invalid`) when one is
+  missing or empty.
+- `until` is a date (`YYYY-MM-DD`, at most 366 days ahead) or text naming a
+  roadmap item (it must contain "roadmap"). A date is valid through that day;
+  from the next day every build that carries the entry fails with `KV-B0004`
+  and says it expired. A roadmap item has no date: remove the entry when the
+  item is done.
+- A finding is covered only when its file matches and every feature it needs
+  is in `features`; anything else (another file, another feature) is still an
+  error under the default `on_violation = "error"`. The exception does not
+  change `on_violation`.
+- Covered findings do not fail the build. They are recorded as warnings
+  and in `build_metadata.swarog.exceptions` (file, pattern, features,
+  instruction count, `reason`, `until`).
+- Exceptions are part of the cache key. They need SWARog not switched off
+  (`enable = false` with an exception is an error).
+
+### Git submodules: `[source]`
+
+By default only the project's own commit is fetched, and submodule
+directories stay empty. A project that vendors dependencies as submodules
+(for example `3rdparty/llama.cpp` in bitnet.cpp) opts in:
+
+```toml
+[source]
+submodules = true        # default false
+submodule_depth = 2      # default 1: only the project's own submodules
+```
+
+- The server fetches each submodule on the host in the fetch phase (the build
+  VM has no network), at **exactly the commit the parent pins**: no branch is
+  followed, `--depth 1` where the server allows fetching a commit, otherwise
+  one fetch of the branches. Submodules of submodules are fetched down to
+  `submodule_depth` levels.
+- `submodule_depth` is capped by the server admin with
+  `KOVAL_MAX_SUBMODULE_DEPTH` (default 3, never above 8). Asking for more is
+  `KV-B0006` (`submodule_depth`), and so is a tree nested deeper than
+  `submodule_depth`.
+- Every submodule URL must pass the same https-only rule as project URLs and
+  have no credentials; `file://`, `ext::`, ssh, `git://`, local and relative
+  paths, URLs starting with `-` are refused. Submodule paths must be relative
+  with no `..`, empty, or `.git` components, and no parent may be a symbolic
+  link. `update = ...` of anything but `checkout` (in particular `!command`)
+  is refused, as is a submodule without a `.gitmodules` entry. All of these
+  fail the job with `KV-B0005` (`submodule_refused`) before any build starts.
+- Each submodule's path, URL and commit is recorded in
+  `build_metadata.source.submodules` and in the cache key.
+
+### Time-travel test (Y2038 and other clock overflows): `[time_travel]`
+
+Opt-in, for Rust and C/C++. After a successful build, the build VM runs one
+of the returned programs once at the real time and once per chosen instant,
+with the VM's clock (`CLOCK_REALTIME`) set to that instant. A program that
+passes today but fails in 2038 is reported now.
+
+```toml
+[time_travel]
+run = ["mytool", "--self-test"]   # required: a returned program, then its arguments
+at = ["y2038", "y2038-after", "2050-06-01T12:00:00Z"]   # default: ["y2038", "y2038-after"]
+on_failure = "error"              # default; "warn" keeps the build and records a warning
+timeout_secs = 60                 # default; per run, 1 to 600
+```
+
+| Preset | Instant | Why |
+|---|---|---|
+| `y2038` | 2038-01-19T03:14:00Z | 7 s before signed 32-bit `time_t` overflows (03:14:07) |
+| `y2038-after` | 2038-01-19T03:15:00Z | after that overflow |
+| `ntp-2036` | 2036-02-07T06:28:00Z | 16 s before NTP era 0 ends |
+| `y2106` | 2106-02-07T06:28:00Z | 15 s before unsigned 32-bit seconds overflow |
+
+- **The clock keeps running** from the instant. A short program started at
+  `y2038` finishes before the overflow; use `y2038-after` to test the time
+  after it, and `y2038` for a program that runs across it.
+- **Pass means exit status 0.** The program must check something that depends
+  on the time; a program that only prints its version passes everywhere.
+- **Limits.** `run`: at most 32 elements of 256 bytes, no control characters;
+  the first is a file name without `/`. It is an argument list, never a shell
+  command. `at`: 1 to 8 different instants, each a preset or exactly
+  `YYYY-MM-DDTHH:MM:SSZ`, from 2000 to 2199. Unknown keys are refused.
+- **How it runs:** as root in the build VM, without network, in an empty
+  working directory, with no input. `env` from `[[rules]]` is not set and
+  libraries the build installed are not on the search path. The first 64 KiB
+  of output of each run go to the job log.
+- **Results.** `KV-B0007` (`clock_dependent_failure`): it passes at the real
+  time and fails at an instant. `KV-B0008` (`time_travel_failed`): no verdict,
+  because the table is invalid, the program fails at the real time too, or the
+  target cannot run in the build VM. With `on_failure = "warn"` a failing program is
+  recorded as a warning; an invalid table, missing results or a clock that
+  could not be set still fail the job.
+- **Target CPU newer than the build host.** The program runs on the build
+  host's CPU. If it stops on an illegal instruction (SIGILL) already at the
+  real time, the build is kept, whatever `on_failure` says, with the verdict
+  `not_runnable_here` and a warning: nothing was learned about the clock.
+- The tested instants and the status of each run are in
+  `build_metadata.time_travel` (`docs/api.md`). They are claims from the VM
+  that ran the project's code: a test for the project's benefit, not a
+  security check.
+- The table is part of the cache key. A cached artifact keeps the results of
+  the original build. Instrumented PGO builds skip the test.
+- The runs get extra time on top of the server's build limit, up to the
+  sandbox's limit of 7200 seconds for the whole VM.
+
+Only the wall clock changes: `CLOCK_MONOTONIC` does not. The test finds
+failures the program reports; it does not find truncated times by itself.
+
+### Reproducible timestamps: `SOURCE_DATE_EPOCH`
+
+Every build (C/C++ and Rust) runs with `SOURCE_DATE_EPOCH` set to the
+committer time of the built commit, never to the current time, so the value is
+the same for every build of a commit. Build tools that honour it (compilers
+for `__DATE__`, `tar`, many CMake projects) then produce stable timestamps.
+
+Example: ggml's CMake turns `GGML_NATIVE` (which adds `-march=native`) off when
+`SOURCE_DATE_EPOCH` is defined. For such projects Koval's `-m` flags (from the
+default hardware rules or your `cflags`) decide the instruction set, not the
+build machine.

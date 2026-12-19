@@ -1,0 +1,172 @@
+use crate::error::{ErrorCode, KovalError};
+use crate::token::TokenSource;
+use reqwest::blocking::{Client, Response};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenRequest, TokenResponse, WebhookRecord, WebhookRequest};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// `GET /build/{id}/status`: the schema status plus the artifact digest the
+/// server adds once a job is done.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobStatusView {
+    #[serde(flatten)]
+    pub status: schema::JobStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_sha256: Option<String>,
+}
+
+/// `POST /build` answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobSubmitted {
+    pub id: String,
+}
+
+pub struct ApiClient {
+    client: Client,
+    server_url: String,
+}
+
+fn net_err(e: reqwest::Error) -> KovalError {
+    if e.is_timeout() {
+        KovalError::new(ErrorCode::Timeout, format!("request timed out: {e}"))
+    } else {
+        KovalError::new(ErrorCode::Network, format!("network request failed: {e}"))
+    }
+}
+
+/// Turn a non-success response into a typed error.
+fn check(resp: Response) -> Result<Response, KovalError> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let body = resp.text().unwrap_or_default();
+    Err(KovalError::from_http(status, &body, retry_after))
+}
+
+fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
+    resp.json::<R>().map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("failed to parse response JSON: {e}")))
+}
+
+impl ApiClient {
+    /// Build a client. The token is resolved once, from `tokens`.
+    pub fn new(server_url: Option<String>, tokens: &dyn TokenSource) -> Result<Self, KovalError> {
+        let server_url = server_url.ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, "server URL is not set"))?;
+        let token = tokens.token()?;
+        let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, format!("invalid token characters: {e}")))?;
+        auth.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, auth);
+        let client = Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
+        Ok(Self { client, server_url: server_url.trim_end_matches('/').to_string() })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.server_url, path)
+    }
+
+    fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
+        parse(check(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?)
+    }
+
+    fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, KovalError> {
+        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?)
+    }
+
+    fn delete(&self, path: &str) -> Result<(), KovalError> {
+        check(self.client.delete(self.url(path)).send().map_err(net_err)?).map(|_| ())
+    }
+
+    pub fn create_token(&self, name: &str) -> Result<TokenResponse, KovalError> {
+        self.post("/tokens", &TokenRequest { name: name.to_string() })
+    }
+
+    /// `include_oidc` also lists Keycloak principals, including blocked ones.
+    pub fn list_tokens(&self, include_oidc: bool) -> Result<Vec<TokenRecord>, KovalError> {
+        self.get(if include_oidc { "/tokens?include_oidc=true" } else { "/tokens" })
+    }
+
+    /// Unblocks a Keycloak principal (admin). Legacy tokens are refused (400).
+    pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
+        check(self.client.post(self.url(&format!("/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
+    }
+
+    pub fn delete_token(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("/tokens/{id}"))
+    }
+
+    /// `all` lists the jobs of every token (administrators only).
+    pub fn list_jobs(&self, all: bool) -> Result<Vec<JobSummary>, KovalError> {
+        self.get(if all { "/jobs?all=true" } else { "/jobs" })
+    }
+
+    pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
+        self.get(&format!("/build/{job_id}/status"))
+    }
+
+    pub fn create_webhook(&self, url: &str, secret: &str) -> Result<serde_json::Value, KovalError> {
+        self.post("/webhooks", &WebhookRequest { url: url.to_string(), secret: secret.to_string() })
+    }
+
+    pub fn list_webhooks(&self) -> Result<Vec<WebhookRecord>, KovalError> {
+        self.get("/webhooks")
+    }
+
+    pub fn delete_webhook(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("/webhooks/{id}"))
+    }
+
+    pub fn submit_job(&self, req: &schema::JobRequest) -> Result<JobSubmitted, KovalError> {
+        self.post("/build", req)
+    }
+
+    pub fn upload_pgo_profiles(&self, instrument_job_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<PgoUploadResponse, KovalError> {
+        let mut form = reqwest::blocking::multipart::Form::new();
+        for (filename, content) in files {
+            form = form.part("profile", reqwest::blocking::multipart::Part::bytes(content).file_name(filename));
+        }
+        let resp = self
+            .client
+            .post(self.url(&format!("/pgo/profiles/{instrument_job_id}")))
+            .multipart(form)
+            .send()
+            .map_err(net_err)?;
+        parse(check(resp)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::token::ConfigToken;
+
+    #[test]
+    fn status_view_parses_server_shape() {
+        let v: JobStatusView = serde_json::from_str(
+            r#"{"status":"done","queued_at":"t0","started_at":"t1","finished_at":"t2","error_msg":null,"position":null,"job_type":"standard","artifact_sha256":"ab"}"#,
+        )
+        .unwrap();
+        assert_eq!(v.status.status, "done");
+        assert_eq!(v.artifact_sha256.as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn new_requires_server_and_token() {
+        let e = ApiClient::new(None, &ConfigToken(Some("t".into()))).err().unwrap();
+        assert_eq!(e.code, ErrorCode::ServerNotConfigured);
+        let e = ApiClient::new(Some("http://x".into()), &ConfigToken(None)).err().unwrap();
+        assert_eq!(e.code, ErrorCode::NoToken);
+    }
+}

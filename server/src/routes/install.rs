@@ -26,32 +26,137 @@ pub struct ForgeInstallParams {
     pub package: Option<String>,
 }
 
-pub async fn install_script_handler(
-    Path(project): Path<String>,
-    Query(params): Query<InstallParams>,
-    headers: HeaderMap,
-) -> impl IntoResponse {
-    let host = headers
-        .get(axum::http::header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("localhost:8090");
-    
+/// Wrap a value in single quotes for a POSIX shell, escaping embedded quotes.
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Percent-encode everything except RFC 3986 unreserved characters.
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub fn validate_install_project(project: &str) -> Result<(), &'static str> {
+    if project.is_empty() || project.len() > 2048 {
+        return Err("Invalid project: length");
+    }
+    if !project
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | ':' | '/' | '@' | '+' | '-'))
+    {
+        return Err("Invalid project: character not allowed");
+    }
+    Ok(())
+}
+
+pub fn validate_install_token(token: &str) -> Result<(), &'static str> {
+    if token.len() > 512 {
+        return Err("Invalid token: too long");
+    }
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | '-'))
+    {
+        return Err("Invalid token: character not allowed");
+    }
+    Ok(())
+}
+
+/// Validate a `host[:port]` string (also bracketed IPv6 literals).
+pub fn validate_host(host: &str) -> Result<(), &'static str> {
+    if host.is_empty() || host.len() > 255 {
+        return Err("Invalid host: length");
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+    {
+        return Err("Invalid host: character not allowed");
+    }
+    Ok(())
+}
+
+/// Determine the base URL used inside the script. A configured public URL
+/// (KOVAL_PUBLIC_URL, `http(s)://host[:port]`) takes precedence over the Host header.
+pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -> Result<String, &'static str> {
+    if let Some(u) = public_url.map(str::trim).filter(|u| !u.is_empty()) {
+        let u = u.trim_end_matches('/');
+        let rest = u
+            .strip_prefix("https://")
+            .or_else(|| u.strip_prefix("http://"))
+            .ok_or("Invalid configured public URL")?;
+        validate_host(rest).map_err(|_| "Invalid configured public URL")?;
+        return Ok(u.to_string());
+    }
+    let host = host_header.unwrap_or("localhost:8090");
+    validate_host(host)?;
     let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("0.0.0.0") {
         "http"
     } else {
         "https"
     };
-    let server_url = format!("{}://{}", scheme, host);
+    Ok(format!("{}://{}", scheme, host))
+}
+
+/// Validate all inputs and render the installer template. Every substituted value
+/// is emitted as a single-quoted shell literal (`{{X}}` placeholders include quotes);
+/// `{{PROJECT_Q}}`/`{{REF_Q}}` are percent-encoded values for use in a query string.
+pub fn render_install_script(
+    template: &str,
+    server_url: &str,
+    project: &str,
+    git_ref: &str,
+    token: &str,
+) -> Result<String, String> {
+    validate_install_project(project).map_err(String::from)?;
+    crate::worker::validate_git_ref(git_ref)?;
+    validate_install_token(token).map_err(String::from)?;
+    // server_url is built from validated parts, but re-check the charset defensively.
+    let host_part = server_url
+        .strip_prefix("https://")
+        .or_else(|| server_url.strip_prefix("http://"))
+        .ok_or_else(|| "Invalid server url".to_string())?;
+    validate_host(host_part).map_err(String::from)?;
+
+    Ok(template
+        .replace("{{SERVER_URL}}", &shell_quote(server_url))
+        .replace("{{PROJECT_Q}}", &percent_encode(project))
+        .replace("{{REF_Q}}", &percent_encode(git_ref))
+        .replace("{{PROJECT}}", &shell_quote(project))
+        .replace("{{REF}}", &shell_quote(git_ref))
+        .replace("{{TOKEN}}", &shell_quote(token)))
+}
+
+pub async fn install_script_handler(
+    Path(project): Path<String>,
+    Query(params): Query<InstallParams>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let public_url = std::env::var("KOVAL_PUBLIC_URL").ok();
+    let server_url = match resolve_server_url(host, public_url.as_deref()) {
+        Ok(u) => u,
+        Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
+    };
     let template = include_str!("../assets/install.sh");
 
     let git_ref = params.git_ref.unwrap_or_else(|| "main".to_string());
     let token = params.token.unwrap_or_default();
 
-    let rendered = template
-        .replace("{{SERVER_URL}}", &server_url)
-        .replace("{{PROJECT}}", &project)
-        .replace("{{REF}}", &git_ref)
-        .replace("{{TOKEN}}", &token);
+    let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token) {
+        Ok(r) => r,
+        Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
+    };
 
     (
         [
@@ -60,6 +165,7 @@ pub async fn install_script_handler(
         ],
         rendered,
     )
+        .into_response()
 }
 
 // WARNING: The static probe binaries embedded here (probe_i686 and probe_armv6) must be pre-compiled
@@ -72,7 +178,7 @@ pub async fn static_probe_handler(
         "aarch64" => include_bytes!("../assets/probe_aarch64"),
         "i686" => include_bytes!("../assets/probe_i686"),
         "armv6" => include_bytes!("../assets/probe_armv6"),
-        _ => return (StatusCode::BAD_REQUEST, "Unsupported architecture").into_response(),
+        _ => return crate::apierr::err(StatusCode::BAD_REQUEST, "Unsupported architecture"),
     };
 
     (
@@ -98,7 +204,7 @@ pub async fn forge_install_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
@@ -106,69 +212,26 @@ pub async fn forge_install_handler(
     // Scoped lock for DB operations
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
             Ok(t) => t,
-            Err(auth::AuthError::InvalidToken) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
-            Err(auth::AuthError::InactiveToken) => return (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
-            Err(auth::AuthError::RateLimitExceeded) => return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
-            Err(auth::AuthError::DatabaseError(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
     // 1.5. Validate binary and package names if provided
     if let Some(ref b) = params.binary {
         if !crate::routes::build::is_valid_cargo_name(b) {
-            return (StatusCode::BAD_REQUEST, "Invalid binary name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid binary name");
         }
     }
     if let Some(ref p) = params.package {
         if !crate::routes::build::is_valid_cargo_name(p) {
-            return (StatusCode::BAD_REQUEST, "Invalid package name").into_response();
+            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid package name");
         }
     }
 
-    // 2. Build Cache Lookup
-    let hardware_json = serde_json::to_string(&hardware).unwrap_or_default();
-    let cache_key = crate::cache::compute_cache_key(
-        &hardware_json,
-        &params.project,
-        &params.git_ref,
-        params.binary.as_deref(),
-        params.package.as_deref(),
-        None,
-    );
-
-    let mut cache_hit = false;
-    let mut cached_id = String::new();
-    let mut cached_sha = String::new();
-
-    {
-        let conn = state.conn.lock().unwrap();
-        if let Ok(Some(job_id)) = db::get_cache_entry(&conn, &cache_key) {
-            if let Ok(Some(job_status)) = db::get_job_status(&conn, &job_id) {
-                if job_status.status == "done" {
-                    if let Ok(Some((file_path, _, sha256))) = db::get_artifact(&conn, &job_id) {
-                        let path = std::path::Path::new(&file_path);
-                        if path.exists() {
-                            cache_hit = true;
-                            cached_id = job_id;
-                            cached_sha = sha256;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if cache_hit {
-        let download_url = format!("/build/{}/binary", cached_id);
-        let response_body = serde_json::json!({
-            "status": "cached",
-            "download_url": download_url,
-            "sha256": cached_sha
-        });
-        return (StatusCode::OK, Json(response_body)).into_response();
-    }
+    // 2. The build cache is consulted by the worker after the ref has been
+    //    resolved, so a cached result shows up as a job that finishes at once.
 
     // 3. Create job entity (for cache miss)
     let job_id = Uuid::new_v4().to_string();
@@ -183,6 +246,7 @@ pub async fn forge_install_handler(
         target: None,
         job_type: "standard".to_string(),
         pgo_source_job_id: None,
+        cmake_args: None,
     };
 
     // 4. Save job state in database
@@ -199,7 +263,7 @@ pub async fn forge_install_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e)).into_response();
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
     }
 
@@ -225,10 +289,10 @@ pub async fn forge_install_handler(
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
             }
-            (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.").into_response()
+            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
         Err(QueueError::SendError(e)) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)).into_response()
+            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
 }
@@ -265,11 +329,13 @@ mod tests {
             queue: shared_queue.clone(),
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 10,
+            auth: Default::default(),
         };
 
         let router = Router::new()
             .route("/build", post(crate::routes::build::build_handler))
             .route("/probe/static/:arch", get(super::static_probe_handler))
+            .route("/install/:project", get(super::install_script_handler))
             .with_state(state);
 
         (router, rx)
@@ -363,5 +429,129 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::ACCEPTED);
+    }
+
+    async fn get_install(uri: &str, host: &str) -> (StatusCode, String) {
+        let (app, _rx) = build_test_router();
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_project() {
+        for p in [
+            "a%22%3Btouch%20pwn%3B%22",
+            "%24%28id%29",
+            "%60id%60",
+            "a%27b",
+            "a%0Aid",
+            "a%26ref%3Dx",
+        ] {
+            let (st, body) = get_install(&format!("/install/{}", p), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "project {} body {}", p, body);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_ref() {
+        for r in ["%24%28id%29", "%60id%60", "a%3Bid", "a%27b", "a%0Aid", "a%22b"] {
+            let (st, _) = get_install(&format!("/install/proj?ref={}", r), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "ref {}", r);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_token() {
+        for t in ["%24%28id%29", "%60id%60", "a%3Bid", "a%27b", "a%0Aid", "a%22b", "a%20b"] {
+            let (st, _) = get_install(&format!("/install/proj?token={}", t), "localhost:8090").await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "token {}", t);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_rejects_hostile_host_header() {
+        for h in ["evil.com\";id;\"", "a$(id)", "a`id`", "a'b", "a b", "a;b"] {
+            let (st, _) = get_install("/install/proj", h).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "host {}", h);
+        }
+    }
+
+    #[tokio::test]
+    async fn install_script_renders_valid_values_single_quoted() {
+        let (st, body) = get_install(
+            "/install/https%3A%2F%2Fgithub.com%2Fex%2Fp?ref=v1.0&token=abc_123",
+            "localhost:8090",
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(body.contains("PROJECT='https://github.com/ex/p'"), "{}", body);
+        assert!(body.contains("REF='v1.0'"));
+        assert!(body.contains("KOVAL_TOKEN"));
+        assert!(!body.contains("{{"));
+    }
+
+    const TPL: &str = include_str!("../assets/install.sh");
+
+    fn sh_syntax_ok(script: &str) -> bool {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sh")
+            .arg("-n")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        child.wait().unwrap().success()
+    }
+
+    #[test]
+    fn render_rejects_shell_metacharacters() {
+        for bad in ["a\"b", "a$(id)", "a`id`", "a;b", "a'b", "a\nb", "a b", "a\\b"] {
+            assert!(render_install_script(TPL, "https://h", bad, "main", "").is_err(), "project {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", bad, "").is_err(), "ref {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", "main", bad).is_err(), "token {:?}", bad);
+        }
+        assert!(render_install_script(TPL, "https://h\";id", "p", "main", "").is_err());
+    }
+
+    #[test]
+    fn render_valid_passes_sh_syntax_check() {
+        let s = render_install_script(
+            TPL,
+            "https://koval.example.com:8443",
+            "https://github.com/ex/p+q.git",
+            "release/v1.0",
+            "tok_AbC-1.2~3+/=",
+        )
+        .unwrap();
+        assert!(s.contains("PROJECT='https://github.com/ex/p+q.git'"));
+        assert!(s.contains("project=https%3A%2F%2Fgithub.com%2Fex%2Fp%2Bq.git"));
+        assert!(!s.contains("{{"));
+        assert!(sh_syntax_ok(&s));
+    }
+
+    #[test]
+    fn shell_quote_escapes_single_quotes() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn resolve_server_url_prefers_public_url_and_validates_host() {
+        assert_eq!(resolve_server_url(Some("evil.com"), Some("https://koval.example.com/")).unwrap(), "https://koval.example.com");
+        assert!(resolve_server_url(Some("a"), Some("ftp://x")).is_err());
+        assert!(resolve_server_url(Some("a;id"), None).is_err());
+        assert_eq!(resolve_server_url(Some("localhost:8090"), None).unwrap(), "http://localhost:8090");
+        assert_eq!(resolve_server_url(Some("k.example.com"), None).unwrap(), "https://k.example.com");
     }
 }

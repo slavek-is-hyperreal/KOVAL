@@ -1,0 +1,539 @@
+//! The cargo backend: the build logic that used to live in `worker.rs`.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection};
+use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
+
+pub struct RustBackend;
+
+impl BuildBackend for RustBackend {
+    fn id(&self) -> &'static str {
+        "rust"
+    }
+
+    fn detect(
+        &self,
+        src: &Path,
+        binary: Option<&str>,
+        package: Option<&str>,
+    ) -> Result<Option<Detection>, String> {
+        // A missing Cargo.toml is an error (not `None`): the cargo backend is
+        // the only one, and the job failure text must stay as it was.
+        let cargo_toml_content = match read_project_file(&src.join("Cargo.toml"))? {
+            Some(c) => c,
+            None => return Err("Cargo.toml not found in project repository root".to_string()),
+        };
+        let mode = detect_build_mode(&cargo_toml_content, binary, package)?;
+        Ok(Some(Detection::Rust(mode)))
+    }
+
+    fn tool_versions(&self, src: &Path) -> String {
+        toolchain_versions(src)
+    }
+
+    fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError> {
+        let build_mode = match req.detection.rust_mode() {
+            Some(m) => m,
+            None => return Err(BuildError::Internal("rust backend given a non-Rust detection".to_string())),
+        };
+        let build_dir = req.src;
+        let artifacts_dir = req.artifacts_dir;
+        let features_joined = req.features.join(",");
+        let cargo_args = prepare_cargo_args(build_mode, req.features, &features_joined, req.target);
+        let envs = prepare_cargo_envs(req.env, req.flags, req.target);
+
+        match run_cargo_build(&cargo_args, &envs, build_dir, req.timeout_secs) {
+            Ok(output) if output.status.success() => {}
+            Ok(output) => {
+                let stderr_msg = String::from_utf8_lossy(&output.stderr);
+                let truncated_stderr = truncate_stderr(&stderr_msg);
+                return Err(BuildError::Failed(format!("Cargo compilation failed:\n{}", truncated_stderr)));
+            }
+            Err(err) => return Err(BuildError::Failed(format!("Cargo system execution failed: {}", err))),
+        }
+
+        // Find binaries and compress into tar.gz
+        let archive_path = artifacts_dir.join(req.archive_name);
+        let release_dir = match req.target {
+            Some(t) => build_dir.join("target").join(t).join("release"),
+            None => build_dir.join("target").join("release"),
+        };
+        let job_target = req.target;
+
+        match build_mode {
+            BuildMode::Workspace | BuildMode::PackageInWorkspace(_) | BuildMode::MultiBin => {
+                let mut binaries = Vec::new();
+                let dir_entries = match std::fs::read_dir(&release_dir) {
+                    Ok(entries) => entries,
+                    Err(err) => return Err(BuildError::Failed(format!("Failed to read target/release/ directory: {}", err))),
+                };
+
+                for entry in dir_entries {
+                    let entry = match entry {
+                        Ok(e) => e,
+                        Err(_) => continue,
+                    };
+                    let path = entry.path();
+                    if path.is_file() {
+                        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+                            if file_name.starts_with('.') || file_name == "build" {
+                                continue;
+                            }
+                            let is_wasm_target = job_target == Some("wasm32-unknown-unknown");
+                            let is_wasm_artifact = is_wasm_target && path.extension().is_some_and(|ext| {
+                                ext == "wasm" || ext == "js" || ext == "wgsl"
+                            });
+
+                            if is_wasm_artifact {
+                                binaries.push(path);
+                            } else if path.extension().is_none() {
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    if let Ok(metadata) = path.metadata() {
+                                        let mode = metadata.permissions().mode();
+                                        if mode & 0o111 != 0 {
+                                            binaries.push(path);
+                                        }
+                                    }
+                                }
+                                #[cfg(not(unix))]
+                                {
+                                    binaries.push(path);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if binaries.is_empty() {
+                    return Err(BuildError::Failed(format!("Build succeeded but no executable binaries found in release directory: {}", release_dir.display())));
+                }
+
+                // Compress workspace binaries using local tar utility
+                let archive_str = archive_path.to_str()
+                    .ok_or_else(|| BuildError::Internal("Invalid archive path: non-UTF8".to_string()))?
+                    .to_string();
+                let release_str = release_dir.to_str()
+                    .ok_or_else(|| BuildError::Internal("Invalid release dir: non-UTF8".to_string()))?
+                    .to_string();
+
+                let mut tar_args: Vec<String> = vec![
+                    "-czf".to_string(),
+                    archive_str,
+                    "-C".to_string(),
+                    release_str,
+                    // File names come from the build output; never let them be parsed as options.
+                    "--".to_string(),
+                ];
+                for bin in &binaries {
+                    let name = bin.file_name()
+                        .and_then(|s| s.to_str())
+                        .ok_or_else(|| BuildError::Internal("Invalid binary filename: non-UTF8".to_string()))?
+                        .to_string();
+                    tar_args.push(name);
+                }
+
+                let tar_refs: Vec<&str> = tar_args.iter().map(|s| s.as_str()).collect();
+                let tar_status = run_with_timeout("tar", &tar_refs, &HashMap::new(), artifacts_dir, 600);
+
+                match tar_status {
+                    Ok(out) if out.status.success() => {}
+                    _ => return Err(BuildError::Failed("Failed to compress and package target compilation binaries".to_string())),
+                }
+            }
+            BuildMode::SpecificBinary(name) | BuildMode::SinglePackage(name) => {
+                let is_wasm_target = job_target == Some("wasm32-unknown-unknown");
+                let (target_bin_name, binary_path) = if is_wasm_target && !name.ends_with(".wasm") {
+                    let wasm_name = format!("{}.wasm", name);
+                    let p = release_dir.join(&wasm_name);
+                    if p.exists() {
+                        (wasm_name, p)
+                    } else {
+                        (name.clone(), release_dir.join(name))
+                    }
+                } else {
+                    (name.clone(), release_dir.join(name))
+                };
+
+                if !binary_path.exists() {
+                    return Err(BuildError::Failed(format!(
+                        "Cargo succeeded but binary not found at {}",
+                        binary_path.display()
+                    )));
+                }
+
+                let archive_s = archive_path.to_string_lossy().to_string();
+                let release_s = release_dir.to_string_lossy().to_string();
+                let tar_status = run_with_timeout(
+                    "tar",
+                    &["-czf", &archive_s, "-C", &release_s, "--", &target_bin_name],
+                    &HashMap::new(),
+                    artifacts_dir,
+                    600,
+                );
+
+                match tar_status {
+                    Ok(out) if out.status.success() => {}
+                    _ => return Err(BuildError::Failed("Failed to compress and package target compilation binary".to_string())),
+                }
+            }
+        }
+
+        Ok(BuildOutput { archive_path })
+    }
+}
+
+/// Toolchain identification for the cache key. Run inside the project
+/// directory so that a `rust-toolchain(.toml)` file is taken into account.
+fn toolchain_versions(project_dir: &Path) -> String {
+    let mut out = String::new();
+    for tool in ["rustc", "cargo"] {
+        // Same environment isolation and time limit as the build itself:
+        // a rust-toolchain file in the project may select another toolchain.
+        let version = run_with_timeout(tool, &["-vV"], &HashMap::new(), project_dir, 120)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        out.push_str(tool);
+        out.push('=');
+        out.push_str(&version);
+        out.push('\n');
+    }
+    out
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum BuildMode {
+    Workspace,
+    PackageInWorkspace(String),
+    SpecificBinary(String),
+    MultiBin,
+    SinglePackage(String),
+}
+
+pub fn detect_build_mode(
+    cargo_toml_content: &str,
+    binary: Option<&str>,
+    package: Option<&str>,
+) -> Result<BuildMode, String> {
+    if let Some(bin_name) = binary {
+        return Ok(BuildMode::SpecificBinary(bin_name.to_string()));
+    }
+
+    let value: toml::Value = toml::from_str(cargo_toml_content)
+        .map_err(|e| format!("Failed to parse Cargo.toml: {}", e))?;
+
+    let is_workspace = value.get("workspace").is_some();
+    let is_package = value.get("package").is_some();
+
+    if is_workspace && !is_package {
+        if let Some(pkg_name) = package {
+            Ok(BuildMode::PackageInWorkspace(pkg_name.to_string()))
+        } else {
+            Ok(BuildMode::Workspace)
+        }
+    } else if is_package {
+        let name = value
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(|n| n.as_str())
+            .ok_or_else(|| "Missing name field under [package] in Cargo.toml".to_string())?;
+
+        let bin_sections = value.get("bin").and_then(|b| b.as_array());
+        let has_multiple_bins = if let Some(bins) = bin_sections {
+            !bins.is_empty()
+        } else {
+            false
+        };
+
+        if has_multiple_bins {
+            Ok(BuildMode::MultiBin)
+        } else {
+            Ok(BuildMode::SinglePackage(name.to_string()))
+        }
+    } else {
+        Err("Cargo.toml has neither a [package] nor a root [workspace] section".to_string())
+    }
+}
+
+pub fn prepare_cargo_args<'a>(
+    build_mode: &'a BuildMode,
+    features: &'a [String],
+    features_joined: &'a str,
+    target: Option<&'a str>,
+) -> Vec<&'a str> {
+    let mut cargo_args = vec!["build", "--release"];
+    match build_mode {
+        BuildMode::Workspace => {
+            cargo_args.push("--workspace");
+        }
+        BuildMode::PackageInWorkspace(pkg) => {
+            cargo_args.push("-p");
+            cargo_args.push(pkg);
+        }
+        BuildMode::SpecificBinary(name) => {
+            cargo_args.push("--bin");
+            cargo_args.push(name);
+        }
+        BuildMode::MultiBin | BuildMode::SinglePackage(_) => {
+            // default build
+        }
+    }
+
+    if !features.is_empty() {
+        cargo_args.push("--features");
+        cargo_args.push(features_joined);
+    }
+
+    if let Some(t) = target {
+        cargo_args.push("--target");
+        cargo_args.push(t);
+    }
+
+    cargo_args
+}
+
+pub fn prepare_cargo_envs(
+    base_envs: &HashMap<String, String>,
+    rustflags: &str,
+    target: Option<&str>,
+) -> HashMap<String, String> {
+    let mut envs = base_envs.clone();
+    if !rustflags.is_empty() {
+        envs.insert("RUSTFLAGS".to_string(), rustflags.to_string());
+    }
+    if let Some(t) = target {
+        if let Some((env_var, linker_bin)) = crate::targets::linker_env_for_target(t) {
+            envs.insert(env_var, linker_bin);
+        }
+    }
+    envs
+}
+
+pub fn run_cargo_build(
+    cargo_args: &[&str],
+    envs: &HashMap<String, String>,
+    build_dir: &std::path::Path,
+    timeout_secs: u64,
+) -> Result<std::process::Output, std::io::Error> {
+    run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_build_mode_workspace() {
+        let toml = r#"
+            [workspace]
+            members = ["crate1", "crate2"]
+        "#;
+        let mode = detect_build_mode(toml, None, None).unwrap();
+        assert_eq!(mode, BuildMode::Workspace);
+    }
+
+    #[test]
+    fn test_detect_build_mode_workspace_with_specific_binary() {
+        let toml = r#"
+            [workspace]
+            members = ["crate1", "crate2"]
+        "#;
+        let mode = detect_build_mode(toml, Some("server"), None).unwrap();
+        assert_eq!(mode, BuildMode::SpecificBinary("server".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_workspace_with_package() {
+        let toml = r#"
+            [workspace]
+            members = ["crate1", "crate2"]
+        "#;
+        let mode = detect_build_mode(toml, None, Some("crate1")).unwrap();
+        assert_eq!(mode, BuildMode::PackageInWorkspace("crate1".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_workspace_with_package_and_specific_binary() {
+        let toml = r#"
+            [workspace]
+            members = ["crate1", "crate2"]
+        "#;
+        let mode = detect_build_mode(toml, Some("server"), Some("crate1")).unwrap();
+        assert_eq!(mode, BuildMode::SpecificBinary("server".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_single_package() {
+        let toml = r#"
+            [package]
+            name = "myapp"
+            version = "0.1.0"
+        "#;
+        let mode = detect_build_mode(toml, None, None).unwrap();
+        assert_eq!(mode, BuildMode::SinglePackage("myapp".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_single_package_with_specific_binary() {
+        let toml = r#"
+            [package]
+            name = "myapp"
+            version = "0.1.0"
+        "#;
+        let mode = detect_build_mode(toml, Some("alt"), None).unwrap();
+        assert_eq!(mode, BuildMode::SpecificBinary("alt".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_multibin() {
+        let toml = r#"
+            [package]
+            name = "myapp"
+            version = "0.1.0"
+
+            [[bin]]
+            name = "bin1"
+            path = "src/bin1.rs"
+
+            [[bin]]
+            name = "bin2"
+            path = "src/bin2.rs"
+        "#;
+        let mode = detect_build_mode(toml, None, None).unwrap();
+        assert_eq!(mode, BuildMode::MultiBin);
+    }
+
+    #[test]
+    fn test_detect_build_mode_multibin_with_specific_binary() {
+        let toml = r#"
+            [package]
+            name = "myapp"
+            version = "0.1.0"
+
+            [[bin]]
+            name = "bin1"
+            path = "src/bin1.rs"
+
+            [[bin]]
+            name = "bin2"
+            path = "src/bin2.rs"
+        "#;
+        let mode = detect_build_mode(toml, Some("bin1"), None).unwrap();
+        assert_eq!(mode, BuildMode::SpecificBinary("bin1".to_string()));
+    }
+
+    #[test]
+    fn test_detect_build_mode_malformed() {
+        let toml = r#"
+            [package
+            name = "myapp"
+        "#;
+        let res = detect_build_mode(toml, None, None);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_detect_build_mode_single_explicit_bin() {
+        let toml = r#"
+            [package]
+            name = "myapp"
+            version = "0.1.0"
+
+            [[bin]]
+            name = "custom-bin-name"
+            path = "src/main.rs"
+        "#;
+        let mode = detect_build_mode(toml, None, None).unwrap();
+        assert_eq!(mode, BuildMode::MultiBin);
+    }
+
+    #[test]
+    fn test_cargo_prepare_target() {
+        // Test argument preparation with target
+        let mode = BuildMode::Workspace;
+        let features = vec!["feat1".to_string()];
+        let feat_str = "feat1";
+        let args = prepare_cargo_args(&mode, &features, feat_str, Some("aarch64-unknown-linux-gnu"));
+        assert_eq!(args, vec!["build", "--release", "--workspace", "--features", "feat1", "--target", "aarch64-unknown-linux-gnu"]);
+
+        // Test argument preparation without target
+        let args_no_target = prepare_cargo_args(&mode, &features, feat_str, None);
+        assert_eq!(args_no_target, vec!["build", "--release", "--workspace", "--features", "feat1"]);
+
+        // Test environment preparation with target
+        let mut base_envs = HashMap::new();
+        base_envs.insert("SOME_VAR".to_string(), "val".to_string());
+        let envs = prepare_cargo_envs(&base_envs, "-C target-feature=+avx2", Some("aarch64-unknown-linux-gnu"));
+        assert_eq!(envs.get("SOME_VAR").unwrap(), "val");
+        assert_eq!(envs.get("RUSTFLAGS").unwrap(), "-C target-feature=+avx2");
+        assert_eq!(envs.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER").unwrap(), "aarch64-linux-gnu-gcc");
+
+        // Test environment preparation without target
+        let envs_no_target = prepare_cargo_envs(&base_envs, "-C target-feature=+avx2", None);
+        assert_eq!(envs_no_target.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"), None);
+    }
+
+    #[test]
+    fn test_pgo_rustflags_injection() {
+        let base_flags = "-C target-cpu=native";
+        let mut rustflags = base_flags.to_string();
+        let inst_flags = ["-C".to_string(), "profile-generate=/tmp/pgo/job1".to_string()];
+        if !rustflags.is_empty() {
+            rustflags.push(' ');
+        }
+        rustflags.push_str(&inst_flags.join(" "));
+        assert_eq!(rustflags, "-C target-cpu=native -C profile-generate=/tmp/pgo/job1");
+
+        let mut rustflags_opt = base_flags.to_string();
+        let opt_flags = ["-C".to_string(), "profile-use=/tmp/pgo/job1/merged.profdata".to_string(), "-C".to_string(), "llvm-args=-pgo-warn-missing-function".to_string()];
+        if !rustflags_opt.is_empty() {
+            rustflags_opt.push(' ');
+        }
+        rustflags_opt.push_str(&opt_flags.join(" "));
+        assert_eq!(rustflags_opt, "-C target-cpu=native -C profile-use=/tmp/pgo/job1/merged.profdata -C llvm-args=-pgo-warn-missing-function");
+    }
+
+    #[test]
+    fn test_compilation_timeout_case_28() {
+        use uuid::Uuid;
+        let temp_dir = std::env::temp_dir().join(format!("timeout_test_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(temp_dir.join("src")).unwrap();
+
+        std::fs::write(
+            temp_dir.join("Cargo.toml"),
+            r#"[package]
+name = "timeout_test"
+version = "0.1.0"
+"#
+        ).unwrap();
+
+        std::fs::write(
+            temp_dir.join("src/main.rs"),
+            "fn main() {}"
+        ).unwrap();
+
+        std::fs::write(
+            temp_dir.join("build.rs"),
+            r#"fn main() {
+    std::thread::sleep(std::time::Duration::from_secs(10));
+}"#
+        ).unwrap();
+
+        let start = std::time::Instant::now();
+        let build_config_env = HashMap::new();
+        let res = run_cargo_build(&["build", "--release"], &build_config_env, &temp_dir, 1);
+        let duration = start.elapsed();
+
+        assert!(res.is_err());
+        let err = res.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(duration < std::time::Duration::from_secs(5));
+
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+}

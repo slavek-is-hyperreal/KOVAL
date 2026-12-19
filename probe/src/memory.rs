@@ -87,7 +87,7 @@ fn measure_ram_bandwidth() -> f64 {
     mb_transferred / elapsed
 }
 
-pub fn build_pointer_chase_chain(buf: &mut Vec<usize>) -> usize {
+pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
     let n = buf.len();
     if n == 0 {
         return 0;
@@ -184,7 +184,7 @@ mod tests {
         let chain_length = build_pointer_chase_chain(&mut buf);
         assert_eq!(chain_length, 8);
 
-        let mut visited = vec![false; 8];
+        let mut visited = [false; 8];
         let mut curr = 0;
         for _ in 0..8 {
             assert!(curr < 8, "Index out of bounds");

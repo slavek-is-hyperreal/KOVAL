@@ -1,0 +1,19 @@
+//! `koval-core`: typed client for the KOVAL HTTP API.
+//!
+//! This crate never prints, never reads the tty and never prompts. Front ends
+//! (the `koval` CLI, an MCP server, a panel backend) render its structs.
+
+pub mod client;
+pub mod config;
+pub mod error;
+pub mod issuer;
+pub mod oidc;
+pub mod token;
+
+pub use client::{ApiClient, JobStatusView};
+pub use config::Config;
+pub use error::{ErrorCode, ExitCode, KovalError};
+pub use token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
+
+/// Version of the machine-readable output contract (`"schema": N`).
+pub const SCHEMA_VERSION: u32 = 1;

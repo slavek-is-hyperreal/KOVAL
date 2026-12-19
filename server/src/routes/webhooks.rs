@@ -12,7 +12,7 @@ use crate::routes::AppState;
 pub async fn register_webhook_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<WebhookRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -21,23 +21,39 @@ pub async fn register_webhook_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
+    };
+    let payload: WebhookRequest = match crate::routes::parse_json(&body) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
 
     let created_at = now.to_rfc3339();
     let conn = state.conn.lock().unwrap();
+    let existing = match db::get_webhooks_for_token(&conn, token.id) {
+        Ok(list) => list.len(),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+    };
+    if let Err(msg) = crate::webhook::validate_registration(
+        &payload.url,
+        &payload.secret,
+        existing,
+        &crate::webhook::WebhookOptions::from_env(),
+    ) {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, msg);
+    }
     match db::insert_webhook(&conn, token.id, &payload.url, &payload.secret, &created_at) {
         Ok(id) => (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }
 
@@ -52,22 +68,22 @@ pub async fn list_webhooks_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
     let conn = state.conn.lock().unwrap();
     match db::get_webhooks_for_token(&conn, token.id) {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }
 
@@ -83,22 +99,22 @@ pub async fn delete_webhook_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
     let token = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
             Ok(t) => t,
-            Err(e) => return (StatusCode::UNAUTHORIZED, e.to_string()).into_response(),
+            Err(e) => return auth::error_response(&e),
         }
     };
 
     let conn = state.conn.lock().unwrap();
     match db::deactivate_webhook(&conn, id, token.id) {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(rusqlite::Error::QueryReturnedNoRows) => (StatusCode::NOT_FOUND, "Webhook not found or does not belong to token").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        Err(rusqlite::Error::QueryReturnedNoRows) => crate::apierr::err(StatusCode::NOT_FOUND, "Webhook not found or does not belong to token"),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }

@@ -2,10 +2,17 @@
 set -e
 
 # Configured variables replaced by the Koval server during serving:
-SERVER_URL="{{SERVER_URL}}"
-PROJECT="{{PROJECT}}"
-REF="{{REF}}"
-TOKEN="{{TOKEN}}"
+# Values are rendered as single-quoted shell literals (already validated server-side).
+# The token is preferably supplied by the caller via the KOVAL_TOKEN environment
+# variable (curl ... | KOVAL_TOKEN=... sh) so it need not appear in URLs or logs;
+# the value embedded from the ?token= query parameter is only a fallback.
+SERVER_URL={{SERVER_URL}}
+PROJECT={{PROJECT}}
+REF={{REF}}
+TOKEN="${KOVAL_TOKEN:-}"
+if [ -z "$TOKEN" ]; then
+    TOKEN={{TOKEN}}
+fi
 
 echo "======================================================"
 echo " Starting Koval Smart Installer for ${PROJECT} (${REF})"
@@ -73,12 +80,12 @@ if command -v curl >/dev/null 2>&1; then
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer ${TOKEN}" \
         -d @"$PROFILE_PATH" \
-        "${SERVER_URL}/forge/install?project=${PROJECT}&ref=${REF}")
+        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}")
 else
     RESPONSE=$(wget -qO- --post-file="$PROFILE_PATH" \
         --header="Content-Type: application/json" \
         --header="Authorization: Bearer ${TOKEN}" \
-        "${SERVER_URL}/forge/install?project=${PROJECT}&ref=${REF}")
+        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}")
 fi
 
 STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')

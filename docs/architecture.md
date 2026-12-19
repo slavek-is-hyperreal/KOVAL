@@ -2,87 +2,132 @@
 
 **Target Audience:** Developer curious how Koval works internally.
 
-Welcome to Koval's internal design manual! If you are interested in extending Koval, fixing a backend bug, or simply curious about how we orchestrate builds based on target hardware profiles, this document is for you.
+This document describes the current design. Parts that are designed but not implemented are marked **(planned)**.
 
 ---
 
 ## Workspace Structure
 
-Koval is organized as a Cargo workspace containing three distinct, highly focused packages:
+Koval is a Cargo workspace:
 
-- **schema** (library): A logicless, pure data definition crate. It contains the shared structures for hardware profiles, job requests, and serialization/deserialization schemas. By keeping it logic-free, we ensure both the probe (which runs on lightweight target devices) and the server (which runs on a powerful build host) share a compiled, rigid API contract without pulling in unnecessary runtime dependencies.
-- **probe** (binary): A lightweight system analysis tool designed to run directly on target client devices. Its sole responsibility is to inspect the local machine (CPU flags, RAM capacity, physical disk write/read throughput via `O_DIRECT`, and Vulkan graphics subsystems via dynamic `ash` bindings) and print a clean JSON hardware profile to standard output before exiting.
-- **server** (binary): A robust web server and asynchronous build engine built with Axum. It handles token authentication, manages build job records in a local SQLite database, operates a backpressured memory queue, matches incoming client hardware characteristics to compilation configurations, and produces optimized target binaries.
+- **schema** (library): logic-free shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
+- **probe** (binary): runs on the target device, inspects the local machine (CPU flags, RAM, `O_DIRECT` disk throughput, memory latency by pointer chasing, NUMA, cache topology, Vulkan devices through dynamic `ash` bindings) and prints a JSON hardware profile.
+- **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
+- **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the human and agent renderers. The CLI is a thin layer over it, and so can other clients be.
+- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`), webhooks, PGO, `plan` (**planned**, see below) and the machine-readable `schema` and `explain` commands. See `cli.md`.
+
+Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
 
 ---
 
 ## System Data Flow
 
-The diagram below shows how a build request flows from a target device running the probe, through the Koval server queue, and into the local compiler workspace to yield a hardware-optimized binary.
-
 ```text
-+-------------------+                 +----------------------+
-|   Target Device   |                 |  Koval Server Crate  |
-+-------------------+                 +----------------------+
-          |                                       |
-  1. run `probe` binary                           |
-          |                                       |
-  2. serialized profile                           |
-          | --- POST /build (with profile) -----> | [Axum Routing]
-          |                                       |       |
-          |                                       |   3. Verify Auth Token (bcrypt verification)
-          |                                       |   4. Apply sliding rate limits
-          |                                       |   5. Compute cache key and check build cache
-          |                                       |       | [Cache Hit & File Exists]
-          |                                       |       +--> Skip build, immediately return 202 with cached job ID
-          |                                       |       | [Cache Miss / File Missing]
-          |                                       |   6. Save Job as "queued" in SQLite
-          |                                       |   7. Push to Bounded Memory Queue
-          |                                       |       |
-          |                                       | [Async Worker Loop]
-          |                                       |   8. Pop job from queue
-          |                                       |   9. Match koval.toml rules (forge.rs)
-          |                                       |  10. Run `cargo build` with targeted RUSTFLAGS & features
-          |                                       |  11. Save cache record & update status to "done"
-          |                                       |       |
-          | <--- GET /build/status -------------- | [Status Poll]
-          |                                       |
-          | <--- GET /build/binary -------------- | [Download packaged tar.gz]
+ Target device                      Koval server (host)                          Sandbox
+ -------------                      -------------------                          -------
+ probe -> profile JSON
+        --- POST /build ------>  1. authenticate (KOVAL token or Keycloak JWT)
+                                  2. rate limit (per principal), validate request
+                                  3. save job "queued" in SQLite, push to bounded queue
+                                  4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
+                                  5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits
+                                  6. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
+                                  7. evaluate koval.toml rules, or the default hardware rules
+                                  8. vendor dependencies (Rust: bwrap on the host, crates.io only; interim, to move into a VM)
+                                  9. compute the cache key; on a hit copy the cached artifact, done
+                                 10. build ------------------------------>  Firecracker microVM, no network,
+                                                                            own uid, cgroup limits, timeout
+                                 11. collect: strict extraction of declared outputs  <------------ (one raw output disk)
+                                 12. pack tar.gz, SHA-256, store artifact, status done/failed, webhooks
+        <-- GET /build/:id/status, /log, /binary
 ```
 
----
-
-## Database Architecture
-
-Koval uses an embedded SQLite database (configured by `KOVAL_DB`) to manage state persistence. The server relies on four primary tables:
-
-1. **tokens**: Stores API Bearer tokens allowed to trigger compilation jobs. Instead of storing plain text tokens or fast hashes, the database stores standard salt-backed **bcrypt hashes**. It records the creation date, status (active/revoked), and ownership.
-2. **jobs**: Stores the complete record of every compilation request. This table stores the target project name, Git reference, the complete serialized target `HardwareProfile` JSON payload, current status (`queued`, `building`, `done`, `failed`), logs, and file system paths to the completed build archive.
-3. **webhooks**: Stores webhook receiver URLs and HMAC secrets mapped to active client tokens, alongside enabled/disabled state flags, used for secure notifications.
-4. **build_cache**: Maps unique build cache keys (deterministic hashes of hardware profile, git repo, git ref, and target binary name) to their completed `job_id` and timestamp. Used to bypass compilation on exact build duplicate hits.
+The server never runs build scripts of a project on the host in the default mode. `KOVAL_SANDBOX` is `firecracker` (default), `direct-dev` (Firecracker without the jailer) or `host-unsafe-dev` (cargo on the host, development only). If the sandbox is not configured, jobs fail; there is no fallback from the VM to the host.
 
 ---
 
-## Job Queue & Async Worker
+## Build Backends
 
-To ensure that heavy compilation jobs do not block web requests or starve server resources, Koval uses an asynchronous producer-consumer queue:
+The worker calls a `BuildBackend` trait (`server/src/backend/mod.rs`): `detect`, then `build`. The core keeps clone and checkout, configuration evaluation, PGO bookkeeping, packaging, hashing, the cache, artifacts and webhooks; a backend maps the computed flags onto its toolchain. Two backends exist:
 
-- **Enqueueing**: When a valid `POST /build` is received, the job is registered in SQLite as `queued` and pushed into a thread-safe, bounded memory channel. If the queue is full, immediate backpressure is applied, and the client receives a `503 Service Unavailable` response.
-- **Worker Thread**: A dedicated, long-running worker loop pops jobs off the queue one by one. Upon popping a job, the worker updates its database status to `building`, clones and checks out the project branch, parses and evaluates `koval.toml` rules against the hardware profile, detects the project compile layout (Workspace, Specific Binary, or Single Package), triggers the targeted `cargo build` compilation with custom features and environment injections, dynamically scans and gathers the output binaries (validating unix executable permission bits for workspaces), packs the compiled target binaries into a `tar.gz` archive, calculates its SHA-256 signature, and transitions the database status to `done` (or `failed` upon error). After transitioning status to `done` or `failed`, the worker reads active webhooks for the job's token from the database and triggers asynchronous HTTP delivery to each registered URL.
+- **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
+- **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64, no network at all. See `plugins.md`.
 
----
-
-## Optimization Mapping (forge.rs)
-
-The `forge` module is the brain of Koval's optimization engine. When a build is triggered, the worker parses the target project's `koval.toml` configuration and evaluates the matching rules:
-
-- **Hardware Extraction**: It pulls CPU profiles, available RAM, and GPU presence from the job's hardware profile.
-- **Evaluation**: For each rule declared under the `[[rules]]` array in `koval.toml`, the forge compares the target characteristics against specified criteria (e.g. minimum CPU cores, memory bandwidth, or explicit CPU instruction sets like `avx2`).
-- **Optimization Compilation**: If all specifications of a rule match, its specified compiler environments (`rustflags`, `env`, and `features`) are collected. The server merges the features, sets target environment variables, and assigns `RUSTFLAGS` before launching `cargo build`.
+Backends are in-process today. An out-of-process plugin protocol (a `koval-plugin` binary inside the guest, with a manifest) is specified in `plugins.md` and is **(planned)**; the OxiScript plugin comes first.
 
 ---
 
-## Authentication & Rate Limiting
+## Sandbox and Guest Images
 
-- **Bcrypt Token Protection**: All incoming client requests must present a bearer token in the `Authorization` header. The server verifies this token against stored active token hashes using **bcrypt verification** (`bcrypt::verify`). This protects credentials with a computationally heavy validation pipeline, preventing database compromise leakage.
-- **Sliding Window Rate Limiter**: To prevent denial-of-service attacks, every API token has an associated sliding-window rate limit stored in SQLite. The system tracks timestamps of requests within a sliding 60-second window. If a client exceeds the maximum allowed count, the server responds immediately with a `429 Too Many Requests` status.
+Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
+
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+
+---
+
+## Authentication, Authorization and Rate Limiting
+
+Two token types are accepted, selected by `KOVAL_AUTH_MODE` (`legacy` default, `both`, `oidc`):
+
+- **KOVAL API tokens.** A random 128-bit secret; the database keeps an indexed lookup id and a SHA-256 hash, so verification is one constant-time comparison (tokens created before this change carry a bcrypt hash and are migrated on first use). The first start bootstraps an admin token (from `KOVAL_ADMIN_TOKEN`, or written once to a 0600 file; never printed). Admin is a database flag. `server admin break-glass` creates a short-lived admin token on the host.
+- **Keycloak JWTs.** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only by default; `KOVAL_OIDC_ALGS` cannot enable 256-bit curves, `none` or `HS*`), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and Keycloak client roles `koval-read`, `koval-build`, `koval-admin` map to permissions. Each Keycloak `sub` is a row in `tokens` (hidden from `GET /tokens` by default), so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
+
+Jobs are owned by their principal; another principal's job returns 404 unless the caller is an admin. A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.
+
+---
+
+## Database
+
+An embedded SQLite database (`KOVAL_DB`):
+
+1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), selection, `cmake_args`, error text, artifact path.
+3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
+4. **artifacts**: checksums, sizes and paths of packages.
+5. **rate_limit**: per-principal request timestamps.
+6. **webhooks**: receiver URLs and HMAC secrets per principal.
+7. **build_cache**: cache key to completed job id.
+
+`jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
+
+---
+
+## Cache Key and Optimization Mapping
+
+`forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
+
+The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the fetched submodules (path, URL, commit), the `[time_travel]` test and, for C/C++, the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+
+---
+
+## Webhooks
+
+After a job becomes `done` or `failed`, the worker sends an HMAC-signed `POST` (signature over `timestamp.body`, `X-Koval-Timestamp`) to the principal's webhooks. Destinations must be `https`, are checked against loopback, private and metadata ranges after DNS resolution, the connection is pinned to the checked address, and redirects are not followed.
+
+---
+
+## Where SWARog Fits
+
+`swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `swarog/README.md`). For **C/C++** builds it is integrated (`server/src/swarog.rs`, design in `swarog/docs/koval-integration.md`):
+
+- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`deploy/images/build-c-image.sh`), and wrapper compilers that load it.
+- After every x86 C/C++ build the worker disassembles the returned binaries **on the host** (iced-x86) and compares them with the profile.
+- Under `[swarog] enable = "auto"` (the default), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
+- The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
+
+- A project may name CPUID-guarded code that the scan cannot recognise with `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`). Covered findings become warnings in the metadata; anything else stays an error, and an expired date fails with `KV-B0004`. This is a stopgap until `swarog doctor` recognises guards (roadmap, Binary insight for people and agents, item 1).
+
+Rust integration is the next step (roadmap).
+
+### Submodules
+
+`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before.
+
+---
+
+## Planned Components
+
+- **Provenance and signatures** (`provenance.md`): in-toto/SLSA attestations signed with ML-DSA-87 plus SLH-DSA, a key list endpoint and `koval verify`.
+- **Plan endpoint** (dry run behind `koval plan`) and an **SSE stream** of build logs.
+- **[OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel**: a per-user panel (separate App Server process) authenticated through the same Keycloak device flow.
+- **Out-of-process plugins** and a shared LLVM link layer (LTO, PGO, BOLT).

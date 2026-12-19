@@ -12,6 +12,18 @@ pub mod ui;
 pub mod jobs;
 pub mod install;
 pub mod pgo;
+pub mod whoami;
+pub mod auth_config;
+pub mod log;
+
+/// Parses a JSON request body. Handlers take the raw body and call this only
+/// after authentication, so an unauthenticated caller never learns the
+/// request schema from deserialization errors.
+pub fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum::response::Response> {
+    serde_json::from_slice(body).map_err(|e| {
+        crate::apierr::err(axum::http::StatusCode::UNPROCESSABLE_ENTITY, format!("Invalid JSON body: {e}"))
+    })
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -19,4 +31,28 @@ pub struct AppState {
     pub queue: Arc<JobQueue>,
     pub artifacts_dir: PathBuf,
     pub rate_limit_limit: usize,
+    pub auth: crate::auth::AuthSettings,
+}
+
+/// Middleware: loads missing OIDC signing keys (async) before the handler
+/// authenticates synchronously. Does nothing unless OIDC is enabled.
+pub async fn oidc_prefetch(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if let Some(v) = &state.auth.oidc {
+        let bearer = req
+            .headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .map(|s| s.to_string());
+        if let Some(t) = bearer {
+            if crate::oidc::looks_like_jwt(&t) {
+                v.prepare(&t).await;
+            }
+        }
+    }
+    next.run(req).await
 }

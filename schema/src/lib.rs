@@ -41,8 +41,27 @@ pub struct StorageProfile {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct VulkanDeviceProfile {
     pub name: String,
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub device_type: String,
+    pub driver_name: Option<String>,
+    pub driver_info: Option<String>,
+    pub api_version: String,
     pub vram_bytes: u64,
+    pub visible_vram_bytes: u64,
     pub pcie_info: Option<String>,
+    pub max_compute_shared_memory_bytes: u32,
+    pub max_workgroup_invocations: u32,
+    pub max_workgroup_size: [u32; 3],
+    pub subgroup_size: u32,
+    pub supported_subgroup_operations: Vec<String>,
+    pub has_shader_int64: bool,
+    pub has_buffer_int64_atomics: bool,
+    pub has_shared_int64_atomics: bool,
+    pub has_vulkan_memory_model: bool,
+    pub has_timeline_semaphores: bool,
+    pub has_buffer_device_address: bool,
+    pub max_storage_buffer_range: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -65,6 +84,30 @@ pub struct NumaProfile {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct BrowserProfile {
+    pub user_agent: String,
+    pub wasm_simd: bool,
+    pub wasm_threads: bool,
+    pub webgpu_supported: bool,
+    #[serde(default)]
+    pub gpu_vendor: Option<String>,
+    #[serde(default)]
+    pub gpu_architecture: Option<String>,
+    #[serde(default)]
+    pub max_compute_workgroup_storage_size: u32,
+    #[serde(default)]
+    pub max_compute_invocations_per_workgroup: u32,
+    #[serde(default)]
+    pub max_storage_buffer_binding_size: u64,
+    #[serde(default)]
+    pub has_subgroups: bool,
+    #[serde(default)]
+    pub detected_wave_size: Option<u32>,
+    #[serde(default)]
+    pub measured_bandwidth_gbs: Option<f64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct HardwareProfile {
     pub cpu: CpuProfile,
     pub memory: MemoryProfile,
@@ -72,6 +115,8 @@ pub struct HardwareProfile {
     pub gpu: GpuProfile,
     #[serde(default)]
     pub numa: NumaProfile,
+    #[serde(default)]
+    pub browser: Option<BrowserProfile>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -87,6 +132,10 @@ pub struct JobRequest {
     pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pgo_phase: Option<String>,
+    /// Extra CMake cache definitions (`-DNAME[:TYPE]=VALUE`) for C/C++ CMake
+    /// projects, after those of `koval.toml` `[c] cmake_args`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmake_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -171,11 +220,79 @@ pub struct TokenRecord {
     pub id: i64,
     pub name: String,
     pub created_at: String,
+    /// True for a Keycloak principal row (older servers omit the field).
+    #[serde(default)]
+    pub oidc: bool,
+    /// False for a revoked (blocked) row; only principal rows are listed so.
+    #[serde(default = "default_true")]
+    pub active: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `GET /auth/config` (unauthenticated): public facts a client needs to find
+/// the identity provider. Never carries secrets.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct AuthConfigResponse {
+    pub schema: u32,
+    /// `legacy`, `both` or `oidc`.
+    pub mode: String,
+    /// Issuer URL; `null` in legacy mode.
+    pub issuer: Option<String>,
+    pub audience: String,
+    pub cli_client_id: String,
+}
+
+/// True when `issuer` may be trusted as an OIDC issuer URL: `https://host...`
+/// or `http://` on loopback (`127.0.0.1`, `localhost`, `[::1]`, exact host,
+/// optional port). No userinfo, no whitespace, no query or fragment.
+pub fn issuer_url_is_acceptable(issuer: &str) -> bool {
+    if issuer.is_empty() || issuer.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let (secure, rest) = if let Some(r) = issuer.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = issuer.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || issuer.contains('?') || issuer.contains('#') {
+        return false;
+    }
+    let (host, port) = if let Some(end) = authority.strip_prefix('[').and_then(|a| a.find(']').map(|i| (a, i))) {
+        let (a, i) = end;
+        (format!("[{}]", &a[..i]), &a[i + 1..])
+    } else {
+        match authority.split_once(':') {
+            Some((h, _)) => (h.to_string(), &authority[h.len()..]),
+            None => (authority.to_string(), ""),
+        }
+    };
+    let port_ok = port.is_empty() || (port.starts_with(':') && port.len() > 1 && port[1..].bytes().all(|b| b.is_ascii_digit()));
+    if !port_ok || host.is_empty() {
+        return false;
+    }
+    secure || matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issuer_acceptance() {
+        for ok in ["https://idp.example/realms/koval", "https://idp.example:8443/r", "http://127.0.0.1:8180/realms/koval", "http://localhost/r", "http://[::1]:8180/r", "http://127.0.0.1"] {
+            assert!(issuer_url_is_acceptable(ok), "{ok}");
+        }
+        for bad in ["", "http://idp.example/r", "ftp://x", "idp.example", "http://127.0.0.1.evil.example/r", "http://localhost.evil.example/r",
+            "http://127.0.0.1@evil.example/r", "https://", "https://user@idp.example/r", "https://idp.example/r?x=1", "https://idp example/r", "http://127.0.0.1:abc/r"] {
+            assert!(!issuer_url_is_acceptable(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn test_hardware_profile_roundtrip() {
@@ -203,6 +320,7 @@ mod tests {
                     name: "NVIDIA GeForce RTX 4090".to_string(),
                     vram_bytes: 25769803776,
                     pcie_info: Some("PCIe 4.0 x16".to_string()),
+                    ..Default::default()
                 }],
             },
             ..Default::default()
@@ -247,6 +365,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
 
         let serialized = serde_json::to_string(&request).expect("Failed to serialize JobRequest");
@@ -289,6 +408,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"binary\""));
@@ -302,6 +422,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"binary\":\"server\""));
@@ -357,6 +478,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"package\""));
@@ -370,6 +492,7 @@ mod tests {
             package: Some("server".to_string()),
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"package\":\"server\""));
@@ -398,6 +521,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_both_none = serde_json::to_string(&req_both_none).unwrap();
         assert!(!serialized_both_none.contains("\"binary\""));
@@ -438,6 +562,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"target\""));
@@ -451,6 +576,7 @@ mod tests {
             package: None,
             target: Some("aarch64-unknown-linux-gnu".to_string()),
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"target\":\"aarch64-unknown-linux-gnu\""));
@@ -549,6 +675,20 @@ mod tests {
                     },
                 ],
             },
+            browser: Some(BrowserProfile {
+                user_agent: "Mozilla/5.0 Chrome/120".to_string(),
+                wasm_simd: true,
+                wasm_threads: true,
+                webgpu_supported: true,
+                gpu_vendor: Some("amd".to_string()),
+                gpu_architecture: Some("gcn-gen2".to_string()),
+                max_compute_workgroup_storage_size: 32768,
+                max_compute_invocations_per_workgroup: 256,
+                max_storage_buffer_binding_size: 134217728,
+                has_subgroups: true,
+                detected_wave_size: Some(64),
+                measured_bandwidth_gbs: Some(85.4),
+            }),
         };
 
         let serialized = serde_json::to_string(&profile).expect("Failed to serialize HardwareProfile");
@@ -607,6 +747,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: None,
+            cmake_args: None,
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"pgo_phase\""));
@@ -620,6 +761,7 @@ mod tests {
             package: None,
             target: None,
             pgo_phase: Some("instrument".to_string()),
+            cmake_args: None,
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"pgo_phase\":\"instrument\""));
@@ -662,5 +804,20 @@ mod tests {
         }"#;
         let deserialized: JobStatus = serde_json::from_str(old_status_json).unwrap();
         assert_eq!(deserialized.job_type, "standard");
+    }
+
+    #[test]
+    fn test_job_request_cmake_args_serialization() {
+        let mut req: JobRequest = serde_json::from_str(
+            r#"{"hardware":{"cpu":{"flags":[],"cache_topology":"","core_count":1},"memory":{"total_bytes":1,"available_bytes":1,"bandwidth_mbs":1.0},"storage":{"io_uring":false,"o_direct":false,"read_speed_mbs":1.0,"write_speed_mbs":1.0},"gpu":{"devices":[]}},"project":"p","git_ref":"main"}"#,
+        )
+        .unwrap();
+        // Old clients omit the field.
+        assert_eq!(req.cmake_args, None);
+        assert!(!serde_json::to_string(&req).unwrap().contains("cmake_args"));
+        req.cmake_args = Some(vec!["-DA=1".to_string()]);
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"cmake_args\":[\"-DA=1\"]"));
+        assert_eq!(serde_json::from_str::<JobRequest>(&json).unwrap(), req);
     }
 }

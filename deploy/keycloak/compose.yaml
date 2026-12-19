@@ -1,0 +1,24 @@
+# Keycloak for KOVAL (users, roles, login incl. Google). See docs/auth-keycloak.md.
+# State and secrets live OUTSIDE the repo, in ${KOVAL_DATA_DIR}/keycloak
+# (created by setup.sh). Image pinned by digest (Keycloak 26.8.3).
+name: koval-keycloak
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    command: ["start-dev", "--import-realm", "--http-port=8180", "--hostname-strict=false"]
+    env_file: ${KOVAL_DATA_DIR:?set KOVAL_DATA_DIR}/keycloak/keycloak.env
+    environment:
+      KC_DB: dev-file
+      KC_HEALTH_ENABLED: "true"
+      # Small heap: the build host is shared and runs timing measurements.
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=0 -Xms128m -Xmx512m"
+    ports:
+      - "127.0.0.1:8180:8180"   # localhost only; put a TLS proxy in front for remote use
+    volumes:
+      - ${KOVAL_DATA_DIR}/keycloak/data:/opt/keycloak/data/h2
+      - ./realm-koval.json:/opt/keycloak/data/import/realm-koval.json:ro
+    cpus: 1.0
+    mem_limit: 900m
+    restart: "no"              # lifecycle is owned by systemd (starts and stops with koval.service)
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]

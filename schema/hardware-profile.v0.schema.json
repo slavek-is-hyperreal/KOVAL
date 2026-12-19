@@ -148,7 +148,24 @@
             "type": "object",
             "required": [
               "name",
-              "vram_bytes"
+              "vram_bytes",
+              "vendor_id",
+              "device_id",
+              "device_type",
+              "api_version",
+              "visible_vram_bytes",
+              "max_compute_shared_memory_bytes",
+              "max_workgroup_invocations",
+              "max_workgroup_size",
+              "subgroup_size",
+              "supported_subgroup_operations",
+              "has_shader_int64",
+              "has_buffer_int64_atomics",
+              "has_shared_int64_atomics",
+              "has_vulkan_memory_model",
+              "has_timeline_semaphores",
+              "has_buffer_device_address",
+              "max_storage_buffer_range"
             ],
             "properties": {
               "name": {
@@ -163,6 +180,85 @@
                   "string",
                   "null"
                 ]
+              },
+              "vendor_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device_type": {
+                "type": "string"
+              },
+              "driver_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "driver_info": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "api_version": {
+                "type": "string"
+              },
+              "visible_vram_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_compute_shared_memory_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_workgroup_invocations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_workgroup_size": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "subgroup_size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "supported_subgroup_operations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "has_shader_int64": {
+                "type": "boolean"
+              },
+              "has_buffer_int64_atomics": {
+                "type": "boolean"
+              },
+              "has_shared_int64_atomics": {
+                "type": "boolean"
+              },
+              "has_vulkan_memory_model": {
+                "type": "boolean"
+              },
+              "has_timeline_semaphores": {
+                "type": "boolean"
+              },
+              "has_buffer_device_address": {
+                "type": "boolean"
+              },
+              "max_storage_buffer_range": {
+                "type": "integer",
+                "minimum": 0
               }
             }
           }
@@ -211,6 +307,73 @@
               }
             }
           }
+        }
+      }
+    },
+    "browser": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "user_agent",
+        "wasm_simd",
+        "wasm_threads",
+        "webgpu_supported"
+      ],
+      "properties": {
+        "user_agent": {
+          "type": "string"
+        },
+        "wasm_simd": {
+          "type": "boolean"
+        },
+        "wasm_threads": {
+          "type": "boolean"
+        },
+        "webgpu_supported": {
+          "type": "boolean"
+        },
+        "gpu_vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpu_architecture": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_compute_workgroup_storage_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_compute_invocations_per_workgroup": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_storage_buffer_binding_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_subgroups": {
+          "type": "boolean"
+        },
+        "detected_wave_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "measured_bandwidth_gbs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         }
       }
     }

@@ -13,6 +13,9 @@ pub struct Job {
     pub target: Option<String>,
     pub job_type: String,
     pub pgo_source_job_id: Option<String>,
+    /// Extra CMake arguments from the `/build` request (already validated);
+    /// merged with `koval.toml` by the worker. `None` for Rust projects.
+    pub cmake_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -103,6 +106,7 @@ mod tests {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
 
         let job2 = Job {
@@ -116,6 +120,7 @@ mod tests {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
 
         let job3 = Job {
@@ -129,6 +134,7 @@ mod tests {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
 
         // 1. Queueing returns correct ID
@@ -155,6 +161,7 @@ mod tests {
             target: None,
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
+            cmake_args: None,
         };
         assert_eq!(queue.enqueue(job3_retry).unwrap(), "job-3");
 

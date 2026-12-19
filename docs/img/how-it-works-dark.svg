@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 704" width="960" height="704" role="img" aria-labelledby="title desc">
+  <title id="title">How Koval works</title>
+  <desc id="desc">On the target machine, koval-probe measures CPU flags, cache sizes, memory bandwidth, storage, GPU, NUMA and kernel, and sends the hardware profile (KHP JSON) to the build host with POST /build, authenticated by a bearer token or a Keycloak JWT. The build host turns koval.toml rules and defaults into compiler flags, fetches the source and vendors dependencies in a bwrap sandbox with an allow-listed network, then builds inside a Firecracker microVM started by the jailer, with no network interface; only declared outputs leave the VM. A strict extractor collects them, and the artifact with its SHA-256 goes back to the koval CLI or HTTP client on the target. An exact repeat of a build is served from the cache and skips the microVM.</desc>
+  <style>
+    .zone { fill: #161B22; stroke: #30363D; stroke-width: 1; }
+    .box { fill: #0D1117; stroke: #8B949E; stroke-width: 1.25; }
+    .box.strong { stroke: #E6EDF3; stroke-width: 2; }
+    .pill { fill: #262D36; stroke: #8B949E; stroke-width: 1; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #E6EDF3; }
+    .mono, .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .zone-title { font-size: 17px; font-weight: 700; }
+    .title { font-size: 15px; font-weight: 600; }
+    .sub { font-size: 13px; fill: #A7B1BC; }
+    .sub .mono { fill: #E6EDF3; }
+    .note { font-size: 13px; fill: #A7B1BC; }
+    .code { font-size: 13px; font-weight: 600; }
+    .hot { font-size: 13px; font-weight: 600; fill: #F3A25E; }
+    .flow { fill: none; stroke: #A7B1BC; stroke-width: 1.5; }
+    .tip { fill: #A7B1BC; }
+    .cold { fill: none; stroke: #7DAEE0; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .tip-cold { fill: #7DAEE0; }
+    .cold-label { font-size: 13px; font-style: italic; fill: #7DAEE0; }
+    .firebox { fill: #24160F; }
+    .wall { fill: none; stroke: url(#heat); stroke-width: 5; }
+    .wall.glow { stroke-width: 13; opacity: 0.14; }
+    .heat-0 { stop-color: #C2381A; }
+    .heat-1 { stop-color: #EE7E2A; }
+    .heat-2 { stop-color: #F7C452; }
+  </style>
+
+  <defs>
+    <linearGradient id="heat" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" class="heat-0"/>
+      <stop offset="0.55" class="heat-1"/>
+      <stop offset="1" class="heat-2"/>
+    </linearGradient>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" class="tip"/>
+    </marker>
+    <marker id="tip-cold" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" class="tip-cold"/>
+    </marker>
+  </defs>
+
+  <!-- Zones -->
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="220" height="672" rx="10"/>
+    <text class="zone-title" x="32" y="46">Target machine</text>
+    <text class="note" x="32" y="66">where the binary will run</text>
+
+    <rect class="zone" x="368" y="16" width="576" height="672" rx="10"/>
+    <text class="zone-title" x="384" y="46">Build host</text>
+    <text class="note" x="384" y="66">Koval server</text>
+  </g>
+
+  <!-- Target machine -->
+  <g id="target">
+    <rect class="box" x="32" y="86" width="188" height="124" rx="4"/>
+    <text class="title mono" x="46" y="112">koval-probe</text>
+    <text class="sub" x="46" y="136">measures CPU flags,</text>
+    <text class="sub" x="46" y="154">cache sizes, memory</text>
+    <text class="sub" x="46" y="172">bandwidth, storage,</text>
+    <text class="sub" x="46" y="190">GPU, NUMA, kernel</text>
+
+    <text class="note" x="32" y="364">The result is built for</text>
+    <text class="note" x="32" y="382">this exact hardware</text>
+    <text class="note" x="32" y="400">profile, not for a generic</text>
+    <text class="note" x="32" y="418">CPU baseline.</text>
+
+    <rect class="box" x="32" y="596" width="188" height="64" rx="4"/>
+    <text class="title mono" x="46" y="622">koval CLI / HTTP</text>
+    <text class="sub" x="46" y="644">status, log, binary</text>
+  </g>
+
+  <!-- Crossing: hardware profile goes to the build host -->
+  <g id="submit">
+    <path class="flow" d="M220 116 H398" marker-end="url(#tip)"/>
+    <text class="sub" x="302" y="100" text-anchor="middle">hardware profile</text>
+    <rect class="pill" x="261" y="105" width="82" height="22" rx="11"/>
+    <text class="code" x="302" y="120.5" text-anchor="middle">KHP JSON</text>
+  </g>
+
+  <!-- Build host pipeline -->
+  <g id="pipeline">
+    <rect class="box" x="400" y="86" width="240" height="60" rx="4"/>
+    <text class="title mono" x="414" y="111">POST /build</text>
+    <text class="sub" x="414" y="132">bearer token or Keycloak JWT</text>
+    <path class="flow" d="M520 146 V168" marker-end="url(#tip)"/>
+
+    <rect class="box" x="400" y="170" width="240" height="60" rx="4"/>
+    <text class="title" x="414" y="195">rules + defaults</text>
+    <text class="sub" x="414" y="216"><tspan class="mono">koval.toml</tspan> → compiler flags</text>
+    <path class="flow" d="M520 230 V252" marker-end="url(#tip)"/>
+
+    <rect class="box" x="400" y="254" width="240" height="78" rx="4"/>
+    <text class="title" x="414" y="279">fetch</text>
+    <text class="sub" x="414" y="300">bwrap, allow-listed network</text>
+    <text class="sub" x="414" y="318">dependencies vendored</text>
+    <path class="flow" d="M520 332 V382" marker-end="url(#tip)"/>
+  </g>
+
+  <!-- Sandbox: the one place where project code runs -->
+  <g id="sandbox">
+    <rect class="firebox" x="384" y="356" width="456" height="132"/>
+    <path class="wall glow" d="M530 356 H840 V488 H530 M510 488 H384 V356 H510"/>
+    <path class="wall" d="M530 356 H840 V488 H530 M510 488 H384 V356 H510"/>
+
+    <rect class="box" x="400" y="384" width="240" height="78" rx="4"/>
+    <text class="title" x="414" y="409">build</text>
+    <text class="sub" x="414" y="430">pinned toolchain in the</text>
+    <text class="sub" x="414" y="448">guest image, offline</text>
+
+    <text class="title" x="660" y="390">Firecracker microVM</text>
+    <text class="sub" x="660" y="412">started by the jailer</text>
+    <text class="sub" x="660" y="430">no network interface</text>
+    <text class="hot" x="660" y="454">only declared outputs</text>
+    <text class="hot" x="660" y="471">leave the VM</text>
+
+    <path class="flow" d="M520 462 V510" marker-end="url(#tip)"/>
+  </g>
+
+  <g id="output">
+    <rect class="box" x="400" y="512" width="240" height="60" rx="4"/>
+    <text class="title" x="414" y="537">collect</text>
+    <text class="sub" x="414" y="558">strict extractor</text>
+    <path class="flow" d="M520 572 V594" marker-end="url(#tip)"/>
+
+    <rect class="box strong" x="400" y="596" width="240" height="64" rx="4"/>
+    <text class="title" x="414" y="622">artifact + <tspan class="mono">SHA-256</tspan></text>
+    <text class="sub" x="414" y="644">packaged binary, stored</text>
+  </g>
+
+  <!-- Crossing: the result goes back to the target -->
+  <g id="download">
+    <path class="flow" d="M400 628 H222" marker-end="url(#tip)"/>
+    <text class="sub" x="302" y="618" text-anchor="middle">download</text>
+  </g>
+
+  <!-- Cache short-circuit: an exact repeat never reaches the forge -->
+  <g id="cache">
+    <path class="cold" d="M640 293 H892 V628 H642" marker-end="url(#tip-cold)"/>
+    <text class="cold-label" x="656" y="284">exact repeat: served from cache</text>
+  </g>
+</svg>

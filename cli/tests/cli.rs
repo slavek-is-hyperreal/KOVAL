@@ -1,0 +1,308 @@
+//! Black-box tests of the `koval` binary. stdout is always a pipe here, so
+//! these also cover non-tty detection.
+
+use std::process::{Command, Output};
+
+fn koval(args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    c.args(args)
+        .env_remove("KOVAL_TOKEN")
+        .env_remove("KOVAL_OIDC_ISSUER")
+        .env_remove("KOVAL_OIDC_CLIENT_ID")
+        .env_remove("KOVAL_OIDC_CLIENT_SECRET_FILE")
+        .env_remove("KOVAL_SERVER")
+        .env_remove("KOVAL_OUTPUT")
+        .env_remove("NO_COLOR")
+        .env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json");
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    c.output().expect("run koval")
+}
+
+fn json(o: &Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("stdout is not one JSON doc: {e}\n{}", String::from_utf8_lossy(&o.stdout)))
+}
+
+#[test]
+fn explain_json_document() {
+    let o = koval(&["explain", "KV-A0002", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert_eq!(v["schema"], 1);
+    assert_eq!(v["type"], "explain");
+    assert_eq!(v["exit"], 6);
+}
+
+#[test]
+fn missing_server_is_usage_error_exit_2() {
+    let o = koval(&["job", "list", "--json"], &[("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(2));
+    let v = json(&o);
+    assert_eq!(v["type"], "error");
+    assert_eq!(v["code"], "KV-U0002");
+}
+
+#[test]
+fn missing_token_is_auth_error_exit_6() {
+    let o = koval(&["job", "list", "--json"], &[("KOVAL_SERVER", "http://127.0.0.1:1")]);
+    assert_eq!(o.status.code(), Some(6));
+    assert_eq!(json(&o)["code"], "KV-A0001");
+}
+
+#[test]
+fn unreachable_server_is_infra_exit_10() {
+    let o = koval(&["job", "list", "--json"], &[("KOVAL_SERVER", "http://127.0.0.1:1"), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(10));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-I0002");
+    assert_eq!(v["retryable"], true);
+}
+
+#[test]
+fn plan_is_not_yet_implemented() {
+    let o = koval(&["plan", "https://example.invalid/p.git", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-U0003");
+}
+
+#[test]
+fn bad_flag_in_json_mode_is_json_error_exit_2() {
+    let o = koval(&["--json", "job", "bogus"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-U0001");
+}
+
+#[test]
+fn piped_human_output_has_no_ansi_even_with_color_auto() {
+    let o = koval(&["explain", "KV-A0002"], &[("TERM", "xterm-256color")]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(!o.stdout.contains(&0x1b), "ANSI escape in non-tty output");
+}
+
+#[test]
+fn no_color_env_beats_auto_and_color_always_overrides_it() {
+    let o = koval(&["explain", "KV-A0002", "--color", "auto"], &[("NO_COLOR", "1")]);
+    assert!(!o.stdout.contains(&0x1b));
+    let o = koval(&["explain", "KV-A0002", "--color", "always"], &[("NO_COLOR", "1")]);
+    assert!(o.stdout.contains(&0x1b));
+}
+
+#[test]
+fn koval_output_env_selects_json() {
+    let o = koval(&["version"], &[("KOVAL_OUTPUT", "json")]);
+    assert_eq!(json(&o)["type"], "version");
+}
+
+#[test]
+fn schema_command_is_a_single_json_document() {
+    let o = koval(&["schema", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert!(v["commands"].is_array() && v["errors"].is_array() && v["exit_codes"].is_array());
+}
+
+#[test]
+fn login_in_agent_mode_never_waits_without_a_service_account() {
+    // The issuer points at a closed port: the command must fail on policy,
+    // before any network access, and must return immediately.
+    let env = [("KOVAL_OIDC_ISSUER", "http://127.0.0.1:9/realms/koval")];
+    let o = koval(&["login", "--json"], &env);
+    assert_eq!(o.status.code(), Some(2));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-A0010");
+    // --no-input behaves the same
+    let o = koval(&["login", "--no-input"], &env);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn login_without_issuer_is_a_usage_error() {
+    let o = koval(&["login", "--json"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-U0001");
+}
+
+// ---- issuer discovery and config ----
+
+/// Serves `body` as JSON to every request on a loopback port (until the test ends).
+fn mock_server(body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut s = s;
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn temp_config(name: &str, content: Option<&str>) -> String {
+    let dir = std::env::temp_dir().join(format!("koval-cli-test-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.json");
+    let _ = std::fs::remove_file(&p);
+    if let Some(c) = content {
+        std::fs::write(&p, c).unwrap();
+    }
+    p.to_string_lossy().to_string()
+}
+
+const AUTH_OIDC: &str = r#"{"schema":1,"mode":"oidc","issuer":"http://127.0.0.1:9/realms/koval","audience":"koval-api","cli_client_id":"koval-cli"}"#;
+const AUTH_LEGACY: &str = r#"{"schema":1,"mode":"legacy","issuer":null,"audience":"koval-api","cli_client_id":"koval-cli"}"#;
+const AUTH_HTTP_REMOTE: &str = r#"{"schema":1,"mode":"oidc","issuer":"http://idp.example/realms/koval","audience":"koval-api","cli_client_id":"koval-cli"}"#;
+
+#[test]
+fn set_issuer_validates_stores_and_shows() {
+    let cfg = temp_config("setiss", None);
+    let e = [("KOVAL_CONFIG", cfg.as_str())];
+    let o = koval(&["config", "set-issuer", "http://idp.example/realms/koval", "--json"], &e);
+    assert_eq!(o.status.code(), Some(6));
+    assert_eq!(json(&o)["code"], "KV-A0014");
+    let o = koval(&["config", "set-issuer", "https://idp.example/realms/koval/", "--json"], &e);
+    assert_eq!(o.status.code(), Some(0));
+    let o = koval(&["config", "show", "--json"], &e);
+    let v = json(&o);
+    assert_eq!(v["oidc_issuer"], "https://idp.example/realms/koval");
+    assert_eq!(v["oidc_issuer_source"], "manual");
+    // the environment variable shows as the effective issuer
+    let o = koval(&["config", "show", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/r")]);
+    assert_eq!(json(&o)["oidc_issuer"], "http://127.0.0.1:1/r");
+}
+
+#[test]
+fn login_discovers_issuer_from_server_and_shows_nothing_for_legacy() {
+    let cfg = temp_config("disc", None);
+    let srv = mock_server(AUTH_OIDC);
+    // discovered issuer found -> proceeds to the agent-mode policy refusal
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+    // a legacy server announces no issuer
+    let legacy = mock_server(AUTH_LEGACY);
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", legacy.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-U0001");
+}
+
+#[test]
+fn discovered_plain_http_remote_issuer_is_rejected() {
+    let cfg = temp_config("httpremote", None);
+    let srv = mock_server(AUTH_HTTP_REMOTE);
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0014");
+}
+
+#[test]
+fn explicit_env_and_manual_config_win_over_discovery() {
+    let cfg = temp_config("prec", None);
+    let srv = mock_server(AUTH_HTTP_REMOTE); // would be rejected if it were consulted
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str()), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:9/realms/koval")]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+    let manual = temp_config("prec2", Some(r#"{"oidc_issuer":"http://127.0.0.1:9/realms/koval","oidc_issuer_source":"manual"}"#));
+    let o = koval(&["login", "--json"], &[("KOVAL_CONFIG", manual.as_str()), ("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+}
+
+#[test]
+fn cached_discovered_issuer_mismatch_is_refused_unless_accepted() {
+    let cached = r#"{"oidc_issuer":"https://old.example/realms/koval","oidc_issuer_source":"discovered"}"#;
+    let cfg = temp_config("mismatch", Some(cached));
+    let srv = mock_server(AUTH_OIDC);
+    let env = [("KOVAL_CONFIG", cfg.as_str()), ("KOVAL_SERVER", srv.as_str())];
+    let o = koval(&["login", "--json"], &env);
+    assert_eq!(o.status.code(), Some(6));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-A0015");
+    assert!(v["hint"].as_str().unwrap().contains("--accept-new-issuer"));
+    let o = koval(&["login", "--json", "--accept-new-issuer"], &env);
+    assert_eq!(json(&o)["code"], "KV-A0010");
+}
+
+#[test]
+fn token_restore_and_include_oidc_flags_exist() {
+    let o = koval(&["schema", "--commands"], &[]);
+    let s = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(s.contains("restore") && s.contains("include-oidc") && s.contains("set-issuer") && s.contains("accept-new-issuer"), "{s}");
+}
+
+// ---- job wait rate-limit handling, job list --all, error bodies ----
+
+type Reply = (&'static str, &'static str, &'static str); // status line, extra header, body
+
+/// Replies to successive requests from `script` (the last entry repeats) and
+/// records each request line.
+fn scripted_server(script: Vec<Reply>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for (n, s) in l.incoming().flatten().enumerate() {
+            let mut s = s;
+            let mut buf = [0u8; 4096];
+            let len = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..len]);
+            log.lock().unwrap().push(req.lines().next().unwrap_or("").to_string());
+            let (status, header, body) = script[n.min(script.len() - 1)];
+            let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{header}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+const RATE_LIMITED: Reply = ("429 Too Many Requests", "retry-after: 1\r\n", r#"{"schema":1,"code":"KV-R0001","message":"Rate limit exceeded"}"#);
+const JOB_DONE: Reply = ("200 OK", "", r#"{"status":"done","queued_at":"t0","started_at":"t1","finished_at":"t2","error_msg":null,"position":null,"job_type":"standard","artifact_sha256":"ab"}"#);
+
+#[test]
+fn job_wait_survives_429_and_finishes() {
+    let (srv, seen) = scripted_server(vec![RATE_LIMITED, RATE_LIMITED, JOB_DONE]);
+    let o = koval(&["job", "wait", "j1", "--json", "--interval", "1"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    let last = String::from_utf8_lossy(&o.stdout).lines().last().unwrap().to_string();
+    assert!(last.contains("\"result\""), "{last}");
+}
+
+#[test]
+fn job_wait_deadline_beats_endless_429() {
+    let (srv, _) = scripted_server(vec![RATE_LIMITED]);
+    let o = koval(&["job", "wait", "j1", "--json", "--timeout", "2"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(12));
+    assert_eq!(json(&o)["code"], "KV-I0004");
+}
+
+#[test]
+fn job_wait_default_interval_is_under_default_rate_limit() {
+    let o = koval(&["job", "wait", "--help"], &[]);
+    let s = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(s.contains("[default: 4]"), "{s}");
+}
+
+#[test]
+fn job_list_all_requests_all_jobs() {
+    let (srv, seen) = scripted_server(vec![("200 OK", "", "[]")]);
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    assert_eq!(koval(&["job", "list", "--json"], &env).status.code(), Some(0));
+    assert_eq!(koval(&["job", "list", "--all", "--json"], &env).status.code(), Some(0));
+    let reqs = seen.lock().unwrap().clone();
+    assert!(reqs[0].starts_with("GET /jobs HTTP"), "{reqs:?}");
+    assert!(reqs[1].starts_with("GET /jobs?all=true HTTP"), "{reqs:?}");
+}
+
+#[test]
+fn json_error_body_code_is_preferred() {
+    let (srv, _) = scripted_server(vec![("400 Bad Request", "", r#"{"schema":1,"code":"KV-P0001","message":"flag not allowed"}"#)]);
+    let o = koval(&["job", "status", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(5));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-P0001");
+    assert!(v["message"].as_str().unwrap().contains("flag not allowed"));
+    // Plain-text bodies (proxies, older servers) still map by status.
+    let (srv, _) = scripted_server(vec![("403 Forbidden", "", "nope")]);
+    let o = koval(&["job", "status", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(json(&o)["code"], "KV-A0003");
+}

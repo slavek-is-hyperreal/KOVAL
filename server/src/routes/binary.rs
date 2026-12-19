@@ -2,7 +2,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use std::path::Path as StdPath;
 
@@ -23,20 +23,27 @@ pub async fn binary_handler(
 
     let token_str = match auth_header {
         Some(t) => t,
-        None => return (StatusCode::UNAUTHORIZED, "Missing or invalid authorization header").into_response(),
+        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
     let now = chrono::Utc::now();
     
     // Scoped lock for DB operations
+    let token = {
+        let conn = state.conn.lock().unwrap();
+        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
+            Ok(t) => t,
+            Err(e) => return auth::error_response(&e),
+        }
+    };
+
+    // Only the owning token (or an admin) may see a job; others get the same 404 as for a missing job.
     {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_and_rate_limit(&conn, token_str, now, state.rate_limit_limit) {
-            Ok(_) => {}
-            Err(auth::AuthError::InvalidToken) => return (StatusCode::UNAUTHORIZED, "Invalid token").into_response(),
-            Err(auth::AuthError::InactiveToken) => return (StatusCode::UNAUTHORIZED, "Token is inactive").into_response(),
-            Err(auth::AuthError::RateLimitExceeded) => return (StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded").into_response(),
-            Err(auth::AuthError::DatabaseError(e)) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)).into_response(),
+        match db::job_accessible_to(&conn, &job_id, token.id) {
+            Ok(true) => {}
+            Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact not found for this build job"),
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
         }
     }
 
@@ -48,20 +55,20 @@ pub async fn binary_handler(
 
     let (file_path, _file_size, sha256_hash) = match artifact_info {
         Ok(Some(info)) => info,
-        Ok(None) => return (StatusCode::NOT_FOUND, "Artifact not found for this build job").into_response(),
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)).into_response(),
+        Ok(None) => return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact not found for this build job"),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
     };
 
     // 3. Verify file exists on disk
     let path = StdPath::new(&file_path);
     if !path.exists() {
-        return (StatusCode::NOT_FOUND, "Artifact archive file missing from storage").into_response();
+        return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact archive file missing from storage");
     }
 
     // 4. Read file bytes asynchronously
     let bytes = match tokio::fs::read(path).await {
         Ok(b) => b,
-        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", err)).into_response(),
+        Err(err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", err)),
     };
 
     // 5. Construct headers and response
