@@ -158,7 +158,7 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (16 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix`, plus `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 33). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (18 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix`, plus `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 35). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh

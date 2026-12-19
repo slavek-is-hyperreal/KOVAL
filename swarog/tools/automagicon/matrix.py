@@ -181,7 +181,7 @@ def build(rules, major, version, listing, evidence, tests):
 
 
 def rewritten(rule):
-    return "lowered"
+    return "helper" if "helpers" in rule["replace"] else "lowered"
 
 
 def plan(evidence):
@@ -257,7 +257,7 @@ def render(rules, matrices):
         "| State | Meaning |", "|---|---|",
         "| native | The CPU has the instruction, and the pass keeps it. SWARog does not test these. |",
         "| lowered | The pass replaces it, and an equivalence test proves it on this rung and LLVM (below). |",
-        "| helper | As lowered, through a bitcode helper (`swarog/helpers`). |",
+        "| helper | As lowered, and the rule names a bitcode helper ([helpers.md](helpers.md)). Whether a call uses it depends on its type and target: the FMA helpers serve `double`, and `float` without SSE2. |",
         "| untested | The pass replaces it, but no equivalence test proves it on this rung. |",
         "| opt-in | Refused, unless the user accepts a weaker replacement by its key. Never bit-exact, so never called tested. |",
         "| refused | The build fails: no lowering exists, or a rule forbids one. |", "",

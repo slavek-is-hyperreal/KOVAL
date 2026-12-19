@@ -10,7 +10,7 @@ the equivalence tests.
 |---|---|
 | native | The CPU has the instruction, and the pass keeps it. SWARog does not test these. |
 | lowered | The pass replaces it, and an equivalence test proves it on this rung and LLVM (below). |
-| helper | As lowered, through a bitcode helper (`swarog/helpers`). |
+| helper | As lowered, and the rule names a bitcode helper ([helpers.md](helpers.md)). Whether a call uses it depends on its type and target: the FMA helpers serve `double`, and `float` without SSE2. |
 | untested | The pass replaces it, but no equivalence test proves it on this rung. |
 | opt-in | Refused, unless the user accepts a weaker replacement by its key. Never bit-exact, so never called tested. |
 | refused | The build fails: no lowering exists, or a rule forbids one. |
@@ -28,21 +28,21 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 162 | 0 | 23 | 7 | 1085 | 1472 |
-| 18 | x86-64 | 195 | 184 | 0 | 1 | 7 | 1085 | 1472 |
-| 18 | core2 | 232 | 88 | 0 | 85 | 7 | 1060 | 1472 |
-| 18 | ivybridge | 355 | 116 | 0 | 1 | 6 | 994 | 1472 |
-| 18 | haswell | 447 | 8 | 0 | 18 | 6 | 993 | 1472 |
-| 19 | pentium-m-m32 | 194 | 162 | 0 | 23 | 7 | 1043 | 1429 |
-| 19 | x86-64 | 194 | 184 | 0 | 1 | 7 | 1043 | 1429 |
-| 19 | core2 | 231 | 88 | 0 | 85 | 7 | 1018 | 1429 |
-| 19 | ivybridge | 354 | 116 | 0 | 1 | 6 | 952 | 1429 |
-| 19 | haswell | 446 | 8 | 0 | 18 | 6 | 951 | 1429 |
-| 23 | pentium-m-m32 | 194 | 162 | 0 | 21 | 7 | 1329 | 1713 |
-| 23 | x86-64 | 194 | 182 | 0 | 1 | 7 | 1329 | 1713 |
-| 23 | core2 | 231 | 86 | 0 | 85 | 7 | 1304 | 1713 |
-| 23 | ivybridge | 354 | 114 | 0 | 1 | 6 | 1238 | 1713 |
-| 23 | haswell | 444 | 8 | 0 | 18 | 6 | 1237 | 1713 |
+| 18 | pentium-m-m32 | 195 | 156 | 6 | 23 | 7 | 1085 | 1472 |
+| 18 | x86-64 | 195 | 172 | 12 | 1 | 7 | 1085 | 1472 |
+| 18 | core2 | 232 | 76 | 12 | 85 | 7 | 1060 | 1472 |
+| 18 | ivybridge | 355 | 104 | 12 | 1 | 6 | 994 | 1472 |
+| 18 | haswell | 447 | 2 | 6 | 18 | 6 | 993 | 1472 |
+| 19 | pentium-m-m32 | 194 | 156 | 6 | 23 | 7 | 1043 | 1429 |
+| 19 | x86-64 | 194 | 172 | 12 | 1 | 7 | 1043 | 1429 |
+| 19 | core2 | 231 | 76 | 12 | 85 | 7 | 1018 | 1429 |
+| 19 | ivybridge | 354 | 104 | 12 | 1 | 6 | 952 | 1429 |
+| 19 | haswell | 446 | 2 | 6 | 18 | 6 | 951 | 1429 |
+| 23 | pentium-m-m32 | 194 | 156 | 6 | 21 | 7 | 1329 | 1713 |
+| 23 | x86-64 | 194 | 170 | 12 | 1 | 7 | 1329 | 1713 |
+| 23 | core2 | 231 | 74 | 12 | 85 | 7 | 1304 | 1713 |
+| 23 | ivybridge | 354 | 102 | 12 | 1 | 6 | 1238 | 1713 |
+| 23 | haswell | 444 | 2 | 6 | 18 | 6 | 1237 | 1713 |
 
 Intrinsics that only some of these LLVM majors have:
 
@@ -73,8 +73,8 @@ forms). LLVM majors with the same numbers share a row.
 | crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | untested 4 |
 | crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | untested 1 |
 | crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | untested 1 |
-| fma | `avx512f` | 18, 19, 23 | untested 6 | lowered 6 | lowered 6 | lowered 6 | lowered 6 |
-| fma | `fma` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | lowered 6 | native 6 |
+| fma | `avx512f` | 18, 19, 23 | untested 6 | helper 6 | helper 6 | helper 6 | helper 6 |
+| fma | `fma` | 18, 19, 23 | helper 6 | helper 6 | helper 6 | helper 6 | native 6 |
 | sse | `crc32` | 18, 19, 23 | lowered 3, untested 1 | lowered 4 | lowered 4 | native 4 | native 4 |
 | sse | `mmx+ssse3` | 18, 19, 23 | refused 1 | refused 1 | native 1 | native 1 | native 1 |
 | sse | `sse` | 18, 19, 23 | native 32, lowered 2 | native 32, lowered 2 | native 32, lowered 2 | native 34 | native 34 |

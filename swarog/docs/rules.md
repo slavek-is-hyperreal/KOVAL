@@ -41,7 +41,7 @@ second definition of the format.
 | `requires_narrow` | Optional: replaces `requires` for the 128 and 256-bit forms of a name (suffix `.128`/`.256`, else the first vector type in the name). Used by AVX-512 families, whose narrow forms need AVX512VL or have a VEX twin. |
 | `requires_operand` | Optional: a C++ function that asks for one more feature depending on an immediate (`sseCmpPredicate`: compare predicates 8 to 31 need AVX). |
 | `action` | What to do when the target lacks the feature, see below. |
-| `replace` | `function` and its `args`. |
+| `replace` | The C++ `function`, its `args`, and `helpers`: the bitcode helpers it may link ([helpers.md](helpers.md)). |
 | `opt_in` | `key` (for `-swarog-allow`, `SWAROG_ALLOW` and `[swarog] allow` in `koval.toml`) and `reason`, printed in every warning. |
 | `reason` | Printed in the error; only for action `error`. |
 | `oracle` | Tests that prove the replacement, as `<group>` or `<group>/<equivalence test>` of `test/run-tests.sh`. |

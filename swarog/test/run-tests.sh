@@ -10,7 +10,7 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix
 #   SWAROG_MATRIX_UPDATE=1  the group matrix writes the support matrix instead of checking it
 #
 # Test groups are data driven. To add a stage, add a group function and one
@@ -33,7 +33,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -995,6 +995,46 @@ EOS
   else bad "fp/vcvtps2ph imm 1/4 build for core2" "$(head -c 300 $B/ph.err)"; fi
 }
 
+# ---------------------------------------------------------------- helpers group
+# Bitcode helpers (docs/helpers.md): what the pass links into a program. That their results are
+# right is checked by the equivalence groups of the rules that name them (fp).
+run_helpers() {
+  echo "== helpers: bitcode helpers linked into the program"
+  local B="$WORK/helpers" c cpu lvl extra o; mkdir -p "$B"
+  cat > "$B/h.c" <<'EOS'
+double swarog_fma_f64(double a, double b, double c) { return a - b - c; } /* the program's own */
+double use_f64(double a, double b, double c) { return __builtin_fma(a, b, c) + swarog_fma_f64(a, b, c); }
+EOS
+  echo 'float use_f32(float a, float b, float c) { return __builtin_fmaf(a, b, c); }' > "$B/f.c"
+  for c in core2:core2 x86-64:x86-64 ivybridge:ivb pentium-m:pentium-m; do
+    cpu=${c%%:*}; lvl=${c##*:}; extra=""; [ $cpu = pentium-m ] && extra="-m32"
+    for o in O0 O2; do
+      if ! swarog_cc $cpu "" -$o -g -mfma -ffreestanding $extra -c "$B/h.c" -o "$B/$cpu.$o.o" 2> "$B/err"; then
+        bad "helpers/$cpu -$o build" "$(head -c 300 "$B/err")"; continue; fi
+      check "helpers/$cpu -$o: no undefined symbol (no libcall), check-isa" bash -c "! nm -u $B/$cpu.$o.o | grep -v _GLOBAL_OFFSET_TABLE_ && $CHECKISA $B/$cpu.$o.o $lvl"
+    done
+    $CLANG -O2 -g -mfma -ffreestanding $extra -S -emit-llvm "$B/h.c" -o "$B/h.ll"
+    SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,verify' "$B/h.ll" -S -o "$B/$cpu.ll" 2> "$B/err"
+    # the functions it defines: the two of the program and the helper; the attributes of the helper
+    # are the two of the C++ helpers (nounwind, memory(none)) and the CPU and features of the target
+    check "helpers/$cpu: one internal function, attributes of the target only" python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+assert re.findall(r"^define .*?@([\w.]+)", t, re.M) == ["swarog_fma_f64", "use_f64", "swarog.fma.f64"], "functions"
+d = re.search(r"^define internal double @swarog\.fma\.f64\(double %\S+, double %\S+, double %\S+\) #(\d+) \{$", t, re.M)
+a = re.search(r"^attributes #%s = \{ (.*) \}$" % d.group(1), t, re.M).group(1)
+assert a == "nounwind memory(none) \"target-cpu\"=\"%s\" \"target-features\"" % sys.argv[2], a
+assert "rustc" not in t and "probe-stack" not in t
+' "$B/$cpu.ll" $cpu
+  done
+  # linked only when a lowering uses it
+  $CLANG -O2 -mfma -S -emit-llvm "$B/f.c" -o "$B/f.ll"
+  SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/f.ll" -S -o "$B/f.odd.ll"
+  check "helpers/f32 FMA with SSE2 needs none: none linked" bash -c "test -s $B/f.odd.ll && ! grep -q '@swarog' $B/f.odd.ll"
+  SWAROG_FMA_IMPL=int SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/f.ll" -S -o "$B/f.int.ll"
+  check "helpers/integer f32 FMA: only swarog.fma.f32 linked" bash -c "[ \"\$(grep -o '^define .*@swarog[a-z0-9.]*' $B/f.int.ll)\" = 'define internal float @swarog.fma.f32' ]"
+}
+
 # ---------------------------------------------------------------- matrix group
 # The committed support matrix must be what this plugin and the equivalence groups above (same
 # WORK directory) give. Without SDE there are no results: rules, rungs and decisions only.
@@ -1015,7 +1055,7 @@ for g in $GROUPS_RUN; do
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
-    crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; matrix) run_matrix ;;
+    crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

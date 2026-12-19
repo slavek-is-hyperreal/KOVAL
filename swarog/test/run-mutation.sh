@@ -8,6 +8,7 @@
 #  ...
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
+#  27, 34, 35. change the bitcode helpers or how they are linked -> the fp and helpers tests must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
 set -u
@@ -21,6 +22,18 @@ mkdir -p "$WORK"; cd "$WORK" || exit 2
 fail=0
 ALLF="-msse4.2 -mbmi -mbmi2 -mavx2 -mfma -maes -mpopcnt -mlzcnt -mmovbe -mpclmul -mf16c"
 $CLANG -O2 $ALLF -S -emit-llvm "$HERE/feat_strip.c" -o fs.ll
+
+# ---- plugins built from a changed copy of rules/ or helpers/src ------------------------------------
+# build_mutant <name> <file> <sed expression>: sets MUTANT to the plugin
+build_mutant() {
+  local d=$WORK/$1 v=SWAROG_RULES_DIR; [ "$(dirname "$2")" = helpers/src ] && v=SWAROG_HELPERS_DIR
+  mkdir -p "$d/src"; cp "$ROOT/$(dirname "$2")"/* "$d/src/"
+  sed -i "$3" "$d/src/$(basename "$2")"
+  if cmp -s "$ROOT/$2" "$d/src/$(basename "$2")"; then echo "the mutation did not change $2"; fail=1; return 1; fi
+  if ! cmake -S "$ROOT" -B "$d/build" -DLLVM_DIR="$("$LLVM_CONFIG" --cmakedir)" ${RUSTC:+-DSWAROG_HELPER_RUSTC="$RUSTC"} "-D$v=$d/src" > "$d/build.log" 2>&1 ||
+     ! cmake --build "$d/build" >> "$d/build.log" 2>&1; then echo "mutant build FAILED"; tail -5 "$d/build.log"; fail=1; return 1; fi
+  MUTANT=$d/build/SWARogLower-llvm$LLVM_MAJOR.so
+}
 
 lower() { # extra opt flags...
   SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" fs.ll -o fs.bc 2> /dev/null &&
@@ -254,7 +267,8 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   echo "== mutation 26: FMA invalid result is the positive default NaN"
   expect_fmut "fma default nan" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=4
   echo "== mutation 27: exact FMA helper loses the sticky bit (rounding of the fused result)"
-  expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=5
+  if build_mutant helpers27 helpers/src/fma.rs 's/^\( *let lost = \).*/\1false;/'; then
+    PLUGIN=$MUTANT expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$'; fi
   # f32 FMA by rounding to odd in double (default for f32 on core2: SSE2); f64 stays integer
   FMAT32='^(fm|fnm|contract)[a-z]*_(ps|ps256|ss)$'
   echo "== mutation 28: f32 round-to-odd FMA without the odd fix-up (double rounding)"
@@ -267,20 +281,10 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
 else echo "== mutations 19-30 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
-# ---- rule files: a plugin built from a changed copy of rules/ ------------------------------------
-# build_mutant <name> <file> <sed expression>: sets MUTANT to the plugin
-build_mutant() {
-  local d=$WORK/$1; mkdir -p "$d/rules"; cp "$ROOT"/rules/*.automagicon "$d/rules/"
-  sed -i "$3" "$d/rules/$2"
-  if cmp -s "$ROOT/rules/$2" "$d/rules/$2"; then echo "the mutation did not change $2"; fail=1; return 1; fi
-  if ! cmake -S "$ROOT" -B "$d/build" -DLLVM_DIR="$("$LLVM_CONFIG" --cmakedir)" -DSWAROG_RULES_DIR="$d/rules" > "$d/build.log" 2>&1 ||
-     ! cmake --build "$d/build" >> "$d/build.log" 2>&1; then echo "mutant build FAILED"; tail -5 "$d/build.log"; fail=1; return 1; fi
-  MUTANT=$d/build/SWARogLower-llvm$LLVM_MAJOR.so
-}
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
 [ -z "$(table_fails "$PLUGIN" control)" ] && echo "control: test group table passes (ok)" || { echo "control FAILED"; fail=1; }
-if build_mutant rules31 sse.automagicon 's/"requires": "crc32"/"requires": "sse4.2"/'; then
+if build_mutant rules31 rules/sse.automagicon 's/"requires": "crc32"/"requires": "sse4.2"/'; then
   m31=$(table_fails "$MUTANT" mutant)
   if [ "$(echo "$m31" | grep -c -E '^table/(feature sse42.crc32.32.8 |crc32 on [+]sse4.2 without [+]crc32)')" = 2 ] && [ "$(echo "$m31" | wc -l)" = 2 ]; then
     echo "detected by test group table:"; echo "$m31" | sed 's/^/  /'
@@ -288,20 +292,41 @@ if build_mutant rules31 sse.automagicon 's/"requires": "crc32"/"requires": "sse4
   echo "== mutation 33: the plugin of mutation 31 against the committed support matrix"
   check_matrix() { python3 -I "$ROOT/tools/automagicon/matrix.py" --rules "$1" check --llvm "$LLVM_MAJOR" --opt "$OPT" --plugin "$2"; }
   if check_matrix "$ROOT/rules" "$PLUGIN" > m33.txt 2>&1; then echo "control: the matrix is up to date (ok)"; else echo "control FAILED: $(tail -3 m33.txt)"; fail=1; fi
-  if check_matrix "$(dirname "$MUTANT")/../rules" "$MUTANT" > m33.txt 2>&1; then echo "MUTATION NOT DETECTED"; fail=1
+  if check_matrix "$(dirname "$MUTANT")/../src" "$MUTANT" > m33.txt 2>&1; then echo "MUTATION NOT DETECTED"; fail=1
   elif [ "$(grep -c '^stale: llvm.x86.sse42.crc32.*requires: committed "crc32", now "sse4.2"' m33.txt)" = 4 ]; then echo "detected: $(head -1 m33.txt)"
   else echo "UNEXPECTED output of the matrix check: $(head -3 m33.txt)"; fail=1; fi
 fi
 if [ $CHK = 1 ]; then
   echo "== mutation 32: rule file with a swapped signedness argument (sse41.packusdw saturates as signed)"
   if mutate_equiv sse41m sse41_equiv.c; then echo "control: lowered SSE4.1 equals the oracle (ok)"; else echo "control FAILED"; fail=1; fi
-  if build_mutant rules32 sse.automagicon '/"id": "sse41.packusdw"/,/"oracle"/s/"saturation": "unsigned"/"saturation": "signed"/'; then
+  if build_mutant rules32 rules/sse.automagicon '/"id": "sse41.packusdw"/,/"oracle"/s/"saturation": "unsigned"/"saturation": "signed"/'; then
     PLUGIN=$MUTANT mutate_equiv sse41m sse41_equiv.c; rc=$?
     m32=$(diff sse41m.oracle.out sse41m.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     if [ $rc = 1 ] && [ "$m32" = "packus_epi32 " ]; then echo "detected: differing tests: $m32"
     else echo "MUTATION NOT DETECTED, or unexpected set of differing tests (exit $rc): $m32"; fail=1; fi
   fi
 else echo "== mutation 32 SKIPPED (no SSE4.2 oracle: set SDE or run on an SSE4.2 host)"; fi
+
+helpers_fail() { PLUGIN=$1 WORK=$WORK/helpers-$2 GROUPS_RUN=helpers "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(helpers\/.*[^ ]\)  *FAIL.*/\1/p'; }
+echo "== mutation 34: helpers linked with the attributes of the Rust build, compiled for Haswell"
+if [ -z "$(helpers_fail "$PLUGIN" control)" ]; then echo "control: test group helpers passes (ok)"; else echo "control FAILED"; fail=1; fi
+# the pass drops the attributes when it links a helper; the flag leaves them in place
+printf '%s\n' 'double use_f64(double a, double b, double c) { return __builtin_fma(a, b, c); }' > hm.c
+$CLANG -O2 -mfma -S -emit-llvm hm.c -o hm.ll
+if build_mutant helpers34 helpers/src/fma.rs 's/^\( *\)#\[no_mangle\]/\1#[no_mangle] #[target_feature(enable = "bmi2,avx2")]/; s/pub extern "C" fn/pub unsafe extern "C" fn/'; then
+  hm() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$MUTANT" -passes=swarog-lower "$@" hm.ll -S -o hm.core2.ll && ! grep -q -E 'bmi2|avx2|probe-stack' hm.core2.ll; }
+  if hm; then echo "control: the pass removes the target features of a helper (ok)"; else echo "control FAILED"; fail=1; fi
+  if hm -swarog-debug-keep-helper-attributes; then echo "MUTATION NOT DETECTED"; fail=1
+  else echo "detected: $(grep -o -m1 'attributes .*' <(grep -E 'bmi2|avx2|probe-stack' hm.core2.ll) | cut -c1-100)"; fi
+fi
+echo "== mutation 35: a helper that calls another function; a rule that does not name its helper"
+refused() { ! SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$MUTANT" -passes=swarog-lower hm.ll -o /dev/null 2> hm.err && grep -q "$1" hm.err; }
+if build_mutant helpers35 helpers/src/fma.rs 's/a \* b + c$/unsafe { extern "C" { fn abort() -> !; } abort() }/'; then
+  if refused 'swarog: helper fma_f64: calls abort'; then echo "detected: $(grep -m1 'swarog: helper' hm.err)"; else echo "MUTATION NOT DETECTED (external call)"; fail=1; fi
+fi
+if build_mutant rules35 rules/fma.automagicon 's/"fma_f32", "fma_f64"/"fma_f32"/'; then
+  if refused 'swarog: helper fma_f64: not named by rule generic.fma'; then echo "detected: $(grep -m1 'swarog: helper' hm.err)"; else echo "MUTATION NOT DETECTED (rule)"; fail=1; fi
+fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

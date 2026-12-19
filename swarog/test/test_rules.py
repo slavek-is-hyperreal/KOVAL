@@ -127,6 +127,8 @@ class Synthetic(WithFiles):
         self.refused(rep(function="lowerPack", args={"saturation": True}), "true is not one of")
         self.refused(rep(function="lowerNop", args={"x": 1}), "lowerNop has no argument 'x'")
         self.refused(rep(function="lowerPsign", args={"split128": "llvm.fma"}), "split128 must be an llvm.x86")
+        self.refused(rep(function="lowerNop", helpers=[]), "replace.helpers: is empty")
+        self.refused(rep(function="lowerNop", helpers=["fma-f64"]), "helpers.0.: .* does not match")
         self.refused(self.rules(edit(LOWER, requires_operand="f")), "requires_operand: unknown function 'f'")
 
     def test_action_fields(self):
@@ -155,6 +157,15 @@ class Synthetic(WithFiles):
     def test_unknown_oracle(self):
         p = self.rules(edit(LOWER, oracle=["equiv/avx3"]))
         self.refused(p, "rule 'a.lower': oracle 'equiv/avx3' is not a test of run-tests.sh", "check", "--tests", TESTS)
+
+    def test_helpers(self):
+        def use(*names):
+            return self.rules(edit(LOWER, replace={"function": "lowerFmaGeneric", "helpers": list(names)}))
+        r = self.run_tool("generate", "--llvm", "19", use("fma_f32", "fma_f64"))
+        self.assertIn('return lowerFmaGeneric(X); }, "fma_f32,fma_f64"}', r.stdout)
+        self.assertEqual(self.run_tool("check", "--tests", TESTS, use("fma_f32", "fma_f64")).returncode, 0)
+        self.refused(use("fma_f32", "fma_f16"), "rule 'a.lower': helper 'fma_f16' is not defined in helpers/src", "check", "--tests", TESTS)
+        self.refused(use("fma_f32"), "helpers/src: no rule names fma_f64", "check", "--tests", TESTS)
 
     def test_cover(self):
         ll = self.write("%r = call <4 x i64> @llvm.x86.a.pack(<4 x i64> %a)\n"

@@ -47,7 +47,31 @@ add_custom_command(
   COMMENT "Compiling the rule files for LLVM ${LLVM_VERSION_MAJOR}"
   VERBATIM)
 
-add_library(SWARogLower MODULE lib/SWARogLower.cpp "${SWAROG_GEN}/SWARogRules.inc")
+# Helpers: helpers/src compiled to LLVM bitcode and embedded (docs/helpers.md). rustc's LLVM must
+# be the plugin's major (one Rust release line per major) or older, never newer.
+find_program(SWAROG_HELPER_RUSTC rustc DOC "rustc for the bitcode helpers, with LLVM ${LLVM_VERSION_MAJOR} or older")
+if(NOT SWAROG_HELPER_RUSTC)
+  message(FATAL_ERROR "SWARog: no rustc for the bitcode helpers; set SWAROG_HELPER_RUSTC (docs/helpers.md)")
+endif()
+execute_process(COMMAND "${SWAROG_HELPER_RUSTC}" -vV OUTPUT_VARIABLE rustc_version)
+if(NOT rustc_version MATCHES "LLVM version: ${LLVM_VERSION_MAJOR}\\.")
+  string(REGEX MATCH "release: [^\n]*\nLLVM version: [^\n]*" rustc_version "${rustc_version}")
+  string(REPLACE "\n" ", " rustc_version "${rustc_version}")
+  message(WARNING "SWARog: the helpers are not built by a Rust release on LLVM ${LLVM_VERSION_MAJOR} (${rustc_version})")
+endif()
+set(SWAROG_HELPERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/helpers/src" CACHE PATH
+    "directory of the helper sources (other than the default: mutation tests only)")
+file(GLOB SWAROG_HELPERS CONFIGURE_DEPENDS "${SWAROG_HELPERS_DIR}/*.rs")
+set(SWAROG_HELPERS_PY "${CMAKE_CURRENT_SOURCE_DIR}/tools/automagicon/helpers.py")
+add_custom_command(
+  OUTPUT "${SWAROG_GEN}/SWARogHelpers.inc"
+  COMMAND Python3::Interpreter -I "${SWAROG_HELPERS_PY}" --rustc "${SWAROG_HELPER_RUSTC}"
+          --llvm ${LLVM_VERSION_MAJOR} --source "${SWAROG_HELPERS_DIR}/lib.rs" -o "${SWAROG_GEN}/SWARogHelpers.inc"
+  DEPENDS ${SWAROG_HELPERS} "${SWAROG_HELPERS_PY}"
+  COMMENT "Compiling the helpers to bitcode for LLVM ${LLVM_VERSION_MAJOR}"
+  VERBATIM)
+
+add_library(SWARogLower MODULE lib/SWARogLower.cpp "${SWAROG_GEN}/SWARogRules.inc" "${SWAROG_GEN}/SWARogHelpers.inc")
 target_include_directories(SWARogLower PRIVATE "${SWAROG_GEN}")
 set_target_properties(SWARogLower PROPERTIES PREFIX ""
                       OUTPUT_NAME "SWARogLower-llvm${LLVM_VERSION_MAJOR}")
@@ -68,7 +92,7 @@ enable_testing()
 set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
 set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}"
     "LLVM_BIN=${SWAROG_LLVM_BIN}" "LLVM_MAJOR=${LLVM_VERSION_MAJOR}")
-foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp matrix)
+foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix)
   add_test(NAME swarog-${g}
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
@@ -78,5 +102,9 @@ set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;
 add_test(NAME swarog-rules
          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_rules.py)
 add_test(NAME swarog-mutation
-         COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV}
+         COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} "RUSTC=${SWAROG_HELPER_RUSTC}"
                  ${CMAKE_CURRENT_SOURCE_DIR}/test/run-mutation.sh)
+# the helpers as ordinary Rust code, against the fma of libm
+add_test(NAME swarog-helpers-rust
+         COMMAND sh -euc "\"$1\" --edition 2021 -O --test \"$2/lib.rs\" -o helpers-tests && ./helpers-tests -q" sh
+                 ${SWAROG_HELPER_RUSTC} ${CMAKE_CURRENT_SOURCE_DIR}/helpers/src)
