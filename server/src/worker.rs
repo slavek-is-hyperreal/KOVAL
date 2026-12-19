@@ -191,6 +191,34 @@ pub fn process_job(
     };
     let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
 
+    // 4.5. Time-travel test (`[time_travel]`): validated here, before any VM
+    // starts. It needs the VM (the guest clock is set, never the host's) and
+    // a target the VM can execute. Instrumented PGO builds are not run.
+    let time_travel = {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        match crate::timetravel::parse_policy(&raw) {
+            Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
+            Ok(Some(p)) => {
+                if !in_vm {
+                    return fail_job(&format!(
+                        "{}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev",
+                        crate::timetravel::CODE_FAILED
+                    ));
+                }
+                if let Err(e) = crate::timetravel::check_runnable(job.target.as_deref()) {
+                    return fail_job(&e);
+                }
+                Some(p)
+            }
+            Ok(None) => None,
+            Err(e) => return fail_job(&e),
+        }
+    };
+    let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+
     // 5. Detect the project and determine build mode
     let (backend, detection) = match crate::backend::select(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
         Ok(x) => x,
@@ -356,6 +384,7 @@ pub fn process_job(
             package: job.package.as_deref(),
             cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
             submodules: submodules_cache.as_str(),
+            time_travel: time_travel_cache.as_str(),
         };
         crate::cache::compute_cache_key(&input)
     };
@@ -406,10 +435,11 @@ pub fn process_job(
             hardware_json: normalized_hw.as_deref(),
             archive: artifacts_dir.join(&archive_name),
             timeout_secs,
+            time_travel: time_travel.as_ref(),
         };
         match build_in_vm(&vm_cfg, &vm) {
-            Ok((p, meta)) => {
-                build_metadata = metadata_json(meta.as_ref(), &submodules);
+            Ok((p, meta, tt)) => {
+                build_metadata = metadata_json(meta.as_ref(), &submodules, tt.as_ref());
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -436,7 +466,7 @@ pub fn process_job(
         };
         match backend.build(&request) {
             Ok(out) => {
-                build_metadata = metadata_json(None, &submodules);
+                build_metadata = metadata_json(None, &submodules, None);
                 out.archive_path
             }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
@@ -456,9 +486,14 @@ pub fn process_job(
 
 /// The job's build metadata document (`GET /build/{id}/status`, field
 /// `build_metadata`): the SWARog part (C/C++ builds) and the fetched
-/// submodules (`source.submodules`, only when there are any).
-fn metadata_json(m: Option<&crate::swarog::Metadata>, submodules: &[crate::submodules::SubmoduleInfo]) -> Option<String> {
-    if m.is_none() && submodules.is_empty() {
+/// submodules (`source.submodules`, only when there are any) and the
+/// time-travel report (`time_travel`, only with `[time_travel]`).
+fn metadata_json(
+    m: Option<&crate::swarog::Metadata>,
+    submodules: &[crate::submodules::SubmoduleInfo],
+    time_travel: Option<&crate::timetravel::Report>,
+) -> Option<String> {
+    if m.is_none() && submodules.is_empty() && time_travel.is_none() {
         return None;
     }
     let mut doc = serde_json::json!({ "schema": 1 });
@@ -467,6 +502,9 @@ fn metadata_json(m: Option<&crate::swarog::Metadata>, submodules: &[crate::submo
     }
     if !submodules.is_empty() {
         doc["source"] = serde_json::json!({ "submodules": submodules });
+    }
+    if let Some(t) = time_travel {
+        doc["time_travel"] = serde_json::json!(t);
     }
     Some(doc.to_string())
 }
@@ -505,11 +543,26 @@ struct VmJob<'a> {
     hardware_json: Option<&'a str>,
     archive: PathBuf,
     timeout_secs: u64,
+    /// `[time_travel]` test run in the VM after the build, if any.
+    time_travel: Option<&'a crate::timetravel::Policy>,
+}
+
+/// A packaged VM build: the archive, the SWARog metadata (C/C++ on x86) and
+/// the time-travel report (with `[time_travel]`).
+type VmBuilt = (PathBuf, Option<crate::swarog::Metadata>, Option<crate::timetravel::Report>);
+
+/// The time-travel report of a successful VM run, read from its returned
+/// outputs; `Err` fails the job (`KV-B0007`/`KV-B0008`, see `timetravel`).
+fn time_travel_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::timetravel::Report>, String> {
+    match v.time_travel {
+        Some(p) => crate::timetravel::report_from_outputs(p, out_dir).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Vendors dependencies (fetch phase), builds in a microVM and packages the
 /// returned artifacts. Every path handed to the guest is a guest path.
-fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<(PathBuf, Option<crate::swarog::Metadata>), String> {
+fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
     use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, BuildMode};
     use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
 
@@ -581,6 +634,7 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<(PathBuf, Opti
             collect,
             target: v.job.target.as_deref(),
             timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
         },
     );
     let work = cfg.jobs_dir.join(&v.job.id).with_extension("work");
@@ -594,10 +648,11 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<(PathBuf, Opti
                 truncate_stderr(&res.guest_log)
             ));
         }
-        package_outputs(&res.out_dir, &v.archive)
+        let tt = time_travel_report(v, &res.out_dir)?;
+        package_outputs(&res.out_dir, &v.archive).map(|p| (p, tt))
     });
     std::fs::remove_dir_all(&work).ok();
-    result.map(|p| (p, None))
+    result.map(|(p, tt)| (p, None, tt))
 }
 
 /// C/C++ build in a microVM: no fetch phase (the guest has no network, the
@@ -611,16 +666,17 @@ fn build_c_in_vm(
     cfg: &crate::sandbox::Config,
     v: &VmJob,
     c: &crate::backend::c::CDetection,
-) -> Result<(PathBuf, Option<crate::swarog::Metadata>), String> {
+) -> Result<VmBuilt, String> {
     use crate::swarog::{self, Enable, OnViolation};
     let plan = match v.swarog {
         Some(p) if p.scan => p,
         // SWARog off or not an x86 target: the build as before.
         _ => {
             let run = run_c_in_vm(cfg, v, c, &v.job.id, false)?;
-            let r = package_outputs(&run.out_dir, &v.archive);
+            let r = time_travel_report(v, &run.out_dir)
+                .and_then(|tt| package_outputs(&run.out_dir, &v.archive).map(|p| (p, None, tt)));
             run.cleanup();
-            return r.map(|p| (p, None));
+            return r;
         }
     };
     let flags = &v.job.hardware.cpu.flags;
@@ -737,6 +793,7 @@ fn build_c_in_vm(
         s.cleanup();
     }
     let result = (|| {
+        let tt = time_travel_report(v, &chosen.out_dir)?;
         if meta.applied {
             let f = chosen.out_dir.join("koval-swarog.json");
             if f.exists() {
@@ -746,10 +803,10 @@ fn build_c_in_vm(
                 .map_err(|e| e.to_string())?;
             std::fs::write(&f, text).map_err(|e| format!("write SWARog metadata: {}", e))?;
         }
-        package_outputs(&chosen.out_dir, &v.archive)
+        package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt))
     })();
     chosen.cleanup();
-    result.map(|p| (p, Some(meta)))
+    result.map(|(p, tt)| (p, Some(meta), tt))
 }
 
 /// Outputs of one C/C++ VM run (removed by `cleanup`).
@@ -828,6 +885,7 @@ fn run_c_in_vm(
             collect,
             target: None,
             timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
         },
     );
     let work = cfg.jobs_dir.join(vm_id).with_extension("work");
@@ -1563,6 +1621,7 @@ mod tests {
             hardware_json: Some("{}"),
             archive: archive.clone(),
             timeout_secs: 900,
+            time_travel: None,
         };
         let out = build_in_vm(&cfg, &v).expect("sandboxed build").0;
         assert_eq!(out, archive);
@@ -1690,6 +1749,7 @@ fn main() {
             hardware_json: Some("{}"),
             archive: archive.clone(),
             timeout_secs: 900,
+            time_travel: None,
         };
         build_in_vm(&cfg, &v).expect("sandboxed build");
         let x = root.join("x");
@@ -1798,6 +1858,7 @@ fn main() {
                 hardware_json: Some("{}"),
                 archive: archive.clone(),
                 timeout_secs: 900,
+                time_travel: None,
             };
             let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
             assert_eq!(out, archive);
@@ -1817,6 +1878,137 @@ fn main() {
             if let (Ok(keep), "simd_demo") = (std::env::var("KOVAL_TEST_KEEP_C_BINARY"), prog) {
                 std::fs::copy(x.join(prog), keep).unwrap();
             }
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `metadata_json` carries the time-travel report under `time_travel`,
+    /// also for Rust builds without SWARog metadata or submodules.
+    #[test]
+    fn test_metadata_json_includes_time_travel() {
+        assert_eq!(metadata_json(None, &[], None), None);
+        let p = crate::timetravel::parse_policy("[time_travel]\nrun = [\"t\"]\n").unwrap().unwrap();
+        let ok = [crate::timetravel::Reported::Exit(0); 3];
+        let (r, e) = crate::timetravel::evaluate(&p, &ok);
+        assert!(e.is_none());
+        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], r.as_ref()).unwrap()).unwrap();
+        assert_eq!(doc["schema"], 1);
+        assert_eq!(doc["time_travel"]["verdict"], "pass");
+        assert_eq!(doc["time_travel"]["instants"][0]["at"], "2038-01-19T03:14:00Z");
+        assert!(doc.get("swarog").is_none());
+    }
+
+    /// Time-travel test end to end in a real microVM (direct-dev launcher):
+    /// the make-y2038 fixture stores time(NULL) in an int32_t. It must pass
+    /// at the real time and at "y2038" (03:14:00) and fail at "y2038-after"
+    /// (03:15:00), which proves the guest clock was really set. No network.
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image>
+    /// KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_time_travel_c_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_tt_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-y2038");
+        let (_, detection) = crate::backend::select(&src, Some("y2038check"), None).unwrap();
+        // The fixture's own koval.toml (on_failure = "error"), then variants.
+        let fixture_toml = std::fs::read_to_string(src.join("koval.toml")).unwrap();
+        let warn_toml = fixture_toml.replace("on_failure = \"error\"", "on_failure = \"warn\"");
+        let pass_toml = "[time_travel]\nrun = [\"y2038check\"]\nat = [\"y2038\", \"2030-01-01T00:00:00Z\"]\n";
+        // (name, koval.toml, expected verdict or error code)
+        let cases: [(&str, &str, &str); 3] = [
+            ("error", &fixture_toml, "KV-B0007"),
+            ("warn", &warn_toml, "clock_dependent_failure"),
+            ("pass", pass_toml, "pass"),
+        ];
+        // The "warn" case also takes the default path of x86 jobs (ISA scan).
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let plan = crate::swarog::plan(
+            crate::swarog::parse_policy("").unwrap(),
+            &hardware,
+            None,
+            &HashMap::new(),
+            None,
+        );
+        assert!(plan.scan);
+        for (name, toml_text, want) in cases {
+            let policy = crate::timetravel::parse_policy(toml_text).unwrap().expect("[time_travel]");
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/y2038".to_string(),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: Some("y2038check".to_string()),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+            };
+            let build_config = forge::BuildConfig::default();
+            let archive = root.join(format!("{}.tar.gz", name));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &root.join(format!("meta-{}", name)),
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &Default::default(),
+                swarog: (name == "warn").then_some(&plan),
+                cmake_args: &[],
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+                time_travel: Some(&policy),
+            };
+            let res = build_in_vm(&cfg, &v);
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            let tt_log: Vec<&str> = log.lines().filter(|l| l.starts_with("time-travel:") || l.starts_with("now=")).collect();
+            eprintln!("[{}] guest log:\n  {}", name, tt_log.join("\n  "));
+            if name == "error" {
+                let e = res.expect_err("a clock-dependent failure fails the job under on_failure = error");
+                eprintln!("[{}] error: {}", name, e);
+                assert!(e.starts_with(want), "{}", e);
+                assert!(e.contains("y2038-after (2038-01-19T03:15:00Z): exit status 1"), "{}", e);
+                assert!(log.contains("time does not fit in int32_t"), "{}", log);
+                continue;
+            }
+            let (out, meta, tt) = res.expect("sandboxed build");
+            let report = tt.expect("time-travel report");
+            eprintln!("[{}] report: {}", name, serde_json::to_string(&report).unwrap());
+            assert_eq!(report.verdict, want, "{:?}", report);
+            assert!(report.baseline.passed(), "{:?}", report);
+            assert!(report.instants[0].passed(), "y2038 (03:14:00) is before the overflow: {:?}", report);
+            assert_eq!(meta.is_some(), name == "warn", "ISA scan metadata");
+            if name == "warn" {
+                assert_eq!(report.instants[1].exit_status, 1, "{:?}", report);
+                assert!(report.warnings[0].starts_with("KV-B0007"), "{:?}", report.warnings);
+            } else {
+                assert!(report.instants.iter().all(|r| r.passed()), "{:?}", report);
+            }
+            // Only the program is in the artifact, never the results directory.
+            let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "y2038check");
         }
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1918,6 +2110,7 @@ fn main() {
                 hardware_json: Some("{}"),
                 archive: archive.clone(),
                 timeout_secs: 900,
+                time_travel: None,
             };
             let res = build_in_vm(&cfg, &v);
             if !ok {
@@ -1927,7 +2120,7 @@ fn main() {
                 assert!(e.contains("vp") && e.contains("CC"), "{}", e);
                 continue;
             }
-            let (out, meta) = res.expect("sandboxed build");
+            let (out, meta, _) = res.expect("sandboxed build");
             let x = root.join(format!("x-{}", name));
             std::fs::create_dir_all(&x).unwrap();
             Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();
