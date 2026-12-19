@@ -6,7 +6,7 @@
   automagicon.py generate --llvm <major> [-o <out.inc>] <file>...
       C++ tables for one LLVM major, included by lib/SWARogLower.cpp
   automagicon.py check --tests <run-tests.sh> <file>...
-      all checks of 'generate', and every oracle must name an existing test
+      all checks of 'generate'; every oracle must name an existing test, every helper a function in helpers/src
   automagicon.py cover --llvm <major> --oracle <name> --ir <file.ll> <file>...
       every intrinsic whose rule names this oracle must be called in the IR of the oracle's program
 
@@ -57,7 +57,7 @@ FUNCTIONS.update({
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
 SPLIT_RE = re.compile(r"llvm\.(x86\.[a-z0-9.]+)")
-# 'requires_operand': const char *f(const CallInst &)
+# 'requires_operand': const char *f(const CallInst *)
 OPERAND_FUNCTIONS = ("sseCmpPredicate",)
 
 
@@ -248,7 +248,8 @@ def classify(rules, name):
 
 # ---- C++ tables ------------------------------------------------------------------------
 def emit_call(rep):
-    """C++ lambda for a 'replace' object."""
+    """C++ lambda for a 'replace' object. The pass itself checks 'helpers': the function may
+    link only those, and each must be in the bitcode."""
     fn = rep["function"]
     if fn not in FUNCTIONS:
         raise RuleError("replace: unknown function '%s'" % fn)
@@ -291,7 +292,8 @@ def generate(rules, major):
             cstr(opt.get("key", "")), cstr(opt.get("reason", r.get("reason", "")))])
         fn = emit_call(r["replace"]) if r["action"] in REWRITES else "nullptr"
         for kind, n in patterns(r):
-            rows[kind].append((n, "    {%s, %s, %s,\n     %s}," % (cstr(n), cstr(r["id"]), tail, fn)))
+            rows[kind].append((n, "    {%s, %s, %s,\n     %s, %s}," % (
+                cstr(n), cstr(r["id"]), tail, fn, cstr(",".join(r.get("replace", {}).get("helpers", []))))))
     rows["exact"].sort()                                    # binary search
     rows["prefix"].sort(key=lambda x: (-len(x[0]), x[0]))   # the first match is the longest
     keys = sorted({r["opt_in"]["key"] for r in rules if "opt_in" in r})
@@ -318,6 +320,22 @@ def test_names(script):
             if m and group:
                 names.add(group + "/" + m.group(1))
     return names
+
+
+def check_helpers(rules, directory):
+    """Every helper a rule names is defined in helpers/src, and every one defined is named."""
+    defined = set()
+    for name in sorted(os.listdir(directory)):
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            defined |= set(re.findall(r"^(?:pub extern \"C\" fn |\w+!\()swarog_(\w+)", f.read(), re.M))
+    named = set()
+    for r in rules:
+        for h in r.get("replace", {}).get("helpers", []):
+            if h not in defined:
+                raise RuleError("%s: helper '%s' is not defined in helpers/src" % (r["where"], h))
+            named.add(h)
+    if defined - named:
+        raise RuleError("helpers/src: no rule names " + ", ".join(sorted(defined - named)))
 
 
 def check_oracles(rules, script):
@@ -368,6 +386,7 @@ def main(argv):
                 sys.stdout.write(text)
         elif a.cmd == "check":
             check_oracles(rules, a.tests)
+            check_helpers(rules, os.path.join(HERE, "..", "..", "helpers", "src"))
             print("automagicon: %d rules in %d files ok" % (len(rules), len(a.files)))
         else:
             cover(rules, a.llvm, a.oracle, a.ir)

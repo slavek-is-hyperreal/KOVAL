@@ -18,14 +18,17 @@ jobs:
       matrix:
         include:
           - llvm: 18
+            rust: 1.81.0
             source: apt
           - llvm: 19
+            rust: 1.86.0
             source: tarball
             url: https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz
             sha256: 4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679
             # Decompressor command; tar reads its output on stdin.
             decompress: "xz -dc"
           - llvm: 23
+            rust: 1.100.1
             source: tarball
             url: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.zst
             sha256: d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
@@ -61,9 +64,15 @@ jobs:
           $DECOMPRESS "$RUNNER_TEMP/llvm.tar" | tar -x -f - -C "$RUNNER_TEMP/llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar"
           echo "LLVM_DIR=$RUNNER_TEMP/llvm/lib/cmake/llvm" >> "$GITHUB_ENV"
+      - name: Rust release on the same LLVM major (bitcode helpers, swarog/docs/helpers.md)
+        env:
+          RUST: ${{ matrix.rust }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          echo "HELPER_RUSTC=$(rustup which --toolchain "$RUST" rustc)" >> "$GITHUB_ENV"
       - name: Configure and build the plugin
         run: |
-          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR"
+          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
           cmake --build swarog/build -j"$(nproc)"
       - name: ctest (no Intel SDE; SDE-dependent checks skip)
         env:
