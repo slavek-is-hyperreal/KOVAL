@@ -421,7 +421,34 @@ Neither the scan nor the pass recognises a CPUID check today.
   proc-macro contain an AVX-512 intrinsic SWARog cannot lower, so the build fails if the
   plugin is ever loaded for them.
 
-@@RESULTS@@
+**End to end, 2026-12-19.** Host: the Ivy Bridge i5 of section 7 and its probe profile,
+direct-dev mode, an image built by the script above from commit `e81cec3b30de`
+(sha256 `be985302...de3c8`). The 8 cases passed:
+
+| Case | Result |
+|---|---|
+| `auto` (default) | The plain build has 7 instructions outside the target (`vpaddd`, `vpbroadcastd`, `vpermd`, `vpmaxsd`, `vpshufb`, `vpsllvd`, `vpsrad`), so it is rebuilt. SWARog build: 63284 instructions, 0 outside Ivy Bridge; `simd=36ad0073 scalar=36ad0073 match`. Lowered: `llvm.x86.avx2.permd`, `pshuf.b`, `psllv.d.256` |
+| `enable = true` | Same scan, output and lowered list |
+| `enable = false` (negative) | 7 instructions outside, SIGILL on this machine |
+| `auto` with an exception for `avx2` | The plain build is returned, with a warning in the metadata |
+| `auto`, image without the plugin | `KV-B0002` |
+| `enable = true` with `-C no-prepopulate-passes` | `KV-B0003` |
+| Project replaces `rustc` and both wrappers in `.cargo/config.toml`, `enable = false` (control) | The project's wrapper runs, as intended by the control |
+| The same project, `enable = true` | The project's wrapper does not run; same result as `enable = true`; the target and opt-ins in the reports are the server's |
+
+The other VM tests (C fixtures, C/C++ SWARog, vendored Rust crate, hardware flags, time
+travel) pass with the same server code.
+
+**Mutation check.** With the `--target` condition removed from the wrapper, 3 of its 11
+unit tests fail, and a cargo build of the fixture fails because the pass refuses the
+AVX-512 intrinsic in the build script. Removing the proc-macro, `--emit`,
+`RUSTC_BOOTSTRAP` or incremental handling fails one unit test each.
+
+**A real dependency graph** (on the host, wrapper and plugin built the same way): regex,
+memchr, aho-corasick, crc32fast, sha2, simd-adler32 and anyhow for Ivy Bridge. The plain
+build has 582 instructions outside the target (AVX2, SHA, AVX-512, VPCLMULQDQ), the
+SWARog build 0. The program's output is the same, and two SWARog builds in different
+target directories are byte-identical.
 
 ## Open decisions (owner)
 
