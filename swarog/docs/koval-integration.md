@@ -62,15 +62,16 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 
 ```toml
 [swarog]
-enable = "auto"            # default; or true / false
+enable = "auto"            # or "scan", true, false; default without a table: C/C++ "auto", Rust "scan"
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
 allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, fma-unfused
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
 |---|---|---|---|
+| `"scan"` (default for Rust without a `[swarog]` table) | as before SWARog, never rebuilt | yes | kept, with a warning |
 | `false` | as before SWARog (gcc unless PGO or `CC`) | none | not checked (the behaviour before step 2) |
-| `"auto"` (default) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build clean: it is the artifact. Otherwise `KV-B0002`, or the plain build with a warning when `on_violation = "warn"` |
+| `"auto"` (default for C/C++ and for any `[swarog]` table) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build clean: it is the artifact. Otherwise `KV-B0002`, or the plain build with a warning when `on_violation = "warn"` |
 | `true` | clang + SWARog from the start | yes | `KV-B0002` unless `on_violation = "warn"` |
 
 The rule is simple and predictable: **auto never changes a build that already fits
@@ -384,7 +385,9 @@ SWARog. What that means:
 
 ### 8.6 Code behind `is_x86_feature_detected!`
 
-Neither the scan nor the pass recognises a CPUID check today.
+Neither the scan nor the pass recognises a CPUID check today. This is why a Rust project
+without a `[swarog]` table is only warned (`"scan"`); the rest of this section applies to
+projects that choose `"auto"` or `true`.
 
 - **Intrinsics with a lowering** (for example AVX2 in `memchr`) are lowered. The check
   still asks the real CPU, so the lowered branch is simply never taken.
@@ -407,7 +410,7 @@ Neither the scan nor the pass recognises a CPUID check today.
   `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
   scan covers all of them.
 - 32-bit targets (`i686-*`) take the same path but have not been tested with rustc.
-- PGO jobs are not rebuilt under `auto`, so one with CPUID-guarded AVX2 in a dependency
+- PGO jobs are not rebuilt under an explicit `auto`, so one with CPUID-guarded AVX2 in a dependency
   fails with `KV-B0002` on a target without AVX2. `enable = true` uses the plugin in both
   builds. This has not been tested in a VM for Rust.
 - The wrapper depends on an unstable flag. The target design (a rustc that loads the
@@ -425,11 +428,11 @@ Neither the scan nor the pass recognises a CPUID check today.
 
 **End to end, 2026-12-19.** Host: the Ivy Bridge i5 of section 7 and its probe profile,
 direct-dev mode, an image built by the script above from commit `e81cec3b30de`
-(sha256 `be985302...de3c8`). The 8 cases passed:
+(sha256 `be985302...de3c8`). The 8 cases passed (at that time `auto` was also the default without a table):
 
 | Case | Result |
 |---|---|
-| `auto` (default) | The plain build has 7 instructions outside the target (`vpaddd`, `vpbroadcastd`, `vpermd`, `vpmaxsd`, `vpshufb`, `vpsllvd`, `vpsrad`), so it is rebuilt. SWARog build: 63284 instructions, 0 outside Ivy Bridge; `simd=36ad0073 scalar=36ad0073 match`. Lowered: `llvm.x86.avx2.permd`, `pshuf.b`, `psllv.d.256` |
+| `auto` | The plain build has 7 instructions outside the target (`vpaddd`, `vpbroadcastd`, `vpermd`, `vpmaxsd`, `vpshufb`, `vpsllvd`, `vpsrad`), so it is rebuilt. SWARog build: 63284 instructions, 0 outside Ivy Bridge; `simd=36ad0073 scalar=36ad0073 match`. Lowered: `llvm.x86.avx2.permd`, `pshuf.b`, `psllv.d.256` |
 | `enable = true` | Same scan, output and lowered list |
 | `enable = false` (negative) | 7 instructions outside, SIGILL on this machine |
 | `auto` with an exception for `avx2` | The plain build is returned, with a warning in the metadata |
@@ -460,6 +463,10 @@ target directories are byte-identical.
   CPUID-guarded code is accepted per file with `[[swarog.exception]]`, which needs a
   `reason` and an `until` (a date or a roadmap item, here "swarog doctor guard
   detection, Binary insight item 1"); see `docs/koval-toml.md`.
+- **Decided (2026-12-19): Rust projects without a `[swarog]` table get `enable = "scan"`**
+  (warnings only). Same-as-C/C++ would have failed or rebuilt crates whose fast paths sit
+  behind `is_x86_feature_detected!` and which work today. To be revisited when the scan
+  recognises CPUID guards.
 - PGO jobs under `auto` are not rebuilt with SWARog.
 - The scan covers the returned files only. Statically linked third-party archives
   are included because they are in the binary; dynamically loaded libraries are not.

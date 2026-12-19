@@ -511,7 +511,7 @@ fn swarog_plan(
     rootfs: &Path,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
-    let policy = swarog::parse_policy(raw_toml)?;
+    let policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
     swarog::check_exceptions_current(&policy, chrono::Utc::now().date_naive())?;
     if !in_vm {
         if policy.enable == Enable::On {
@@ -519,7 +519,8 @@ fn swarog_plan(
         }
         return Ok(None);
     }
-    let plugin = if policy.enable == Enable::Off {
+    // Without the plugin in the plan (off, scan) its version is not part of the cache key.
+    let plugin = if matches!(policy.enable, Enable::Off | Enable::Scan) {
         None
     } else {
         match swarog::plugin_identity(rootfs) {
@@ -715,6 +716,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     let first = run(&v.job.id, plan.first_with_swarog)?;
     let scan1 = match swarog::scan_dir(&first.out_dir, flags) {
         Ok(s) => s,
+        Err(e) if plan.policy.enable == Enable::Scan => {
+            meta.warnings.push(format!("ISA scan failed: {}", e));
+            Vec::new()
+        }
         Err(e) => {
             first.cleanup();
             return Err(format!("ISA scan failed: {}", e));
@@ -745,7 +750,15 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         }
         meta.scan = scan1;
     } else if !dirty(&scan1) {
-        meta.decision = "scan clean: SWARog not needed".to_string();
+        meta.decision = if meta.warnings.is_empty() { "scan clean: SWARog not needed" } else { "scan only: no verdict" }.to_string();
+        meta.scan = scan1;
+    } else if plan.policy.enable == Enable::Scan {
+        meta.decision = "scan only: instructions outside the target, SWARog not enabled".to_string();
+        meta.warnings.push(format!(
+            "the artifact contains instructions the target CPU cannot execute. This is fine if they run only after a \
+             CPUID check (is_x86_feature_detected!); otherwise add [swarog] enable = \"auto\" to koval.toml:\n{}",
+            remaining_text(&scan1)
+        ));
         meta.scan = scan1;
     } else {
         // auto: one rebuild with SWARog when it can be applied.
@@ -2223,6 +2236,9 @@ fn main() {
         let plan = |toml: &str, job: &Job, is_c: bool, in_vm: bool| swarog_plan(toml, job, &cc, is_c, in_vm, &no_image);
         let p = plan("", &job, false, true).unwrap().unwrap();
         assert!(p.scan && !p.first_with_swarog, "a Rust job is scanned by default, as a C/C++ job is");
+        assert_eq!(p.policy.enable, crate::swarog::Enable::Scan, "without [swarog] a Rust job only gets warnings");
+        assert_eq!(plan("", &job, true, true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
+        assert_eq!(plan("[swarog]\n", &job, false, true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
         assert_eq!(p.compiler_overridden, None, "CC does not replace rustc");
         assert_eq!(plan("", &job, true, true).unwrap().unwrap().compiler_overridden.as_deref(), Some("CC"));
         for is_c in [false, true] {
@@ -2293,18 +2309,21 @@ fn main() {
             std::fs::set_permissions(evil.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
+        const AUTO: &str = "[swarog]\nenable = \"auto\"\n";
         const ON: &str = "[swarog]\nenable = true\n";
         const OFF: &str = "[swarog]\nenable = false\n";
         const EXCEPTION: &str = "[[swarog.exception]]\nfile = \"avx2-demo\"\nfeatures = [\"avx2\"]\nreason = \"test\"\nuntil = \"roadmap item\"\n";
         const NO_PASSES: &str = "[swarog]\nenable = true\n[[rules]]\nrustflags = [\"-C\", \"no-prepopulate-passes\"]\n";
         // (name, source, koval.toml, plugin in the image, error code or "" for success)
         type Case<'a> = (&'a str, &'a Path, &'a str, bool, &'a str);
-        let cases: [Case; 8] = [
-            ("auto", &fixture, "", true, ""),
+        let cases: [Case; 9] = [
+            // No [swarog] table: only a warning, with or without the plugin.
+            ("default", &fixture, "", false, ""),
+            ("auto", &fixture, AUTO, true, ""),
             ("on", &fixture, ON, true, ""),
             ("off", &fixture, OFF, true, ""),
             ("auto-exception", &fixture, EXCEPTION, true, ""),
-            ("auto-no-plugin", &fixture, "", false, "KV-B0002"),
+            ("auto-no-plugin", &fixture, AUTO, false, "KV-B0002"),
             ("on-no-passes", &fixture, NO_PASSES, true, "KV-B0003"),
             // The control: without SWARog the project's wrapper does run ...
             ("off-evil", &evil, OFF, true, ""),
@@ -2316,7 +2335,7 @@ fn main() {
             let build_config = forge::effective_build_config(&hardware, &config, None);
             assert!(build_config.rustflags.contains("+avx") && !build_config.rustflags.contains("avx2"), "{}", build_config.rustflags);
             let (_, detection) = crate::backend::select(src, None, None).unwrap();
-            let plan = swarog::plan(swarog::parse_policy(toml_text).unwrap(), &hardware, None, &HashMap::new(), has_plugin.then(|| plugin.clone()));
+            let plan = swarog::plan(swarog::parse_policy_or(toml_text, swarog::default_enable(false)).unwrap(), &hardware, None, &HashMap::new(), has_plugin.then(|| plugin.clone()));
             let job = Job {
                 id: Uuid::new_v4().to_string(),
                 token_id: 1,
@@ -2379,6 +2398,10 @@ fn main() {
                 if name == "auto-exception" {
                     let meta = meta.expect("metadata");
                     assert!(!meta.applied && meta.exceptions.len() == 1 && !meta.warnings.is_empty(), "{:?}", meta);
+                } else if name == "default" {
+                    let meta = meta.expect("metadata");
+                    assert!(!meta.applied && meta.warnings.len() == 1 && meta.warnings[0].contains("vpermd"), "{:?}", meta);
+                    assert!(meta.decision.starts_with("scan only"), "{}", meta.decision);
                 } else {
                     assert!(meta.is_none(), "enable = false: no scan");
                 }

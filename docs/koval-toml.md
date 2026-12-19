@@ -277,11 +277,19 @@ has, and returns that build if it is clean.
 
 ```toml
 [swarog]
-enable = "auto"          # default; true = always build with SWARog; false = no SWARog, no check
+enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
 allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
 ```
 
+- **Default.** A `[swarog]` table without `enable` means `"auto"`. Without any
+  `[swarog]` table, C/C++ projects get `"auto"` and Rust projects get `"scan"`:
+  the build is returned as it is, and instructions above the target only produce
+  a warning. Many crates keep fast versions behind `is_x86_feature_detected!`,
+  which are safe but look the same to the scan. A Rust project whose intrinsics
+  are *not* behind such a check should set `enable = "auto"`.
+- `"scan"` never rebuilds and never fails a job; `allow` and `on_violation` do
+  not apply to it.
 - `"auto"` never changes a build whose binaries fit the target. For C/C++ the
   rebuild uses the image's clang 19 with the SWARog plugin instead of gcc, and
   adds `-ffp-contract=off`. For Rust it uses the same rustc with the plugin

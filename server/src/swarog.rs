@@ -9,6 +9,8 @@
 //!   with SWARog. A build whose binaries fit the target is never changed;
 //!   one that does not fit and cannot be fixed fails (`KV-B0002`) unless
 //!   `on_violation = "warn"`.
+//! - `enable = "scan"` (default for Rust projects without a `[swarog]` table):
+//!   the scan only adds warnings; no rebuild, no failure.
 //! - `enable = true`: always build with SWARog (the pass plugin in clang or rustc).
 //! - `enable = false`: no SWARog and no scan (the behaviour before SWARog).
 //!
@@ -57,6 +59,8 @@ const SCAN_LIST_MAX: usize = 20;
 #[serde(rename_all = "lowercase")]
 pub enum Enable {
     Auto,
+    /// Scan and warn only: never rebuilds, never fails the job.
+    Scan,
     On,
     Off,
 }
@@ -199,14 +203,31 @@ struct RawFile {
 /// Parses `[swarog]` (a second parse of `koval.toml`, like `[c]`). Defaults:
 /// `enable = "auto"`, `on_violation = "error"`.
 pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
+    parse_policy_or(raw_toml, Enable::Auto)
+}
+
+/// What a project without a `[swarog]` table gets. C/C++: `auto`. Rust: `scan`
+/// (owner decision 2026-12-19): most crates with instructions above the target
+/// run them only after `is_x86_feature_detected!`, which the scan cannot see,
+/// so judging them would break builds that work. To be revisited when the scan
+/// recognises CPUID guards.
+pub fn default_enable(is_c: bool) -> Enable {
+    if is_c { Enable::Auto } else { Enable::Scan }
+}
+
+/// `parse_policy` with the mode used when there is no `[swarog]` table at all.
+pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, String> {
     let f: RawFile = toml::from_str(raw_toml).map_err(|e| format!("koval.toml [swarog]: {}", e.message()))?;
+    let no_table = f.swarog.is_none();
     let t = f.swarog.unwrap_or_default();
     let enable = match t.enable {
+        None if no_table => without_table,
         None => Enable::Auto,
         Some(RawEnable::Bool(true)) => Enable::On,
         Some(RawEnable::Bool(false)) => Enable::Off,
         Some(RawEnable::Str(s)) if s == "auto" => Enable::Auto,
-        Some(RawEnable::Str(s)) => return Err(format!("koval.toml [swarog] enable: expected true, false or \"auto\", not {:?}", s)),
+        Some(RawEnable::Str(s)) if s == "scan" => Enable::Scan,
+        Some(RawEnable::Str(s)) => return Err(format!("koval.toml [swarog] enable: expected true, false, \"auto\" or \"scan\", not {:?}", s)),
     };
     let mut allow = t.allow.unwrap_or_default();
     for a in &allow {
@@ -216,7 +237,11 @@ pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
     }
     allow.sort();
     allow.dedup();
+    if enable == Enable::Scan && (!allow.is_empty() || t.on_violation.is_some()) {
+        return Err("koval.toml [swarog]: enable = \"scan\" only warns; allow and on_violation need \"auto\" or true".to_string());
+    }
     let on_violation = match t.on_violation.as_deref() {
+        None if enable == Enable::Scan => OnViolation::Warn,
         None | Some("error") => OnViolation::Error,
         Some("warn") => OnViolation::Warn,
         Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
@@ -1151,6 +1176,17 @@ mod tests {
         assert_eq!(p.allow, ["aes-table", "rtm-abort"]);
         assert_eq!(parse_policy("[swarog]\nallow = [\"fma-unfused\"]\n").unwrap().allow, ["fma-unfused"]);
         assert_eq!(parse_policy("[swarog]\nenable = false\n").unwrap().enable, Enable::Off);
+        // "scan" warns only; it is also what Rust projects without a table get.
+        let p = parse_policy("[swarog]\nenable = \"scan\"\n").unwrap();
+        assert_eq!((p.enable, p.on_violation), (Enable::Scan, OnViolation::Warn));
+        assert_eq!(parse_policy_or("", default_enable(false)).unwrap(), p);
+        assert_eq!(parse_policy_or("", default_enable(true)).unwrap(), Policy::default());
+        for t in ["[swarog]\n", "[swarog]\non_violation = \"warn\"\n", "[swarog]\nallow = [\"aes-table\"]\n"] {
+            assert_eq!(parse_policy_or(t, Enable::Scan).unwrap().enable, Enable::Auto, "{t}: a table without enable means auto");
+        }
+        for t in ["on_violation = \"error\"", "on_violation = \"warn\"", "allow = [\"aes-table\"]"] {
+            assert!(parse_policy(&format!("[swarog]\nenable = \"scan\"\n{t}\n")).unwrap_err().contains("only warns"), "{t}");
+        }
         // forge still parses a file with a [swarog] table
         assert!(toml::from_str::<crate::forge::KovalToml>("[swarog]\nenable = true\n").is_ok());
     }
