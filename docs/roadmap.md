@@ -521,6 +521,28 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    answers "which part of my source produced this AVX2 instruction in this
    binary, and is it behind a CPUID check". Known difficulties: macros and
    inlining break one-to-one mapping; graph size; maintaining grammars.
+6. **"Works now, faster later": guided optimisation of what SWARog changed**
+   (2026-12-19). SWARog makes the program run correctly first; this item
+   tells a person or an AI agent where hand-written code would pay off, and
+   checks the result.
+   - **Hot sites:** the SWARog report (which function, which intrinsics) is
+     joined with a short profile run on the target or under SDE, so the
+     output is a ranked list: "these 2 of 1,700 lowered functions take 80% of
+     the time". Each entry has file and line (DWARF, debug-info preservation
+     above), the target's features and the intrinsics involved.
+   - **The SWARog build is the oracle:** a candidate replacement (written by a
+     person or proposed by an AI) is accepted only if a differential test on
+     that function gives bit-identical results to the SWARog version, on
+     random and edge-case inputs, under the target's CPU model, and it is
+     faster in the measured profile. The AI is checked, not trusted.
+   - **Delivery:** an accepted replacement becomes a signed `.automagicon`
+     rule of the link layer (SWARog Ext, symbol substitution), recorded in
+     provenance with the test evidence. Everything else stays on SWARog.
+   - Motivating case (bitnet.cpp on an Ivy Bridge i5, 2026-12-19): SWARog
+     lowered about 1,750 functions; profiling pointed at two. A hand-written
+     SSSE3 version of one ternary kernel gave the same text and was faster
+     than the lowered AVX2 code, and the first, wrong attempt was caught by
+     comparison with the SWARog build.
 
 
 Additions (2026-12-18):
