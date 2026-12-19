@@ -267,7 +267,9 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   echo "== mutation 26: FMA invalid result is the positive default NaN"
   expect_fmut "fma default nan" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=4
   echo "== mutation 27: exact FMA helper loses the sticky bit (rounding of the fused result)"
-  if build_mutant helpers27 helpers/src/fma.rs 's/^\( *let lost = \).*/\1false;/'; then
+  # both places that keep it; f64 ties in fp_equiv.c depend on the far one, the Rust tests of the
+  # helper (swarog-helpers-rust) also see the near one alone
+  if build_mutant helpers27 helpers/src/fma.rs 's/^\( *let lost = \).*/\1false;/; s/(small != 0) as u128/0/'; then
     PLUGIN=$MUTANT expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$'; fi
   # f32 FMA by rounding to odd in double (default for f32 on core2: SSE2); f64 stays integer
   FMAT32='^(fm|fnm|contract)[a-z]*_(ps|ps256|ss)$'

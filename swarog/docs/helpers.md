@@ -30,6 +30,18 @@ of the target; not needed yet).
 Helpers are scalar code without memory access. Such IR does not depend on the data layout, so one
 bitcode file compiled for x86-64 also serves 32-bit programs.
 
+Measured for the FMA helpers against the C++ ones they replaced (dot product, 4096 elements, lowered
+for Ivy Bridge and run on one, median of 7, same result bits; `float` with `SWAROG_FMA_IMPL=int`):
+
+| LLVM | Type | Instructions in the helper, C++ → Rust | ns per multiply-add, C++ → Rust |
+|---|---|---|---|
+| 18 | `double` | 301 → 304 | 41.6 → 40.7 |
+| 18 | `float` | 303 → 300 | 44.4 → 38.4 |
+| 19 | `double` | 300 → 297 | 41.1 → 38.4 |
+| 19 | `float` | 304 → 292 | 42.1 → 36.3 |
+| 23 | `double` | 298 → 289 | 39.5 → 39.0 |
+| 23 | `float` | 292 → 282 | 39.6 → 36.9 |
+
 ## Which rustc
 
 LLVM reads bitcode of its own major and of older majors, not of newer ones (LLVM 18 and 19 refuse
