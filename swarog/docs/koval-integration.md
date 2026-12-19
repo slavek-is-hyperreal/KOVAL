@@ -61,7 +61,7 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 [swarog]
 enable = "auto"            # default; or true / false
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
-allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table
+allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, fma-unfused
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
@@ -94,10 +94,11 @@ default should be relaxed to `warn` is an open decision for the owner.
 
 **Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
 variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
-against the four the pass knows.
+against the five the pass knows.
 
 **Numeric results.** Lowerings are exact by default. FMA is lowered through an exact
-integer fused multiply-add with the SDM's NaN rules, never `a*b+c`. Every SWARog
+software fused multiply-add (f32 with SSE2: round to odd in double; otherwise an integer helper)
+with the SDM's NaN rules, never `a*b+c` (unless the project lists the opt-in `fma-unfused`). Every SWARog
 build adds `-ffp-contract=off` (unless the project chose a mode), so clang does not
 contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 `swarog/README.md`:
@@ -106,7 +107,8 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
   MXCSR.DAZ is not modelled.
 - Exception flags are not reproduced.
 - NaN payloads of `dpps` are outside the exactness claim.
-- The opt-ins (`aes-table` is not constant time; `rtm-abort`, `clflush-nop` and
+- The opt-ins (`aes-table` is not constant time; `fma-unfused` rounds twice, so
+  results differ from FMA hardware; `rtm-abort`, `clflush-nop` and
   `rdtscp-lfence` approximate behaviour) are only applied when listed in `allow`,
   and the pass prints a warning for each use.
 

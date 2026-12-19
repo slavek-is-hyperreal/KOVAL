@@ -132,8 +132,8 @@ static cl::opt<std::string> OptTargetFeatures(
     cl::init(""));
 static cl::list<std::string> OptAllow(
     "swarog-allow", cl::CommaSeparated,
-    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, rdtscp-lfence, aes-table "
-             "(also $SWAROG_ALLOW)"));
+    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, "
+             "fma-unfused (also $SWAROG_ALLOW)"));
 static cl::opt<bool> OptListClasses(
     "swarog-list-classes",
     cl::desc("Print the classification of every llvm.x86.* intrinsic and exit"),
@@ -187,8 +187,18 @@ static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 no NaN fix-up (plain llvm.fma, the old behaviour), "
              "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN, "
-             "5 exact-FMA helper without the sticky bit (double-rounding style error)"),
+             "5 exact-FMA helper without the sticky bit (double-rounding style error), "
+             "6 f32 round-to-odd FMA without the odd fix-up, 7 f32 round-to-odd FMA with "
+             "TwoSum missing its (c - bb) term, 8 f32 round-to-odd fix-up "
+             "as 'bits | 1' instead of a step towards the error"),
     cl::init(0));
+static cl::opt<std::string> OptFmaImpl(
+    "swarog-fma-impl", cl::Hidden,
+    cl::desc("Exact f32 FMA implementation: auto (default: round-to-odd in double where the "
+             "target has SSE2, else the integer helper), int (integer helper), odd (round-to-odd "
+             "in double; needs SSE2). Both are exact; for tests and benchmarks "
+             "(also $SWAROG_FMA_IMPL)"),
+    cl::init(""));
 static cl::opt<bool> OptCtCheck(
     "swarog-ct-check",
     cl::desc("After lowering, run the constant-time taint checker over every crypto helper; "
@@ -1402,8 +1412,109 @@ Function *fmaSoftHelper(Module &M, Type *FT) {
   return F;
 }
 
-Value *fmaSoft(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C) {
+// ---- f32 FMA by rounding to odd in double ------------------------------------
+// Method of S. Boldo and G. Melquiond, "Emulation of FMA and correctly rounded sums:
+// proved algorithms using rounding to odd", IEEE Trans. Computers 57(4), 2008: if
+// the exact value is first rounded to odd at a precision of at least 2p+2 bits and
+// that result is then rounded to nearest at p bits, the final result is the
+// correctly rounded one. Here p = 24 and the intermediate format is double (53 bits):
+//  1. a*b in double is exact (24+24 <= 53 bits; exponents -298..+256, far inside
+//     the normal double range, so no overflow or underflow);
+//  2. s = p+c rounded to nearest, e = the exact error of that addition by the
+//     TwoSum algorithm (Knuth / Moller; six additions, no ordering of the operands,
+//     error-free under round to nearest when nothing overflows);
+//  3. s is the nearest double; if e != 0 and s is even, the round-to-odd value is
+//     the neighbour of s on the side of e: bit pattern +1 when e has the sign of s,
+//     -1 otherwise (valid across binade boundaries: s != 0 whenever e != 0, since
+//     p and c are multiples of 2^-298 and their sum cannot round to zero);
+//  4. one fptrunc to float: round to nearest even of the round-to-odd value, so
+//     denormal results, overflow to infinity and the signed zero of an exact zero
+//     sum (+0, or -0 when both terms are -0) come out as from a fused operation.
+// Non-finite inputs: s and e become inf/NaN; the test "e != 0" is ordered (fcmp
+// one), so a NaN error leaves s untouched and the caller's NaN rules decide.
+// Assumptions: the double operations are SSE2 (x87 extended precision breaks TwoSum;
+// the caller checks the target) and MXCSR.RC is round to nearest (TwoSum needs it;
+// the integer helper always rounds to nearest even as well).
+Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
   Type *Ty = A->getType();
+  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
+    DT = vty(DT, VT->getNumElements());
+    IT = vty(IT, VT->getNumElements());
+  }
+  Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
+  Value *P = B.CreateFMul(A64, B64); // exact
+  Value *S = B.CreateFAdd(P, C64);
+  // TwoSum: E = (p - (s - bb)) + (c - bb) with bb = s - p
+  Value *Bb = B.CreateFSub(S, P);
+  Value *Da = B.CreateFSub(P, B.CreateFSub(S, Bb)), *Db = B.CreateFSub(C64, Bb);
+  Value *E = OptDbgFmaMut == 7 ? Da // MUTATION TEST ONLY: TwoSum without its (c - bb) term
+                               : B.CreateFAdd(Da, Db);
+  Value *SI = B.CreateBitCast(S, IT);
+  Value *One = ConstantInt::get(IT, 1), *Zero = Constant::getNullValue(IT);
+  Value *Inexact = B.CreateFCmpONE(E, Constant::getNullValue(DT));
+  Value *Even = B.CreateICmpEQ(B.CreateAnd(SI, One), Zero);
+  Value *SameSign = B.CreateICmpSGE(B.CreateXor(SI, B.CreateBitCast(E, IT)), Zero);
+  Value *Odd = OptDbgFmaMut == 8 ? B.CreateOr(SI, One) // MUTATION TEST ONLY
+                                 : B.CreateAdd(SI, B.CreateSelect(SameSign, One, Constant::getAllOnesValue(IT)));
+  Value *RO = OptDbgFmaMut == 6 ? SI // MUTATION TEST ONLY: no round-to-odd fix-up
+                                : B.CreateSelect(B.CreateAnd(Inexact, Even), Odd, SI);
+  return B.CreateFPTrunc(B.CreateBitCast(RO, DT), Ty);
+}
+
+// Function attributes under which the backend may treat FP arithmetic as real
+// arithmetic (reassociate, assume no NaN/inf); TwoSum would then fold to e = 0.
+bool looseFPFunction(const Function &F) {
+  for (const char *A : {"unsafe-fp-math", "no-nans-fp-math", "no-infs-fp-math",
+                        "no-signed-zeros-fp-math", "approx-func-fp-math"})
+    if (F.getFnAttribute(A).getValueAsString() == "true")
+      return true;
+  return false;
+}
+
+// The round-to-odd sequence is emitted inline (vector IR, legalized to SSE2 pairs);
+// in a function with loose FP attributes it goes into a separate noinline function
+// without them (the instructions themselves never carry fast-math flags).
+Value *fmaOdd(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C) {
+  Function *Caller = B.GetInsertBlock()->getParent();
+  if (!looseFPFunction(*Caller))
+    return fmaOddBody(B, A, Bv, C);
+  Type *Ty = A->getType();
+  std::string Name = "swarog.fma.f32.odd";
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty))
+    Name += ".v" + std::to_string(VT->getNumElements());
+  Function *F = M.getFunction(Name);
+  if (!F) {
+    F = Function::Create(FunctionType::get(Ty, {Ty, Ty, Ty}, false),
+                         GlobalValue::InternalLinkage, Name, M);
+    F->addFnAttr(Attribute::NoUnwind);
+    F->addFnAttr(Attribute::NoInline);
+    F->setDoesNotAccessMemory();
+    IRBuilder<> HB(BasicBlock::Create(M.getContext(), "entry", F));
+    HB.CreateRet(fmaOddBody(HB, F->getArg(0), F->getArg(1), F->getArg(2)));
+  }
+  return B.CreateCall(F, {A, Bv, C});
+}
+
+// Exact f32 implementation: round to odd in double (fast) where the function's
+// effective target has SSE2, else the integer helper. -swarog-fma-impl / $SWAROG_FMA_IMPL
+// (int | odd) force one of them (tests, benchmarks).
+bool fmaUseOdd(const TargetInfo &T) {
+  std::string Impl = OptFmaImpl;
+  if (Impl.empty())
+    if (const char *E = std::getenv("SWAROG_FMA_IMPL"))
+      Impl = E;
+  if (Impl == "int")
+    return false;
+  if (Impl == "odd")
+    return true;
+  return T.has("sse2");
+}
+
+Value *fmaSoft(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  if (Ty->getScalarType()->isFloatTy() && fmaUseOdd(T))
+    return fmaOdd(B, M, A, Bv, C);
   Function *H = fmaSoftHelper(M, Ty->getScalarType());
   if (!Ty->isVectorTy())
     return B.CreateCall(H, {A, Bv, C});
@@ -1417,9 +1528,17 @@ Value *fmaSoft(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C) {
   return R;
 }
 
+// Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
+// compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
+const char *const FmaUnfusedKey = "fma-unfused";
+const char *const FmaUnfusedReason =
+    "the fused multiply-add becomes a multiply and an add (two roundings): results differ "
+    "from FMA hardware in the last bits, more under cancellation";
+bool allowedKey(StringRef Key);
+
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
-Value *fmaHw(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C, bool NegP,
-             ArrayRef<bool> NegC) {
+Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv, Value *C,
+             bool NegP, ArrayRef<bool> NegC) {
   Type *Ty = A->getType();
   Type *ST = Ty->getScalarType();
   unsigned W = ST->getPrimitiveSizeInBits();
@@ -1438,7 +1557,8 @@ Value *fmaHw(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C, bool NegP
   Value *An = NegP ? B.CreateFNeg(A) : A;
   if (OptDbgFmaMut == 1) // the old lowering: llvm.fma (libm), no NaN rules
     return B.CreateIntrinsic(Intrinsic::fma, {Ty}, {An, Bv, Cs});
-  Value *R = fmaSoft(B, M, An, Bv, Cs);
+  Value *R = allowedKey(FmaUnfusedKey) ? B.CreateFAdd(B.CreateFMul(An, Bv), Cs)
+                                       : fmaSoft(B, M, T, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
   if (OptDbgFmaMut == 4)
@@ -1456,12 +1576,12 @@ Value *fmaHw(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C, bool NegP
 }
 
 // llvm.fma / llvm.fmuladd in a function compiled for FMA (vfmadd/vfmsub/vfnmadd/vfnmsub)
-Value *lowerFmaGeneric(IRBuilder<> &B, Module &M, CallInst &CI) {
+Value *lowerFmaGeneric(IRBuilder<> &B, Module &M, const TargetInfo &T, CallInst &CI) {
   bool NA = false, NB = false, NC = false;
   Value *A = stripFNeg(B, CI.getArgOperand(0), NA);
   Value *Bv = stripFNeg(B, CI.getArgOperand(1), NB);
   Value *C = stripFNeg(B, CI.getArgOperand(2), NC);
-  return fmaHw(B, M, A, Bv, C, NA != NB, {NC});
+  return fmaHw(B, M, T, A, Bv, C, NA != NB, {NC});
 }
 
 // fmaddsub (even elements a*b-c, odd a*b+c); fmsubadd is fmaddsub(a, b, -c) in
@@ -1486,7 +1606,11 @@ Value *lowerFmaAddSub(Ctx &X) {
   SmallVector<bool, 16> Neg;
   for (unsigned I = 0; I < N; ++I)
     Neg.push_back((I % 2 == 0) != NC);
-  return fmaHw(X.B, X.M, A, Bv, C, NA != NB, Neg);
+  if (allowedKey(FmaUnfusedKey)) {
+    X.OptInKey = FmaUnfusedKey;
+    X.OptInReason = FmaUnfusedReason;
+  }
+  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, Neg);
 }
 
 // avx512.vfmadd.ps.512 / pd.512 / f32 / f64 with a rounding operand
@@ -1503,7 +1627,11 @@ Value *lowerFmaRound(Ctx &X) {
   Value *A = stripFNeg(X.B, X.arg(0), NA);
   Value *Bv = stripFNeg(X.B, X.arg(1), NB);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
-  return fmaHw(X.B, X.M, A, Bv, C, NA != NB, {NC});
+  if (allowedKey(FmaUnfusedKey)) {
+    X.OptInKey = FmaUnfusedKey;
+    X.OptInReason = FmaUnfusedReason;
+  }
+  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC});
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
@@ -3586,11 +3714,21 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         IRBuilder<> B(CI);
         if (Callee->getIntrinsicID() == Intrinsic::fmuladd ||
             Callee->getIntrinsicID() == Intrinsic::fma) {
-          // Native FMA fuses (single rounding); keep that: fmuladd -> fma (libm
-          // fmaf/fma on targets without FMA; exact but slow), plus the
-          // instruction's NaN rules (lowerFmaGeneric).
-          Rep.add(F, Callee->getName(), "lowered");
-          Value *R = lowerFmaGeneric(B, M, *CI);
+          // Native FMA fuses (single rounding); keep that: an exact software FMA
+          // (round to odd in double for f32 with SSE2, else the integer helper),
+          // plus the instruction's NaN rules (lowerFmaGeneric). Opt-in
+          // fma-unfused: multiply and add, with a warning per use.
+          if (allowedKey(FmaUnfusedKey)) {
+            std::vector<Site> Sites;
+            collectSites(&F, nullptr, Sites, 0);
+            for (const Site &S : Sites)
+              Warnings.push_back(std::string("swarog: warning: opt-in '") + FmaUnfusedKey +
+                                 "': lowering " + Callee->getName().str() + " in function " +
+                                 siteName(S) + ": " + FmaUnfusedReason + " (target " + T.CPU + ")");
+            Rep.add(F, Callee->getName(), std::string("lowered-optin:") + FmaUnfusedKey);
+          } else
+            Rep.add(F, Callee->getName(), "lowered");
+          Value *R = lowerFmaGeneric(B, M, TF, *CI);
           CI->replaceAllUsesWith(R);
           CI->eraseFromParent();
           Changed = true;

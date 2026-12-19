@@ -205,7 +205,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   else echo "detected: $(grep -m1 VIOLATION ctm1.err | cut -c1-110)"; fi
 else echo "== mutations 13-18 SKIPPED (no SDE: AES/SHA/PCLMUL oracle needs it)"; fi
 
-# ---- fixes after stage 4: cmp predicates, vcvtps2ph rounding, FMA NaN rules ---------------
+# ---- fixes after stage 4: cmp predicates, vcvtps2ph rounding, FMA NaN rules, f32 round to odd ----
 # Oracle: fp_equiv.c natively on SDE Haswell (FMA through fixed 231 forms, -DFMA_ASM_ORACLE); the
 # lowered build is core2 code on SDE Merom. The unmutated control must equal the oracle.
 if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
@@ -252,7 +252,17 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma default nan" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=4
   echo "== mutation 27: exact FMA helper loses the sticky bit (rounding of the fused result)"
   expect_fmut "fma sticky" "$FMAT" '^fmadd_pd$' -swarog-debug-fma-mutation=5
-else echo "== mutations 19-27 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+  # f32 FMA by rounding to odd in double (default for f32 on core2: SSE2); f64 stays integer
+  FMAT32='^(fm|fnm|contract)[a-z]*_(ps|ps256|ss)$'
+  echo "== mutation 28: f32 round-to-odd FMA without the odd fix-up (double rounding)"
+  expect_fmut "fma odd fix" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=6
+  echo "== mutation 29: f32 round-to-odd FMA with TwoSum missing its (c - bb) correction term"
+  expect_fmut "fma twosum" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=7
+  echo "== mutation 30: f32 round-to-odd fix-up as 'bits | 1' (wrong side when s was rounded up)"
+  expect_fmut "fma odd step" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=8
+  echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
+  if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
+else echo "== mutations 19-30 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

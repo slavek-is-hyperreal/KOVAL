@@ -392,6 +392,15 @@ tokens, busy machine; not authoritative):
      (`fma-unfused`) that lowers `llvm.fma` to `fmul` + `fadd` with a warning
      per use. It would be inexact, like `aes-table`, so it must not be the
      default.
+   - **Follow-up (2026-12-18, SWARog commit 7d2c727).** f32 FMA is now lowered by
+     rounding to odd in double, which is still exact
+     (`swarog/docs/fixes-2026-12.md`), and `fma-unfused` exists as an opt-in.
+     The acceptance build was repeated with that plugin and no opt-in:
+     `ggml_vec_dot_f16` has 266 instructions instead of 2,403 (plus the 618 of
+     the helper it called), and all 4 outputs are byte-identical to the SDE
+     oracle. Generation in those correctness runs was 1.12 to 1.24 tok/s
+     (`-t 2`, pinned to cores 1-3), against 0.11 to 0.13 before. **Indicative
+     only**, with the caveats of section 6; no `llama-bench` was taken.
 3. **Inline asm** (`libmtmd`, miniaudio) is outside what the pass can see, as
    documented. The binary scans catch it.
 
