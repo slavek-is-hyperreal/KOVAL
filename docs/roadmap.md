@@ -476,6 +476,18 @@ For every language: a sample project built by Koval for the profile of the
 owner's desktop and of a 32-bit netbook (Pentium M class), run there, with
 timing against a build without Koval (median of several runs).
 
+### Time-travel test
+
+MVP (2026-12-19): `[time_travel]` in `koval.toml` runs a returned program in
+the build VM at the real time and with the VM clock set to chosen instants
+(Y2038 presets or any time from 2000 to 2199); a failure only at an instant is
+`KV-B0007` (`koval-toml.md`).
+
+Later: **Y2038 ABI check.** Rebuild with `-D_TIME_BITS=64
+-D_FILE_OFFSET_BITS=64` (matters for 32-bit glibc targets), compare the
+library ABI before and after (in the style of abidiff) and flag libraries that
+need a soname bump; also warn where a `time_t` is truncated to `int`.
+
 ### Binary insight for people and agents
 
 What only a build server sees: which instructions each compiled function

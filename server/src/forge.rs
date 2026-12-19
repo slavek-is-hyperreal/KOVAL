@@ -823,6 +823,7 @@ mod tests {
                 package: None,
                 cmake_args: vec![],
                 submodules: "",
+                time_travel: "",
             })
         };
         let cfg = project_rule();

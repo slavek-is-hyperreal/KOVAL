@@ -16,6 +16,7 @@ use crate::worker::run_with_timeout;
 const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh");
 const GUEST_BUILD_RUST: &str = include_str!("../../../deploy/firecracker/guest-build-rust.sh");
 const GUEST_BUILD_C: &str = include_str!("../../../deploy/firecracker/guest-build-c.sh");
+const GUEST_TIME_TRAVEL: &str = include_str!("../../../deploy/firecracker/guest-time-travel.sh");
 const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
@@ -192,6 +193,34 @@ pub struct VmBuild<'a> {
     pub collect: Collect,
     pub target: Option<&'a str>,
     pub timeout_secs: u64,
+    /// `[time_travel]`: after a successful build the guest runs the program
+    /// at the real time and at each instant (`guest-time-travel.sh`).
+    pub time_travel: Option<&'a crate::timetravel::Policy>,
+}
+
+/// `MAX_TIMEOUT` of `koval-jail`, which refuses longer runs.
+const HELPER_MAX_TIMEOUT: u64 = 7200;
+
+/// Time limit of the whole VM run: the build limit plus the time-travel
+/// runs. The addition never goes beyond what the jail helper accepts; a build
+/// limit already above that is passed on unchanged.
+fn launch_timeout(build_secs: u64, tt: Option<&crate::timetravel::Policy>) -> u64 {
+    let base = build_secs.max(30);
+    match tt {
+        Some(p) => (base + p.extra_timeout_secs()).min(HELPER_MAX_TIMEOUT.max(base)),
+        None => base,
+    }
+}
+
+/// The control-disk command: the build script, then (only after a
+/// successful build) the time-travel script, whose own status is ignored so
+/// that the recorded exit status is always the build's.
+fn guest_cmd(time_travel: bool) -> &'static [u8] {
+    if time_travel {
+        b"/bin/bash /run/ctl/build.sh || exit $?; /bin/bash /run/ctl/time-travel.sh; exit 0"
+    } else {
+        b"exec /bin/bash /run/ctl/build.sh"
+    }
 }
 
 /// Result of a VM run: the extracted outputs and the guest's report.
@@ -326,7 +355,12 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         }
         .as_bytes(),
     )?;
-    write("cmd", b"exec /bin/bash /run/ctl/build.sh")?;
+    write("cmd", guest_cmd(b.time_travel.is_some()))?;
+    if let Some(tt) = b.time_travel {
+        write("time-travel.sh", GUEST_TIME_TRAVEL.as_bytes())?;
+        write("tt-spec", &nul_join(tt.guest_spec())?)?;
+        write("tt-run", &nul_join(&tt.run)?)?;
+    }
     let mut env_lines = Vec::new();
     let mut keys: Vec<&String> = b.env.keys().collect();
     keys.sort();
@@ -376,7 +410,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     }
 
     // 4. Boot.
-    let launch_timeout = b.timeout_secs.max(30);
+    let launch_timeout = launch_timeout(b.timeout_secs, b.time_travel);
     match cfg.mode {
         Mode::Jail => launch_jail(cfg, b.job_id, job_dir, launch_timeout)?,
         Mode::DirectDev => launch_direct(cfg, job_dir, launch_timeout)?,
@@ -520,6 +554,91 @@ mod tests {
     }
 
     #[test]
+    fn test_launch_timeout_stays_within_the_jail_helper_limit() {
+        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        assert!(helper.lines().any(|l| l == format!("MAX_TIMEOUT={}", HELPER_MAX_TIMEOUT)));
+        let parse = |t: &str| crate::timetravel::parse_policy(t).unwrap().unwrap();
+        let small = parse("[time_travel]\nrun = [\"x\"]\n");
+        let at: Vec<String> = (40..48).map(|y| format!("\"20{}-01-01T00:00:00Z\"", y)).collect();
+        let big = parse(&format!("[time_travel]\nrun = [\"x\"]\nat = [{}]\ntimeout_secs = 600\n", at.join(",")));
+        assert_eq!(launch_timeout(3600, None), 3600);
+        assert_eq!(launch_timeout(5, None), 30);
+        assert_eq!(launch_timeout(3600, Some(&small)), 3600 + 3 * 75);
+        assert_eq!(launch_timeout(3600, Some(&big)), HELPER_MAX_TIMEOUT);
+        assert_eq!(launch_timeout(9000, Some(&big)), 9000);
+    }
+
+    #[test]
+    fn test_guest_cmd_keeps_the_build_status() {
+        assert_eq!(guest_cmd(false), b"exec /bin/bash /run/ctl/build.sh");
+        let c = String::from_utf8_lossy(guest_cmd(true)).to_string();
+        assert!(c.starts_with("/bin/bash /run/ctl/build.sh || exit $?;"), "{}", c);
+        assert!(c.ends_with("exit 0"), "{}", c);
+    }
+
+    /// The guest script with a fake `date` on PATH (no root, no VM): checks
+    /// the result file, that each instant is set before its run, the argv
+    /// passing without a shell, and the clock-error path. The real clock
+    /// setting is covered by the Firecracker test in `worker.rs`.
+    #[test]
+    fn test_guest_time_travel_script_with_fake_clock() {
+        let root = std::env::temp_dir().join(format!("koval_tt_guest_{}", uuid::Uuid::new_v4()));
+        let (ctl, out, fakebin) = (root.join("ctl"), root.join("out"), root.join("fakebin"));
+        for d in [&ctl, &out, &fakebin] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // Fake clock in a file; `date -s @N` sets it, refuses N = 4000000000.
+        let clock = root.join("clock");
+        std::fs::write(&clock, "1800000000").unwrap();
+        let date = format!(
+            "#!/bin/bash\nC={c}\nfor a in \"$@\"; do case \"$a\" in\n  @4000000000) [ \"$prev\" = -s ] && exit 1 ;;\n  @*) if [ \"$prev\" = -s ]; then echo \"${{a#@}}\" > $C; exit 0; fi; d=${{a#@}} ;;\nesac; prev=$a; done\ncase \"$*\" in *+%s*) cat $C ;; *) echo \"T${{d:-$(cat $C)}}\" ;; esac\n",
+            c = clock.display()
+        );
+        std::fs::write(fakebin.join("date"), date).unwrap();
+        // The program under test: prints the fake clock and its arguments,
+        // fails when the clock is past 2^31 - 1.
+        std::fs::write(
+            out.join("prog"),
+            format!("#!/bin/bash\nt=$(cat {c}); printf 'arg:%s\\n' \"$@\"; [ \"$t\" -le 2147483647 ]\n", c = clock.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for f in [fakebin.join("date"), out.join("prog")] {
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let p = crate::timetravel::parse_policy(
+            "[time_travel]\nrun = [\"prog\", \"a b\", \"$(touch pwned)\"]\nat = [\"y2038\", \"y2038-after\", \"2096-10-02T07:06:40Z\"]\n",
+        )
+        .unwrap()
+        .unwrap();
+        std::fs::write(ctl.join("tt-spec"), nul_join(p.guest_spec()).unwrap()).unwrap();
+        std::fs::write(ctl.join("tt-run"), nul_join(&p.run).unwrap()).unwrap();
+        let script = GUEST_TIME_TRAVEL.replace("/run/ctl/", &format!("{}/", ctl.display())).replace(
+            "TT=/run/in/koval-time-travel",
+            &format!("TT={}/tt", root.display()),
+        );
+        let script_path = root.join("tt.sh");
+        std::fs::write(&script_path, script).unwrap();
+        let o = std::process::Command::new("bash")
+            .arg(&script_path)
+            .env("OUT", &out)
+            .env("PATH", format!("{}:/usr/bin:/bin", fakebin.display()))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&o.stdout).to_string();
+        assert!(o.status.success(), "{}", log);
+        let results = std::fs::read_to_string(out.join(".koval-time-travel/results")).unwrap();
+        // 4000000000 (2096-10-02T07:06:40Z) cannot be set by the fake date.
+        assert_eq!(results, "0 0\n1 0\n2 1\n3 clock-error\n", "{}", log);
+        assert!(log.contains("arg:a b\narg:$(touch pwned)\n"), "{}", log);
+        assert!(!root.join("tt/work-0/pwned").exists() && !root.join("pwned").exists());
+        let rep = crate::timetravel::parse_results(&results, 4).unwrap();
+        assert_eq!(rep[3], crate::timetravel::Reported::ClockError);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn test_nul_join_rejects_embedded_nul() {
         assert_eq!(nul_join(["a", "b c"]).unwrap(), b"a\0b c\0".to_vec());
         assert!(nul_join(["a\0b"]).is_err());
@@ -568,6 +687,7 @@ mod tests {
         std::fs::write(src.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n").unwrap();
         let env: HashMap<String, String> = [("RUSTFLAGS".to_string(), "-C opt-level=3".to_string())].into();
         let args: Vec<String> = ["build", "--release", "--offline"].iter().map(|s| s.to_string()).collect();
+        let tt = crate::timetravel::parse_policy("[time_travel]\nrun = [\"hello\"]\n").unwrap().unwrap();
         let job_id = uuid::Uuid::new_v4().to_string();
         let res = run_build(
             &cfg,
@@ -582,10 +702,14 @@ mod tests {
                 collect: Collect::Single("hello".to_string()),
                 target: None,
                 timeout_secs: 600,
+                time_travel: Some(&tt),
             },
         )
         .expect("vm build");
         assert_eq!(res.guest_exit, Some(0), "guest log: {}", res.guest_log);
+        let report = crate::timetravel::report_from_outputs(&tt, &res.out_dir).expect("time-travel report");
+        assert_eq!(report.verdict, "pass", "guest log: {}", res.guest_log);
+        assert!(res.guest_log.contains("clock 2038-01-19T03:15:0"), "guest log: {}", res.guest_log);
         let bin = res.out_dir.join("hello");
         assert!(bin.is_file(), "binary returned");
         let run = std::process::Command::new(&bin).output().unwrap();

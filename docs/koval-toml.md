@@ -366,6 +366,63 @@ submodule_depth = 2      # default 1: only the project's own submodules
 - Each submodule's path, URL and commit is recorded in
   `build_metadata.source.submodules` and in the cache key.
 
+### Time-travel test (Y2038 and other clock overflows): `[time_travel]`
+
+Opt-in, for Rust and C/C++. After a successful build, the build VM runs one
+of the returned programs once at the real time and once per chosen instant,
+with the VM's clock (`CLOCK_REALTIME`) set to that instant. A program that
+passes today but fails in 2038 is reported now.
+
+```toml
+[time_travel]
+run = ["mytool", "--self-test"]   # required: a returned program, then its arguments
+at = ["y2038", "y2038-after", "2050-06-01T12:00:00Z"]   # default: ["y2038", "y2038-after"]
+on_failure = "error"              # default; "warn" keeps the build and records a warning
+timeout_secs = 60                 # default; per run, 1 to 600
+```
+
+| Preset | Instant | Why |
+|---|---|---|
+| `y2038` | 2038-01-19T03:14:00Z | 7 s before signed 32-bit `time_t` overflows (03:14:07) |
+| `y2038-after` | 2038-01-19T03:15:00Z | after that overflow |
+| `ntp-2036` | 2036-02-07T06:28:00Z | 16 s before NTP era 0 ends |
+| `y2106` | 2106-02-07T06:28:00Z | 15 s before unsigned 32-bit seconds overflow |
+
+- **The clock keeps running** from the instant. A short program started at
+  `y2038` finishes before the overflow; use `y2038-after` to test the time
+  after it, and `y2038` for a program that runs across it.
+- **Pass means exit status 0.** The program must check something that depends
+  on the time; a program that only prints its version passes everywhere.
+- **Limits.** `run`: at most 32 elements of 256 bytes, no control characters;
+  the first is a file name without `/`. It is an argument list, never a shell
+  command. `at`: 1 to 8 different instants, each a preset or exactly
+  `YYYY-MM-DDTHH:MM:SSZ`, from 2000 to 2199. Unknown keys are refused.
+- **How it runs:** as root in the build VM, without network, in an empty
+  working directory, with no input. `env` from `[[rules]]` is not set and
+  libraries the build installed are not on the search path. The first 64 KiB
+  of output of each run go to the job log.
+- **Results.** `KV-B0007` (`clock_dependent_failure`): it passes at the real
+  time and fails at an instant. `KV-B0008` (`time_travel_failed`): no verdict,
+  because the table is invalid, the program fails at the real time too, or the
+  target cannot run in the build VM. With `on_failure = "warn"` a failing program is
+  recorded as a warning; an invalid table, missing results or a clock that
+  could not be set still fail the job.
+- **Target CPU newer than the build host.** The program runs on the build
+  host's CPU. If it stops on an illegal instruction (SIGILL) already at the
+  real time, the build is kept, whatever `on_failure` says, with the verdict
+  `not_runnable_here` and a warning: nothing was learned about the clock.
+- The tested instants and the status of each run are in
+  `build_metadata.time_travel` (`docs/api.md`). They are claims from the VM
+  that ran the project's code: a test for the project's benefit, not a
+  security check.
+- The table is part of the cache key. A cached artifact keeps the results of
+  the original build. Instrumented PGO builds skip the test.
+- The runs get extra time on top of the server's build limit, up to the
+  sandbox's limit of 7200 seconds for the whole VM.
+
+Only the wall clock changes: `CLOCK_MONOTONIC` does not. The test finds
+failures the program reports; it does not find truncated times by itself.
+
 ### Reproducible timestamps: `SOURCE_DATE_EPOCH`
 
 Every build (C/C++ and Rust) runs with `SOURCE_DATE_EPOCH` set to the

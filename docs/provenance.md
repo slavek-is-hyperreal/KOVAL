@@ -16,6 +16,9 @@ The SLSA predicate records:
   configuration (flags, features, environment);
 - toolchain versions, the build mode (normal, PGO instrument, PGO optimize)
   and the PGO profile hash;
+- the time-travel test, when the project has one: the instants tested and the
+  status of each run (already in `build_metadata.time_travel`; claims from the
+  build VM);
 - start and finish times, and the cache status (built, or served from
   cache with the id of the original build).
 

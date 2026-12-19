@@ -230,6 +230,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
     - `exceptions`: findings accepted by `[[swarog.exception]]` (file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
     - `warnings`.
+  - With `[time_travel]` in `koval.toml`, `build_metadata` also has `time_travel`, for Rust builds too: `run`, `on_failure`, `timeout_secs`, `baseline` and `instants` (each run as `{label, at, exit_status, outcome, signal}`, with `outcome` one of `pass`, `fail`, `timeout`, `signal`; `at` is null for the baseline), `verdict` (`pass`, `clock_dependent_failure`, `baseline_failed` or `not_runnable_here`) and `warnings`. A job that fails the test has no metadata; `error_msg` starts with `KV-B0007` or `KV-B0008` and lists the runs. The statuses are claims from the build VM.
   - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
 
     See `swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
