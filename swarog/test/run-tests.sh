@@ -915,6 +915,30 @@ EOS
     check "fp/fma-unfused: two roundings ($UNF)" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-unf)\" = '$UNF' ]"
     check "fp/fma-unfused: warning names llvm.fma.f32 in function f" grep -q "warning: opt-in 'fma-unfused': lowering llvm.fma.f32 in function f: .*two roundings" "$B/fmatie-unf.err"
   else bad "fp/fma-unfused build" "$(head -c 300 $B/fmatie-unf.err)"; fi
+  # fma-unfused is a multiply and an add and nothing else; a NaN input still gives a NaN
+  cat > "$B/fmaunf.c" <<'EOS'
+#include <immintrin.h>
+__m256 f(__m256 a, __m256 b, __m256 c) { return _mm256_fmadd_ps(a, b, c); }
+EOS
+  cat > "$B/fmanan.c" <<'EOS'
+#include <immintrin.h>
+#include <stdio.h>
+__m256 f(__m256 a, __m256 b, __m256 c);
+int main(void) {
+  volatile float n = __builtin_nanf(""), x = 2.0f, y = 3.0f;
+  float r[8]; int nan = 0;
+  for (int i = 0; i < 4; i++) {
+    _mm256_storeu_ps(r, f(_mm256_set1_ps(i == 0 ? n : x), _mm256_set1_ps(i == 1 ? n : y), _mm256_set1_ps(i == 2 ? n : 1.0f)));
+    nan += r[0] != r[0] && r[7] != r[7];
+  }
+  printf("%d %g\n", nan, r[5]);
+  return 0;
+}
+EOS
+  if swarog_cc ivybridge "fma-unfused" -O2 -mfma -c "$B/fmaunf.c" -o "$B/fmaunf.o" 2> /dev/null && "$CLANG" -O1 -mavx "$B/fmanan.c" "$B/fmaunf.o" -o "$B/fmanan" 2> "$B/fmanan.err"; then
+    check "fp/fma-unfused: one vmulps and one vaddps, no NaN fix-up" bash -c "[ \"\$(objdump -d $B/fmaunf.o | grep -cE 'vmulps|vaddps')\" = 2 ] && ! objdump -d $B/fmaunf.o | grep -qE 'cmp|blend|vor|vand'"
+    if grep -qw avx /proc/cpuinfo; then check "fp/fma-unfused: NaN in gives NaN out" bash -c "[ \"\$($B/fmanan)\" = '3 7' ]"; fi
+  else bad "fp/fma-unfused NaN build" "$(head -c 300 $B/fmanan.err 2>/dev/null)"; fi
   cat > "$B/fmaas.c" <<'EOS'
 #include <immintrin.h>
 __m128 g(__m128 a, __m128 b, __m128 c) { return _mm_fmaddsub_ps(a, b, c); }

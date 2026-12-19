@@ -1219,7 +1219,11 @@ Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv
   Value *An = NegP ? B.CreateFNeg(A) : A;
   if (OptDbgFmaMut == 1) // the old lowering: llvm.fma (libm), no NaN rules
     return B.CreateIntrinsic(Intrinsic::fma, {Ty}, {An, Bv, Cs});
-  Value *R = Unfused ? B.CreateFAdd(B.CreateFMul(An, Bv), Cs) : fmaSoft(B, M, T, An, Bv, Cs);
+  // The opt-in gives up the exact value, so it does not pay for exact NaN payloads
+  // either: NaN inputs give a NaN, with the bits mulps/addps produce.
+  if (Unfused)
+    return B.CreateFAdd(B.CreateFMul(An, Bv), Cs);
+  Value *R = fmaSoft(B, M, T, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
   if (OptDbgFmaMut == 4)
