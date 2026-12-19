@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
 LAYERS_DONE = ("ir",)
 REWRITES = ("lower", "opt-in")
+# Rules for instructions, not intrinsics: their names and how they appear in IR text.
+INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b"}
 
 # ---- what a rule may name ------------------------------------------------------
 # Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
@@ -350,8 +352,9 @@ def cover(rules, major, oracle, ir):
     with open(ir, encoding="utf-8", errors="replace") as f:
         called = set(re.findall(r"call [^\n]*?@(llvm\.[A-Za-z0-9._]+)\(", f.read()))
         f.seek(0)
-        # rules for instructions (docs/rules.md)
-        called |= {"llvm.%s.half" % op for op in re.findall(r"= (fpext|fptrunc) (?=[^\n]*half)", f.read())}
+        text = f.read()
+    # rules for instructions (docs/rules.md)
+    called |= {n for n, rx in INSTRUCTIONS.items() if re.search(rx, text)}
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
