@@ -78,7 +78,7 @@ a person or an agent what is wrong and what the mechanical options are.
 
 - `swarog/tools/check-isa.sh` and `scan-asm.py` (XED decoding, per-target
   ISA checks).
-- The SWARog classification table (`opt -swarog-list-table`).
+- The SWARog rules (`swarog/rules/*.automagicon`; `opt -swarog-list-table`).
 - Target-feature sets per CPU from LLVM, including the AES gap found in
   stage 4.
 - The Rust intrinsic matrix, which shows the expected outcome per intrinsic

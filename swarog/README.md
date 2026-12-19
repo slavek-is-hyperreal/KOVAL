@@ -10,7 +10,7 @@ Code written with SIMD intrinsics (`_mm256_*`, `_mm512_*`, `core::arch::x86_64::
 
 ## The idea
 
-Compile the project's existing AVX2 (or other) branch for the weaker target, and replace each target-specific intrinsic that the target cannot execute with an equivalent, target-independent LLVM IR sequence taken from a fixed semantics table. LLVM's own legalization then picks the best instruction available per operation. This is the SIMD ladder:
+Compile the project's existing AVX2 (or other) branch for the weaker target, and replace each target-specific intrinsic that the target cannot execute with an equivalent, target-independent LLVM IR sequence named by a fixed set of rules ([docs/rules.md](docs/rules.md)). LLVM's own legalization then picks the best instruction available per operation. This is the SIMD ladder:
 
 ```
 AVX-512 -> AVX2 -> AVX -> SSE4.x -> SSSE3 -> SSE2 -> SWAR -> scalar
@@ -21,7 +21,7 @@ Rules of the game:
 - **Per operation, not per program.** For example a 256-bit integer compare on a Pentium M becomes two 128-bit SSE2 compares.
 - **Native where the target has the feature.** An intrinsic whose feature the target supports is left alone (unless `SWAROG_LOWER_ALL` forces the software path, which the tests use).
 - **Mechanical.** No heuristics and no rewriting by a person or a model. Correctness comes from equivalence tests, not review: each lowering is compared bit for bit with the native instruction.
-- **Hard errors where semantics cannot be kept.** An x86 intrinsic whose feature the target lacks, and that has no table entry, is a hard error naming the user's call site, never silently kept. Examples: `RDRAND` (a software PRNG would change the security guarantees), Key Locker.
+- **Hard errors where semantics cannot be kept.** An x86 intrinsic whose feature the target lacks, and for which no rule has a lowering, is a hard error naming the user's call site, never silently kept. Examples: `RDRAND` (a software PRNG would change the security guarantees), Key Locker.
 - **Explicit opt-ins where an approximation is the only option**, each with a warning per use: `rtm-abort` (no transaction ever starts, the fallback path is always taken), `clflush-nop` (CLFLUSHOPT/CLWB become CLFLUSH or a no-op, persistence ordering is lost), `rdtscp-lfence` (`lfence; rdtsc`, processor id 0), `aes-table` (table-based AES, not constant time), `fma-unfused` (FMA as a multiply and an add: two roundings, results differ from FMA hardware).
 - **Constant-time policy for crypto.** AES-NI is lowered by default to a constant-time bit-sliced implementation; the table version needs the opt-in, and the constant-time checker rejects it on purpose.
 
@@ -53,7 +53,7 @@ Configuration (environment variables; each also has a command-line option for `o
 | `SWAROG_TARGET_FEATURES` | `-swarog-target-features` | Explicit `+a,+b,-c` list on top of the CPU; the function attributes become exactly this set |
 | `SWAROG_ALLOW` | `-swarog-allow` | Comma-separated opt-ins: `rtm-abort`, `clflush-nop`, `rdtscp-lfence`, `aes-table`, `fma-unfused` |
 | `SWAROG_FMA_IMPL` | `-swarog-fma-impl` | Exact f32 FMA implementation: `odd` (round to odd in double) or `int` (integer helper); default `odd` where the function's target has SSE2, else `int`. Both are bit-exact; test and benchmark aid |
-| `SWAROG_LOWER_ALL` | `-swarog-lower-all` | Lower every table intrinsic even if the target has the feature (test aid) |
+| `SWAROG_LOWER_ALL` | `-swarog-lower-all` | Lower every intrinsic that has a lowering, even if the target has the feature (test aid) |
 | `SWAROG_GENERIC_ONLY` | `-swarog-generic-only` | Never emit native 128-bit SSSE3 intrinsics; generic IR only |
 | `SWAROG_CT_CHECK` | `-swarog-ct-check` | Run the constant-time checker over the crypto helpers; a violation aborts the build |
 | `SWAROG_REPORT` | `-swarog-report` | Directory: one JSON report per module (`<pid>-<n>.json`): version, commit, LLVM, target, opt-ins, and per function each x86 intrinsic with its action (`lowered`, `lowered-optin:<key>`, `native`) and count, plus the ISA features removed from it. A write failure aborts the build |
@@ -62,7 +62,7 @@ Configuration (environment variables; each also has a command-line option for `o
 
 **Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18, 19 and 23 omit for Westmere through Broadwell and Silvermont).
 
-**Classification.** Every `llvm.x86.*` intrinsic is classified in one data-driven table as native-only (needs the feature), hard error, opt-in, or lowered (has a semantics-table entry). The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries (`-swarog-list-table`; the report itself is a dated snapshot, see its header). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
+**Classification.** Every `llvm.x86.*` intrinsic is decided by one rule in `rules/*.automagicon` ([docs/rules.md](docs/rules.md)): native-only (needs the feature), hard error, opt-in, or lowered by a named C++ function. The files are compiled into the plugin. The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries (`-swarog-list-table`; the report itself is a dated snapshot, see its header). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
 
 ## Verification
 
@@ -70,19 +70,19 @@ Nothing is accepted on reading the manual alone:
 
 - **Equivalence against native code, on every rung.** Test programs call each intrinsic on random and edge-case inputs and print a hash. The oracle is the same program compiled natively for a CPU that has the feature and run under **Intel SDE** (`-hsw`, `-nhm`, `-wsm`, `-glm`, `-icl`, ...). The lowered code is built for each rung (Merom/core2, x86-64 baseline, Ivy Bridge, Pentium M in 32-bit mode, plus a "lower everything on Haswell" rung), at `-O2` and `-O0`, run under the matching SDE chip and natively where possible, and must print the same hash. TBM is the exception: SDE does not emulate it, so the oracle is a reference implementation written from the AMD manual and anchored to published values and to the real BMI1 `bextr`.
 - **ISA scans.** `tools/check-isa.sh` (objdump based) and `tools/scan-asm.sh` / `scan-asm.py` (Intel XED against a target chip) check every lowered binary for instructions the target lacks; a source mode finds hand-written inline asm, `.S` files, perlasm and Rust `asm!` that the IR pass cannot see. Known blind spots (for example `rep bsf` printed as `tzcnt`) are documented and tested.
-- **Mutation tests.** `test/run-mutation.sh` deliberately breaks the pass (wrong CRC polynomial, broken `pcmpstr` aggregation, dropped `-sse`, `bextr` length off by one, `bzhi` index, `pdep` bit order, S-box bit flip, ShiftRows direction, wrong SHA rotate, swapped `pclmul` halves, a branching clmul, cmp predicate reduced to imm[2:0], `vcvtps2ph` ignoring MXCSR.RC, FMA NaN priority and rounding errors, the f32 round-to-odd FMA without its odd fix-up, with TwoSum missing a correction term, or with `bits | 1`, a dropped feature rule, ...; 30 numbered mutations) and requires the tests to notice, each with a control that passes.
+- **Mutation tests.** `test/run-mutation.sh` deliberately breaks the pass (wrong CRC polynomial, broken `pcmpstr` aggregation, dropped `-sse`, `bextr` length off by one, `bzhi` index, `pdep` bit order, S-box bit flip, ShiftRows direction, wrong SHA rotate, swapped `pclmul` halves, a branching clmul, cmp predicate reduced to imm[2:0], `vcvtps2ph` ignoring MXCSR.RC, FMA NaN priority and rounding errors, the f32 round-to-odd FMA without its odd fix-up, with TwoSum missing a correction term, or with `bits | 1`, a dropped feature rule, a rule file with a wrong feature spec or a swapped argument, ...; 32 numbered mutations) and requires the tests to notice, each with a control that passes.
 - **Constant-time checker** (`-swarog-ct-check`) for the crypto helpers: a taint walk that rejects secret-dependent branches, selects, addresses, shift amounts and divisions, run after lowering and after the full `O2` pipeline, plus a machine-code check of the final AES and SHA helpers (no conditional jump, no indexed memory operand). It is tested on bad code. It does not claim per-microarchitecture timing proofs.
 - **Documentation cross-check** (`tools/doccheck/`): joins Intel's Intrinsics Guide with the clang headers of the LLVM under test and the pass's table, and parses the feature rules. Documents are downloaded at run time and never stored (see [References](#references)). `doccheck.py --check` is also a test (`table/doccheck`, needs `SWAROG_DOC_CACHE`).
 
-Latest numbers (2026-12-18, after the port to LLVM 19 and 23, Intel SDE 10.17, with the doc cache): `ctest` has 14 tests and all 14 pass on every tested LLVM, with SDE and (for the parts that need no SDE) without it; mutation checks 1 to 27 are all detected, none skipped.
+Latest numbers (2026-12-19, with the rules in `rules/*.automagicon`, Intel SDE 10.17, with the doc cache): `ctest` has 15 tests and all 15 pass on every tested LLVM, with SDE and (for the parts that need no SDE) without it; mutation checks 1 to 32 are all detected, none skipped. Moving the rules from C++ tables to rule files changed no output: the lowered IR and diagnostics of 925 pass invocations (307, 309 and 309 on LLVM 18, 19 and 23) are identical to those of the previous plugin, except that `-swarog-list-table` now also lists `fma` and `fmuladd`.
 
 | LLVM | checks with SDE (failures, skipped) | equivalence | without SDE | mutations |
 |---|---|---|---|---|
-| 18.1.3 (Debian/Ubuntu) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
-| 19.1.7 (release binaries) | 6546 (0, 1) | 6258 | 220 (0, 22) | 27/27 |
-| 23.1.8 (release binaries) | 6556 (0, 1) | 6258 | 230 (0, 22) | 27/27 |
+| 18.1.3 (Debian/Ubuntu) | 7296 (0, 1) | 6976 | 249 (0, 24) | 32/32 |
+| 19.1.7 (release binaries) | 7296 (0, 1) | 6976 | 249 (0, 24) | 32/32 |
+| 23.1.8 (release binaries) | 7306 (0, 1) | 6976 | 259 (0, 24) | 32/32 |
 
-The one skipped check needs a ggml object. Checks per group (18 and 19; 23 differs only in `bmi`, 742, because pdep/pext are generic IR there, see [docs/llvm-versions.md](docs/llvm-versions.md)): `fp` 2652, `crypto` 782 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 38, `feat` 20, `neg` 12, `strip` 12, `optin` 5, `scan` 5 (1 skipped), `equiv` 960 (959 AVX2 equivalence), `sse4` 1229 (CRC32C 105, `pcmpstr` 896, SSE4.1 224 equivalence), `bmi` 732 (BMI/TBM 690 equivalence). These counts are a snapshot and change whenever tests are added.
+The one skipped check needs a ggml object. Checks per group (18 and 19; 23 differs only in `bmi`, 746, because pdep/pext are generic IR there, see [docs/llvm-versions.md](docs/llvm-versions.md)): `fp` 3340 (3322 equivalence), `crypto` 788 (738 equivalence), `ct` 52, `tzcnt` 47, `table` 39, `feat` 20, `neg` 12, `strip` 12, `optin` 10, `scan` 5 (1 skipped), `equiv` 1003 (1001 equivalence), `sse4` 1232 (1225 equivalence), `bmi` 736 (690 equivalence). These counts are a snapshot and change whenever tests are added.
 
 ## Stages
 
@@ -137,7 +137,7 @@ Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [docs/doccheck-
 A long-running hobby project spread over months; quality over speed.
 
 1. Stage 4 crypto (done).
-2. **Split the pass into per-family modules** (`lib/families/<family>.cpp` with one registration table, plus per-family test files) so that several contributors or agents can work in parallel. At the same time **port to LLVM 16 to 23**: one source with version guards, one plugin build per LLVM major, and the full test matrix per version. LLVM 19 and 23 are done (2026-12-18, [docs/llvm-versions.md](docs/llvm-versions.md)); 16, 17 and 20 to 22 remain.
+2. **Split the pass into per-family modules** (`lib/families/<family>.cpp`, plus per-family test files) so that several contributors or agents can work in parallel. The registration tables already are per-family rule files (`rules/`); the lowering code is still one file. At the same time **port to LLVM 16 to 23**: one source with version guards, one plugin build per LLVM major, and the full test matrix per version. LLVM 19 and 23 are done (2026-12-18, [docs/llvm-versions.md](docs/llvm-versions.md)); 16, 17 and 20 to 22 remain.
 3. **Work list from the official documentation** (`tools/doccheck/`): the Intel Intrinsics Guide, the SDM and the AMD APM.
 4. **Doc-driven work packages** cut by family and operation, sized by weight: simple (saturating arithmetic, compares, min/max, logic) about 25 per package; medium (pack/unpack, in-lane shuffles, variable shifts, conversions) 10 to 15; hard (`pcmpistr`, cross-lane permutes, gather/scatter, AVX-512 masking with zeroing, VNNI, AES) 2 to 5. A package is done when the semantics are cited from the SDM/APM, edge cases are listed, SDE-oracle equivalence holds on every rung and every LLVM version, there is at least one mutation check, and ISA scans are clean.
 5. **Priority:** what llama.cpp, ggml and bitnet.cpp use first, then the rest of AVX2, then the core AVX-512 families. Stage 5 adds the lower SIMD rungs for the Pentium M and an AVX-512 subset.
@@ -158,7 +158,7 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (14 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp`, plus `swarog-mutation` (mutation checks 1 to 27). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (15 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp`, plus `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 32). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh

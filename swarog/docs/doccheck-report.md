@@ -25,7 +25,8 @@ Tool: `python3 -I swarog/tools/doccheck/doccheck.py` (needs `SWAROG_DOC_CACHE`,
 `SWAROG_PLUGIN`; see its `--help`). Sources and hashes: `references.md`.
 Method: Intel Intrinsics Guide [IIG] name -> clang 18 header -> `__builtin_ia32_*`
 -> `llvm.x86.*` (IntrinsicsX86.td), joined with the plugin's `-swarog-list-table`
-and the `Rules[]` feature classification parsed from `lib/SWARogLower.cpp`.
+and the `Rules[]` feature classification parsed from `lib/SWARogLower.cpp` (since
+2026-12-19: `rules/*.automagicon`).
 Nothing from the documents is stored; semantic verdicts below were made by
 reading the [SDM], [APM] and [IIG] text and the pass source.
 
