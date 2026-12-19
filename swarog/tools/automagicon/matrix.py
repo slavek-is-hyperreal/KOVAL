@@ -404,6 +404,8 @@ def drift(rules, major, names, reference):
             typed = overload_row(names, p) not in (None, p)
             hit = p in names if kind == "exact" else any(
                 d is r and n.startswith(p) for n, d in decided.items())
+            if p in automagicon.INSTRUCTIONS:  # an instruction, not an intrinsic of this LLVM
+                continue
             if not hit and not typed:
                 out.append("RULE WITHOUT INTRINSIC: %s (%s)" % (p, r["id"]))
                 problems += 1
