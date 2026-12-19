@@ -1,0 +1,22 @@
+[package]
+name = "koval-provenance"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Build provenance for Koval: in-toto statements, canonical JSON, ML-DSA-87 + SLH-DSA signatures, an RFC 6962-style Merkle log."
+
+[dependencies]
+# FIPS 204 / FIPS 205, pure Rust, no unsafe code, no heap allocation;
+# only the parameter sets Koval uses (see docs/provenance.md, "Libraries").
+fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-87", "default-rng"] }
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-256s", "default-rng"] }
+sha2 = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+zeroize = "1"
+getrandom = "0.2"
+
+[dev-dependencies]
+# Only for the timing comparison in tests/provenance.rs.
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-256f"] }

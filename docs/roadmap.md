@@ -170,6 +170,8 @@ The current version of each decision; the date is when it was last changed.
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
 
+Status (2026-12-19, branch `pq-provenance`, not merged): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
+
 ### Build identity note in binaries (`.note.koval`)
 
 A documented ELF note section in every binary Koval builds, so that a binary

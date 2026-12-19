@@ -63,6 +63,9 @@ Build-related settings:
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
 | `KOVAL_LLVM_PROFDATA` | `llvm-profdata` of the Rust toolchain | `llvm-profdata` used to merge PGO profiles. |
 | `KOVAL_AUTH_MODE`, `KOVAL_OIDC_*` | `legacy` | Keycloak/OIDC settings, see [auth-keycloak.md](auth-keycloak.md). |
+| `KOVAL_PROVENANCE_KEYS_DIR` | `provenance-keys/` next to the database | Provenance signing keys (mode 0700), see [provenance.md](provenance.md). |
+| `KOVAL_PROVENANCE_REQUIRED` | unset | `1`: a build that cannot be signed fails instead of finishing unsigned. |
+| `KOVAL_BUILDER_ID` | `urn:koval:builder:koval-server` | Builder id written into statements and log checkpoints. |
 | `KOVAL_FETCH_SYSROOT` | `rustc --print sysroot` | Pinned toolchain whose `cargo` vendors dependencies in the bwrap fetch phase. Set it for the service user, which has no rustup. |
 
 In sandbox modes, dependencies are vendored first (`cargo vendor` in a

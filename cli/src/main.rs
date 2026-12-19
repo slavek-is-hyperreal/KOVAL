@@ -50,6 +50,23 @@ enum Commands {
         #[arg(long = "ref", alias = "git-ref", default_value = "main")]
         git_ref: String,
     },
+    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
+    Verify {
+        /// The artifact file, e.g. <job>.tar.gz
+        artifact: String,
+        /// Provenance bundle (default: <name>.provenance.json next to <name>.tar.gz, else <artifact>.provenance.json)
+        #[arg(long)]
+        bundle: Option<String>,
+        /// Download the bundle of this job from the server instead of reading a file
+        #[arg(long, conflicts_with = "bundle")]
+        job: Option<String>,
+        /// Pinned public keys: a saved GET /keys document (default: trusted-keys.json next to the config file, if present)
+        #[arg(long)]
+        keys: Option<String>,
+        /// Fetch the public keys from the configured server (trusted for this run only; reported as "fetched")
+        #[arg(long, conflicts_with = "keys")]
+        fetch_keys: bool,
+    },
     /// Print the machine-readable description of commands, exit codes, errors and output types
     Schema {
         /// Only the command tree
@@ -402,6 +419,41 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
     Ok(Output::LoggedIn { source: "device flow", issuer: settings.issuer })
 }
 
+/// Default pinned key file: `trusted-keys.json` next to the config file.
+fn default_pinned_keys() -> std::path::PathBuf {
+    Config::file_path().parent().map(|p| p.join("trusted-keys.json")).unwrap_or_else(|| "trusted-keys.json".into())
+}
+
+/// `koval verify`. Keys: `--keys` (pinned), else `--fetch-keys` (fetched
+/// from the server, reported as such), else the default pinned file.
+fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, keys: Option<String>, fetch_keys: bool) -> Result<Output, KovalError> {
+    use koval_core::verify::{self as kv, KeySource};
+    let artifact = std::path::Path::new(artifact);
+    if !artifact.is_file() {
+        return Err(KovalError::new(ErrorCode::LocalIo, format!("artifact '{}' does not exist or is not a file", artifact.display())));
+    }
+    let (key_list, source) = if let Some(k) = keys {
+        (kv::read_key_list(std::path::Path::new(&k))?, KeySource::Pinned(k))
+    } else if fetch_keys {
+        let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, "--fetch-keys needs a server URL"))?;
+        (kv::fetch_key_list(&server)?, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))
+    } else {
+        let p = default_pinned_keys();
+        if !p.is_file() {
+            return Err(KovalError::new(ErrorCode::NoTrustedKeys, format!("no --keys given and no pinned key file at {}", p.display())));
+        }
+        (kv::read_key_list(&p)?, KeySource::Pinned(p.display().to_string()))
+    };
+    let (bundle, bundle_path) = match job {
+        Some(id) => (client(config, tokens)?.provenance_bundle(&id)?, std::path::PathBuf::from(format!("server:/build/{id}/provenance"))),
+        None => {
+            let p = bundle.map(std::path::PathBuf::from).unwrap_or_else(|| kv::default_bundle_path(artifact));
+            (kv::read_bundle(&p)?, p)
+        }
+    };
+    Ok(Output::Verified(kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source)?))
+}
+
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
     let agent = cli.no_input || r.mode.json;
     let mut config = Config::load();
@@ -510,6 +562,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             return Err(KovalError::new(ErrorCode::NotYetImplemented, "koval plan: not yet: needs server plan endpoint")
                 .with_hint("The server has no dry-run endpoint yet. Use `koval pgo instrument` or the HTTP API to submit builds."));
         }
+        Commands::Verify { artifact, bundle, job, keys, fetch_keys } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys)?,
         Commands::Schema { commands, errors, output } => {
             let section = if commands { meta::Section::Commands } else if errors { meta::Section::Errors } else { meta::Section::All };
             meta::schema(&Cli::command(), section, output.as_deref())?

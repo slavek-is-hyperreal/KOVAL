@@ -1,0 +1,189 @@
+//! `koval verify`: checks an artifact against its provenance bundle
+//! (`docs/provenance.md`). The cryptography lives in `koval-provenance`;
+//! this module reads files, picks the keys and maps failures to KV-V codes.
+
+use crate::error::{ErrorCode, KovalError};
+use koval_provenance::bundle::Bundle;
+use koval_provenance::keys::KeyList;
+use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Where the trusted keys came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "from")]
+pub enum KeySource {
+    /// A file the user chose to trust (`--keys`).
+    Pinned(String),
+    /// `GET /keys` of the configured server, trusted on this use only.
+    Fetched(String),
+}
+
+/// The result of a successful verification.
+#[derive(Debug, Clone, Serialize)]
+pub struct Verified {
+    pub artifact: String,
+    pub bundle: String,
+    pub keys: KeySource,
+    pub report: Report,
+}
+
+/// The stable error code of a verification failure.
+pub fn code_for(kind: FailureKind) -> ErrorCode {
+    match kind {
+        FailureKind::Malformed => ErrorCode::BundleMalformed,
+        FailureKind::SignatureMissing => ErrorCode::SignatureMissing,
+        FailureKind::SignatureInvalid => ErrorCode::SignatureInvalid,
+        FailureKind::UntrustedKey => ErrorCode::UntrustedKey,
+        FailureKind::DigestMismatch => ErrorCode::DigestMismatch,
+        FailureKind::LogProofInvalid => ErrorCode::LogProofInvalid,
+    }
+}
+
+fn io(m: String) -> KovalError {
+    KovalError::new(ErrorCode::LocalIo, m)
+}
+
+/// The bundle path next to an artifact: `<name>.provenance.json` for
+/// `<name>.tar.gz` (as the server stores it), else `<artifact>.provenance.json`.
+pub fn default_bundle_path(artifact: &Path) -> PathBuf {
+    let s = artifact.to_string_lossy();
+    if let Some(stem) = s.strip_suffix(".tar.gz") {
+        let p = PathBuf::from(format!("{stem}.provenance.json"));
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from(format!("{s}.provenance.json"))
+}
+
+pub fn read_bundle(path: &Path) -> Result<Bundle, KovalError> {
+    let bytes = std::fs::read(path).map_err(|e| io(format!("cannot read bundle {}: {e}", path.display())))?;
+    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::BundleMalformed, format!("{} is not a Koval provenance bundle: {e}", path.display())))
+}
+
+pub fn read_key_list(path: &Path) -> Result<KeyList, KovalError> {
+    let bytes = std::fs::read(path).map_err(|e| io(format!("cannot read keys {}: {e}", path.display())))?;
+    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::NoTrustedKeys, format!("{} is not a key list (GET /keys document): {e}", path.display())))
+}
+
+/// `GET /keys` of `server_url`. No token is sent: the keys are public.
+pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
+    let url = format!("{}/keys", server_url.trim_end_matches('/'));
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
+    let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, format!("cannot fetch {url}: {e}")))?;
+    if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        return Err(KovalError::from_http(status, &resp.text().unwrap_or_default(), None));
+    }
+    resp.json().map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("{url}: not a key list: {e}")))
+}
+
+/// Verifies `artifact` against `bundle` with `keys`. Every check runs; on
+/// failure the error carries the whole report in `details`.
+pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
+    let (trusted, rejected) = TrustedKeys::from_list(keys);
+    if trusted.is_empty() {
+        let mut e = KovalError::new(ErrorCode::NoTrustedKeys, "the key list contains no usable key");
+        if !rejected.is_empty() {
+            e.message = format!("the key list contains no usable key ({} keys have an id that does not match their bytes)", rejected.len());
+        }
+        return Err(e);
+    }
+    let digests = koval_provenance::digest::digest_file(artifact).map_err(|e| io(format!("cannot read artifact {}: {e}", artifact.display())))?;
+    let report = verify_bundle(bundle, &digests, &trusted, &Policy::default());
+    if let Some((kind, check)) = report.failure() {
+        let failed: Vec<String> = report.checks.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.name, c.detail)).collect();
+        let mut e = KovalError::new(code_for(kind), format!("{} failed verification: {}", artifact.display(), failed.join("; ")));
+        e.details = Some(serde_json::json!({
+            "artifact": artifact.display().to_string(),
+            "bundle": bundle_path.display().to_string(),
+            "keys": source,
+            "first_failure": check.name,
+            "checks": report.checks,
+        }));
+        return Err(e);
+    }
+    Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, report })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_failure_kind_has_a_verify_code() {
+        for k in [
+            FailureKind::Malformed,
+            FailureKind::SignatureMissing,
+            FailureKind::SignatureInvalid,
+            FailureKind::UntrustedKey,
+            FailureKind::DigestMismatch,
+            FailureKind::LogProofInvalid,
+        ] {
+            let c = code_for(k);
+            assert!(c.code().starts_with("KV-V"), "{}", c.code());
+            assert_eq!(c.exit().code(), 20);
+        }
+    }
+
+    /// A bundle made the way the server makes it verifies, and each kind of
+    /// tampering gives its own KV-V code with the checks in `details`.
+    #[test]
+    fn verify_artifact_maps_failures_to_codes() {
+        use koval_provenance::bundle;
+        use koval_provenance::keys::{Algorithm, SecretKey, Signer};
+        use koval_provenance::merkle;
+        let d = std::env::temp_dir().join(format!("koval-va-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let art = d.join("j.tar.gz");
+        std::fs::write(&art, b"bytes").unwrap();
+        let ml = SecretKey::generate(Algorithm::MlDsa87).unwrap();
+        let slh = SecretKey::generate(Algorithm::SlhDsaSha2_256s).unwrap();
+        let signers: [&dyn Signer; 2] = [&ml, &slh];
+        let facts = koval_provenance::statement::BuildFacts {
+            artifact_name: "j.tar.gz".into(),
+            artifact_digests: koval_provenance::digest::digest_file(&art).unwrap(),
+            job_id: "j".into(),
+            ..Default::default()
+        };
+        let env = bundle::sign_statement(&facts, &signers).unwrap();
+        let leaves = vec![merkle::leaf_hash(&merkle::statement_leaf_data(&env.payload_bytes().unwrap()))];
+        let cp = bundle::sign_checkpoint("o", &leaves, &signers).unwrap();
+        let b = Bundle::new(env, bundle::log_proof(&leaves, 0, cp).unwrap());
+        let keys = KeyList { keys: vec![ml.public_key("active", None), slh.public_key("active", None)] };
+        let src = KeySource::Pinned("k.json".into());
+        let ok = verify_artifact(&art, Path::new("b"), &b, &keys, src.clone()).unwrap();
+        assert!(ok.report.verified);
+
+        let mut one = b.clone();
+        one.dsse_envelope.signatures.pop();
+        let e = verify_artifact(&art, Path::new("b"), &one, &keys, src.clone()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::SignatureMissing);
+        assert_eq!(e.details.as_ref().unwrap()["first_failure"], "statement.signature.SLH-DSA-SHA2-256s");
+
+        std::fs::write(&art, b"bytez").unwrap();
+        let e = verify_artifact(&art, Path::new("b"), &b, &keys, src.clone()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::DigestMismatch);
+        assert_eq!(e.exit().code(), 20);
+
+        let e = verify_artifact(&art, Path::new("b"), &b, &KeyList::default(), src).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NoTrustedKeys);
+        std::fs::remove_file(&art).unwrap();
+    }
+
+    #[test]
+    fn default_bundle_path_follows_the_server_layout() {
+        let d = std::env::temp_dir().join(format!("koval-vp-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = d.join("j.tar.gz");
+        assert_eq!(default_bundle_path(&a), d.join("j.tar.gz.provenance.json"));
+        std::fs::write(d.join("j.provenance.json"), b"{}").unwrap();
+        assert_eq!(default_bundle_path(&a), d.join("j.provenance.json"));
+        std::fs::remove_file(d.join("j.provenance.json")).unwrap();
+    }
+}

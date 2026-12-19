@@ -30,6 +30,7 @@ pub enum Output {
     Version { cli: &'static str },
     LoggedIn { source: &'static str, issuer: String },
     LoggedOut { had_session: bool },
+    Verified(koval_core::verify::Verified),
     Document(Value),
 }
 
@@ -105,6 +106,7 @@ impl Output {
             Output::Version { .. } => "version",
             Output::LoggedIn { .. } => "logged_in",
             Output::LoggedOut { .. } => "logged_out",
+            Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
     }
@@ -130,6 +132,14 @@ impl Output {
             Output::Version { cli } => json!({ "cli": cli }),
             Output::LoggedIn { source, issuer } => json!({ "source": source, "issuer": issuer }),
             Output::LoggedOut { had_session } => json!({ "had_session": had_session }),
+            Output::Verified(v) => json!({
+                "verified": v.report.verified,
+                "artifact": v.artifact,
+                "bundle": v.bundle,
+                "keys": v.keys,
+                "checks": v.report.checks,
+                "statement": v.report.statement,
+            }),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -218,6 +228,17 @@ impl Output {
             Output::LoggedOut { had_session: true } => "Logged out; the refresh token was revoked.\n".to_string(),
             Output::LoggedOut { had_session: false } => "No stored login to remove.\n".to_string(),
             Output::Version { cli } => format!("koval {cli} (output schema {SCHEMA_VERSION})\n"),
+            Output::Verified(v) => {
+                let keys = match &v.keys {
+                    koval_core::verify::KeySource::Pinned(f) => format!("pinned ({f})"),
+                    koval_core::verify::KeySource::Fetched(u) => format!("fetched from {u}, not pinned"),
+                };
+                let mut out = format!("{} {}\n  Bundle: {}\n  Keys:   {}\n", p.green("VERIFIED"), v.artifact, v.bundle, keys);
+                for c in &v.report.checks {
+                    out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red("FAIL") }, c.name, c.detail);
+                }
+                out
+            }
             Output::Document(v) => document_human(v, p),
         }
     }
@@ -329,6 +350,9 @@ pub fn error_json(e: &KovalError) -> Value {
     }
     if let Some(s) = e.http_status {
         v["http_status"] = json!(s);
+    }
+    if let Some(d) = &e.details {
+        v["details"] = d.clone();
     }
     v
 }

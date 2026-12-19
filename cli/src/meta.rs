@@ -26,9 +26,10 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("logged_in", "login", &["source", "issuer"]),
     ("logged_out", "logout", &["had_session"]),
     ("version", "version", &["cli"]),
+    ("verified", "verify", &["verified", "artifact", "bundle", "keys", "checks", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
-    ("error", "any command on failure", &["code", "class", "exit", "message", "hint", "retryable", "docs", "retry_after_s", "http_status"]),
+    ("error", "any command on failure", &["code", "class", "exit", "message", "hint", "retryable", "docs", "retry_after_s", "http_status", "details"]),
 ];
 
 /// Commands that are designed but not implemented; they fail with KV-U0003.
