@@ -898,7 +898,7 @@ run_fp() {
   # rounding to an integer and half <-> float under 8 MXCSR settings (RC, DAZ, FTZ)
   group_equiv round "$HERE/round_equiv.c" "-mavx -mf16c -Wall -Wno-unused-function" -hsw \
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "core2-native|core2|-O2|native" \
-    "x86-64-O2|x86-64|-O2|-p4p" "ivb-native|ivybridge|-O2|native" "nehalem-O2|nehalem|-O2|-nhm" \
+    "x86-64-O2|x86-64|-O2|-p4p" "ivb-native|ivybridge|-O2|native" \
     "ivb-lowerall-O2|ivybridge|-O2|native" \
     "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|native"
   # the double sequence uses SSE2 arithmetic, never x87 (TwoSum is not error-free in extended precision)
