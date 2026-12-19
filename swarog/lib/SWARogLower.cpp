@@ -1660,17 +1660,37 @@ Value *lowerFpExtHalf(Ctx &X) {
 
 // Arithmetic, compares and integer conversions written directly on half: the backend does
 // them in float with a conversion before and after. Writes these conversions out, so that the
-// two rules above see them.
+// two rules above see them. Shuffles, element moves and selects of half vectors are done on
+// i16 instead: the backend would also widen them to float (with a library call each way).
 void expandHalfOps(Function &F) {
   SmallVector<Instruction *, 8> Ops;
   auto IsHalf = [](Type *T) { return T->getScalarType()->isHalfTy(); };
   for (BasicBlock &BB : F)
     for (Instruction &I : BB)
-      if ((isa<BinaryOperator, SIToFPInst, UIToFPInst>(I) && IsHalf(I.getType())) ||
-          (isa<FCmpInst, FPToSIInst, FPToUIInst>(I) && IsHalf(I.getOperand(0)->getType())))
+      if ((isa<BinaryOperator, SIToFPInst, UIToFPInst, ShuffleVectorInst, InsertElementInst, SelectInst>(I) &&
+           IsHalf(I.getType())) ||
+          (isa<FCmpInst, FPToSIInst, FPToUIInst, ExtractElementInst>(I) && IsHalf(I.getOperand(0)->getType())))
         Ops.push_back(&I);
   for (Instruction *I : Ops) {
     IRBuilder<> B(I);
+    auto AsInt = [&](Value *V) {
+      Type *T = V->getType(), *I16 = B.getInt16Ty();
+      return B.CreateBitCast(V, T->isVectorTy() ? (Type *)vty(I16, asVec(T)->getNumElements()) : I16);
+    };
+    if (isa<ShuffleVectorInst, InsertElementInst, ExtractElementInst, SelectInst>(I)) {
+      Value *R;
+      if (auto *Sv = dyn_cast<ShuffleVectorInst>(I))
+        R = B.CreateShuffleVector(AsInt(Sv->getOperand(0)), AsInt(Sv->getOperand(1)), Sv->getShuffleMask());
+      else if (auto *Ie = dyn_cast<InsertElementInst>(I))
+        R = B.CreateInsertElement(AsInt(Ie->getOperand(0)), AsInt(Ie->getOperand(1)), Ie->getOperand(2));
+      else if (auto *Ee = dyn_cast<ExtractElementInst>(I))
+        R = B.CreateExtractElement(AsInt(Ee->getVectorOperand()), Ee->getIndexOperand());
+      else
+        R = B.CreateSelect(I->getOperand(0), AsInt(I->getOperand(1)), AsInt(I->getOperand(2)));
+      I->replaceAllUsesWith(B.CreateBitCast(R, I->getType()));
+      I->eraseFromParent();
+      continue;
+    }
     auto Float = [&](Type *T) -> Type * {
       auto *VT = dyn_cast<FixedVectorType>(T);
       return VT ? (Type *)vty(B.getFloatTy(), VT->getNumElements()) : B.getFloatTy();
