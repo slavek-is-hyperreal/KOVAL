@@ -372,3 +372,65 @@ fn usage_errors_are_json_with_exit_2() {
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["code"], "KV-U0005");
 }
+
+/// The glibc exception is for libc.so.6 only: a function of that name in
+/// another file is an ordinary address-taker.
+#[test]
+fn the_impl_list_exception_is_for_libc_only() {
+    let d = work_dir("impl-list");
+    let src = format!("{IFUNC}\nadd_fn *__libc_ifunc_impl_list(void) {{ return add_avx2; }}\n");
+    std::fs::write(d.join("ifunc.c"), src).unwrap();
+    cc(&d, &["-O3", "ifunc.c", "-o", "impl-list"]);
+    let (_, r) = doctor(&d.join("impl-list"), &["--no-closure"]);
+    let f = file(&r, "impl-list");
+    assert_eq!(funcs(f, "add_avx2")[0]["guard"], "unknown");
+    assert!(f["mechanisms"]["ignored_address_takers"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+/// An absolute symbolic link inside a sysroot stays inside it.
+#[test]
+fn absolute_links_stay_in_the_sysroot() {
+    let d = work_dir("sysroot");
+    let root = d.join("root");
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    std::fs::create_dir_all(root.join("opt/real")).unwrap();
+    std::fs::write(d.join("libavx.c"), ADD).unwrap();
+    std::fs::write(d.join("main.c"), MAIN_CALLS_ADD).unwrap();
+    cc(
+        &d,
+        &[
+            "-O3",
+            "-mavx2",
+            "-fPIC",
+            "-shared",
+            "libavx.c",
+            "-Wl,-soname,libavx.so.1",
+            "-o",
+            "root/opt/real/libavx.so",
+        ],
+    );
+    cc(
+        &d,
+        &["-O2", "main.c", "root/opt/real/libavx.so", "-o", "main"],
+    );
+    let link = root.join("usr/lib/libavx.so.1");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink("/opt/real/libavx.so", &link).unwrap();
+    let (_, r) = doctor(&d.join("main"), &["--sysroot", root.to_str().unwrap()]);
+    let lib = file(&r, "libavx.so.1");
+    assert!(lib["real_path"]
+        .as_str()
+        .unwrap()
+        .ends_with("root/opt/real/libavx.so"));
+    assert!(lib["outside"].as_u64().unwrap() > 0);
+    // libc is not in this sysroot: unresolved, not taken from the host.
+    let un = r["closure"]["unresolved"].as_array().unwrap();
+    assert!(
+        un.iter()
+            .any(|u| u["name"].as_str().unwrap().starts_with("libc.so")),
+        "{un:?}"
+    );
+}

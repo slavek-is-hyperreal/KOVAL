@@ -209,7 +209,7 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
             error: None,
             analysis: FileAnalysis::default(),
         };
-        match std::fs::read(&fr.node.path) {
+        match std::fs::read(&fr.node.real_path) {
             Ok(b) if b.len() as u64 <= crate::MAX_FILE_BYTES => match Elf::parse(&b) {
                 Some(e) => {
                     fr.analysis = analyze::analyze(&b, &e, &target.flags, &rules, &mut classes)

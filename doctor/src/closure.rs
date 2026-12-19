@@ -21,7 +21,7 @@
 use crate::elf::{self, Elf};
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -228,6 +228,54 @@ fn read_elf(p: &Path) -> Option<Elf> {
     Elf::parse(&b)
 }
 
+/// The file behind `p`, following symbolic links as a process whose root is
+/// the sysroot would: an absolute link inside the sysroot stays inside it
+/// (the host's library of the same name must never stand in for it).
+fn real_path(sysroot: &Option<PathBuf>, p: &Path) -> PathBuf {
+    let plain = || std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let Some(root) = sysroot.as_ref().and_then(|r| std::fs::canonicalize(r).ok()) else {
+        return plain();
+    };
+    let given = sysroot.as_deref().unwrap_or(Path::new("/"));
+    let Ok(rel) = p.strip_prefix(given).or_else(|_| p.strip_prefix(&root)) else {
+        return plain();
+    };
+    let parts = |q: &Path| -> Vec<std::ffi::OsString> {
+        q.components()
+            .filter_map(|c| match c {
+                Component::Normal(n) => Some(n.to_os_string()),
+                Component::ParentDir => Some("..".into()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut todo: VecDeque<std::ffi::OsString> = parts(rel).into();
+    let mut cur = root.clone();
+    let mut links = 0;
+    while let Some(c) = todo.pop_front() {
+        if c == ".." {
+            if cur != root {
+                cur.pop();
+            }
+            continue;
+        }
+        let next = cur.join(&c);
+        match std::fs::read_link(&next) {
+            Ok(target) if links < 40 => {
+                links += 1;
+                if target.is_absolute() {
+                    cur = root.clone();
+                }
+                for t in parts(&target).into_iter().rev() {
+                    todo.push_front(t);
+                }
+            }
+            _ => cur = next,
+        }
+    }
+    cur
+}
+
 fn compatible(p: &Path, bitness: u32) -> bool {
     let Ok(mut f) = std::fs::File::open(p) else {
         return false;
@@ -253,7 +301,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
     let mut c = Closure::default();
     let mut by_real: BTreeMap<PathBuf, usize> = BTreeMap::new();
     let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon = |p: &Path| real_path(&opts.sysroot, p);
 
     let root_real = canon(root);
     c.nodes.push(Node {
@@ -297,7 +345,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
             if name.contains('/') {
                 let p = under(&opts.sysroot, &name);
                 searched.push(p.display().to_string());
-                if compatible(&p, bitness) {
+                if compatible(&canon(&p), bitness) {
                     found = Some((p, "path"));
                 }
             } else {
@@ -361,7 +409,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
                     for d in dirs {
                         let p = d.join(&name);
                         searched.push(d.display().to_string());
-                        if compatible(&p, bitness) {
+                        if compatible(&canon(&p), bitness) {
                             found = Some((p, step));
                             break 'search;
                         }
@@ -385,7 +433,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
                 }
                 continue;
             }
-            let Some(e) = read_elf(&path) else {
+            let Some(e) = read_elf(&real) else {
                 c.unresolved.push(Unresolved {
                     name: name.clone(),
                     needed_by: obj_name.clone(),
@@ -426,7 +474,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
         let real = canon(&p);
         if let Some(&i) = by_real.get(&real) {
             c.nodes[i].role = Role::Interpreter;
-        } else if compatible(&p, bitness) {
+        } else if compatible(&canon(&p), bitness) {
             c.nodes.push(Node {
                 path: p.display().to_string(),
                 real_path: real.display().to_string(),

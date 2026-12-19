@@ -33,7 +33,7 @@ fn is_cpu_model_symbol(n: &str) -> bool {
 /// without calling it: `__libc_ifunc_impl_list` (GLIBC_PRIVATE) fills a
 /// table for glibc's own tests, each entry with the CPU condition under
 /// which it may be used. Its address-takes are not counted as references.
-/// A named exception, listed in the report when used.
+/// Only in `libc.so.6` itself (by soname). A named exception, listed in the report when used.
 pub const IMPL_LIST_FUNCTIONS: &[&str] = &["__libc_ifunc_impl_list"];
 
 #[derive(Debug, Clone)]
@@ -364,7 +364,8 @@ pub fn analyze(
     let mut writes: Vec<(Option<usize>, u64)> = Vec::new();
     let mut reads: Vec<(Option<usize>, u64)> = Vec::new();
     let mut sites: Vec<(Option<usize>, Site)> = Vec::new();
-    let impl_list: BTreeSet<usize> = (0..fs.len())
+    let is_libc = e.soname.as_deref() == Some("libc.so.6");
+    let impl_list: BTreeSet<usize> = (0..if is_libc { fs.len() } else { 0 })
         .filter(|i| {
             fs[*i]
                 .names

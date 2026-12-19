@@ -44,7 +44,8 @@ the directories of `/etc/ld.so.conf` with its `include` lines (the source of
 `$ORIGIN` is expanded; entries with `$LIB` or `$PLATFORM` are skipped and
 listed in `closure.skipped_entries`. A candidate of the wrong class or
 machine is skipped. The program interpreter (`PT_INTERP`) is part of the
-closure. With `--sysroot`, every absolute path is looked up under it.
+closure. With `--sysroot`, every absolute path is looked up under it,
+absolute symbolic links inside it included.
 
 A library that is not found is listed in `closure.unresolved` with the
 directories searched; it is never guessed, and the exit code is 1. Libraries
@@ -109,7 +110,12 @@ testing AVX2 is a bug this level cannot see. Dispatch tables filled after a
 hide a crash, so every doubt resolves to `unknown`; confirm with a run under
 Intel SDE emulating the target.
 
-One named exception: glibc's `__libc_ifunc_impl_list` (GLIBC_PRIVATE, used
+Two ways a reference can still be missed, which could give a false
+`guarded`: code is decoded linearly, so data inside code can hide the
+instructions after it; and 32-bit relative offsets to functions stored in data
+(relative vtables, tables of offsets) are not recognised as references.
+
+One named exception, applied only to the file whose soname is `libc.so.6`: `__libc_ifunc_impl_list` (GLIBC_PRIVATE, used
 by glibc's own tests) takes the address of every ifunc variant to fill a
 table in which each entry carries its CPU condition. Its address-takes are
 not counted as references; a file where this applied lists it in
@@ -128,16 +134,16 @@ included). With `--json`, one JSON document on stdout:
 {
   "schema": 1, "type": "doctor", "tool": "swarog doctor 0.1.0",
   "binary": "bin/llama-cli",
-  "target": {"name": "ivybridge", "source": "cpu", "flags": ["aes", "..."]},
+  "target": {"name": "ivybridge", "source": "cpu", "flags": ["avx", "..."]},
   "guard_detection": {"level": 1, "heuristic": true, "note": "..."},
-  "closure": {"files": 11, "unresolved": [], "skipped_entries": [],
+  "closure": {"files": 13, "unresolved": [], "skipped_entries": [],
               "library_path": [], "sysroot": null, "search_order": "..."},
   "files": [{
     "path": "bin/libmtmd.so.0", "real_path": "...", "name": "libmtmd.so.0",
     "soname": "libmtmd.so.0", "role": "needed", "found_by": "runpath",
     "needed_by": ["bin/llama-cli"], "error": null,
-    "instructions": 297411, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0,
-    "symbols": "symtab", "functions_known": 1585, "debug_info": "none",
+    "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0,
+    "symbols": "symtab", "functions_known": 848, "debug_info": "none",
     "mechanisms": {"ifunc_symbols": 0, "irelative_relocations": 0, "cpuid_functions": 1,
                    "cpu_feature_symbols": [], "ignored_address_takers": []},
     "counts": {"guarded": 0, "unguarded": 0, "unknown": 23},
@@ -146,18 +152,18 @@ included). With `--json`, one JSON document on stdout:
     "functions": [{
       "name": "_ZL54ma_dr_flac__decode_samples_with_residual__rice__scalar...",
       "demangled": "ma_dr_flac__decode_samples_with_residual__rice__scalar(...)",
-      "address": "0x8d2f0", "guard": "unknown", "evidence": null,
-      "hints": ["reads 0x13a4a8, which ... writes after executing cpuid"],
+      "address": "0x94480", "guard": "unknown", "evidence": null,
+      "hints": ["reads 0x11c358, which ma_dr_flac_open(...) writes after executing cpuid"],
       "outside": 20,
       "sites": [{"mnemonic": "lzcnt", "features": ["lzcnt"], "swarog": "unknown",
-                 "count": 20, "addresses": ["0x8d4a1", "..."], "locations": []}]
+                 "count": 20, "addresses": ["..."], "locations": []}]
     }]
   }],
   "classes": {"lzcnt": {"class": "unknown", "llvm_features": ["lzcnt"], "rules": [],
               "opt_in_keys": [], "reasons": [], "note": "no SWARog rule requires lzcnt: ..."}},
-  "summary": {"files": 11, "files_with_findings": 3, "instructions": 0, "outside": 0,
-              "guarded": 0, "unguarded": 0, "unknown": 23, "needs_action": 23,
-              "needs_action_by_class": {"unknown": 23}, "tzcnt_on_non_bmi": 0,
+  "summary": {"files": 13, "files_with_findings": 5, "outside": 8643,
+              "guarded": 8026, "unguarded": 0, "unknown": 617, "needs_action": 617,
+              "needs_action_by_class": {"lowerable": 21, "unknown": 268, "...": 0},
               "unresolved_libraries": 0},
   "advice": [{"action": "investigate", "file": "libmtmd.so.0", "sites": 23,
               "features": ["lzcnt"], "opt_in_keys": [], "reasons": [], "text": "..."},
@@ -165,7 +171,8 @@ included). With `--json`, one JSON document on stdout:
 }
 ```
 
-(Numbers abbreviated; the values shown are illustrative of the shape.)
+(Shortened, from a bitnet.cpp build on an Ubuntu 24.04 host: the system's
+glibc accounts for most of the counts.)
 
 Field contract:
 
