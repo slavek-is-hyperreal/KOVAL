@@ -43,6 +43,7 @@ SDE_DIR=$(dirname "${SDE:-/nonexistent/sde64}")
 export SDE_DIR
 CHECKISA=$ROOT/tools/check-isa.sh
 SCAN=$ROOT/tools/scan-asm.sh
+AUTOMAGICON=$ROOT/tools/automagicon/automagicon.py
 
 TOTAL=0; FAILS=0; SKIPPED=0
 ok()   { TOTAL=$((TOTAL+1)); printf '  %-58s PASS\n' "$1"; }
@@ -75,6 +76,12 @@ expect_error() {
 group_equiv() {
   local gname=$1 src=$2 FE=$3 oracle=$4; shift 4
   local RUNGS=("$@")
+  # a rule may name this test as its oracle only if the program calls its intrinsics
+  # (front-end IR, before any LLVM pass, as the pass sees it)
+  if $CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o "$gname.front.ll" 2> "$gname.front.err"; then
+    check "equiv/$gname: calls every intrinsic whose rule names it as oracle" \
+      python3 -I "$AUTOMAGICON" cover --llvm "$LLVM_MAJOR" --oracle "$GROUP/$gname" --ir "$gname.front.ll" "$ROOT"/rules/*.automagicon
+  else bad "equiv/$gname front end" "$(head -c 200 "$gname.front.err")"; fi
   if [ $HAVE_SDE = 0 ]; then skip "equiv/$gname" "SDE unset"; return; fi
   echo "== equiv/$gname: native oracle under sde $oracle"
   $CLANG -O2 $FE ${ORACLE_FE:-} "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
@@ -83,7 +90,7 @@ group_equiv() {
   # the front end must leave intrinsic calls for the pass: a newer clang that folds
   # them (constant operands) or turns them into generic IR would make the group
   # test LLVM instead of SWARog without failing
-  local nx; nx=$($CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o - 2> /dev/null | grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)')
+  local nx; nx=$(grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)' "$gname.front.ll" 2> /dev/null)
   [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
     bad "equiv/$gname: no llvm.x86.* (or llvm.fma) call left after the front end (folded or generic)"
   local rungs_used=() R name cpu flags mode
@@ -259,6 +266,10 @@ run_optin() {
   check "optin warnings name the function" bash -c "grep -q \"warning: opt-in 'rtm-abort': lowering llvm.x86.xbegin in function\" optin.err && grep -q \"opt-in 'clflush-nop': lowering llvm.x86.clflushopt in function\" optin.err"
   check "optin binary has no xbegin/clflushopt/clwb" bash -c "! objdump -d optin.bin | grep -q -E 'xbegin|xend|xtest|clflushopt|clwb'"
   check "optin binary uses clflush (target core2 has it)" bash -c "objdump -d optin.bin | grep -q 'clflush'"
+  # cldemote is a hint: dropped without an opt-in and without a warning
+  printf '#include <immintrin.h>\nvoid f(const void *p) { _cldemote(p); }\n' > hint.c
+  check "optin/cldemote needs none: dropped for core2, no warning" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -mcldemote -c hint.c -o hint.o 2> hint.err && ! test -s hint.err && ! objdump -d hint.o | grep -q cldemote"
+  check "optin/cldemote control: the native build has the instruction" bash -c "$CLANG -O2 -mcldemote -c hint.c -o hint-native.o && objdump -d hint-native.o | grep -q cldemote"
   # report (SWAROG_REPORT=<dir>): one JSON file per module, -O0 and -O2
   for o in O0 O2; do
     rm -rf "rep.$o"; mkdir -p "rep.$o"
@@ -619,7 +630,7 @@ run_table() {
   # "! grep" below would then pass on an empty file)
   check "table/plugin listing ran (LLVM $LLVM_MAJOR)" grep -q 'swarog-classes: lowering-table entries [1-9]' "$WORK/classes.txt"
   check "table/no key matches 'no LLVM intrinsic' (Intrinsic:: enum)" bash -c "! grep 'table key matches no LLVM intrinsic' $WORK/classes.txt"
-  check "table/every classification rule prefix matches an intrinsic of LLVM $LLVM_MAJOR" bash -c "! grep 'rule prefix matches no LLVM intrinsic' $WORK/classes.txt"
+  check "table/every rule prefix decides an intrinsic of LLVM $LLVM_MAJOR" bash -c "! grep 'rule prefix decides no LLVM intrinsic' $WORK/classes.txt"
   check "table/every rule feature is a known LLVM feature" bash -c "! grep 'rule feature unknown' $WORK/classes.txt"
   check "table/every llvm.x86.* intrinsic is classified" bash -c "! grep 'swarog-classes: unclassified' $WORK/classes.txt"
   # independent check against the TableGen source (llvm-tblgen on IntrinsicsX86.td)
@@ -633,8 +644,9 @@ run_table() {
     if [ "$LLVM_MAJOR" -ge 23 ]; then
       check "table/generic keys pdep, pext listed and defined in Intrinsics.td" bash -c "grep -q -x 'swarog-generic: pdep' $WORK/table_keys.txt && grep -q -x 'swarog-generic: pext' $WORK/table_keys.txt && grep -q -E 'def int_pdep\\b' $TD/llvm/IR/Intrinsics.td && grep -q -E 'def int_pext\\b' $TD/llvm/IR/Intrinsics.td"
     else
-      check "table/no generic keys before LLVM 23" bash -c "! grep -q 'swarog-generic:' $WORK/table_keys.txt"
+      check "table/no generic pdep, pext before LLVM 23" bash -c "! grep -q 'swarog-generic: p' $WORK/table_keys.txt"
     fi
+    check "table/generic keys fma, fmuladd listed and defined in Intrinsics.td" bash -c "grep -q -x 'swarog-generic: fma' $WORK/table_keys.txt && grep -q -x 'swarog-generic: fmuladd' $WORK/table_keys.txt && grep -q -E 'def int_fma\\b' $TD/llvm/IR/Intrinsics.td && grep -q -E 'def int_fmuladd\\b' $TD/llvm/IR/Intrinsics.td"
   else skip "table/tblgen" "$TBLGEN or Intrinsics.td missing"; fi
   # exact feature per name (fixes after stage 4): the AVX-512 families by suffix, CRC32, VAES/VPCLMULQDQ
   $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-list-features "$WORK/empty.ll" -disable-output 2> "$WORK/features.txt"
@@ -866,6 +878,9 @@ run_fp() {
   ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fmarand "$HERE/fma_rand.c" "-mavx -mfma -Wall -Wno-unused-function" -hsw \
     "core2-O2|core2|-O2|native" "x86-64-O0|x86-64|-O0|native" "ivb-O2|ivybridge|-O2|native" \
     "core2-fmaint-O2|core2|-O2|native"
+  # the forms with an AVX-512 rounding operand (Rust and hand-written IR call them)
+  ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fma512 "$HERE/fma512_equiv.c" "-mavx512f -Wall -Wno-unused-function" -skx \
+    "core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
   # the double sequence uses SSE2 arithmetic, never x87 (TwoSum is not error-free in extended precision)
   if [ -s "$WORK/fp.pentium-m-m32.bin" ]; then
     check "fp/fma round-to-odd on pentium-m -m32: SSE2 double arithmetic (addsd/cvtps2pd), no x87 fadd/fmul" bash -c "objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E 'addsd|addpd' && ! objdump -d --no-show-raw-insn $WORK/fp.pentium-m-m32.bin | grep -q -E '\s(fadd|fmul|fsub)[lsp]?\s'"
@@ -939,6 +954,7 @@ EOS
 }
 
 for g in $GROUPS_RUN; do
+  GROUP=$g   # group_equiv: the oracle name of a test is <group>/<name>
   case $g in
     equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;

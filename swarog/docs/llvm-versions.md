@@ -1,6 +1,9 @@
 # SWARog on several LLVM majors (18, 19, 23)
 
-Dated 2026-12-18. One source (`lib/SWARogLower.cpp`) with `LLVM_VERSION_MAJOR` guards,
+Dated 2026-12-18. (Since 2026-12-19 the per-version table entries below are `llvm` ranges in the
+rule files, [rules.md](rules.md); `-swarog-list-table` also prints `swarog-generic: fma` and `fmuladd`.)
+
+One source (`lib/SWARogLower.cpp`) with `LLVM_VERSION_MAJOR` guards,
 one plugin build per LLVM major (`SWARogLower-llvm<major>.so`). The tests always use
 clang, opt, llc and llvm-tblgen of the same LLVM as the plugin (`test/llvm-env.sh`
 refuses a mixed set). Tested: LLVM 18.1.3 (Debian/Ubuntu `llvm-18` packages, shared

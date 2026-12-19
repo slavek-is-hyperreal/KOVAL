@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "automagicon rule file, version 0",
+  "description": "Rules shared by SWARog (layer ir) and SWARog Ext (layers link, flags, source; not implemented yet). Documented in swarog/docs/rules.md. tools/automagicon/automagicon.py interprets this file, so it may only use the keywords that tool knows.",
+  "type": "object",
+  "required": ["format", "version", "rules"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "automagicon" },
+    "version": { "const": 0 },
+    "description": { "$ref": "#/$defs/text" },
+    "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rule" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "^[ -~]+$" },
+    "spec": {
+      "description": "Feature spec: 'a', 'a+b' (both needed), 'a+b|c' (either alternative), '' (always available).",
+      "type": "string",
+      "pattern": "^([a-z0-9][a-z0-9.-]*([+|][a-z0-9][a-z0-9.-]*)*)?$"
+    },
+    "names": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^llvm\\.[a-z0-9][a-z0-9._]*$" }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "layer", "match", "requires", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+        "layer": { "enum": ["ir", "link", "flags", "source"] },
+        "match": {
+          "description": "Whole intrinsic names, or name prefixes. An exact match wins over any prefix; among prefixes the longest wins.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": { "exact": { "$ref": "#/$defs/names" }, "prefix": { "$ref": "#/$defs/names" } }
+        },
+        "llvm": {
+          "description": "LLVM majors the rule exists for (inclusive). Absent: all.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": { "min": { "type": "integer", "minimum": 1 }, "max": { "type": "integer", "minimum": 1 } }
+        },
+        "requires": { "$ref": "#/$defs/spec" },
+        "requires_narrow": {
+          "description": "Used instead of 'requires' for the 128 and 256-bit forms of the name.",
+          "$ref": "#/$defs/spec"
+        },
+        "requires_operand": {
+          "description": "C++ function that names one more feature, depending on an immediate operand.",
+          "type": "string"
+        },
+        "action": { "enum": ["native", "error", "opt-in", "lower"] },
+        "replace": {
+          "type": "object",
+          "required": ["function"],
+          "additionalProperties": false,
+          "properties": { "function": { "type": "string" }, "args": { "type": "object", "minProperties": 1 } }
+        },
+        "opt_in": {
+          "type": "object",
+          "required": ["key", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "key": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+            "reason": { "$ref": "#/$defs/text" }
+          }
+        },
+        "reason": { "$ref": "#/$defs/text" },
+        "oracle": {
+          "description": "Tests that prove the replacement: '<group>' or '<group>/<equivalence test>' of test/run-tests.sh.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9_]+(/[a-z0-9_]+)?$" }
+        },
+        "constant_time": {
+          "description": "The default replacement must pass the constant-time checker (test group ct).",
+          "const": true
+        },
+        "note": { "$ref": "#/$defs/text" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "enum": ["lower", "opt-in"] } } },
+          "then": {
+            "required": ["replace", "oracle"],
+            "properties": { "match": { "required": ["exact"] }, "reason": false }
+          },
+          "else": { "properties": { "replace": false, "oracle": false, "opt_in": false, "constant_time": false } }
+        },
+        { "if": { "properties": { "action": { "const": "opt-in" } } }, "then": { "required": ["opt_in"] } },
+        {
+          "if": { "properties": { "action": { "const": "error" } } },
+          "then": { "required": ["reason"] },
+          "else": { "properties": { "reason": false } }
+        }
+      ]
+    }
+  }
+}

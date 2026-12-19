@@ -40,7 +40,8 @@ pub const CODE_FAILED: &str = "KV-B0003";
 /// An invalid or expired `[[swarog.exception]]`.
 pub const CODE_EXCEPTION: &str = "KV-B0004";
 
-/// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused.
+/// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused. They are the
+/// `opt_in` keys of `swarog/rules/*.automagicon` (checked by a test).
 pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"];
 
 /// Limits on the guest-written reports (untrusted input).
@@ -1112,6 +1113,28 @@ mod tests {
     use super::*;
     use crate::hwdefaults::tests::{profile, HASWELL, IVY};
     use std::collections::HashMap;
+
+    #[test]
+    fn opt_ins_are_those_of_the_rule_files() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut keys = BTreeSet::new();
+        for entry in std::fs::read_dir(repo.join("swarog/rules")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "automagicon") {
+                let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                for rule in file["rules"].as_array().unwrap() {
+                    if let Some(opt_in) = rule.get("opt_in") {
+                        keys.insert(opt_in["key"].as_str().unwrap().to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(keys, OPT_INS.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>());
+        let doc = std::fs::read_to_string(repo.join("docs/koval-toml.md")).unwrap();
+        for k in keys {
+            assert!(doc.contains(&format!("\"{k}\"")), "docs/koval-toml.md does not list {k}");
+        }
+    }
 
     #[test]
     fn policy_defaults_and_values() {

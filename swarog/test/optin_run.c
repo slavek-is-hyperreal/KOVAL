@@ -11,6 +11,7 @@ int main(void) {
     if (s == _XBEGIN_STARTED) { started++; buf[0]++; _xend(); }
     else fallback++;
   }
+  _xabort(1); // outside a transaction: a no-op
   _mm_clflushopt(buf);
   _mm_clwb(buf);
   printf("rtm started=%d fallback=%d xtest=%d buf=%d\n", started, fallback, _xtest(), buf[0]);

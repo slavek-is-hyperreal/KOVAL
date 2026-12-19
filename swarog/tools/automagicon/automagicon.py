@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+"""Read, check and compile .automagicon rule files (docs/rules.md).
+
+  automagicon.py generate --llvm <major> [-o <out.inc>] <file>...
+      C++ tables for one LLVM major, included by lib/SWARogLower.cpp
+  automagicon.py check --tests <run-tests.sh> <file>...
+      all checks of 'generate', and every oracle must name an existing test
+  automagicon.py cover --llvm <major> --oracle <name> --ir <file.ll> <file>...
+      every intrinsic whose rule names this oracle must be called in the IR of the oracle's program
+
+Python standard library only: it runs inside the image builds. Any problem in
+a rule file is an error (exit 1) that names the file and the rule.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
+LAYERS_DONE = ("ir",)
+REWRITES = ("lower", "opt-in")
+
+# ---- what a rule may name ------------------------------------------------------
+# Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
+# An argument maps the word in the rule file to the C++ expression. The C++ compiler
+# checks the functions and constants themselves.
+SHIFT = {"shl": "ShKind::Shl", "lshr": "ShKind::LShr", "ashr": "ShKind::AShr"}
+UNSIGNED = {"signed": "false", "unsigned": "true"}
+PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 lowerPavg lowerPermVar
+  lowerMovmsk lowerPsad lowerPmulhrsw lowerMpsadbw lowerPblendvb lowerMaskLoad lowerMaskStore lowerGather
+  lowerRound lowerRoundScalar lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
+  lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
+  lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
+  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerClflush lowerZero lowerNop""".split()
+FUNCTIONS = {f: {} for f in PLAIN}
+FUNCTIONS.update({
+    "lowerPack": {"saturation": UNSIGNED},
+    "lowerPsxxv": {"shift": SHIFT},
+    "lowerPsxx": {"shift": SHIFT, "count": {"xmm": "true", "int": "false"}},
+    "lowerHoriz": {"op": {"add": "HK::Add", "sub": "HK::Sub", "add_sat": "HK::AddSat", "sub_sat": "HK::SubSat"}},
+    "lowerPmulh": {"sign": UNSIGNED},
+    "lowerFMax": {"op": {"max": "true", "min": "false"}},
+    "lowerCmpFp": {"form": {"packed": "false", "scalar": "true"}},
+    "lowerPtest": {"flag": {"z": "0", "c": "1", "nzc": "2"}},
+    "lowerCrc32": {"bytes": {1: "1", 2: "2", 4: "4", 8: "8"}, "accumulator": {"r32": "false", "r64": "true"}},
+    "lowerPcmpstr": {"length": {"implicit": "false", "explicit": "true"},
+                     "result": {"index": "'i'", "mask": "'m'", "af": "'a'", "cf": "'c'", "of": "'o'",
+                                "sf": "'s'", "zf": "'z'"}},
+    "lowerPdepPext": {"op": {"pdep": "true", "pext": "false"}},
+    "lowerAesRound": {"round": {"enc": "0", "enclast": "1", "dec": "2", "declast": "3"}},
+})
+# Optional argument of every function: where the target has SSSE3, apply this 128-bit
+# intrinsic to both halves of a 256-bit operation instead of calling the function.
+SPLIT = "split128"
+SPLIT_RE = re.compile(r"llvm\.(x86\.[a-z0-9.]+)")
+# 'requires_operand': const char *f(const CallInst &)
+OPERAND_FUNCTIONS = ("sseCmpPredicate",)
+
+
+class RuleError(Exception):
+    pass
+
+
+# ---- JSON Schema: the keywords the schema file uses, nothing more ------------------
+TYPES = {"object": dict, "array": list, "string": str, "integer": int}
+ANNOTATIONS = {"$schema", "$defs", "title", "description"}
+
+
+def validate(v, s, root, path):
+    """Raises RuleError at the first violation of schema s by value v."""
+    def bad(msg):
+        raise RuleError(path + ": " + msg if path else msg)
+    if s is False:
+        bad("not allowed here (see 'action')")
+    for k, a in s.items():
+        if k in ANNOTATIONS:
+            continue
+        if k == "$ref":
+            t = root
+            for part in a[2:].split("/"):
+                t = t[part]
+            validate(v, t, root, path)
+        elif k == "type":
+            if not isinstance(v, TYPES[a]) or (a == "integer" and isinstance(v, bool)):
+                bad("expected %s" % a)
+        elif k == "const":
+            if v != a or type(v) is not type(a):
+                bad("expected %s, found %s" % (json.dumps(a), json.dumps(v)))
+        elif k == "enum":
+            if not isinstance(v, str) or v not in a:
+                bad("%s is not one of %s" % (json.dumps(v), ", ".join(a)))
+        elif k == "pattern":
+            if not re.search(a[:-1] + r"\Z" if a.endswith("$") else a, v):
+                bad("%s does not match %s" % (json.dumps(v), a))
+        elif k == "minimum":
+            if v < a:
+                bad("less than %s" % a)
+        elif k == "minItems":
+            if len(v) < a:
+                bad("is empty")
+        elif k == "uniqueItems":
+            for i, x in enumerate(v):
+                if x in v[:i]:
+                    bad("%s is listed twice" % json.dumps(x))
+        elif k == "minProperties":
+            if len(v) < a:
+                bad("is empty")
+        elif k == "maxProperties":
+            if len(v) > a:
+                bad("only one of %s is allowed" % ", ".join(sorted(v)))
+        elif k == "required":
+            for f in a:
+                if f not in v:
+                    bad("missing field '%s'" % f)
+        elif k == "properties":
+            for f, t in a.items():
+                if f in v:
+                    validate(v[f], t, root, path + "." + f if path else f)
+        elif k == "additionalProperties":
+            for f in v:
+                if f not in s["properties"]:
+                    bad("unknown field '%s'" % f)
+        elif k == "items":
+            for i, x in enumerate(v):
+                validate(x, a, root, "%s[%d]" % (path, i))
+        elif k == "allOf":
+            for t in a:
+                validate(v, t, root, path)
+        elif k == "if":
+            try:
+                validate(v, a, root, path)
+                t = s.get("then")
+            except RuleError:
+                t = s.get("else")
+            if t is not None:
+                validate(v, t, root, path)
+        elif k not in ("then", "else"):
+            raise AssertionError("schema keyword %s is not supported by automagicon.py" % k)
+
+
+def no_duplicate_keys(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise RuleError("field '%s' appears twice in one object" % k)
+        d[k] = v
+    return d
+
+
+# ---- loading and checking ------------------------------------------------------------
+def load_file(path, schema):
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f, object_pairs_hook=no_duplicate_keys)
+    except (ValueError, RuleError) as e:
+        raise RuleError("%s: %s" % (path, e))
+    rules = doc.get("rules") if isinstance(doc, dict) else None
+    rules = rules if isinstance(rules, list) else []
+    layers = schema["$defs"]["rule"]["properties"]["layer"]["enum"]
+    i = None
+    try:
+        validate(doc, dict(schema, properties=dict(schema["properties"], rules={"type": "array", "minItems": 1})),
+                 schema, "")
+        for i, r in enumerate(rules):
+            # a planned layer gets its own message: its rules are refused, never skipped
+            if isinstance(r, dict) and r.get("layer") in layers and r["layer"] not in LAYERS_DONE:
+                raise RuleError("layer '%s' is not implemented (implemented: %s)" % (r["layer"], ", ".join(LAYERS_DONE)))
+            validate(r, schema["properties"]["rules"]["items"], schema, "")
+            check_rule(r)
+            r["where"] = rule_name(path, i, r)
+    except RuleError as e:
+        raise RuleError("%s: %s" % (path if i is None else rule_name(path, i, rules[i]), e))
+    return rules
+
+
+def rule_name(path, i, r):
+    rid = r.get("id") if isinstance(r, dict) else None
+    return "%s: rule %s" % (path, "'%s'" % rid if isinstance(rid, str) else "#%d" % (i + 1))
+
+
+def check_rule(r):
+    lo, hi = llvm_range(r)
+    if lo > hi:
+        raise RuleError("llvm: min %d is above max %d" % (lo, hi))
+    op = r.get("requires_operand")
+    if op is not None and op not in OPERAND_FUNCTIONS:
+        raise RuleError("requires_operand: unknown function '%s'" % op)
+    if r.get("constant_time") and "ct" not in r["oracle"]:
+        raise RuleError("constant_time needs the oracle 'ct'")
+    if r["action"] in REWRITES:
+        emit_call(r["replace"])
+
+
+def llvm_range(r):
+    a = r.get("llvm", {})
+    return a.get("min", 0), a.get("max", sys.maxsize)
+
+
+def patterns(r):
+    (kind, names), = r["match"].items()
+    return [(kind, n) for n in names]
+
+
+def load(paths):
+    """All rules of the files, checked one by one and against each other."""
+    with open(SCHEMA, encoding="utf-8") as f:
+        schema = json.load(f)
+    if not paths:
+        raise RuleError("no rule files")
+    rules = []
+    for p in sorted(paths):
+        rules += load_file(p, schema)
+    ids, taken = {}, {}
+    for r in rules:
+        if r["id"] in ids:
+            raise RuleError("%s: the id is already used in %s" % (r["where"], ids[r["id"]]))
+        ids[r["id"]] = r["where"]
+        # The winner of a name is decided by the match strings alone (exact, then longest
+        # prefix), so no string may appear twice for the same LLVM, in either kind.
+        for _, n in patterns(r):
+            for o in taken.setdefault(n, []):
+                (a, b), (c, d) = llvm_range(r), llvm_range(o)
+                if a <= d and c <= b:
+                    raise RuleError("%s: match '%s' is ambiguous: also in %s" % (r["where"], n, o["where"]))
+            taken[n].append(r)
+    return rules
+
+
+def for_llvm(rules, major):
+    return [r for r in rules if llvm_range(r)[0] <= major <= llvm_range(r)[1]]
+
+
+def classify(rules, name):
+    """The rule that decides a name: exact match, else the longest prefix, else None."""
+    best = None
+    for r in rules:
+        for kind, n in patterns(r):
+            if kind == "exact" and n == name:
+                return r
+            if kind == "prefix" and name.startswith(n) and (best is None or len(n) > best[0]):
+                best = (len(n), r)
+    return best[1] if best else None
+
+
+# ---- C++ tables ------------------------------------------------------------------------
+def emit_call(rep):
+    """C++ lambda for a 'replace' object."""
+    fn = rep["function"]
+    if fn not in FUNCTIONS:
+        raise RuleError("replace: unknown function '%s'" % fn)
+    args = dict(rep.get("args", {}))
+    split = args.pop(SPLIT, None)
+    cxx = []
+    for name, values in FUNCTIONS[fn].items():
+        if name not in args:
+            raise RuleError("replace: %s needs the argument '%s'" % (fn, name))
+        v = args.pop(name)
+        if isinstance(v, (bool, dict, list)) or v not in values:
+            raise RuleError("replace: %s: %s is not one of %s" % (name, json.dumps(v), ", ".join(map(str, values))))
+        cxx.append(values[v])
+    if args:
+        raise RuleError("replace: %s has no argument '%s'" % (fn, sorted(args)[0]))
+    body = "return %s(%s);" % (fn, ", ".join(["X"] + cxx))
+    if split is not None:
+        m = SPLIT_RE.fullmatch(split) if isinstance(split, str) else None
+        if not m:
+            raise RuleError("replace: %s must be an llvm.x86.* name" % SPLIT)
+        body = "if (Value *R = trySplit(X, Intrinsic::%s)) return R; %s" % (m.group(1).replace(".", "_"), body)
+    return "[](Ctx &X) -> Value * { %s }" % body
+
+
+def cstr(s):
+    return '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+ACTIONS = {"native": "Native", "error": "Error", "opt-in": "OptIn", "lower": "Lower"}
+
+
+def generate(rules, major):
+    rows = {"exact": [], "prefix": []}
+    for r in for_llvm(rules, major):
+        opt = r.get("opt_in", {})
+        tail = ", ".join([
+            "Action::" + ACTIONS[r["action"]], cstr(r["requires"]),
+            cstr(r["requires_narrow"]) if "requires_narrow" in r else "nullptr",
+            r.get("requires_operand", "nullptr"),
+            cstr(opt.get("key", "")), cstr(opt.get("reason", r.get("reason", "")))])
+        fn = emit_call(r["replace"]) if r["action"] in REWRITES else "nullptr"
+        for kind, n in patterns(r):
+            rows[kind].append((n, "    {%s, %s, %s,\n     %s}," % (cstr(n), cstr(r["id"]), tail, fn)))
+    rows["exact"].sort()                                    # binary search
+    rows["prefix"].sort(key=lambda x: (-len(x[0]), x[0]))   # the first match is the longest
+    keys = sorted({r["opt_in"]["key"] for r in rules if "opt_in" in r})
+    out = ["// Generated by tools/automagicon/automagicon.py from rules/*.automagicon for LLVM %d. Do not edit." % major]
+    for kind, name in (("exact", "ExactRules"), ("prefix", "PrefixRules")):
+        out += ["const Rule %s[] = {" % name] + [t for _, t in rows[kind]] + ["};"]
+    out.append("const char *const OptInKeys = %s;" % cstr(", ".join(keys)))
+    return "\n".join(out) + "\n"
+
+
+# ---- oracles -----------------------------------------------------------------------------
+def test_names(script):
+    """Test groups of run-tests.sh ('bmi') and their equivalence tests ('bmi/tbm32')."""
+    names, group = set(), None
+    with open(script, encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"run_(\w+)\(\) \{", line)
+            if m:
+                group = m.group(1)
+                names.add(group)
+            elif line.startswith("}"):
+                group = None
+            m = re.match(r"\s*(?:\w+=(?:\"[^\"]*\"|\S*) +)*group_equiv (\w+) ", line)
+            if m and group:
+                names.add(group + "/" + m.group(1))
+    return names
+
+
+def check_oracles(rules, script):
+    known = test_names(script)
+    for r in rules:
+        for o in r.get("oracle", []):
+            if o not in known:
+                raise RuleError("%s: oracle '%s' is not a test of %s" % (r["where"], o, os.path.basename(script)))
+
+
+def cover(rules, major, oracle, ir):
+    with open(ir, encoding="utf-8", errors="replace") as f:
+        called = set(re.findall(r"call [^\n]*?@(llvm\.[A-Za-z0-9._]+)\(", f.read()))
+    # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
+    missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
+               for _, n in patterns(r)
+               if n not in called and not any(c.startswith(n + ".") for c in called if not n.startswith("llvm.x86."))]
+    if missing:
+        raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("generate")
+    g.add_argument("--llvm", type=int, required=True)
+    g.add_argument("-o", "--output")
+    c = sub.add_parser("check")
+    c.add_argument("--tests", required=True)
+    v = sub.add_parser("cover")
+    v.add_argument("--llvm", type=int, required=True)
+    v.add_argument("--oracle", required=True)
+    v.add_argument("--ir", required=True)
+    for p in (g, c, v):
+        p.add_argument("files", nargs="+")
+    a = ap.parse_args(argv)
+    try:
+        rules = load(a.files)
+        if a.cmd == "generate":
+            text = generate(rules, a.llvm)
+            if a.output:
+                with open(a.output, "w", encoding="utf-8") as f:
+                    f.write(text)
+            else:
+                sys.stdout.write(text)
+        elif a.cmd == "check":
+            check_oracles(rules, a.tests)
+            print("automagicon: %d rules in %d files ok" % (len(rules), len(a.files)))
+        else:
+            cover(rules, a.llvm, a.oracle, a.ir)
+    except RuleError as e:
+        sys.exit("automagicon: %s" % e)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

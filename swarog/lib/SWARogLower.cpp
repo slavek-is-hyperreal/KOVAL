@@ -7,12 +7,12 @@
 // available instruction set (AVX -> SSE -> scalar) per operation.
 //
 // Properties:
-//  * Fixed semantics table (no heuristics, no rewriting of source code).
+//  * Fixed rules, rules/*.automagicon (no heuristics, no rewriting of source code).
 //  * Every lowering is meant to be bit-identical to the native instruction;
 //    this is checked by swarog/test (random + edge-case inputs, native AVX2
 //    under Intel SDE as the oracle).
 //  * An x86 intrinsic whose ISA feature is missing on the target and that has
-//    no table entry is a HARD ERROR (never silently kept).
+//    no lowering is a HARD ERROR (never silently kept).
 //  * The "target-cpu"/"target-features" attributes of every function are
 //    rewritten so that the backend cannot select instructions above the
 //    target CPU.
@@ -60,7 +60,6 @@
 #include <map>
 #include <set>
 #include <memory>
-#include <functional>
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
@@ -132,8 +131,8 @@ static cl::opt<std::string> OptTargetFeatures(
     cl::init(""));
 static cl::list<std::string> OptAllow(
     "swarog-allow", cl::CommaSeparated,
-    cl::desc("Opt-in lowerings: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, "
-             "fma-unfused (also $SWAROG_ALLOW)"));
+    cl::desc("Opt-in lowerings, by the opt_in key of their rule (rules/*.automagicon; "
+             "also $SWAROG_ALLOW)"));
 static cl::opt<bool> OptListClasses(
     "swarog-list-classes",
     cl::desc("Print the classification of every llvm.x86.* intrinsic and exit"),
@@ -209,7 +208,7 @@ static cl::opt<std::string> OptDbgKeepFeature(
     cl::desc("MUTATION TEST ONLY: do not strip this feature"), cl::init(""));
 static cl::opt<std::string> OptDbgDropRule(
     "swarog-debug-drop-rule", cl::Hidden,
-    cl::desc("MUTATION TEST ONLY: remove this classification rule"),
+    cl::desc("MUTATION TEST ONLY: remove the rule with this id"),
     cl::init(""));
 static cl::opt<bool> OptStripFeatures(
     "swarog-strip-features",
@@ -217,7 +216,7 @@ static cl::opt<bool> OptStripFeatures(
     cl::init(true));
 static cl::opt<bool> OptLowerAll(
     "swarog-lower-all",
-    cl::desc("Lower every table intrinsic even if the target supports it "
+    cl::desc("Lower every intrinsic that has a lowering even if the target supports it "
              "(also: $SWAROG_LOWER_ALL=1; use the variable with clang -fpass-plugin)"),
     cl::init(false));
 static cl::opt<bool> OptGenericOnly(
@@ -401,243 +400,32 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
 }
 
 // ---------------------------------------------------------------------------
-// Classification: one table, first matching prefix wins. The class says what
-// the pass may do with an `llvm.x86.<name>` call when the target LACKS the
-// feature (when the target has it, the call is kept as a native instruction):
-//   Native  - lower if the semantics table has an entry, else error
-//   Hard    - never lowered: error (reason in the message)
+// Rules. Which intrinsic is handled how is data: rules/*.automagicon
+// (docs/rules.md), compiled by tools/automagicon into the tables included
+// below the lowering functions. The action says what the pass may do with a
+// call when the target LACKS the required feature (when the target has it, the
+// call is kept as a native instruction):
+//   Native  - error: no lowering exists
+//   Error   - error: never lowered (reason in the message)
 //   OptIn   - lowered only with -swarog-allow=<Key> (warning per use)
-// "Lower" (has a table entry) is derived from the semantics table; it is not
-// a column here.
+//   Lower   - lowered; with a Key, -swarog-allow=<Key> selects a weaker variant
+//             of the lowering (warning per use)
 // ---------------------------------------------------------------------------
-enum class Cls { Native, Hard, OptIn };
+enum class Action { Native, Error, OptIn, Lower };
 
+struct Ctx;
 struct Rule {
-  const char *Prefix;  // matched against the name after "llvm.x86."
-  Cls C;
-  const char *Feature; // LLVM feature that makes the intrinsic legal ("" = always)
-  const char *Key;     // OptIn key
-  const char *Reason;
+  const char *Match; // intrinsic name (ExactRules) or name prefix (PrefixRules)
+  const char *Id;
+  Action A;
+  const char *Feature;       // feature spec that makes the intrinsic legal ("" = always)
+  const char *NarrowFeature; // instead of Feature for 128/256-bit forms, or null
+  const char *(*OperandFeature)(const CallInst &); // one more feature by operand, or null
+  const char *Key;    // opt-in key ("" = none)
+  const char *Reason; // Error, or what the opt-in costs
+  Value *(*Fn)(Ctx &);
 };
 
-const Rule Rules[] = {
-    // ---- hard errors ------------------------------------------------------
-    {"rdrand", Cls::Hard, "rdrnd", "", "hardware entropy source; a software PRNG would change the security guarantees"},
-    {"rdseed", Cls::Hard, "rdseed", "", "hardware entropy source; a software PRNG would change the security guarantees"},
-    // (SGX ENCLU/ENCLS/ENCLV have no llvm.x86 intrinsic in LLVM 18..23: clang's
-    // sgxintrin.h uses inline asm, which scan-asm sees and the pass cannot.)
-    {"enqcmd", Cls::Hard, "enqcmd", "", "ENQCMD submits work to a device; no software equivalent"},
-    {"movdir64b", Cls::Hard, "movdir64b", "", "MOVDIR64B direct store to a device; no software equivalent"},
-    {"directstore", Cls::Hard, "movdiri", "", "MOVDIRI direct store to a device; no software equivalent"},
-    {"rdpkru", Cls::Hard, "pku", "", "memory protection keys cannot be emulated"},
-    {"wrpkru", Cls::Hard, "pku", "", "memory protection keys cannot be emulated"},
-    {"rdssp", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"incssp", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"rstorssp", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"saveprevssp", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"setssbsy", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"clrssbsy", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"wrss", Cls::Hard, "shstk", "", "CET shadow stack"},
-    {"wruss", Cls::Hard, "shstk", "", "CET shadow stack"},
-#if LLVM_VERSION_MAJOR >= 23
-    // AMX families new in the LLVM 23 intrinsic set (before the generic "tile"/"tdp").
-    // Feature specs checked against llc 23 (selects with the spec, fails without
-    // any one part); see docs/llvm-versions.md.
-    {"tcvtrow", Cls::Hard, "amx-avx512+avx10.2", "", "AMX tile state; no software equivalent"},
-    {"tilemovrow", Cls::Hard, "amx-avx512+avx10.2", "", "AMX tile state; no software equivalent"},
-    {"tileloaddrs", Cls::Hard, "amx-movrs", "", "AMX tile state; no software equivalent"},
-    {"tdpbf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
-    {"tdpbhf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
-    {"tdphbf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
-    {"tdphf8ps", Cls::Hard, "amx-fp8", "", "AMX tile state; no software equivalent"},
-#endif
-    {"tile", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
-    {"ldtilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
-    {"sttilecfg", Cls::Hard, "amx-tile", "", "AMX tile state; no software equivalent"},
-    {"tdpbf16ps", Cls::Hard, "amx-bf16", "", "AMX tile state; no software equivalent"},
-    {"tdpfp16ps", Cls::Hard, "amx-fp16", "", "AMX tile state; no software equivalent"},
-    {"tdp", Cls::Hard, "amx-int8", "", "AMX tile state; no software equivalent"},
-    {"tcmm", Cls::Hard, "amx-complex", "", "AMX tile state; no software equivalent"},
-    {"aesenc128kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"aesdec128kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"aesenc256kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"aesdec256kl", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"aesencwide", Cls::Hard, "widekl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"aesdecwide", Cls::Hard, "widekl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"encodekey", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"loadiwkey", Cls::Hard, "kl", "", "Key Locker (wrapped keys); no software equivalent"},
-    {"serialize", Cls::Hard, "serialize", "", "SERIALIZE has no equivalent on the target"},
-    {"xsusldtrk", Cls::Hard, "tsxldtrk", "", "TSX load tracking"},
-    {"xresldtrk", Cls::Hard, "tsxldtrk", "", "TSX load tracking"},
-    {"urdmsr", Cls::Hard, "usermsr", "", "MSR access"},
-    {"uwrmsr", Cls::Hard, "usermsr", "", "MSR access"},
-    {"xsavec", Cls::Hard, "xsavec", "", "XSAVE state management"},
-    {"xsaves", Cls::Hard, "xsaves", "", "XSAVE state management"},
-    {"xsaveopt", Cls::Hard, "xsaveopt", "", "XSAVE state management"},
-    {"xsave", Cls::Hard, "xsave", "", "XSAVE state management"},
-    {"xrstors", Cls::Hard, "xsaves", "", "XSAVE state management"},
-    {"xrstor", Cls::Hard, "xsave", "", "XSAVE state management"},
-    {"xgetbv", Cls::Hard, "xsave", "", "XSAVE state management"},
-    {"xsetbv", Cls::Hard, "xsave", "", "XSAVE state management"},
-    {"fxsave", Cls::Hard, "fxsr", "", "FXSAVE state management"},
-    {"fxrstor", Cls::Hard, "fxsr", "", "FXSAVE state management"},
-    {"rdfsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
-    {"rdgsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
-    {"wrfsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
-    {"wrgsbase", Cls::Hard, "fsgsbase", "", "FS/GS base access"},
-    {"rdpid", Cls::Hard, "rdpid", "", "RDPID has no equivalent on the target"},
-    {"rdpru", Cls::Hard, "rdpru", "", "RDPRU has no equivalent on the target"},
-    {"invpcid", Cls::Hard, "invpcid", "", "privileged instruction"},
-    {"ptwrite", Cls::Hard, "ptwrite", "", "Processor Trace write"},
-    {"clzero", Cls::Hard, "clzero", "", "CLZERO has no equivalent on the target"},
-    {"mwaitx", Cls::Hard, "mwaitx", "", "MWAITX has no equivalent on the target"},
-    {"monitorx", Cls::Hard, "mwaitx", "", "MONITORX has no equivalent on the target"},
-    {"wbnoinvd", Cls::Hard, "wbnoinvd", "", "privileged cache instruction"},
-    {"tpause", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
-    {"umonitor", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
-    {"umwait", Cls::Hard, "waitpkg", "", "WAITPKG has no equivalent on the target"},
-    {"clui", Cls::Hard, "uintr", "", "user interrupts"},
-    {"stui", Cls::Hard, "uintr", "", "user interrupts"},
-    {"testui", Cls::Hard, "uintr", "", "user interrupts"},
-    {"senduipi", Cls::Hard, "uintr", "", "user interrupts"},
-    {"cmpccxadd", Cls::Hard, "cmpccxadd", "", "CMPccXADD has no lowering"},
-    {"aadd", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
-    {"aand", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
-    {"aor", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
-    {"axor", Cls::Hard, "raoint", "", "RAO-INT has no lowering"},
-    {"llwpcb", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
-    {"slwpcb", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
-    {"lwpins", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
-    {"lwpval", Cls::Hard, "lwp", "", "AMD LWP has no lowering"},
-    // ---- opt-in -----------------------------------------------------------
-    {"xbegin", Cls::OptIn, "rtm", "rtm-abort", "xbegin would always report an abort, so the code always takes its fallback path"},
-    {"xend", Cls::OptIn, "rtm", "rtm-abort", "xend is dropped (no transaction is ever active)"},
-    {"xabort", Cls::OptIn, "rtm", "rtm-abort", "xabort is dropped (no transaction is ever active)"},
-    {"xtest", Cls::OptIn, "rtm", "rtm-abort", "xtest would always report 'not in a transaction'"},
-    {"clflushopt", Cls::OptIn, "clflushopt", "clflush-nop", "clflushopt would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
-    {"clwb", Cls::OptIn, "clwb", "clflush-nop", "clwb would become clflush (or a no-op where clflush is absent): persistence ordering is not preserved"},
-    // LLVM has no RDTSCP feature bit; "rdtscp" is a synthetic feature derived by
-    // hasRdtscp() below (CPUID: Nehalem and later, AMD Family 10h and later).
-    {"rdtscp", Cls::OptIn, "rdtscp", "rdtscp-lfence", "rdtscp would become 'lfence; rdtsc' and the processor id (IA32_TSC_AUX) would read as 0; the instruction is not atomic with the lfence"},
-    // ---- native only on targets that have the feature ----------------------
-    {"cldemote", Cls::Native, "cldemote", "", "hint"},
-    {"sse2.clflush", Cls::Native, "sse2", "", ""},
-    // Stage 4. AES: the default lowering is the constant-time bit-sliced circuit; the opt-in
-    // "aes-table" (-swarog-allow=aes-table) switches the S-box to a table (not constant time).
-    // A feature "a+b" means: legal only on a target that has both.
-    // VAES / VPCLMULQDQ: the VEX.256 forms need the feature and AVX (SDM Vol. 2A AESENC,
-    // PCLMULQDQ opcode tables), the EVEX.512 forms AVX512F. The 128-bit forms are the
-    // legacy AES-NI / PCLMULQDQ ones. (A rule "pclmulqdq" -> pclmul for every width let
-    // llvm.x86.pclmulqdq.256 through on Ivy Bridge, and llc aborted.)
-    {"aesni.aesenc.256", Cls::Native, "vaes+avx", "", ""},
-    {"aesni.aesenclast.256", Cls::Native, "vaes+avx", "", ""},
-    {"aesni.aesdec.256", Cls::Native, "vaes+avx", "", ""},
-    {"aesni.aesdeclast.256", Cls::Native, "vaes+avx", "", ""},
-    {"aesni.aesenc.512", Cls::Native, "vaes+avx512f", "", ""},
-    {"aesni.aesenclast.512", Cls::Native, "vaes+avx512f", "", ""},
-    {"aesni.aesdec.512", Cls::Native, "vaes+avx512f", "", ""},
-    {"aesni.aesdeclast.512", Cls::Native, "vaes+avx512f", "", ""},
-    {"aesni.", Cls::Native, "aes", "", ""},
-    {"pclmulqdq.256", Cls::Native, "vpclmulqdq+avx", "", ""},
-    {"pclmulqdq.512", Cls::Native, "vpclmulqdq+avx512f", "", ""},
-    {"pclmulqdq", Cls::Native, "pclmul", "", ""},
-    {"sha1", Cls::Native, "sha", "", ""},
-    {"sha256", Cls::Native, "sha", "", ""},
-    {"vsha512", Cls::Native, "sha512", "", ""},
-    {"vsm3", Cls::Native, "sm3", "", ""},
-#if LLVM_VERSION_MAJOR >= 23
-    {"vsm4key4512", Cls::Native, "sm4+avx10.2", "", ""},
-    {"vsm4rnds4512", Cls::Native, "sm4+avx10.2", "", ""},
-#endif
-    {"vsm4", Cls::Native, "sm4", "", ""},
-    // GFNI: one LLVM intrinsic per width serves the legacy/VEX and the masked EVEX
-    // forms (the mask is a separate select), so the unmasked encoding decides.
-    {"vgf2p8affineinvqb.256", Cls::Native, "gfni+avx", "", ""},
-    {"vgf2p8affineqb.256", Cls::Native, "gfni+avx", "", ""},
-    {"vgf2p8mulb.256", Cls::Native, "gfni+avx", "", ""},
-    {"vgf2p8affineinvqb.512", Cls::Native, "gfni+avx512f", "", ""},
-    {"vgf2p8affineqb.512", Cls::Native, "gfni+avx512f", "", ""},
-    {"vgf2p8mulb.512", Cls::Native, "gfni+avx512f", "", ""},
-    {"vgf2p8", Cls::Native, "gfni", "", ""},
-    {"tbm.", Cls::Native, "tbm", "", ""},
-    {"bmi.bextr", Cls::Native, "bmi", "", ""},
-    {"bmi.", Cls::Native, "bmi2", "", ""},
-    // LLVM 18 selects CRC32 only with the separate "crc32" feature (clang's
-    // _mm_crc32_* are target("crc32")); every SSE4.2 CPU in LLVM has it.
-    {"sse42.crc32", Cls::Native, "crc32", "", ""},
-    {"sse42.", Cls::Native, "sse4.2", "", ""},
-    {"sse41.", Cls::Native, "sse4.1", "", ""},
-    {"ssse3.", Cls::Native, "ssse3", "", ""},
-    {"sse3.", Cls::Native, "sse3", "", ""},
-    {"sse2.", Cls::Native, "sse2", "", ""},
-    {"sse4a.", Cls::Native, "sse4a", "", ""},
-    // MMX-register forms added by SSE2 (SDM Vol. 2: CVTPD2PI, CVTPI2PD, CVTTPD2PI)
-    {"sse.cvtpd2pi", Cls::Native, "sse2+mmx", "", ""},
-    {"sse.cvtpi2pd", Cls::Native, "sse2+mmx", "", ""},
-    {"sse.cvttpd2pi", Cls::Native, "sse2+mmx", "", ""},
-    {"sse.", Cls::Native, "sse", "", ""},
-    // MMX instructions added by SSE ("MMX extensions"), SSE2 and SSSE3
-    {"mmx.pavg.", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pmaxs.w", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pmaxu.b", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pmins.w", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pminu.b", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pmovmskb", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pmulhu.w", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.psad.bw", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pextr.w", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.pinsr.w", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.maskmovq", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.movnt.dq", Cls::Native, "mmx+sse", "", ""},
-    {"mmx.padd.q", Cls::Native, "mmx+sse2", "", ""},
-    {"mmx.psub.q", Cls::Native, "mmx+sse2", "", ""},
-    {"mmx.pmulu.dq", Cls::Native, "mmx+sse2", "", ""},
-    {"mmx.palignr.b", Cls::Native, "mmx+ssse3", "", ""},
-    {"mmx.", Cls::Native, "mmx", "", ""},
-#if LLVM_VERSION_MAJOR < 19
-    // LLVM 19 removed 3DNow! (the intrinsics and the 3dnow/3dnowa features).
-    {"3dnowa", Cls::Native, "3dnowa", "", ""},
-    {"3dnow", Cls::Native, "3dnow", "", ""},
-#endif
-    {"xop.", Cls::Native, "xop", "", ""},
-    {"fma.", Cls::Native, "fma", "", ""},
-    {"vcvtps2ph", Cls::Native, "f16c", "", ""},
-    // (vcvtph2ps is generic IR, fpext, in LLVM 18..23: no llvm.x86 name.)
-    {"vcvtne", Cls::Native, "avxneconvert", "", ""},
-    {"vbcstne", Cls::Native, "avxneconvert", "", ""},
-    // (AVX-VNNI vpdpbusd/vpdpwssd share llvm.x86.avx512.vpdp*.128/256: see avx512Feature.)
-    {"avx2.vpdpbs", Cls::Native, "avxvnniint8", "", ""},
-    {"avx2.vpdpbuu", Cls::Native, "avxvnniint8", "", ""},
-    {"avx2.vpdpwsu", Cls::Native, "avxvnniint16", "", ""},
-    {"avx2.vpdpwus", Cls::Native, "avxvnniint16", "", ""},
-    {"avx2.vpdpwuu", Cls::Native, "avxvnniint16", "", ""},
-    {"avx2.", Cls::Native, "avx2", "", ""},
-    {"avx.", Cls::Native, "avx", "", ""},
-#if LLVM_VERSION_MAJOR >= 23
-    // AVX10.2 and MOVRS (new in the LLVM 23 intrinsic set); no lowering, so a
-    // target without them gets a hard error naming the call.
-    {"avx10.vmovrs", Cls::Native, "movrs+avx10.2", "", ""},
-    {"avx10.", Cls::Native, "avx10.2", "", ""},
-    {"movrs", Cls::Native, "movrs", "", ""},
-    {"prefetchrs", Cls::Native, "movrs", "", ""},
-#endif
-    {"avx512bf16", Cls::Native, "avx512bf16", "", ""},
-    {"avx512fp16", Cls::Native, "avx512fp16", "", ""},
-    {"avx512", Cls::Native, "avx512f", "", ""}, // refined per name: avx512Feature()
-    // ---- always available (base ISA / generic IR helpers) -------------------
-    {"atomic.", Cls::Native, "", "", ""},
-    {"addcarry", Cls::Native, "", "", ""},
-    {"subborrow", Cls::Native, "", "", ""},
-    {"flags.", Cls::Native, "", "", ""},
-    {"cast.", Cls::Native, "", "", ""},
-    {"seh.", Cls::Native, "", "", ""},
-    {"int", Cls::Native, "", "", ""},
-    {"rdtsc", Cls::Native, "", "", ""}, // rdtscp is classified above
-    {"rdpmc", Cls::Native, "", "", ""},
-    {"wbinvd", Cls::Native, "", "", ""},
-};
-
-// Test hook: -swarog-debug-drop-rule=<prefix> removes a rule (mutation tests).
 bool allowedKey(StringRef Key) {
   for (const std::string &A : OptAllow)
     if (A == Key)
@@ -672,148 +460,36 @@ bool featuresOK(const TargetInfo &T, StringRef Spec) {
   return false;
 }
 
-// Exact features of an llvm.x86.avx512.* / avx512bf16.* name (the Rules[] prefix
-// "avx512" -> avx512f was too weak: on an AVX512F-only target it kept BW/DQ/VL/CD/...
-// instructions "native"). Family by name, plus AVX512VL for the 128/256-bit forms.
-// Sources: SDM Vol. 2 opcode tables (CPUID Feature Flag column) of each instruction;
-// cross-checked against the Intel Intrinsics Guide by tools/doccheck.
-std::string avx512Feature(StringRef Full) {
-  bool BF16 = Full.starts_with("avx512bf16.");
-  StringRef N = Full.drop_front(BF16 ? strlen("avx512bf16.") : strlen("avx512."));
-  // vector width: explicit .128/.256/.512 suffix or the overload mangling (.v16i8 ...)
-  unsigned Width = 512;
-  unsigned EltBits = 0;
-  if (N.ends_with(".128"))
-    Width = 128;
-  else if (N.ends_with(".256"))
-    Width = 256;
-  {
-    size_t P = N.find(".v");
-    while (P != StringRef::npos) {
-      StringRef T = N.substr(P + 2);
-      unsigned Cnt = 0, Bits = 0;
-      size_t I = 0;
-      while (I < T.size() && isDigit(T[I]))
-        Cnt = Cnt * 10 + (T[I++] - '0');
-      if (Cnt && I < T.size() && (T[I] == 'i' || T[I] == 'f')) {
-        ++I;
-        while (I < T.size() && isDigit(T[I]))
-          Bits = Bits * 10 + (T[I++] - '0');
-        if (Bits) {
-          Width = Cnt * Bits;
-          EltBits = Bits;
-          break;
-        }
-      }
-      P = N.find(".v", P + 1);
-    }
+// Is this the 128 or 256-bit form of an intrinsic (Rule::NarrowFeature)? By the width
+// suffix, or else the first vector type of the overload mangling (.v16i8 ...).
+bool isNarrow(StringRef Name) {
+  if (Name.ends_with(".128") || Name.ends_with(".256"))
+    return true;
+  for (size_t P = Name.find(".v"); P != StringRef::npos; P = Name.find(".v", P + 1)) {
+    StringRef T = Name.substr(P + 2);
+    unsigned Cnt, Bits;
+    if (!T.consumeInteger(10, Cnt) && (T.consume_front("i") || T.consume_front("f")) &&
+        !T.consumeInteger(10, Bits))
+      return Cnt * Bits < 512;
   }
-  // GCC-style mode mangling (LLVM 23 avx512.vbmacor.v16hi / .v32hi): count x mode
-  if (N.ends_with(".v16hi"))
-    Width = 256;
-  // the 128/256-bit gathers/scatters and the 256->128 cvtpd2ps have no width suffix
-  if (N.starts_with("gather3") || N.starts_with("mask.gather3") ||
-      N.starts_with("scatterdiv") || N.starts_with("scattersiv") ||
-      N.starts_with("mask.scatterdiv") || N.starts_with("mask.scattersiv") ||
-      N == "mask.cvtpd2ps")
-    Width = 256;
-  bool VL = Width < 512;
-  if (BF16)
-    return VL ? "avx512bf16+avx512vl" : "avx512bf16";
-  struct Fam { const char *Prefix; const char *F; };
-  static const Fam Fams[] = {
-      // AVX512BW
-      {"dbpsadbw", "avx512bw"}, {"mask.pmov.wb", "avx512bw"}, {"mask.pmovs.wb", "avx512bw"},
-      {"mask.pmovus.wb", "avx512bw"}, {"packss", "avx512bw"}, {"packus", "avx512bw"},
-      {"pavg.", "avx512bw"}, {"pmaddubs.w", "avx512bw"}, {"pmaddw.d", "avx512bw"},
-      {"pmul.hr.sw", "avx512bw"}, {"pmulhu.w", "avx512bw"}, {"pmulh.w", "avx512bw"},
-      {"psad.bw", "avx512bw"}, {"pshuf.b", "avx512bw"}, {"psll.w", "avx512bw"},
-      {"pslli.w", "avx512bw"}, {"psllv.w", "avx512bw"}, {"psra.w", "avx512bw"},
-      {"psrai.w", "avx512bw"}, {"psrav.w", "avx512bw"}, {"psrl.w", "avx512bw"},
-      {"psrli.w", "avx512bw"}, {"psrlv.w", "avx512bw"}, {"permvar.hi", "avx512bw"},
-      {"vpermi2var.hi", "avx512bw"}, {"kadd.d", "avx512bw"}, {"kadd.q", "avx512bw"},
-      {"ktestc.d", "avx512bw"}, {"ktestc.q", "avx512bw"}, {"ktestz.d", "avx512bw"},
-      {"ktestz.q", "avx512bw"},
-      // AVX512DQ
-      {"mask.cvtpd2qq", "avx512dq"}, {"mask.cvtpd2uqq", "avx512dq"}, {"mask.cvtps2qq", "avx512dq"},
-      {"mask.cvtps2uqq", "avx512dq"}, {"mask.cvttpd2qq", "avx512dq"}, {"mask.cvttpd2uqq", "avx512dq"},
-      {"mask.cvttps2qq", "avx512dq"}, {"mask.cvttps2uqq", "avx512dq"}, {"mask.cvtqq2ps", "avx512dq"},
-      {"mask.cvtuqq2ps", "avx512dq"}, {"mask.range", "avx512dq"}, {"mask.reduce", "avx512dq"},
-      {"mask.fpclass", "avx512dq"}, {"fpclass", "avx512dq"}, {"kadd.b", "avx512dq"},
-      {"kadd.w", "avx512dq"}, {"ktestc.b", "avx512dq"}, {"ktestc.w", "avx512dq"},
-      {"ktestz.b", "avx512dq"}, {"ktestz.w", "avx512dq"},
-      // AVX512CD
-      {"conflict", "avx512cd"}, {"broadcastm", "avx512cd"},
-      // AVX512_VBMI
-      {"permvar.qi", "avx512vbmi"}, {"vpermi2var.qi", "avx512vbmi"}, {"pmultishift.qb", "avx512vbmi"},
-      // AVX512_BITALG, AVX512_VP2INTERSECT
-      {"vpshufbitqmb", "avx512bitalg"}, {"vp2intersect", "avx512vp2intersect"},
-#if LLVM_VERSION_MAJOR >= 23
-      // AVX512_BMM (bit matrix multiply), new in the LLVM 23 intrinsic set
-      {"vbmac", "avx512bmm"},
-#endif
-#if LLVM_VERSION_MAJOR < 19
-      // AVX512ER / AVX512PF (Xeon Phi); their intrinsics were removed in LLVM 19
-      {"exp2", "avx512er"}, {"rcp28", "avx512er"}, {"rsqrt28", "avx512er"},
-      {"gatherpf", "avx512pf"}, {"scatterpf", "avx512pf"},
-#endif
-  };
-  // AVX512_VNNI / AVX512_IFMA: the 128/256-bit forms also exist as VEX (AVX-VNNI, AVX-IFMA)
-  if (N.starts_with("vpdpbusd") || N.starts_with("vpdpwssd"))
-    return VL ? "avx512vnni+avx512vl|avxvnni" : "avx512vnni";
-  if (N.starts_with("vpmadd52"))
-    return VL ? "avx512ifma+avx512vl|avxifma" : "avx512ifma";
-  // compress/expand of bytes/words: AVX512_VBMI2 (overloaded, element size from the mangling)
-  std::string F = "avx512f";
-  if ((N.starts_with("mask.compress") || N.starts_with("mask.expand")) &&
-      (EltBits == 8 || EltBits == 16))
-    F = "avx512vbmi2";
-  // int64 -> fp conversions with rounding (vcvtqq2pd/ps, vcvtuqq2pd/ps): AVX512DQ
-  else if ((N.starts_with("sitofp.round") || N.starts_with("uitofp.round")) &&
-           N.contains("i64"))
-    F = "avx512dq";
-  else
-    for (const Fam &Fm : Fams)
-      if (N.starts_with(Fm.Prefix)) {
-        F = Fm.F;
-        break;
-      }
-  return VL ? F + "+avx512vl" : F;
+  return false;
 }
 
-// The feature spec that makes llvm.x86.<Name> legal (Rules[] feature, refined for
-// the AVX-512 families).
+// The feature spec that makes an intrinsic legal.
 std::string featureOf(StringRef Name, const Rule *R) {
-  if (R && R->C == Cls::Native &&
-      (Name.starts_with("avx512.") || Name.starts_with("avx512bf16.")))
-    return avx512Feature(Name);
-  return R ? R->Feature : "";
+  if (!R)
+    return "";
+  return R->NarrowFeature && isNarrow(Name) ? R->NarrowFeature : R->Feature;
 }
 
-// A feature that depends on the immediate, not on the name: the SSE cmpps/cmppd/
-// cmpss/cmpsd encodings take a 3-bit predicate; predicates 8..31 exist only in the
-// VEX encoding (SDM Vol. 2A CMPPS, Table 3-1), so they need AVX. Without AVX the
-// backend silently used imm[2:0] (EQ_UQ became EQ_OQ, ...).
-const char *immFeature(StringRef Name, const CallInst &CI) {
-  if (Name == "sse.cmp.ps" || Name == "sse.cmp.ss" || Name == "sse2.cmp.pd" ||
-      Name == "sse2.cmp.sd") {
-    auto *C = dyn_cast<ConstantInt>(CI.getArgOperand(2));
-    if (OptDbgFpMut == 2)
-      return "";
-    if (!C || (C->getZExtValue() & 0x18))
-      return "avx";
-  }
-  return "";
-}
-
-const Rule *classify(StringRef Name, StringRef Dropped) {
-  for (const Rule &R : Rules) {
-    if (!Dropped.empty() && Dropped == R.Prefix)
-      continue;
-    if (Name.starts_with(R.Prefix))
-      return &R;
-  }
-  return nullptr;
+// requires_operand: the SSE cmpps/cmppd/cmpss/cmpsd encodings take a 3-bit predicate;
+// predicates 8..31 exist only in the VEX encoding (SDM Vol. 2A CMPPS, Table 3-1), so
+// they need AVX. Without AVX the backend silently used imm[2:0] (EQ_UQ became EQ_OQ, ...).
+const char *sseCmpPredicate(const CallInst &CI) {
+  auto *C = dyn_cast<ConstantInt>(CI.getArgOperand(2));
+  if (OptDbgFpMut == 2)
+    return "";
+  return !C || (C->getZExtValue() & 0x18) ? "avx" : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -824,10 +500,11 @@ struct Ctx {
   CallInst &CI;
   const TargetInfo &T;
   Module &M;
+  const Rule &R;
   std::string Err; // set by a lowering that cannot handle this call
-  // set by a lowering that took an opt-in variant of a default lowering (aes-table)
-  const char *OptInKey = nullptr;
-  std::string OptInReason;
+  bool Variant = false; // the lowering took the opt-in variant of its rule
+  // Was the opt-in variant of this rule (action "lower" with "opt_in") asked for?
+  bool variant() { return Variant = R.Key[0] && allowedKey(R.Key); }
   Value *arg(unsigned I) { return CI.getArgOperand(I); }
   LLVMContext &C() { return M.getContext(); }
 };
@@ -982,15 +659,6 @@ Value *trySplit(Ctx &X, Intrinsic::ID ID) {
     RCat.push_back(I);
   return shuf(B, R[0], R[1], RCat);
 }
-std::function<Value *(Ctx &)> withSplit(Intrinsic::ID ID,
-                                        Value *(*Fallback)(Ctx &)) {
-  return [ID, Fallback](Ctx &X) {
-    if (Value *R = trySplit(X, ID))
-      return R;
-    return Fallback(X);
-  };
-}
-
 Value *lowerPavg(Ctx &X) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Bv = X.arg(1);
@@ -1530,15 +1198,9 @@ Value *fmaSoft(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *
 
 // Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
 // compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
-const char *const FmaUnfusedKey = "fma-unfused";
-const char *const FmaUnfusedReason =
-    "the fused multiply-add becomes a multiply and an add (two roundings): results differ "
-    "from FMA hardware in the last bits, more under cancellation";
-bool allowedKey(StringRef Key);
-
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
 Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv, Value *C,
-             bool NegP, ArrayRef<bool> NegC) {
+             bool NegP, ArrayRef<bool> NegC, bool Unfused) {
   Type *Ty = A->getType();
   Type *ST = Ty->getScalarType();
   unsigned W = ST->getPrimitiveSizeInBits();
@@ -1557,8 +1219,7 @@ Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv
   Value *An = NegP ? B.CreateFNeg(A) : A;
   if (OptDbgFmaMut == 1) // the old lowering: llvm.fma (libm), no NaN rules
     return B.CreateIntrinsic(Intrinsic::fma, {Ty}, {An, Bv, Cs});
-  Value *R = allowedKey(FmaUnfusedKey) ? B.CreateFAdd(B.CreateFMul(An, Bv), Cs)
-                                       : fmaSoft(B, M, T, An, Bv, Cs);
+  Value *R = Unfused ? B.CreateFAdd(B.CreateFMul(An, Bv), Cs) : fmaSoft(B, M, T, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
   if (OptDbgFmaMut == 4)
@@ -1576,12 +1237,12 @@ Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv
 }
 
 // llvm.fma / llvm.fmuladd in a function compiled for FMA (vfmadd/vfmsub/vfnmadd/vfnmsub)
-Value *lowerFmaGeneric(IRBuilder<> &B, Module &M, const TargetInfo &T, CallInst &CI) {
+Value *lowerFmaGeneric(Ctx &X) {
   bool NA = false, NB = false, NC = false;
-  Value *A = stripFNeg(B, CI.getArgOperand(0), NA);
-  Value *Bv = stripFNeg(B, CI.getArgOperand(1), NB);
-  Value *C = stripFNeg(B, CI.getArgOperand(2), NC);
-  return fmaHw(B, M, T, A, Bv, C, NA != NB, {NC});
+  Value *A = stripFNeg(X.B, X.arg(0), NA);
+  Value *Bv = stripFNeg(X.B, X.arg(1), NB);
+  Value *C = stripFNeg(X.B, X.arg(2), NC);
+  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
 // fmaddsub (even elements a*b-c, odd a*b+c); fmsubadd is fmaddsub(a, b, -c) in
@@ -1606,11 +1267,7 @@ Value *lowerFmaAddSub(Ctx &X) {
   SmallVector<bool, 16> Neg;
   for (unsigned I = 0; I < N; ++I)
     Neg.push_back((I % 2 == 0) != NC);
-  if (allowedKey(FmaUnfusedKey)) {
-    X.OptInKey = FmaUnfusedKey;
-    X.OptInReason = FmaUnfusedReason;
-  }
-  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, Neg);
+  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, Neg, X.variant());
 }
 
 // avx512.vfmadd.ps.512 / pd.512 / f32 / f64 with a rounding operand
@@ -1627,11 +1284,7 @@ Value *lowerFmaRound(Ctx &X) {
   Value *A = stripFNeg(X.B, X.arg(0), NA);
   Value *Bv = stripFNeg(X.B, X.arg(1), NB);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
-  if (allowedKey(FmaUnfusedKey)) {
-    X.OptInKey = FmaUnfusedKey;
-    X.OptInReason = FmaUnfusedReason;
-  }
-  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC});
+  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
@@ -2293,26 +1946,6 @@ Value *lowerPdepPext(Ctx &X, bool Pdep) {
   return X.B.CreateCall(H, {X.arg(0), X.arg(1)});
 }
 
-// LLVM 23+: generic llvm.pdep / llvm.pext on i32 / i64 (BMI2 semantics). 0 = no,
-// 1 = pdep, 2 = pext. Other widths and vectors are left to LLVM's own expansion.
-int genericPdepPext(const CallInst &CI) {
-#if LLVM_VERSION_MAJOR >= 23
-  const Function *Callee = CI.getCalledFunction();
-  if (!Callee)
-    return 0;
-  Intrinsic::ID ID = Callee->getIntrinsicID();
-  if (ID != Intrinsic::pdep && ID != Intrinsic::pext)
-    return 0;
-  Type *Ty = CI.getType();
-  if (!Ty->isIntegerTy(32) && !Ty->isIntegerTy(64))
-    return 0;
-  return ID == Intrinsic::pdep ? 1 : 2;
-#else
-  (void)CI;
-  return 0;
-#endif
-}
-
 // Straight-line pdep/pext for a constant mask.
 Value *constMaskBits(IRBuilder<> &B, bool Pdep, Value *Src, const APInt &Mask) {
   Type *Ty = Src->getType();
@@ -2384,7 +2017,6 @@ bool swarogConstMasks(Module &M) {
 // byte i of the block is byte i of the vector in memory order, exactly as for
 // the instructions. SHA operands are <4 x i32>.
 
-bool allowedKey(StringRef Key);
 
 Function *cryptoHelper(Module &M, StringRef Name, FunctionType *FT,
                        ArrayRef<const char *> ArgNames,
@@ -2703,12 +2335,7 @@ Value *concat128(IRBuilder<> &B, ArrayRef<Value *> Parts) {
 }
 
 Value *lowerAesRound(Ctx &X, unsigned Kind) {
-  bool Table = allowedKey("aes-table");
-  if (Table) {
-    X.OptInKey = "aes-table";
-    X.OptInReason = "software AES uses secret-indexed S-box table lookups: it is NOT constant time (cache-timing side channel)";
-  }
-  Function *H = aesRoundHelper(X.M, Kind, Table);
+  Function *H = aesRoundHelper(X.M, Kind, X.variant());
   unsigned Lanes = nelts(X.arg(0)) / 2;
   SmallVector<Value *, 4> R;
   for (unsigned L = 0; L < Lanes; ++L)
@@ -2724,12 +2351,7 @@ Value *lowerAesKeygen(Ctx &X) {
   uint64_t Imm;
   if (!constImm(X, 1, "aeskeygenassist", Imm))
     return nullptr;
-  bool Table = allowedKey("aes-table");
-  if (Table) {
-    X.OptInKey = "aes-table";
-    X.OptInReason = "software AES uses secret-indexed S-box table lookups: it is NOT constant time (cache-timing side channel)";
-  }
-  return X.B.CreateCall(aesKeygenHelper(X.M, Table), {X.arg(0), X.B.getInt32((uint32_t)Imm)});
+  return X.B.CreateCall(aesKeygenHelper(X.M, X.variant()), {X.arg(0), X.B.getInt32((uint32_t)Imm)});
 }
 
 // ---- carry-less multiplication ---------------------------------------------
@@ -3059,228 +2681,54 @@ unsigned swarogCtCheck(Module &M, raw_ostream &OS) {
   return Bad;
 }
 
-// ---------------------------------------------------------------------------
-// The semantics table
-// ---------------------------------------------------------------------------
-struct Entry {
-  std::function<Value *(Ctx &)> Fn;
-};
+// ---- non-SIMD ---------------------------------------------------------------
+// RTM (opt-in): no transaction ever starts. xbegin reports an abort with status 0
+// ("abort, cause unspecified, do not retry"), so the caller takes its fallback path;
+// xtest says "not in a transaction"; xend and xabort outside a transaction are no-ops
+// (xabort is architecturally a nop there).
+Value *lowerZero(Ctx &X) { return ConstantInt::get(X.CI.getType(), 0); }
+Value *lowerNop(Ctx &) { return nullptr; }
 
-StringMap<Entry> &table() {
-  static StringMap<Entry> T;
-  if (!T.empty())
-    return T;
-  auto Add = [&](StringRef N, std::function<Value *(Ctx &)> F) {
-    T[N] = Entry{std::move(F)};
-  };
-  // AVX2 integer
-  Add("avx2.pmadd.ub.sw", withSplit(Intrinsic::x86_ssse3_pmadd_ub_sw_128, lowerPmaddUbSw));
-  Add("ssse3.pmadd.ub.sw.128", lowerPmaddUbSw);
-  Add("avx2.pmadd.wd", lowerPmaddWd);
-  for (const char *S : {"b", "w", "d"}) {
-    Intrinsic::ID PS = std::string(S) == "b"   ? Intrinsic::x86_ssse3_psign_b_128
-                       : std::string(S) == "w" ? Intrinsic::x86_ssse3_psign_w_128
-                                               : Intrinsic::x86_ssse3_psign_d_128;
-    Add((Twine("avx2.psign.") + S).str(), withSplit(PS, lowerPsign));
-    Add((Twine("ssse3.psign.") + S + ".128").str(), lowerPsign);
-  }
-  Add("avx2.pshuf.b", lowerPshufb256);
-  Add("ssse3.pshuf.b.128", lowerPshufb128);
-  Add("avx2.pavg.b", lowerPavg);
-  Add("avx2.pavg.w", lowerPavg);
-  Add("avx2.packsswb", [](Ctx &X) { return lowerPack(X, false); });
-  Add("avx2.packssdw", [](Ctx &X) { return lowerPack(X, false); });
-  Add("avx2.packuswb", [](Ctx &X) { return lowerPack(X, true); });
-  Add("avx2.packusdw", [](Ctx &X) { return lowerPack(X, true); });
-  Add("avx2.permd", lowerPermVar);
-  Add("avx2.permps", lowerPermVar);
-  Add("avx2.pmovmskb", lowerMovmsk);
-  for (const char *S : {"d", "q", "d.256", "q.256"}) {
-    Add((Twine("avx2.psllv.") + S).str(),
-        [](Ctx &X) { return lowerPsxxv(X, ShKind::Shl); });
-    Add((Twine("avx2.psrlv.") + S).str(),
-        [](Ctx &X) { return lowerPsxxv(X, ShKind::LShr); });
-  }
-  for (const char *S : {"d", "d.256"})
-    Add((Twine("avx2.psrav.") + S).str(),
-        [](Ctx &X) { return lowerPsxxv(X, ShKind::AShr); });
-  for (const char *S : {"w", "d", "q"}) {
-    Add((Twine("avx2.psll.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::Shl, true); });
-    Add((Twine("avx2.psrl.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::LShr, true); });
-    Add((Twine("avx2.pslli.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::Shl, false); });
-    Add((Twine("avx2.psrli.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::LShr, false); });
-  }
-  for (const char *S : {"w", "d"}) {
-    Add((Twine("avx2.psra.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::AShr, true); });
-    Add((Twine("avx2.psrai.") + S).str(),
-        [](Ctx &X) { return lowerPsxx(X, ShKind::AShr, false); });
-  }
-  for (const char *S : {"w", "d", "sw"}) {
-    HK Ka = std::string(S) == "sw" ? HK::AddSat : HK::Add;
-    HK Ks = std::string(S) == "sw" ? HK::SubSat : HK::Sub;
-    std::string Sf = S;
-    Intrinsic::ID IA = Sf == "w"   ? Intrinsic::x86_ssse3_phadd_w_128
-                       : Sf == "d" ? Intrinsic::x86_ssse3_phadd_d_128
-                                   : Intrinsic::x86_ssse3_phadd_sw_128;
-    Intrinsic::ID IS = Sf == "w"   ? Intrinsic::x86_ssse3_phsub_w_128
-                       : Sf == "d" ? Intrinsic::x86_ssse3_phsub_d_128
-                                   : Intrinsic::x86_ssse3_phsub_sw_128;
-    Add((Twine("avx2.phadd.") + S).str(), [Ka, IA](Ctx &X) {
-      if (Value *R = trySplit(X, IA))
-        return R;
-      return lowerHoriz(X, Ka);
-    });
-    Add((Twine("avx2.phsub.") + S).str(), [Ks, IS](Ctx &X) {
-      if (Value *R = trySplit(X, IS))
-        return R;
-      return lowerHoriz(X, Ks);
-    });
-    Add((Twine("ssse3.phadd.") + S + ".128").str(),
-        [Ka](Ctx &X) { return lowerHoriz(X, Ka); });
-    Add((Twine("ssse3.phsub.") + S + ".128").str(),
-        [Ks](Ctx &X) { return lowerHoriz(X, Ks); });
-  }
-  Add("avx2.psad.bw", lowerPsad);
-  Add("avx2.pmul.hr.sw", withSplit(Intrinsic::x86_ssse3_pmul_hr_sw_128, lowerPmulhrsw));
-  Add("ssse3.pmul.hr.sw.128", lowerPmulhrsw);
-  Add("avx2.pblendvb", lowerPblendvb);
-  Add("avx2.pmulh.w", [](Ctx &X) { return lowerPmulh(X, false); });
-  Add("avx2.pmulhu.w", [](Ctx &X) { return lowerPmulh(X, true); });
-  Add("avx2.mpsadbw", lowerMpsadbw);
-  for (const char *S : {"d", "q", "d.256", "q.256"}) {
-    Add((Twine("avx2.maskload.") + S).str(), lowerMaskLoad);
-    Add((Twine("avx2.maskstore.") + S).str(), lowerMaskStore);
-  }
-  for (const char *I : {"d", "q"})
-    for (const char *E : {"ps", "pd", "d", "q"})
-      for (const char *W : {"", ".256"})
-        Add((Twine("avx2.gather.") + I + "." + E + W).str(), lowerGather);
-  // AVX1 (only when the target is below AVX)
-  for (const char *S : {"ps.256", "pd.256"}) {
-    Add((Twine("avx.max.") + S).str(), [](Ctx &X) { return lowerFMax(X, true); });
-    Add((Twine("avx.min.") + S).str(), [](Ctx &X) { return lowerFMax(X, false); });
-    Add((Twine("avx.round.") + S).str(), lowerRound);
-  }
-  Add("avx.cvt.ps2dq.256", lowerCvtPs2Dq256);
-  // cmp with the 32-predicate AVX immediate: the 256-bit forms below AVX, the SSE
-  // forms when the immediate is >= 8 (see immFeature)
-  Add("avx.cmp.ps.256", [](Ctx &X) { return lowerCmpFp(X, false); });
-  Add("avx.cmp.pd.256", [](Ctx &X) { return lowerCmpFp(X, false); });
-  Add("sse.cmp.ps", [](Ctx &X) { return lowerCmpFp(X, false); });
-  Add("sse2.cmp.pd", [](Ctx &X) { return lowerCmpFp(X, false); });
-  Add("sse.cmp.ss", [](Ctx &X) { return lowerCmpFp(X, true); });
-  Add("sse2.cmp.sd", [](Ctx &X) { return lowerCmpFp(X, true); });
-  // F16C (vcvtps2ph only; vcvtph2ps is generic IR)
-  Add("vcvtps2ph.128", lowerCvtPs2Ph);
-  Add("vcvtps2ph.256", lowerCvtPs2Ph);
-  // FMA: clang emits llvm.fma / fmuladd for all FMA3 intrinsics (the old
-  // llvm.x86.fma.vfmadd.* names no longer exist); llvm.fma / fmuladd are handled in
-  // run() (lowerFmaGeneric), the add/sub-alternating and rounding forms here.
-  for (const char *S : {"fma.vfmaddsub.ps", "fma.vfmaddsub.pd", "fma.vfmaddsub.ps.256",
-                        "fma.vfmaddsub.pd.256", "avx512.vfmaddsub.ps.512", "avx512.vfmaddsub.pd.512"})
-    Add(S, lowerFmaAddSub);
-  for (const char *S : {"avx512.vfmadd.ps.512", "avx512.vfmadd.pd.512", "avx512.vfmadd.f32",
-                        "avx512.vfmadd.f64"})
-    Add(S, lowerFmaRound);
-  // F16C vcvtph2ps is generic IR (fpext) in LLVM 18.
-  // ---- SSE4.1 (stage 2): the intrinsics clang still emits as llvm.x86.sse41.*
-  Add("sse41.pblendvb", lowerPblendvb);
-  Add("sse41.blendvps", lowerBlendvFp);
-  Add("sse41.blendvpd", lowerBlendvFp);
-  Add("sse41.dpps", lowerDpps);
-  Add("sse41.dppd", lowerDppd);
-  Add("sse41.insertps", lowerInsertps);
-  Add("sse41.mpsadbw", lowerMpsadbw);
-  Add("sse41.packusdw", [](Ctx &X) { return lowerPack(X, true); });
-  Add("sse41.phminposuw", lowerPhminposuw);
-  Add("sse41.ptestz", [](Ctx &X) { return lowerPtest(X, 0); });
-  Add("sse41.ptestc", [](Ctx &X) { return lowerPtest(X, 1); });
-  Add("sse41.ptestnzc", [](Ctx &X) { return lowerPtest(X, 2); });
-  Add("sse41.round.ps", lowerRound);
-  Add("sse41.round.pd", lowerRound);
-  Add("sse41.round.ss", lowerRoundScalar);
-  Add("sse41.round.sd", lowerRoundScalar);
-  // ---- SSE4.2 (stage 2)
-  Add("sse42.crc32.32.8", [](Ctx &X) { return lowerCrc32(X, 1, false); });
-  Add("sse42.crc32.32.16", [](Ctx &X) { return lowerCrc32(X, 2, false); });
-  Add("sse42.crc32.32.32", [](Ctx &X) { return lowerCrc32(X, 4, false); });
-  Add("sse42.crc32.64.64", [](Ctx &X) { return lowerCrc32(X, 8, true); });
-  for (bool E : {false, true}) {
-    const char *P = E ? "sse42.pcmpestr" : "sse42.pcmpistr";
-    for (char O : {'i', 'a', 'c', 'o', 's', 'z', 'm'}) {
-      // pcmpistri128 (index), pcmpistrm128 (mask), pcmpistri{a,c,o,s,z}128 (flags)
-      std::string Suffix = O == 'i' ? "i" : O == 'm' ? "m" : std::string("i") + O;
-      Add((Twine(P) + Suffix + "128").str(),
-          [E, O](Ctx &X) { return lowerPcmpstr(X, E, O); });
-    }
-  }
-  // RDTSCP (opt-in "rdtscp-lfence")
-  Add("rdtscp", lowerRdtscp);
-  // ---- BMI1 / BMI2 / TBM (stage 3)
-  Add("bmi.bextr.32", lowerBextr);
-  Add("bmi.bextr.64", lowerBextr);
-  Add("bmi.bzhi.32", lowerBzhi);
-  Add("bmi.bzhi.64", lowerBzhi);
-#if LLVM_VERSION_MAJOR < 23
-  // LLVM 23 removed llvm.x86.bmi.pdep/pext (clang emits, and AutoUpgrade turns
-  // old IR into, the generic llvm.pdep/llvm.pext); those are routed to the same
-  // helper in run() (isGenericPdepPext).
-  Add("bmi.pdep.32", [](Ctx &X) { return lowerPdepPext(X, true); });
-  Add("bmi.pdep.64", [](Ctx &X) { return lowerPdepPext(X, true); });
-  Add("bmi.pext.32", [](Ctx &X) { return lowerPdepPext(X, false); });
-  Add("bmi.pext.64", [](Ctx &X) { return lowerPdepPext(X, false); });
-#endif
-  Add("tbm.bextri.u32", lowerBextri);
-  Add("tbm.bextri.u64", lowerBextri);
-  // ---- crypto (stage 4) -------------------------------------------------------
-  // AES (default: constant-time bit-sliced; opt-in aes-table), PCLMULQDQ (constant-time
-  // fixed loop), SHA-1/SHA-256 (plain 32-bit arithmetic). 256/512-bit VAES / VPCLMULQDQ
-  // are 2x / 4x the 128-bit lowering.
-  for (const char *W : {"", ".256", ".512"}) {
-    Add((Twine("aesni.aesenc") + W).str(), [](Ctx &X) { return lowerAesRound(X, 0); });
-    Add((Twine("aesni.aesenclast") + W).str(), [](Ctx &X) { return lowerAesRound(X, 1); });
-    Add((Twine("aesni.aesdec") + W).str(), [](Ctx &X) { return lowerAesRound(X, 2); });
-    Add((Twine("aesni.aesdeclast") + W).str(), [](Ctx &X) { return lowerAesRound(X, 3); });
-    Add((Twine("pclmulqdq") + W).str(), lowerPclmul);
-  }
-  Add("aesni.aesimc", lowerAesImc);
-  Add("aesni.aeskeygenassist", lowerAesKeygen);
-  Add("sha1rnds4", lowerSha1Rnds4);
-  Add("sha1nexte", lowerSha1Nexte);
-  Add("sha1msg1", lowerSha1Msg1);
-  Add("sha1msg2", lowerSha1Msg2);
-  Add("sha256rnds2", lowerSha256Rnds2);
-  Add("sha256msg1", lowerSha256Msg1);
-  Add("sha256msg2", lowerSha256Msg2);
-  // ---- non-SIMD (stage 1) ---------------------------------------------------
-  // RTM (opt-in "rtm-abort"): no transaction ever starts. xbegin reports an
-  // abort with status 0 ("abort, cause unspecified, do not retry"), so the
-  // caller takes its fallback path; xtest says "not in a transaction"; xend and
-  // xabort outside a transaction are no-ops (xabort is architecturally a nop
-  // there).
-  Add("xbegin", [](Ctx &X) -> Value * { return ConstantInt::get(X.CI.getType(), 0); });
-  Add("xtest", [](Ctx &X) -> Value * { return ConstantInt::get(X.CI.getType(), 0); });
-  Add("xend", [](Ctx &) -> Value * { return nullptr; });
-  Add("xabort", [](Ctx &) -> Value * { return nullptr; });
-  // CLFLUSHOPT/CLWB (opt-in "clflush-nop"): clflush where the target has it
-  // (stronger ordering, slower; CLWB additionally evicts the line), else no-op.
-  // CLFLUSH has no LLVM feature bit: it is implied by SSE2.
-  auto Flush = [](Ctx &X) -> Value * {
-    if (X.T.has("sse2"))
-      X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_clflush),
-                     {X.arg(0)});
+// CLFLUSHOPT/CLWB (opt-in): clflush where the target has it (stronger ordering, slower;
+// CLWB additionally evicts the line), else no-op. CLFLUSH has no LLVM feature bit: it is
+// implied by SSE2.
+Value *lowerClflush(Ctx &X) {
+  if (X.T.has("sse2"))
+    X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_clflush), {X.arg(0)});
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
+// ---------------------------------------------------------------------------
+#include "SWARogRules.inc"
+
+// The rule that decides an intrinsic: its exact name, else the longest prefix.
+const Rule *classify(StringRef Name) {
+  auto Dropped = [](const Rule &R) { return !OptDbgDropRule.empty() && OptDbgDropRule == R.Id; };
+  const Rule *E = llvm::lower_bound(ExactRules, Name, [](const Rule &R, StringRef N) { return StringRef(R.Match) < N; });
+  if (E != std::end(ExactRules) && Name == E->Match && !Dropped(*E))
+    return E;
+  for (const Rule &R : PrefixRules)
+    if (Name.starts_with(R.Match) && !Dropped(R))
+      return &R;
+  return nullptr;
+}
+
+// The rule for a call of a generic intrinsic that must be lowered, else null. These are
+// legal on every target, so the pass touches only the calls whose LLVM expansion would be
+// wrong or slow, and only if the target lacks the feature (or everything is lowered):
+//  * llvm.fma / llvm.fmuladd in a function compiled for FMA (there it would be vfmadd*)
+//  * LLVM 23+ llvm.pdep / llvm.pext on i32 / i64; other types are left to LLVM
+const Rule *genericRule(const CallInst &CI, const TargetInfo &T, bool HadFMA, bool LowerAll) {
+  Intrinsic::ID ID = CI.getCalledFunction()->getIntrinsicID();
+  const Rule *R = ID == Intrinsic::not_intrinsic ? nullptr : classify(Intrinsic::getBaseName(ID));
+  if (!R || (featuresOK(T, R->Feature) && !LowerAll))
     return nullptr;
-  };
-  Add("clflushopt", Flush);
-  Add("clwb", Flush);
-  // CLDEMOTE is a pure performance hint.
-  Add("cldemote", [](Ctx &) -> Value * { return nullptr; });
-  return T;
+  bool Applies = ID == Intrinsic::fma || ID == Intrinsic::fmuladd
+                     ? HadFMA
+                     : CI.getType()->isIntegerTy(32) || CI.getType()->isIntegerTy(64);
+  return Applies ? R : nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -3536,44 +2984,36 @@ struct SWARogCtCheckPass : PassInfoMixin<SWARogCtCheckPass> {
 };
 
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
-  static bool allowed(StringRef Key) { return allowedKey(Key); }
-
   // Print the class of every LLVM x86 intrinsic and check the table itself.
   void listClasses(const TargetInfo &T, const StringSet<> &Known) {
-    auto &Tab = table();
     std::map<std::string, unsigned> Count;
     std::vector<std::string> Unclassified, BadFeature;
-    for (const Rule &R : Rules)
-      if (R.Feature[0]) {
-        SmallVector<StringRef, 3> P;
-        StringRef(R.Feature).split(P, '+');
-        for (StringRef F : P)
-          if (!Known.count(F))
-            BadFeature.push_back(std::string(R.Prefix) + " -> " + R.Feature);
-      }
+    std::set<const Rule *> Used;
+    auto CheckSpec = [&](const Rule &R, StringRef Spec) {
+      for (StringRef F : llvm::split(Spec, '|'))
+        for (StringRef Fe : llvm::split(F, '+'))
+          if (!Fe.empty() && !Known.count(Fe))
+            BadFeature.push_back(std::string(R.Match) + " -> " + Spec.str());
+    };
+    auto CheckRule = [&](const Rule &R) {
+      CheckSpec(R, R.Feature);
+      if (R.NarrowFeature)
+        CheckSpec(R, R.NarrowFeature);
+    };
+    llvm::for_each(ExactRules, CheckRule);
+    llvm::for_each(PrefixRules, CheckRule);
     for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
       StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
       if (!N.starts_with("llvm.x86."))
         continue;
+      const Rule *R = classify(N);
+      Used.insert(R);
       N = N.drop_front(9);
-      const Rule *R = classify(N, OptDbgDropRule);
-      {
-        std::string Spec = featureOf(N, R);
-        SmallVector<StringRef, 6> P;
-        StringRef(Spec).split(P, '|');
-        for (StringRef Alt : P) {
-          SmallVector<StringRef, 3> Fs;
-          Alt.split(Fs, '+');
-          for (StringRef Fe : Fs)
-            if (!Fe.empty() && !Known.count(Fe))
-              BadFeature.push_back(N.str() + " -> " + Spec);
-        }
-      }
       const char *C;
       if (!R) { C = "Unclassified(hard error)"; Unclassified.push_back(N.str()); }
-      else if (R->C == Cls::OptIn) C = "OptIn";
-      else if (R->C == Cls::Hard) C = "HardError";
-      else if (Tab.count(N)) C = "Lower";
+      else if (R->A == Action::OptIn) C = "OptIn";
+      else if (R->A == Action::Error) C = "HardError";
+      else if (R->A == Action::Lower) C = "Lower";
       else C = "NativeOnTarget";
       Count[C]++;
     }
@@ -3583,28 +3023,31 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       errs() << "swarog-classes: unclassified " << S << "\n";
     for (auto &S : BadFeature)
       errs() << "swarog-classes: rule feature unknown to LLVM: " << S << "\n";
-    errs() << "swarog-classes: lowering-table entries " << Tab.size() << "\n";
-    StringSet<> Real;
+    errs() << "swarog-classes: lowering-table entries "
+           << llvm::count_if(ExactRules, [](const Rule &R) {
+                return R.Fn && StringRef(R.Match).starts_with("llvm.x86.");
+              }) << "\n";
+    // Every rule must decide at least one intrinsic of this LLVM (rules for intrinsics
+    // a version lacks carry an "llvm" range). Base names only: an overloaded name
+    // (llvm.x86.avx512.mask.compress.v16i8) counts if its base name exists.
+    StringSet<> Generic;
     for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
       StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
-      if (N.starts_with("llvm.x86."))
-        Real.insert(N.drop_front(9));
+      if (Intrinsic::isOverloaded((Intrinsic::ID)ID))
+        Generic.insert(N);
     }
-    for (auto &KV : Tab)
-      if (!Real.count(KV.getKey()))
-        errs() << "swarog-classes: table key matches no LLVM intrinsic: " << KV.getKey() << "\n";
-    // every classification rule must match at least one intrinsic of this LLVM
-    // (rules for intrinsics a version removed are compiled out per version)
-    for (const Rule &R : Rules) {
-      bool Any = false;
-      for (auto &KV : Real)
-        if (KV.getKey().starts_with(R.Prefix)) {
-          Any = true;
-          break;
-        }
-      if (!Any)
-        errs() << "swarog-classes: rule prefix matches no LLVM intrinsic: " << R.Prefix << "\n";
-    }
+    auto Overload = [&](StringRef N) {
+      for (size_t P = N.rfind('.'); P != StringRef::npos && P > 0; P = N.rfind('.', P))
+        if (Generic.count(N.take_front(P)))
+          return true;
+      return false;
+    };
+    for (const Rule &R : ExactRules)
+      if (!Used.count(&R) && !Generic.count(R.Match))
+        errs() << "swarog-classes: table key matches no LLVM intrinsic: " << R.Match << "\n";
+    for (const Rule &R : PrefixRules)
+      if (!Used.count(&R) && !Overload(R.Match))
+        errs() << "swarog-classes: rule prefix decides no LLVM intrinsic: " << R.Match << "\n";
     (void)T;
   }
 
@@ -3628,30 +3071,25 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
         if (!N.starts_with("llvm.x86."))
           continue;
+        const Rule *R = classify(N);
         N = N.drop_front(9);
-        const Rule *R = classify(N, OptDbgDropRule);
-        const char *C = !R ? "Unclassified" : R->C == Cls::OptIn ? "OptIn"
-                      : R->C == Cls::Hard ? "Hard" : "Native";
+        const char *C = !R ? "Unclassified" : R->A == Action::OptIn ? "OptIn"
+                      : R->A == Action::Error ? "Hard" : "Native";
         std::string Spec = featureOf(N, R);
         errs() << "swarog-feature: " << N << " " << C << " " << (Spec.empty() ? "-" : Spec) << "\n";
       }
       return PreservedAnalyses::all();
     }
     if (OptListTable) {
-      std::vector<std::string> Keys;
-      for (auto &KV : table())
-        Keys.push_back(KV.getKey().str());
-      llvm::sort(Keys);
-      for (const std::string &K : Keys)
-        errs() << "swarog-table: " << K << "\n";
-#if LLVM_VERSION_MAJOR >= 23
-      // generic (non-x86) intrinsics the pass lowers on a target without BMI2
-      errs() << "swarog-generic: pdep\nswarog-generic: pext\n";
-#endif
+      for (bool X86 : {true, false})
+        for (const Rule &R : ExactRules) {
+          StringRef N = R.Match;
+          if (R.Fn && N.consume_front(X86 ? "llvm.x86." : "llvm.") && (X86 || !N.starts_with("x86.")))
+            errs() << (X86 ? "swarog-table: " : "swarog-generic: ") << N << "\n";
+        }
       return PreservedAnalyses::all();
     }
     bool Changed = false;
-    auto &Tab = table();
     std::string ReportDir = OptReport;
     if (ReportDir.empty())
       if (const char *E = std::getenv("SWAROG_REPORT"))
@@ -3704,51 +3142,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           if (auto *CI = dyn_cast<CallInst>(&I))
             if (Function *Callee = CI->getCalledFunction())
               if (Callee->getName().starts_with("llvm.x86.") ||
-                  (HadFMA && (!TF.has("fma") || LowerAllNow) &&
-                   (Callee->getIntrinsicID() == Intrinsic::fmuladd ||
-                    Callee->getIntrinsicID() == Intrinsic::fma)) ||
-                  (genericPdepPext(*CI) && (!TF.has("bmi2") || LowerAllNow)))
+                  genericRule(*CI, TF, HadFMA, LowerAllNow))
                 Calls.push_back(CI);
       for (CallInst *CI : Calls) {
         Function *Callee = CI->getCalledFunction();
         IRBuilder<> B(CI);
-        if (Callee->getIntrinsicID() == Intrinsic::fmuladd ||
-            Callee->getIntrinsicID() == Intrinsic::fma) {
-          // Native FMA fuses (single rounding); keep that: an exact software FMA
-          // (round to odd in double for f32 with SSE2, else the integer helper),
-          // plus the instruction's NaN rules (lowerFmaGeneric). Opt-in
-          // fma-unfused: multiply and add, with a warning per use.
-          if (allowedKey(FmaUnfusedKey)) {
-            std::vector<Site> Sites;
-            collectSites(&F, nullptr, Sites, 0);
-            for (const Site &S : Sites)
-              Warnings.push_back(std::string("swarog: warning: opt-in '") + FmaUnfusedKey +
-                                 "': lowering " + Callee->getName().str() + " in function " +
-                                 siteName(S) + ": " + FmaUnfusedReason + " (target " + T.CPU + ")");
-            Rep.add(F, Callee->getName(), std::string("lowered-optin:") + FmaUnfusedKey);
-          } else
-            Rep.add(F, Callee->getName(), "lowered");
-          Value *R = lowerFmaGeneric(B, M, TF, *CI);
-          CI->replaceAllUsesWith(R);
-          CI->eraseFromParent();
-          Changed = true;
-          continue;
-        }
-        if (int PD = genericPdepPext(*CI)) {
-          // LLVM 23+: same helper (and constant-mask unrolling) as the former
-          // llvm.x86.bmi.pdep/pext; native pdep/pext where the target has BMI2.
-          if (OptVerbose)
-            errs() << "swarog: lowering " << Callee->getName() << " in " << F.getName() << "\n";
-          Rep.add(F, Callee->getName(), "lowered");
-          Ctx X{B, *CI, TF, M, ""};
-          Value *R = lowerPdepPext(X, PD == 1);
-          CI->replaceAllUsesWith(R);
-          CI->eraseFromParent();
-          Changed = true;
-          continue;
-        }
         StringRef Full = Callee->getName();
-        StringRef Name = Full.drop_front(strlen("llvm.x86."));
         // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
         // AVX512ER/PF since 19) parses as a plain external function: never keep it.
         if (Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
@@ -3756,74 +3155,58 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                         " (removed from this LLVM and not auto-upgraded)");
           continue;
         }
-        const Rule *R = classify(Name, OptDbgDropRule);
+        const Rule *G = genericRule(*CI, TF, HadFMA, LowerAllNow);
+        const Rule *R = G ? G : classify(Full);
         if (!R) {
           Fail(Full, F, "unclassified x86 intrinsic (not in the SWARog classification table)");
           continue;
         }
-        auto It = Tab.find(Name);
-        bool HasImpl = It != Tab.end();
-        std::string Need = featureOf(Name, R);
-        if (const char *Extra = immFeature(Name, *CI); *Extra)
-          Need = Need.empty() ? Extra : Need + "+" + Extra;
-        bool FeatOK = featuresOK(TF, Need);
-        if (FeatOK && !(HasImpl && (OptLowerAll || std::getenv("SWAROG_LOWER_ALL")))) {
+        std::string Need = featureOf(Full, R);
+        if (R->OperandFeature)
+          if (const char *Extra = R->OperandFeature(*CI); *Extra)
+            Need = Need.empty() ? Extra : Need + "+" + Extra;
+        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
           Rep.add(F, Full, "native");
           continue; // legal on the target: stays a native instruction
         }
-        if (!HasImpl) {
-          switch (R->C) {
-          case Cls::Hard:
-            Fail(Full, F, Twine(R->Reason) + "; never lowered, target lacks " + Need);
-            break;
-          case Cls::OptIn:
-            if (!allowed(R->Key))
-              Fail(Full, F, Twine("target lacks ") + Need + "; opt-in '" + R->Key +
-                                "' (-swarog-allow=" + R->Key + "): " + R->Reason);
-            else
-              Fail(Full, F, Twine("opt-in '") + R->Key + "' has no implementation for this intrinsic yet");
-            break;
-          case Cls::Native:
-            Fail(Full, F, Twine("target lacks ") + Need + " and no lowering exists");
-            break;
-          }
-          continue;
-        }
-        if (R->C == Cls::OptIn) {
-          if (!allowed(R->Key)) {
-            Fail(Full, F, Twine("target lacks ") + Need + "; opt-in '" + R->Key +
-                              "' (-swarog-allow=" + R->Key + "): " + R->Reason);
-            continue;
-          }
+        auto WarnOptIn = [&] {
           std::vector<Site> Sites;
           collectSites(&F, nullptr, Sites, 0);
           for (const Site &S : Sites)
             Warnings.push_back(std::string("swarog: warning: opt-in '") + R->Key +
                                "': lowering " + Full.str() + " in function " +
                                siteName(S) + ": " + R->Reason + " (target " + T.CPU + ")");
+        };
+        switch (R->A) {
+        case Action::Error:
+          Fail(Full, F, Twine(R->Reason) + "; never lowered, target lacks " + Need);
+          continue;
+        case Action::Native:
+          Fail(Full, F, Twine("target lacks ") + Need + " and no lowering exists");
+          continue;
+        case Action::OptIn:
+          if (!allowedKey(R->Key)) {
+            Fail(Full, F, Twine("target lacks ") + Need + "; opt-in '" + R->Key +
+                              "' (-swarog-allow=" + R->Key + "): " + R->Reason);
+            continue;
+          }
+          WarnOptIn();
+          break;
+        case Action::Lower:
+          break;
         }
         if (OptVerbose)
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
-        Ctx X{B, *CI, TF, M, ""};
-        Value *Res = It->second.Fn(X);
+        Ctx X{B, *CI, TF, M, *R};
+        Value *Res = R->Fn(X);
         if (!X.Err.empty()) {
           Fail(Full, F, X.Err);
           continue;
         }
-        if (X.OptInKey) {
-          std::vector<Site> Sites;
-          collectSites(&F, nullptr, Sites, 0);
-          for (const Site &S : Sites)
-            Warnings.push_back(std::string("swarog: warning: opt-in '") + X.OptInKey +
-                               "': lowering " + Full.str() + " in function " + siteName(S) +
-                               ": " + X.OptInReason + " (target " + T.CPU + ")");
-        }
-        if (R->C == Cls::OptIn)
-          Rep.add(F, Full, std::string("lowered-optin:") + R->Key);
-        else if (X.OptInKey)
-          Rep.add(F, Full, std::string("lowered-optin:") + X.OptInKey);
-        else
-          Rep.add(F, Full, "lowered");
+        if (X.Variant)
+          WarnOptIn();
+        Rep.add(F, Full, R->A == Action::OptIn || X.Variant
+                             ? std::string("lowered-optin:") + R->Key : "lowered");
         if (Res) {
           if (Res->getType() != CI->getType()) {
             Fail(Full, F, "internal type mismatch in lowering");
@@ -3885,10 +3268,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     // Drop unused declarations of lowered intrinsics.
     SmallVector<Function *, 8> Dead;
     for (Function &F : M)
-      if (F.isDeclaration() && F.use_empty() &&
-          F.getName().starts_with("llvm.x86.") &&
-          table().count(F.getName().drop_front(9)))
-        Dead.push_back(&F);
+      if (F.isDeclaration() && F.use_empty() && F.getName().starts_with("llvm.x86."))
+        if (const Rule *R = classify(F.getName()); R && R->Fn)
+          Dead.push_back(&F);
     for (Function *F : Dead)
       F->eraseFromParent();
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
