@@ -113,8 +113,8 @@ FIPS 205 offers, at security category 5, SHA2 or SHAKE as the hash and "s"
 
 | Set | Signature | Signing | Verifying |
 |---|---|---|---|
-| SLH-DSA-SHA2-256s (chosen) | 29,792 bytes | slow (measured below) | fast |
-| SLH-DSA-SHA2-256f | 49,856 bytes | about 10x faster | slower than 256s |
+| SLH-DSA-SHA2-256s (chosen) | 29,792 bytes | 2.38 s | 3.2 ms |
+| SLH-DSA-SHA2-256f | 49,856 bytes | 0.24 s | 6.2 ms |
 
 - **"s" over "f"**: Koval signs twice per build (statement and checkpoint),
   and a build takes minutes, so signing time hardly matters, while every
@@ -303,10 +303,23 @@ contractors to use FIPS-validated modules, including the PQC standards, by
 
 ## Measurements
 
-Measured on the development machine (i5, release build, one thread; test
+Measured on the development machine (Core i5-3450, release build, one thread; test
 `measure_signing_time_and_bundle_size` in `provenance/tests/provenance.rs`):
 
-@@MEASUREMENTS@@
+| What | ML-DSA-87 | SLH-DSA-SHA2-256s (used) | SLH-DSA-SHA2-256f (comparison) |
+|---|---|---|---|
+| Key generation | 0.7 ms | 380 ms | not measured |
+| Signing 4 KiB (mean of 5) | 1.2 ms | 2.38 s | 0.24 s |
+| Verifying | not measured alone | 3.2 ms | 6.2 ms |
+| Signature | 4,627 bytes | 29,792 bytes | 49,856 bytes |
+| Public key | 2,592 bytes | 64 bytes | 64 bytes |
+
+Whole bundle (statement and checkpoint, both algorithms, a log of 1,000
+entries): **4.8 s to sign, 7.7 ms to verify, 97,055 bytes** as compact
+JSON (base64 adds a third to the signatures). Almost all the signing
+time is SLH-DSA. The CPU (Core i5-3450) has no SHA instructions; newer CPUs
+are expected to be faster. A cache hit is signed too, so it also costs about
+5 s on this machine.
 
 ## Deferred
 

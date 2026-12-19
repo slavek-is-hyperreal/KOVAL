@@ -1,0 +1,680 @@
+//! The doctor's report: typed data, serialised as the JSON document and
+//! formatted for people from the same data.
+
+use crate::analyze::{self, Classes, FileAnalysis, GuardState};
+use crate::closure::{self, Node, Role, Unresolved};
+use crate::elf::Elf;
+use crate::rules::{self, Class};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Target {
+    /// CPU name, profile path or `native`.
+    pub name: String,
+    /// `cpu` (LLVM `-march` name), `profile` (KOVAL hardware profile) or
+    /// `native` (`/proc/cpuinfo` of this machine).
+    pub source: &'static str,
+    /// Probe flags the check uses.
+    pub flags: Vec<String>,
+}
+
+impl Target {
+    /// `--target`: a CPU name, `native`, or a path to a hardware profile
+    /// (`*.json`).
+    pub fn parse(s: &str) -> Result<Target, String> {
+        if s.ends_with(".json") || Path::new(s).is_file() {
+            let text = std::fs::read_to_string(s).map_err(|e| format!("{}: {}", s, e))?;
+            let p: schema::HardwareProfile = serde_json::from_str(&text)
+                .map_err(|e| format!("{}: not a hardware profile: {}", s, e))?;
+            let mut flags = p.cpu.flags;
+            flags.sort();
+            flags.dedup();
+            return Ok(Target {
+                name: s.to_string(),
+                source: "profile",
+                flags,
+            });
+        }
+        if s == "native" {
+            let text = std::fs::read_to_string("/proc/cpuinfo")
+                .map_err(|e| format!("/proc/cpuinfo: {}", e))?;
+            let line = text
+                .lines()
+                .find(|l| l.starts_with("flags"))
+                .ok_or("/proc/cpuinfo: no flags line")?;
+            let mut flags: Vec<String> = line
+                .split(':')
+                .nth(1)
+                .unwrap_or("")
+                .split_whitespace()
+                .map(String::from)
+                .collect();
+            flags.sort();
+            flags.dedup();
+            return Ok(Target {
+                name: "native".into(),
+                source: "native",
+                flags,
+            });
+        }
+        match crate::isa::cpu_flags(s) {
+            Some(flags) => Ok(Target { name: s.to_string(), source: "cpu", flags }),
+            None => Err(format!(
+                "unknown target {:?}: give a CPU name ({}), `native`, or a hardware profile (.json)",
+                s,
+                crate::isa::CPU_NAMES.join(", ")
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileReport {
+    #[serde(flatten)]
+    pub node: Node,
+    /// Set when the file could not be analysed (then nothing else is).
+    pub error: Option<String>,
+    #[serde(flatten)]
+    pub analysis: FileAnalysis,
+}
+
+impl FileReport {
+    pub fn short_name(&self) -> String {
+        match self.node.role {
+            Role::Root | Role::Interpreter => Path::new(&self.node.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| self.node.path.clone()),
+            Role::Needed => self.node.name.clone(),
+        }
+    }
+    pub fn needs_action(&self) -> u64 {
+        self.analysis.counts.unknown + self.analysis.counts.unguarded
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClosureInfo {
+    pub files: usize,
+    pub unresolved: Vec<Unresolved>,
+    pub skipped_entries: Vec<String>,
+    pub library_path: Vec<String>,
+    pub sysroot: Option<String>,
+    /// The search order used (see `closure` module docs).
+    pub search_order: &'static str,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Summary {
+    pub files: usize,
+    pub files_with_findings: usize,
+    pub instructions: u64,
+    pub outside: u64,
+    pub guarded: u64,
+    pub unguarded: u64,
+    pub unknown: u64,
+    /// `unguarded + unknown`: what a run on the target may hit.
+    pub needs_action: u64,
+    /// Needs-action instructions per SWARog class.
+    pub needs_action_by_class: BTreeMap<String, u64>,
+    pub tzcnt_on_non_bmi: u64,
+    pub unresolved_libraries: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Advice {
+    /// Stable code: `rebuild_with_swarog`, `rebuild_with_opt_in`, `no_fix`,
+    /// `investigate`, `needs_exception`, `prebuilt_library`,
+    /// `resolve_libraries`, `none`.
+    pub action: &'static str,
+    /// File (short name) the advice is for; `None` for the whole closure.
+    pub file: Option<String>,
+    /// Instructions concerned.
+    pub sites: u64,
+    /// Missing feature sets concerned.
+    pub features: Vec<String>,
+    /// Opt-in keys (`[swarog] allow`) for `rebuild_with_opt_in`, optional
+    /// faster variants for `rebuild_with_swarog`.
+    pub opt_in_keys: Vec<String>,
+    pub reasons: Vec<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GuardDetection {
+    pub level: u32,
+    pub heuristic: bool,
+    pub note: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub schema: u32,
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub tool: String,
+    pub binary: String,
+    pub target: Target,
+    pub guard_detection: GuardDetection,
+    pub closure: ClosureInfo,
+    pub files: Vec<FileReport>,
+    /// SWARog classification per missing feature set.
+    pub classes: Classes,
+    pub summary: Summary,
+    pub advice: Vec<Advice>,
+}
+
+pub const GUARD_NOTE: &str = "level 1, heuristic: `guarded` only for functions reachable solely through an ifunc resolver (STT_GNU_IFUNC symbol or IRELATIVE relocation), with no other reference; the resolver's condition is not checked. `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: everything else, including branches on a flag set after cpuid (see hints). Confirm with a run under Intel SDE emulating the target.";
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub closure: closure::Options,
+    /// Analyse only the binary, not its libraries.
+    pub no_closure: bool,
+}
+
+/// Runs the doctor on `binary` for `target`.
+pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, String> {
+    let rules = rules::builtin();
+    let c = if opts.no_closure {
+        let b = std::fs::read(binary).map_err(|e| format!("{}: {}", binary.display(), e))?;
+        let e = Elf::parse(&b)
+            .ok_or_else(|| format!("{}: not an x86 or x86-64 ELF file", binary.display()))?;
+        closure::Closure {
+            nodes: vec![Node {
+                path: binary.display().to_string(),
+                real_path: std::fs::canonicalize(binary)
+                    .unwrap_or_else(|_| PathBuf::from(binary))
+                    .display()
+                    .to_string(),
+                name: binary.display().to_string(),
+                soname: e.soname,
+                role: Role::Root,
+                found_by: "root".into(),
+                needed_by: Vec::new(),
+            }],
+            ..Default::default()
+        }
+    } else {
+        closure::resolve(binary, &opts.closure)?
+    };
+    let mut classes = Classes::new();
+    let mut files = Vec::new();
+    for node in c.nodes {
+        let mut fr = FileReport {
+            node,
+            error: None,
+            analysis: FileAnalysis::default(),
+        };
+        match std::fs::read(&fr.node.real_path) {
+            Ok(b) if b.len() as u64 <= crate::MAX_FILE_BYTES => match Elf::parse(&b) {
+                Some(e) => {
+                    fr.analysis = analyze::analyze(&b, &e, &target.flags, &rules, &mut classes)
+                }
+                None => fr.error = Some("not an x86 or x86-64 ELF file".into()),
+            },
+            Ok(_) => fr.error = Some("file too large".into()),
+            Err(e) => fr.error = Some(e.to_string()),
+        }
+        files.push(fr);
+    }
+    let mut s = Summary {
+        files: files.len(),
+        unresolved_libraries: c.unresolved.len(),
+        ..Default::default()
+    };
+    for f in &files {
+        let a = &f.analysis;
+        s.instructions += a.instructions;
+        s.outside += a.outside;
+        s.guarded += a.counts.guarded;
+        s.unguarded += a.counts.unguarded;
+        s.unknown += a.counts.unknown;
+        s.tzcnt_on_non_bmi += a.tzcnt_on_non_bmi;
+        if a.outside > 0 {
+            s.files_with_findings += 1;
+        }
+        for func in a
+            .functions
+            .iter()
+            .filter(|x| x.guard != GuardState::Guarded)
+        {
+            for g in &func.sites {
+                *s.needs_action_by_class
+                    .entry(g.swarog.as_str().to_string())
+                    .or_insert(0) += g.count;
+            }
+        }
+    }
+    s.needs_action = s.unguarded + s.unknown;
+    let advice = advise(&files, &classes, &c.unresolved, &target);
+    Ok(Report {
+        schema: crate::SCHEMA_VERSION,
+        kind: "doctor",
+        tool: format!("swarog doctor {}", env!("CARGO_PKG_VERSION")),
+        binary: binary.display().to_string(),
+        target,
+        guard_detection: GuardDetection { level: 1, heuristic: true, note: GUARD_NOTE },
+        closure: ClosureInfo {
+            files: files.len(),
+            unresolved: c.unresolved,
+            skipped_entries: c.skipped_entries,
+            library_path: opts.closure.library_path.clone(),
+            sysroot: opts.closure.sysroot.as_ref().map(|p| p.display().to_string()),
+            search_order: "rpath (without runpath, inherited), library_path, runpath, ld.so.conf, default dirs",
+        },
+        files,
+        classes,
+        summary: s,
+        advice,
+    })
+}
+
+/// Found in the system's own library directories (or the interpreter): a
+/// library of the distribution, not an output of the build. A proxy, from
+/// the search step that found it.
+fn is_system(n: &Node) -> bool {
+    n.role == Role::Interpreter || matches!(n.found_by.as_str(), "default" | "ld.so.conf")
+}
+
+/// The `file` glob of a `[[swarog.exception]]` for this file. The server
+/// scans regular files, so a library appears there under its full version
+/// (`libx.so.0.1.2`), not under its soname: `libx.so*`.
+fn exception_glob(n: &Node) -> String {
+    let base = Path::new(&n.real_path)
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .unwrap_or_else(|| n.name.clone());
+    match base.find(".so") {
+        Some(i) => format!("{}*", &base[..i + 3]),
+        None => base,
+    }
+}
+
+fn advise(
+    files: &[FileReport],
+    classes: &Classes,
+    unresolved: &[Unresolved],
+    target: &Target,
+) -> Vec<Advice> {
+    let mut out = Vec::new();
+    for f in files {
+        if f.needs_action() == 0 {
+            continue;
+        }
+        let name = f.short_name();
+        let system = is_system(&f.node);
+        // Needs-action instructions per class and feature set.
+        let mut per_class: BTreeMap<Class, BTreeMap<String, u64>> = BTreeMap::new();
+        let mut unknown_guard: BTreeMap<String, u64> = BTreeMap::new();
+        for func in f
+            .analysis
+            .functions
+            .iter()
+            .filter(|x| x.guard != GuardState::Guarded)
+        {
+            for g in &func.sites {
+                let key = g.features.join("+");
+                *per_class
+                    .entry(g.swarog)
+                    .or_default()
+                    .entry(key.clone())
+                    .or_insert(0) += g.count;
+                if func.guard == GuardState::Unknown {
+                    *unknown_guard.entry(key).or_insert(0) += g.count;
+                }
+            }
+        }
+        for (class, feats) in per_class {
+            // Koval does not build or scan the system's libraries.
+            if system && matches!(class, Class::Lowerable | Class::OptIn) {
+                continue;
+            }
+            let sites: u64 = feats.values().sum();
+            let features: Vec<String> = feats.keys().cloned().collect();
+            let cls: Vec<&rules::Classification> =
+                features.iter().filter_map(|k| classes.get(k)).collect();
+            let keys: BTreeSet<String> = cls
+                .iter()
+                .flat_map(|c| c.opt_in_keys.iter().cloned())
+                .collect();
+            let reasons: BTreeSet<String> =
+                cls.iter().flat_map(|c| c.reasons.iter().cloned()).collect();
+            let notes: BTreeSet<String> = cls.iter().filter_map(|c| c.note.clone()).collect();
+            let (action, text) = match class {
+                Class::Lowerable => (
+                    "rebuild_with_swarog",
+                    format!(
+                        "rebuild {} with [swarog] enable = \"auto\" (koval.toml), or through SWARog for {}: SWARog's rules lower every intrinsic of {}, and a build for the target does not emit such instructions itself",
+                        name,
+                        target.name,
+                        features.join(", ")
+                    ),
+                ),
+                Class::OptIn => (
+                    "rebuild_with_opt_in",
+                    format!(
+                        "rebuild {} through SWARog with [swarog] allow = [{}]: each changes behaviour as stated in the reasons",
+                        name,
+                        keys.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", ")
+                    ),
+                ),
+                Class::Error | Class::NoLowering => (
+                    "no_fix",
+                    format!(
+                        "no fix by rebuilding {}: SWARog has no software equivalent for {}; the source must avoid it on this target",
+                        name,
+                        features.join(", ")
+                    ),
+                ),
+                Class::Unknown => (
+                    "investigate",
+                    format!(
+                        "{}: no reliable SWARog class for {} ({}); check where the instructions come from",
+                        name,
+                        features.join(", "),
+                        notes.into_iter().collect::<Vec<_>>().join("; ")
+                    ),
+                ),
+            };
+            out.push(Advice {
+                action,
+                file: Some(name.clone()),
+                sites,
+                features,
+                opt_in_keys: keys.into_iter().collect(),
+                reasons: reasons.into_iter().collect(),
+                text,
+            });
+        }
+        if !system && !unknown_guard.is_empty() {
+            let feats: Vec<String> = unknown_guard.keys().cloned().collect();
+            out.push(Advice {
+                action: "needs_exception",
+                file: Some(name.clone()),
+                sites: unknown_guard.values().sum(),
+                features: feats.clone(),
+                opt_in_keys: Vec::new(),
+                reasons: Vec::new(),
+                text: format!(
+                    "if these instructions in {} run only after a CPUID check, Koval's host scan needs a [[swarog.exception]] (file = \"{}\", features = [{}], reason, until) until guard detection recognises the guard; confirm with a run under Intel SDE emulating {}",
+                    name,
+                    exception_glob(&f.node),
+                    feats.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "),
+                    target.name
+                ),
+            });
+        }
+        if f.node.role != Role::Root {
+            out.push(Advice {
+                action: "prebuilt_library",
+                file: Some(name.clone()),
+                sites: f.needs_action(),
+                features: f.analysis.needs_action_by_features.keys().cloned().collect(),
+                opt_in_keys: Vec::new(),
+                reasons: Vec::new(),
+                text: if system {
+                    format!("{} comes from the system's library directories: its unknown sites are often behind run-time checks this tool does not recognise; confirm with a run under Intel SDE emulating {}, and use a build of the library for that CPU if one executes", name, target.name)
+                } else {
+                    format!("{} is a library of the closure: rebuild it as above if you build it; if it is prebuilt, ask for or build a variant for {}", name, target.name)
+                },
+            });
+        }
+    }
+    if !unresolved.is_empty() {
+        out.push(Advice {
+            action: "resolve_libraries",
+            file: None,
+            sites: 0,
+            features: Vec::new(),
+            opt_in_keys: Vec::new(),
+            reasons: Vec::new(),
+            text: format!(
+                "{} librar{} not found ({}): the closure is incomplete; give --library-path or --sysroot",
+                unresolved.len(),
+                if unresolved.len() == 1 { "y was" } else { "ies were" },
+                unresolved.iter().map(|u| u.name.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        });
+    }
+    if out.is_empty() {
+        out.push(Advice {
+            action: "none",
+            file: None,
+            sites: 0,
+            features: Vec::new(),
+            opt_in_keys: Vec::new(),
+            reasons: Vec::new(),
+            text:
+                "nothing to do: every instruction outside the target is guarded, or there is none"
+                    .into(),
+        });
+    }
+    out
+}
+
+/// 0: nothing to do; 1: findings (unguarded or unknown sites) or an
+/// incomplete closure.
+pub fn exit_code(r: &Report) -> i32 {
+    if r.summary.needs_action > 0
+        || r.summary.unresolved_libraries > 0
+        || r.files.iter().any(|f| f.error.is_some())
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Human text from the same data. `verbose`: every function, including
+/// guarded ones.
+pub fn human(r: &Report, verbose: bool) -> String {
+    const SHOW: usize = 12;
+    let mut o = String::new();
+    let _ = writeln!(
+        o,
+        "swarog doctor: {} for {} ({}, {} flags)",
+        r.binary,
+        r.target.name,
+        match r.target.source {
+            "cpu" => "LLVM CPU name",
+            "profile" => "hardware profile",
+            _ => "this machine",
+        },
+        r.target.flags.len()
+    );
+    let _ = writeln!(
+        o,
+        "closure: {} files, {} unresolved",
+        r.closure.files,
+        r.closure.unresolved.len()
+    );
+    for u in &r.closure.unresolved {
+        let _ = writeln!(o, "  unresolved: {} (needed by {})", u.name, u.needed_by);
+    }
+    for f in &r.files {
+        let a = &f.analysis;
+        let _ = writeln!(o);
+        let role = match f.node.role {
+            Role::Root => "binary".to_string(),
+            Role::Needed => format!("needed, {}", f.node.found_by),
+            Role::Interpreter => "interpreter".to_string(),
+        };
+        let _ = writeln!(o, "{}  [{}]  {}", f.short_name(), role, f.node.path);
+        if let Some(e) = &f.error {
+            let _ = writeln!(o, "  error: {}", e);
+            continue;
+        }
+        let _ = write!(
+            o,
+            "  {} instructions, {} outside the target",
+            a.instructions, a.outside
+        );
+        if a.outside > 0 {
+            let _ = write!(
+                o,
+                ": {} guarded, {} unknown, {} unguarded",
+                a.counts.guarded, a.counts.unknown, a.counts.unguarded
+            );
+        }
+        let _ = writeln!(o);
+        if a.tzcnt_on_non_bmi > 0 {
+            let _ = writeln!(
+                o,
+                "  note: {} tzcnt encodings (rep bsf on this target, not counted)",
+                a.tzcnt_on_non_bmi
+            );
+        }
+        if a.outside == 0 {
+            continue;
+        }
+        let m = &a.mechanisms;
+        let _ = writeln!(
+            o,
+            "  symbols: {}, debug info: {}; guard mechanisms: {} ifunc symbols, {} IRELATIVE, {} cpuid functions{}",
+            a.symbols,
+            a.debug_info,
+            m.ifunc_symbols,
+            m.irelative_relocations,
+            m.cpuid_functions,
+            if m.cpu_feature_symbols.is_empty() { String::new() } else { format!(", uses {}", m.cpu_feature_symbols.join(", ")) }
+        );
+        let mut shown = 0usize;
+        let mut hidden_guarded = (0usize, 0u64);
+        let mut hidden_other = (0usize, 0u64);
+        for func in &a.functions {
+            if func.guard == GuardState::Guarded && !verbose {
+                hidden_guarded.0 += 1;
+                hidden_guarded.1 += func.outside;
+                continue;
+            }
+            if shown >= SHOW && !verbose {
+                hidden_other.0 += 1;
+                hidden_other.1 += func.outside;
+                continue;
+            }
+            shown += 1;
+            let name = func
+                .demangled
+                .clone()
+                .unwrap_or_else(|| "(code outside known functions)".into());
+            let _ = writeln!(
+                o,
+                "  {:<9} {} {} [{}]",
+                func.guard.as_str(),
+                name,
+                func.address.as_deref().unwrap_or(""),
+                func.outside
+            );
+            for g in &func.sites {
+                let loc = g
+                    .locations
+                    .iter()
+                    .map(|l| {
+                        format!(
+                            "{}:{}",
+                            l.file,
+                            l.line.map(|x| x.to_string()).unwrap_or_else(|| "?".into())
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let _ = writeln!(
+                    o,
+                    "            {} x{}  needs {}  swarog: {}{}",
+                    g.mnemonic,
+                    g.count,
+                    g.features.join("+"),
+                    g.swarog.as_str(),
+                    if loc.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  at {}", loc.join(", "))
+                    }
+                );
+            }
+            if let Some(ev) = &func.evidence {
+                let _ = writeln!(
+                    o,
+                    "            evidence: {} {} selects {} ({})",
+                    ev.kind,
+                    ev.resolver,
+                    ev.dispatched,
+                    ev.via.join(", ")
+                );
+            }
+            for h in &func.hints {
+                let _ = writeln!(o, "            hint: {}", h);
+            }
+        }
+        if hidden_other.0 > 0 {
+            let _ = writeln!(
+                o,
+                "  ... {} more functions with {} instructions (--verbose)",
+                hidden_other.0, hidden_other.1
+            );
+        }
+        if hidden_guarded.0 > 0 {
+            let _ = writeln!(o, "  guarded: {} instructions in {} functions behind ifunc dispatch (--verbose lists them)", hidden_guarded.1, hidden_guarded.0);
+        }
+    }
+    let s = &r.summary;
+    let _ = writeln!(o);
+    let _ = writeln!(
+        o,
+        "summary: {} of {} files have instructions outside {}: {} outside, {} guarded, {} unknown, {} unguarded{}",
+        s.files_with_findings,
+        s.files,
+        r.target.name,
+        s.outside,
+        s.guarded,
+        s.unknown,
+        s.unguarded,
+        if s.needs_action_by_class.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (not guarded, by SWARog class: {})",
+                s.needs_action_by_class.iter().map(|(k, v)| format!("{} {}", k, v)).collect::<Vec<_>>().join(", ")
+            )
+        }
+    );
+    let _ = writeln!(o, "advice:");
+    for a in &r.advice {
+        let _ = writeln!(o, "  [{}] {}", a.action, a.text);
+        if !a.reasons.is_empty() {
+            let _ = writeln!(o, "      reasons: {}", a.reasons.join("; "));
+        }
+    }
+    let _ = writeln!(o, "guard detection: {}", r.guard_detection.note);
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(role: Role, found_by: &str, real: &str) -> Node {
+        Node {
+            path: real.into(),
+            real_path: real.into(),
+            name: "libx.so.0".into(),
+            soname: None,
+            role,
+            found_by: found_by.into(),
+            needed_by: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn exception_globs_match_the_file_the_server_scans() {
+        let lib = node(Role::Needed, "runpath", "/b/libx.so.0.1.2");
+        assert_eq!(exception_glob(&lib), "libx.so*");
+        assert_eq!(exception_glob(&node(Role::Root, "root", "/b/prog")), "prog");
+        assert!(!is_system(&lib));
+        assert!(is_system(&node(Role::Needed, "ld.so.conf", "/l/libc.so.6")));
+        assert!(is_system(&node(Role::Interpreter, "interp", "/l/ld.so.2")));
+    }
+}

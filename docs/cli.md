@@ -329,6 +329,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
 - `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet** (planned, see [roadmap.md](roadmap.md)): it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
+- `swarog doctor <binary> --target <cpu|profile.json> [--json]` is a separate, local tool (the `swarog` binary of the `swarog-doctor` crate; no server needed) with the same conventions: one JSON document with `"schema"` and `"type": "doctor"`, `KV-U0001`/`KV-U0005` errors, exit 0 nothing to do, 1 findings, 2 usage. Contract: [swarog-doctor.md](swarog-doctor.md).
 
 ### Exit codes
 
