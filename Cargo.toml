@@ -7,6 +7,7 @@ members = [
     "provenance",
     "server",
     "cli",
+    "swarog/rustc-wrapper",
 ]
 
 # The post-quantum signature crates and their hash functions are far too slow

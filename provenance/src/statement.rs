@@ -38,10 +38,11 @@ pub struct BuildFacts {
     pub hardware_profile_digest: DigestSet,
     /// (algorithm id, value) of the build cache key.
     pub cache_key: (String, String),
-    /// `built` or `cache_hit`.
+    /// SHA-256 of the merged PGO profile (`pgo_optimize` jobs).
+    pub pgo_profile_sha256: Option<String>,
+    /// `built` or `cache_hit`. The job that first built a cached artifact is
+    /// not named: it may belong to another user.
     pub cache_status: String,
-    /// The job that built the artifact, for a cache hit.
-    pub cache_original_job: Option<String>,
     /// The server's build metadata document (SWARog plugin and what it
     /// lowered, time-travel results, submodules), if any.
     pub build_metadata: Option<Value>,
@@ -57,19 +58,34 @@ fn opt(v: &Option<String>) -> Value {
     v.as_ref().map(|s| json!(s)).unwrap_or(Value::Null)
 }
 
+/// `url` without `user:password@`: bundles travel with artifacts, so
+/// credentials in a project URL must not reach the statement.
+pub fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_string(),
+    }
+}
+
 /// Builds the statement as a JSON value (serialise it with
 /// [`crate::jcs::canonicalize`]).
 pub fn build(f: &BuildFacts) -> Value {
+    let repository = without_credentials(&f.repository);
     let mut deps = vec![json!({
-        "uri": format!("git+{}", f.repository),
+        "uri": format!("git+{repository}"),
         "annotations": { "ref": f.git_ref },
         "digest": { "gitCommit": f.commit },
     })];
     for (path, url, commit) in &f.submodules {
-        deps.push(json!({ "name": format!("submodule:{path}"), "uri": format!("git+{url}"), "digest": { "gitCommit": commit } }));
+        deps.push(json!({ "name": format!("submodule:{path}"), "uri": format!("git+{}", without_credentials(url)), "digest": { "gitCommit": commit } }));
     }
     for (name, d) in &f.images {
         deps.push(json!({ "name": format!("image:{name}"), "digest": d }));
+    }
+    if let Some(d) = &f.pgo_profile_sha256 {
+        deps.push(json!({ "name": "pgo-profile", "digest": { "sha256": d } }));
     }
     let mut internal = Map::new();
     internal.insert("cacheKey".into(), json!({ "alg": f.cache_key.0, "value": f.cache_key.1 }));
@@ -86,10 +102,10 @@ pub fn build(f: &BuildFacts) -> Value {
     );
     let mut byproducts = vec![json!({
         "name": "koval:cache",
-        "annotations": { "status": f.cache_status, "originalJob": opt(&f.cache_original_job) },
+        "annotations": { "status": f.cache_status },
     })];
     if let Some(m) = &f.build_metadata {
-        byproducts.push(json!({ "name": "koval:build-metadata", "annotations": m }));
+        byproducts.push(json!({ "name": "koval:build-metadata", "annotations": crate::jcs::with_large_numbers_as_text(m.clone()) }));
     }
     json!({
         "_type": STATEMENT_V1,
@@ -99,7 +115,7 @@ pub fn build(f: &BuildFacts) -> Value {
             "buildDefinition": {
                 "buildType": BUILD_TYPE,
                 "externalParameters": {
-                    "source": { "repository": f.repository, "ref": f.git_ref },
+                    "source": { "repository": repository, "ref": f.git_ref },
                     "jobType": f.job_type,
                     "target": opt(&f.target),
                     "binary": opt(&f.binary),
@@ -133,6 +149,15 @@ pub fn signed_signers(statement: &Value) -> Option<Vec<(String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_never_reach_the_statement() {
+        let f = BuildFacts { repository: "https://bob:hunter@example.org/p.git".into(), ..Default::default() };
+        let text = build(&f).to_string();
+        assert!(!text.contains("hunter") && !text.contains("bob"), "{text}");
+        assert!(text.contains("https://example.org/p.git"));
+        assert_eq!(without_credentials("https://example.org/a@b"), "https://example.org/a@b");
+    }
 
     #[test]
     fn statement_is_canonicalizable_and_readable_back() {

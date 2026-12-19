@@ -45,6 +45,18 @@ pub fn canonicalize(v: &Value) -> Result<Vec<u8>, JcsError> {
     Ok(out)
 }
 
+/// `v` with every number outside the subset replaced by its decimal text.
+/// For metadata whose numbers Koval does not control (for example addresses
+/// above 2^53 in a kernel image), so that they cannot prevent signing.
+pub fn with_large_numbers_as_text(v: Value) -> Value {
+    match v {
+        Value::Number(ref n) if canonicalize(&v).is_err() => Value::String(n.to_string()),
+        Value::Array(a) => Value::Array(a.into_iter().map(with_large_numbers_as_text).collect()),
+        Value::Object(m) => Value::Object(m.into_iter().map(|(k, x)| (k, with_large_numbers_as_text(x))).collect()),
+        other => other,
+    }
+}
+
 /// Canonical bytes of any serialisable value.
 pub fn to_canonical<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, JcsError> {
     let value = serde_json::to_value(v).map_err(|e| JcsError::UnsupportedNumber(e.to_string()))?;
@@ -159,6 +171,12 @@ mod tests {
         assert!(canonicalize(&json!((1u64 << 53) + 1)).is_err());
         assert_eq!(c(json!(1u64 << 53)), "9007199254740992");
         assert_eq!(c(json!(-(1i64 << 53))), "-9007199254740992");
+    }
+
+    #[test]
+    fn unsupported_numbers_become_text() {
+        let v = with_large_numbers_as_text(json!({"a": [u64::MAX, 7], "b": 0.5}));
+        assert_eq!(c(v), r#"{"a":["18446744073709551615",7],"b":"0.5"}"#);
     }
 
     #[test]

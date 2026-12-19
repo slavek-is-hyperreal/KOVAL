@@ -1607,4 +1607,28 @@ mod tests {
         assert_eq!(get_status(&app, "/build/job-own-1/status", "admin_bearer").await, StatusCode::OK);
         assert_eq!(get_status(&app, "/build/job-own-1/binary", "admin_bearer").await, StatusCode::OK);
     }
+
+    /// The bundle follows the rule of status and binary: owner or admin, and
+    /// for anyone else the job looks missing.
+    #[tokio::test]
+    async fn provenance_bundle_denied_for_other_token() {
+        const JOB: &str = "5361e122-9288-48fb-882c-a99b9aff6e5b";
+        let conn = db::init_db(":memory:").unwrap();
+        let ts = chrono::Utc::now().to_rfc3339();
+        let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
+        db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
+        db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+        db::insert_job(&conn, JOB, owner, "https://example.com/r", "main", &schema::HardwareProfile::default(), &ts, "standard", None).unwrap();
+        let dir = std::env::temp_dir().join(format!("koval-prov-route-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(crate::provenance::bundle_path(&dir, JOB), b"{}").unwrap();
+        let (queue, _rx) = JobQueue::new(5);
+        let state = AppState { conn: Arc::new(Mutex::new(conn)), queue: Arc::new(queue), artifacts_dir: dir, rate_limit_limit: 100, auth: Default::default() };
+        let app = Router::new().route("/build/:id/provenance", get(routes::provenance::bundle_handler)).with_state(state);
+        let uri = format!("/build/{JOB}/provenance");
+        assert_eq!(get_status(&app, &uri, "other_bearer").await, StatusCode::NOT_FOUND);
+        assert_eq!(get_status(&app, &uri, "unknown").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(get_status(&app, &uri, "owner_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::OK);
+    }
 }

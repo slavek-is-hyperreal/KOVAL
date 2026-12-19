@@ -19,24 +19,27 @@ The statement (`provenance/src/statement.rs`) records:
 |---|---|
 | `subject[0]` | the artifact file name (`<job>.tar.gz`) and its **SHA-384 and SHA-512** digests (CNSA 2.0 hash functions), keyed by algorithm id (`sha384`, `sha512`) |
 | `externalParameters` | the source repository and the requested ref, the job type (normal, PGO instrument, PGO optimise), target, binary, package, CMake arguments |
-| `resolvedDependencies` | the resolved commit (`gitCommit`); each fetched submodule with its URL and commit; the guest kernel and root filesystem images with their digests (`image:kernel`, `image:rootfs`) |
+| `resolvedDependencies` | the resolved commit (`gitCommit`); each fetched submodule with its URL and commit; the guest kernel and root filesystem images with their digests (`image:kernel`, `image:rootfs`); the merged PGO profile (`pgo-profile`) of an optimised build. URLs are recorded without credentials |
 | `internalParameters.cacheKey` | the build cache key with its algorithm (`sha256` today, an identifier; see `crypto-inventory.md`) |
 | `internalParameters.hardwareProfile` | SHA-384 and SHA-512 of the normalised hardware profile (the profile itself contains floating-point numbers, so only its digest is in the statement) |
 | `internalParameters.toolVersions` | toolchain versions, only for host builds without guest images |
 | `internalParameters.signing` | the signature context and the list of (algorithm, key id) pairs that sign this statement |
 | `runDetails.builder` | builder id (`KOVAL_BUILDER_ID`, default `urn:koval:builder:koval-server`) and the server version |
 | `runDetails.metadata` | job id (`invocationId`), start and finish time |
-| `runDetails.byproducts` | `koval:cache`: `built` or `cache_hit` with the id of the job that built it; `koval:build-metadata`: the job's build metadata, i.e. the SWARog plugin identity and what it lowered (C/C++ builds), the time-travel results (instants tested and the status of each run, claims from the build VM), the fetched submodules |
+| `runDetails.byproducts` | `koval:cache`: `built` or `cache_hit`; `koval:build-metadata`: the job's build metadata, i.e. the SWARog plugin identity and what it lowered (Rust and C/C++ builds; the plugin identity and the scan are host-side, the pass's own report is a claim from the build VM), the time-travel results (instants tested and the status of each run, claims from the build VM), the fetched submodules |
 
 The build type is `urn:koval:build-type:v1`, defined by this table.
 
-Not yet in the statement: the PGO profile hash, the effective flags and
+Not yet in the statement: the effective flags and
 environment as separate fields (they are covered by the cache key), and the
 input trust levels of the next section.
 
 A statement is produced for both exits of a job: a fresh build and a build
 served from the cache. A cache hit gets its own statement under its own job
-id, with `cache_hit` and the original job.
+id, with `cache_hit`. The job that first built the artifact is not named,
+because it may belong to another user. Before signing, the cached archive is
+hashed again and compared with its recorded digest; if it changed on disk, the
+job is built anew.
 
 ## Canonical serialisation
 
@@ -50,7 +53,8 @@ implements:
   `\r`, `\t`, other control characters as `\u00xx`), everything else as
   literal UTF-8;
 - numbers: **integers only**, with |n| <= 2^53. A number with a fraction or
-  exponent is refused instead of formatted.
+  exponent is refused instead of formatted. In the build metadata
+  (`koval:build-metadata`) such a number is recorded as its decimal text.
 
 Within this subset the output is byte-identical to RFC 8785, so any
 conforming implementation reproduces the payload. The verifier also refuses
@@ -271,19 +275,20 @@ Why these:
 
 - **Pure Rust, no `unsafe`, no heap allocation**, final FIPS 204 / 205
   (August 2024). Both document constant-time key generation and signing
-  (no branch, loop bound or memory index on secret data; ML-DSA's rejection
+  (a claim of the authors, not checked by us; no branch, loop bound or memory index on secret data; ML-DSA's rejection
   sampling varies only the number of attempts) and ship a dudect harness for
   statistical timing tests.
 - **Known-answer tests**: both crates test against the NIST ACVP vectors;
   Koval's own tests re-run the ACVP key-generation vectors for the two
   parameter sets it uses (`provenance/tests/vectors/acvp-keygen.json`).
-- They use `sha2`/`sha3` 0.10 and `rand_core` 0.6, the versions the
-  workspace already has. RustCrypto `ml-dsa` 0.1 / `slh-dsa` 0.2 (also pure
+- They use `sha2` 0.10, which the workspace already has, and add `sha3` 0.10
+  and `rand_core` 0.6. RustCrypto `ml-dsa` 0.1 / `slh-dsa` 0.2 (also pure
   Rust, MIT/Apache-2.0) would add a second generation of `sha2`, `digest`,
   `signature` and `rand_core`.
-- **Not audited**: neither these crates nor the RustCrypto ones have had an
-  independent security audit (both say so in their READMEs). This is the
-  main residual risk of this slice.
+- **Not audited**: the RustCrypto crates state that they were never
+  independently audited; `fips204` / `fips205` mention no audit. This is the
+  main residual risk of this slice. `fips204` must stay at 0.5.1 or later,
+  which fixes GHSA-qm6h-6xvj-x26r and GHSA-76g4-mq38-7mcv.
 - `aws-lc-rs` (ISC / Apache-2.0) has a FIPS 140-3 validated module and
   ML-DSA, but version 1.20 exposes **no SLH-DSA**, and it builds C code with
   CMake (not pure Rust). It remains the candidate for a FIPS-validated
@@ -298,7 +303,7 @@ contractors to use FIPS-validated modules, including the PQC standards, by
 
 ## Measurements
 
-Measured on the development machine (i5, release build, one core; test
+Measured on the development machine (i5, release build, one thread; test
 `measure_signing_time_and_bundle_size` in `provenance/tests/provenance.rs`):
 
 @@MEASUREMENTS@@
@@ -311,9 +316,14 @@ Measured on the development machine (i5, release build, one core; test
 - **Official signature known-answer vectors** (ACVP sigGen / sigVer): the
   published crates ship only the key-generation vectors offline; signature
   correctness is covered by round trips and the crates' own upstream suites.
+- The hardware-profile digest is taken over the server's own JSON form of the
+  normalised profile (it contains floating-point numbers), not over canonical
+  JSON, so a third party cannot recompute it from the profile alone.
+- **Revocation**: there is no `revoked` key state; after a key compromise,
+  remove the key from every pinned key file.
 - **LMS on an HSM** for a CNSA 2.0 strict deployment; FIPS 140-3 validated
   module; hardware-protected keys.
-- Input trust levels, the PGO profile hash and the effective flags as
+- Input trust levels and the effective flags as
   explicit statement fields; signed guest images; the `.note.koval` link;
   the CBOM.
 - Statements of jobs finished before this feature are not signed

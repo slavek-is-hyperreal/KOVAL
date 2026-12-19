@@ -253,15 +253,16 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 
 1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
 2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `swarog/docs/koval-integration.md`.
-3. **Implemented (2026-12-19), in review: shared rule core.** SWARog's rules are
+3. **Done (2026-12-19): shared rule core.** SWARog's rules are
    `.automagicon` files (`swarog/rules/`, format and checks in
    `swarog/docs/rules.md`), compiled into the plugin; the tables in the C++
    code are gone. Only the `ir` layer exists; signing and the per-rule
    provenance record follow on the same format.
-4. **Rust integration** (route decided 2026-12-18; it only loads the plugin,
-   so it can run in parallel with step 3; see
-   `swarog/docs/koval-integration.md` once implemented):
-   - **Now:** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
+4. **Rust integration** (route decided 2026-12-18). The "now" part is
+   **implemented (2026-12-19), not deployed**: it needs the new Rust
+   guest image. Design, limits and results: `swarog/docs/koval-integration.md`,
+   section 8.
+   - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
      proc-macros), with `RUSTC_BOOTSTRAP=<crate name>` scoped per crate and
      `-Z allow-features=` so no unstable language feature is enabled; never a

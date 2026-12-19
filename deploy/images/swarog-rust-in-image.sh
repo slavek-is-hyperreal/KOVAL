@@ -1,0 +1,101 @@
+#!/bin/bash
+# Runs inside the Rust guest image while build-rust-image.sh builds it: compiles the SWARog plugin against
+# the LLVM sources of the image's rustc, compiles the RUSTC_WRAPPER, and tests both with the real cargo.
+# Any failure (the plugin does not load, does not lower, or changes a result) fails the image build.
+# Inputs: /tmp/sw/{swarog-src,fixture,llvm-src}.tar and the variables checked below.
+set -euo pipefail
+: "$COMMIT" "$SOURCE_SHA256" "$RUSTC_COMMIT" "$RUSTC_SRC_SHA256" "$LLVM_VERSION" "$LLVM_SUFFIX"
+. /etc/profile.d/koval-rust.sh
+cd /tmp/sw
+for t in swarog-src fixture llvm-src; do tar -xf $t.tar; done
+D=/usr/lib/koval/swarog
+PLUGIN=$D/SWARogLower-rustc.so
+WRAPPER=$D/bin/swarog-rustc
+RUSTC=$(command -v rustc)
+die() { echo "swarog image build: $*" >&2; exit 1; }
+quiet() { "$@" > step.log 2>&1 || { tail -60 step.log >&2; die "failed: $*"; }; }
+
+# ---- 1. LLVM headers of exactly this rustc (configured headers and the generated intrinsics; no LLVM library) ----
+# Assertions off as in the released rustc: it decides LLVM_ENABLE_ABI_BREAKING_CHECKS, i.e. class layouts.
+quiet cmake -S llvm-project/llvm -B llvm-build -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=X86 \
+  -DLLVM_VERSION_SUFFIX="$LLVM_SUFFIX" -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF \
+  -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
+  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
+grep -qx "#define LLVM_VERSION_STRING \"$LLVM_VERSION$LLVM_SUFFIX\"" llvm-build/include/llvm/Config/llvm-config.h \
+  || die "the LLVM sources are not version $LLVM_VERSION"
+quiet cmake --build llvm-build -j2 --target intrinsics_gen target_parser_gen analysis_gen vt_gen
+LIBLLVM=$(echo "$(dirname "$(dirname "$RUSTC")")"/lib/libLLVM.so.*"$LLVM_SUFFIX")
+[ -f "$LIBLLVM" ] || die "rustc's libLLVM not found"
+nm -D "$LIBLLVM" > llvm-syms.txt
+grep -q "DisableABIBreakingChecksE" llvm-syms.txt || die "rustc's LLVM was built with ABI-breaking checks"
+
+# ---- 2. plugin and wrapper ----
+quiet cmake -S swarog -B build -DLLVM_DIR=/tmp/sw/llvm-build/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release -DSWAROG_COMMIT="$COMMIT"
+quiet cmake --build build -j2 --target SWARogLower
+mkdir -p $D/bin
+install -m 644 "build/SWARogLower-llvm${LLVM_VERSION%%.*}.so" $PLUGIN
+# The plugin must use the LLVM already in the rustc process, never bring a second one.
+readelf -d $PLUGIN > needed.txt
+! grep NEEDED needed.txt | grep -qi llvm || die "the plugin links an LLVM library"
+quiet rustc --edition 2021 --test swarog/rustc-wrapper/src/main.rs -o wrapper-tests
+quiet ./wrapper-tests
+export KOVAL_IMAGE_RUSTC=$RUSTC KOVAL_IMAGE_PLUGIN=$PLUGIN
+quiet rustc --edition 2021 --crate-name swarog_rustc -O -C strip=symbols --remap-path-prefix=/tmp/sw=. swarog/rustc-wrapper/src/main.rs -o $WRAPPER
+unset KOVAL_IMAGE_RUSTC KOVAL_IMAGE_PLUGIN
+chmod 755 $WRAPPER
+
+# ---- 3. smoke test: the avx2-demo fixture for an Ivy Bridge, the way guest-build-rust.sh runs it ----
+T=x86_64-unknown-linux-gnu
+IVB=+aes,+avx,+crc32,+f16c,+fsgsbase,+pclmul,+popcnt,+rdrnd,+sse3,+sse4.1,+sse4.2,+ssse3,+xsave,+xsaveopt
+mkdir -p /run/ctl /run/in/swarog-report
+printf 'KOVAL_SWAROG=1\0SWAROG_TARGET_CPU=x86-64\0SWAROG_TARGET_FEATURES=%s\0' $IVB > /run/ctl/env
+export CARGO_HOME=/tmp/sw/cargo-home CARGO_INCREMENTAL=0
+swcargo() { RUSTC=$RUSTC RUSTC_WRAPPER=$WRAPPER RUSTC_WORKSPACE_WRAPPER='' cargo "$@"; }
+for o in 0 3; do
+  B="build --manifest-path fixture/Cargo.toml --release --offline --locked --target $T -j2 --config profile.release.opt-level=$o"
+  # Without SWARog the binary must contain AVX2, or the checks below prove nothing.
+  # shellcheck disable=SC2086
+  quiet cargo $B --target-dir plain$o
+  if bash swarog/tools/check-isa.sh plain$o/$T/release/avx2-demo ivb > isa-plain$o.txt; then die "the fixture has no AVX2 at opt-level $o"; fi
+  # shellcheck disable=SC2086
+  swcargo $B --target-dir sw$o > step.log 2>&1 || { tail -60 step.log >&2; die "the SWARog build failed at opt-level $o"; }
+  bash swarog/tools/check-isa.sh sw$o/$T/release/avx2-demo ivb > isa$o.txt || { cat isa$o.txt >&2; die "instructions outside Ivy Bridge at opt-level $o"; }
+  grep -q "outside ivb: 0" isa$o.txt || die "check-isa.sh gave no verdict"
+  sw$o/$T/release/avx2-demo > run$o.txt || { cat run$o.txt >&2; die "wrong result at opt-level $o"; }
+  grep -q " match$" run$o.txt || die "wrong result at opt-level $o"
+  mkdir rep$o
+  mv /run/in/swarog-report/*.json rep$o/ || die "no reports: the plugin was not loaded"
+  for i in avx2.permd avx2.pshuf.b; do
+    grep -Eq "\"llvm.x86.$i\",\"action\":\"lowered\"" rep$o/*.json || die "llvm.x86.$i was not lowered at opt-level $o"
+  done
+done
+# The compiler must stay stable: #![feature] is refused with the plugin (E0725) and without it (E0554).
+printf '#![feature(core_intrinsics)]\n#![allow(internal_features)]\npub fn f() {}\n' > feat.rs
+for t in "--target $T:E0725" ":E0554"; do
+  # shellcheck disable=SC2086
+  if $WRAPPER "$RUSTC" --crate-name feat --crate-type lib --emit=link ${t%:*} feat.rs -o feat.rlib 2> feat.txt; then die "a nightly feature was accepted (${t#*:})"; fi
+  grep -q "${t#*:}" feat.txt || { cat feat.txt >&2; die "expected ${t#*:}"; }
+done
+! $WRAPPER /usr/bin/true -vV 2> other.txt || die "the wrapper ran another compiler"
+rm -r /run/ctl /run/in
+
+# ---- 4. manifest, read by the server from the image ----
+VER=$(sed -n 's/^#define SWAROG_VERSION "\(.*\)"/\1/p' swarog/lib/SWARogLower.cpp)
+[ -n "$VER" ] || die "no SWAROG_VERSION"
+mkdir -p /etc/koval
+cat > /etc/koval/swarog.json <<JSON
+{
+  "swarog_version": "$VER",
+  "commit": "$COMMIT",
+  "source_sha256": "$SOURCE_SHA256",
+  "llvm_version": "$LLVM_VERSION",
+  "llvm_source": "src/llvm-project of rustc $RUSTC_COMMIT",
+  "llvm_source_tarball_sha256": "$RUSTC_SRC_SHA256",
+  "plugin_path": "$PLUGIN",
+  "plugin_sha256": "$(sha256sum $PLUGIN | cut -d' ' -f1)",
+  "wrapper_path": "$WRAPPER",
+  "wrapper_sha256": "$(sha256sum $WRAPPER | cut -d' ' -f1)",
+  "rustc_unstable_flags": "-Z llvm-plugins, -Z allow-features= (RUSTC_BOOTSTRAP=<crate name>, target crates only)",
+  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar, #![feature] refused"
+}
+JSON

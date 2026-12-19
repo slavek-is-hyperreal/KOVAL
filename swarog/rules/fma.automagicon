@@ -8,7 +8,7 @@
       "requires": "fma", "action": "lower",
       "replace": { "function": "lowerFmaGeneric" },
       "opt_in": { "key": "fma-unfused",
-        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation" },
+        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
       "oracle": ["fp/fp", "fp/fmarand"],
       "note": "clang emits llvm.fma and llvm.fmuladd for the FMA3 intrinsics; the pass applies the rules only in functions compiled for FMA." },
     { "id": "generic.fmuladd", "layer": "ir",
@@ -16,7 +16,7 @@
       "requires": "fma", "action": "lower",
       "replace": { "function": "lowerFmaGeneric" },
       "opt_in": { "key": "fma-unfused",
-        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation" },
+        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
       "oracle": ["fp/fp"] },
     { "id": "fma.addsub", "layer": "ir",
       "match": { "exact": [
@@ -25,14 +25,14 @@
       "requires": "fma", "action": "lower",
       "replace": { "function": "lowerFmaAddSub" },
       "opt_in": { "key": "fma-unfused",
-        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation" },
+        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
       "oracle": ["fp/fp"] },
     { "id": "avx512.fma-addsub", "layer": "ir",
       "match": { "exact": ["llvm.x86.avx512.vfmaddsub.ps.512", "llvm.x86.avx512.vfmaddsub.pd.512"] },
       "requires": "avx512f", "action": "lower",
       "replace": { "function": "lowerFmaAddSub" },
       "opt_in": { "key": "fma-unfused",
-        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation" },
+        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
       "oracle": ["fp/fma512"] },
     { "id": "avx512.fma-round", "layer": "ir",
       "match": { "exact": [
@@ -41,7 +41,7 @@
       "requires": "avx512f", "action": "lower",
       "replace": { "function": "lowerFmaRound" },
       "opt_in": { "key": "fma-unfused",
-        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation" },
+        "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
       "oracle": ["fp/fma512"] }
   ]
 }

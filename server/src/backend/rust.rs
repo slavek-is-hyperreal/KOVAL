@@ -297,6 +297,15 @@ pub fn prepare_cargo_args<'a>(
     cargo_args
 }
 
+/// Target triple of a SWARog build. It is always given to cargo, also when the
+/// job names none (then it is the guest image's own triple): with `--target`
+/// cargo compiles build scripts and proc-macros separately from the target
+/// crates, and only the latter get `--target` on rustc's command line, which
+/// is what the image's `RUSTC_WRAPPER` (`swarog/rustc-wrapper`) goes by.
+pub fn swarog_target(job_target: Option<&str>) -> &str {
+    job_target.unwrap_or("x86_64-unknown-linux-gnu")
+}
+
 pub fn prepare_cargo_envs(
     base_envs: &HashMap<String, String>,
     rustflags: &str,

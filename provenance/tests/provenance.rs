@@ -345,10 +345,27 @@ fn measure_signing_time_and_bundle_size() {
         assert!(keys::verify(Algorithm::SlhDsaSha2_256s, slh.public_key_bytes(), &msg, &sig_slh));
     }
     let t_slh_v = t.elapsed() / n;
+    // The alternative parameter set, for the choice in docs/provenance.md.
+    {
+        use fips205::traits::{Signer as _, Verifier as _};
+        let (pk, sk) = fips205::slh_dsa_sha2_256f::try_keygen().unwrap();
+        let t = Instant::now();
+        for _ in 0..n {
+            sk.try_sign(&msg, b"", true).unwrap();
+        }
+        let sign = t.elapsed() / n;
+        let sig = sk.try_sign(&msg, b"", true).unwrap();
+        let t = Instant::now();
+        for _ in 0..n {
+            assert!(pk.verify(&msg, &sig, b""));
+        }
+        println!("for comparison SLH-DSA-SHA2-256f: sign {sign:?}, verify {:?}, sig {} B", t.elapsed() / n, sig.len());
+    }
     let signers: [&dyn Signer; 2] = [&ml, &slh];
     let t = Instant::now();
     let env = bundle::sign_statement(&facts(), &signers).unwrap();
-    let leaves: Vec<merkle::Hash> = (0..1000).map(|i| merkle::leaf_hash(format!("x{i}").as_bytes())).collect();
+    let mut leaves: Vec<merkle::Hash> = (0..1000).map(|i| merkle::leaf_hash(format!("x{i}").as_bytes())).collect();
+    leaves[999] = merkle::leaf_hash(&merkle::statement_leaf_data(&env.payload_bytes().unwrap()));
     let cp = bundle::sign_checkpoint("urn:koval:builder:test", &leaves, &signers).unwrap();
     let b = Bundle::new(env, bundle::log_proof(&leaves, 999, cp).unwrap());
     let t_bundle = t.elapsed();
