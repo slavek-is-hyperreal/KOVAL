@@ -124,7 +124,7 @@ The machine-readable data is committed, one file per LLVM major,
   others; and only a run with Intel SDE can produce them, which CI and image
   builds do not have.
 - One line per intrinsic and sorted names keep the diff to the lines of the
-  changed rule (about 0.8 MB in total, 30 kB compressed in git).
+  changed rule (about 0.9 MB in total, 35 kB compressed).
 
 ### Checks and update
 
