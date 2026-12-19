@@ -403,11 +403,14 @@ timeout_secs = 60                 # default; per run, 1 to 600
   of output of each run go to the job log.
 - **Results.** `KV-B0007` (`clock_dependent_failure`): it passes at the real
   time and fails at an instant. `KV-B0008` (`time_travel_failed`): no verdict,
-  because the table is invalid, the program fails at the real time too (for
-  example when it needs CPU features the build host lacks), or the target
-  cannot run in the build VM. With `on_failure = "warn"` a failing program is
+  because the table is invalid, the program fails at the real time too, or the
+  target cannot run in the build VM. With `on_failure = "warn"` a failing program is
   recorded as a warning; an invalid table, missing results or a clock that
   could not be set still fail the job.
+- **Target CPU newer than the build host.** The program runs on the build
+  host's CPU. If it stops on an illegal instruction (SIGILL) already at the
+  real time, the build is kept, whatever `on_failure` says, with the verdict
+  `not_runnable_here` and a warning: nothing was learned about the clock.
 - The tested instants and the status of each run are in
   `build_metadata.time_travel` (`docs/api.md`). They are claims from the VM
   that ran the project's code: a test for the project's benefit, not a

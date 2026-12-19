@@ -359,14 +359,23 @@ pub struct Report {
     pub timeout_secs: u32,
     pub baseline: RunResult,
     pub instants: Vec<RunResult>,
-    /// `pass`, `clock_dependent_failure` or `baseline_failed`.
+    /// `pass`, `clock_dependent_failure`, `baseline_failed` or
+    /// `not_runnable_here`.
     pub verdict: &'static str,
     pub warnings: Vec<String>,
 }
 
+/// SIGILL, as the shell reports it.
+const STATUS_SIGILL: i32 = 132;
+
 /// Turns the guest's statuses into a report and, when the job must fail,
 /// the error message. A clock that could not be set always fails the job
 /// (the test did not happen); test failures follow `on_failure`.
+///
+/// The program is built for the target CPU but runs on the build host. An
+/// illegal instruction already at the real time most likely means that the
+/// target is newer, which is no fault of the build: never an error, only a
+/// warning with its own verdict.
 pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<String>) {
     let cmd = p.run.join(" ");
     let status = |r: &Reported| match r {
@@ -416,7 +425,15 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
         .chain(instants.iter())
         .map(|r| r.describe())
         .collect();
-    let (verdict, message) = if !baseline.passed() {
+    let (verdict, message) = if baseline.exit_status == STATUS_SIGILL {
+        (
+            "not_runnable_here",
+            Some(format!(
+                "{}: time-travel test: `{}` stopped on an illegal instruction (SIGILL) at the real time; the build host's CPU probably lacks features of the target CPU. No verdict about the clock.",
+                CODE_FAILED, cmd
+            )),
+        )
+    } else if !baseline.passed() {
         (
             "baseline_failed",
             Some(format!(
@@ -450,7 +467,12 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
         verdict,
         warnings: Vec::new(),
     };
-    match (message, p.on_failure) {
+    let on_failure = if verdict == "not_runnable_here" {
+        OnFailure::Warn
+    } else {
+        p.on_failure
+    };
+    match (message, on_failure) {
         (Some(m), OnFailure::Error) => (Some(report), Some(m)),
         (Some(m), OnFailure::Warn) => {
             report.warnings.push(m);
@@ -743,6 +765,21 @@ mod tests {
         let (r, e) = evaluate(&p, &ex(&[1, 1, 1]));
         assert!(e.unwrap().starts_with("KV-B0008"));
         assert_eq!(r.unwrap().verdict, "baseline_failed");
+
+        // SIGILL at the real time (target CPU newer than the build host)
+        // never fails the build, but SIGILL only at an instant does.
+        let (r, e) = evaluate(&p, &ex(&[132, 132, 132]));
+        assert!(e.is_none(), "{:?}", e);
+        let r = r.unwrap();
+        assert_eq!(
+            (r.verdict, r.on_failure),
+            ("not_runnable_here", OnFailure::Error)
+        );
+        assert!(r.warnings[0].contains("SIGILL"), "{:?}", r.warnings);
+        assert!(evaluate(&p, &ex(&[0, 132, 0]))
+            .1
+            .unwrap()
+            .starts_with("KV-B0007"));
 
         // A clock that cannot be set fails even under warn.
         let w = policy("[time_travel]\nrun = [\"t\"]\non_failure = \"warn\"\n");
