@@ -251,7 +251,13 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 
 1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
 2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `swarog/docs/koval-integration.md`.
-3. **Rust integration** (route decided 2026-12-18, see
+3. **Shared rule core** (2026-12-19, next): SWARog's rules move to the
+   `.automagicon` format and engine described in "SWARog Ext" below, before
+   any new lowering is written, so that there is never a second, older rule
+   system to migrate. Starts once the FMA work is merged, because both change
+   the same file.
+4. **Rust integration** (route decided 2026-12-18; it only loads the plugin,
+   so it can run in parallel with step 3; see
    `swarog/docs/koval-integration.md` once implemented):
    - **Now:** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
@@ -273,8 +279,8 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
      (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
      expiry) until `swarog doctor` recognises CPUID guards.
-4. **Helper library and support matrix** (2026-12-18): Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
-5. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
+5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
+6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
 
 Verification additions (2026-12-18):
@@ -288,16 +294,25 @@ Verification additions (2026-12-18):
   `swarog-lower`, so lowered code keeps correct source locations (needed by
   `swarog doctor` and the unified graph).
 
-### Verified rewrite rules (`.automagicon`)
+### SWARog Ext: verified rewrite rules (`.automagicon`)
 
-Decision (2026-12-18): part of the free MIT core, like SWARog. A generalized
-SWARog: a versioned, signed JSON file describes "wherever implementation X is
-used, use Y", and Koval applies it inside the build and records it in
-provenance. No new pattern language: each layer reuses an existing engine.
+Decision (2026-12-18, names and order 2026-12-19): part of the free MIT core.
 
-- **Layers**: source (ast-grep), LLVM IR (Alive2-style peephole patterns,
-  where SWARog already works), link (symbol substitution such as `--wrap`),
-  build flags (defines and compiler flags).
+- **SWARog** keeps its present meaning: instructions and intrinsics the
+  target CPU lacks, lowered in LLVM IR to bit-exact equivalents (including
+  SWARog Runtime).
+- **SWARog Ext** is every other replacement of "implementation X, wherever
+  it is used, by Y": source code, linked symbols, build flags.
+- **Both use one rule core**: the same rule file format (`.automagicon`,
+  versioned JSON), checks, signing and provenance. SWARog is the first user
+  of the core, not a separate system that is adapted to it later.
+
+A rule names what it matches, when it may apply, the replacement, the layer
+and the oracle. The format is ours; patterns are not a new language, each
+layer reuses an existing engine.
+
+- **Layers**: LLVM IR (SWARog), link (symbol substitution such as `--wrap`),
+  build flags, source (ast-grep).
 - **Every rewriting rule carries an oracle** matched to its layer: SDE or
   Alive2 for IR, a differential run of X against Y in the Firecracker
   sandbox for symbol substitution, `abidiff` for ABI-changing flags. A rule
@@ -313,10 +328,18 @@ provenance. No new pattern language: each layer reuses an existing engine.
 
 Stages:
 
-1. **MVP-0**: express the existing SWARog lowering rules as `.automagicon`
-   v0 with SDE as the oracle. Tests the format, signing and provenance
-   without new rewrite logic. After SWARog integration step 4.
-2. **MVP-1**: the link layer with the differential sandbox test.
+1. **Rule core** (SWARog integration step 3). The hard-coded tables in
+   `SWARogLower.cpp` (which intrinsic, which CPU feature, hard error or
+   opt-in, which lowering) become `.automagicon` files, compiled into the
+   plugin at build time. The lowering code itself stays C++ (later also
+   bitcode helpers); a rule refers to it by name, because algorithms such as
+   the FMA emulation are code, not patterns. The old tables are removed in
+   the same change, with no compatibility path. Accepted when the plugin
+   produces identical IR before and after on the whole test corpus and the
+   full test suite passes on LLVM 18, 19 and 23. Signing and the
+   per-rule provenance record follow on the same format.
+2. **Link layer** with the differential sandbox test: the first SWARog Ext
+   rules.
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
