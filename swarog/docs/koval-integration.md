@@ -407,7 +407,9 @@ Neither the scan nor the pass recognises a CPUID check today.
   `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
   scan covers all of them.
 - 32-bit targets (`i686-*`) take the same path but have not been tested with rustc.
-- PGO jobs are not rebuilt under `auto`; `enable = true` uses the plugin in both builds.
+- PGO jobs are not rebuilt under `auto`, so one with CPUID-guarded AVX2 in a dependency
+  fails with `KV-B0002` on a target without AVX2. `enable = true` uses the plugin in both
+  builds. This has not been tested in a VM for Rust.
 - The wrapper depends on an unstable flag. The target design (a rustc that loads the
   plugin itself, roadmap step 4) removes it.
 
