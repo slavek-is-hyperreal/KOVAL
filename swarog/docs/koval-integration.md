@@ -94,10 +94,11 @@ default should be relaxed to `warn` is an open decision for the owner.
 
 **Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
 variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
-against the four the pass knows.
+against the five the pass knows.
 
 **Numeric results.** Lowerings are exact by default. FMA is lowered through an exact
-integer fused multiply-add with the SDM's NaN rules, never `a*b+c`. Every SWARog
+software fused multiply-add (f32 with SSE2: round to odd in double; otherwise an integer helper)
+with the SDM's NaN rules, never `a*b+c` (unless the project lists the opt-in `fma-unfused`). Every SWARog
 build adds `-ffp-contract=off` (unless the project chose a mode), so clang does not
 contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 `swarog/README.md`:
