@@ -30,13 +30,20 @@ nm -D "$LIBLLVM" > llvm-syms.txt
 grep -q "DisableABIBreakingChecksE" llvm-syms.txt || die "rustc's LLVM was built with ABI-breaking checks"
 
 # ---- 2. plugin and wrapper ----
-quiet cmake -S swarog -B build -DLLVM_DIR=/tmp/sw/llvm-build/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release -DSWAROG_COMMIT="$COMMIT"
+quiet cmake -S swarog -B build -DLLVM_DIR=/tmp/sw/llvm-build/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release \
+  -DSWAROG_HELPER_RUSTC="$RUSTC" -DSWAROG_COMMIT="$COMMIT"
 quiet cmake --build build -j2 --target SWARogLower
 mkdir -p $D/bin
 install -m 644 "build/SWARogLower-llvm${LLVM_VERSION%%.*}.so" $PLUGIN
 # The plugin must use the LLVM already in the rustc process, never bring a second one.
 readelf -d $PLUGIN > needed.txt
 ! grep NEEDED needed.txt | grep -qi llvm || die "the plugin links an LLVM library"
+# Lazy binding would hide a missing LLVM symbol until a lowering calls it.
+nm -D --defined-only "$LIBLLVM" | awk '{ sub(/@.*/, "", $NF); print $NF }' | sort -u > llvm-defined.txt
+nm -D --undefined-only $PLUGIN | awk '$1 == "U" && $2 ~ /4llvm|^LLVM/ { sub(/@.*/, "", $2); print $2 }' | sort -u > plugin-needs.txt
+[ -s plugin-needs.txt ] || die "no LLVM symbol in the plugin"
+comm -23 plugin-needs.txt llvm-defined.txt > missing.txt
+[ ! -s missing.txt ] || { c++filt < missing.txt >&2; die "rustc's LLVM does not export these symbols of the plugin"; }
 quiet rustc --edition 2021 --test swarog/rustc-wrapper/src/main.rs -o wrapper-tests
 quiet ./wrapper-tests
 export KOVAL_IMAGE_RUSTC=$RUSTC KOVAL_IMAGE_PLUGIN=$PLUGIN
@@ -69,6 +76,28 @@ for o in 0 3; do
     grep -Eq "\"llvm.x86.$i\",\"action\":\"lowered\"" rep$o/*.json || die "llvm.x86.$i was not lowered at opt-level $o"
   done
 done
+# f64 FMA: the lowering links a bitcode helper into the crate. 1 + 2^-27 squared, minus 1 + 2^-26, is
+# 2^-54 with one rounding and 0 with two.
+cat > fma.rs <<'RS'
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }
+fn main() {
+    let a = std::hint::black_box(f64::from_bits(0x3FF0_0000_0200_0000));
+    let r = unsafe { fma(a, a, -f64::from_bits(0x3FF0_0000_0400_0000)) };
+    println!("{:016x}", r.to_bits());
+}
+RS
+for o in 0 3; do
+  quiet rustc --edition 2021 --crate-name fma --target $T -C opt-level=$o fma.rs -o fma-plain$o
+  if bash swarog/tools/check-isa.sh fma-plain$o ivb > isa-fma-plain.txt; then die "the FMA test has no FMA instruction at opt-level $o"; fi
+  quiet $WRAPPER "$RUSTC" --edition 2021 --crate-name fma --target $T -C opt-level=$o fma.rs -o fma$o
+  bash swarog/tools/check-isa.sh fma$o ivb > isa-fma.txt || { cat isa-fma.txt >&2; die "FMA: instructions outside Ivy Bridge at opt-level $o"; }
+  [ "$(./fma$o)" = 3c90000000000000 ] || die "FMA: wrong result at opt-level $o"
+  mkdir repf$o
+  mv /run/in/swarog-report/*.json repf$o/ || die "FMA: no report"
+  grep -Eq '"llvm.fma.f64","action":"lowered"' repf$o/*.json || die "llvm.fma.f64 was not lowered at opt-level $o"
+done
 # The compiler must stay stable: #![feature] is refused with the plugin (E0725) and without it (E0554).
 printf '#![feature(core_intrinsics)]\n#![allow(internal_features)]\npub fn f() {}\n' > feat.rs
 for t in "--target $T:E0725" ":E0554"; do
@@ -91,11 +120,12 @@ cat > /etc/koval/swarog.json <<JSON
   "llvm_version": "$LLVM_VERSION",
   "llvm_source": "src/llvm-project of rustc $RUSTC_COMMIT",
   "llvm_source_tarball_sha256": "$RUSTC_SRC_SHA256",
+  "helper_compiler": "$(sed -n 's/^const char HelperCompiler\[\] = "\(.*\)";/\1/p' build/generated/SWARogHelpers.inc)",
   "plugin_path": "$PLUGIN",
   "plugin_sha256": "$(sha256sum $PLUGIN | cut -d' ' -f1)",
   "wrapper_path": "$WRAPPER",
   "wrapper_sha256": "$(sha256sum $WRAPPER | cut -d' ' -f1)",
   "rustc_unstable_flags": "-Z llvm-plugins, -Z allow-features= (RUSTC_BOOTSTRAP=<crate name>, target crates only)",
-  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar, #![feature] refused"
+  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar; f64 mul_add through the bitcode helper: exact; #![feature] refused"
 }
 JSON

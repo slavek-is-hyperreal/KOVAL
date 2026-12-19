@@ -44,6 +44,12 @@ because the decision is one Rust release per LLVM major:
 | 19 | 1.86.0 (LLVM 19.1.7) | rustup; the last release on 19. Debian 13 `rustc` (1.85.1) uses the same `libllvm19` as Debian's clang 19 |
 | 23 | 1.100.1 (LLVM 23.1.5) | the rustc of the Rust guest image |
 
+In the guest images: the C/C++ image build installs Debian's `rustc` for the plugin build and purges
+it afterwards, which is simpler than passing in precompiled bitcode with a checksum (a second
+artifact to build, pin and keep in step with the source), and the bitcode comes from the plugin's own
+`libllvm19`. The Rust image uses its own rustc. Both record it as `helper_compiler` in
+`/etc/koval/swarog.json`.
+
 ## Adding a helper
 
 1. Write `#[no_mangle] pub extern "C" fn swarog_<name>` in `helpers/src`, with tests against an

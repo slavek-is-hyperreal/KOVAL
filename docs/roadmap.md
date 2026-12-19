@@ -280,7 +280,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
      (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
      expiry) until `swarog doctor` recognises CPUID guards.
-5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. The guest image builds still need a rustc on LLVM 19 (C/C++ image). Next: helpers for the hard work packages.
+5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
 6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
 
