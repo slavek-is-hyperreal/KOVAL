@@ -1,4 +1,4 @@
-//! SWARog in C/C++ builds: policy, target features, guest environment,
+//! SWARog in C/C++ and Rust builds: policy, target features, guest environment,
 //! the host-side ISA scan of returned binaries, and the build metadata.
 //!
 //! Design: `swarog/docs/koval-integration.md`. In short:
@@ -9,7 +9,9 @@
 //!   with SWARog. A build whose binaries fit the target is never changed;
 //!   one that does not fit and cannot be fixed fails (`KV-B0002`) unless
 //!   `on_violation = "warn"`.
-//! - `enable = true`: always build with SWARog (clang + the pass plugin).
+//! - `enable = "scan"` (default for Rust projects without a `[swarog]` table):
+//!   the scan only adds warnings; no rebuild, no failure.
+//! - `enable = true`: always build with SWARog (the pass plugin in clang or rustc).
 //! - `enable = false`: no SWARog and no scan (the behaviour before SWARog).
 //!
 //! The guest is untrusted: the verdict on a binary comes from the host scan
@@ -57,6 +59,8 @@ const SCAN_LIST_MAX: usize = 20;
 #[serde(rename_all = "lowercase")]
 pub enum Enable {
     Auto,
+    /// Scan and warn only: never rebuilds, never fails the job.
+    Scan,
     On,
     Off,
 }
@@ -199,14 +203,31 @@ struct RawFile {
 /// Parses `[swarog]` (a second parse of `koval.toml`, like `[c]`). Defaults:
 /// `enable = "auto"`, `on_violation = "error"`.
 pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
+    parse_policy_or(raw_toml, Enable::Auto)
+}
+
+/// What a project without a `[swarog]` table gets. C/C++: `auto`. Rust: `scan`
+/// (owner decision 2026-12-19): most crates with instructions above the target
+/// run them only after `is_x86_feature_detected!`, which the scan cannot see,
+/// so judging them would break builds that work. To be revisited when the scan
+/// recognises CPUID guards.
+pub fn default_enable(is_c: bool) -> Enable {
+    if is_c { Enable::Auto } else { Enable::Scan }
+}
+
+/// `parse_policy` with the mode used when there is no `[swarog]` table at all.
+pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, String> {
     let f: RawFile = toml::from_str(raw_toml).map_err(|e| format!("koval.toml [swarog]: {}", e.message()))?;
+    let no_table = f.swarog.is_none();
     let t = f.swarog.unwrap_or_default();
     let enable = match t.enable {
+        None if no_table => without_table,
         None => Enable::Auto,
         Some(RawEnable::Bool(true)) => Enable::On,
         Some(RawEnable::Bool(false)) => Enable::Off,
         Some(RawEnable::Str(s)) if s == "auto" => Enable::Auto,
-        Some(RawEnable::Str(s)) => return Err(format!("koval.toml [swarog] enable: expected true, false or \"auto\", not {:?}", s)),
+        Some(RawEnable::Str(s)) if s == "scan" => Enable::Scan,
+        Some(RawEnable::Str(s)) => return Err(format!("koval.toml [swarog] enable: expected true, false, \"auto\" or \"scan\", not {:?}", s)),
     };
     let mut allow = t.allow.unwrap_or_default();
     for a in &allow {
@@ -216,7 +237,11 @@ pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
     }
     allow.sort();
     allow.dedup();
+    if enable == Enable::Scan && (!allow.is_empty() || t.on_violation.is_some()) {
+        return Err("koval.toml [swarog]: enable = \"scan\" only warns; allow and on_violation need \"auto\" or true".to_string());
+    }
     let on_violation = match t.on_violation.as_deref() {
+        None if enable == Enable::Scan => OnViolation::Warn,
         None | Some("error") => OnViolation::Error,
         Some("warn") => OnViolation::Warn,
         Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
@@ -390,7 +415,7 @@ pub fn features_env(features: &[String]) -> String {
 // Plugin identity (from the trusted image)
 // ---------------------------------------------------------------------------
 
-/// `/etc/koval/swarog.json` of the C image, written by the image build.
+/// `/etc/koval/swarog.json` of a guest image, written by the image build.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginIdentity {
     pub swarog_version: String,
@@ -398,16 +423,23 @@ pub struct PluginIdentity {
     pub llvm_version: String,
     pub plugin_path: String,
     pub plugin_sha256: String,
+    /// The Rust image's `RUSTC_WRAPPER` (empty in the C/C++ image).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wrapper_sha256: String,
     #[serde(default)]
     pub smoke_test: String,
 }
 
 impl PluginIdentity {
     pub fn cache_string(&self) -> String {
-        format!(
+        let mut s = format!(
             "swarog={};commit={};llvm={};sha256={}",
             self.swarog_version, self.commit, self.llvm_version, self.plugin_sha256
-        )
+        );
+        if !self.wrapper_sha256.is_empty() {
+            s.push_str(&format!(";wrapper={}", self.wrapper_sha256));
+        }
+        s
     }
 }
 
@@ -431,7 +463,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
     let tool = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the C image")?;
+        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
     let out = std::process::Command::new(tool)
         .arg("-cat")
         .arg(rootfs)
@@ -440,7 +472,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
         .map_err(|e| format!("unsquashfs: {}", e))?;
     let v = if out.status.success() && !out.stdout.is_empty() {
         let id: PluginIdentity = serde_json::from_slice(&out.stdout)
-            .map_err(|e| format!("C image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e))?;
+            .map_err(|e| format!("build image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e))?;
         Some(id)
     } else {
         None
@@ -453,7 +485,7 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
 // Plan of one job
 // ---------------------------------------------------------------------------
 
-/// What the worker does for one C/C++ job.
+/// What the worker does for one job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub policy: Policy,
@@ -487,7 +519,7 @@ impl Plan {
     /// True when a SWARog build can run at all in this image.
     pub fn can_apply(&self) -> Result<(), String> {
         if self.plugin.is_none() {
-            return Err("the C/C++ build image has no SWARog plugin (rebuild it with deploy/images/build-c-image.sh)".to_string());
+            return Err("the build image has no SWARog plugin (rebuild it with deploy/images/build-c-image.sh or build-rust-image.sh)".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
@@ -498,13 +530,21 @@ impl Plan {
         Ok(())
     }
 
-    /// Guest environment for a SWARog build (`KOVAL_SWAROG=1` makes the
-    /// guest script check the plugin and collect the reports).
+    /// Guest environment of a C/C++ SWARog build: the pass's settings and the
+    /// compiler wrappers. (A Rust build needs only `pass_env`; its guest
+    /// script sets `RUSTC_WRAPPER`.)
     pub fn guest_env(&self) -> Vec<(String, String)> {
+        let mut e = self.pass_env();
+        e.push(("CC".to_string(), GUEST_CC.to_string()));
+        e.push(("CXX".to_string(), GUEST_CXX.to_string()));
+        e
+    }
+
+    /// The pass's settings for the guest (`KOVAL_SWAROG=1` makes the guest
+    /// script check the plugin and collect the reports).
+    pub fn pass_env(&self) -> Vec<(String, String)> {
         let mut e = vec![
             ("KOVAL_SWAROG".to_string(), "1".to_string()),
-            ("CC".to_string(), GUEST_CC.to_string()),
-            ("CXX".to_string(), GUEST_CXX.to_string()),
             ("SWAROG_TARGET_CPU".to_string(), "x86-64".to_string()),
             ("SWAROG_TARGET_FEATURES".to_string(), features_env(&self.features)),
         ];
@@ -1136,6 +1176,17 @@ mod tests {
         assert_eq!(p.allow, ["aes-table", "rtm-abort"]);
         assert_eq!(parse_policy("[swarog]\nallow = [\"fma-unfused\"]\n").unwrap().allow, ["fma-unfused"]);
         assert_eq!(parse_policy("[swarog]\nenable = false\n").unwrap().enable, Enable::Off);
+        // "scan" warns only; it is also what Rust projects without a table get.
+        let p = parse_policy("[swarog]\nenable = \"scan\"\n").unwrap();
+        assert_eq!((p.enable, p.on_violation), (Enable::Scan, OnViolation::Warn));
+        assert_eq!(parse_policy_or("", default_enable(false)).unwrap(), p);
+        assert_eq!(parse_policy_or("", default_enable(true)).unwrap(), Policy::default());
+        for t in ["[swarog]\n", "[swarog]\non_violation = \"warn\"\n", "[swarog]\nallow = [\"aes-table\"]\n"] {
+            assert_eq!(parse_policy_or(t, Enable::Scan).unwrap().enable, Enable::Auto, "{t}: a table without enable means auto");
+        }
+        for t in ["on_violation = \"error\"", "on_violation = \"warn\"", "allow = [\"aes-table\"]"] {
+            assert!(parse_policy(&format!("[swarog]\nenable = \"scan\"\n{t}\n")).unwrap_err().contains("only warns"), "{t}");
+        }
         // forge still parses a file with a [swarog] table
         assert!(toml::from_str::<crate::forge::KovalToml>("[swarog]\nenable = true\n").is_ok());
     }
@@ -1205,6 +1256,7 @@ mod tests {
             plan(Policy::default(), &profile(HASWELL), None, &env, Some(plugin.clone())).cache_string(),
             plan(Policy::default(), &profile(IVY), None, &env, None).cache_string(),
             plan(Policy::default(), &profile(IVY), None, &env, Some(PluginIdentity { commit: "def".into(), ..plugin.clone() })).cache_string(),
+            plan(Policy::default(), &profile(IVY), None, &env, Some(PluginIdentity { wrapper_sha256: "w".into(), ..plugin.clone() })).cache_string(),
             plan(parse_policy("[swarog]\nenable = false\n").unwrap(), &profile(IVY), None, &env, Some(plugin.clone())).cache_string(),
         ];
         let uniq: BTreeSet<_> = keys.iter().collect();

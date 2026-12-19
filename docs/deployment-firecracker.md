@@ -144,14 +144,19 @@ fixed afterwards by server-side default hardware rules (profile →
 
 | C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-18 | Debian 13 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 216 packages (gcc 14.2, clang-19 / llvm-19-dev `1:19.1.7-3+b1`, cmake 3.31, python3 3.13), archive keys limited to the two RSA-4096 trixie automatic keys. SWARog 0.5 from commit `dc3afb0d81fb` built inside against Debian's shared libLLVM 19 (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `370775e1...2e58`); smoke test and SWARog `ctest` without SDE (13/13) passed during the build. File `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`, built by `deploy/images/build-c-image.sh`. Not installed yet | `8f12c21eeb262076297d8e94916079d347332cbaefac15d6246a2db8bec7964a` |
 
+| Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the Rust image above (Rust 1.100.1), 254 packages including python3, plus SWARog 0.5 from commit `e81cec3b30de`: the plugin built inside against the LLVM 23.1.5 sources of this rustc, and the `RUSTC_WRAPPER` (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `580f4b1b...7d48`); smoke test passed during the build. File `koval-rust-1.100.1-swarog-e81cec3b30de-trixie.squashfs`, built by `deploy/images/build-rust-image.sh`. A validation build, not installed; to be rebuilt from the merged commit for deployment | `be98530278baea24736063a70a2071467af0aa788eeca451fa4093d2c1bde3c8` |
+
 The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
 (`KOVAL_FC_ROOTFS`) for Rust jobs, and the C/C++ image (`KOVAL_FC_ROOTFS_C`)
 for C/C++ jobs. The C/C++ image with SWARog replaces the plain Debian image
 once `KOVAL_FC_ROOTFS_C` points to it. Without the SWARog manifest in the image,
 C/C++ jobs still build. Under `[swarog] enable = "auto"`, an out-of-target build
-then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`.
+then fails with `KV-B0002`, and `enable = true` fails with `KV-B0003`. The same
+holds for Rust jobs and the Rust image since 2026-12-19. Many Rust crates contain
+CPUID-guarded AVX2 code, so switch `KOVAL_FC_ROOTFS` to an image with SWARog
+together with that server version.
 
-The server reads the SWARog manifest out of the C/C++ image with
+The server reads the SWARog manifest out of the images with
 `unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
 build also uses.
 

@@ -8,6 +8,11 @@
 # The project is at /run/in/src, vendored dependencies at /run/in/vendor and
 # server-provided files (hardware.json, merged.profdata) at /run/in/meta.
 # Artifacts are copied to $OUT, the only data that leaves the VM.
+# With KOVAL_SWAROG=1 (set by the host, never by koval.toml) cargo runs the
+# image's RUSTC_WRAPPER, which loads the SWARog plugin for target crates and
+# reads its settings from /run/ctl/env itself. The pass writes one JSON report
+# per module; they are returned in $OUT/.koval-swarog/ (not part of the
+# artifact; the host treats them as claims and scans the binaries itself).
 set -euo pipefail
 
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
@@ -17,6 +22,21 @@ mapfile -d '' COLLECT < /run/ctl/collect
 
 export CARGO_HOME=/run/in/cargo-home
 mkdir -p "$CARGO_HOME"
+if [ "${KOVAL_SWAROG:-}" = 1 ]; then
+    SW=/usr/lib/koval/swarog
+    for w in "$SW/bin/swarog-rustc" "$SW/SWARogLower-rustc.so"; do
+        [ -e "$w" ] || { echo "swarog: $w is missing from the build image" >&2; exit 4; }
+    done
+    # These variables take precedence over every .cargo/config.toml of the
+    # project (build.rustc, build.rustc-wrapper, build.rustc-workspace-wrapper);
+    # the wrapper refuses to run anything but the image's rustc.
+    RUSTC=$(command -v rustc)
+    export RUSTC RUSTC_WRAPPER="$SW/bin/swarog-rustc" RUSTC_WORKSPACE_WRAPPER=
+    # The pass's settings are not part of rustc's incremental hash.
+    export CARGO_INCREMENTAL=0
+    mkdir -p /run/in/swarog-report
+    echo "koval: building with SWARog, target ${SWAROG_TARGET_CPU:-} ${SWAROG_TARGET_FEATURES:-}, allow '${SWAROG_ALLOW:-}'"
+fi
 cd /run/in/src
 cargo "${ARGS[@]}"
 
@@ -51,3 +71,13 @@ multi)
     echo "unknown collect mode: $mode" >&2; exit 2
     ;;
 esac
+
+if [ "${KOVAL_SWAROG:-}" = 1 ]; then
+    mkdir -p "$OUT/.koval-swarog"
+    n=0
+    for f in /run/in/swarog-report/*.json; do
+        [ -f "$f" ] || continue
+        cp -- "$f" "$OUT/.koval-swarog/"; n=$((n + 1))
+    done
+    echo "koval: $n SWARog module report(s)"
+fi
