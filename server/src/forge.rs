@@ -824,6 +824,7 @@ mod tests {
                 cmake_args: vec![],
                 submodules: "",
                 time_travel: "",
+                swarog_ext: "",
             })
         };
         let cfg = project_rule();

@@ -1,0 +1,949 @@
+//! SWARog Ext, layer link: rules that replace a linked function X by an
+//! implementation Y in C/C++ builds (`koval.toml [swarog_ext] link`).
+//! Design: `swarog/docs/rules.md` (format) and `docs/koval-toml.md` (use).
+//!
+//! - The rules are `swarog/rules/link/*.automagicon` with their sources,
+//!   compiled into the server. `automagicon.py link` compiles the same files
+//!   to the same plan (a test compares the two).
+//! - A `replace` rule: the guest compiles Y (`__wrap_<X>`) before the build,
+//!   the host adds `-Wl,--wrap=<X>` and the object to `LDFLAGS` and the
+//!   rule's `-fno-builtin-<X>` to `CFLAGS`. The oracle (a driver of a kind
+//!   Koval knows) runs in the same VM before the project's code: it calls X
+//!   and Y on inputs the host made, and the host compares both with its own
+//!   reference.
+//! - A `detect` rule changes nothing; its call sites are listed.
+//! - After the build the host lists, in every returned binary, the calls
+//!   that reach Y and those that still reach X (`extlink_sites`), and checks
+//!   that the Y in the binary is the code the oracle tested. Calls inside
+//!   shared libraries are never redirected; the guest lists which of the
+//!   libraries import X (a claim).
+//!
+//! Trust: the binaries are judged on the host. The oracle's output and the
+//! library list come from the VM that also ran the project's build, so they
+//! are claims, like the time-travel results.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::extlink_sites::{self, FileSites, Site};
+
+/// The oracle failed or gave no verdict.
+pub const CODE_ORACLE: &str = "KV-B0009";
+/// Calls in a returned binary still reach a replaced function.
+pub const CODE_NOT_REDIRECTED: &str = "KV-B0010";
+/// Results subdirectory of the guest's output (never packed).
+pub const RESULTS_DIR: &str = ".koval-ext";
+/// Guest directory of the compiled replacements.
+pub const GUEST_OBJ_DIR: &str = "/run/in/koval-ext";
+/// Extra seconds for the VM run (compiling and running the oracles).
+pub const EXTRA_TIMEOUT_SECS: u64 = 300;
+
+/// The rule files and their sources, compiled in.
+pub const RULE_FILES: &[(&str, &str)] = &[("libc.automagicon", include_str!("../../swarog/rules/link/libc.automagicon"))];
+pub const RULE_SOURCES: &[(&str, &str)] = &[
+    ("src/ct_memcmp.c", include_str!("../../swarog/rules/link/src/ct_memcmp.c")),
+    ("oracle/cmp3.c", include_str!("../../swarog/rules/link/oracle/cmp3.c")),
+];
+
+const MAX_RULES: usize = 16;
+const MAX_RESULT_BYTES: u64 = 1 << 20;
+const MAX_LIBS_BYTES: u64 = 256 << 10;
+const MAX_BINARY_BYTES: u64 = 512 << 20;
+
+// ---- rule files --------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    format: String,
+    version: u32,
+    #[allow(dead_code)]
+    description: Option<String>,
+    rules: Vec<RawRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRule {
+    id: String,
+    layer: String,
+    #[serde(rename = "match")]
+    matches: RawMatch,
+    when: When,
+    action: Action,
+    replace: Option<RawReplace>,
+    oracle: Option<RawOracle>,
+    reason: Option<String>,
+    #[allow(dead_code)]
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMatch {
+    symbols: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReplace {
+    method: String,
+    source: String,
+    cflags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOracle {
+    driver: String,
+    source: String,
+    checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct When {
+    pub targets: Vec<String>,
+    pub languages: Vec<String>,
+    pub libc: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Replace,
+    Detect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Compare {
+    Exact,
+    Sign,
+    Zero,
+}
+
+impl Compare {
+    /// Whether two results of the function agree under its contract.
+    pub fn agree(self, a: i32, b: i32) -> bool {
+        match self {
+            Compare::Exact => a == b,
+            Compare::Sign => a.signum() == b.signum(),
+            Compare::Zero => (a == 0) == (b == 0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub symbol: String,
+    pub compare: Compare,
+}
+
+/// A file of a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleFile {
+    pub path: String,
+    pub sha256: String,
+    #[serde(skip)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Oracle {
+    pub driver: String,
+    pub checks: Vec<Check>,
+    pub source: RuleFile,
+}
+
+/// A compiled link rule. Serialized like `automagicon.py link`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkRule {
+    pub id: String,
+    pub action: Action,
+    pub symbols: Vec<String>,
+    pub when: When,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cflags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ldflags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<RuleFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oracle: Option<Oracle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{:02x}", x)).collect()
+}
+
+fn valid_symbol(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_') && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
+}
+
+/// Parses and checks link rule files (`(name, text)`) whose files are in
+/// `sources` (`(path relative to the rule file, text)`). The checks are
+/// those of `automagicon.py` that matter for applying a rule; the schema
+/// itself is checked by that tool (`ctest -R swarog-rules`).
+pub fn load(files: &[(&str, &str)], sources: &[(&str, &str)]) -> Result<Vec<LinkRule>, String> {
+    let file = |p: &str, what: &str| -> Result<RuleFile, String> {
+        let text = sources.iter().find(|(n, _)| *n == p).map(|(_, t)| t.to_string()).ok_or_else(|| format!("{}: file {} not found", what, p))?;
+        Ok(RuleFile { path: p.to_string(), sha256: sha256_hex(text.as_bytes()), text })
+    };
+    let mut out: Vec<LinkRule> = Vec::new();
+    for (name, text) in files {
+        let f: RawFile = serde_json::from_str(text).map_err(|e| format!("{}: {}", name, e))?;
+        if f.format != "automagicon" || f.version != 0 {
+            return Err(format!("{}: not an automagicon version 0 file", name));
+        }
+        for r in f.rules {
+            let at = |m: String| format!("{}: rule '{}': {}", name, r.id, m);
+            if r.layer != "link" {
+                return Err(at(format!("layer {:?} in a link rule file", r.layer)));
+            }
+            let syms = r.matches.symbols;
+            if syms.is_empty() || !syms.iter().all(|s| valid_symbol(s)) {
+                return Err(at("match.symbols: invalid".into()));
+            }
+            if out.iter().any(|o| o.id == r.id) {
+                return Err(at("the id is already used".into()));
+            }
+            let mut rule = LinkRule { id: r.id.clone(), action: r.action, symbols: syms.clone(), when: r.when, cflags: None, ldflags: None, source: None, oracle: None, reason: None };
+            match (r.action, r.replace, r.oracle) {
+                (Action::Replace, Some(rep), Some(o)) => {
+                    if rep.method != "wrap" {
+                        return Err(at(format!("replace.method: '{}' is not implemented (implemented: wrap)", rep.method)));
+                    }
+                    let src = file(&rep.source, "replace.source").map_err(at)?;
+                    for s in &syms {
+                        if !src.text.contains(&format!("__wrap_{}(", s)) {
+                            return Err(at(format!("replace.source: {} does not define __wrap_{}", rep.source, s)));
+                        }
+                    }
+                    let cflags = rep.cflags.unwrap_or_default();
+                    if let Some(c) = cflags.iter().find(|c| !c.strip_prefix("-fno-builtin-").is_some_and(|n| syms.iter().any(|s| s == n))) {
+                        return Err(at(format!("replace.cflags: {} is not -fno-builtin-<a symbol of the rule>", c)));
+                    }
+                    let mut checked: Vec<&str> = o.checks.iter().map(|c| c.symbol.as_str()).collect();
+                    checked.sort();
+                    let mut want: Vec<&str> = syms.iter().map(|s| s.as_str()).collect();
+                    want.sort();
+                    if checked != want {
+                        return Err(at(format!("oracle.checks: must check exactly the symbols {}", syms.join(", "))));
+                    }
+                    if o.driver != "cmp3" {
+                        return Err(at(format!("oracle.driver: unknown driver {:?}", o.driver)));
+                    }
+                    rule.cflags = Some(cflags);
+                    rule.ldflags = Some(syms.iter().map(|s| format!("-Wl,--wrap={}", s)).collect());
+                    rule.source = Some(src);
+                    rule.oracle = Some(Oracle { driver: o.driver, checks: o.checks, source: file(&o.source, "oracle.source").map_err(at)? });
+                }
+                (Action::Replace, _, _) => return Err(at("a replace rule needs replace and oracle".into())),
+                // A rule without an oracle never rewrites: detect has neither.
+                (Action::Detect, None, None) => rule.reason = Some(r.reason.ok_or_else(|| at("a detect rule needs a reason".into()))?),
+                (Action::Detect, _, _) => return Err(at("a detect rule has no replace and no oracle".into())),
+            }
+            if rule.action == Action::Replace {
+                for s in &rule.symbols {
+                    if let Some(o) = out.iter().find(|o| o.action == Action::Replace && o.symbols.contains(s)) {
+                        return Err(at(format!("symbol '{}' is already replaced by rule '{}'", s, o.id)));
+                    }
+                }
+            }
+            out.push(rule);
+        }
+    }
+    Ok(out)
+}
+
+/// The compiled-in rules.
+pub fn builtin() -> Vec<LinkRule> {
+    load(RULE_FILES, RULE_SOURCES).expect("compiled-in link rules")
+}
+
+// ---- koval.toml ----------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnUnredirected {
+    Error,
+    Warn,
+}
+
+/// A validated `[swarog_ext]` table with at least one link rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    /// Rule ids, in the order given.
+    pub link: Vec<String>,
+    pub on_unredirected: OnUnredirected,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawTable {
+    link: Option<Vec<String>>,
+    on_unredirected: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawToml {
+    swarog_ext: Option<RawTable>,
+}
+
+fn err(m: impl std::fmt::Display) -> String {
+    format!("{}: koval.toml [swarog_ext]: {}", CODE_ORACLE, m)
+}
+
+/// Parses `[swarog_ext]` (a second parse of `koval.toml`). `Ok(None)`: no
+/// table or no rules; nothing is ever enabled by default.
+pub fn parse_policy(raw_toml: &str, rules: &[LinkRule]) -> Result<Option<Policy>, String> {
+    let f: RawToml = toml::from_str(raw_toml).map_err(|e| err(e.message()))?;
+    let Some(t) = f.swarog_ext else { return Ok(None) };
+    let link = t.link.unwrap_or_default();
+    if link.is_empty() {
+        if t.on_unredirected.is_some() {
+            return Err(err("on_unredirected needs link rules"));
+        }
+        return Ok(None);
+    }
+    if link.len() > MAX_RULES {
+        return Err(err(format!("link: at most {} rules", MAX_RULES)));
+    }
+    for (i, id) in link.iter().enumerate() {
+        if !rules.iter().any(|r| &r.id == id) {
+            let known: Vec<&str> = rules.iter().map(|r| r.id.as_str()).collect();
+            return Err(err(format!("link: unknown rule {:?} (known: {})", id.chars().take(64).collect::<String>(), known.join(", "))));
+        }
+        if link[..i].contains(id) {
+            return Err(err(format!("link: {:?} is listed twice", id)));
+        }
+    }
+    let on_unredirected = match t.on_unredirected.as_deref() {
+        None | Some("error") => OnUnredirected::Error,
+        Some("warn") => OnUnredirected::Warn,
+        Some(o) => return Err(err(format!("on_unredirected: expected \"error\" or \"warn\", not {:?}", o.chars().take(32).collect::<String>()))),
+    };
+    Ok(Some(Policy { link, on_unredirected }))
+}
+
+// ---- plan --------------------------------------------------------------------
+
+/// What one job does: the enabled rules (in the order of `koval.toml`) and
+/// the oracle inputs.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub policy: Policy,
+    pub rules: Vec<LinkRule>,
+}
+
+/// Checks the enabled rules against the job. `language` is `c` for the
+/// C/C++ backend (whose builds may mix C and C++), anything else otherwise.
+pub fn plan(policy: Policy, all: &[LinkRule], is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Plan, String> {
+    if !in_vm {
+        return Err(err("link rules run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"));
+    }
+    let target = target.unwrap_or("x86_64-unknown-linux-gnu");
+    let mut rules = Vec::new();
+    for id in &policy.link {
+        let r = all.iter().find(|r| &r.id == id).ok_or_else(|| err(format!("unknown rule {:?}", id)))?;
+        if !is_c || !r.when.languages.iter().any(|l| l == "c" || l == "c++") {
+            return Err(err(format!("rule {} applies to C/C++ builds only (languages: {})", id, r.when.languages.join(", "))));
+        }
+        if !r.when.targets.iter().any(|t| t == target) {
+            return Err(err(format!("rule {} does not apply to the target {} (targets: {})", id, target, r.when.targets.join(", "))));
+        }
+        // The C image is Debian with glibc; the rule core knows no other libc.
+        if r.when.libc != "glibc" {
+            return Err(err(format!("rule {} needs libc {}", id, r.when.libc)));
+        }
+        rules.push(r.clone());
+    }
+    Ok(Plan { policy, rules })
+}
+
+impl Plan {
+    fn replacing(&self) -> impl Iterator<Item = (usize, &LinkRule)> {
+        self.rules.iter().enumerate().filter(|(_, r)| r.action == Action::Replace)
+    }
+
+    /// Text for the cache key: the rules (with the hashes of their files) and the policy.
+    pub fn cache_string(&self) -> String {
+        let rules: Vec<String> = self.rules.iter().map(|r| serde_json::to_string(r).unwrap_or_default()).collect();
+        format!("link={:?};on_unredirected={:?};cases={}", rules, self.policy.on_unredirected, sha256_hex(&cmp3_encode(&cmp3_cases())))
+    }
+
+    /// Flags for the project's build: the rules' `-fno-builtin-*` (CFLAGS)
+    /// and `--wrap` with the replacement objects (LDFLAGS). Detect rules add nothing.
+    pub fn build_flags(&self) -> (Vec<String>, Vec<String>) {
+        let (mut c, mut l) = (Vec::new(), Vec::new());
+        for (i, r) in self.replacing() {
+            c.extend(r.cflags.iter().flatten().cloned());
+            l.extend(r.ldflags.iter().flatten().cloned());
+            l.push(format!("{}/xl-{}.o", GUEST_OBJ_DIR, i));
+        }
+        (c, l)
+    }
+
+    /// Files for the control disk (`guest-ext-link.sh`): see that script.
+    pub fn ctl_files(&self) -> Vec<(String, Vec<u8>)> {
+        let nul = |items: Vec<String>| -> Vec<u8> { items.into_iter().flat_map(|s| s.into_bytes().into_iter().chain([0])).collect() };
+        let mut files = Vec::new();
+        let (mut idx, mut checks) = (Vec::new(), Vec::new());
+        for (i, r) in self.replacing() {
+            idx.push(i.to_string());
+            files.push((format!("xl-{}.c", i), r.source.as_ref().map(|s| s.text.clone()).unwrap_or_default().into_bytes()));
+            if let Some(o) = &r.oracle {
+                files.push((format!("xl-{}-oracle.c", i), o.source.text.clone().into_bytes()));
+                for c in &o.checks {
+                    checks.extend([i.to_string(), c.symbol.clone(), o.driver.clone()]);
+                }
+            }
+        }
+        if !checks.is_empty() {
+            files.push(("xl-cases-cmp3.bin".to_string(), cmp3_encode(&cmp3_cases())));
+        }
+        let symbols: Vec<String> = self.rules.iter().flat_map(|r| r.symbols.iter().cloned()).collect();
+        files.push(("xl-rules".to_string(), nul(idx)));
+        files.push(("xl-checks".to_string(), nul(checks)));
+        files.push(("xl-symbols".to_string(), nul(symbols)));
+        files
+    }
+}
+
+// ---- oracle driver cmp3: int f(const void *, const void *, size_t) ---------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Case {
+    pub a: Vec<u8>,
+    pub b: Vec<u8>,
+    pub off_a: u8,
+    pub off_b: u8,
+}
+
+/// The inputs: every length up to 72 with the buffers equal and with one
+/// difference at the start, the middle and the end, for byte pairs that
+/// tell signed from unsigned bytes, a later difference of the opposite
+/// sign, long buffers, and random ones; at all alignments below 16.
+pub fn cmp3_cases() -> Vec<Case> {
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut out = Vec::new();
+    let push = |a: Vec<u8>, b: Vec<u8>, out: &mut Vec<Case>| {
+        let k = out.len();
+        out.push(Case { a, b, off_a: (k % 16) as u8, off_b: (k * 7 % 16) as u8 });
+    };
+    const PAIRS: [(u8, u8); 7] = [(0x00, 0x01), (0x01, 0x00), (0x7f, 0x80), (0x80, 0x7f), (0x00, 0xff), (0xff, 0x00), (0x41, 0x61)];
+    let lens = (0..=72).chain([255, 256, 1000, 4095, 4096, 65536]);
+    for n in lens {
+        let a: Vec<u8> = (0..n).map(|_| rnd() as u8).collect();
+        push(a.clone(), a.clone(), &mut out);
+        if n == 0 {
+            continue;
+        }
+        let mut at = vec![0, n / 2, n - 1];
+        at.dedup();
+        for &(x, y) in if n > 72 { &PAIRS[2..4] } else { &PAIRS[..] } {
+            for &p in &at {
+                let (mut a2, mut b2) = (a.clone(), a.clone());
+                a2[p] = x;
+                b2[p] = y;
+                if p + 1 < n {
+                    // a later difference of the opposite sign must not count
+                    a2[n - 1] = y;
+                    b2[n - 1] = x;
+                }
+                push(a2, b2, &mut out);
+            }
+        }
+    }
+    for _ in 0..2000 {
+        let n = (rnd() % 300) as usize;
+        let a: Vec<u8> = (0..n).map(|_| rnd() as u8).collect();
+        let mut b = a.clone();
+        if n > 0 && rnd() % 4 != 0 {
+            let p = (rnd() % n as u64) as usize;
+            b[p] = rnd() as u8;
+        }
+        push(a, b, &mut out);
+    }
+    out
+}
+
+/// The input file of `oracle/cmp3.c`.
+pub fn cmp3_encode(cases: &[Case]) -> Vec<u8> {
+    let mut v = b"KXC1".to_vec();
+    v.extend((cases.len() as u32).to_le_bytes());
+    for c in cases {
+        v.extend((c.a.len() as u32).to_le_bytes());
+        v.extend([c.off_a, c.off_b]);
+        v.extend(&c.a);
+        v.extend(&c.b);
+    }
+    v
+}
+
+/// memcmp by its definition: the first differing bytes as unsigned char.
+pub fn cmp3_reference(c: &Case) -> i32 {
+    c.a.iter().zip(&c.b).find(|(x, y)| x != y).map_or(0, |(x, y)| *x as i32 - *y as i32)
+}
+
+/// Result of one oracle check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OracleResult {
+    pub rule: String,
+    pub symbol: String,
+    pub driver: String,
+    pub compare: Compare,
+    pub cases: usize,
+    pub cases_sha256: String,
+    /// `pass`, `mismatch` or `no_verdict`.
+    pub verdict: String,
+    pub detail: Option<String>,
+}
+
+/// Judges a driver's output: one line `<X> <Y>` per case. X (the C
+/// library) must agree with the reference, else there is no verdict; Y
+/// must agree with the reference, else the rule is wrong.
+pub fn judge_cmp3(cases: &[Case], cmp: Compare, text: &str) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() != cases.len() {
+        return ("no_verdict".into(), Some(format!("{} results for {} cases", lines.len(), cases.len())));
+    }
+    for (i, (l, c)) in lines.iter().zip(cases).enumerate() {
+        let mut it = l.split(' ');
+        let (Some(x), Some(y), None) = (it.next().and_then(|v| v.parse::<i32>().ok()), it.next().and_then(|v| v.parse::<i32>().ok()), it.next()) else {
+            return ("no_verdict".into(), Some(format!("case {}: malformed result line", i)));
+        };
+        let want = cmp3_reference(c);
+        let first = c.a.iter().zip(&c.b).position(|(p, q)| p != q);
+        let what = || format!("case {} (n = {}, first difference at {:?}, alignment {}/{}): reference {}, library {}, replacement {}", i, c.a.len(), first, c.off_a, c.off_b, want, x, y);
+        if !cmp.agree(want, x) {
+            return ("no_verdict".into(), Some(format!("the C library disagrees with the reference in {}", what())));
+        }
+        if !cmp.agree(want, y) {
+            return ("mismatch".into(), Some(what()));
+        }
+    }
+    ("pass".into(), None)
+}
+
+// ---- report --------------------------------------------------------------------
+
+/// Sites of one rule in one returned binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BinarySites {
+    pub file: String,
+    pub stripped: bool,
+    pub symbols: Vec<extlink_sites::SymbolSites>,
+    /// Shared libraries of the binary that call a symbol of the rule
+    /// themselves (guest claim): those calls are never redirected.
+    pub libraries: Vec<LibraryUse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryUse {
+    pub library: String,
+    pub symbol: String,
+}
+
+/// One enabled rule in the build record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleReport {
+    pub id: String,
+    pub action: Action,
+    pub symbols: Vec<String>,
+    /// Hashes of the rule's files (replacement, oracle driver).
+    pub files: Vec<RuleFile>,
+    pub cflags: Vec<String>,
+    pub ldflags: Vec<String>,
+    pub oracle: Vec<OracleResult>,
+    /// Returned binaries that call a symbol of the rule.
+    pub binaries: Vec<BinarySites>,
+    /// Calls that reach the replacement (`replace`) or the listed function (`detect`).
+    pub sites: usize,
+    /// Calls of a replaced function that `--wrap` could not redirect.
+    pub sites_not_redirected: usize,
+}
+
+/// `build_metadata.swarog_ext`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub policy: Policy,
+    pub rules: Vec<RuleReport>,
+    pub warnings: Vec<String>,
+}
+
+fn read_small(p: &Path, max: u64) -> Option<String> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    if !m.is_file() || m.len() > max {
+        return None;
+    }
+    std::fs::read_to_string(p).ok()
+}
+
+/// Strict parse of the guest's `libs` claims: `program\tlibrary\tsymbol`.
+fn parse_libs(text: &str, symbols: &[String]) -> Result<Vec<(String, LibraryUse)>, String> {
+    let name_ok = |s: &str| !s.is_empty() && s.len() <= 255 && !s.contains('/') && s.chars().all(|c| c.is_ascii_graphic());
+    let mut out = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        let f: Vec<&str> = l.split('\t').collect();
+        match f[..] {
+            [p, lib, s] if name_ok(p) && name_ok(lib) && symbols.iter().any(|x| x == s) => out.push((p.to_string(), LibraryUse { library: lib.to_string(), symbol: s.to_string() })),
+            _ => return Err(format!("line {}: malformed", i + 1)),
+        }
+    }
+    Ok(out)
+}
+
+fn site_text(s: &Site) -> String {
+    format!("{} in {} ({})", s.address, s.function.as_deref().unwrap_or("?"), s.via)
+}
+
+/// Reads the guest's results from a returned output directory, analyses
+/// the returned binaries and decides. `Err` is the job's error message.
+pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String> {
+    let res = out_dir.join(RESULTS_DIR);
+    let fail = |code: &str, m: String| format!("{}: SWARog Ext link rules: {}", code, m);
+    let cases = cmp3_cases();
+    let cases_sha = sha256_hex(&cmp3_encode(&cases));
+    let all_symbols: Vec<String> = plan.rules.iter().flat_map(|r| r.symbols.iter().cloned()).collect();
+    let libs = match read_small(&res.join("libs"), MAX_LIBS_BYTES) {
+        Some(t) => parse_libs(&t, &all_symbols).map_err(|e| fail(CODE_ORACLE, format!("library list rejected: {}", e)))?,
+        None => return Err(fail(CODE_ORACLE, "the guest reported no library list (see the job log)".into())),
+    };
+    // The returned binaries (top-level regular files, as packed).
+    let mut binaries: Vec<(String, FileSites)> = Vec::new();
+    let sym_refs: Vec<&str> = all_symbols.iter().map(|s| s.as_str()).collect();
+    let mut names: Vec<_> = std::fs::read_dir(out_dir).map_err(|e| e.to_string())?.flatten().collect();
+    names.sort_by_key(|e| e.file_name());
+    for e in names {
+        let p = e.path();
+        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+        if !m.is_file() || m.len() > MAX_BINARY_BYTES {
+            continue;
+        }
+        let b = std::fs::read(&p).map_err(|e| e.to_string())?;
+        if let Some(fs) = extlink_sites::analyze_elf(&b, &sym_refs) {
+            binaries.push((e.file_name().to_string_lossy().to_string(), fs));
+        }
+    }
+    let mut report = Report { policy: plan.policy.clone(), rules: Vec::new(), warnings: Vec::new() };
+    let mut not_redirected: Vec<String> = Vec::new();
+    for (i, r) in plan.rules.iter().enumerate() {
+        let mut rr = RuleReport {
+            id: r.id.clone(),
+            action: r.action,
+            symbols: r.symbols.clone(),
+            files: r.source.iter().chain(r.oracle.as_ref().map(|o| &o.source)).cloned().collect(),
+            cflags: r.cflags.clone().unwrap_or_default(),
+            ldflags: r.ldflags.clone().unwrap_or_default(),
+            oracle: Vec::new(),
+            binaries: Vec::new(),
+            sites: 0,
+            sites_not_redirected: 0,
+        };
+        // Oracle: the driver's output, judged here, and the driver itself.
+        let mut tested_code: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for c in r.oracle.iter().flat_map(|o| o.checks.iter().map(move |c| (o, c))) {
+            let (o, c) = c;
+            let stem = format!("oracle-{}-{}", i, c.symbol);
+            let status = read_small(&res.join(format!("{}.status", stem)), 64).unwrap_or_default();
+            let (verdict, detail) = if status.trim() != "0" {
+                ("no_verdict".to_string(), Some(format!("the driver did not run to the end (status {:?}); see the job log", status.trim())))
+            } else {
+                match read_small(&res.join(format!("{}.txt", stem)), MAX_RESULT_BYTES) {
+                    Some(t) => judge_cmp3(&cases, c.compare, &t),
+                    None => ("no_verdict".to_string(), Some("no results".to_string())),
+                }
+            };
+            // The driver must call the library's function and the replacement.
+            let drv = std::fs::read(res.join(format!("driver-{}-{}", i, c.symbol))).ok();
+            let drv = drv.as_deref().and_then(|b| extlink_sites::analyze_elf(b, &[c.symbol.as_str()]));
+            let (verdict, detail) = match drv {
+                Some(d) if verdict == "pass" => {
+                    let s = &d.symbols[0];
+                    if !(s.imported && s.original > 0 && s.redirected > 0) {
+                        ("no_verdict".to_string(), Some(format!("the driver does not call both {} of the C library and __wrap_{}", c.symbol, c.symbol)))
+                    } else {
+                        tested_code.insert(c.symbol.clone(), d.wrapper_code.get(&c.symbol).cloned().unwrap_or_default());
+                        (verdict, detail)
+                    }
+                }
+                None if verdict == "pass" => ("no_verdict".to_string(), Some("the driver program is missing or not an x86-64 ELF file".to_string())),
+                _ => (verdict, detail),
+            };
+            if verdict != "pass" {
+                return Err(fail(
+                    CODE_ORACLE,
+                    format!("rule {}: the oracle of {} ({:?}, {} cases) {}: {}", r.id, c.symbol, c.compare, cases.len(), if verdict == "mismatch" { "found a difference" } else { "gave no verdict" }, detail.clone().unwrap_or_default()),
+                ));
+            }
+            rr.oracle.push(OracleResult { rule: r.id.clone(), symbol: c.symbol.clone(), driver: o.driver.clone(), compare: c.compare, cases: cases.len(), cases_sha256: cases_sha.clone(), verdict, detail });
+        }
+        // Sites in the returned binaries.
+        for (file, fs) in &binaries {
+            let syms: Vec<_> = fs.symbols.iter().filter(|s| r.symbols.contains(&s.symbol)).cloned().collect();
+            let uses = |s: &extlink_sites::SymbolSites| s.redirected + s.original > 0 || s.imported || s.defined;
+            if !syms.iter().any(uses) {
+                continue;
+            }
+            for s in syms.iter().filter(|_| r.action == Action::Replace) {
+                // The replacement in the binary must be the code the oracle ran.
+                if let (Some(bin), Some(tested)) = (fs.wrapper_code.get(&s.symbol), tested_code.get(&s.symbol)) {
+                    if bin != tested {
+                        return Err(fail(CODE_ORACLE, format!("rule {}: {}: __wrap_{} is not the code the oracle tested", r.id, file, s.symbol)));
+                    }
+                }
+                rr.sites += s.redirected;
+                let n = s.original + usize::from(s.original == 0 && s.imported && fs.stripped);
+                rr.sites_not_redirected += n;
+                if s.original > 0 || s.imported {
+                    let why = if s.defined { "the binary defines it itself (calls inside that object file are not redirected)" } else { "the call was linked without the rule's --wrap (does the build use LDFLAGS?)" };
+                    let list: Vec<String> = s.original_sites.iter().map(site_text).collect();
+                    not_redirected.push(format!("rule {}: {}: {} call(s) of {} still reach the original: {}; {}", r.id, file, s.original, s.symbol, why, if list.is_empty() { "sites unknown (stripped)".to_string() } else { list.join(", ") }));
+                }
+            }
+            if r.action == Action::Detect {
+                for s in &syms {
+                    rr.sites += s.original;
+                    if s.original > 0 || s.imported {
+                        let list: Vec<String> = s.original_sites.iter().map(site_text).collect();
+                        report.warnings.push(format!("rule {} (detect): {}: {} call(s) of {} ({}): {}", r.id, file, s.original, s.symbol, r.reason.as_deref().unwrap_or(""), if list.is_empty() { "sites unknown (stripped)".to_string() } else { list.join(", ") }));
+                    }
+                }
+            }
+            let libraries: Vec<LibraryUse> = libs.iter().filter(|(p, l)| p == file && r.symbols.contains(&l.symbol)).map(|(_, l)| l.clone()).collect();
+            if r.action == Action::Replace {
+                for l in &libraries {
+                    report.warnings.push(format!("rule {}: {}: the shared library {} calls {} itself; those calls are not redirected (guest claim)", r.id, file, l.library, l.symbol));
+                }
+            }
+            rr.binaries.push(BinarySites { file: file.clone(), stripped: fs.stripped, symbols: syms, libraries });
+        }
+        if r.action == Action::Replace && rr.sites == 0 {
+            report.warnings.push(format!("rule {}: no call in the returned binaries reaches the replacement", r.id));
+        }
+        report.rules.push(rr);
+    }
+    if !not_redirected.is_empty() {
+        if plan.policy.on_unredirected == OnUnredirected::Error {
+            return Err(fail(CODE_NOT_REDIRECTED, format!("calls not redirected (set [swarog_ext] on_unredirected = \"warn\" to accept):\n{}", not_redirected.join("\n"))));
+        }
+        report.warnings.extend(not_redirected);
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> Vec<LinkRule> {
+        builtin()
+    }
+
+    #[test]
+    fn test_builtin_rules() {
+        let r = rules();
+        let ct = r.iter().find(|r| r.id == "ct-memcmp").unwrap();
+        assert_eq!(ct.action, Action::Replace);
+        assert_eq!(ct.ldflags.as_deref().unwrap(), ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq"]);
+        assert!(ct.oracle.is_some());
+        let d = r.iter().find(|r| r.id == "audit-unbounded-copy").unwrap();
+        assert!(d.oracle.is_none() && d.source.is_none() && d.ldflags.is_none());
+    }
+
+    /// Every file of swarog/rules/link is compiled in.
+    #[test]
+    fn test_every_rule_file_is_compiled_in() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swarog/rules/link");
+        let mut on_disk = Vec::new();
+        for sub in ["", "src", "oracle"] {
+            for e in std::fs::read_dir(dir.join(sub)).unwrap().flatten() {
+                if e.path().is_file() {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    on_disk.push(if sub.is_empty() { n } else { format!("{}/{}", sub, n) });
+                }
+            }
+        }
+        on_disk.sort();
+        let mut listed: Vec<String> = RULE_FILES.iter().chain(RULE_SOURCES).map(|(n, _)| n.to_string()).collect();
+        listed.sort();
+        assert_eq!(on_disk, listed);
+    }
+
+    /// The server applies the rules exactly as `automagicon.py link` compiles them.
+    #[test]
+    fn test_same_plan_as_automagicon_py() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let files: Vec<String> = RULE_FILES.iter().map(|(n, _)| root.join("swarog/rules/link").join(n).to_string_lossy().to_string()).collect();
+        let out = std::process::Command::new("python3").arg("-I").arg(root.join("swarog/tools/automagicon/automagicon.py")).arg("link").args(&files).output().expect("python3");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let py: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rs = serde_json::json!({ "format": "automagicon-link", "version": 0, "rules": rules() });
+        assert_eq!(py, rs);
+    }
+
+    fn file(rule: &str) -> String {
+        format!("{{\"format\": \"automagicon\", \"version\": 0, \"rules\": [{}]}}", rule)
+    }
+    const WHEN: &str = r#""when": {"targets": ["x86_64-unknown-linux-gnu"], "languages": ["c"], "libc": "glibc"}"#;
+
+    #[test]
+    fn test_load_refuses() {
+        let srcs = [("src/y.c", "int __wrap_foo(void) {}"), ("oracle/d.c", "")];
+        let ok = format!(r#"{{"id": "x", "layer": "link", "match": {{"symbols": ["foo"]}}, {}, "action": "replace",
+            "replace": {{"method": "wrap", "source": "src/y.c"}}, "oracle": {{"driver": "cmp3", "source": "oracle/d.c", "checks": [{{"symbol": "foo", "compare": "sign"}}]}}}}"#, WHEN);
+        assert!(load(&[("t", &file(&ok))], &srcs).is_ok());
+        let bad = |from: &str, to: &str, want: &str| {
+            let t = file(&ok.replace(from, to));
+            let e = load(&[("t", &t)], &srcs).expect_err(to);
+            assert!(e.contains(want), "{}: {}", to, e);
+        };
+        bad("\"wrap\"", "\"defsym\"", "not implemented");
+        bad("src/y.c\"}", "src/y.c\", \"cflags\": [\"-O3\"]}", "replace.cflags");
+        bad("\"symbols\": [\"foo\"]", "\"symbols\": [\"foo\", \"bar\"]", "does not define __wrap_bar");
+        bad("\"compare\": \"sign\"", "\"compare\": \"close\"", "unknown variant");
+        bad("\"action\": \"replace\"", "\"action\": \"detect\"", "has no replace and no oracle");
+        bad(", \"oracle\"", ", \"oracl\"", "unknown field");
+        bad("src/y.c\"}", "src/z.c\"}", "file src/z.c not found");
+        // a detect rule is never given flags or files
+        let d = format!(r#"{{"id": "d", "layer": "link", "match": {{"symbols": ["gets"]}}, {}, "action": "detect", "reason": "r"}}"#, WHEN);
+        let r = load(&[("t", &file(&d))], &srcs).unwrap();
+        assert!(r[0].ldflags.is_none() && r[0].cflags.is_none() && r[0].source.is_none());
+        assert!(load(&[("t", &file(&d.replace(", \"reason\": \"r\"", "")))], &srcs).unwrap_err().contains("needs a reason"));
+        assert!(load(&[("t", &file(&format!("{}, {}", ok, ok.replace("\"x\"", "\"y\""))))], &srcs).unwrap_err().contains("already replaced"));
+    }
+
+    #[test]
+    fn test_policy() {
+        let r = rules();
+        assert_eq!(parse_policy("", &r).unwrap(), None);
+        assert_eq!(parse_policy("[swarog_ext]\n", &r).unwrap(), None);
+        assert_eq!(parse_policy("[swarog_ext]\nlink = []\n", &r).unwrap(), None);
+        let p = parse_policy("[swarog_ext]\nlink = [\"ct-memcmp\", \"audit-unbounded-copy\"]\n", &r).unwrap().unwrap();
+        assert_eq!(p.link, ["ct-memcmp", "audit-unbounded-copy"]);
+        assert_eq!(p.on_unredirected, OnUnredirected::Error);
+        let w = parse_policy("[swarog_ext]\nlink = [\"ct-memcmp\"]\non_unredirected = \"warn\"\n", &r).unwrap().unwrap();
+        assert_eq!(w.on_unredirected, OnUnredirected::Warn);
+        for (t, want) in [
+            ("link = [\"nope\"]", "unknown rule \"nope\" (known: ct-memcmp, audit-unbounded-copy)"),
+            ("link = [\"ct-memcmp\", \"ct-memcmp\"]", "listed twice"),
+            ("link = [\"ct-memcmp\"]\non_unredirected = \"ignore\"", "on_unredirected: expected"),
+            ("on_unredirected = \"warn\"", "needs link rules"),
+            ("link = \"ct-memcmp\"", "invalid type"),
+            ("ir = [\"x\"]", "unknown field"),
+        ] {
+            let e = parse_policy(&format!("[swarog_ext]\n{}\n", t), &r).unwrap_err();
+            assert!(e.starts_with("KV-B0009") && e.contains(want), "{}: {}", t, e);
+        }
+    }
+
+    #[test]
+    fn test_plan_conditions() {
+        let r = rules();
+        let p = parse_policy("[swarog_ext]\nlink = [\"ct-memcmp\", \"audit-unbounded-copy\"]\n", &r).unwrap().unwrap();
+        assert!(plan(p.clone(), &r, true, None, true).is_ok());
+        assert!(plan(p.clone(), &r, true, Some("x86_64-unknown-linux-gnu"), true).is_ok());
+        assert!(plan(p.clone(), &r, false, None, true).unwrap_err().contains("C/C++ builds only"));
+        assert!(plan(p.clone(), &r, true, Some("i686-unknown-linux-gnu"), true).unwrap_err().contains("does not apply to the target"));
+        assert!(plan(p, &r, true, None, false).unwrap_err().contains("Firecracker"));
+    }
+
+    #[test]
+    fn test_flags_and_guest_files() {
+        let r = rules();
+        let p = parse_policy("[swarog_ext]\nlink = [\"audit-unbounded-copy\", \"ct-memcmp\"]\n", &r).unwrap().unwrap();
+        let pl = plan(p, &r, true, None, true).unwrap();
+        let (c, l) = pl.build_flags();
+        assert_eq!(c, ["-fno-builtin-memcmp", "-fno-builtin-bcmp"]);
+        assert_eq!(l, ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq", "/run/in/koval-ext/xl-1.o"]);
+        let f: BTreeMap<String, Vec<u8>> = pl.ctl_files().into_iter().collect();
+        assert_eq!(f["xl-rules"], b"1\0");
+        assert_eq!(f["xl-checks"], b"1\0memcmp\0cmp3\x001\0bcmp\0cmp3\x001\0__memcmpeq\0cmp3\0");
+        assert!(String::from_utf8_lossy(&f["xl-1.c"]).contains("__wrap_memcmp"));
+        assert!(f.contains_key("xl-1-oracle.c") && f.contains_key("xl-cases-cmp3.bin"));
+        assert!(!f.contains_key("xl-0.c"), "a detect rule has no replacement");
+        assert!(String::from_utf8_lossy(&f["xl-symbols"]).contains("strcpy\0"));
+        // Only detect rules: no flags at all.
+        let d = plan(parse_policy("[swarog_ext]\nlink = [\"audit-unbounded-copy\"]\n", &r).unwrap().unwrap(), &r, true, None, true).unwrap();
+        assert_eq!(d.build_flags(), (vec![], vec![]));
+        assert_eq!(d.ctl_files().iter().find(|(n, _)| n == "xl-rules").unwrap().1, b"");
+        // The cache text names the rules and changes with the policy.
+        assert_ne!(pl.cache_string(), d.cache_string());
+        assert!(pl.cache_string().contains(&r[0].source.as_ref().unwrap().sha256));
+    }
+
+    #[test]
+    fn test_cases_and_reference() {
+        let c = cmp3_cases();
+        assert!(c.len() > 3000, "{}", c.len());
+        assert_eq!(c, cmp3_cases(), "deterministic");
+        assert!(c.iter().all(|x| x.a.len() == x.b.len() && x.off_a < 16 && x.off_b < 16));
+        let bytes = cmp3_encode(&c);
+        assert_eq!(&bytes[..4], b"KXC1");
+        assert!(bytes.len() < 4 << 20);
+        let case = |a: &[u8], b: &[u8]| Case { a: a.to_vec(), b: b.to_vec(), off_a: 0, off_b: 0 };
+        assert_eq!(cmp3_reference(&case(b"\x80", b"\x7f")), 1, "unsigned bytes");
+        assert_eq!(cmp3_reference(&case(b"\x00\xff", b"\x01\x00")), -1, "the first difference counts");
+        assert_eq!(cmp3_reference(&case(b"", b"")), 0);
+        // Both signs, equal buffers, high bytes and all lengths are covered.
+        assert!(c.iter().any(|x| cmp3_reference(x) > 0) && c.iter().any(|x| cmp3_reference(x) < 0) && c.iter().any(|x| cmp3_reference(x) == 0));
+        assert!(c.iter().any(|x| x.a.len() == 65536));
+    }
+
+    fn results(c: &[Case], f: impl Fn(&Case) -> (i32, i32)) -> String {
+        c.iter().map(|x| { let (a, b) = f(x); format!("{} {}\n", a, b) }).collect()
+    }
+
+    #[test]
+    fn test_judge() {
+        let c = cmp3_cases();
+        let good = results(&c, |x| (cmp3_reference(x), cmp3_reference(x).signum() * 3));
+        assert_eq!(judge_cmp3(&c, Compare::Sign, &good).0, "pass");
+        assert_eq!(judge_cmp3(&c, Compare::Zero, &good).0, "pass");
+        assert_eq!(judge_cmp3(&c, Compare::Exact, &good).0, "mismatch", "values differ");
+        // A replacement that compares signed bytes: caught.
+        let signed = results(&c, |x| {
+            let y = x.a.iter().zip(&x.b).find(|(p, q)| p != q).map_or(0, |(p, q)| *p as i8 as i32 - *q as i8 as i32);
+            (cmp3_reference(x), y)
+        });
+        let (v, d) = judge_cmp3(&c, Compare::Sign, &signed);
+        assert_eq!(v, "mismatch");
+        assert!(d.unwrap().contains("reference"));
+        // One that looks only at the last difference: caught.
+        let last = results(&c, |x| (cmp3_reference(x), x.a.iter().zip(&x.b).rev().find(|(p, q)| p != q).map_or(0, |(p, q)| *p as i32 - *q as i32)));
+        assert_eq!(judge_cmp3(&c, Compare::Sign, &last).0, "mismatch");
+        // Always "equal": caught even under zero.
+        assert_eq!(judge_cmp3(&c, Compare::Zero, &results(&c, |x| (cmp3_reference(x), 0))).0, "mismatch");
+        // A wrong library, missing or malformed lines: no verdict.
+        assert_eq!(judge_cmp3(&c, Compare::Sign, &results(&c, |_| (0, 0))).0, "no_verdict");
+        assert_eq!(judge_cmp3(&c, Compare::Sign, "0 0\n").0, "no_verdict");
+        let mut bad = good.clone();
+        bad.insert_str(0, "x");
+        assert_eq!(judge_cmp3(&c, Compare::Sign, &bad).0, "no_verdict");
+    }
+
+    #[test]
+    fn test_libs_parse() {
+        let syms = vec!["memcmp".to_string()];
+        let l = parse_libs("prog\tlibstdc++.so.6\tmemcmp\n", &syms).unwrap();
+        assert_eq!(l[0].1.library, "libstdc++.so.6");
+        for t in ["prog\tlib\tstrcpy\n", "prog\t/lib/x\tmemcmp\n", "a\tb\n", "prog\tlib\tmemcmp\textra\n"] {
+            assert!(parse_libs(t, &syms).is_err(), "{:?}", t);
+        }
+    }
+}

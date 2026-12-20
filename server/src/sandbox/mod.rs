@@ -33,6 +33,7 @@ const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh
 const GUEST_BUILD_RUST: &str = include_str!("../../../deploy/firecracker/guest-build-rust.sh");
 const GUEST_BUILD_C: &str = include_str!("../../../deploy/firecracker/guest-build-c.sh");
 const GUEST_TIME_TRAVEL: &str = include_str!("../../../deploy/firecracker/guest-time-travel.sh");
+const GUEST_EXT_LINK: &str = include_str!("../../../deploy/firecracker/guest-ext-link.sh");
 const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
@@ -215,6 +216,10 @@ pub struct VmBuild<'a> {
     /// `[time_travel]`: after a successful build the guest runs the program
     /// at the real time and at each instant (`guest-time-travel.sh`).
     pub time_travel: Option<&'a crate::timetravel::Policy>,
+    /// `[swarog_ext] link`: the guest compiles the replacements and runs the
+    /// oracles before the build, and lists library uses after it
+    /// (`guest-ext-link.sh`). C/C++ only.
+    pub ext_link: Option<&'a crate::extlink::Plan>,
 }
 
 /// `MAX_TIMEOUT` of `koval-jail`, which refuses longer runs.
@@ -223,23 +228,37 @@ const HELPER_MAX_TIMEOUT: u64 = 7200;
 /// Time limit of the whole VM run: the build limit plus the time-travel
 /// runs. The addition never goes beyond what the jail helper accepts; a build
 /// limit already above that is passed on unchanged.
-fn launch_timeout(build_secs: u64, tt: Option<&crate::timetravel::Policy>) -> u64 {
+fn launch_timeout(build_secs: u64, tt: Option<&crate::timetravel::Policy>, ext_link: bool) -> u64 {
     let base = build_secs.max(30);
-    match tt {
-        Some(p) => (base + p.extra_timeout_secs()).min(HELPER_MAX_TIMEOUT.max(base)),
-        None => base,
+    let extra = tt.map_or(0, |p| p.extra_timeout_secs()) + if ext_link { crate::extlink::EXTRA_TIMEOUT_SECS } else { 0 };
+    if extra == 0 {
+        return base;
     }
+    (base + extra).min(HELPER_MAX_TIMEOUT.max(base))
 }
 
-/// The control-disk command: the build script, then (only after a
-/// successful build) the time-travel script, whose own status is ignored so
-/// that the recorded exit status is always the build's.
-fn guest_cmd(time_travel: bool) -> &'static [u8] {
-    if time_travel {
-        b"/bin/bash /run/ctl/build.sh || exit $?; /bin/bash /run/ctl/time-travel.sh; exit 0"
-    } else {
-        b"exec /bin/bash /run/ctl/build.sh"
+/// The control-disk command: with link rules first their preparation (whose
+/// failure stops the run), then the build script, then (only after a
+/// successful build) the link rules' library list and the time-travel
+/// script, whose own statuses are ignored so that the recorded exit status is
+/// always the build's.
+fn guest_cmd(time_travel: bool, ext_link: bool) -> Vec<u8> {
+    if !time_travel && !ext_link {
+        return b"exec /bin/bash /run/ctl/build.sh".to_vec();
     }
+    let mut c = String::new();
+    if ext_link {
+        c.push_str("/bin/bash /run/ctl/ext-link.sh prepare || exit $?; ");
+    }
+    c.push_str("/bin/bash /run/ctl/build.sh || exit $?; ");
+    if ext_link {
+        c.push_str("/bin/bash /run/ctl/ext-link.sh libs; ");
+    }
+    if time_travel {
+        c.push_str("/bin/bash /run/ctl/time-travel.sh; ");
+    }
+    c.push_str("exit 0");
+    c.into_bytes()
 }
 
 /// Result of a VM run: the extracted outputs and the guest's report.
@@ -374,7 +393,16 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         }
         .as_bytes(),
     )?;
-    write("cmd", guest_cmd(b.time_travel.is_some()))?;
+    write("cmd", &guest_cmd(b.time_travel.is_some(), b.ext_link.is_some()))?;
+    if let Some(x) = b.ext_link {
+        if b.guest != Guest::C {
+            return Err("SWARog Ext link rules apply to C/C++ builds only".to_string());
+        }
+        write("ext-link.sh", GUEST_EXT_LINK.as_bytes())?;
+        for (name, data) in x.ctl_files() {
+            write(&name, &data)?;
+        }
+    }
     if let Some(tt) = b.time_travel {
         write("time-travel.sh", GUEST_TIME_TRAVEL.as_bytes())?;
         write("tt-spec", &nul_join(tt.guest_spec())?)?;
@@ -429,7 +457,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     }
 
     // 4. Boot.
-    let launch_timeout = launch_timeout(b.timeout_secs, b.time_travel);
+    let launch_timeout = launch_timeout(b.timeout_secs, b.time_travel, b.ext_link.is_some());
     match cfg.mode {
         Mode::Jail => launch_jail(cfg, b.job_id, job_dir, launch_timeout)?,
         Mode::DirectDev => launch_direct(cfg, job_dir, launch_timeout)?,
@@ -592,19 +620,29 @@ mod tests {
         let small = parse("[time_travel]\nrun = [\"x\"]\n");
         let at: Vec<String> = (40..48).map(|y| format!("\"20{}-01-01T00:00:00Z\"", y)).collect();
         let big = parse(&format!("[time_travel]\nrun = [\"x\"]\nat = [{}]\ntimeout_secs = 600\n", at.join(",")));
-        assert_eq!(launch_timeout(3600, None), 3600);
-        assert_eq!(launch_timeout(5, None), 30);
-        assert_eq!(launch_timeout(3600, Some(&small)), 3600 + 3 * 75);
-        assert_eq!(launch_timeout(3600, Some(&big)), HELPER_MAX_TIMEOUT);
-        assert_eq!(launch_timeout(9000, Some(&big)), 9000);
+        assert_eq!(launch_timeout(3600, None, false), 3600);
+        assert_eq!(launch_timeout(5, None, false), 30);
+        assert_eq!(launch_timeout(3600, Some(&small), false), 3600 + 3 * 75);
+        assert_eq!(launch_timeout(3600, Some(&small), true), 3600 + 3 * 75 + crate::extlink::EXTRA_TIMEOUT_SECS);
+        assert_eq!(launch_timeout(3600, None, true), 3600 + crate::extlink::EXTRA_TIMEOUT_SECS);
+        assert_eq!(launch_timeout(3600, Some(&big), false), HELPER_MAX_TIMEOUT);
+        assert_eq!(launch_timeout(9000, Some(&big), true), 9000);
     }
 
     #[test]
     fn test_guest_cmd_keeps_the_build_status() {
-        assert_eq!(guest_cmd(false), b"exec /bin/bash /run/ctl/build.sh");
-        let c = String::from_utf8_lossy(guest_cmd(true)).to_string();
+        assert_eq!(guest_cmd(false, false), b"exec /bin/bash /run/ctl/build.sh");
+        let c = String::from_utf8_lossy(&guest_cmd(true, false)).to_string();
         assert!(c.starts_with("/bin/bash /run/ctl/build.sh || exit $?;"), "{}", c);
         assert!(c.ends_with("exit 0"), "{}", c);
+        // Link rules: prepared before the build (a failure stops the run),
+        // libraries listed after a successful build, before the time travel.
+        let c = String::from_utf8_lossy(&guest_cmd(true, true)).to_string();
+        assert_eq!(
+            c,
+            "/bin/bash /run/ctl/ext-link.sh prepare || exit $?; /bin/bash /run/ctl/build.sh || exit $?; \
+             /bin/bash /run/ctl/ext-link.sh libs; /bin/bash /run/ctl/time-travel.sh; exit 0"
+        );
     }
 
     /// The guest script with a fake `date` on PATH (no root, no VM): checks
@@ -764,6 +802,7 @@ mod tests {
                 target: None,
                 timeout_secs: 300,
                 time_travel: None,
+                ext_link: None,
             }
         }
 
@@ -873,6 +912,7 @@ mod tests {
                 target: None,
                 timeout_secs: 600,
                 time_travel: Some(&tt),
+                ext_link: None,
             },
         )
         .expect("vm build");
