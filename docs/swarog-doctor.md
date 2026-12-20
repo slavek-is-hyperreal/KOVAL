@@ -214,6 +214,19 @@ The server's host scan does not use the guard states yet; until it does,
 CPUID-guarded code still needs `[[swarog.exception]]`
 ([koval-toml.md](koval-toml.md)).
 
+How the exceptions can be retired (not done in this step): the host scan
+calls `analyze` on each scanned file (it already shares `isa`), counts only
+sites that are not `guarded` as violations, and records the `cpuid_branch`
+evidence of the others in `build_metadata.swarog` where `exceptions` are
+recorded today. `wrong_feature_test` findings stay errors whatever the
+exceptions say. An exception that then covers nothing is reported as stale
+(a warning first, an error once every project has removed its own), and the
+`[[swarog.exception]]` key is removed one release later. Sites that level 2
+cannot prove (dispatch tables, flags in heap objects, exported flags such as
+OpenSSL's) keep needing an exception or an SDE run, so the key is retired
+only for the cases the doctor proves, which must be decided per project with
+the numbers in hand.
+
 ## Output
 
 Human text by default (`--verbose` lists every function, guarded ones
