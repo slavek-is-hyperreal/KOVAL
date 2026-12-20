@@ -1,0 +1,11 @@
+[package]
+name = "koval-swarog-helpers"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Hard SWARog lowerings in Rust, compiled to LLVM bitcode and embedded in the pass plugin"
+
+# No dependencies and no build script: the plugin build compiles src/lib.rs with
+# rustc alone (swarog/docs/helpers.md). Cargo is used for the tests and clippy.
+[dependencies]

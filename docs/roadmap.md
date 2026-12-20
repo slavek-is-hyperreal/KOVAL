@@ -170,7 +170,7 @@ The current version of each decision; the date is when it was last changed.
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
 
-Status (2026-12-19, branch `pq-provenance`, not merged): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
+Status (2026-12-19, merged into dev, not deployed): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
 
 ### Build identity note in binaries (`.note.koval`)
 
@@ -282,7 +282,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
      (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
      expiry) until `swarog doctor` recognises CPUID guards.
-5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. Rust bitcode helpers per LLVM major and the generated intrinsic × rung × LLVM support matrix, first used for the hard work packages.
+5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
 6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
 
 

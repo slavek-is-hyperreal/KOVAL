@@ -1033,6 +1033,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "koval-swarog-helpers"
+version = "0.1.0"
+
+[[package]]
 name = "koval-swarog-rustc"
 version = "0.1.0"
 

@@ -8,6 +8,7 @@ members = [
     "server",
     "cli",
     "doctor",
+    "swarog/helpers",
     "swarog/rustc-wrapper",
 ]
 

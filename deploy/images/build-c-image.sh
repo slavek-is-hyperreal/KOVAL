@@ -103,6 +103,9 @@ if [ -f "$TARFILTER" ]; then ln -sfn "$TARFILTER" "$SHIM/mmtarfilter"; fi
 export PATH=$SHIM:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 PKGS=bash,coreutils,tar,gzip,xz-utils,ca-certificates,git,build-essential,pkg-config,clang,lld,llvm,cmake
 PKGS+=,clang-19,llvm-19-dev,python3
+# rustc compiles SWARog's bitcode helpers (swarog/docs/helpers.md). Debian 13's rustc uses the libllvm19
+# package itself, so the bitcode comes from the plugin's own LLVM. Build-only: the hook below purges it.
+BUILD_PKGS=rustc
 [ -z "${EXTRA_PACKAGES:-}" ] || PKGS+=,$EXTRA_PACKAGES
 CHROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Hook scripts run by mmdebstrap with the rootfs as $1 (inside the user namespace).
@@ -120,7 +123,7 @@ tar -xf "\$R/tmp/fixture.tar" -C "\$R/tmp/swb"
 chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   cd /tmp/swb
   cmake -S swarog -B build -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release \
-        -DSWAROG_COMMIT=$COMMIT > cmake.log
+        -DSWAROG_HELPER_RUSTC=/usr/bin/rustc -DSWAROG_COMMIT=$COMMIT > cmake.log
   cmake --build build -j2 > build.log
   install -D -m 644 build/SWARogLower-llvm19.so /usr/lib/koval/swarog/SWARogLower-llvm19.so
   # smoke test: the AVX2 fixture kernel through the wrapper for Ivy Bridge, -O0 and -O2
@@ -138,19 +141,27 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
     tail -3 ctest.log
   fi
 '
+# The plugin holds the bitcode; the image must not offer a Rust toolchain it does not declare.
+helper=\$(sed -n 's/^const char HelperCompiler\[\] = "\(.*\)";/\1/p' "\$R/tmp/swb/build/generated/SWARogHelpers.inc")
+case "\$helper" in *", LLVM 19."*) ;; *) echo "the helpers were not built with LLVM 19: '\$helper'" >&2; exit 1;; esac
+rust=\$(dpkg-query --admindir="\$R/var/lib/dpkg" -W -f '\${source:Package} \${Package}\n' | sed -n 's/^rustc //p')
+chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp DEBIAN_FRONTEND=noninteractive dpkg --purge \$rust
+chroot "\$R" env -i PATH=$CHROOT_PATH dpkg --audit > "\$R/tmp/swb/audit.txt"
+[ ! -s "\$R/tmp/swb/audit.txt" ] || { cat "\$R/tmp/swb/audit.txt" >&2; exit 1; }
+[ ! -e "\$R/usr/bin/rustc" ] && [ ! -e "\$R/usr/lib/rustlib" ] || { echo "rustc is still in the image" >&2; exit 1; }
 v=\$(chroot "\$R" /usr/bin/clang-19 --version | sed -n "s/.*clang version \\([0-9.]*\\).*/\\1/p" | head -1)
 sha=\$(sha256sum "\$R/usr/lib/koval/swarog/SWARogLower-llvm19.so" | cut -d" " -f1)
 smoke="cmake-avx2 kernel for ivybridge at -O0 and -O2: 0 instructions outside ivb (check-isa.sh)"
 [ "$SWAROG_CTEST" = 1 ] && smoke="\$smoke; ctest without SDE (no mutation test): \$(tail -3 "\$R/tmp/swb/ctest.log" | grep -o "[0-9]*% tests passed.*" || true)"
 ver=\$(sed -n 's/^#define SWAROG_VERSION "\\(.*\\)"/\\1/p' "\$R/tmp/swb/swarog/lib/SWARogLower.cpp")
-printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
-  "\$ver" "$COMMIT" "$SRC_SHA" "\$v" "$LLVM_PKG_VERSION" "\$sha" "\$smoke" > "\$R/etc/koval/swarog.json"
+printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "helper_compiler": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
+  "\$ver" "$COMMIT" "$SRC_SHA" "\$v" "$LLVM_PKG_VERSION" "\$helper" "\$sha" "\$smoke" > "\$R/etc/koval/swarog.json"
 rm -r "\$R/tmp/swb" "\$R/tmp/swarog-src.tar" "\$R/tmp/fixture.tar"
 HOOK
 chmod 755 "$STAGE/hook-swarog.sh"
 
 rm -f "$OUT.tar"
-perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYS_OUT" --include="$PKGS" \
+perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYS_OUT" --include="$PKGS,$BUILD_PKGS" \
   --aptopt='Acquire::Languages "none"' \
   --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/doc/*' \
   --dpkgopt='path-include=/usr/share/doc/*/copyright' --dpkgopt='path-exclude=/usr/share/info/*' \

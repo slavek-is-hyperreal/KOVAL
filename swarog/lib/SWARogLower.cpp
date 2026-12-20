@@ -27,6 +27,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
@@ -36,6 +37,7 @@
 #include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/Linker/IRMover.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
@@ -146,6 +148,12 @@ static cl::opt<bool> OptListTable(
     "swarog-list-table",
     cl::desc("Print the key of every lowering-table entry and exit"),
     cl::init(false));
+static cl::opt<bool> OptListCells(
+    "swarog-list-cells",
+    cl::desc("Print what the pass does with every intrinsic on the target CPU (input of the "
+             "support matrix, tools/automagicon/matrix.py) and exit: 'swarog-target: <cpu> "
+             "<features>', then 'swarog-cell: <name> <rule> <feature spec> <decision>'"),
+    cl::init(false));
 static cl::opt<unsigned> OptDbgCrcPoly(
     "swarog-debug-crc-poly", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: CRC32C polynomial (default 0x82F63B78)"),
@@ -186,7 +194,6 @@ static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 no NaN fix-up (plain llvm.fma, the old behaviour), "
              "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN, "
-             "5 exact-FMA helper without the sticky bit (double-rounding style error), "
              "6 f32 round-to-odd FMA without the odd fix-up, 7 f32 round-to-odd FMA with "
              "TwoSum missing its (c - bb) term, 8 f32 round-to-odd fix-up "
              "as 'bits | 1' instead of a step towards the error"),
@@ -210,6 +217,10 @@ static cl::opt<std::string> OptDbgDropRule(
     "swarog-debug-drop-rule", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: remove the rule with this id"),
     cl::init(""));
+static cl::opt<bool> OptDbgKeepHelperAttrs(
+    "swarog-debug-keep-helper-attributes", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: link bitcode helpers with the attributes rustc gave them"),
+    cl::init(false));
 static cl::opt<bool> OptStripFeatures(
     "swarog-strip-features",
     cl::desc("Rewrite target-cpu/target-features of every function"),
@@ -420,10 +431,12 @@ struct Rule {
   Action A;
   const char *Feature;       // feature spec that makes the intrinsic legal ("" = always)
   const char *NarrowFeature; // instead of Feature for 128/256-bit forms, or null
-  const char *(*OperandFeature)(const CallInst &); // one more feature by operand, or null
+  // One more feature by operand, or null. For a null call: the feature it may ask for.
+  const char *(*OperandFeature)(const CallInst *);
   const char *Key;    // opt-in key ("" = none)
   const char *Reason; // Error, or what the opt-in costs
   Value *(*Fn)(Ctx &);
+  const char *Helpers; // bitcode helpers the lowering may link, "a,b" ("" = none)
 };
 
 bool allowedKey(StringRef Key) {
@@ -485,8 +498,10 @@ std::string featureOf(StringRef Name, const Rule *R) {
 // requires_operand: the SSE cmpps/cmppd/cmpss/cmpsd encodings take a 3-bit predicate;
 // predicates 8..31 exist only in the VEX encoding (SDM Vol. 2A CMPPS, Table 3-1), so
 // they need AVX. Without AVX the backend silently used imm[2:0] (EQ_UQ became EQ_OQ, ...).
-const char *sseCmpPredicate(const CallInst &CI) {
-  auto *C = dyn_cast<ConstantInt>(CI.getArgOperand(2));
+const char *sseCmpPredicate(const CallInst *CI) {
+  if (!CI)
+    return "avx";
+  auto *C = dyn_cast<ConstantInt>(CI->getArgOperand(2));
   if (OptDbgFpMut == 2)
     return "";
   return !C || (C->getZExtValue() & 0x18) ? "avx" : "";
@@ -939,7 +954,7 @@ Value *lowerGather(Ctx &X) {
 // of the intrinsic definition). The hardware result for two NaN multiplicands also
 // depends on which 132/213/231 form the compiler picked (it may swap a and b), so
 // native code itself is not stable there; see docs/fixes-2026-12.md.
-// The value for non-NaN inputs is computed exactly in integers (fmaSoftHelper), so
+// The value for non-NaN inputs is computed exactly (fmaSoft), so
 // no libm fmaf/fma is needed (freestanding builds link). Negations written as fneg on an operand (clang and Rust
 // express fmsub/fnmadd/fnmsub that way, the backend folds them into vfmsub/...) are
 // taken as part of the instruction, so a NaN operand keeps its sign.
@@ -964,119 +979,62 @@ Value *stripFNeg(IRBuilder<> &B, Value *V, bool &Neg) {
   }
 }
 
-// Exact fused multiply-add of one float/double element, in integers (i128), round to
-// nearest even: no libm (fmaf/fma would be missing in a freestanding build) and no
-// dependence on the x87 precision. Finite inputs: value = m * 2^E with an integer
-// significand m; the product is exact in 106 bits; both terms are normalized to bit
-// 125, the smaller one shifted right with a sticky bit (its 20+ zero low bits and the
-// 70+ guard bits below the result's 53 make one sticky bit enough), added, normalized
-// to bit 127 and rounded once (denormal results: extra right shift; overflow: inf).
-// Non-finite inputs: inf/NaN arithmetic of the plain operations (the caller replaces
-// every NaN by the instruction's NaN rule).
-Function *fmaSoftHelper(Module &M, Type *FT) {
-  bool F64 = FT->isDoubleTy();
-  std::string Name = F64 ? "swarog.fma.f64" : "swarog.fma.f32";
-  if (Function *F = M.getFunction(Name))
+// ---- bitcode helpers (helpers/, docs/helpers.md) ------------------------------
+// HelperBitcode: helpers/src compiled by rustc when the plugin was built.
+#include "SWARogHelpers.inc"
+
+// The helper Name of the current rule as function "swarog.<Name with '.' for '_'>" of the
+// module; linked from the embedded bitcode on first use. The program's module gets an
+// internal function without any attribute of the Rust build (target-cpu, probe-stack, ...):
+// like every function it then takes the CPU and features of the target (rewriteAttributes).
+// IRMover and not Linker: the statically linked opt 19 and 23 do not export Linker.
+Function *bitcodeHelper(Ctx &X, StringRef Name) {
+  auto Fatal = [&](const Twine &Why) {
+    report_fatal_error("swarog: helper " + Name + ": " + Why, /*gen_crash_diag=*/false);
+  };
+  if (!llvm::is_contained(llvm::split(X.R.Helpers, ','), Name))
+    Fatal(Twine("not named by rule ") + X.R.Id);
+  std::string As = "swarog." + Name.str();
+  std::replace(As.begin(), As.end(), '_', '.');
+  if (Function *F = X.M.getFunction(As))
     return F;
-  LLVMContext &C = M.getContext();
-  Function *F = Function::Create(FunctionType::get(FT, {FT, FT, FT}, false),
-                                 GlobalValue::InternalLinkage, Name, M);
-  F->addFnAttr(Attribute::NoUnwind);
-  F->setDoesNotAccessMemory();
-  IRBuilder<> B(BasicBlock::Create(C, "entry", F));
-  const unsigned W = F64 ? 64 : 32, MB = F64 ? 52 : 23, P = MB + 1;
-  const int Bias = F64 ? 1023 : 127, EMax = F64 ? 2047 : 255;
-  Type *IW = B.getIntNTy(W), *I128 = B.getIntNTy(128), *I32 = B.getInt32Ty();
-  auto K = [&](Type *T, uint64_t V) { return ConstantInt::get(T, V); };
-  auto KS = [&](int64_t V) { return ConstantInt::getSigned(I32, V); };
-  Value *A = F->getArg(0), *Bv = F->getArg(1), *Cv = F->getArg(2);
-  struct Dec { Value *S, *M, *E, *Fin; };
-  auto Decode = [&](Value *X) {
-    Value *U = B.CreateBitCast(X, IW);
-    Value *Ex = B.CreateTrunc(B.CreateLShr(U, K(IW, MB)), I32);
-    Ex = B.CreateAnd(Ex, K(I32, EMax));
-    Value *Fr = B.CreateAnd(U, K(IW, (uint64_t(1) << MB) - 1));
-    Value *EZ = B.CreateICmpEQ(Ex, K(I32, 0));
-    Value *Mi = B.CreateSelect(EZ, Fr, B.CreateOr(Fr, K(IW, uint64_t(1) << MB)));
-    Value *E = B.CreateSub(B.CreateSelect(EZ, K(I32, 1), Ex), KS(Bias + MB));
-    return Dec{B.CreateTrunc(B.CreateLShr(U, K(IW, W - 1)), B.getInt1Ty()),
-               B.CreateZExt(Mi, I128), E, B.CreateICmpNE(Ex, K(I32, EMax))};
-  };
-  Dec DA = Decode(A), DB = Decode(Bv), DC = Decode(Cv);
-  Value *Sp = B.CreateXor(DA.S, DB.S), *Sc = DC.S;
-  Value *Mp = B.CreateMul(DA.M, DB.M), *Ep = B.CreateAdd(DA.E, DB.E);
-  auto Ctlz = [&](Value *V) {
-    return B.CreateTrunc(B.CreateBinaryIntrinsic(Intrinsic::ctlz, V, B.getFalse()), I32);
-  };
-  // normalize to bit 125 (a zero term: N = 0, exponent far below the other term)
-  auto Norm = [&](Value *Mv, Value *E, Value *&N, Value *&X) {
-    Value *Sh = B.CreateSub(Ctlz(Mv), KS(2));
-    Value *Z = B.CreateICmpEQ(Mv, K(I128, 0));
-    Sh = B.CreateSelect(Z, KS(0), Sh);
-    N = B.CreateShl(Mv, B.CreateZExt(Sh, I128));
-    X = B.CreateSub(E, Sh);
-  };
-  Value *Np, *Xp, *Nc, *Xc;
-  Norm(Mp, Ep, Np, Xp);
-  Norm(DC.M, DC.E, Nc, Xc);
-  Value *PZ = B.CreateICmpEQ(Mp, K(I128, 0)), *CZ = B.CreateICmpEQ(DC.M, K(I128, 0));
-  Xp = B.CreateSelect(PZ, B.CreateSub(Xc, KS(400)), Xp);
-  Xc = B.CreateSelect(CZ, B.CreateSub(Xp, KS(400)), Xc);
-  Value *PBig = B.CreateICmpSGE(Xp, Xc);
-  Value *Nb = B.CreateSelect(PBig, Np, Nc), *Ns = B.CreateSelect(PBig, Nc, Np);
-  Value *Sb = B.CreateSelect(PBig, Sp, Sc), *Ss = B.CreateSelect(PBig, Sc, Sp);
-  Value *Xb = B.CreateSelect(PBig, Xp, Xc);
-  Value *D = B.CreateSub(Xb, B.CreateSelect(PBig, Xc, Xp)); // >= 0
-  Value *Far = B.CreateICmpSGE(D, KS(127));
-  Value *D128 = B.CreateZExt(B.CreateSelect(Far, KS(127), D), I128);
-  Value *Lost = B.CreateICmpNE(B.CreateAnd(Ns, B.CreateSub(B.CreateShl(K(I128, 1), D128), K(I128, 1))),
-                               K(I128, 0));
-  if (OptDbgFmaMut == 5) // MUTATION TEST ONLY: drop the sticky bit (wrong rounding)
-    Lost = B.getFalse();
-  Value *NsS = B.CreateOr(B.CreateLShr(Ns, D128), B.CreateZExt(Lost, I128));
-  NsS = B.CreateSelect(Far, OptDbgFmaMut == 5 ? K(I128, 0)
-                                               : B.CreateZExt(B.CreateICmpNE(Ns, K(I128, 0)), I128),
-                       NsS);
-  Value *Same = B.CreateICmpEQ(Sb, Ss);
-  Value *BGe = B.CreateICmpUGE(Nb, NsS);
-  Value *S = B.CreateSelect(Same, B.CreateAdd(Nb, NsS),
-                            B.CreateSelect(BGe, B.CreateSub(Nb, NsS), B.CreateSub(NsS, Nb)));
-  Value *Sign = B.CreateSelect(Same, Sb, B.CreateSelect(BGe, Sb, Ss));
-  Value *SZ = B.CreateICmpEQ(S, K(I128, 0));
-  // normalize to bit 127; exponent of the leading bit T = X + 127
-  Value *Lz = B.CreateSelect(SZ, KS(0), Ctlz(S));
-  S = B.CreateShl(S, B.CreateZExt(Lz, I128));
-  Value *Be = B.CreateAdd(B.CreateSub(Xb, Lz), KS(127 + Bias));
-  Value *Den = B.CreateICmpSLT(Be, KS(1));
-  Value *Sh = B.CreateAdd(KS(128 - P), B.CreateSelect(Den, B.CreateSub(KS(1), Be), KS(0)));
-  Be = B.CreateSelect(Den, KS(1), Be);
-  Value *ShC = B.CreateZExt(B.CreateSelect(B.CreateICmpSGT(Sh, KS(127)), KS(127), Sh), I128);
-  Value *Q = B.CreateLShr(S, ShC);
-  Value *Rem = B.CreateAnd(S, B.CreateSub(B.CreateShl(K(I128, 1), ShC), K(I128, 1)));
-  Value *Half = B.CreateShl(K(I128, 1), B.CreateSub(ShC, K(I128, 1)));
-  Value *Up = B.CreateOr(B.CreateICmpUGT(Rem, Half),
-                         B.CreateAnd(B.CreateICmpEQ(Rem, Half),
-                                     B.CreateICmpNE(B.CreateAnd(Q, K(I128, 1)), K(I128, 0))));
-  // shift >= 128: everything is below the smallest denormal's half, except S > 2^127 at 128
-  Value *Sh128 = B.CreateICmpEQ(Sh, KS(128)), *ShHuge = B.CreateICmpSGT(Sh, KS(127));
-  APInt Top = APInt::getOneBitSet(128, 127);
-  Up = B.CreateSelect(ShHuge, B.CreateAnd(Sh128, B.CreateICmpUGT(S, ConstantInt::get(I128, Top))), Up);
-  Q = B.CreateSelect(ShHuge, K(I128, 0), Q);
-  Value *Bits = B.CreateAdd(B.CreateShl(B.CreateZExt(B.CreateSub(Be, KS(1)), IW), K(IW, MB)),
-                            B.CreateAdd(B.CreateTrunc(Q, IW), B.CreateZExt(Up, IW)));
-  Value *Inf = K(IW, uint64_t(EMax) << MB);
-  Bits = B.CreateSelect(B.CreateICmpSGE(Be, KS(EMax)), Inf, Bits);
-  Bits = B.CreateSelect(SZ, K(IW, 0), Bits);
-  Value *SignF = B.CreateSelect(SZ, B.CreateAnd(Sp, Sc), Sign);
-  Bits = B.CreateOr(Bits, B.CreateShl(B.CreateZExt(SignF, IW), K(IW, W - 1)));
-  Value *Fin = B.CreateBitCast(Bits, FT);
-  // non-finite inputs: plain arithmetic gives inf / NaN correctly, except a finite
-  // product that overflows against an infinite addend (the exact result is the addend)
-  Value *AllFin = B.CreateAnd(DA.Fin, B.CreateAnd(DB.Fin, DC.Fin));
-  Value *Plain = B.CreateFAdd(B.CreateFMul(A, Bv), Cv);
-  Value *COnly = B.CreateAnd(B.CreateAnd(DA.Fin, DB.Fin), B.CreateNot(DC.Fin));
-  Plain = B.CreateSelect(COnly, Cv, Plain);
-  B.CreateRet(B.CreateSelect(AllFin, Fin, Plain));
+  StringRef Bytes(reinterpret_cast<const char *>(HelperBitcode), sizeof HelperBitcode);
+  Expected<std::unique_ptr<Module>> Parsed = parseBitcodeFile(MemoryBufferRef(Bytes, "swarog-helpers"), X.C());
+  if (!Parsed)
+    Fatal("cannot read the bitcode: " + toString(Parsed.takeError()));
+  std::unique_ptr<Module> HM = std::move(*Parsed);
+  Function *H = HM->getFunction("swarog_" + Name.str());
+  if (!H || H->isDeclaration())
+    Fatal("not in the bitcode");
+  // The helpers are scalar code without memory access, so they do not depend on the data
+  // layout they were compiled with (x86-64) and also serve 32-bit modules.
+  HM->setDataLayout(X.M.getDataLayout());
+  HM->setTargetTriple(X.M.getTargetTriple());
+  for (const char *MD : {"llvm.module.flags", "llvm.ident"})
+    if (NamedMDNode *N = HM->getNamedMetadata(MD))
+      N->eraseFromParent();
+  if (!HM->global_empty())
+    Fatal("the bitcode has global variables");
+  for (Function &F : *HM) {
+    if (F.isDeclaration()) {
+      if (!F.isIntrinsic() || F.getName().starts_with("llvm.x86."))
+        Fatal("calls " + F.getName());
+      continue;
+    }
+    F.clearMetadata();
+    F.setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+    if (OptDbgKeepHelperAttrs)
+      continue;
+    F.setAttributes(AttributeList());
+    F.addFnAttr(Attribute::NoUnwind);
+    F.setDoesNotAccessMemory();
+  }
+  H->setName(As);
+  IRMover Mover(X.M);
+  if (Error E = Mover.move(std::move(HM), {H}, [](GlobalValue &, IRMover::ValueAdder) {}, false))
+    Fatal("cannot link: " + toString(std::move(E)));
+  Function *F = X.M.getFunction(As);
+  F->setLinkage(GlobalValue::InternalLinkage);
   return F;
 }
 
@@ -1165,7 +1123,7 @@ Value *fmaOdd(IRBuilder<> &B, Module &M, Value *A, Value *Bv, Value *C) {
 }
 
 // Exact f32 implementation: round to odd in double (fast) where the function's
-// effective target has SSE2, else the integer helper. -swarog-fma-impl / $SWAROG_FMA_IMPL
+// effective target has SSE2, else the integer helper (helpers/src/fma.rs, also for f64). -swarog-fma-impl / $SWAROG_FMA_IMPL
 // (int | odd) force one of them (tests, benchmarks).
 bool fmaUseOdd(const TargetInfo &T) {
   std::string Impl = OptFmaImpl;
@@ -1179,11 +1137,13 @@ bool fmaUseOdd(const TargetInfo &T) {
   return T.has("sse2");
 }
 
-Value *fmaSoft(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv, Value *C) {
+Value *fmaSoft(Ctx &X, Value *A, Value *Bv, Value *C) {
+  IRBuilder<> &B = X.B;
   Type *Ty = A->getType();
-  if (Ty->getScalarType()->isFloatTy() && fmaUseOdd(T))
-    return fmaOdd(B, M, A, Bv, C);
-  Function *H = fmaSoftHelper(M, Ty->getScalarType());
+  bool F32 = Ty->getScalarType()->isFloatTy();
+  if (F32 && fmaUseOdd(X.T))
+    return fmaOdd(B, X.M, A, Bv, C);
+  Function *H = bitcodeHelper(X, F32 ? "fma_f32" : "fma_f64");
   if (!Ty->isVectorTy())
     return B.CreateCall(H, {A, Bv, C});
   Value *R = PoisonValue::get(Ty);
@@ -1199,8 +1159,8 @@ Value *fmaSoft(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *
 // Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
 // compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
-Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv, Value *C,
-             bool NegP, ArrayRef<bool> NegC, bool Unfused) {
+Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> NegC, bool Unfused) {
+  IRBuilder<> &B = X.B;
   Type *Ty = A->getType();
   Type *ST = Ty->getScalarType();
   unsigned W = ST->getPrimitiveSizeInBits();
@@ -1223,7 +1183,7 @@ Value *fmaHw(IRBuilder<> &B, Module &M, const TargetInfo &T, Value *A, Value *Bv
   // either: NaN inputs give a NaN, with the bits mulps/addps produce.
   if (Unfused)
     return B.CreateFAdd(B.CreateFMul(An, Bv), Cs);
-  Value *R = fmaSoft(B, M, T, An, Bv, Cs);
+  Value *R = fmaSoft(X, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
   if (OptDbgFmaMut == 4)
@@ -1246,7 +1206,7 @@ Value *lowerFmaGeneric(Ctx &X) {
   Value *A = stripFNeg(X.B, X.arg(0), NA);
   Value *Bv = stripFNeg(X.B, X.arg(1), NB);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
-  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC}, X.variant());
+  return fmaHw(X, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
 // fmaddsub (even elements a*b-c, odd a*b+c); fmsubadd is fmaddsub(a, b, -c) in
@@ -1271,7 +1231,7 @@ Value *lowerFmaAddSub(Ctx &X) {
   SmallVector<bool, 16> Neg;
   for (unsigned I = 0; I < N; ++I)
     Neg.push_back((I % 2 == 0) != NC);
-  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, Neg, X.variant());
+  return fmaHw(X, A, Bv, C, NA != NB, Neg, X.variant());
 }
 
 // avx512.vfmadd.ps.512 / pd.512 / f32 / f64 with a rounding operand
@@ -1288,7 +1248,7 @@ Value *lowerFmaRound(Ctx &X) {
   Value *A = stripFNeg(X.B, X.arg(0), NA);
   Value *Bv = stripFNeg(X.B, X.arg(1), NB);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
-  return fmaHw(X.B, X.M, X.T, A, Bv, C, NA != NB, {NC}, X.variant());
+  return fmaHw(X, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
@@ -2988,6 +2948,88 @@ struct SWARogCtCheckPass : PassInfoMixin<SWARogCtCheckPass> {
 };
 
 struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
+  // One line per intrinsic of this LLVM: every llvm.x86.*, the generic intrinsics that have
+  // a rule, and the overloads that a rule names separately (mask.compress.v16i8 needs
+  // VBMI2, mask.compress AVX512F). Decisions as in run(), for a function compiled with the
+  // needed feature: native, operand (native or lowered, depending on an immediate), lower,
+  // opt-in, error (a rule forbids a lowering), none (no lowering exists, or no rule).
+  // For a 32-bit module, each lowered intrinsic that is not overloaded also gets two
+  // 'swarog-probe: <name> <imm> <IR>' lines (newlines as \n): a function calling it, with every
+  // immediate operand 0 or 4, for llc to tell whether a 32-bit program can call it at all.
+  void listCells(const TargetInfo &T, Module &M) {
+    StringMap<Intrinsic::ID> IDs;
+    std::set<std::string> Names;
+    StringSet<> Overloaded;
+    for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
+      StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
+      if (N.starts_with("llvm.x86.") || classify(N))
+        Names.insert(N.str());
+      IDs[N] = (Intrinsic::ID)ID;
+      if (Intrinsic::isOverloaded((Intrinsic::ID)ID))
+        Overloaded.insert(N);
+    }
+    auto AddOverload = [&](const Rule &R) {
+      for (StringRef N = R.Match; N.contains('.');) {
+        N = N.rsplit('.').first;
+        if (Overloaded.count(N))
+          Names.insert(R.Match);
+      }
+    };
+    llvm::for_each(ExactRules, AddOverload);
+    llvm::for_each(PrefixRules, AddOverload);
+    errs() << "swarog-target: " << T.CPU << " " << join(T.Sorted, ",") << "\n";
+    for (const std::string &N : Names) {
+      const Rule *R = classify(N);
+      std::string Spec = featureOf(N, R);
+      const char *D = "none";
+      if (R && featuresOK(T, Spec))
+        D = R->OperandFeature && !featuresOK(T, R->OperandFeature(nullptr)) ? "operand" : "native";
+      else if (R && R->A != Action::Native)
+        D = R->A == Action::Lower ? "lower" : R->A == Action::OptIn ? "opt-in" : "error";
+      errs() << "swarog-cell: " << N << " " << (R ? R->Id : "-") << " " << (Spec.empty() ? "-" : Spec)
+             << " " << D << "\n";
+      auto It = IDs.find(N);
+      if (!Triple(M.getTargetTriple()).isArch32Bit() || (StringRef(D) != "lower" && StringRef(D) != "operand") ||
+          It == IDs.end() || Intrinsic::isOverloaded(It->second))
+        continue;
+      for (unsigned Imm : {0, 4})
+        errs() << "swarog-probe: " << N << " " << Imm << " " << probeIR(M, It->second, Imm) << "\n";
+    }
+  }
+
+  static std::string probeIR(const Module &Src, Intrinsic::ID IID, unsigned Imm) {
+    LLVMContext C;
+    Module PM("probe", C);
+    PM.setTargetTriple(Src.getTargetTriple());
+    FunctionType *FT = Intrinsic::getType(C, IID);
+    Function *Decl = swarog_compat::intrinsicDecl(&PM, IID);
+    SmallVector<Type *, 8> PT;
+    for (unsigned I = 0; I < FT->getNumParams(); ++I)
+      if (!Decl->hasParamAttribute(I, Attribute::ImmArg))
+        PT.push_back(FT->getParamType(I));
+    Function *F = Function::Create(FunctionType::get(FT->getReturnType(), PT, false),
+                                   GlobalValue::ExternalLinkage, "f", &PM);
+    IRBuilder<> B(BasicBlock::Create(C, "e", F));
+    SmallVector<Value *, 8> A;
+    unsigned K = 0;
+    for (unsigned I = 0; I < FT->getNumParams(); ++I)
+      A.push_back(Decl->hasParamAttribute(I, Attribute::ImmArg) ? (Value *)ConstantInt::get(FT->getParamType(I), Imm)
+                                                                : (Value *)F->getArg(K++));
+    Value *R = B.CreateCall(Decl, A);
+    if (FT->getReturnType()->isVoidTy())
+      B.CreateRetVoid();
+    else
+      B.CreateRet(R);
+    std::string Out;
+    raw_string_ostream OS(Out);
+    PM.print(OS, nullptr);
+    OS.flush();
+    std::string Esc;
+    for (char Ch : Out)
+      Esc += Ch == '\n' ? std::string("\\n") : std::string(1, Ch);
+    return Esc;
+  }
+
   // Print the class of every LLVM x86 intrinsic and check the table itself.
   void listClasses(const TargetInfo &T, const StringSet<> &Known) {
     std::map<std::string, unsigned> Count;
@@ -3093,6 +3135,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
       return PreservedAnalyses::all();
     }
+    if (OptListCells) {
+      listCells(T, M);
+      return PreservedAnalyses::all();
+    }
     bool Changed = false;
     std::string ReportDir = OptReport;
     if (ReportDir.empty())
@@ -3167,7 +3213,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         std::string Need = featureOf(Full, R);
         if (R->OperandFeature)
-          if (const char *Extra = R->OperandFeature(*CI); *Extra)
+          if (const char *Extra = R->OperandFeature(CI); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
         if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
           Rep.add(F, Full, "native");
