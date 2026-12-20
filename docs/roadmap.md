@@ -224,8 +224,18 @@ provenance records.
 ### Observability and agent workflow
 
 - A server **plan endpoint** so that `koval plan` can show the flags, backend and cache status of a build without running it (the command exists and returns `KV-U0003` until then).
-- An **SSE stream** of build logs (also needed by the panel).
-- Job cancellation (exit code 14 is reserved).
+- **Done (2026-12-20): SSE stream of build logs** (`GET /build/{id}/log/stream`,
+  `koval job log --follow`). Live lines come from the build VM's serial port,
+  rate-limited in the guest (about 32 KiB/s); the stored log stays the
+  reference. Needs the new `koval-jail` installed (it passes the console
+  through); with the old helper the stream shows status changes and the
+  stored log at the end. Not yet run through the jailer on the
+  deployment host.
+- **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
+  `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
+  jobs). Stopping a running VM also needs the new `koval-jail`.
+- Open: the fetch and vendoring phases have no live output; the live view
+  of a chatty build is partial.
 
 ### Panel
 

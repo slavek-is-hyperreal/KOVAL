@@ -154,7 +154,16 @@ enum JobSubcommands {
     },
     /// Inspect the detailed status of a specific job
     Status { job_id: String },
-    /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout
+    /// Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished
+    Cancel { job_id: String },
+    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 14 cancelled
+    Log {
+        job_id: String,
+        /// Stream the log live (Server-Sent Events) until the job ends
+        #[arg(long, short = 'f')]
+        follow: bool,
+    },
+    /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
         job_id: String,
         /// Give up after this many seconds (job keeps running on the server)
@@ -362,8 +371,6 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
                 return Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}")));
             }
-            // Reserved: the server never reports `cancelled` yet (job cancellation is
-            // planned, see docs/roadmap.md); exit 14 is kept for it.
             "cancelled" => {
                 finish(&spinner);
                 return Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled")));
@@ -376,6 +383,79 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
                 .with_hint(format!("The job keeps running. Resume with: koval job wait {job}")));
         }
         std::thread::sleep(Duration::from_secs(interval.max(1)));
+    }
+}
+
+/// The exit of a finished job: done is a result, failed exit 1, cancelled exit 14.
+fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
+    match status {
+        "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
+        "failed" => Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed")).with_hint(format!("Read the error with: koval job status {job}"))),
+        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled"))),
+        other => Err(KovalError::new(ErrorCode::BadResponse, format!("job {job} ended with an unknown status '{other}'"))),
+    }
+}
+
+/// `koval job log --follow`: the live log (`GET /build/{id}/log/stream`).
+/// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
+/// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
+/// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
+fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, KovalError> {
+    let silence = Duration::from_secs(60);
+    let mut last: Option<String> = None;
+    let mut failures = 0;
+    loop {
+        let mut stream = match api.log_stream(job, last.as_deref()) {
+            Ok(s) => s,
+            Err(e) if e.code == ErrorCode::RateLimited || (e.exit().retryable() && failures < 5) => {
+                failures += 1;
+                std::thread::sleep(Duration::from_secs(e.retry_after_s.unwrap_or(2).clamp(1, 60)));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        loop {
+            let ev = match stream.next(silence) {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(e) if e.exit().retryable() && failures < 5 => break,
+                Err(e) => return Err(e),
+            };
+            failures = 0;
+            if ev.id.is_some() {
+                last = ev.id.clone();
+            }
+            let data: serde_json::Value = serde_json::from_str(&ev.data)
+                .map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("log stream: bad event data: {e}")))?;
+            let num = |k: &str| data.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+            let text = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            match ev.name.as_str() {
+                "log" => {
+                    let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                }
+                "gap" => {
+                    let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "reset" => {
+                    let o = Output::LogReset { job: job.to_string(), reason: text("reason") };
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "status" => {
+                    let o = Output::JobEvent { job: job.to_string(), status: text("status"), position: None };
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "end" => return final_status(job, &text("status")),
+                _ => {}
+            }
+        }
+        failures += 1;
+        if failures > 5 {
+            return Err(KovalError::new(ErrorCode::Network, format!("log stream of job {job} ended without its end event"))
+                .with_hint(format!("Resume with: koval job log {job} --follow")));
+        }
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
@@ -516,6 +596,12 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     Output::JobStatus { job: job_id, status }
                 }
                 JobSubcommands::Wait { job_id, timeout, interval } => job_wait(&api, r, &job_id, timeout, interval)?,
+                JobSubcommands::Cancel { job_id } => {
+                    let a = api.cancel_job(&job_id)?;
+                    Output::JobCancel { job: job_id, status: a.status }
+                }
+                JobSubcommands::Log { job_id, follow: false } => Output::JobLog { text: api.job_log(&job_id)?, job: job_id },
+                JobSubcommands::Log { job_id, follow: true } => job_log_follow(&api, r, &job_id)?,
             }
         }
         Commands::Webhook(w) => {

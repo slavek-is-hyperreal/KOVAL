@@ -364,6 +364,12 @@
             border: 1px solid rgba(16, 185, 129, 0.3);
         }
 
+        .badge-cancelled {
+            background: rgba(148, 163, 184, 0.15);
+            color: #94a3b8;
+            border: 1px solid rgba(148, 163, 184, 0.3);
+        }
+
         .badge-failed {
             background: rgba(239, 68, 68, 0.15);
             color: var(--color-failed);
@@ -1357,6 +1363,7 @@ def main() -> Body:
                 if (job.status === 'building') badgeClass = 'badge-building';
                 if (job.status === 'done') badgeClass = 'badge-done';
                 if (job.status === 'failed') badgeClass = 'badge-failed';
+                if (job.status === 'cancelled') badgeClass = 'badge-cancelled';
 
                 if (job.status === 'queued' || job.status === 'building') {
                     hasActiveJobs = true;
@@ -1370,6 +1377,8 @@ def main() -> Body:
                 let actionCol = `<span class="mono">No outputs</span>`;
                 if (job.status === 'done') {
                     actionCol = `<a href="/build/${job.id}/binary" class="btn btn-primary" style="padding: 0.25rem 0.6rem; font-size:0.75rem; text-decoration:none;">Download Tar</a>`;
+                } else if (job.status === 'cancelled') {
+                    actionCol = `<span class="mono">Cancelled</span>`;
                 } else if (job.status === 'failed') {
                     actionCol = `<span style="color:var(--color-failed); font-size:0.8rem; font-weight:500;">Failed</span>`;
                 }

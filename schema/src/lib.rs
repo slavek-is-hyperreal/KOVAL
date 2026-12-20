@@ -150,7 +150,7 @@ fn default_job_type() -> String {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct JobStatus {
-    pub status: String, // "queued" | "building" | "done" | "failed"
+    pub status: String, // "queued" | "building" | "done" | "failed" | "cancelled"
     pub queued_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,

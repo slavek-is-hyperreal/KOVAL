@@ -64,6 +64,68 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     Ok(())
 }
 
+/// Job statuses. `cancelled` is final, like `done` and `failed`.
+pub const JOB_STATUSES: &[&str] = &["queued", "building", "done", "failed", "cancelled"];
+
+/// Final statuses: the job will not change any more.
+pub fn is_final_status(s: &str) -> bool {
+    matches!(s, "done" | "failed" | "cancelled")
+}
+
+/// Databases created before `cancelled` existed have a CHECK constraint
+/// without it. SQLite cannot change a CHECK, so the table is rebuilt (the
+/// documented 12-step procedure: foreign keys off, copy, drop, rename,
+/// foreign key check, all in one transaction).
+fn migrate_jobs_status_check(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'", [], |r| r.get(0))?;
+    if sql.contains("'cancelled'") {
+        return Ok(());
+    }
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let r = conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE jobs_new (
+            id TEXT PRIMARY KEY,
+            token_id INTEGER NOT NULL,
+            project TEXT NOT NULL,
+            git_ref TEXT NOT NULL,
+            hardware_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued', 'building', 'done', 'failed', 'cancelled')),
+            queued_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT,
+            error_msg TEXT,
+            job_type TEXT NOT NULL CHECK (job_type IN ('standard', 'pgo_instrument', 'pgo_optimize')) DEFAULT 'standard',
+            pgo_source_job_id TEXT,
+            cmake_args_json TEXT,
+            build_metadata_json TEXT,
+            FOREIGN KEY(token_id) REFERENCES tokens(id),
+            FOREIGN KEY(pgo_source_job_id) REFERENCES jobs(id)
+         );
+         INSERT INTO jobs_new (id, token_id, project, git_ref, hardware_json, status, queued_at, started_at, finished_at,
+                               error_msg, job_type, pgo_source_job_id, cmake_args_json, build_metadata_json)
+            SELECT id, token_id, project, git_ref, hardware_json, status, queued_at, started_at, finished_at,
+                   error_msg, job_type, pgo_source_job_id, cmake_args_json, build_metadata_json FROM jobs;
+         DROP TABLE jobs;
+         ALTER TABLE jobs_new RENAME TO jobs;",
+    );
+    let r = r.and_then(|_| {
+        let bad: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?;
+        if bad > 0 {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                Some(format!("jobs migration: {bad} foreign key violations")),
+            ));
+        }
+        conn.execute_batch("COMMIT;")
+    });
+    if r.is_err() {
+        conn.execute_batch("ROLLBACK;").ok();
+    }
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    r
+}
+
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
     
@@ -90,7 +152,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
             project TEXT NOT NULL,
             git_ref TEXT NOT NULL,
             hardware_json TEXT NOT NULL,
-            status TEXT NOT NULL CHECK (status IN ('queued', 'building', 'done', 'failed')),
+            status TEXT NOT NULL CHECK (status IN ('queued', 'building', 'done', 'failed', 'cancelled')),
             queued_at TEXT NOT NULL,
             started_at TEXT,
             finished_at TEXT,
@@ -183,6 +245,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     if !has_build_metadata {
         conn.execute("ALTER TABLE jobs ADD COLUMN build_metadata_json TEXT;", [])?;
     }
+    migrate_jobs_status_check(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
@@ -682,6 +745,51 @@ pub fn update_job_status(
         params![id, status, started_at, finished_at, error_msg],
     )?;
     Ok(())
+}
+
+/// `queued` -> `building`, only if the job is still queued (a cancel may
+/// have come first). Returns whether the job was started.
+pub fn start_job(conn: &Connection, id: &str, started_at: &str) -> Result<bool, rusqlite::Error> {
+    let n = conn.execute(
+        "UPDATE jobs SET status = 'building', started_at = ?2 WHERE id = ?1 AND status = 'queued'",
+        params![id, started_at],
+    )?;
+    Ok(n == 1)
+}
+
+/// Final status of a running job (`done`, `failed` or `cancelled`), only
+/// from `building`, so a final status is never overwritten.
+pub fn finish_job(conn: &Connection, id: &str, status: &str, finished_at: &str, error_msg: Option<&str>) -> Result<bool, rusqlite::Error> {
+    let n = conn.execute(
+        "UPDATE jobs SET status = ?2, finished_at = ?3, error_msg = ?4 WHERE id = ?1 AND status = 'building'",
+        params![id, status, finished_at, error_msg],
+    )?;
+    Ok(n == 1)
+}
+
+/// `queued` -> `cancelled`. Returns whether the job was cancelled here.
+pub fn cancel_queued_job(conn: &Connection, id: &str, finished_at: &str, msg: &str) -> Result<bool, rusqlite::Error> {
+    let n = conn.execute(
+        "UPDATE jobs SET status = 'cancelled', finished_at = ?2, error_msg = ?3 WHERE id = ?1 AND status = 'queued'",
+        params![id, finished_at, msg],
+    )?;
+    Ok(n == 1)
+}
+
+/// Whether a principal row is active and not expired.
+pub fn principal_is_active(conn: &Connection, id: i64, now: chrono::DateTime<chrono::Utc>) -> Result<bool, rusqlite::Error> {
+    let active: Option<bool> = conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+    let expired = match token_expiry(conn, id)? {
+        Some(e) => chrono::DateTime::parse_from_rfc3339(&e).map(|e| now >= e).unwrap_or(true),
+        None => false,
+    };
+    Ok(active == Some(true) && !expired)
+}
+
+/// Owner and project of a job (for webhooks), `None` when it does not exist.
+pub fn job_owner_and_project(conn: &Connection, id: &str) -> Result<Option<(i64, String)>, rusqlite::Error> {
+    conn.query_row("SELECT token_id, project FROM jobs WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
 }
 
 // ARTIFACT QUERIES
