@@ -937,6 +937,82 @@ mod tests {
         assert_eq!(judge_cmp3(&c, Compare::Sign, &bad).0, "no_verdict");
     }
 
+    /// The guest script and the host's judgement without a VM, with the cc
+    /// of this machine (skipped without one): prepare (replacement and
+    /// oracles), a build of the make-extlink fixture with the plan's flags,
+    /// libs, then `report_from_outputs`. Also a wrong replacement and a build
+    /// without --wrap.
+    #[test]
+    fn test_guest_script_and_report_on_this_machine() {
+        let ok = std::process::Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !ok {
+            eprintln!("skipped: no cc");
+            return;
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-extlink");
+        let run = |name: &str, rule_set: &[LinkRule], toml: &str, wrap: bool| -> Result<Report, String> {
+            let root = std::env::temp_dir().join(format!("koval_xl_host_{}_{}", name, uuid::Uuid::new_v4()));
+            let (ctl, out, obj) = (root.join("ctl"), root.join("out"), root.join("obj"));
+            for d in [&ctl, &out, &obj] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let pl = plan(parse_policy(toml, rule_set).unwrap().unwrap(), rule_set, true, None, true).unwrap();
+            for (n, data) in pl.ctl_files() {
+                std::fs::write(ctl.join(n), data).unwrap();
+            }
+            std::fs::write(ctl.join("env"), b"CC=cc\0").unwrap();
+            let script = include_str!("../../deploy/firecracker/guest-ext-link.sh")
+                .replace("/run/ctl/", &format!("{}/", ctl.display()))
+                .replace("OBJ=/run/in/koval-ext", &format!("OBJ={}", obj.display()))
+                .replace("/etc/profile.d/", "/nonexistent/");
+            std::fs::write(root.join("x.sh"), script).unwrap();
+            let phase = |p: &str| {
+                let o = std::process::Command::new("bash").arg(root.join("x.sh")).arg(p).env("OUT", &out).output().unwrap();
+                eprintln!("[{}] {}: {}", name, p, String::from_utf8_lossy(&o.stdout));
+                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            };
+            phase("prepare");
+            let (c, l) = pl.build_flags();
+            let l: Vec<String> = l.into_iter().filter(|f| wrap || !f.starts_with("-Wl,--wrap")).map(|f| f.replace(GUEST_OBJ_DIR, &obj.to_string_lossy())).collect();
+            let st = std::process::Command::new("cc")
+                .args(&c)
+                .args(&l)
+                .arg("-o")
+                .arg(out.join("xlcheck"))
+                .arg(fixture.join("main.c"))
+                .arg(fixture.join("legacy.c"))
+                .status()
+                .unwrap();
+            assert!(st.success());
+            phase("libs");
+            let r = report_from_outputs(&pl, &out);
+            std::fs::remove_dir_all(&root).ok();
+            r
+        };
+        let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
+        let r = run("good", &rules(), &toml, true).unwrap();
+        let ct = &r.rules[0];
+        assert_eq!(ct.oracle.len(), 3);
+        assert!(ct.oracle.iter().all(|o| o.verdict == "pass"), "{:?}", ct.oracle);
+        let m = ct.binaries[0].symbols.iter().find(|s| s.symbol == "memcmp").unwrap();
+        assert!(m.redirected >= 2 && m.original == 0 && !m.imported, "{:?}", m);
+        let b = ct.binaries[0].symbols.iter().find(|s| s.symbol == "bcmp").unwrap();
+        assert!(b.defined && b.original_sites.iter().any(|s| s.function.as_deref() == Some("legacy_equal")), "{:?}", b);
+        assert!(r.warnings.iter().any(|w| w.contains("legacy_equal")), "{:?}", r.warnings);
+        // on_unredirected = "error": the bcmp of legacy.c fails the job.
+        let e = run("strict", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), true).unwrap_err();
+        assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("legacy_equal"), "{}", e);
+        // Without --wrap (a build that drops the flag): memcmp calls reach the library.
+        let e = run("nowrap", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), false).unwrap_err();
+        assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("of memcmp still reach the original"), "{}", e);
+        // A wrong replacement (signed bytes) fails its oracle.
+        let ct_src = RULE_SOURCES[0].1.replace("(uint32_t)x[i] - (uint32_t)y[i]", "(uint32_t)(signed char)x[i] - (uint32_t)(signed char)y[i]");
+        assert_ne!(ct_src, RULE_SOURCES[0].1);
+        let broken = load(RULE_FILES, &[("src/ct_memcmp.c", &ct_src), RULE_SOURCES[1]]).unwrap();
+        let e = run("broken", &broken, &toml, true).unwrap_err();
+        assert!(e.starts_with(CODE_ORACLE) && e.contains("found a difference"), "{}", e);
+    }
+
     #[test]
     fn test_libs_parse() {
         let syms = vec!["memcmp".to_string()];

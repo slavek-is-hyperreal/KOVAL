@@ -354,7 +354,18 @@ Stages:
    full test suite passes on LLVM 18, 19 and 23. Signing and the
    per-rule provenance record follow on the same format.
 2. **Link layer** with the differential sandbox test: the first SWARog Ext
-   rules.
+   rules. **Done (2026-12-20, branch `swarog-ext-link`, not merged):** link
+   rules in the same format and tool (`swarog/docs/rules.md`, "Layer link"),
+   `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
+   replacement built in the VM, the oracle (driver kind `cmp3`) run in the
+   build VM before the project's code and judged by the server against its
+   own reference, the server's disassembly of every returned binary
+   (redirected and not redirected sites, the tested code is the shipped
+   code), the record in `build_metadata.swarog_ext` and provenance. Rules:
+   `ct-memcmp` (replace) and `audit-unbounded-copy` (detect). Open: signing
+   of rule files (with the ir rules), `--defsym` (reserved), project-supplied
+   rules (needed for item 6 of "Binary insight"), an oracle run in a VM of its
+   own so that its result is not a claim of the VM that ran the build.
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
