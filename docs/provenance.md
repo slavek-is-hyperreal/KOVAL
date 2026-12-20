@@ -1,30 +1,67 @@
-# Build provenance and signatures (design, draft)
+# Build provenance and signatures
 
-Status: design for the `dev` branch, not implemented yet.
+Status (2026-12-19, branch `pq-provenance`): the first slice is implemented.
+Every finished build gets a signed statement, an entry in Koval's own
+transparency log and a detached bundle next to the artifact;
+`koval verify` checks it. What is not done yet is listed under
+[Deferred](#deferred).
 
 Every artifact Koval builds gets a provenance attestation: an in-toto
-Statement with an SLSA Provenance v1 predicate, signed by the server. The
-receiver verifies it with `koval verify <artifact> <attestation>`.
+Statement with an SLSA Provenance v1 predicate, signed by the server with two
+post-quantum signature schemes. The receiver verifies it with
+`koval verify <artifact>` (`cli.md`).
 
 ## What is attested
 
-The SLSA predicate records:
+The statement (`provenance/src/statement.rs`) records:
 
-- the source repository and resolved commit SHA;
-- the build plugin id, version and image digest (see `plugins.md`);
-- the hash of the hardware profile (KHP) and of the effective build
-  configuration (flags, features, environment);
-- toolchain versions, the build mode (normal, PGO instrument, PGO optimize)
-  and the PGO profile hash;
-- the time-travel test, when the project has one: the instants tested and the
-  status of each run (already in `build_metadata.time_travel`; claims from the
-  build VM);
-- start and finish times, and the cache status (built, or served from
-  cache with the id of the original build).
+| Where | What |
+|---|---|
+| `subject[0]` | the artifact file name (`<job>.tar.gz`) and its **SHA-384 and SHA-512** digests (CNSA 2.0 hash functions), keyed by algorithm id (`sha384`, `sha512`) |
+| `externalParameters` | the source repository and the requested ref, the job type (normal, PGO instrument, PGO optimise), target, binary, package, CMake arguments |
+| `resolvedDependencies` | the resolved commit (`gitCommit`); each fetched submodule with its URL and commit; the guest kernel and root filesystem images with their digests (`image:kernel`, `image:rootfs`); the merged PGO profile (`pgo-profile`) of an optimised build. URLs are recorded without credentials |
+| `internalParameters.cacheKey` | the build cache key with its algorithm (`sha256` today, an identifier; see `crypto-inventory.md`) |
+| `internalParameters.hardwareProfile` | SHA-384 and SHA-512 of the normalised hardware profile (the profile itself contains floating-point numbers, so only its digest is in the statement) |
+| `internalParameters.toolVersions` | toolchain versions, only for host builds without guest images |
+| `internalParameters.signing` | the signature context and the list of (algorithm, key id) pairs that sign this statement |
+| `runDetails.builder` | builder id (`KOVAL_BUILDER_ID`, default `urn:koval:builder:koval-server`) and the server version |
+| `runDetails.metadata` | job id (`invocationId`), start and finish time |
+| `runDetails.byproducts` | `koval:cache`: `built` or `cache_hit`; `koval:build-metadata`: the job's build metadata, i.e. the SWARog plugin identity and what it lowered (Rust and C/C++ builds; the plugin identity and the scan are host-side, the pass's own report is a claim from the build VM), the time-travel results (instants tested and the status of each run, claims from the build VM), the fetched submodules |
 
-The subject is the SHA-384 and SHA-512 digest of each artifact file (CNSA 2.0 hash functions). A SHA-256 digest is kept only as a non-security identifier for existing clients.
+The build type is `urn:koval:build-type:v1`, defined by this table.
+
+Not yet in the statement: the effective flags and
+environment as separate fields (they are covered by the cache key), and the
+input trust levels of the next section.
+
+A statement is produced for both exits of a job: a fresh build and a build
+served from the cache. A cache hit gets its own statement under its own job
+id, with `cache_hit`. The job that first built the artifact is not named,
+because it may belong to another user. Before signing, the cached archive is
+hashed again and compared with its recorded digest; if it changed on disk, the
+job is built anew.
+
+## Canonical serialisation
+
+The signed payload is the statement in **canonical JSON**: the subset of
+RFC 8785 (JSON Canonicalization Scheme) that `provenance/src/jcs.rs`
+implements:
+
+- object members sorted by name, compared as UTF-16 code units;
+- no whitespace;
+- strings with the shortest RFC 8785 escapes (`\"`, `\\`, `\b`, `\f`, `\n`,
+  `\r`, `\t`, other control characters as `\u00xx`), everything else as
+  literal UTF-8;
+- numbers: **integers only**, with |n| <= 2^53. A number with a fraction or
+  exponent is refused instead of formatted. In the build metadata
+  (`koval:build-metadata`) such a number is recorded as its decimal text.
+
+Within this subset the output is byte-identical to RFC 8785, so any
+conforming implementation reproduces the payload. The verifier also refuses
+a correctly signed payload that is not in canonical form.
 
 ## Signatures: post-quantum from the start
+
 
 Background:
 
@@ -49,7 +86,7 @@ part of CNSA 2.0.
 
 Decision: Koval uses **no classical-only signatures**. Each attestation
 carries a **composite of two post-quantum signatures built on different
-mathematics**. The verifier policy decides which of them are required.
+mathematics**.
 
 | Slot | Algorithm | Standard | Why |
 |---|---|---|---|
@@ -63,50 +100,249 @@ switches slot 2 to LMS on an HSM. That is a policy and key change only.
 The SLH-DSA-256s signature is about 29 KB. That is acceptable for
 attestations, which are produced once per build.
 
-### Algorithm agility
 
-The signature envelope is a DSSE envelope with several signatures. Each
+**Both signatures are required** (owner decision 2026-12-18): `koval verify`
+refuses a statement or checkpoint when either the ML-DSA-87 or the SLH-DSA
+signature is missing or does not verify. No elliptic-curve signature is
+produced anywhere in this path.
+
+### SLH-DSA parameter set: SHA2-256s
+
+FIPS 205 offers, at security category 5, SHA2 or SHAKE as the hash and "s"
+(small) or "f" (fast) trees:
+
+| Set | Signature | Signing | Verifying |
+|---|---|---|---|
+| SLH-DSA-SHA2-256s (chosen) | 29,792 bytes | 2.38 s | 3.2 ms |
+| SLH-DSA-SHA2-256f | 49,856 bytes | 0.24 s | 6.2 ms |
+
+- **"s" over "f"**: Koval signs twice per build (statement and checkpoint),
+  and a build takes minutes, so signing time hardly matters, while every
+  bundle is stored and downloaded. 256s gives the smaller bundle.
+- **SHA2 over SHAKE**: ML-DSA uses SHAKE (Keccak) internally. With
+  SHA2-based SLH-DSA the two signatures rest on different mathematics
+  (lattices vs. hashes) **and on different hash families** (Keccak vs. SHA-2),
+  so one weakness in Keccak does not reach both.
+
+If signing time ever becomes a problem (for example many small builds per
+second), 256f is a key change for the owner to decide, not a format change.
+
+### Envelope and algorithm agility
+
+The statement is carried in a DSSE envelope with several signatures. Each
 signature names its algorithm and its key id:
 
 ```json
 {
   "payloadType": "application/vnd.in-toto+json",
-  "payload": "<base64 statement>",
+  "payload": "<base64 of the canonical statement>",
   "signatures": [
-    { "keyid": "koval:mldsa87:<sha256 of public key>", "alg": "ML-DSA-87", "sig": "<base64>" },
-    { "keyid": "koval:slhdsa256s:<sha256 of public key>", "alg": "SLH-DSA-SHA2-256s", "sig": "<base64>" }
+    { "keyid": "koval:ml-dsa-87:sha384:<hex>", "alg": "ML-DSA-87", "sig": "<base64>" },
+    { "keyid": "koval:slh-dsa-sha2-256s:sha384:<hex>", "alg": "SLH-DSA-SHA2-256s", "sig": "<base64>" }
   ]
 }
 ```
 
-The verifier carries a policy listing the required algorithms (default: both
-of the above). Adding, replacing or retiring an algorithm is a policy and
-key change, not a format change.
+- Signatures are over DSSE's pre-authentication encoding
+  `"DSSEv1" SP len(type) SP type SP len(payload) SP payload`, so the payload
+  type is signed too.
+- Both schemes are used in **pure** mode (no pre-hash) with the FIPS 204/205
+  context string `koval-dsse-v1`, and hedged (randomised) signing.
+- The key id is `koval:<algorithm>:sha384:<hex SHA-384 of the public key>`;
+  the hash that makes the id is named in it.
+- The statement lists its own signers (`internalParameters.signing.signers`,
+  algorithm and key id). The verifier requires the envelope's signatures to
+  match that signed list exactly, so a signature cannot be stripped, or
+  swapped for one made with another (even trusted) key, without detection.
+- The verifier carries a policy listing the required algorithms (default:
+  both of the above). Adding, replacing or retiring an algorithm is a policy
+  and key change, not a format change.
 
 ### Keys
 
-- Server signing keys are generated at first start. They are stored outside
-  the build sandbox with mode 0600, and the sandbox never sees them.
-- Public keys are published at `GET /keys`. The verifier pins them by key id.
-- Rotation: new keys sign alongside old ones for an overlap period.
+- Keys are created **only by an explicit admin command** on the server
+  host, never at start-up:
+  `server admin provenance-keys generate` (refuses when active keys exist),
+  `server admin provenance-keys rotate`, `server admin provenance-keys list`;
+  `--dir <directory>` overrides the location.
+- Location: `KOVAL_PROVENANCE_KEYS_DIR`, default `provenance-keys/` next to
+  the database (`KOVAL_DB`), i.e. in the server's data directory, never in
+  the repository. The directory is mode 0700; each secret key is its own file
+  with mode 0600, created with `O_EXCL` (never overwritten). The server
+  refuses to sign with a secret file that group or others can read.
+- What is stored: for ML-DSA-87 the 32-byte seed (FIPS 204 allows the seed
+  as the private key); for SLH-DSA the 128-byte secret key. The commands print
+  only key ids and the directory. Secret key types have no `Debug` or
+  `Serialize` implementation and are wiped from memory on drop.
+- `keys.json` in the same directory holds the public keys with their status
+  (`active` or `retired`) and creation time. It is served at `GET /keys`
+  without authentication (`api.md`).
+- Rotation: `rotate` creates a new active pair and marks the old pair
+  `retired`. Retired keys stay in `GET /keys` so that old bundles still
+  verify; only active keys sign. The server reads the key directory at every
+  signing, so a rotation needs no restart.
+- The build sandbox never sees the keys: signing runs on the host after the
+  artifact has been collected from the VM.
+- Without keys, a build still finishes, unsigned, and the server logs that it
+  is unsigned; `GET /build/{id}/provenance` then answers 404. With
+  `KOVAL_PROVENANCE_REQUIRED=1` such a build fails instead.
 
-### Libraries
+### Bundle
 
-Executive Order 14412 defines PQC as NIST-approved FIPS algorithms. It also
-asks the FAR Council to require covered contractors to comply with FIPS,
-including the PQC standards, by 2030-12-31, and NIST to speed up
-Cryptographic Module Validation Program (CMVP) validations. For companies
-that sell to the U.S. government, a **FIPS 140-3 validated module** is
-therefore the safer basis.
+The bundle (`application/vnd.koval.bundle.v1+json`) is stored as
+`<job>.provenance.json` next to `<job>.tar.gz` and returned by
+`GET /build/{id}/provenance`:
 
-- Preferred: `aws-lc-rs` (Apache-2.0/ISC). It is a Rust binding to AWS-LC,
-  whose FIPS module is CMVP-validated and includes ML-DSA and ML-KEM. Check
-  the validated version and certificate scope at implementation time.
-- Fallbacks without validation: RustCrypto `ml-dsa`, `slh-dsa` and
-  `lms-signature` (Apache-2.0/MIT, pure Rust).
-- Both signature slots sit behind a `Signer`/`Verifier` trait, so the
-  module can be swapped without touching the format. The attestation
-  records which module and version produced each signature.
+```json
+{
+  "mediaType": "application/vnd.koval.bundle.v1+json",
+  "dsseEnvelope": { "payloadType": "application/vnd.in-toto+json", "payload": "...", "signatures": ["..."] },
+  "log": {
+    "treeAlg": "rfc6962-sha512",
+    "leafIndex": 41,
+    "treeSize": 42,
+    "auditPath": ["<hex>", "..."],
+    "checkpoint": { "payloadType": "application/vnd.koval.log-checkpoint.v1+json", "payload": "...", "signatures": ["..."] }
+  }
+}
+```
+
+The checkpoint payload is the canonical JSON of
+`{"origin": <builder id>, "treeAlg": "rfc6962-sha512", "treeSize": n, "rootHash": "<hex>"}`,
+signed exactly like a statement (both algorithms).
+
+### Transparency log
+
+Koval keeps its own append-only Merkle log of statement digests (roadmap
+decision "Own transparency log, crypto-agile"), in the server database
+(`transparency_log`, `log_checkpoints`):
+
+- **Entry** (leaf data): the ASCII text `sha512:<hex SHA-512 of the statement
+  payload bytes>`; the algorithm is part of the entry.
+- **Tree**: RFC 6962 / RFC 9162 tree hashing with SHA-512 instead of SHA-256
+  (tree algorithm id `rfc6962-sha512`): leaf hash `SHA-512(0x00 || data)`,
+  node hash `SHA-512(0x01 || left || right)`. The tree is hash-only; it
+  contains no signature.
+- **Append**: under the database lock and a transaction, so indices are
+  dense from 0 even with concurrent builds. Rows are never changed.
+- **Checkpoint**: after each append the server signs the tree head at the new
+  size with both keys; the newest one is public at `GET /log/checkpoint`.
+- **Inclusion proof**: the RFC 9162 audit path of the entry in the tree at
+  that size, returned in the bundle and checked by `koval verify` (RFC 9162
+  section 2.1.3.2) against the signed checkpoint root.
+
+## Verification: `koval verify`
+
+`koval verify <artifact> [--bundle <file> | --job <id>] [--keys <file> | --fetch-keys] [--json]`
+(`cli.md`) runs every check and reports each one:
+
+1. `statement.signature.ML-DSA-87` and `statement.signature.SLH-DSA-SHA2-256s`:
+   exactly one signature of each algorithm, by a trusted key of that
+   algorithm, valid over the PAE.
+2. `statement.format`: an in-toto v1 statement with an SLSA v1 predicate, in
+   canonical form.
+3. `statement.signers`: the envelope's signatures are exactly the signed
+   signer list.
+4. `artifact.digest`: SHA-512 and SHA-384 of the file equal the subject
+   digests (a `sha256` alone is never enough).
+5. `checkpoint.signature.*`: both signatures on the log checkpoint.
+6. `log.inclusion`: the statement's entry proves into the checkpoint root at
+   the checkpoint's size.
+
+Keys are **pinned** (`--keys`, or `trusted-keys.json` next to the CLI config
+file) or **fetched** (`--fetch-keys`, `GET /keys` of the configured server,
+trusted for that run only); the output says which. A key list entry whose id
+does not match its bytes is ignored. Failures exit with code 20 and a stable
+code: `KV-V0002` signature missing, `KV-V0003` signature invalid, `KV-V0004`
+digest mismatch, `KV-V0005` untrusted or mismatched key id, `KV-V0006` log
+proof invalid, `KV-V0007` malformed bundle; `KV-V0008` (exit 2) when there are
+no keys to verify with. With `--json` the error document carries all checks
+in `details`.
+
+To verify without Koval's code, a third party needs: base64, the DSSE PAE,
+ML-DSA-87 and SLH-DSA-SHA2-256s verification with context `koval-dsse-v1`,
+SHA-384/512, and the RFC 9162 inclusion check with SHA-512.
+
+## Libraries
+
+| Crate | Version | Licence | Used for |
+|---|---|---|---|
+| `fips204` | 0.5.1 (pinned `=`) | MIT OR Apache-2.0 | ML-DSA-87, only the `ml-dsa-87` feature |
+| `fips205` | 0.5.0 (pinned `=`) | MIT OR Apache-2.0 | SLH-DSA-SHA2-256s, only the `slh-dsa-sha2-256s` feature |
+| `sha2` | 0.10 (already used) | MIT OR Apache-2.0 | SHA-384, SHA-512 |
+
+Why these:
+
+- **Pure Rust, no `unsafe`, no heap allocation**, final FIPS 204 / 205
+  (August 2024). Both document constant-time key generation and signing
+  (a claim of the authors, not checked by us; no branch, loop bound or memory index on secret data; ML-DSA's rejection
+  sampling varies only the number of attempts) and ship a dudect harness for
+  statistical timing tests.
+- **Known-answer tests**: both crates test against the NIST ACVP vectors;
+  Koval's own tests re-run the ACVP key-generation vectors for the two
+  parameter sets it uses (`provenance/tests/vectors/acvp-keygen.json`).
+- They use `sha2` 0.10, which the workspace already has, and add `sha3` 0.10
+  and `rand_core` 0.6. RustCrypto `ml-dsa` 0.1 / `slh-dsa` 0.2 (also pure
+  Rust, MIT/Apache-2.0) would add a second generation of `sha2`, `digest`,
+  `signature` and `rand_core`.
+- **Not audited**: the RustCrypto crates state that they were never
+  independently audited; `fips204` / `fips205` mention no audit. This is the
+  main residual risk of this slice. `fips204` must stay at 0.5.1 or later,
+  which fixes GHSA-qm6h-6xvj-x26r and GHSA-76g4-mq38-7mcv.
+- `aws-lc-rs` (ISC / Apache-2.0) has a FIPS 140-3 validated module and
+  ML-DSA, but version 1.20 exposes **no SLH-DSA**, and it builds C code with
+  CMake (not pure Rust). It remains the candidate for a FIPS-validated
+  ML-DSA slot.
+
+Both signature slots sit behind the `Signer` trait
+(`provenance/src/keys.rs`), so a validated module or an HSM can replace a
+software key without changing the format. Executive Order 14412 asks covered
+contractors to use FIPS-validated modules, including the PQC standards, by
+2030-12-31; until then the choice of library is an owner decision
+(`roadmap.md`).
+
+## Measurements
+
+Measured on the development machine (Core i5-3450, release build, one thread; test
+`measure_signing_time_and_bundle_size` in `provenance/tests/provenance.rs`):
+
+| What | ML-DSA-87 | SLH-DSA-SHA2-256s (used) | SLH-DSA-SHA2-256f (comparison) |
+|---|---|---|---|
+| Key generation | 0.7 ms | 380 ms | not measured |
+| Signing 4 KiB (mean of 5) | 1.2 ms | 2.38 s | 0.24 s |
+| Verifying | not measured alone | 3.2 ms | 6.2 ms |
+| Signature | 4,627 bytes | 29,792 bytes | 49,856 bytes |
+| Public key | 2,592 bytes | 64 bytes | 64 bytes |
+
+Whole bundle (statement and checkpoint, both algorithms, a log of 1,000
+entries): **4.8 s to sign, 7.7 ms to verify, 97,055 bytes** as compact
+JSON (base64 adds a third to the signatures). Almost all the signing
+time is SLH-DSA. The CPU (Core i5-3450) has no SHA instructions; newer CPUs
+are expected to be faster. A cache hit is signed too, so it also costs about
+5 s on this machine.
+
+## Deferred
+
+- **Consistency proofs** between checkpoints, witnesses/gossip, and a public
+  read API for log entries; old checkpoints are not yet countersigned after a
+  key rotation.
+- **Official signature known-answer vectors** (ACVP sigGen / sigVer): the
+  published crates ship only the key-generation vectors offline; signature
+  correctness is covered by round trips and the crates' own upstream suites.
+- The hardware-profile digest is taken over the server's own JSON form of the
+  normalised profile (it contains floating-point numbers), not over canonical
+  JSON, so a third party cannot recompute it from the profile alone.
+- **Revocation**: there is no `revoked` key state; after a key compromise,
+  remove the key from every pinned key file.
+- **LMS on an HSM** for a CNSA 2.0 strict deployment; FIPS 140-3 validated
+  module; hardware-protected keys.
+- Input trust levels and the effective flags as
+  explicit statement fields; signed guest images; the `.note.koval` link;
+  the CBOM.
+- Statements of jobs finished before this feature are not signed
+  retroactively.
+- SHA-384/512 for the cache key and the image digests (still `sha256`,
+  labelled as such).
 
 ## Verifying what we download: trust levels
 

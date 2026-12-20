@@ -15,6 +15,7 @@ pub mod pgo;
 pub mod whoami;
 pub mod auth_config;
 pub mod log;
+pub mod provenance;
 
 /// Parses a JSON request body. Handlers take the raw body and call this only
 /// after authentication, so an unauthenticated caller never learns the

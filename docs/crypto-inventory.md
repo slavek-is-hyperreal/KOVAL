@@ -2,14 +2,15 @@
 
 This is step 1 of the NSA's post-quantum guidance (2026-12-02): an inventory
 of cryptographic dependencies. Keep this file up to date whenever
-cryptography is added or changed. Last checked against the code on 2026-12-18; the
+cryptography is added or changed. Last checked against the code on 2026-12-19; the
 "Plan" column describes planned work, not current behaviour. The decisions that
 this inventory serves are in `roadmap.md` ("Decisions in force").
 
 | Use | Today | Quantum / AI risk | Plan |
 |---|---|---|---|
-| Artifact checksums (`/build/:id/status`, `install.sh`) | SHA-256 | Low (hash; Grover halves the margin) | Add SHA-384/SHA-512 (CNSA 2.0) and keep SHA-256 for compatibility |
-| Build provenance signatures | none | none signed today; unsigned artifacts can be swapped | ML-DSA-87 + SLH-DSA-SHA2-256s composite, LMS on an HSM for CNSA 2.0 strict (`provenance.md`) |
+| Artifact checksums (`/build/:id/status`, `install.sh`) | SHA-256; the signed provenance statement carries SHA-384 and SHA-512 (`provenance.md`) | Low (hash; Grover halves the margin) | Add SHA-384/SHA-512 to the status API and keep SHA-256 for compatibility |
+| Build provenance signatures (branch `pq-provenance`) | ML-DSA-87 **and** SLH-DSA-SHA2-256s on every statement and log checkpoint, both required; DSSE envelope, context `koval-dsse-v1`; crates `fips204` 0.5.1 / `fips205` 0.5.0 (pure Rust, not audited); keys by `server admin provenance-keys`, key ids `koval:<alg>:sha384:<hex>` | Low (two PQ schemes on different mathematics and hash families); residual risk: unaudited implementations | LMS on an HSM for CNSA 2.0 strict; a FIPS 140-3 validated module (`provenance.md`) |
+| Provenance transparency log (branch `pq-provenance`) | RFC 6962 tree hashing with SHA-512 (`rfc6962-sha512`), leaf `sha512:<statement digest>`, checkpoints signed as above | Low (hash-only tree) | Consistency proofs, witnesses |
 | Prebuilt probe binaries (`server/src/assets/probe_*`, served at `GET /probe/static/{arch}`) | unsigned, committed to git; `install.sh` runs them without a signature check | supply chain | Build in CI, publish SHA-384 + PQ attestation, verify in `install.sh` |
 | API tokens at rest | SHA-256 of a 128-bit random secret (`sha256$` prefix; token form `koval_<16 hex id>_<32 hex secret>`), compared in constant time; legacy bcrypt hashes are still accepted and migrated on use | Low | Move to SHA-384 with an algorithm prefix (format is already tagged) |
 | Login tokens (Keycloak JWT) verified by the server (`server/src/oidc.rs`) | ES384 (ECDSA P-384, SHA-384) only; `none` and `HS*` never accepted; ES256, EdDSA and Ed25519 are refused by configuration (`KOVAL_OIDC_ALGS`, default `ES384`) | P-384 is interim: a 256-bit curve is treated as broken (`roadmap.md`), P-384 is not yet post-quantum | Keep P-384 with fast rotation until an OIDC provider can sign with a post-quantum algorithm; then add it to the allow-list |

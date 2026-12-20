@@ -366,6 +366,56 @@ pub fn process_job(
     };
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
+    // Provenance statement of this job (docs/provenance.md): everything known
+    // now; the artifact digests, the cache status and the build metadata are
+    // added when the job finishes, on either exit below.
+    let image_digests = if in_vm { crate::provenance::image_digests(&tool_versions) } else { None };
+    let base_facts = koval_provenance::statement::BuildFacts {
+        artifact_name: format!("{}.tar.gz", job.id),
+        repository: job.project.clone(),
+        git_ref: job.git_ref.clone(),
+        commit: resolved_sha.clone(),
+        submodules: submodules.iter().map(|s| (s.path.clone(), s.url.clone(), s.commit.clone())).collect(),
+        job_id: job.id.clone(),
+        job_type: job.job_type.clone(),
+        target: job.target.clone(),
+        binary: job.binary.clone(),
+        package: job.package.clone(),
+        cmake_args: cmake_args.clone(),
+        builder_id: crate::provenance::builder_id(),
+        builder_version: env!("CARGO_PKG_VERSION").to_string(),
+        tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
+        images: image_digests.unwrap_or_default(),
+        hardware_profile_digest: crate::provenance::hardware_digest(&job.hardware),
+        cache_key: ("sha256".to_string(), cache_key.clone()),
+        pgo_profile_sha256: pgo_profile_sha256.clone(),
+        started_on: Some(now_str.clone()),
+        ..Default::default()
+    };
+    // Signs and stores the bundle. Without keys, or when signing fails, the
+    // job still finishes (unsigned) unless KOVAL_PROVENANCE_REQUIRED is set.
+    let attach_provenance = |archive: &Path, cache_status: &str, meta: Option<&str>| -> Result<(), String> {
+        let mut facts = base_facts.clone();
+        facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
+        facts.cache_status = cache_status.to_string();
+        facts.build_metadata = meta.and_then(|m| serde_json::from_str(m).ok());
+        facts.finished_on = Some(Utc::now().to_rfc3339());
+        let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
+        match outcome {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) if crate::provenance::required() => Err("KOVAL_PROVENANCE_REQUIRED is set but the server has no provenance signing keys".to_string()),
+            Ok(None) => {
+                eprintln!("Job {}: no provenance keys (server admin provenance-keys generate); artifact is unsigned", job.id);
+                Ok(())
+            }
+            Err(e) if crate::provenance::required() => Err(format!("provenance signing failed: {e}")),
+            Err(e) => {
+                eprintln!("Job {}: provenance signing failed, artifact is unsigned: {}", job.id, e);
+                Ok(())
+            }
+        }
+    };
+
     if cacheable {
         let cached = {
             let conn = conn_mutex.lock().unwrap();
@@ -375,8 +425,15 @@ pub fn process_job(
             // Serve a copy under this job's own id, so that job ids of other
             // tokens are never handed out. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
-            if std::fs::copy(&cached_path, &archive_path).is_ok() {
+            // The copy is re-hashed: a cached archive that changed on disk must
+            // not get a fresh signature. On a mismatch the job is built again
+            // (and its artifact replaces the cache entry).
+            let intact = std::fs::copy(&cached_path, &archive_path).is_ok() && archive_matches(&archive_path, &cached_sha);
+            if intact {
                 let file_size = archive_path.metadata()?.len();
+                if let Err(e) = attach_provenance(&archive_path, "cache_hit", cached_meta.as_deref()) {
+                    return fail_job(&e);
+                }
                 cleanup_job_dirs(&build_dir, &meta_dir);
                 return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None, cached_meta.as_deref());
             }
@@ -453,6 +510,11 @@ pub fn process_job(
     // 8. Calculate SHA256 of the created artifact
     let sha256_hash = sha256_file(&archive_path)?;
     let file_size = archive_path.metadata()?.len();
+
+    // 8.5. Signed provenance (statement, log entry, bundle next to the archive).
+    if let Err(e) = attach_provenance(&archive_path, "built", build_metadata.as_deref()) {
+        return fail_job(&e);
+    }
 
     // 9. Store artifact record (and cache entry), transition to done
     cleanup_job_dirs(&build_dir, &meta_dir);
@@ -991,6 +1053,18 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
         hasher.update(&buffer[..n]);
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Whether the archive at `path` still has the recorded SHA-256.
+fn archive_matches(path: &Path, expected: &str) -> bool {
+    match sha256_file(path) {
+        Ok(got) if got.eq_ignore_ascii_case(expected) => true,
+        Ok(_) => {
+            eprintln!("cached archive differs from its recorded digest; rebuilding");
+            false
+        }
+        Err(_) => false,
+    }
 }
 
 /// Returns (artifact path, sha256) of a finished cached build, if any.
@@ -1920,6 +1994,51 @@ fn main() {
             }
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Rust and C/C++ builds both return SWARog metadata (`build_checked`);
+    /// a populated document must be signable, also with addresses above 2^53.
+    #[test]
+    fn test_swarog_metadata_fits_the_signed_statement() {
+        use crate::swarog;
+        let bin = std::env::current_exe().unwrap();
+        let dir = std::env::temp_dir().join(format!("koval-meta-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(&bin, dir.join("prog")).unwrap();
+        // A target without SSE4/AVX: the scan of this very test binary lists findings.
+        let scan = swarog::scan_dir(&dir, &["sse2".to_string()]).unwrap();
+        let meta = swarog::Metadata {
+            policy: swarog::parse_policy("[swarog]\nenable = \"auto\"\n").unwrap(),
+            applied: true,
+            decision: "auto".into(),
+            plugin: Some(swarog::PluginIdentity { swarog_version: "1".into(), commit: "c".into(), ..Default::default() }),
+            target_cpu: "x86-64".into(),
+            target_features: vec![],
+            scan,
+            scan_without_swarog: None,
+            guest_report: Some(Default::default()),
+            exceptions: vec![],
+            warnings: vec![],
+        };
+        let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None).unwrap()).unwrap();
+        doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
+        let facts = koval_provenance::statement::BuildFacts { build_metadata: Some(doc), ..Default::default() };
+        let st = koval_provenance::statement::build(&facts);
+        koval_provenance::jcs::canonicalize(&st).unwrap();
+        assert_eq!(st["predicate"]["runDetails"]["byproducts"][1]["annotations"]["swarog"]["plugin"]["commit"], "c");
+        std::fs::remove_file(dir.join("prog")).unwrap();
+    }
+
+    #[test]
+    fn test_changed_cached_archive_is_not_accepted() {
+        let p = std::env::temp_dir().join(format!("koval-cached-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&p, b"archive").unwrap();
+        let sha = sha256_file(&p).unwrap();
+        assert!(archive_matches(&p, &sha));
+        std::fs::write(&p, b"Archive").unwrap();
+        assert!(!archive_matches(&p, &sha));
+        std::fs::remove_file(&p).unwrap();
+        assert!(!archive_matches(&p, &sha));
     }
 
     /// `metadata_json` carries the time-travel report under `time_travel`,

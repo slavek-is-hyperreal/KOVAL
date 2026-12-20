@@ -17,3 +17,6 @@ anstyle = "1"
 indicatif = "0.17"
 koval-core = { path = "../core" }
 schema = { path = "../schema" }
+
+[dev-dependencies]
+koval-provenance = { path = "../provenance" }

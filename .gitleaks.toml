@@ -43,3 +43,14 @@ regexTarget = "secret"
 regexes = ['''^(0123456789abcdef)+$''']
 paths = ['''^docs/api\.md$''']
 condition = "AND"
+
+# Names of LLVM intrinsics in SWARog's rule files ("vsm4key4..." next to
+# "key" in the JSON looks like an API key to the generic rule). Only a value
+# that is an LLVM x86 intrinsic name is allowed.
+[[allowlists]]
+description = "LLVM intrinsic names in SWARog rule files"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^llvm\.x86\.[a-z0-9.]+$''']
+paths = ['''^swarog/rules/[a-z0-9]+\.automagicon$''']
+condition = "AND"

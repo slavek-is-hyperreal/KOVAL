@@ -19,6 +19,7 @@ minimal design it would need.
 | 2. Same text as the AVX2 build under SDE `-hsw` | **PASS**: 4 prompts x 64 tokens at `--temp 0 -s 1`, byte-identical (same sha256) between the SWARog build on the i5 and the AVX2 build under `sde64 -hsw`. No output is garbage. The diagnostic no-FMA pair is also byte-identical on all 4 prompts |
 | 2b. Stock build (no AVX2) produces garbage | **Confirmed**: each prompt's 64 new tokens decode to 64 `?` bytes. The cause is a scalar fallback that does not match the I2_S layout (section 5) |
 | 3. Speed | **Measured with light background load (audio/video on core 0)**: `llama-bench -t 3 -p 64 -n 32 -r 5`, pinned with `taskset -c 1-3`. Medians: SWARog acceptance build pp64 3.08 and tg32 0.220 tok/s. Diagnostic no-FMA pair pp64 30.4 and tg32 9.72 tok/s. Stock (garbage) pp64 0.81 and tg32 0.95 tok/s. The two SWARog runs overlapped with other agents' compiles (section 6) |
+| 3b. Speed, clean runs of 2026-12-19 | **11.3 tok/s generation** with the opt-in `fma-unfused`, 2.0 with exact FMA, 13.0 with a hand-written SSSE3 kernel (section 6) |
 
 ## 1. Setup
 
@@ -346,15 +347,49 @@ video still shares the L3 cache and memory bandwidth with the benchmark.
   other agents' compiles, so they may understate the speed. The `swarog`
   samples are tight (±1.5 %), which suggests the effect is small, but it was
   not measured.
-- **Rerun pending.** A rerun of both is waiting for a quiet window; see the
-  status note under the table.
+- **Superseded** by the clean runs of 2026-12-19 below.
 - **Effect of exact FMA.** The pair differs only in whether FMA is emulated.
   Exact FMA costs a factor of about 10 in prompt processing and about 44 in
   generation. The no-FMA build generates about 10 times faster than the stock
   scalar path, which also gives garbage.
 
-**Rerun status:** a rerun of `swarog` and `swarog-nofma` was queued. It waits for at least 85 % idle CPU in three consecutive samples, with a cut-off at 01:15. Between 22:33 and 23:10 the idle figure stayed between 0 and 75 %, because other agents' `rustc` and SWARog SDE tests were running, so the rerun never started and was cancelled at 23:17. It is still open: run it in a window when no other agents are running compiles or SDE tests.
+### Clean runs, 2026-12-19
 
+Same machine, command and cores, quiet machine. Two things changed since the
+table above: SWARog's FMA lowerings (`swarog/docs/fixes-2026-12.md`), and the
+model graph. This commit builds `bitnet-b1.58` with a SiLU feed-forward block,
+but BitNet-b1.58-2B-4T was trained with squared ReLU (BitNet issue #588). With
+that one line corrected locally, the same prompts give sensible text ("The
+capital of France is Paris").
+
+Interleaved runs (A B C D, five rounds), corrected graph; the variants differ
+only in ggml's libraries. Median (min to max), tok/s:
+
+| ggml build | pp64 | tg32 |
+|---|---|---|
+| SWARog, exact FMA (default) | 20.5 (20.4 to 20.8) | 2.0 (2.0 to 2.0) |
+| SWARog, `fma-unfused` with the exact NaN rules (until 2026-12-19) | 26.9 (26.2 to 27.2) | 3.3 (3.3 to 3.3) |
+| SWARog, `fma-unfused`, plain multiply and add (current) | 31.3 (29.9 to 31.5) | 11.3 (11.2 to 11.6) |
+| Hand-written SSSE3 I2_S kernel, no AVX2 code | 32.6 (30.9 to 33.3) | 13.0 (12.6 to 13.3) |
+| Corrected scalar I2_S fallback (separate run) | 8.59 (8.44 to 8.60) | 6.04 (6.02 to 6.06) |
+
+- **The automatic build is now within 4 % (prompt) and 13 % (generation) of the
+  hand-written kernel**, with `fma-unfused`. The hand-written variant also uses
+  ggml's own AVX code for the F16 output head.
+- **Text:** both `fma-unfused` variants, the SSSE3 kernel and the scalar
+  fallback give byte-identical text on the 4 prompts (48 tokens, temperature 0).
+  Exact FMA gives the same text on 2 of the 4; the first changed token changes
+  the rest.
+- **Quality:** perplexity on the first 8 x 512 tokens of WikiText-2 is 18.82
+  with `fma-unfused` (measured with the variant that kept the NaN rules) and
+  18.77 with the SSSE3 kernel. Issue #588 reports 18.79 for the
+  full-precision reference on 8 x 512 windows of the same corpus.
+- **Uncorrected graph, exact FMA, for comparison with the first table:** pp64
+  18.7, tg32 1.84 (was 3.08 and 0.220).
+- The stock build still produces only `?`. Correcting the kernel alone is not
+  enough on a CPU without AVX2: the multi-token path (`ggml_gemm_i2_i8_s`)
+  also passes activation rows where the kernel expects weight rows. Fixes for
+  both are proposed upstream (isHuangXin/llama.cpp pull requests 2 and 10).
 
 The comparison with `docs/results-llama-cpp-2026-12.md` (KOVAL llama.cpp
 13.4 tok/s, official 6.5 tok/s for tg32) is context only. That was a different

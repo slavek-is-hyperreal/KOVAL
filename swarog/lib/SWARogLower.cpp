@@ -3242,13 +3242,18 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
   // VBMI2, mask.compress AVX512F). Decisions as in run(), for a function compiled with the
   // needed feature: native, operand (native or lowered, depending on an immediate), lower,
   // opt-in, error (a rule forbids a lowering), none (no lowering exists, or no rule).
-  void listCells(const TargetInfo &T) {
+  // For a 32-bit module, each lowered intrinsic that is not overloaded also gets two
+  // 'swarog-probe: <name> <imm> <IR>' lines (newlines as \n): a function calling it, with every
+  // immediate operand 0 or 4, for llc to tell whether a 32-bit program can call it at all.
+  void listCells(const TargetInfo &T, Module &M) {
+    StringMap<Intrinsic::ID> IDs;
     std::set<std::string> Names;
     StringSet<> Overloaded;
     for (unsigned ID = 1; ID < Intrinsic::num_intrinsics; ++ID) {
       StringRef N = Intrinsic::getBaseName((Intrinsic::ID)ID);
       if (N.starts_with("llvm.x86.") || classify(N))
         Names.insert(N.str());
+      IDs[N] = (Intrinsic::ID)ID;
       if (Intrinsic::isOverloaded((Intrinsic::ID)ID))
         Overloaded.insert(N);
     }
@@ -3276,7 +3281,46 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         D = R->A == Action::Lower ? "lower" : R->A == Action::OptIn ? "opt-in" : "error";
       errs() << "swarog-cell: " << N << " " << (R ? R->Id : "-") << " " << (Spec.empty() ? "-" : Spec)
              << " " << D << "\n";
+      auto It = IDs.find(N);
+      if (!Triple(M.getTargetTriple()).isArch32Bit() || (StringRef(D) != "lower" && StringRef(D) != "operand") ||
+          It == IDs.end() || Intrinsic::isOverloaded(It->second))
+        continue;
+      for (unsigned Imm : {0, 4})
+        errs() << "swarog-probe: " << N << " " << Imm << " " << probeIR(M, It->second, Imm) << "\n";
     }
+  }
+
+  static std::string probeIR(const Module &Src, Intrinsic::ID IID, unsigned Imm) {
+    LLVMContext C;
+    Module PM("probe", C);
+    PM.setTargetTriple(Src.getTargetTriple());
+    FunctionType *FT = Intrinsic::getType(C, IID);
+    Function *Decl = swarog_compat::intrinsicDecl(&PM, IID);
+    SmallVector<Type *, 8> PT;
+    for (unsigned I = 0; I < FT->getNumParams(); ++I)
+      if (!Decl->hasParamAttribute(I, Attribute::ImmArg))
+        PT.push_back(FT->getParamType(I));
+    Function *F = Function::Create(FunctionType::get(FT->getReturnType(), PT, false),
+                                   GlobalValue::ExternalLinkage, "f", &PM);
+    IRBuilder<> B(BasicBlock::Create(C, "e", F));
+    SmallVector<Value *, 8> A;
+    unsigned K = 0;
+    for (unsigned I = 0; I < FT->getNumParams(); ++I)
+      A.push_back(Decl->hasParamAttribute(I, Attribute::ImmArg) ? (Value *)ConstantInt::get(FT->getParamType(I), Imm)
+                                                                : (Value *)F->getArg(K++));
+    Value *R = B.CreateCall(Decl, A);
+    if (FT->getReturnType()->isVoidTy())
+      B.CreateRetVoid();
+    else
+      B.CreateRet(R);
+    std::string Out;
+    raw_string_ostream OS(Out);
+    PM.print(OS, nullptr);
+    OS.flush();
+    std::string Esc;
+    for (char Ch : Out)
+      Esc += Ch == '\n' ? std::string("\\n") : std::string(1, Ch);
+    return Esc;
   }
 
   // Print the class of every LLVM x86 intrinsic and check the table itself.
@@ -3385,7 +3429,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return PreservedAnalyses::all();
     }
     if (OptListCells) {
-      listCells(T);
+      listCells(T, M);
       return PreservedAnalyses::all();
     }
     bool Changed = false;

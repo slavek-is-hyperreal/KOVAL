@@ -230,6 +230,27 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         [],
     )?;
 
+    // Transparency log of signed build statements (docs/provenance.md):
+    // append-only, dense indices from 0; leaf_hash is the RFC 6962 leaf hash
+    // (SHA-512, hex). Rows are never updated or deleted.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS transparency_log (
+            idx INTEGER PRIMARY KEY,
+            leaf_hash TEXT NOT NULL,
+            job_id TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );",
+        [],
+    )?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS log_checkpoints (
+            tree_size INTEGER PRIMARY KEY,
+            envelope TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );",
+        [],
+    )?;
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS build_cache (
             cache_key TEXT PRIMARY KEY,

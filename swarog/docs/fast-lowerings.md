@@ -24,10 +24,10 @@ Two details of the instructions decide the form of the compares:
 - `roundps` reads a denormal input as zero when DAZ is set, so the compares are floating point
   compares, which do the same.
 - It ignores FTZ. `x - trunc(x) < 0` is therefore wrong: for a denormal x the difference is x and is
-  flushed. The code compares x with trunc(x) (mutation 34).
+  flushed. The code compares x with trunc(x) (mutation 36).
 
 In a function with loose floating-point attributes (`-ffast-math` in LLVM up to 20) the sequences go
 into a separate function without these attributes.
 
-Tests: `fp/round` (`test/round_equiv.c`, 8 MXCSR settings), mutations 34 to 38, and for every test
+Tests: `fp/round` (`test/round_equiv.c`, 8 MXCSR settings), mutations 36 to 40, and for every test
 program and rung `test/check-new-symbols.sh`.

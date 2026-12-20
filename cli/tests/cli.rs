@@ -306,3 +306,67 @@ fn json_error_body_code_is_preferred() {
     let o = koval(&["job", "status", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
     assert_eq!(json(&o)["code"], "KV-A0003");
 }
+
+/// `koval verify` end to end on a bundle made like the server makes it:
+/// exit 0 when valid; exit 20 with the right KV-V code and every check in
+/// `details` when the artifact is changed or a signature is removed.
+#[test]
+fn verify_valid_tampered_and_one_signature_removed() {
+    use koval_provenance::bundle::{self, Bundle};
+    use koval_provenance::keys::{Algorithm, KeyList, SecretKey, Signer};
+    use koval_provenance::merkle;
+    let d = std::env::temp_dir().join(format!("koval-cli-verify-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let art = d.join("job.tar.gz");
+    std::fs::write(&art, b"release archive").unwrap();
+    let ml = SecretKey::generate(Algorithm::MlDsa87).unwrap();
+    let slh = SecretKey::generate(Algorithm::SlhDsaSha2_256s).unwrap();
+    let signers: [&dyn Signer; 2] = [&ml, &slh];
+    let facts = koval_provenance::statement::BuildFacts {
+        artifact_name: "job.tar.gz".into(),
+        artifact_digests: koval_provenance::digest::digest_file(&art).unwrap(),
+        job_id: "job".into(),
+        ..Default::default()
+    };
+    let env = bundle::sign_statement(&facts, &signers).unwrap();
+    let leaves = vec![merkle::leaf_hash(b"earlier"), merkle::leaf_hash(&merkle::statement_leaf_data(&env.payload_bytes().unwrap()))];
+    let cp = bundle::sign_checkpoint("urn:koval:builder:test", &leaves, &signers).unwrap();
+    let b = Bundle::new(env, bundle::log_proof(&leaves, 1, cp).unwrap());
+    std::fs::write(d.join("job.provenance.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+    let keys = d.join("keys.json");
+    std::fs::write(&keys, serde_json::to_vec(&KeyList { keys: vec![ml.public_key("active", None), slh.public_key("active", None)] }).unwrap()).unwrap();
+    let (a, k) = (art.to_str().unwrap(), keys.to_str().unwrap());
+
+    // Valid; the bundle is found next to the artifact.
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = json(&o);
+    assert_eq!(v["type"], "verified");
+    assert_eq!(v["verified"], true);
+    assert_eq!(v["keys"]["kind"], "pinned");
+    assert_eq!(v["checks"].as_array().unwrap().len(), 8);
+
+    // One signature removed.
+    let mut one = b.clone();
+    one.dsse_envelope.signatures.retain(|s| s.alg != "ML-DSA-87");
+    let p1 = d.join("one.json");
+    std::fs::write(&p1, serde_json::to_vec(&one).unwrap()).unwrap();
+    let o = koval(&["verify", a, "--bundle", p1.to_str().unwrap(), "--keys", k, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(20));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-V0002");
+    assert_eq!(v["details"]["first_failure"], "statement.signature.ML-DSA-87");
+
+    // Tampered artifact.
+    std::fs::write(&art, b"release archivE").unwrap();
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(20));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-V0004");
+    assert!(v["details"]["checks"].as_array().unwrap().iter().any(|c| c["name"] == "artifact.digest" && c["ok"] == false));
+
+    // No keys at all.
+    let o = koval(&["verify", a, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-V0008");
+}

@@ -12,6 +12,7 @@ the equivalence tests.
 | lowered | The pass replaces it, and an equivalence test proves it on this rung and LLVM (below). |
 | helper | As lowered, and the rule names a bitcode helper ([helpers.md](helpers.md)). Whether a call uses it depends on its type and target: the FMA helpers serve `double`, and `float` without SSE2. |
 | untested | The pass replaces it, but no equivalence test proves it on this rung. |
+| n/a | The pass would replace it, but no program for this rung can call it: LLVM cannot compile it for a 32-bit target even with the features it requires (64-bit integer forms such as `bmi.bextr.64`). |
 | opt-in | Refused, unless the user accepts a weaker replacement by its key. Never bit-exact, so never called tested. |
 | refused | The build fails: no lowering exists, or a rule forbids one. |
 
@@ -26,31 +27,31 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 ## Totals
 
-| LLVM | Rung | native | lowered | helper | untested | opt-in | refused | all |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 165 | 6 | 23 | 7 | 1085 | 1481 |
-| 18 | x86-64 | 195 | 181 | 12 | 1 | 7 | 1085 | 1481 |
-| 18 | core2 | 232 | 85 | 12 | 85 | 7 | 1060 | 1481 |
-| 18 | ivybridge | 364 | 104 | 12 | 1 | 6 | 994 | 1481 |
-| 18 | haswell | 456 | 2 | 6 | 18 | 6 | 993 | 1481 |
-| 19 | pentium-m-m32 | 194 | 165 | 6 | 23 | 7 | 1043 | 1438 |
-| 19 | x86-64 | 194 | 181 | 12 | 1 | 7 | 1043 | 1438 |
-| 19 | core2 | 231 | 85 | 12 | 85 | 7 | 1018 | 1438 |
-| 19 | ivybridge | 363 | 104 | 12 | 1 | 6 | 952 | 1438 |
-| 19 | haswell | 455 | 2 | 6 | 18 | 6 | 951 | 1438 |
-| 23 | pentium-m-m32 | 194 | 165 | 6 | 21 | 7 | 1329 | 1722 |
-| 23 | x86-64 | 194 | 179 | 12 | 1 | 7 | 1329 | 1722 |
-| 23 | core2 | 231 | 83 | 12 | 85 | 7 | 1304 | 1722 |
-| 23 | ivybridge | 363 | 102 | 12 | 1 | 6 | 1238 | 1722 |
-| 23 | haswell | 453 | 2 | 6 | 18 | 6 | 1237 | 1722 |
+| LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 18 | pentium-m-m32 | 195 | 156 | 6 | 17 | 6 | 7 | 1085 | 1472 |
+| 18 | x86-64 | 195 | 172 | 12 | 1 | 0 | 7 | 1085 | 1472 |
+| 18 | core2 | 232 | 160 | 12 | 1 | 0 | 7 | 1060 | 1472 |
+| 18 | ivybridge | 355 | 104 | 12 | 1 | 0 | 6 | 994 | 1472 |
+| 18 | haswell | 447 | 19 | 6 | 1 | 0 | 6 | 993 | 1472 |
+| 19 | pentium-m-m32 | 194 | 156 | 6 | 17 | 6 | 7 | 1043 | 1429 |
+| 19 | x86-64 | 194 | 172 | 12 | 1 | 0 | 7 | 1043 | 1429 |
+| 19 | core2 | 231 | 160 | 12 | 1 | 0 | 7 | 1018 | 1429 |
+| 19 | ivybridge | 354 | 104 | 12 | 1 | 0 | 6 | 952 | 1429 |
+| 19 | haswell | 446 | 19 | 6 | 1 | 0 | 6 | 951 | 1429 |
+| 23 | pentium-m-m32 | 194 | 156 | 6 | 17 | 4 | 7 | 1329 | 1713 |
+| 23 | x86-64 | 194 | 170 | 12 | 1 | 0 | 7 | 1329 | 1713 |
+| 23 | core2 | 231 | 158 | 12 | 1 | 0 | 7 | 1304 | 1713 |
+| 23 | ivybridge | 354 | 102 | 12 | 1 | 0 | 6 | 1238 | 1713 |
+| 23 | haswell | 444 | 19 | 6 | 1 | 0 | 6 | 1237 | 1713 |
 
 Intrinsics that only some of these LLVM majors have:
 
 | LLVM | intrinsics | not in this LLVM |
 |---|---:|---:|
-| 18 | 1481 | 288 |
-| 19 | 1438 | 331 |
-| 23 | 1722 | 47 |
+| 18 | 1472 | 288 |
+| 19 | 1429 | 331 |
+| 23 | 1713 | 47 |
 
 ## By family
 
@@ -59,28 +60,27 @@ forms). LLVM majors with the same numbers share a row.
 
 | Rules | Requires | LLVM | pentium-m-m32 | x86-64 | core2 | ivybridge | haswell |
 |---|---|---|---|---|---|---|---|
-| avx | `avx` | 18, 19, 23 | lowered 9, refused 47 | lowered 9, refused 47 | lowered 2, untested 7, refused 47 | native 56 | native 56 |
-| avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | untested 77 | lowered 77 | native 77 |
-| avx | `f16c` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | native 4 | native 4 |
-| bmi | `bmi` | 18, 19, 23 | lowered 1, untested 1 | lowered 2 | lowered 2 | lowered 2 | native 2 |
-| bmi | `bmi2` | 18, 19 | lowered 3, untested 3 | lowered 6 | lowered 6 | lowered 6 | native 6 |
-| bmi | `bmi2` | 23 | lowered 3, untested 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
-| bmi | `tbm` | 18, 19, 23 | lowered 1, untested 1 | lowered 2 | lowered 2 | lowered 2 | lowered 2 |
+| avx | `avx` | 18, 19, 23 | lowered 9, refused 47 | lowered 9, refused 47 | lowered 9, refused 47 | native 56 | native 56 |
+| avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | lowered 77 | lowered 77 | native 77 |
+| avx | `f16c` | 18, 19, 23 | lowered 2 | lowered 2 | lowered 2 | native 2 | native 2 |
+| bmi | `bmi` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | native 2 |
+| bmi | `bmi2` | 18, 19 | lowered 3, n/a 3 | lowered 6 | lowered 6 | lowered 6 | native 6 |
+| bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
+| bmi | `tbm` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | lowered 2 |
 | crypto | `aes` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | native 6 | native 6 |
 | crypto | `pclmul` | 18, 19, 23 | lowered 1 | lowered 1 | lowered 1 | native 1 | native 1 |
-| crypto | `sha` | 18, 19, 23 | lowered 7 | lowered 7 | lowered 7 | lowered 7 | untested 7 |
-| crypto | `vaes+avx` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | untested 4 |
-| crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | untested 4 |
-| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | untested 1 |
-| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | untested 1 |
+| crypto | `vaes+avx` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
+| crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
+| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | lowered 1 |
+| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | lowered 1 |
 | fma | `avx512f` | 18, 19, 23 | untested 6 | helper 6 | helper 6 | helper 6 | helper 6 |
 | fma | `fma` | 18, 19, 23 | helper 6 | helper 6 | helper 6 | helper 6 | native 6 |
-| sse | `crc32` | 18, 19, 23 | lowered 3, untested 1 | lowered 4 | lowered 4 | native 4 | native 4 |
+| sse | `crc32` | 18, 19, 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | native 4 | native 4 |
 | sse | `mmx+ssse3` | 18, 19, 23 | refused 1 | refused 1 | native 1 | native 1 | native 1 |
 | sse | `sse` | 18, 19, 23 | native 32, lowered 2 | native 32, lowered 2 | native 32, lowered 2 | native 34 | native 34 |
 | sse | `sse2` | 18, 19, 23 | native 58, lowered 2 | native 58, lowered 2 | native 58, lowered 2 | native 60 | native 60 |
 | sse | `sse3` | 18, 19, 23 | refused 9 | refused 9 | native 9 | native 9 | native 9 |
-| sse | `sse4.1` | 18, 19, 23 | lowered 23 | lowered 23 | lowered 23 | native 23 | native 23 |
+| sse | `sse4.1` | 18, 19, 23 | lowered 16 | lowered 16 | lowered 16 | native 16 | native 16 |
 | sse | `sse4.2` | 18, 19, 23 | lowered 14 | lowered 14 | lowered 14 | native 14 | native 14 |
 | sse | `ssse3` | 18, 19, 23 | lowered 12, refused 15 | lowered 12, refused 15 | native 27 | native 27 | native 27 |
 | system | `fsgsbase` | 18, 19, 23 | refused 8 | refused 8 | refused 8 | native 8 | native 8 |
@@ -94,6 +94,7 @@ Families with one state on every rung:
 
 | State | LLVM | Requires, with the number of intrinsics |
 |---|---|---|
+| lowered | 18, 19, 23 | `sha` 7 |
 | native | 18 | `mmx` 54 |
 | native | 18, 19, 23 | `mmx+sse` 13, `mmx+sse2` 3, `sse2+mmx` 3, `(always)` 28, `fxsr` 4 |
 | native | 19, 23 | `mmx` 53 |
@@ -105,26 +106,16 @@ Families with one state on every rung:
 
 ## Untested cells
 
-On a 32-bit rung these include 64-bit integer forms, which a 32-bit program cannot call.
-
 Names are without `llvm.x86.`.
 
 | Requires | Rungs | LLVM | Intrinsics |
 |---|---|---|---|
-| `avx` | core2 | 18, 19, 23 | `avx.cvt.ps2dq.256` `avx.max.pd.256` `avx.max.ps.256` `avx.min.pd.256` `avx.min.ps.256` `avx.round.pd.256` `avx.round.ps.256` |
-| `avx2` | core2 | 18, 19, 23 | `avx2.gather.d.d` `avx2.gather.d.d.256` `avx2.gather.d.pd` `avx2.gather.d.pd.256` `avx2.gather.d.ps` `avx2.gather.d.ps.256` `avx2.gather.d.q` `avx2.gather.d.q.256` `avx2.gather.q.d` `avx2.gather.q.d.256` `avx2.gather.q.pd` `avx2.gather.q.pd.256` `avx2.gather.q.ps` `avx2.gather.q.ps.256` `avx2.gather.q.q` `avx2.gather.q.q.256` `avx2.maskload.d` `avx2.maskload.d.256` `avx2.maskload.q` `avx2.maskload.q.256` `avx2.maskstore.d` `avx2.maskstore.d.256` `avx2.maskstore.q` `avx2.maskstore.q.256` `avx2.mpsadbw` `avx2.packssdw` `avx2.packsswb` `avx2.packusdw` `avx2.packuswb` `avx2.pavg.b` `avx2.pavg.w` `avx2.pblendvb` `avx2.permd` `avx2.permps` `avx2.phadd.d` `avx2.phadd.sw` `avx2.phadd.w` `avx2.phsub.d` `avx2.phsub.sw` `avx2.phsub.w` `avx2.pmadd.ub.sw` `avx2.pmadd.wd` `avx2.pmovmskb` `avx2.pmul.hr.sw` `avx2.pmulh.w` `avx2.pmulhu.w` `avx2.psad.bw` `avx2.pshuf.b` `avx2.psign.b` `avx2.psign.d` `avx2.psign.w` `avx2.psll.d` `avx2.psll.q` `avx2.psll.w` `avx2.pslli.d` `avx2.pslli.q` `avx2.pslli.w` `avx2.psllv.d` `avx2.psllv.d.256` `avx2.psllv.q` `avx2.psllv.q.256` `avx2.psra.d` `avx2.psra.w` `avx2.psrai.d` `avx2.psrai.w` `avx2.psrav.d` `avx2.psrav.d.256` `avx2.psrl.d` `avx2.psrl.q` `avx2.psrl.w` `avx2.psrli.d` `avx2.psrli.q` `avx2.psrli.w` `avx2.psrlv.d` `avx2.psrlv.d.256` `avx2.psrlv.q` `avx2.psrlv.q.256` |
 | `avx512f` | pentium-m-m32 | 18, 19, 23 | `avx512.vfmadd.f32` `avx512.vfmadd.f64` `avx512.vfmadd.pd.512` `avx512.vfmadd.ps.512` `avx512.vfmaddsub.pd.512` `avx512.vfmaddsub.ps.512` |
-| `bmi` | pentium-m-m32 | 18, 19, 23 | `bmi.bextr.64` |
-| `bmi2` | pentium-m-m32 | 18, 19 | `bmi.pdep.64` `bmi.pext.64` |
-| `bmi2` | pentium-m-m32 | 18, 19, 23 | `bmi.bzhi.64` |
 | `cldemote` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `cldemote` |
-| `crc32` | pentium-m-m32 | 18, 19, 23 | `sse42.crc32.64.64` |
-| `sha` | haswell | 18, 19, 23 | `sha1msg1` `sha1msg2` `sha1nexte` `sha1rnds4` `sha256msg1` `sha256msg2` `sha256rnds2` |
-| `tbm` | pentium-m-m32 | 18, 19, 23 | `tbm.bextri.u64` |
-| `vaes+avx` | pentium-m-m32, haswell | 18, 19, 23 | `aesni.aesdec.256` `aesni.aesdeclast.256` `aesni.aesenc.256` `aesni.aesenclast.256` |
-| `vaes+avx512f` | pentium-m-m32, haswell | 18, 19, 23 | `aesni.aesdec.512` `aesni.aesdeclast.512` `aesni.aesenc.512` `aesni.aesenclast.512` |
-| `vpclmulqdq+avx` | pentium-m-m32, haswell | 18, 19, 23 | `pclmulqdq.256` |
-| `vpclmulqdq+avx512f` | pentium-m-m32, haswell | 18, 19, 23 | `pclmulqdq.512` |
+| `vaes+avx` | pentium-m-m32 | 18, 19, 23 | `aesni.aesdec.256` `aesni.aesdeclast.256` `aesni.aesenc.256` `aesni.aesenclast.256` |
+| `vaes+avx512f` | pentium-m-m32 | 18, 19, 23 | `aesni.aesdec.512` `aesni.aesdeclast.512` `aesni.aesenc.512` `aesni.aesenclast.512` |
+| `vpclmulqdq+avx` | pentium-m-m32 | 18, 19, 23 | `pclmulqdq.256` |
+| `vpclmulqdq+avx512f` | pentium-m-m32 | 18, 19, 23 | `pclmulqdq.512` |
 
 ## Opt-in cells
 
