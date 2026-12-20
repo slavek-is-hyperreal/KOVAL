@@ -131,7 +131,8 @@ pub fn build(job: &JobSummary, s: &JobStatusView, now: i64) -> Patch {
             }
         }
     };
-    let error = st.error_msg.as_deref().and_then(|e| e.lines().find(|l| !l.trim().is_empty())).unwrap_or("");
+    // "cancelled on request" only repeats the status
+    let error = st.error_msg.as_deref().filter(|_| st.status != "cancelled").and_then(|e| e.lines().find(|l| !l.trim().is_empty())).unwrap_or("");
     patch! {
         "d_title" => format!("build {}", clean(&job.id, 8).trim_end_matches('~')),
         "d_st" => clean(&st.status, 10),
@@ -151,6 +152,8 @@ pub struct LogTail {
     lines: VecDeque<String>,
     bytes: usize,
     cut: bool,
+    /// Nothing will follow.
+    pub ended: bool,
 }
 
 impl LogTail {
@@ -174,6 +177,7 @@ impl LogTail {
 
     pub fn patch(&self) -> Patch {
         let note = match (self.lines.is_empty(), self.cut) {
+            (true, _) if self.ended => "This build left no log.",
             (true, _) => "No output yet.",
             (_, true) => "... older lines: koval job log",
             _ => "",
@@ -240,6 +244,8 @@ mod tests {
     fn log_tail_fits_into_a_patch() {
         let mut t = LogTail::default();
         assert_eq!(t.patch()["log_note"], "No output yet.");
+        t.ended = true;
+        assert_eq!(t.patch()["log_note"], "This build left no log.");
         for i in 0..5000 {
             t.push(&format!("{i} {}", "\u{1f980}".repeat(500)));
         }

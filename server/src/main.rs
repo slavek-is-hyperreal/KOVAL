@@ -158,7 +158,9 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(20);
-    let artifacts_dir = PathBuf::from(std::env::var("KOVAL_ARTIFACTS_DIR").unwrap_or_else(|_| "artifacts".to_string()));
+    // Absolute: tar packages the results from another working directory.
+    let artifacts_dir = std::path::absolute(std::env::var("KOVAL_ARTIFACTS_DIR").unwrap_or_else(|_| "artifacts".to_string()))
+        .expect("KOVAL_ARTIFACTS_DIR must not be empty");
     let port = std::env::var("KOVAL_PORT")
         .ok()
         .and_then(|s| s.parse::<u16>().ok())

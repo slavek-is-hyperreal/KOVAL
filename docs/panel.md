@@ -53,5 +53,6 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
   appending lines.
 - Logins are kept in memory: restarting `koval-panel` logs everyone out.
 - No build can be started from the panel yet; no personas, no admin screens.
-- Checked by eye in a browser (OxiTerm web client) and in an 80x24 SSH terminal against a sample
-  API; not yet against a real KOVAL server with Keycloak.
+- Checked by eye in a browser (OxiTerm web client) and in an 80x24 SSH terminal, with a sample API and
+  with a real KOVAL server building in Firecracker (live log, cancel, a rebuild with SWARog); not yet
+  with a Keycloak login.

@@ -500,6 +500,7 @@ impl Panel {
                 }
             }
         }
+        tail.ended = true;
         self.push(s, &tail.patch()).await;
     }
 
@@ -513,9 +514,10 @@ impl Panel {
                 Err(e) => Err(e),
             };
             if let Ok(text) = log {
-                if seen != Some(text.len()) {
-                    seen = Some(text.len());
+                if seen != Some((text.len(), done)) {
+                    seen = Some((text.len(), done));
                     let mut tail = LogTail::default();
+                    tail.ended = done;
                     text.lines().for_each(|l| tail.push(l));
                     if !self.push(s, &tail.patch()).await {
                         return;
