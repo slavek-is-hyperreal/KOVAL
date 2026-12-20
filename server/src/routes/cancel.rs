@@ -26,8 +26,7 @@ fn finished(job: &str, status: &str) -> Response {
 /// others get the same 404 as for a missing job).
 ///
 /// - queued: the job never starts; 200 `{"status": "cancelled"}`.
-/// - building: the worker is told to stop (the running command gets
-///   SIGTERM, the VM is stopped by the jail helper's cleanup); 202
+/// - building: the worker is told to stop (see `run_with_timeout_ex`); 202
 ///   `{"status": "cancelling"}`. The job ends `cancelled`.
 /// - cancelled: 200 again (idempotent).
 /// - done, failed, or signing its result: 409 with `KV-C0002`.
@@ -62,7 +61,10 @@ pub async fn cancel_handler(State(state): State<AppState>, headers: HeaderMap, P
                 // No worker runs it (the server restarted while it was
                 // building): nothing to stop, only the record to close.
                 None => match db::finish_job(&conn, &job_id, "cancelled", &now, Some(crate::worker::CANCELLED_MSG)) {
-                    Ok(true) => answer(StatusCode::OK, &job_id, "cancelled"),
+                    Ok(true) => {
+                        webhook = db::job_owner_and_project(&conn, &job_id).ok().flatten();
+                        answer(StatusCode::OK, &job_id, "cancelled")
+                    }
                     Ok(false) => {
                         let s = db::get_job_status(&conn, &job_id).ok().flatten().map(|s| s.status).unwrap_or_default();
                         if s == "cancelled" { answer(StatusCode::OK, &job_id, "cancelled") } else { finished(&job_id, &s) }

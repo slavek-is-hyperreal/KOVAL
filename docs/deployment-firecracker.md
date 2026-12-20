@@ -19,7 +19,7 @@ user may run that helper, and only that helper, through sudo.
 | Resources | cgroup v2 `koval/<job>`: `cpu.max`, `memory.max`, `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
 | Data out | one raw output disk. The host extracts it strictly: regular files and directories only, size caps, no links or absolute paths |
 | Live log | the guest's serial port (no network device): Firecracker's stdout, passed through the helper's stdout to the server, read as untrusted text (cleaned, capped at 16 MiB per job) |
-| Cancel | the server sends SIGTERM to sudo, which relays it to the helper; its exit trap kills the VM and removes the jail, staging directory and cgroup, as on a timeout |
+| Cancel | the service user cannot signal the root helper, so the server creates the file `cancel` in the job directory; the helper's supervisor loop checks for it every 0.5 s (existence only), kills the VM and runs the same cleanup as on a timeout (exit 12) |
 
 The helper never trusts the caller:
 
@@ -32,12 +32,14 @@ The helper never trusts the caller:
 
 `koval-jail` changed: the kernel command line no longer has
 `8250.nr_uarts=0` (the guest gets its serial port), Firecracker's stdout is
-no longer sent to `/dev/null` but to the helper's stdout, and SIGTERM, INT
-and HUP run the cleanup. `guest-init.sh` (on the control disk, so it comes
+no longer sent to `/dev/null` but to the helper's stdout, and the supervisor
+loop stops on a `cancel` file, and SIGTERM, INT and HUP run the cleanup. `guest-init.sh` (on the control disk, so it comes
 with the server) mirrors the build log to the serial port. Until the
 reviewed helper is installed with `setup-host.sh` and `selftest.sh` passes
 again, the server works as before; the live stream then shows status changes
-and the stored log at the end. The serial device itself was already
+and the stored log at the end, and a cancel of a running VM takes effect only
+when that VM ends. Install the new server together with the new helper: an
+older server would collect the console output in memory. The serial device itself was already
 emulated by Firecracker; only the guest driver is new. Kernel messages stay
 on tty0 (no `console=ttyS0`).
 

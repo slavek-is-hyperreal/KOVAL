@@ -233,7 +233,7 @@ provenance records.
   deployment host.
 - **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
   `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
-  jobs).
+  jobs). Stopping a running VM also needs the new `koval-jail`.
 - Open: the fetch and vendoring phases have no live output; the live view
   of a chatty build is partial.
 

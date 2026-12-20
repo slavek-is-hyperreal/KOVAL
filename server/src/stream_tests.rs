@@ -260,6 +260,171 @@ async fn live_job_streams_lines_status_and_end() {
     assert!(s.next().await.is_none(), "the server closes after end");
 }
 
+/// When the live view skipped output, the stored log follows from line 1
+/// after `reset`; when it did not, the stored log continues where the live
+/// lines stopped, without repeats.
+#[tokio::test]
+async fn end_of_live_job_continues_in_the_stored_log() {
+    for (live_text, want) in [("a\nb\n", vec!["log 3 c", "end"]), ("a\n[koval: skipped]\nc\n", vec!["reset", "log 3 a,b,c", "end"])] {
+        let t = setup(100, live::StreamSlots::new(4, 64));
+        let job = new_job(&t, "building");
+        let reg = live::register(&job);
+        reg.live().push_bytes(live_text.as_bytes());
+        let mut s = open(&t, &job, "alice_bearer", None).await.1.unwrap();
+        while s.next().await.unwrap().name != "log" {}
+        let path = crate::worker::job_log_path(&t.dir, &job);
+        std::fs::write(&path, "a\nb\nc\n").unwrap();
+        db::finish_job(&t.conn.lock().unwrap(), &job, "done", "t", None).unwrap();
+        reg.live().compare_with_stored(&path);
+        drop(reg);
+        let got: Vec<String> = s.all().await.iter().filter(|e| e.name != "status").map(|e| match e.name.as_str() {
+            "log" => format!("log {} {}", e.data["seq"], lines_of(std::slice::from_ref(e)).join(",")),
+            n => n.to_string(),
+        }).collect();
+        assert_eq!(got, want);
+    }
+}
+
+/// A job that is built twice: the header line of build 1 shifts the numbers,
+/// so clients get `reset`, also when they reconnect later with an old id.
+#[tokio::test]
+async fn second_build_restarts_the_numbers_for_live_and_resumed_clients() {
+    let t = setup(100, live::StreamSlots::new(4, 64));
+    let job = new_job(&t, "building");
+    let reg = live::register(&job);
+    reg.live().push_bytes(b"a\nb\n");
+    let mut s = open(&t, &job, "alice_bearer", None).await.1.unwrap();
+    while s.next().await.unwrap().name != "log" {}
+    let first = format!("{}\na\nb\n{}\n", crate::worker::BUILD_1_HEADER, crate::worker::BUILD_2_HEADER);
+    reg.live().restart_with(first.as_bytes());
+    reg.live().push_bytes(b"c\n");
+    let both = format!("{first}c\nd\n");
+    let path = crate::worker::job_log_path(&t.dir, &job);
+    std::fs::write(&path, &both).unwrap();
+    // Live client: reset, then every line once, then the rest at the end.
+    let mut evs = Vec::new();
+    while !lines_of(&evs).contains(&"c".to_string()) {
+        evs.push(s.next().await.unwrap());
+    }
+    db::finish_job(&t.conn.lock().unwrap(), &job, "done", "t", None).unwrap();
+    reg.live().compare_with_stored(&path);
+    drop(reg);
+    evs.extend(s.all().await);
+    let resets: Vec<&Ev> = evs.iter().filter(|e| e.name == "reset").collect();
+    assert_eq!(resets.len(), 1, "{evs:?}");
+    assert_eq!((resets[0].data["reason"].as_str(), resets[0].id.as_deref()), (Some("second_build"), Some("2-0")));
+    assert_eq!(lines_of(&evs), both.lines().collect::<Vec<_>>());
+    assert_eq!(evs.iter().rfind(|e| e.name == "log").unwrap().id.as_deref(), Some("2-6"));
+    // Reconnect after the end with an id of the first numbering: start over.
+    let resume = |id: &'static str| {
+        let app = t.app.clone();
+        let uri = format!("/build/{job}/log/stream");
+        async move {
+            let r = Request::builder().uri(uri).header(header::AUTHORIZATION, "Bearer alice_bearer").header("last-event-id", id);
+            let res = app.oneshot(r.body(Body::empty()).unwrap()).await.unwrap();
+            Sse { body: res.into_body().into_data_stream(), buf: String::new() }.all().await
+        }
+    };
+    let evs = resume("2").await;
+    assert!(evs.iter().any(|e| e.name == "reset"));
+    assert_eq!(lines_of(&evs).len(), 6);
+    // With an id of the new numbering: only what is missing.
+    let evs = resume("2-4").await;
+    assert!(!evs.iter().any(|e| e.name == "reset"));
+    assert_eq!(lines_of(&evs), vec!["c", "d"]);
+}
+
+#[tokio::test]
+async fn last_event_id_resumes_a_live_job_and_is_clamped() {
+    let t = setup(100, live::StreamSlots::new(4, 64));
+    let job = new_job(&t, "building");
+    let reg = live::register(&job);
+    reg.live().push_bytes(b"1\n2\n3\n");
+    let mut s = open(&t, &job, "alice_bearer", Some(2)).await.1.unwrap();
+    let e = loop {
+        let e = s.next().await.unwrap();
+        if e.name == "log" { break e }
+    };
+    assert_eq!((e.data["first"].as_u64(), lines_of(&[e])), (Some(3), vec!["3".to_string()]));
+    let mut s = open(&t, &job, "alice_bearer", Some(u64::MAX)).await.1.unwrap();
+    assert_eq!(s.next().await.unwrap().name, "status");
+    reg.live().push_bytes(b"4\n");
+    let e = loop {
+        let e = s.next().await.unwrap();
+        if e.name == "log" { break e }
+    };
+    assert_eq!(lines_of(&[e]), vec!["4"]);
+}
+
+#[tokio::test]
+async fn revoked_token_loses_its_open_stream() {
+    let t = setup(100, live::StreamSlots::new(4, 64));
+    let job = new_job(&t, "building");
+    let _reg = live::register(&job);
+    let mut s = open(&t, &job, "alice_bearer", None).await.1.unwrap();
+    assert_eq!(s.next().await.unwrap().name, "status");
+    db::revoke_token(&t.conn.lock().unwrap(), t.alice).unwrap();
+    let start = Instant::now();
+    // Read raw: keep-alive comments may come first.
+    let closed = tokio::time::timeout(Duration::from_secs(25), async { while let Some(Ok(_)) = s.body.next().await {} }).await;
+    assert!(closed.is_ok(), "closed within the check interval, after {:?}", start.elapsed());
+}
+
+/// The whole worker path: a job whose step is running (`git fetch` from a
+/// server that never answers) is cancelled through the API and ends
+/// `cancelled` quickly, without artifact, cache entry or provenance.
+#[tokio::test]
+async fn cancel_during_fetch_ends_the_job_cancelled() {
+    let t = setup(100, live::StreamSlots::new(4, 64));
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let project = format!("https://{}/p", silent.local_addr().unwrap());
+    let id = uuid::Uuid::new_v4().to_string();
+    db::insert_job(&t.conn.lock().unwrap(), &id, t.alice, &project, "main", &Default::default(), "t", "standard", None).unwrap();
+    let job = crate::queue::Job {
+        id: id.clone(), token_id: t.alice, project, git_ref: "main".into(), hardware: Default::default(), binary: None, package: None,
+        target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None,
+    };
+    let (conn, dir) = (t.conn.clone(), t.dir.clone());
+    let worker = tokio::task::spawn_blocking(move || crate::worker::process_job(&conn, job, &dir).unwrap());
+    let mut s = open(&t, &id, "alice_bearer", None).await.1.unwrap();
+    // git has connected: the fetch is running.
+    let _held = tokio::time::timeout(Duration::from_secs(30), silent.accept()).await.expect("git connects").unwrap();
+    let start = Instant::now();
+    assert_eq!(call(&t, "POST", &format!("/build/{id}/cancel"), Some("alice_bearer")).await.0, StatusCode::ACCEPTED);
+    let evs = s.all().await;
+    assert_eq!(evs.last().unwrap().data["status"], "cancelled");
+    worker.await.unwrap();
+    eprintln!("cancel during fetch took {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let conn = t.conn.lock().unwrap();
+    for table in ["artifacts", "build_cache", "transparency_log"] {
+        let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+    assert_eq!(std::fs::read_dir(&t.dir).unwrap().count(), 0, "no archive or bundle");
+}
+
+/// Children of a cancelled command die with it.
+#[test]
+fn cancel_kills_the_whole_process_group() {
+    let reg = live::register(&uuid::Uuid::new_v4().to_string());
+    let l = reg.live().clone();
+    let h = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        l.request_cancel();
+    });
+    let f = std::env::temp_dir().join(format!("koval_pid_{}", uuid::Uuid::new_v4()));
+    // The grandchild ignores SIGTERM and holds no pipe.
+    let sh = format!("(trap '' TERM; exec sleep 41) >/dev/null 2>&1 & echo $! > {}; wait", f.display());
+    assert!(crate::worker::run_with_timeout("bash", &["-c", &sh], &Default::default(), &std::env::temp_dir(), 60).is_err());
+    h.join().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let pid = std::fs::read_to_string(&f).unwrap().trim().to_string();
+    let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    assert!(state.is_empty() || state.contains(") Z "), "grandchild still runs: {state}");
+    std::fs::remove_file(&f).ok();
+}
+
 #[tokio::test]
 async fn slow_client_never_slows_the_build_and_gets_a_gap() {
     let t = setup(100, live::StreamSlots::new(4, 64));
@@ -441,6 +606,7 @@ fn stdout_sink_gets_output_while_the_command_runs() {
         &std::env::temp_dir(),
         10,
         Some(Box::new(move |b: &[u8]| g.lock().unwrap().push((Instant::now(), b.len())))),
+        None,
     )
     .unwrap();
     assert!(out.stdout.is_empty());

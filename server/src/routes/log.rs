@@ -68,6 +68,20 @@ pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path
     }
 }
 
+/// The event id of line `n`: `n`, or `2-n` in a log of two builds (whose
+/// header lines shift the numbers), so that a resumed client never mixes the
+/// two numberings.
+fn event_id(numbering: u64, n: u64) -> String {
+    if numbering == 0 { n.to_string() } else { format!("{}-{n}", numbering + 1) }
+}
+
+fn parse_event_id(v: &str) -> Option<(u64, u64)> {
+    match v.trim().split_once('-') {
+        None => Some((0, v.trim().parse().ok()?)),
+        Some((b, n)) => Some((b.parse::<u64>().ok()?.checked_sub(1)?, n.parse().ok()?)),
+    }
+}
+
 /// Lines per `log` event.
 const BATCH_LINES: usize = 512;
 /// About this many bytes of lines per `log` event (one longer line is still sent).
@@ -84,10 +98,15 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// - `log`: `{"seq": n, "first": f, "lines": [...]}`, lines `f..=n`; `id: n`.
 /// - `gap`: `{"from": a, "to": b}`: lines a..=b left the server's buffer
 ///   before this reader got them; `id: b`.
+/// - `reset`: `{"reason": r}`: forget the lines so far, the log follows from
+///   line 1. `second_build`: a rebuild started and the log now has a header
+///   line before each build; `live_view_incomplete`: the job ended and the
+///   client misses lines of the stored log.
 /// - `status`: `{"status": s}` (plus `"phase"` while building) on each change.
 /// - `end`: `{"status": s}` with the final status; then the server closes.
 ///
-/// `Last-Event-ID: n` resumes after line n.
+/// `Last-Event-ID` resumes after that line; ids are `n`, or `2-n` once the
+/// log has two builds.
 pub async fn log_stream_handler(State(state): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
     if headers.get(header::AUTHORIZATION).is_none() {
         return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
@@ -105,19 +124,22 @@ pub async fn log_stream_handler(State(state): State<AppState>, headers: HeaderMa
             return crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "Too many open log streams", auth::RETRY_AFTER_S);
         }
     };
-    let cursor = headers
+    let (numbering, cursor) = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+        .and_then(parse_event_id)
+        .unwrap_or((0, 0));
     let st = Stream {
         state,
         job_id,
+        numbering,
         cursor,
+        missed: false,
         _slot: slot,
         mode: Mode::Watch,
         last_status: None,
-        saw_live_line: false,
+        principal: token.id,
+        checked: tokio::time::Instant::now(),
         out: VecDeque::new(),
         done: false,
     };
@@ -150,12 +172,18 @@ struct Replay {
 struct Stream {
     state: AppState,
     job_id: String,
+    /// The numbering the client's lines belong to.
+    numbering: u64,
+    /// A `gap` was sent: the client misses lines.
+    missed: bool,
     /// Last line number the client has.
     cursor: u64,
     _slot: StreamSlot,
     mode: Mode,
     last_status: Option<(String, Option<&'static str>)>,
-    saw_live_line: bool,
+    principal: i64,
+    /// When the caller's access was last checked.
+    checked: tokio::time::Instant,
     out: VecDeque<Event>,
     done: bool,
 }
@@ -196,14 +224,48 @@ impl Stream {
         }
         let last = first + lines.len() as u64 - 1;
         self.out.push_back(
-            json_event("log", serde_json::json!({ "seq": last, "first": first, "lines": lines })).id(last.to_string()),
+            json_event("log", serde_json::json!({ "seq": last, "first": first, "lines": lines })).id(event_id(self.numbering, last)),
         );
         self.cursor = last;
     }
 
+    /// Whether the caller may still read the job: a revoked token (or a lost
+    /// admin role) closes its open streams. Checked every [`KEEP_ALIVE`].
+    fn still_allowed(&mut self) -> bool {
+        if self.checked.elapsed() < KEEP_ALIVE {
+            return true;
+        }
+        self.checked = tokio::time::Instant::now();
+        let conn = self.state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        db::principal_is_active(&conn, self.principal, chrono::Utc::now()).unwrap_or(false)
+            && db::job_accessible_to(&conn, &self.job_id, self.principal).unwrap_or(false)
+    }
+
+    /// Starts the line numbers again; a client that already has lines is told.
+    fn restart(&mut self, numbering: u64, reason: &str) {
+        if self.cursor > 0 {
+            self.out.push_back(json_event("reset", serde_json::json!({ "reason": reason })).id(event_id(numbering, 0)));
+        }
+        self.numbering = numbering;
+        self.cursor = 0;
+        self.missed = false;
+    }
+
     async fn start_replay(&mut self) {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let path = crate::worker::job_log_path(&self.state.artifacts_dir, &self.job_id);
-        let file = tokio::fs::File::open(&path).await.ok();
+        let mut file = tokio::fs::File::open(&path).await.ok();
+        // A log of two builds starts with the header of the first one.
+        if let Some(f) = file.as_mut() {
+            let mut head = Vec::new();
+            let want = crate::worker::BUILD_1_HEADER.as_bytes();
+            let _ = (&mut *f).take(want.len() as u64).read_to_end(&mut head).await;
+            let _ = f.seek(std::io::SeekFrom::Start(0)).await;
+            let stored = (head == want) as u64;
+            if stored != self.numbering {
+                self.restart(stored, "second_build");
+            }
+        }
         self.mode = Mode::Replay(Box::new(Replay { file, splitter: LineSplitter::default(), seq: 0, lines: VecDeque::new(), eof: false }));
     }
 
@@ -212,7 +274,7 @@ impl Stream {
             if let Some(e) = self.out.pop_front() {
                 return Some(e);
             }
-            if self.done {
+            if self.done || !self.still_allowed() {
                 return None;
             }
             match &mut self.mode {
@@ -231,6 +293,8 @@ impl Stream {
                     }
                     if let Some(live) = crate::live::get(&self.job_id) {
                         let rx = live.subscribe();
+                        // An id beyond the newest line would hide new lines.
+                        self.cursor = self.cursor.min(live.last_seq());
                         self.mode = Mode::Live(live, rx);
                         continue;
                     }
@@ -244,13 +308,28 @@ impl Stream {
                     // Everything up to now is about to be read; a change after
                     // this point wakes the wait below.
                     rx.mark_unchanged();
+                    // Status first, so that steady output cannot hold it back.
+                    if !live.is_finished() {
+                        let phase = live.phase();
+                        let known = matches!(&self.last_status, Some((s, p)) if s == "building" && *p == phase);
+                        if !known {
+                            if let Some(s) = self.db_status().filter(|s| !db::is_final_status(s)) {
+                                self.note_status(&s, phase);
+                            }
+                        }
+                    }
                     let b = live.read_after(self.cursor, BATCH_LINES, BATCH_BYTES);
+                    if b.numbering != self.numbering {
+                        // A second build started (or the id is from before it).
+                        self.restart(b.numbering, "second_build");
+                        continue;
+                    }
                     if let Some((from, to)) = b.gap {
-                        self.out.push_back(json_event("gap", serde_json::json!({ "from": from, "to": to })).id(to.to_string()));
+                        self.out.push_back(json_event("gap", serde_json::json!({ "from": from, "to": to })).id(event_id(self.numbering, to)));
                         self.cursor = to;
+                        self.missed = true;
                     }
                     if !b.lines.is_empty() {
-                        self.saw_live_line = true;
                         self.push_lines(b.first, b.lines);
                         continue;
                     }
@@ -259,20 +338,13 @@ impl Stream {
                     }
                     if live.is_finished() {
                         let status = self.db_status().unwrap_or_else(|| "unknown".to_string());
-                        if !self.saw_live_line && db::is_final_status(&status) {
-                            // Nothing came live (no console, or the job ended
-                            // before the VM): send the stored log instead.
-                            self.note_status(&status, None);
-                            self.start_replay().await;
-                        } else {
-                            self.end(&status);
+                        self.note_status(&status, None);
+                        // The rest comes from the stored log: from the same
+                        // line when the live lines were its start, else all.
+                        if (!live.matches_stored() || self.missed) && live.has_stored() {
+                            self.restart(self.numbering, "live_view_incomplete");
                         }
-                        continue;
-                    }
-                    if let Some(s) = self.db_status() {
-                        self.note_status(&s, live.phase());
-                    }
-                    if !self.out.is_empty() {
+                        self.start_replay().await;
                         continue;
                     }
                     let Mode::Live(_, rx) = &mut self.mode else { continue };
@@ -334,6 +406,17 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_ids_round_trip() {
+        for (b, n) in [(0, 0), (0, 7), (1, 0), (1, 12)] {
+            assert_eq!(parse_event_id(&event_id(b, n)), Some((b, n)));
+        }
+        assert_eq!((event_id(0, 7), event_id(1, 12)), ("7".to_string(), "2-12".to_string()));
+        for bad in ["", "x", "0-5", "-5", "2-", "2-x", "-"] {
+            assert_eq!(parse_event_id(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn test_job_id_validation_blocks_paths() {

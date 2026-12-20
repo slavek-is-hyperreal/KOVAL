@@ -305,8 +305,25 @@ curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
+When a project is built twice (`[swarog] enable = "auto"` and the first build
+had instructions outside the target), the log holds both builds in order,
+each after a header line; a log of one build has no header:
+
+```text
+[koval: build 1 of 2, without SWARog]
+...
+[koval: build 2 of 2, rebuilt with SWARog because the first one had instructions outside the target]
+...
+```
+
+The 8 MiB limit then holds for both together: the second build keeps its end
+first, the first build gets the rest of the room, and a build whose start was
+cut says so. Servers before 2026-12-20 kept the second log in a file that no
+endpoint returned (`<job>.swarog.log`); the server merges such files into
+their job logs when it starts.
+
 A job whose VM did not finish (timeout, cancel) has no log from the output
-disk; its log is then what the live view saw (see 3d), with a first line
+disk; its log is then what the live view saw (see 3d), with a last line
 saying so.
 
 ---
@@ -375,12 +392,15 @@ Events. `data` is always one line of JSON:
 |---|---|---|
 | `log` | `{"seq": n, "first": f, "lines": ["...", ...]}`: lines `f` to `n` (numbered from 1) | `n` |
 | `gap` | `{"from": a, "to": b}`: lines `a` to `b` left the server's buffer before this client read them | `b` |
-| `status` | `{"status": "building", "phase": "build"}`, sent at the start and on every change. `phase` (only while building) is one of `fetch`, `prepare`, `build`, `sign` | none |
+| `reset` | `{"reason": "second_build"}` or `{"reason": "live_view_incomplete"}`: forget the lines so far; the log follows from line 1 | line 0 |
+| `status` | `{"status": "building", "phase": "build"}`, sent at the start and on every change. `phase` (only while building) is one of `fetch`, `prepare`, `build`, `rebuild` (the second build with SWARog), `sign` | none |
 | `end` | `{"status": "done"}`: the final status (`done`, `failed`, `cancelled`); the server then closes the stream | none |
 
 A comment line (`: `) is sent at least every 15 s while nothing else is.
-`Last-Event-ID: n` (sent by `EventSource` on reconnect, or by hand) resumes
-after line `n`.
+`Last-Event-ID` (sent by `EventSource` on reconnect, or by hand) resumes after
+that line. Treat the id as opaque: it is the line number `n`, and `2-n` once
+the log holds two builds. `seq`, `first`, `from` and `to` are always plain
+line numbers.
 
 ```text
 event: status
@@ -399,6 +419,15 @@ data: {"status":"done"}
   below), at most 512 lines or about 64 KiB per event.
 - **Finished job**: the stored log (`GET /build/{id}/log`) is replayed from
   line 1 (or after `Last-Event-ID`), then `end`.
+- **When a running job ends**, the stream goes on with the stored log: from
+  the line after the last live one when the live lines were exactly its
+  start, otherwise (output was skipped) after a `reset` from line 1. So a
+  client that stays connected always ends with the complete log. A client
+  that reconnects with `Last-Event-ID` only after the job ended gets no
+  `reset`; if a live line said that output was skipped, start from line 1.
+- **Access** is checked again every 15 s: revoking the token closes the
+  stream without `end`. The expiry time of a Keycloak access token is
+  checked only when the stream opens.
 - **429** (with `Retry-After`) when the caller already has 4 open streams
   (`KOVAL_LOG_STREAMS_PER_USER`) or the server has 64
   (`KOVAL_LOG_STREAMS_TOTAL`).
@@ -417,8 +446,12 @@ stdout, which the server reads. So:
 - at most 16 MiB of console output is read per job;
 - the fetch and dependency vendoring before the VM starts are not shown;
 - the live lines and the stored log can differ (skipped parts, and the
-  build itself can write to the serial port). After the end, the stored log
-  is the reference. Line numbers in a replay count the stored log's lines.
+  build itself can write to the serial port). The stored log is the
+  reference.
+- when the project is built a second time (`[swarog] enable = "auto"`), the
+  log gets a header line before each build (see 3b). The numbers change, so
+  the stream sends `reset` (`second_build`) and starts again with the first
+  build's full log; the second build follows live.
 
 The server keeps the newest 10 000 lines (at most 1 MiB) of each running
 job. A client never slows a build: each client only has a position in that
@@ -426,9 +459,10 @@ buffer, and one that falls behind gets a `gap` event and continues with the
 lines still there.
 
 **Everything in the stream is untrusted output of the build.** The server
-cleans each line before it is stored or sent: ANSI escape sequences (CSI,
+cleans each line before it is sent (the text of `GET /build/{id}/log` is
+raw): ANSI escape sequences (CSI,
 OSC such as window titles and hyperlinks, DCS/SOS/PM/APC strings and other
-`ESC x` pairs), 8-bit C1 controls, all other control characters (C0, DEL;
+short `ESC` sequences), 8-bit C1 controls, all other control characters (C0, DEL;
 a tab becomes a space, `\r` is dropped) and the Unicode direction overrides
 U+202A to U+202E and U+2066 to U+2069 are removed; invalid UTF-8 becomes
 U+FFFD; a line is cut at 4096 bytes (`[koval: line cut]` is appended).
@@ -450,7 +484,7 @@ Scope `koval-build`. The owner or an administrator; anyone else gets
 | Job status | Answer | What happens |
 |---|---|---|
 | `queued` | **200** `{"id": "...", "status": "cancelled"}` | The job never starts. |
-| `building` | **202** `{"id": "...", "status": "cancelling"}` | The running step is stopped (the VM gets the same stop and cleanup as on a timeout: VM process killed, jail, uid slot and cgroup released); the job ends `cancelled`. Poll the status or watch the stream for the end. |
+| `building` | **202** `{"id": "...", "status": "cancelling"}` | The running step is stopped (the VM gets the same stop and cleanup as on a timeout: VM process killed, jail, uid slot and cgroup released); the job ends `cancelled`, usually within a few seconds. With a `koval-jail` older than 2026-12-20 the VM cannot be stopped early: the job ends `cancelled` only when the VM ends by itself or times out. Poll the status or watch the stream for the end. |
 | `cancelled` | **200** `{"status": "cancelled"}` | Nothing (idempotent). |
 | `done`, `failed` | **409** `KV-C0002` | Nothing. |
 

@@ -15,8 +15,10 @@
 #   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
 #   user): vmlinux, rootfs.squashfs, ctl.img, in.img, out.img.
 #   On exit, out.img is copied back to the same directory, owned by the
-#   service user. Exit codes: 0 VM finished, 11 timeout, 2 usage, 13 error,
-#   143 stopped by SIGTERM (cancelled job).
+#   service user. Exit codes: 0 VM finished, 11 timeout, 12 cancelled,
+#   2 usage, 13 error.
+#   Cancel: the service user creates $JOBS_BASE/<job-uuid>/cancel (it cannot
+#   signal this root process). Only the file's existence is checked.
 #   stdout carries only the VM's serial console (Firecracker's stdout), which
 #   the server reads live as untrusted text; nothing else is written there.
 set -euo pipefail
@@ -102,8 +104,7 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
-# A cancelled job: the server sends SIGTERM to sudo, which relays it here.
-# Exiting runs the cleanup above (VM killed, jail, cgroup and staging removed).
+# A signal (service stop, administrator) also runs the cleanup above.
 trap 'exit 143' TERM INT HUP
 [ ! -e "$CHROOT_BASE/firecracker/$JOB_ID" ] || die "jail for this job already exists"
 # Every level must be traversable by the job uid after the jailer drops privileges.
@@ -183,10 +184,16 @@ while kill -0 "$VM_PID" 2>/dev/null; do
         rc=11
         break
     fi
+    if [ -e "$JOB_DIR/cancel" ]; then
+        kill -KILL "$VM_PID" 2>/dev/null || true
+        rc=12
+        break
+    fi
     sleep 0.5
 done
 wait "$VM_PID" 2>/dev/null || true
 VM_PID=""
+[ "$rc" != 12 ] || exit 12 # cancelled: nothing to return, cleanup runs
 
 # Return the output disk (the only data that leaves the VM). Root reads the
 # file inside its own jail; the write into the job directory runs as the

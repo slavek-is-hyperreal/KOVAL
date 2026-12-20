@@ -776,6 +776,16 @@ pub fn cancel_queued_job(conn: &Connection, id: &str, finished_at: &str, msg: &s
     Ok(n == 1)
 }
 
+/// Whether a principal row is active and not expired.
+pub fn principal_is_active(conn: &Connection, id: i64, now: chrono::DateTime<chrono::Utc>) -> Result<bool, rusqlite::Error> {
+    let active: Option<bool> = conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+    let expired = match token_expiry(conn, id)? {
+        Some(e) => chrono::DateTime::parse_from_rfc3339(&e).map(|e| now >= e).unwrap_or(true),
+        None => false,
+    };
+    Ok(active == Some(true) && !expired)
+}
+
 /// Owner and project of a job (for webhooks), `None` when it does not exist.
 pub fn job_owner_and_project(conn: &Connection, id: &str) -> Result<Option<(i64, String)>, rusqlite::Error> {
     conn.query_row("SELECT token_id, project FROM jobs WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))

@@ -18,6 +18,7 @@
 //! append-only); from then on a cancel is refused. Both moves take the same
 //! lock, so a cancel and a finish never both win.
 
+use sha2::Digest;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -40,7 +41,7 @@ pub const CUT_MARKER: &str = " [koval: line cut]";
 ///
 /// Removed: ANSI escape sequences (CSI `ESC [ ... final`, OSC `ESC ] ...
 /// BEL|ESC \`, DCS/SOS/PM/APC strings up to `ESC \`, and other two-byte
-/// `ESC x` sequences), the 8-bit C1 controls (U+0080 to U+009F, which
+/// or three-byte `ESC x` sequences), the 8-bit C1 controls (U+0080 to U+009F, which
 /// include the single-character CSI), every other C0 control character and
 /// DEL. A tab becomes a space. Invalid UTF-8 becomes U+FFFD. Unicode
 /// direction overrides (U+202A to U+202E, U+2066 to U+2069) are removed too,
@@ -75,7 +76,15 @@ pub fn clean_line(raw: &[u8]) -> String {
                         }
                     }
                 }
-                // Any other ESC x (charset selection, keypad modes, ...).
+                // ESC, intermediates 0x20..=0x2F, one final byte (charsets).
+                Some('\u{20}'..='\u{2f}') => {
+                    for d in chars.by_ref() {
+                        if !('\u{20}'..='\u{2f}').contains(&d) {
+                            break;
+                        }
+                    }
+                }
+                // Any other ESC x (keypad modes, resets, ...).
                 _ => {}
             },
             '\t' => push_capped(&mut out, ' ', &mut cut),
@@ -167,6 +176,8 @@ pub enum CancelOutcome {
 }
 
 struct Inner {
+    /// Changes when the lines are numbered anew (`restart_with`).
+    numbering: u64,
     lines: VecDeque<(u64, String)>,
     bytes: usize,
     /// Number of the last line pushed (lines are numbered from 1).
@@ -174,6 +185,11 @@ struct Inner {
     phase: Option<&'static str>,
     cancel: CancelState,
     finished: bool,
+    /// Hash of all lines pushed so far, to compare with the stored log.
+    hash: sha2::Sha256,
+    /// The live lines are exactly the first lines of the stored log.
+    matches_stored: bool,
+    has_stored: bool,
     serial_bytes: u64,
     splitter: LineSplitter,
 }
@@ -189,6 +205,8 @@ pub struct JobLive {
 /// A batch of lines read by a cursor.
 #[derive(Debug, Default, PartialEq)]
 pub struct Batch {
+    /// The numbering these lines belong to (see [`JobLive::restart_with`]).
+    pub numbering: u64,
     /// Lines the reader missed because they left the ring: `(from, to)`.
     pub gap: Option<(u64, u64)>,
     /// Number of the first line in `lines`.
@@ -201,12 +219,16 @@ impl JobLive {
         let (changed, _) = tokio::sync::watch::channel(0);
         JobLive {
             inner: Mutex::new(Inner {
+                numbering: 0,
                 lines: VecDeque::new(),
                 bytes: 0,
                 last_seq: 0,
                 phase: None,
                 cancel: CancelState::Running,
                 finished: false,
+                hash: sha2::Sha256::new(),
+                matches_stored: false,
+                has_stored: false,
                 serial_bytes: 0,
                 splitter: LineSplitter::default(),
             }),
@@ -258,6 +280,28 @@ impl JobLive {
         self.bump();
     }
 
+    /// Starts the lines again with `text` as the first ones: a second build
+    /// begins, and the job log now has a header line before each build. The
+    /// line numbers change, so readers are told to start over.
+    pub fn restart_with(&self, text: &[u8]) {
+        let mut new = Vec::new();
+        let mut s = LineSplitter::default();
+        s.push(text, &mut new);
+        s.finish(&mut new);
+        let mut g = self.lock();
+        g.numbering += 1;
+        g.lines.clear();
+        g.bytes = 0;
+        g.last_seq = 0;
+        g.hash = sha2::Sha256::new();
+        g.splitter = LineSplitter::default();
+        for l in new {
+            push_line(&mut g, l);
+        }
+        drop(g);
+        self.bump();
+    }
+
     /// Ends a console stream: a last line without a newline is emitted.
     pub fn flush_console(&self) {
         let mut g = self.lock();
@@ -286,6 +330,40 @@ impl JobLive {
         self.lock().finished
     }
 
+    /// Compares the live lines with the start of the stored log (cleaned the
+    /// same way). When they match, line numbers mean the same in both and a
+    /// reader can go on in the stored log where it stopped.
+    pub fn compare_with_stored(&self, path: &std::path::Path) {
+        let (n, live) = {
+            let g = self.lock();
+            (g.last_seq, g.hash.clone().finalize())
+        };
+        let mut h = sha2::Sha256::new();
+        let mut seen = 0u64;
+        if let Ok(bytes) = std::fs::read(path) {
+            let mut lines = Vec::new();
+            let mut s = LineSplitter::default();
+            s.push(&bytes, &mut lines);
+            s.finish(&mut lines);
+            for l in lines.iter().take(n as usize) {
+                hash_line(&mut h, l);
+                seen += 1;
+            }
+        }
+        let mut g = self.lock();
+        g.has_stored = path.is_file();
+        g.matches_stored = seen == n && h.finalize() == live;
+    }
+
+    /// Whether the job has a stored log at all.
+    pub fn has_stored(&self) -> bool {
+        self.lock().has_stored
+    }
+
+    pub fn matches_stored(&self) -> bool {
+        self.lock().matches_stored
+    }
+
     fn mark_finished(&self) {
         self.lock().finished = true;
         self.bump();
@@ -294,7 +372,7 @@ impl JobLive {
     /// Lines after `cursor`, at most `max_lines` and about `max_bytes`.
     pub fn read_after(&self, cursor: u64, max_lines: usize, max_bytes: usize) -> Batch {
         let g = self.lock();
-        let mut b = Batch::default();
+        let mut b = Batch { numbering: g.numbering, ..Default::default() };
         let oldest = g.lines.front().map(|(s, _)| *s).unwrap_or(g.last_seq + 1);
         let mut from = cursor + 1;
         if from < oldest {
@@ -359,7 +437,13 @@ impl JobLive {
     }
 }
 
+fn hash_line(h: &mut sha2::Sha256, l: &str) {
+    h.update(l.as_bytes());
+    h.update(b"\n");
+}
+
 fn push_line(g: &mut Inner, l: String) {
+    hash_line(&mut g.hash, &l);
     g.last_seq += 1;
     g.bytes += l.len();
     let seq = g.last_seq;
@@ -543,11 +627,10 @@ mod tests {
         assert_eq!(b.first, 501);
         assert_eq!(b.lines[0], "line 500");
         // A reader that keeps up gets no gap and exactly the next lines.
-        let b = live.read_after(10_000, 1000, 1 << 20);
+        let b = live.read_after(10_000, 3, 1 << 20);
         assert_eq!(b.gap, None);
         assert_eq!(b.first, 10_001);
-        assert_eq!(b.lines, vec!["line 10000".to_string()]);
-        assert!(b.lines.len() <= 500);
+        assert_eq!(b.lines, vec!["line 10000", "line 10001", "line 10002"]);
         // Up to date: nothing.
         assert!(live.read_after(live.last_seq(), 10, 1 << 20).lines.is_empty());
         // Bytes bound: big lines push the ring below the line count.
@@ -605,6 +688,19 @@ mod tests {
         assert!(get(&id).is_none());
         assert!(current().is_none());
         assert!(kept.is_finished());
+    }
+
+    #[test]
+    fn live_lines_are_compared_with_the_stored_log() {
+        let p = std::env::temp_dir().join(format!("koval_cmp_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&p, "a\n\x1b[1mb\x1b[0m\nc\n").unwrap();
+        for (live, want) in [("", true), ("a\nb\n", true), ("a\nb\nc\n", true), ("a\nc\n", false), ("a\nb\nc\nd\n", false)] {
+            let l = JobLive::new();
+            l.push_bytes(live.as_bytes());
+            l.compare_with_stored(&p);
+            assert_eq!(l.matches_stored(), want, "{live:?}");
+        }
+        std::fs::remove_file(&p).ok();
     }
 
     #[test]

@@ -187,6 +187,12 @@ async fn main() {
     let (queue, receiver) = JobQueue::new(queue_capacity);
     let shared_queue = Arc::new(queue);
 
+    // Rebuild logs of older servers go into their job's log.
+    let merged = worker::merge_old_rebuild_logs(&artifacts_dir);
+    if merged > 0 {
+        println!("Merged {merged} old rebuild log(s) into their job logs.");
+    }
+
     // 5. Spawn background compilation worker loop
     let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
     worker.start();

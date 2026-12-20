@@ -222,12 +222,13 @@ impl ApiClient {
         check(resp)?.text().map_err(net_err)
     }
 
-    /// `GET /build/{id}/log/stream`, resuming after line `last_event_id`.
-    pub fn log_stream(&self, job_id: &str, last_event_id: Option<u64>) -> Result<LogStream, KovalError> {
+    /// `GET /build/{id}/log/stream`, resuming after the event
+    /// with the id `last_event_id` (ids are opaque to the client).
+    pub fn log_stream(&self, job_id: &str, last_event_id: Option<&str>) -> Result<LogStream, KovalError> {
         use std::io::Read;
         let mut req = self.stream_client.get(self.url(&format!("/build/{job_id}/log/stream"))).header("accept", "text/event-stream");
-        if let Some(n) = last_event_id {
-            req = req.header("last-event-id", n.to_string());
+        if let Some(id) = last_event_id {
+            req = req.header("last-event-id", id);
         }
         let mut resp = check(req.send().map_err(net_err)?)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(16);

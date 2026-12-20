@@ -402,10 +402,10 @@ fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
 /// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
 fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, KovalError> {
     let silence = Duration::from_secs(60);
-    let mut last: Option<u64> = None;
+    let mut last: Option<String> = None;
     let mut failures = 0;
     loop {
-        let mut stream = match api.log_stream(job, last) {
+        let mut stream = match api.log_stream(job, last.as_deref()) {
             Ok(s) => s,
             Err(e) if e.code == ErrorCode::RateLimited || (e.exit().retryable() && failures < 5) => {
                 failures += 1;
@@ -422,6 +422,9 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
                 Err(e) => return Err(e),
             };
             failures = 0;
+            if ev.id.is_some() {
+                last = ev.id.clone();
+            }
             let data: serde_json::Value = serde_json::from_str(&ev.data)
                 .map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("log stream: bad event data: {e}")))?;
             let num = |k: &str| data.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
@@ -429,12 +432,14 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
             match ev.name.as_str() {
                 "log" => {
                     let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                    last = Some(num("seq"));
                     r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
                 }
                 "gap" => {
-                    last = Some(num("to"));
                     let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "reset" => {
+                    let o = Output::LogReset { job: job.to_string(), reason: text("reason") };
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
                 "status" => {

@@ -22,6 +22,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("job_log", "job log", &["job", "lines"]),
     ("log", "job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),
     ("gap", "job log --follow (NDJSON event: lines the client missed)", &["job", "from", "to"]),
+    ("reset", "job log --follow (NDJSON event: discard the lines so far, the full log follows)", &["job", "reason"]),
     ("log_end", "job log --follow (final NDJSON line, job done)", &["job", "status"]),
     ("webhook_created", "webhook create", &["webhook"]),
     ("webhooks", "webhook list", &["count", "webhooks"]),
