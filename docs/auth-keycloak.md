@@ -2,7 +2,7 @@
 
 Status: server verifier, CLI device flow, service accounts, break-glass,
 issuer discovery and the Keycloak deployment files are implemented (2026-12).
-**Planned, not implemented:** the OxiUI panel, the SSE log stream, Google
+**Planned, not implemented:** the SSE log stream (the panel exists: `panel.md`), Google
 login (needs an operator-registered OAuth client and a public hostname), a
 production-grade Keycloak setup (the shipped deployment uses `start-dev`),
 and ML-DSA token signatures (Keycloak does not offer them yet). Owner decision
@@ -121,8 +121,8 @@ Rules for the App Server (agreed with the OxiUI maintainers):
   short-lived, revocable, opaque KOVAL handle for resuming a session.
 - If authorization code + PKCE is ever used: `state` per request, bound to the
   `session_id`, single use, 10-minute TTL.
-- Live build logs: the App Server subscribes to a KOVAL event stream (needs a
-  server-side SSE endpoint) and pushes a ring buffer of recent lines in
+- Live build logs: the App Server subscribes to KOVAL's event stream
+  (`GET /build/{id}/log/stream`, `api.md` 3d) and pushes a ring buffer of recent lines in
   batches, a few times per second, only to sessions watching that build.
 
 ### Google login

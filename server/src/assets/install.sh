@@ -118,6 +118,12 @@ elif [ "$STATUS" = "building" ]; then
         elif [ "$JOB_STATUS" = "failed" ]; then
             echo "Error: Compilation job failed. Check server logs." >&2
             exit 1
+        elif [ "$JOB_STATUS" = "cancelled" ]; then
+            echo "Error: The build job ${JOB_ID} was cancelled." >&2
+            exit 1
+        elif [ -z "$JOB_STATUS" ]; then
+            echo "Error: Unexpected status response from server: ${STATUS_RESP}" >&2
+            exit 1
         else
             echo "--> Build in progress (status: ${JOB_STATUS})...."
         fi

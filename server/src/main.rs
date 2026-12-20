@@ -26,11 +26,14 @@ pub mod fetch;
 pub mod oidc;
 pub mod admin;
 pub mod provenance;
+pub mod live;
 pub mod apierr;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
 mod api_tests;
+#[cfg(test)]
+mod stream_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
@@ -155,7 +158,9 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(20);
-    let artifacts_dir = PathBuf::from(std::env::var("KOVAL_ARTIFACTS_DIR").unwrap_or_else(|_| "artifacts".to_string()));
+    // Absolute: tar packages the results from another working directory.
+    let artifacts_dir = std::path::absolute(std::env::var("KOVAL_ARTIFACTS_DIR").unwrap_or_else(|_| "artifacts".to_string()))
+        .expect("KOVAL_ARTIFACTS_DIR must not be empty");
     let port = std::env::var("KOVAL_PORT")
         .ok()
         .and_then(|s| s.parse::<u16>().ok())
@@ -184,6 +189,12 @@ async fn main() {
     let (queue, receiver) = JobQueue::new(queue_capacity);
     let shared_queue = Arc::new(queue);
 
+    // Rebuild logs of older servers go into their job's log.
+    let merged = worker::merge_old_rebuild_logs(&artifacts_dir);
+    if merged > 0 {
+        println!("Merged {merged} old rebuild log(s) into their job logs.");
+    }
+
     // 5. Spawn background compilation worker loop
     let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
     worker.start();
@@ -202,6 +213,7 @@ async fn main() {
         artifacts_dir,
         rate_limit_limit: rate_limit,
         auth,
+        streams: Default::default(),
     };
 
     let app = Router::new()
@@ -209,6 +221,8 @@ async fn main() {
         .route("/build/:id/status", get(routes::status::status_handler))
         .route("/build/:id/binary", get(routes::binary::binary_handler))
         .route("/build/:id/log", get(routes::log::log_handler))
+        .route("/build/:id/log/stream", get(routes::log::log_stream_handler))
+        .route("/build/:id/cancel", post(routes::cancel::cancel_handler))
         .route("/build/:id/provenance", get(routes::provenance::bundle_handler))
         .route("/keys", get(routes::provenance::keys_handler))
         .route("/log/checkpoint", get(routes::provenance::checkpoint_handler))
@@ -279,6 +293,7 @@ mod tests {
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 10,
             auth: Default::default(),
+            streams: Default::default(),
         };
 
         let app = Router::new()
@@ -1420,6 +1435,7 @@ mod tests {
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 100,
             auth: Default::default(),
+            streams: Default::default(),
         };
         Router::new()
             .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
@@ -1591,6 +1607,7 @@ mod tests {
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 100,
             auth: Default::default(),
+            streams: Default::default(),
         };
         let app = Router::new()
             .route("/build/:id/status", get(routes::status::status_handler))
@@ -1623,7 +1640,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(crate::provenance::bundle_path(&dir, JOB), b"{}").unwrap();
         let (queue, _rx) = JobQueue::new(5);
-        let state = AppState { conn: Arc::new(Mutex::new(conn)), queue: Arc::new(queue), artifacts_dir: dir, rate_limit_limit: 100, auth: Default::default() };
+        let state = AppState { conn: Arc::new(Mutex::new(conn)), queue: Arc::new(queue), artifacts_dir: dir, rate_limit_limit: 100, auth: Default::default(), streams: Default::default() };
         let app = Router::new().route("/build/:id/provenance", get(routes::provenance::bundle_handler)).with_state(state);
         let uri = format!("/build/{JOB}/provenance");
         assert_eq!(get_status(&app, &uri, "other_bearer").await, StatusCode::NOT_FOUND);

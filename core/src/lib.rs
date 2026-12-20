@@ -11,7 +11,7 @@ pub mod oidc;
 pub mod token;
 pub mod verify;
 
-pub use client::{ApiClient, JobStatusView};
+pub use client::{ApiClient, CancelAnswer, JobStatusView, LogStream, SseEvent};
 pub use config::Config;
 pub use error::{ErrorCode, ExitCode, KovalError};
 pub use token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};

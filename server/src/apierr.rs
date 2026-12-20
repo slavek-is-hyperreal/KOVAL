@@ -36,6 +36,13 @@ pub fn err(status: StatusCode, message: impl std::fmt::Display) -> Response {
     (status, axum::Json(body)).into_response()
 }
 
+/// Like [`err`], with an explicit catalogue code instead of the one derived
+/// from the status (for example `KV-C0002` with 409).
+pub fn err_code(status: StatusCode, code: &str, message: impl std::fmt::Display) -> Response {
+    let body = serde_json::json!({ "schema": 1, "code": code, "message": message.to_string() });
+    (status, axum::Json(body)).into_response()
+}
+
 /// Like [`err`], with a `Retry-After` header (seconds).
 pub fn err_retry(status: StatusCode, message: impl std::fmt::Display, retry_after_s: u64) -> Response {
     let mut r = err(status, message);
