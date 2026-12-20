@@ -16,7 +16,7 @@
 use crate::analyze::{demangle, Func};
 use crate::cpu::{self, Facts, IMPOSSIBLE};
 use crate::elf::Elf;
-use crate::flow::{Events, Flow, Memory, Outcome, Region, Unit, World};
+use crate::flow::{reads_at, unsaved, Events, Flow, Memory, Outcome, Region, Unit, World};
 use crate::image::{noreturn_name, Image};
 use crate::value::{Loss, V};
 use iced_x86::{
@@ -34,6 +34,9 @@ const MAX_ROUNDS: usize = 40;
 /// A function of at most this many bytes is followed when it is given a
 /// pointer to a feature cell.
 const MAX_FOLLOW: u64 = 4096;
+/// A function of at most this many instructions that reads a feature cell is
+/// taken for an accessor: the caller chooses the feature.
+const SMALL: usize = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Use {
@@ -249,7 +252,9 @@ pub enum Verdict {
 
 #[derive(Debug, Default)]
 pub struct Result2 {
-    pub verdicts: Vec<Option<Verdict>>,
+    /// One per need, shared between sites with the same proof; `None`: level 2
+    /// does not apply to this file.
+    pub verdicts: Vec<Option<Rc<Verdict>>>,
     pub flags: Vec<FeatureFlag>,
     pub analysed: usize,
     pub not_analysable: usize,
@@ -257,15 +262,14 @@ pub struct Result2 {
 
 impl Result2 {
     fn refuse(&mut self, code: &'static str, text: &str) {
-        for v in &mut self.verdicts {
-            *v = Some(Verdict::Unproven {
-                tested: Vec::new(),
-                reason: Reason {
-                    code,
-                    text: text.into(),
-                },
-            });
-        }
+        let v = Rc::new(Verdict::Unproven {
+            tested: Vec::new(),
+            reason: Reason {
+                code,
+                text: text.into(),
+            },
+        });
+        self.verdicts.fill(Some(v));
     }
 }
 
@@ -285,6 +289,8 @@ struct File<'a> {
     consts: Vec<u64>,
     inline: BTreeSet<usize>,
     units: RefCell<HashMap<usize, Rc<Unit>>>,
+    reads: RefCell<HashMap<u64, u16>>,
+    broken: RefCell<HashMap<u64, u16>>,
 }
 
 impl File<'_> {
@@ -357,6 +363,45 @@ impl World for File<'_> {
         let f = self.func_at(a)?;
         let u = self.unit_of[f];
         (self.fs[f].start == a && self.inline.contains(&u)).then(|| self.unit(u))
+    }
+    fn reads(&self, a: u64) -> u16 {
+        let Some(f) = self.func_at(a).filter(|f| self.fs[*f].start == a) else {
+            return !0;
+        };
+        if let Some(r) = self.reads.borrow().get(&a) {
+            return *r;
+        }
+        let r = reads_at(&self.unit(self.unit_of[f]), a);
+        self.reads.borrow_mut().insert(a, r);
+        r
+    }
+    fn breaks(&self, a: u64) -> u16 {
+        if let Some(r) = self.broken.borrow().get(&a) {
+            return *r;
+        }
+        // The callee itself and what it calls. Compiled functions save what
+        // they write, so only chains of assembly matter, and those are short.
+        let mut seen = BTreeSet::new();
+        let mut work = vec![a];
+        let mut r = 0;
+        while let Some(t) = work.pop() {
+            if seen.len() > 64 || !seen.insert(t) {
+                continue;
+            }
+            let Some(f) = self.func_at(t).filter(|f| self.fs[*f].start == t) else {
+                continue;
+            };
+            let u = self.unit(self.unit_of[f]);
+            r |= unsaved(&u);
+            work.extend(
+                u.code
+                    .iter()
+                    .filter(|x| x.flow_control() == FlowControl::Call)
+                    .map(|x| x.near_branch_target()),
+            );
+        }
+        self.broken.borrow_mut().insert(a, r);
+        r
     }
     fn referenced(&self, a: u64) -> bool {
         self.consts.binary_search(&a).is_ok()
@@ -483,11 +528,35 @@ const CPU_MODEL_BITS: &[(u32, &str)] = &[
     (31, "avx512_vbmi2"),
 ];
 
+/// The first bits of `std_detect::detect::cache::CACHE` (`enum Feature` of
+/// Rust's x86 std_detect); used like `CPU_MODEL_BITS`.
+const STD_DETECT_BITS: &[(u32, &str)] = &[
+    (0, "aes"),
+    (1, "pclmulqdq"),
+    (2, "rdrand"),
+    (3, "rdseed"),
+    (6, "sse"),
+    (7, "sse2"),
+    (8, "sse3"),
+    (9, "ssse3"),
+    (10, "sse4_1"),
+    (11, "sse4_2"),
+    (14, "avx"),
+    (15, "avx2"),
+];
+
 #[derive(Debug, Clone)]
 struct Object {
     lo: u64,
     hi: u64,
     runtime: Option<&'static str>,
+}
+
+impl Object {
+    /// Where an access that reaches the object can start (a 64-byte store).
+    fn below(&self) -> u64 {
+        self.lo.saturating_sub(63)
+    }
 }
 
 struct Solver<'a> {
@@ -508,11 +577,16 @@ struct Solver<'a> {
     /// Functions other modules can call.
     open_to_all: BTreeSet<usize>,
     facts_seen: BTreeMap<u64, Facts>,
+    /// Cells that hold function addresses.
+    pointer_cells: BTreeSet<u64>,
     results: BTreeMap<usize, Outcome>,
     escapes: BTreeSet<u64>,
     /// (callee, address passed to it) where the call was not followed.
     passed: BTreeSet<(u64, u64)>,
-    stores: BTreeMap<usize, Vec<(u64, u32, V, bool)>>,
+    /// Addresses dropped while joining values in the cells.
+    lost: BTreeSet<u64>,
+    events: BTreeMap<usize, Events>,
+    mem: Memory,
 }
 
 fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
@@ -529,6 +603,18 @@ pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Re
         ..Default::default()
     };
     if e.bitness != 64 || needs.is_empty() {
+        return none;
+    }
+    // Go and Haskell code does not follow the C calling convention.
+    let foreign = [".gopclntab", ".go.buildinfo"]
+        .iter()
+        .any(|n| e.section(n).is_some())
+        || e.symtab.iter().any(|s| s.name == "stg_ap_v_info");
+    if foreign {
+        none.refuse(
+            "calling_convention",
+            "code with another calling convention (Go, Haskell) is not analysed",
+        );
         return none;
     }
     if !c.ends.iter().any(|x| x.cpuid) {
@@ -666,6 +752,8 @@ impl<'a> Solver<'a> {
                 consts,
                 inline: BTreeSet::new(),
                 units: RefCell::new(HashMap::new()),
+                reads: RefCell::new(HashMap::new()),
+                broken: RefCell::new(HashMap::new()),
             },
             code,
             data,
@@ -684,10 +772,13 @@ impl<'a> Solver<'a> {
                 .filter_map(|s| func_at(fs, s.value))
                 .collect(),
             facts_seen: BTreeMap::new(),
+            pointer_cells: BTreeSet::new(),
             results: BTreeMap::new(),
             escapes: BTreeSet::new(),
             passed: BTreeSet::new(),
-            stores: BTreeMap::new(),
+            lost: BTreeSet::new(),
+            events: BTreeMap::new(),
+            mem: Memory::default(),
         }
     }
 
@@ -697,71 +788,94 @@ impl<'a> Solver<'a> {
 
     /// Finds the feature cells and everything that tests them. False: gave up.
     fn cells(&mut self) -> bool {
+        // Functions whose callees are followed from now on; `None`: the cells
+        // changed, start over.
+        let mut again: Option<BTreeSet<u64>> = None;
         for _ in 0..MAX_ROUNDS {
             if self.interesting.len() > MAX_UNITS {
                 return false;
             }
-            let t0 = std::time::Instant::now();
-            self.fixpoint();
-            if std::env::var_os("D2").is_some() {
-                eprintln!(
-                    "round: units {} cells {} {:?}",
-                    self.interesting.len(),
-                    self.cells.len(),
-                    t0.elapsed()
-                );
-            }
-            let mut changed = self.reject();
-            changed |= self.candidates();
-            changed |= self.callers();
-            if !changed {
+            self.fixpoint(again);
+            let followed = self.file.inline.clone();
+            let rejected = self.reject();
+            let added = self.candidates();
+            self.callers();
+            let new: BTreeSet<u64> = self
+                .file
+                .inline
+                .difference(&followed)
+                .flat_map(|u| &self.file.members[*u])
+                .map(|m| self.file.fs[*m].start)
+                .collect();
+            if !rejected && !added && new.is_empty() {
                 return true;
             }
+            again = (!rejected && !added).then_some(new);
         }
         false
     }
 
-    /// Analyses every interesting function until the cells are stable.
-    fn fixpoint(&mut self) {
-        let mut mem = Memory::default();
-        for (a, (size, _)) in &self.cells {
-            mem.cells
-                .insert(*a, (*size, self.file.image.value(*a, *size)));
-        }
-        self.results.clear();
-        self.escapes.clear();
-        self.passed.clear();
-        self.stores.clear();
+    /// Analyses the interesting functions until the cells are stable: all of
+    /// them, or only what calls one of `again`.
+    fn fixpoint(&mut self, again: Option<BTreeSet<u64>>) {
+        let stale: BTreeSet<usize> = match &again {
+            None => self.interesting.clone(),
+            Some(new) => self
+                .interesting
+                .iter()
+                .filter(|u| {
+                    self.results
+                        .get(u)
+                        .is_none_or(|o| !o.opaque.is_disjoint(new))
+                })
+                .copied()
+                .collect(),
+        };
+        // A function that stores to a cell may now store something better:
+        // the cells only ever get weaker, so start over.
+        let restart = again.is_none()
+            || stale.iter().any(|u| {
+                self.events.get(u).is_some_and(|e| {
+                    e.stores
+                        .iter()
+                        .any(|(a, n, _, _)| self.mem.overlapping(*a, *n as u64).next().is_some())
+                })
+            });
+        let mut work: VecDeque<usize> = if restart {
+            self.mem = Memory::default();
+            for (a, (size, _)) in &self.cells {
+                self.mem
+                    .cells
+                    .insert(*a, (*size, self.file.image.value(*a, *size)));
+            }
+            self.results.clear();
+            self.events.clear();
+            self.lost.clear();
+            self.interesting.iter().copied().collect()
+        } else {
+            stale.into_iter().collect()
+        };
+        let mut queued: BTreeSet<usize> = work.iter().copied().collect();
         let mut memo = BTreeMap::new();
-        let mut work: VecDeque<usize> = self.interesting.iter().copied().collect();
-        let mut queued = self.interesting.clone();
         while let Some(u) = work.pop_front() {
             queued.remove(&u);
             let unit = self.file.unit(u);
             let mut ev = Events::default();
-            let t0 = std::time::Instant::now();
-            let o = Flow::new(&self.file, &mem, &mut ev, &mut memo).unit(&unit);
-            if std::env::var_os("D2").is_some() && t0.elapsed().as_millis() > 50 {
-                eprintln!(
-                    "  {:#x} n={} {:?} {:?}",
-                    unit.ranges[0].0,
-                    unit.code.len(),
-                    t0.elapsed(),
-                    o.fail
-                );
-            }
-            self.escapes.extend(&ev.escapes);
-            self.passed.extend(&ev.passed);
+            let o = Flow::new(&self.file, &self.mem, &mut ev, &mut memo).unit(&unit);
             let mut lost = Loss::default();
             let mut dirty = BTreeSet::new();
             for (a, size, v, _) in &ev.stores {
-                let hit: Vec<u64> = mem.overlapping(*a, *size as u64).map(|x| x.0).collect();
-                if !hit.is_empty() && mem.store(*a, *size, v, &mut lost) {
+                let hit: Vec<u64> = self
+                    .mem
+                    .overlapping(*a, *size as u64)
+                    .map(|x| x.0)
+                    .collect();
+                if !hit.is_empty() && self.mem.store(*a, *size, v, &mut lost) {
                     dirty.extend(hit);
                 }
             }
-            self.escapes.extend(lost.addrs);
-            self.stores.insert(u, ev.stores);
+            self.lost.extend(lost.addrs);
+            self.events.insert(u, ev);
             self.results.insert(u, o);
             if !dirty.is_empty() {
                 memo.clear();
@@ -772,8 +886,19 @@ impl<'a> Solver<'a> {
                 }
             }
         }
-        for (a, (_, v)) in &mem.cells {
+        self.escapes = self.lost.clone();
+        self.passed.clear();
+        for e in self.events.values() {
+            self.escapes.extend(&e.escapes);
+            self.passed.extend(&e.passed);
+        }
+        self.pointer_cells.clear();
+        for (a, (_, v)) in &self.mem.cells {
             self.facts_seen.insert(*a, v.all_facts());
+            let code = |x: &(u64, Facts)| self.file.image.region(x.0) == Region::Code;
+            if v.alts().is_some_and(|l| l.iter().any(code)) {
+                self.pointer_cells.insert(*a);
+            }
         }
     }
 
@@ -800,12 +925,25 @@ impl<'a> Solver<'a> {
         }
         let mut bad: Vec<(u64, String)> = Vec::new();
         for (a, (_, o)) in &self.cells {
-            let why = if let Some(x) = self.escapes.range(o.lo..o.hi).next() {
+            // The run-time libraries' own objects are private to their
+            // initialiser by construction; a pointer left in a register is
+            // not a use.
+            let private = o.runtime.is_some();
+            let escaped = (!private)
+                .then(|| self.escapes.range(o.lo..o.hi).next())
+                .flatten();
+            let why = if let Some(x) = escaped {
                 Some(format!("a pointer to it ({:#x}) is passed on", x))
             } else {
-                range(&self.data, o.lo, o.hi).iter().find_map(|r| {
+                range(&self.data, o.below(), o.hi).iter().find_map(|r| {
+                    if r.to < o.lo && r.kind != Use::Access {
+                        return None;
+                    }
                     let u = self.unit_of_ref(r)?;
                     let why = self.results.get(&u)?.fail.as_ref()?;
+                    if private && !self.runs_cpuid(u) {
+                        return None;
+                    }
                     Some(format!(
                         "it is used by {}, which cannot be analysed ({})",
                         self.file.name(r.from as usize),
@@ -825,14 +963,14 @@ impl<'a> Solver<'a> {
         }
         self.interesting.extend(&follow);
         self.file.inline.extend(&follow);
-        !bad.is_empty() || !follow.is_empty()
+        !bad.is_empty()
     }
 
     /// Adds cells for new stores of feature values. True when any was added.
     fn candidates(&mut self) -> bool {
         self.recognise();
         let mut new: BTreeMap<u64, (u32, Facts)> = BTreeMap::new();
-        for (a, size, v, says) in self.stores.values().flatten() {
+        for (a, size, v, says) in self.events.values().flat_map(|e| &e.stores) {
             if *says {
                 let e = new.entry(*a).or_insert((*size, 0));
                 e.0 = e.0.max(*size);
@@ -878,7 +1016,7 @@ impl<'a> Solver<'a> {
                         self.banned.push((lo, hi));
                     } else {
                         self.rejected.remove(&a);
-                        for r in range(&self.data, o.lo, o.hi) {
+                        for r in range(&self.data, o.below(), o.hi) {
                             self.interesting.extend(self.unit_of_ref(r));
                         }
                         self.cells.insert(lo, ((hi - lo) as u32, o));
@@ -891,6 +1029,14 @@ impl<'a> Solver<'a> {
             }
         }
         changed
+    }
+
+    fn runs_cpuid(&self, u: usize) -> bool {
+        self.file
+            .unit(u)
+            .code
+            .iter()
+            .any(|x| x.mnemonic() == Mnemonic::Cpuid)
     }
 
     /// The object a cell belongs to, if every access to it can be seen.
@@ -912,10 +1058,16 @@ impl<'a> Solver<'a> {
             .filter(|(lo, h, _)| *lo <= a && hi <= *h)
             .max_by_key(|(lo, h, _)| h - lo);
         let o = match covering {
-            Some((lo, h, _)) => Object {
+            Some((lo, h, n)) => Object {
                 lo: *lo,
                 hi: *h,
-                runtime: None,
+                runtime: if n.contains("std_detect") && n.ends_with("CACHE") {
+                    Some("std_detect")
+                } else if matches!(n.as_str(), "__cpu_model" | "__cpu_features2") {
+                    Some("cpu_model")
+                } else {
+                    None
+                },
             },
             None => match self.runtime.iter().find(|o| o.lo <= a && hi <= o.hi) {
                 Some(o) => o.clone(),
@@ -955,9 +1107,9 @@ impl<'a> Solver<'a> {
         {
             return Err(format!("a pointer to it is stored at {:#x}", p));
         }
-        if let Some(r) = range(&self.data, o.lo, o.hi)
+        if let Some(r) = range(&self.data, o.below(), o.hi)
             .iter()
-            .find(|r| r.from == NO_FN)
+            .find(|r| r.from == NO_FN && (r.to >= o.lo || r.kind == Use::Access))
         {
             return Err(format!(
                 "code outside every known function uses it at {:#x}",
@@ -1002,34 +1154,29 @@ impl<'a> Solver<'a> {
     /// `__cpu_model`, from what their initialisers store.
     fn recognise(&mut self) {
         let mut found = Vec::new();
-        for (u, stores) in &self.stores {
-            let cpuid = self
-                .file
-                .unit(*u)
-                .code
-                .iter()
-                .any(|x| x.mnemonic() == Mnemonic::Cpuid);
-            if !cpuid {
+        for (u, e) in &self.events {
+            let stores = &e.stores;
+            if !self.runs_cpuid(*u) {
                 continue;
             }
-            // std_detect: consecutive words, each with the top bit always
-            // set ("initialised"), together holding many features.
+            // std_detect: a word with the first features in std's order and
+            // the top bit always set ("initialised"), then more such words.
             let words: BTreeMap<u64, &V> = stores
                 .iter()
                 .filter(|(_, n, v, _)| *n == 8 && v.bit(63).1 == IMPOSSIBLE)
                 .map(|(a, _, v, _)| (*a, v))
                 .collect();
             for (a, v) in &words {
-                if words.contains_key(&(a - 8)) {
-                    continue;
-                }
-                let mut hi = a + 8;
-                let mut f = v.all_facts();
-                while let Some(v) = words.get(&hi) {
-                    f |= v.all_facts();
-                    hi += 8;
-                }
-                if hi >= a + 16 && cpu::features(f).count_ones() >= 20 {
+                let b = v.bits();
+                let layout = STD_DETECT_BITS.iter().all(|(k, n)| {
+                    let f = b[*k as usize].0;
+                    !cpu::impossible(f) && cpu::closure(f) & cpu::named(n) != 0
+                });
+                if layout {
+                    let mut hi = a + 8;
+                    while words.contains_key(&hi) {
+                        hi += 8;
+                    }
                     found.push(Object {
                         lo: *a,
                         hi,
@@ -1090,12 +1237,19 @@ impl<'a> Solver<'a> {
 
     /// Callers that learn features from a call are analysed too, with the
     /// callee evaluated in their context.
-    fn callers(&mut self) -> bool {
+    fn callers(&mut self) {
         let tell: Vec<usize> = self
             .results
             .iter()
             .filter(|(u, o)| {
-                (o.informs_caller || o.needs_caller)
+                let small = || self.file.unit(**u).code.len() <= SMALL;
+                // A dispatcher is better analysed on its own: only there are
+                // calls through pointers recorded.
+                let dispatcher =
+                    || o.dispatches || o.reads.iter().any(|c| self.pointer_cells.contains(c));
+                (o.informs_caller
+                    || o.needs_caller
+                    || !o.reads.is_empty() && small() && !dispatcher())
                     && o.fail.is_none()
                     && !self.file.inline.contains(u)
             })
@@ -1112,7 +1266,6 @@ impl<'a> Solver<'a> {
                 }
             }
         }
-        !tell.is_empty()
     }
 
     /// Why a unit can be entered with nothing proven; `None`: only by the
@@ -1287,7 +1440,20 @@ impl<'a> Solver<'a> {
             open: &open,
             entry: &entry,
         };
-        let verdicts = needs.iter().map(|n| Some(ctx.verdict(n))).collect();
+        // The same facts for the same need in one function: one verdict (its
+        // evidence is that of the first site).
+        type Key = (Option<usize>, Option<Facts>, Option<Facts>, Facts);
+        let mut known: HashMap<Key, Rc<Verdict>> = HashMap::new();
+        let verdicts = needs
+            .iter()
+            .map(|n| {
+                let at = n.function.and_then(|i| ctx.local(f.unit_of[i], n.ip));
+                let v = known
+                    .entry((n.function, at, n.facts, n.os))
+                    .or_insert_with(|| Rc::new(ctx.verdict(n)));
+                Some(v.clone())
+            })
+            .collect();
         Result2 {
             verdicts,
             flags: self.flags(),
@@ -1330,17 +1496,7 @@ impl<'a> Solver<'a> {
             add(*a, None, Some(w.clone()));
         }
         for (a, (_, o)) in &self.cells {
-            let rt = o.runtime.or_else(|| {
-                let n = self.symbol(*a)?;
-                if n.contains("std_detect") {
-                    Some("std_detect")
-                } else if n.starts_with("__cpu_model") || n.starts_with("__cpu_features2") {
-                    Some("cpu_model")
-                } else {
-                    None
-                }
-            });
-            add(*a, rt, None);
+            add(*a, o.runtime, None);
         }
         v.into_values().collect()
     }
@@ -1354,6 +1510,15 @@ struct Context<'a, 'b> {
 }
 
 impl Context<'_, '_> {
+    /// What the function itself proves before an instruction; `None`: the
+    /// analysis did not get there.
+    fn local(&self, u: usize, ip: u64) -> Option<Facts> {
+        match self.s.results.get(&u) {
+            Some(o) if o.fail.is_none() => o.at(ip),
+            _ => Some(0),
+        }
+    }
+
     fn verdict(&self, n: &Need) -> Verdict {
         let unproven = |tested: Facts, code, text: String| Verdict::Unproven {
             tested: cpu::names(cpu::features(tested)),
@@ -1365,12 +1530,7 @@ impl Context<'_, '_> {
         let f = &self.s.file;
         let u = f.unit_of[i];
         let entry = self.entry.get(&u).copied().unwrap_or(0);
-        let local = match self.s.results.get(&u) {
-            None => Some(0),
-            Some(o) if o.fail.is_some() => Some(0),
-            Some(o) => o.at(n.ip),
-        };
-        let Some(local) = local else {
+        let Some(local) = self.local(u, n.ip) else {
             return unproven(
                 entry,
                 "not_reached",

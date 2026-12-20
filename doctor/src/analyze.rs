@@ -12,6 +12,7 @@ use crate::rules::{self, Class, Classification, Rule};
 use iced_x86::{Decoder, DecoderOptions, EncodingKind, Instruction, Mnemonic, OpKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// At most this many addresses and source locations per site group.
 pub const LIST_MAX: usize = 8;
@@ -158,7 +159,7 @@ pub fn functions(e: &Elf, b: &[u8]) -> Vec<Func> {
 /// End (when known) and (is global, name) of the symbols at one start address.
 type StartInfo = (Option<u64>, Vec<(bool, String)>);
 /// Missing feature names, count and first addresses of one site group.
-type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Verdict>);
+type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>);
 /// Mnemonic, missing feature set, state, reason code.
 type GroupKey = (String, String, GuardState, &'static str);
 /// Code, function, needed features, tested features.
@@ -739,14 +740,14 @@ pub fn analyze(
         } else {
             verdicts.next().flatten()
         };
-        let (state, code) = match &verdict {
+        let (state, code) = match verdict.as_deref() {
             _ if level1(&f) => (GuardState::Guarded, ""),
             Some(Verdict::Guarded { .. }) => (GuardState::Guarded, ""),
             _ if no_mechanism => (GuardState::Unguarded, ""),
             Some(Verdict::Unproven { reason, .. }) => (GuardState::Unknown, reason.code),
             None => (GuardState::Unknown, ""),
         };
-        let finding = match &verdict {
+        let finding = match verdict.as_deref() {
             Some(Verdict::Guarded {
                 tests,
                 os_checked: Some(false),
@@ -826,7 +827,7 @@ pub fn analyze(
                 *a.needs_action_by_features.entry(key.clone()).or_insert(0) += count;
                 fr.guard = state;
             }
-            let (evidence, reason) = match verdict {
+            let (evidence, reason) = match verdict.as_deref().cloned() {
                 Some(Verdict::Guarded {
                     tests,
                     branches,

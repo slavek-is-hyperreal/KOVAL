@@ -509,8 +509,10 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    `koval doctor <binary>` with the machine's hardware profile as target.
    Status (2026-12-19): MVP implemented, in review: binaries and their
    library closure, rule classes, guard detection level 1 (ifunc only),
-   JSON schema 1 (`docs/swarog-doctor.md`). Not yet: core files, source/IR,
-   the SDE run, `koval doctor`, and the host scan using the guard states.
+   JSON schema 1 (`docs/swarog-doctor.md`). 2026-12-20: guard detection level
+   2 (CPUID tests proven by data flow, x86-64), in review. Not yet: core
+   files, source/IR, the SDE run, `koval doctor`, and the host scan using the
+   guard states.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
    instances), `calls` and `inlined_into` edges, stored as shards per compile
