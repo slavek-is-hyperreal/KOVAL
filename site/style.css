@@ -1,0 +1,24 @@
+:root { --bg: #0f151d; --panel: #16202b; --line: #2a3a4c; --text: #d7dde5; --dim: #8492a3; --accent: #ffb454; --ok: #7ee787; --link: #79c0ff; }
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0 auto; max-width: 54rem; padding: 2rem 1.25rem 4rem; }
+a { color: var(--link); }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.brand { font: 700 1.6rem/1 ui-monospace, "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; letter-spacing: .05em; }
+nav a { margin-left: 1rem; color: var(--dim); text-decoration: none; }
+nav a:hover, nav a[aria-current] { color: var(--text); }
+h1 { font-size: 2.1rem; line-height: 1.2; margin: 2.5rem 0 1rem; }
+h2 { font-size: 1.35rem; margin: 2.75rem 0 .75rem; color: var(--accent); }
+.lead { font-size: 1.15rem; color: var(--text); }
+.dim { color: var(--dim); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem 1.1rem; }
+.card b { display: block; font-size: 1.6rem; color: var(--ok); font-family: ui-monospace, monospace; }
+.card span { color: var(--dim); font-size: .95rem; }
+pre, code { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .92rem; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .9rem 1rem; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 600; }
+.draft { background: #3a2c14; border: 1px solid var(--accent); border-radius: .5rem; padding: .6rem .9rem; margin-top: 1rem; }
+footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px solid var(--line); padding-top: 1rem; }

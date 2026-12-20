@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOVAL i SWARog: programy budowane pod Twój komputer</title>
+<meta name="description" content="KOVAL buduje programy pod konkretny procesor Twojej maszyny. SWARog sprawia, że kod z AVX2 działa na starszych procesorach, a każda zamieniona instrukcja jest sprawdzona bit w bit.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/pl/">KOVAL</a>
+  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="draft">Tłumaczenie robocze, czeka na przegląd.</p>
+<h1>Programy budowane pod komputer, który masz, a nie pod ten, dla którego zrobiono wydanie.</h1>
+<p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i podpisuje wynik.</p>
+<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona, i sprawdza, że każda zamiana daje te same bity co prawdziwa instrukcja.</p>
+
+<div class="cards">
+  <div class="card"><b>2&times;</b><span>llama.cpp zbudowany przez KOVAL działał na komputerze z Ivy Bridge mniej więcej dwa razy szybciej niż oficjalne wydanie, z identycznym wynikiem (głównie dzięki nowszemu kompilatorowi).</span></div>
+  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie, 11,3 tokenu na sekundę.</span></div>
+  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Pentium M (2004, bez SSE3) dały wynik identyczny co do bajtu z prawdziwymi instrukcjami.</span></div>
+</div>
+
+<h2>Skąd wiadomo, że to działa</h2>
+<table>
+  <tr><th>Sprawdzenie</th><th>Co dowodzi</th></tr>
+  <tr><td>Intel SDE</td><td>Każda zamiana jest porównywana z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
+  <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
+  <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>
+  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: nie może w nim zostać nic, czego procesor nie wykona.</td></tr>
+  <tr><td>Podpisane pochodzenie</td><td>Każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
+</table>
+
+<h2>Co jeszcze jest w środku</h2>
+<ul>
+  <li>Rust, C i C++ (CMake, autotools, Makefile), kompilacja na inne procesory od x86-64 po ARMv6 i WebAssembly, PGO.</li>
+  <li>Każdy build w osobnej mikromaszynie Firecracker: bez sieci, z własnym użytkownikiem i limitami.</li>
+  <li>Test podróży w czasie: program działa z zegarem ustawionym na 2038 i 2106, więc błąd roku 2038 widać już dziś.</li>
+  <li><code>swarog doctor</code>: których instrukcji programu Twój procesor nie wykona i gdzie są.</li>
+  <li>Wiersz poleceń dla ludzi i dla agentów oraz panel terminalowy na OxiUI.</li>
+</ul>
+
+<h2>Stan</h2>
+<p>Działa i jest przetestowany na maszynach autora; nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
+<pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

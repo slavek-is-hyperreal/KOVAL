@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOVAL and SWARog: builds for the machine you have</title>
+<meta name="description" content="KOVAL builds programs for the exact CPU of your machine. SWARog makes AVX2 code run on older CPUs, with every replaced instruction checked bit for bit.">
+<link rel="canonical" href="https://koval.slavekm.pl/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<h1>Builds for the machine you have, not the one the release was made for.</h1>
+<p class="lead"><b>KOVAL</b> is a build server. A small probe measures your machine: CPU features, caches, memory, storage, GPU. KOVAL then builds the program from source for exactly that machine, in an isolated virtual machine, and signs the result.</p>
+<p class="lead"><b>SWARog</b> is its compiler plugin. When code needs instructions your CPU does not have, such as AVX2 on an older Intel Core, SWARog replaces each one with code your CPU can run, and checks that every replacement gives the same bits as the real instruction.</p>
+
+<div class="cards">
+  <div class="card"><b>2&times;</b><span>llama.cpp built by KOVAL ran about twice as fast as the official release on an Ivy Bridge desktop, with identical output (mostly thanks to a newer compiler).</span></div>
+  <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly at 11.3 tokens/s.</span></div>
+  <div class="card"><b>84 / 84</b><span>SWARog's test programs on a real Pentium M (2004, no SSE3) gave byte-identical results to the native instructions.</span></div>
+</div>
+
+<h2>How you know it is right</h2>
+<table>
+  <tr><th>Check</th><th>What it proves</th></tr>
+  <tr><td>Intel SDE</td><td>Every replacement is run against the real instruction in Intel's emulator, on random and edge inputs, for LLVM 18, 19 and 23.</td></tr>
+  <tr><td>Mutation tests</td><td>Deliberately broken replacements must make the tests fail, so the tests can see a wrong result.</td></tr>
+  <tr><td>Real hardware</td><td>The same programs on old physical CPUs that lack the instructions.</td></tr>
+  <tr><td>Scan of the result</td><td>The finished binary is scanned: nothing your CPU cannot run may be left.</td></tr>
+  <tr><td>Signed provenance</td><td>Each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
+</table>
+
+<h2>What else is inside</h2>
+<ul>
+  <li>Rust, C and C++ (CMake, autotools, Makefile), cross targets from x86-64 to ARMv6 and WebAssembly, PGO.</li>
+  <li>Each build in its own Firecracker microVM: no network, its own user, cgroup limits.</li>
+  <li>Time-travel test: your program runs with the clock set to 2038 and 2106, so a Y2038 bug shows up now.</li>
+  <li><code>swarog doctor</code>: which instructions of a binary your CPU cannot run, and where.</li>
+  <li>A command line for people and for agents, and a terminal panel built on OxiUI.</li>
+</ul>
+
+<h2>Status</h2>
+<p>Working and tested on the author's machines; not yet offered as a public service. The core is free software under the MIT licence.</p>
+<pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>
