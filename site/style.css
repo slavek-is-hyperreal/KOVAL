@@ -22,3 +22,6 @@ th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(-
 th { color: var(--dim); font-weight: 600; }
 .draft { background: #3a2c14; border: 1px solid var(--accent); border-radius: .5rem; padding: .6rem .9rem; margin-top: 1rem; }
 footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.projects { font-size: .9rem; color: var(--dim); border-bottom: 1px solid var(--line); padding-bottom: .6rem; margin-bottom: 1.2rem; }
+.projects a { margin-left: .9rem; color: var(--accent); text-decoration: none; }
+.projects a[aria-current] { text-decoration: underline; }
