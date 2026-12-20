@@ -2422,7 +2422,6 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-            ext_link: None,
             };
             let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
             assert_eq!(out, archive);
@@ -2634,6 +2633,7 @@ fn main() {
     /// - "broken": a replacement that compares signed bytes fails its oracle
     ///   (KV-B0009) and the build stops;
     /// - "detect": a rule without an oracle changes nothing.
+    ///
     /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=<firecracker>.
     #[test]
     fn test_ext_link_c_in_vm() {
@@ -2882,7 +2882,6 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-            ext_link: None,
             };
             let res = build_in_vm(&cfg, &v);
             if !ok {
@@ -3100,7 +3099,6 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-            ext_link: None,
             };
             let res = build_in_vm(&cfg, &v);
             if !code.is_empty() {

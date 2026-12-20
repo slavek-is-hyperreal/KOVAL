@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(judge_cmp3(&c, Compare::Sign, &results(&c, |_| (0, 0))).0, "no_verdict");
         assert_eq!(judge_cmp3(&c, Compare::Sign, "0 0\n").0, "no_verdict");
         let mut bad = good.clone();
-        bad.insert_str(0, "x");
+        bad.insert(0, 'x');
         assert_eq!(judge_cmp3(&c, Compare::Sign, &bad).0, "no_verdict");
     }
 
