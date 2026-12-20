@@ -108,8 +108,8 @@ directly on half (`llvm.floor.f16`).
    the rule's key was given.
 2. A new function or argument is registered in `FUNCTIONS` in `automagicon.py`:
    the argument names, and the C++ expression for each word a rule may use.
-   `split128` is accepted by every function: on targets with SSSE3 the named
-   128-bit intrinsic is applied to both halves instead.
+   `split128` is accepted by every function: on targets with the named 128-bit
+   intrinsic (SSE2 for `llvm.x86.sse2.*`, else SSSE3) it is applied to both halves instead.
 3. Add the rule to the file of its family. Check the feature spec against the SDM
    (`tools/doccheck`) and the backend (`tools/llvm-port/verify-features.sh`).
 4. Add the test that is its oracle, and name it.

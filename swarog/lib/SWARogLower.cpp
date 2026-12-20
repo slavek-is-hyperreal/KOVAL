@@ -639,15 +639,16 @@ Value *lowerPshufb256(Ctx &X) {
   return shuf(B, R0, R1, Cat);
 }
 
-// Rung selection: when the target has SSSE3, split a 256-bit AVX2 operation
-// into two native 128-bit SSSE3 operations (exact, because the AVX2 forms work
-// per 128-bit lane). Returns nullptr if not applicable.
+// Rung selection: when the target has the 128-bit instruction (SSE2 or SSSE3, by its
+// name), split a 256-bit AVX2 operation into two native 128-bit operations (exact,
+// because the AVX2 forms work per 128-bit lane). Returns nullptr if not applicable.
 bool genericOnly() {
   static bool Env = std::getenv("SWAROG_GENERIC_ONLY") != nullptr;
   return OptGenericOnly || Env;
 }
 Value *trySplit(Ctx &X, Intrinsic::ID ID) {
-  if (!X.T.has("ssse3") || genericOnly())
+  const char *Need = Intrinsic::getBaseName(ID).starts_with("llvm.x86.sse2.") ? "sse2" : "ssse3";
+  if (!X.T.has(Need) || genericOnly())
     return nullptr;
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0);
