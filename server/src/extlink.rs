@@ -950,7 +950,8 @@ mod tests {
             return;
         }
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-extlink");
-        let run = |name: &str, rule_set: &[LinkRule], toml: &str, wrap: bool| -> Result<Report, String> {
+        // `swap`: a source compiled over the tested object after the oracle ran.
+        let run = |name: &str, rule_set: &[LinkRule], toml: &str, wrap: bool, swap: Option<&str>| -> Result<Report, String> {
             let root = std::env::temp_dir().join(format!("koval_xl_host_{}_{}", name, uuid::Uuid::new_v4()));
             let (ctl, out, obj) = (root.join("ctl"), root.join("out"), root.join("obj"));
             for d in [&ctl, &out, &obj] {
@@ -972,6 +973,11 @@ mod tests {
                 assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             };
             phase("prepare");
+            if let Some(s) = swap {
+                std::fs::write(root.join("swap.c"), s).unwrap();
+                let st = std::process::Command::new("cc").args(["-O2", "-fPIC", "-fno-builtin", "-c"]).arg(root.join("swap.c")).arg("-o").arg(obj.join("xl-0.o")).status().unwrap();
+                assert!(st.success());
+            }
             let (c, l) = pl.build_flags();
             let l: Vec<String> = l.into_iter().filter(|f| wrap || !f.starts_with("-Wl,--wrap")).map(|f| f.replace(GUEST_OBJ_DIR, &obj.to_string_lossy())).collect();
             let st = std::process::Command::new("cc")
@@ -990,7 +996,7 @@ mod tests {
             r
         };
         let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
-        let r = run("good", &rules(), &toml, true).unwrap();
+        let r = run("good", &rules(), &toml, true, None).unwrap();
         let ct = &r.rules[0];
         assert_eq!(ct.oracle.len(), 3);
         assert!(ct.oracle.iter().all(|o| o.verdict == "pass"), "{:?}", ct.oracle);
@@ -1000,17 +1006,20 @@ mod tests {
         assert!(b.defined && b.original_sites.iter().any(|s| s.function.as_deref() == Some("legacy_equal")), "{:?}", b);
         assert!(r.warnings.iter().any(|w| w.contains("legacy_equal")), "{:?}", r.warnings);
         // on_unredirected = "error": the bcmp of legacy.c fails the job.
-        let e = run("strict", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), true).unwrap_err();
+        let e = run("strict", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), true, None).unwrap_err();
         assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("legacy_equal"), "{}", e);
         // Without --wrap (a build that drops the flag): memcmp calls reach the library.
-        let e = run("nowrap", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), false).unwrap_err();
+        let e = run("nowrap", &rules(), &toml.replace("on_unredirected = \"warn\"\n", ""), false, None).unwrap_err();
         assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("of memcmp still reach the original"), "{}", e);
         // A wrong replacement (signed bytes) fails its oracle.
         let ct_src = RULE_SOURCES[0].1.replace("(uint32_t)x[i] - (uint32_t)y[i]", "(uint32_t)(signed char)x[i] - (uint32_t)(signed char)y[i]");
         assert_ne!(ct_src, RULE_SOURCES[0].1);
         let broken = load(RULE_FILES, &[("src/ct_memcmp.c", &ct_src), RULE_SOURCES[1]]).unwrap();
-        let e = run("broken", &broken, &toml, true).unwrap_err();
+        let e = run("broken", &broken, &toml, true, None).unwrap_err();
         assert!(e.starts_with(CODE_ORACLE) && e.contains("found a difference"), "{}", e);
+        // The build linked other code than the oracle tested.
+        let e = run("swapped", &rules(), &toml, true, Some(&ct_src)).unwrap_err();
+        assert!(e.starts_with(CODE_ORACLE) && e.contains("is not the code the oracle tested"), "{}", e);
     }
 
     #[test]
