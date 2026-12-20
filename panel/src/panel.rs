@@ -478,6 +478,15 @@ impl Panel {
                         l.lines.iter().for_each(|l| tail.push(l));
                         dirty = true;
                     },
+                    // a second build starts, or the stored log replaces an incomplete live view
+                    Ok(Some(e)) if e.name == "reset" => {
+                        tail = LogTail::default();
+                        dirty = true;
+                    }
+                    Ok(Some(e)) if e.name == "gap" => {
+                        tail.push("[some lines were skipped here; koval job log has all of them]");
+                        dirty = true;
+                    }
                     Ok(Some(e)) if e.name == "end" => break,
                     Ok(Some(_)) => {}
                     Ok(None) => break,

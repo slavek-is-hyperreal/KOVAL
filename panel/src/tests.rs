@@ -66,7 +66,7 @@ async fn rig(has_stream: bool) -> Rig {
         .route("/build/:id/log/stream", get(|State(w): W, h: HeaderMap| async move {
             if let Err(e) = user(&h) { return e; }
             if !w.has_stream { return StatusCode::NOT_FOUND.into_response(); }
-            ([("content-type", "text/event-stream")], ": hi\n\nid: 1\nevent: log\ndata: {\"seq\":1,\"lines\":[\"streamed line\"]}\n\nevent: end\ndata: {\"status\":\"done\"}\n\n").into_response()
+            ([("content-type", "text/event-stream")], ": hi\n\nid: 1\nevent: log\ndata: {\"seq\":1,\"lines\":[\"first build\"]}\n\nid: 2-0\nevent: reset\ndata: {\"reason\":\"second_build\"}\n\nid: 2-1\nevent: log\ndata: {\"seq\":1,\"lines\":[\"streamed line\"]}\n\nevent: end\ndata: {\"status\":\"done\"}\n\n").into_response()
         }))
         .route("/build/:id/cancel", post(|State(w): W, h: HeaderMap| async move {
             if let Err(e) = user(&h) { return e; }

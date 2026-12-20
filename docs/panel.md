@@ -9,7 +9,7 @@ own token** and answers with a state patch. The page decides nothing.
 |---|---|
 | Login | Keycloak device flow (address and code; in a browser a button opens the address), or an API token when the server runs in `legacy` or `both` mode |
 | Builds | The user's last 50 builds (`GET /jobs`) as an OxiTerm `<table>`, refreshed every 10 s |
-| One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`; a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
+| One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`, [api.md](api.md); a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
 
 Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and where they are tested
 (`panel/src/tests.rs`, against a fake KOVAL and a fake OxiTerm):
