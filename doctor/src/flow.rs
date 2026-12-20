@@ -15,7 +15,7 @@ use iced_x86::{
     ConditionCode, FlowControl, Instruction, InstructionInfoFactory, Mnemonic as M, OpAccess,
     OpKind, Register,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const RAX: usize = 0;
@@ -54,6 +54,8 @@ pub trait World {
     /// The unit starting at this address, when calls to it are to be
     /// evaluated in the caller's context.
     fn callee(&self, a: u64) -> Option<Rc<Unit>>;
+    /// The file refers to this constant address directly.
+    fn referenced(&self, a: u64) -> bool;
     /// Never returns (a function start, or a PLT stub or import slot).
     fn noreturn(&self, a: u64) -> bool;
 }
@@ -126,6 +128,9 @@ pub struct Events {
     pub stores: Vec<(u64, u32, V, bool)>,
     /// Code and data addresses that left the model.
     pub escapes: BTreeSet<u64>,
+    /// Addresses passed as arguments to a call that was not followed:
+    /// (callee, address).
+    pub passed: BTreeSet<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,7 +376,8 @@ impl<'a, W: World> Flow<'a, W> {
         tables: &mut BTreeSet<u64>,
     ) -> Result<Run, BTreeSet<u64>> {
         let mut ins: BTreeMap<u64, State> = BTreeMap::new();
-        let mut work: VecDeque<u64> = VecDeque::new();
+        // In address order, which is close to execution order.
+        let mut work: BTreeSet<u64> = BTreeSet::new();
         let mut out = Outcome::default();
         let mut exit: Option<Exit> = None;
         let unknown = || State {
@@ -381,17 +387,17 @@ impl<'a, W: World> Flow<'a, W> {
         };
         for (a, s) in starts {
             ins.insert(*a, s.clone());
-            work.push_back(*a);
+            work.insert(*a);
         }
         for a in &u.pads {
             ins.insert(*a, unknown());
-            work.push_back(*a);
+            work.insert(*a);
         }
         let targets = static_targets(u);
         let live = self.live_in(u, leaders);
         let mut orphans_done = false;
         loop {
-            let Some(b) = work.pop_front() else {
+            let Some(b) = work.pop_first() else {
                 if orphans_done {
                     break;
                 }
@@ -403,7 +409,7 @@ impl<'a, W: World> Flow<'a, W> {
                         let i = u.index(*a).expect("leaders are instructions");
                         if !matches!(u.code[i].mnemonic(), M::Nop | M::Int3 | M::INVALID) {
                             ins.insert(*a, unknown());
-                            work.push_back(*a);
+                            work.insert(*a);
                         }
                     }
                 }
@@ -497,7 +503,21 @@ impl<'a, W: World> Flow<'a, W> {
                                         next.push((t, s.clone(), ip, 0));
                                     }
                                 }
-                                None => return fail(format!("indirect jump at {:#x}", ip)),
+                                // A value the analysis lost: a jump to
+                                // another function, or through any jump
+                                // table this function has.
+                                None => match self.all_tables(u) {
+                                    Ok(ts) => {
+                                        for t in ts {
+                                            tables.insert(t);
+                                            next.push((t, s.clone(), ip, 0));
+                                        }
+                                        let mut a = s.clone();
+                                        self.opaque(&mut a, None);
+                                        self.leave(&a, &mut exit);
+                                    }
+                                    Err(()) => return fail(format!("indirect jump at {:#x}", ip)),
+                                },
                             },
                         }
                     }
@@ -581,17 +601,16 @@ impl<'a, W: World> Flow<'a, W> {
                 match ins.get(&t) {
                     None => {
                         ins.insert(t, st);
-                        work.push_back(t);
+                        work.insert(t);
                     }
                     Some(old) => {
                         let mut l = Loss::default();
+                        self.steps += old.slots.len() as u64 / 4;
                         let j = old.join(&st, &mut l);
                         self.lost(l);
                         if !j.same(old) {
                             ins.insert(t, j);
-                            if !work.contains(&t) {
-                                work.push_back(t);
-                            }
+                            work.insert(t);
                         }
                     }
                 }
@@ -787,9 +806,9 @@ impl<'a, W: World> Flow<'a, W> {
                 if single {
                     return self.invoke(ts[0].0, s, false);
                 }
-                self.opaque(s);
+                self.opaque(s, None);
             }
-            None => self.opaque(s),
+            None => self.opaque(s, None),
         }
         true
     }
@@ -810,19 +829,26 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     fn table_targets(&mut self, x: &Instruction, s: &State, u: &Unit) -> Option<Vec<u64>> {
-        let (t, size, relative) = match x.op0_kind() {
+        let (t, relative) = match x.op0_kind() {
             OpKind::Memory => match self.address(x, s) {
-                Addr::Indexed(a) if a.len() == 1 => (a[0], 8, false),
+                Addr::Indexed(a) if a.len() == 1 => (a[0], false),
                 _ => return None,
             },
             _ => match &s.r[gpr(x.op0_register())?] {
-                V::Target(t) => (*t, 4, true),
-                V::Table(t, 8) => (*t, 8, false),
+                V::Target(t) => (*t, true),
+                V::Table(t, 8) => (*t, false),
                 _ => return None,
             },
         };
-        // The index bound is not used: entries are read as long as they are
-        // code addresses, which can only add paths.
+        self.table(t, relative, u).ok().filter(|v| !v.is_empty())
+    }
+
+    /// The targets of a jump table. Its length is not in the code (the bound
+    /// check is not used), so entries are read to the next thing the file
+    /// refers to, or to something that is not a code address. `Err`: an entry
+    /// leaves the function where no end is certain.
+    fn table(&self, t: u64, relative: bool, u: &Unit) -> Result<Vec<u64>, ()> {
+        let size = if relative { 4 } else { 8 };
         let mut v = BTreeSet::new();
         for k in 0..MAX_TABLE {
             let a = t + k * size;
@@ -840,30 +866,54 @@ impl<'a, W: World> Flow<'a, W> {
             if self.world.region(target) != Region::Code {
                 break;
             }
-            if u.contains(target) {
-                if u.index(target).is_some() {
-                    v.insert(target);
-                }
+            if u.contains(target) && u.index(target).is_some() {
+                v.insert(target);
             } else if k == 0 {
-                return None;
+                break;
+            } else if self.world.referenced(a) {
+                break;
+            } else {
+                return Err(());
             }
         }
-        (!v.is_empty()).then(|| v.into_iter().collect())
+        Ok(v.into_iter().collect())
+    }
+
+    /// Every target of every jump table the function refers to: where a jump
+    /// through a value that was lost can go inside the function.
+    fn all_tables(&self, u: &Unit) -> Result<Vec<u64>, ()> {
+        let mut seen = BTreeSet::new();
+        let mut v = BTreeSet::new();
+        for x in &u.code {
+            if !(0..x.op_count()).any(|i| x.op_kind(i) == OpKind::Memory) {
+                continue;
+            }
+            let a = if x.is_ip_rel_memory_operand() {
+                x.ip_rel_memory_address()
+            } else {
+                x.memory_displacement64()
+            };
+            if self.world.region(a) == Region::Const && seen.insert(a) {
+                v.extend(self.table(a, true, u)?);
+                v.extend(self.table(a, false, u)?);
+            }
+        }
+        Ok(v.into_iter().collect())
     }
 
     /// Calls (or tail-jumps to) `t`; false when it does not return.
     fn invoke(&mut self, t: u64, s: &mut State, tail: bool) -> bool {
         if self.world.noreturn(t) {
-            self.opaque(s);
+            self.opaque(s, Some(t));
             return false;
         }
         let callee = self.world.callee(t).filter(|u| u.code.len() <= MAX_INLINE);
         let (Some(u), V::Frame { base, off }) = (callee, s.r[RSP].clone()) else {
-            self.opaque(s);
+            self.opaque(s, Some(t));
             return true;
         };
         if self.depth >= MAX_DEPTH {
-            self.opaque(s);
+            self.opaque(s, Some(t));
             return true;
         }
         let shares_frame = s.leaked || ARGS.iter().any(|i| matches!(s.r[*i], V::Frame { .. }));
@@ -898,7 +948,7 @@ impl<'a, W: World> Flow<'a, W> {
                 let inner = std::mem::replace(&mut self.reads, outer);
                 self.reads.extend(inner.iter().copied());
                 if r.out.fail.is_some() {
-                    self.opaque(s);
+                    self.opaque(s, Some(t));
                     return true;
                 }
                 if !shares_frame {
@@ -939,10 +989,19 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     /// A call to code that is not followed.
-    fn opaque(&mut self, s: &mut State) {
+    fn opaque(&mut self, s: &mut State, callee: Option<u64>) {
         for i in CALL_READS {
             let v = s.r[i].clone();
-            self.lose(s, &v);
+            match (callee, v.alts()) {
+                (Some(t), Some(a)) => {
+                    for (c, _) in a {
+                        if matches!(self.world.region(c), Region::Code | Region::Writable) {
+                            self.events.passed.insert((t, c));
+                        }
+                    }
+                }
+                _ => self.lose(s, &v),
+            }
         }
         let top = match s.r[RSP] {
             V::Frame { base, off } => Some((base, off)),
@@ -1257,7 +1316,8 @@ impl<'a, W: World> Flow<'a, W> {
         match x.op_kind(n) {
             OpKind::Register => width(x.op_register(n)),
             OpKind::Memory => x.memory_size().size() as u32 * 8,
-            _ => self.op_width(x, 0),
+            _ if n > 0 => self.op_width(x, 0),
+            _ => 64,
         }
     }
 
@@ -1953,7 +2013,7 @@ impl<'a, W: World> Flow<'a, W> {
             }
         }
         if matches!(x.mnemonic(), M::Syscall | M::Sysenter | M::Int) {
-            self.opaque(s);
+            self.opaque(s, None);
             return;
         }
         if string {

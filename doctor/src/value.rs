@@ -14,7 +14,7 @@ const SET_MAX: usize = 10;
 pub type BitFacts = (Facts, Facts);
 pub type Bits = [BitFacts; 64];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum V {
     /// Bits known to be 0 and bits known to be 1; no facts. All bits known:
     /// a constant. None known: an unknown value.
