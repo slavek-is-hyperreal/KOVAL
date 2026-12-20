@@ -1799,7 +1799,7 @@ mod tests {
             finish_vm_run(&cfg, &v, vm_id, with_swarog, Ok(crate::sandbox::VmResult { out_dir, guest_exit: Some(0), guest_log: log.to_string() }), "build")
         };
         let reg = crate::live::register(&job.id);
-        let err = build_checked(&v, &run).err().expect("no time-travel results: the job fails");
+        let Err(err) = build_checked(&v, &run) else { panic!("no time-travel results: the job must fail") };
         assert!(err.contains("See the job log"), "{err}");
         let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap();
         assert_eq!(
