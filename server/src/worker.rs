@@ -2631,7 +2631,7 @@ fn main() {
     ///   calls are listed, and the program still gives the right results;
     /// - "error": the same with on_unredirected = "error" fails (KV-B0010);
     /// - "broken": a replacement that compares signed bytes fails its oracle
-    ///   (KV-B0009) and the build stops;
+    ///   (KV-B0009) and the job fails;
     /// - "detect": a rule without an oracle changes nothing.
     ///
     /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=<firecracker>.
@@ -2714,6 +2714,9 @@ fn main() {
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
             let xl_log: Vec<&str> = log.lines().filter(|l| l.starts_with("swarog-ext:")).collect();
             eprintln!("[{}] guest log:\n  {}", name, xl_log.join("\n  "));
+            if name != "detect" {
+                assert!(log.contains("swarog-ext: oracle of memcmp (rule 0, driver cmp3)"), "log {} ({} bytes):\n{}", job_log_path(&root, &job.id).display(), log.len(), log);
+            }
             match name {
                 "error" => {
                     let e = res.expect_err("calls not redirected fail under on_unredirected = error");
