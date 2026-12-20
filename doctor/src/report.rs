@@ -1,7 +1,7 @@
 //! The doctor's report: typed data, serialised as the JSON document and
 //! formatted for people from the same data.
 
-use crate::analyze::{self, Classes, FileAnalysis, GuardState};
+use crate::analyze::{self, Classes, FileAnalysis, GuardState, LIST_MAX};
 use crate::closure::{self, Node, Role, Unresolved};
 use crate::elf::Elf;
 use crate::rules::{self, Class};
@@ -127,7 +127,7 @@ pub struct Summary {
 #[derive(Debug, Clone, Serialize)]
 pub struct Advice {
     /// Stable code: `rebuild_with_swarog`, `rebuild_with_opt_in`, `no_fix`,
-    /// `investigate`, `needs_exception`, `prebuilt_library`,
+    /// `investigate`, `fix_guard`, `needs_exception`, `prebuilt_library`,
     /// `resolve_libraries`, `none`.
     pub action: &'static str,
     /// File (short name) the advice is for; `None` for the whole closure.
@@ -167,7 +167,7 @@ pub struct Report {
     pub advice: Vec<Advice>,
 }
 
-pub const GUARD_NOTE: &str = "level 1, heuristic: `guarded` only for functions reachable solely through an ifunc resolver (STT_GNU_IFUNC symbol or IRELATIVE relocation), with no other reference; the resolver's condition is not checked. `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: everything else, including branches on a flag set after cpuid (see hints). Confirm with a run under Intel SDE emulating the target.";
+pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: either the function is reachable solely through an ifunc resolver (its condition is not checked), or every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -237,12 +237,8 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         if a.outside > 0 {
             s.files_with_findings += 1;
         }
-        for func in a
-            .functions
-            .iter()
-            .filter(|x| x.guard != GuardState::Guarded)
-        {
-            for g in &func.sites {
+        for func in &a.functions {
+            for g in func.sites.iter().filter(|g| g.guard != GuardState::Guarded) {
                 *s.needs_action_by_class
                     .entry(g.swarog.as_str().to_string())
                     .or_insert(0) += g.count;
@@ -257,7 +253,7 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         tool: format!("swarog doctor {}", env!("CARGO_PKG_VERSION")),
         binary: binary.display().to_string(),
         target,
-        guard_detection: GuardDetection { level: 1, heuristic: true, note: GUARD_NOTE },
+        guard_detection: GuardDetection { level: 2, heuristic: true, note: GUARD_NOTE },
         closure: ClosureInfo {
             files: files.len(),
             unresolved: c.unresolved,
@@ -310,20 +306,15 @@ fn advise(
         // Needs-action instructions per class and feature set.
         let mut per_class: BTreeMap<Class, BTreeMap<String, u64>> = BTreeMap::new();
         let mut unknown_guard: BTreeMap<String, u64> = BTreeMap::new();
-        for func in f
-            .analysis
-            .functions
-            .iter()
-            .filter(|x| x.guard != GuardState::Guarded)
-        {
-            for g in &func.sites {
+        for func in &f.analysis.functions {
+            for g in func.sites.iter().filter(|g| g.guard != GuardState::Guarded) {
                 let key = g.features.join("+");
                 *per_class
                     .entry(g.swarog)
                     .or_default()
                     .entry(key.clone())
                     .or_insert(0) += g.count;
-                if func.guard == GuardState::Unknown {
+                if g.guard == GuardState::Unknown {
                     *unknown_guard.entry(key).or_insert(0) += g.count;
                 }
             }
@@ -388,6 +379,33 @@ fn advise(
                 opt_in_keys: keys.into_iter().collect(),
                 reasons: reasons.into_iter().collect(),
                 text,
+            });
+        }
+        let wrong: Vec<&analyze::Finding> = f
+            .analysis
+            .findings
+            .iter()
+            .filter(|x| x.code == "wrong_feature_test")
+            .collect();
+        if !wrong.is_empty() {
+            let features: BTreeSet<String> = wrong.iter().map(|x| x.needs.join("+")).collect();
+            out.push(Advice {
+                action: "fix_guard",
+                file: Some(name.clone()),
+                sites: wrong.iter().map(|x| x.count).sum(),
+                features: features.into_iter().collect(),
+                opt_in_keys: Vec::new(),
+                reasons: wrong
+                    .iter()
+                    .take(LIST_MAX)
+                    .map(|x| {
+                        format!("{}: {}", x.function.as_deref().unwrap_or(&x.address), x.text)
+                    })
+                    .collect(),
+                text: format!(
+                    "{} tests one CPU feature and uses another: the code before these instructions must test the features they need",
+                    name
+                ),
             });
         }
         if !system && !unknown_guard.is_empty() {
@@ -542,6 +560,32 @@ pub fn human(r: &Report, verbose: bool) -> String {
             m.cpuid_functions,
             if m.cpu_feature_symbols.is_empty() { String::new() } else { format!(", uses {}", m.cpu_feature_symbols.join(", ")) }
         );
+        for x in &a.findings {
+            let _ = writeln!(
+                o,
+                "  finding   {}: {} at {} [{}] {}",
+                x.code,
+                x.function.as_deref().unwrap_or("(unknown function)"),
+                x.address,
+                x.count,
+                x.text
+            );
+        }
+        for x in a
+            .mechanisms
+            .feature_flags
+            .iter()
+            .filter(|x| x.not_followed.is_some())
+        {
+            let _ = writeln!(
+                o,
+                "  flag      {} {} holds {} but is not followed: {}",
+                x.address,
+                x.symbol.as_deref().unwrap_or(""),
+                x.features.join(", "),
+                x.not_followed.as_deref().unwrap_or("")
+            );
+        }
         let mut shown = 0usize;
         let mut hidden_guarded = (0usize, 0u64);
         let mut hidden_other = (0usize, 0u64);
@@ -570,6 +614,9 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 func.outside
             );
             for g in &func.sites {
+                if g.guard == GuardState::Guarded && func.guard != GuardState::Guarded && !verbose {
+                    continue;
+                }
                 let loc = g
                     .locations
                     .iter()
@@ -584,7 +631,11 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 let _ = writeln!(
                     o,
                     "            {} x{}  needs {}  swarog: {}{}",
-                    g.mnemonic,
+                    if func.guard != GuardState::Guarded && g.guard == GuardState::Guarded {
+                        format!("guarded {}", g.mnemonic)
+                    } else {
+                        g.mnemonic.clone()
+                    },
                     g.count,
                     g.features.join("+"),
                     g.swarog.as_str(),
@@ -596,14 +647,42 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 );
             }
             if let Some(ev) = &func.evidence {
-                let _ = writeln!(
-                    o,
-                    "            evidence: {} {} selects {} ({})",
-                    ev.kind,
-                    ev.resolver,
-                    ev.dispatched,
-                    ev.via.join(", ")
-                );
+                let _ = match (&ev.resolver, &ev.dispatched) {
+                    (Some(r), Some(d)) => writeln!(
+                        o,
+                        "            evidence: {} {} selects {} ({})",
+                        ev.kind,
+                        r,
+                        d,
+                        ev.via.join(", ")
+                    ),
+                    _ => writeln!(
+                        o,
+                        "            evidence: {} tests {} at {}{}{}",
+                        ev.kind,
+                        ev.tests.join(", "),
+                        ev.branches.join(", "),
+                        if ev.callers.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; called at {}", ev.callers.join(", "))
+                        },
+                        if ev.os_support_checked == Some(false) {
+                            "; operating-system support not tested"
+                        } else {
+                            ""
+                        }
+                    ),
+                };
+            }
+            let reasons: BTreeSet<&str> = func
+                .sites
+                .iter()
+                .filter_map(|g| g.reason.as_ref())
+                .map(|r| r.text.as_str())
+                .collect();
+            for r in reasons {
+                let _ = writeln!(o, "            not proven: {}", r);
             }
             for h in &func.hints {
                 let _ = writeln!(o, "            hint: {}", h);
@@ -617,7 +696,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
             );
         }
         if hidden_guarded.0 > 0 {
-            let _ = writeln!(o, "  guarded: {} instructions in {} functions behind ifunc dispatch (--verbose lists them)", hidden_guarded.1, hidden_guarded.0);
+            let _ = writeln!(o, "  guarded: {} instructions in {} functions behind ifunc dispatch or a feature test (--verbose lists them)", hidden_guarded.1, hidden_guarded.0);
         }
     }
     let s = &r.summary;
