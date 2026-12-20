@@ -61,6 +61,9 @@ pub trait World {
     /// Registers the calling convention preserves, but the function starting
     /// here does not (hand-written assembly with its own convention).
     fn breaks(&self, a: u64) -> u16;
+    /// A `lea` here yields an address only compared, never used (the
+    /// start-up code's `__TMC_END__`).
+    fn no_pointer(&self, ip: u64) -> bool;
     /// The file refers to this constant address directly.
     fn referenced(&self, a: u64) -> bool;
     /// Never returns (a function start, or a PLT stub or import slot).
@@ -1756,6 +1759,9 @@ impl<'a, W: World> Flow<'a, W> {
 
     fn lea(&mut self, x: &Instruction, s: &mut State) -> V {
         if x.is_ip_rel_memory_operand() {
+            if self.world.no_pointer(x.ip()) {
+                return V::unk(width(x.op0_register()));
+            }
             return V::c(x.ip_rel_memory_address());
         }
         let part = |r: Register, n: u32| -> V {

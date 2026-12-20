@@ -144,21 +144,54 @@ fn build(name: &str, src: &str, opts: &[&str], runs: bool) -> Vec<Built> {
 
 const ALL: &[&str] = &["-O0", "-O2"];
 
+/// Builds that may stay `unknown`, with why: (label part, text in the
+/// report). Every other build must be `guarded`.
+type Misses<'a> = &'a [(&'a str, &'a str)];
+
+/// A stripped fixed-address file has no unwind entries for the start-up code
+/// and libgcc's `__cpu_indicator_init`: the flag is used by code outside every
+/// known function, or its bounds are unknown.
+const STRIPPED_FIXED: Misses = &[
+    ("fixed-stripped", "outside every known function"),
+    ("fixed-stripped", "no symbol gives the object's bounds"),
+];
+
 fn guarded(name: &str, src: &str, opts: &[&str]) -> Vec<Built> {
+    guarded_but(name, src, opts, STRIPPED_FIXED)
+}
+
+fn guarded_but(name: &str, src: &str, opts: &[&str], misses: Misses) -> Vec<Built> {
     let v = build(name, src, opts, true);
+    let mut bad = Vec::new();
     for b in &v {
         let c = &b.file["counts"];
-        assert!(
-            c["guarded"].as_u64().unwrap() > 0,
-            "{}: {}",
-            b.label,
-            b.file
-        );
-        assert_eq!(c["unknown"], 0, "{}: {}", b.label, b.file);
-        let f = b.file["findings"].as_array().unwrap();
-        assert!(f.is_empty(), "{}: {f:?}", b.label);
+        let text = b.file.to_string();
+        let allowed = misses
+            .iter()
+            .any(|(l, r)| b.label.contains(l) && text.contains(r));
+        if c["unknown"] != 0 && !allowed {
+            bad.push(format!("{}: {}", b.label, &text[..text.len().min(1500)]));
+        }
+        if c["unknown"] == 0 {
+            assert!(
+                c["guarded"].as_u64().unwrap() > 0,
+                "{}: {}",
+                b.label,
+                b.file
+            );
+            let f = b.file["findings"].as_array().unwrap();
+            assert!(f.is_empty(), "{}: {f:?}", b.label);
+        }
     }
-    v
+    assert!(
+        bad.is_empty(),
+        "{} builds not proven:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+    v.into_iter()
+        .filter(|b| b.file["counts"]["unknown"] == 0)
+        .collect()
 }
 
 /// No site may be `guarded`; `code` is the reason of every one, when given.
@@ -567,6 +600,21 @@ fn a_flag_that_anything_else_can_set() {
             "index",
             "static int flags[4];\n#define have flags[2]",
             "have = has_avx2(); if (argc > 1) flags[argc] = 1;",
+        ),
+        (
+            "index-biased",
+            "static int flags[4]; static int other;\n#define have flags[2]",
+            "have = has_avx2(); for (int i = 1; i < argc; i++) flags[i - 1] = other = i;",
+        ),
+        (
+            "count-down",
+            "static int flags[4];\n#define have flags[2]",
+            "have = has_avx2(); for (int *p = flags + 4; argc > 5 && p != flags; ) *--p = argc;",
+        ),
+        (
+            "wide-store",
+            "static struct { char s[60]; int f; } g;\n#define have g.f",
+            "have = has_avx2(); if (argc > 1) memset(g.s + argc, argc, 60);",
         ),
         (
             "pointer-table",

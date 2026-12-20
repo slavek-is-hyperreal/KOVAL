@@ -34,6 +34,8 @@ const MAX_ROUNDS: usize = 40;
 /// A function of at most this many bytes is followed when it is given a
 /// pointer to a feature cell.
 const MAX_FOLLOW: u64 = 4096;
+/// Widest vector store, and how far a folded index moves a base address.
+const SLACK: u64 = 64;
 /// A function of at most this many instructions that reads a feature cell is
 /// taken for an accessor: the caller chooses the feature.
 const SMALL: usize = 150;
@@ -55,6 +57,16 @@ pub struct Ref {
     /// Function index; `NO_FN` for code outside every known function.
     pub from: u32,
     pub kind: Use,
+    /// Bytes accessed (`Access` only).
+    pub size: u32,
+}
+
+impl Ref {
+    /// Touches `[lo, hi)`: points into it, or accesses bytes of it.
+    fn touches(&self, lo: u64, hi: u64) -> bool {
+        (lo..hi).contains(&self.to)
+            || self.kind == Use::Access && self.to < lo && self.to + self.size as u64 > lo
+    }
 }
 
 const NO_FN: u32 = u32::MAX;
@@ -95,11 +107,16 @@ impl<'a> Collector<'a> {
     }
 
     fn add(&mut self, to: u64, ip: u64, from: Option<usize>, kind: Use) {
+        self.add_sized(to, ip, from, kind, 0);
+    }
+
+    fn add_sized(&mut self, to: u64, ip: u64, from: Option<usize>, kind: Use, size: u32) {
         let r = Ref {
             to,
             ip,
             from: from.map_or(NO_FN, |f| f as u32),
             kind,
+            size,
         };
         match self.image.region(to) {
             Region::Code => self.code.push(r),
@@ -171,7 +188,15 @@ impl<'a> Collector<'a> {
             return;
         }
         match self.image.region(a) {
-            Region::Writable => self.add(a, ip, f, Use::Access),
+            Region::Writable => {
+                // Strings and `rep` stores: any size.
+                let size = if x.is_string_instruction() {
+                    u32::MAX
+                } else {
+                    (x.memory_size().size() as u32).max(1)
+                };
+                self.add_sized(a, ip, f, Use::Access, size)
+            }
             Region::Const if x.memory_size().size() == 8 => {
                 self.add(a, ip, f, Use::Access);
                 // A GOT slot: the use of the address it holds.
@@ -291,6 +316,8 @@ struct File<'a> {
     units: RefCell<HashMap<usize, Rc<Unit>>>,
     reads: RefCell<HashMap<u64, u16>>,
     broken: RefCell<HashMap<u64, u16>>,
+    /// The `lea`s of `(de)register_tm_clones`.
+    tm_ips: BTreeSet<u64>,
 }
 
 impl File<'_> {
@@ -402,6 +429,9 @@ impl World for File<'_> {
         }
         self.broken.borrow_mut().insert(a, r);
         r
+    }
+    fn no_pointer(&self, ip: u64) -> bool {
+        self.tm_ips.contains(&ip)
     }
     fn referenced(&self, a: u64) -> bool {
         self.consts.binary_search(&a).is_ok()
@@ -555,7 +585,18 @@ struct Object {
 impl Object {
     /// Where an access that reaches the object can start (a 64-byte store).
     fn below(&self) -> u64 {
-        self.lo.saturating_sub(63)
+        self.lo.saturating_sub(SLACK - 1)
+    }
+
+    /// Addresses that can be a pointer into the object. Compilers fold the
+    /// offset of `a[i - 1]` into the base and count down from the end, so for
+    /// anything indexable the neighbourhood counts too.
+    fn pointers(&self) -> std::ops::Range<u64> {
+        if self.hi - self.lo > 8 {
+            self.below()..self.hi + SLACK
+        } else {
+            self.lo..self.hi
+        }
     }
 }
 
@@ -625,6 +666,13 @@ pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Re
         return none;
     }
     let mut s = Solver::new(c, e, b, fs);
+    let tm: BTreeSet<u64> = s
+        .data
+        .iter()
+        .filter(|r| r.kind == Use::Take && s.tm_clones(r))
+        .map(|r| r.ip)
+        .collect();
+    s.file.tm_ips = tm;
     if !s.cells() {
         none.refuse(
             "too_complex",
@@ -754,6 +802,7 @@ impl<'a> Solver<'a> {
                 units: RefCell::new(HashMap::new()),
                 reads: RefCell::new(HashMap::new()),
                 broken: RefCell::new(HashMap::new()),
+                tm_ips: BTreeSet::new(),
             },
             code,
             data,
@@ -907,7 +956,7 @@ impl<'a> Solver<'a> {
         // A pointer passed to a small function of this file: follow it there.
         let mut follow = BTreeSet::new();
         for (t, a) in &self.passed {
-            if !self.cells.values().any(|(_, o)| o.lo <= *a && *a < o.hi) {
+            if !self.cells.values().any(|(_, o)| o.pointers().contains(a)) {
                 continue;
             }
             match self.file.func_at(*t) {
@@ -930,13 +979,17 @@ impl<'a> Solver<'a> {
             // not a use.
             let private = o.runtime.is_some();
             let escaped = (!private)
-                .then(|| self.escapes.range(o.lo..o.hi).next())
+                .then(|| {
+                    self.escapes
+                        .range(o.pointers())
+                        .find(|t| self.reaches(o, **t))
+                })
                 .flatten();
             let why = if let Some(x) = escaped {
                 Some(format!("a pointer to it ({:#x}) is passed on", x))
             } else {
                 range(&self.data, o.below(), o.hi).iter().find_map(|r| {
-                    if r.to < o.lo && r.kind != Use::Access {
+                    if !r.touches(o.lo, o.hi) {
                         return None;
                     }
                     let u = self.unit_of_ref(r)?;
@@ -1016,7 +1069,7 @@ impl<'a> Solver<'a> {
                         self.banned.push((lo, hi));
                     } else {
                         self.rejected.remove(&a);
-                        for r in range(&self.data, o.below(), o.hi) {
+                        for r in range(&self.data, o.below(), o.hi + SLACK) {
                             self.interesting.extend(self.unit_of_ref(r));
                         }
                         self.cells.insert(lo, ((hi - lo) as u32, o));
@@ -1029,6 +1082,14 @@ impl<'a> Solver<'a> {
             }
         }
         changed
+    }
+
+    /// A pointer to `t` can be used to reach the object: it points into it,
+    /// or near it and not into another object.
+    fn reaches(&self, o: &Object, t: u64) -> bool {
+        (o.lo..o.hi).contains(&t)
+            || o.pointers().contains(&t)
+                && !self.symbols.iter().any(|(lo, hi, _)| *lo <= t && t < *hi)
     }
 
     fn runs_cpuid(&self, u: usize) -> bool {
@@ -1061,7 +1122,7 @@ impl<'a> Solver<'a> {
             Some((lo, h, n)) => Object {
                 lo: *lo,
                 hi: *h,
-                runtime: if n.contains("std_detect") && n.ends_with("CACHE") {
+                runtime: if n.contains("std_detect") && n.contains("5CACHE") {
                     Some("std_detect")
                 } else if matches!(n.as_str(), "__cpu_model" | "__cpu_features2") {
                     Some("cpu_model")
@@ -1075,7 +1136,7 @@ impl<'a> Solver<'a> {
                     // No symbol says where the object starts. Accept only
                     // when no address that could be its start is taken.
                     let s = self.file.image.section_start(a);
-                    let below = range(&self.data, s, hi)
+                    let below = range(&self.data, s, hi + SLACK)
                         .iter()
                         .find(|r| r.kind == Use::Take && !self.tm_clones(r))
                         .map(|r| r.to)
@@ -1083,7 +1144,7 @@ impl<'a> Solver<'a> {
                             // __dso_handle points to itself.
                             self.pointers
                                 .iter()
-                                .find(|(p, t, _)| *t >= s && *t < hi && p != t)
+                                .find(|(p, t, _)| *t >= s && *t < hi + SLACK && p != t)
                                 .map(|x| x.1)
                         });
                     if let Some(x) = below {
@@ -1103,13 +1164,13 @@ impl<'a> Solver<'a> {
         if let Some((p, _, _)) = self
             .pointers
             .iter()
-            .find(|(p, t, _)| *t >= o.lo && *t < o.hi && !(*p == *t))
+            .find(|(p, t, _)| self.reaches(&o, *t) && p != t)
         {
             return Err(format!("a pointer to it is stored at {:#x}", p));
         }
         if let Some(r) = range(&self.data, o.below(), o.hi)
             .iter()
-            .find(|r| r.from == NO_FN && (r.to >= o.lo || r.kind == Use::Access))
+            .find(|r| r.from == NO_FN && r.touches(o.lo, o.hi) && !self.tm_clones(r))
         {
             return Err(format!(
                 "code outside every known function uses it at {:#x}",
@@ -1120,34 +1181,68 @@ impl<'a> Solver<'a> {
     }
 
     /// The start-up code's `(de)register_tm_clones`: takes the address of the
-    /// end of the data only to compare it with itself
-    /// (`lea rdi, [X]; lea rax|rsi, [X]; cmp|sub`).
+    /// end of the data only to compare it with itself (when the table is empty;
+    /// the same address twice means the call after it never runs). A function
+    /// of at most 64 bytes that does `lea rdi, [X]; lea rax|rsi, [X]; cmp|sub`
+    /// or `mov r32, X; cmp|sub r64, X`.
     fn tm_clones(&self, r: &Ref) -> bool {
-        if self.file.image.section_start(r.to) != r.to {
+        // The function, or in a stripped file the code between two known
+        // functions.
+        let fs = self.file.fs;
+        let (lo, hi) = if r.from == NO_FN {
+            let i = fs.partition_point(|f| f.start <= r.ip);
+            let lo = if i > 0 {
+                fs[i - 1].end
+            } else {
+                r.ip.saturating_sub(64)
+            };
+            (lo, fs.get(i).map_or(r.ip + 64, |f| f.start))
+        } else {
+            let f = &fs[r.from as usize];
+            (f.start, f.end)
+        };
+        if hi.saturating_sub(lo) > 512 {
             return false;
         }
-        let near = range(&self.data, r.to, r.to + 1)
-            .iter()
-            .filter(|x| x.kind == Use::Take && x.ip.abs_diff(r.ip) == 7)
-            .map(|x| x.ip.min(r.ip))
-            .next();
-        let Some((ip, o)) = near.and_then(|ip| Some((ip, self.file.elf.vaddr_to_off(ip)?))) else {
+        let Some(o) = self.file.elf.vaddr_to_off(lo) else {
             return false;
         };
-        let b = self.file.bytes.get(o..o + 24).unwrap_or(&[]);
-        let x: Vec<Instruction> = Decoder::with_ip(64, b, ip, DecoderOptions::NONE)
+        let b = self
+            .file
+            .bytes
+            .get(o..o + (hi - lo) as usize)
+            .unwrap_or(&[]);
+        let x: Vec<Instruction> = Decoder::with_ip(64, b, lo, DecoderOptions::NONE)
             .iter()
-            .take(3)
             .collect();
-        let lea = |i: usize, r: &[Register]| {
-            x[i].mnemonic() == Mnemonic::Lea && r.contains(&x[i].op0_register())
+        let at = |i: &Instruction| -> Option<u64> {
+            if i.is_ip_rel_memory_operand() && i.mnemonic() == Mnemonic::Lea {
+                Some(i.ip_rel_memory_address())
+            } else {
+                (0..i.op_count())
+                    .find(|k| {
+                        matches!(i.op_kind(*k), OpKind::Immediate32 | OpKind::Immediate32to64)
+                    })
+                    .map(|k| i.immediate(k))
+            }
         };
-        x.len() == 3
-            && lea(0, &[Register::RDI])
-            && lea(1, &[Register::RAX, Register::RSI])
-            && matches!(x[2].mnemonic(), Mnemonic::Cmp | Mnemonic::Sub)
-            && [x[2].op0_register(), x[2].op1_register()].contains(&Register::RDI)
-            && [x[2].op0_register(), x[2].op1_register()].contains(&x[1].op0_register())
+        x.windows(3).any(|w| {
+            if !(w[0].ip()..w[0].ip() + 48).contains(&r.ip) {
+                return false;
+            }
+            let lea = |i: &Instruction| i.mnemonic() == Mnemonic::Lea && at(i) == Some(r.to);
+            let cmp = |i: &Instruction| matches!(i.mnemonic(), Mnemonic::Cmp | Mnemonic::Sub);
+            let pie = lea(&w[0]) && lea(&w[1]) && cmp(&w[2]) && {
+                let regs = [w[2].op0_register(), w[2].op1_register()];
+                regs.contains(&w[0].op0_register()) && regs.contains(&w[1].op0_register())
+            };
+            let fixed = w[0].mnemonic() == Mnemonic::Mov
+                && at(&w[0]) == Some(r.to)
+                && cmp(&w[1])
+                && at(&w[1]) == Some(r.to)
+                && w[1].op0_register().full_register() == w[0].op0_register().full_register();
+            pie || fixed
+        })
     }
 
     /// In a file without symbols: Rust's `std_detect` cache and libgcc's
