@@ -244,8 +244,9 @@ impl<'a> Image<'a> {
                 }
                 let d = self.elf.data(self.bytes, sec);
                 let skew = (s.lo.wrapping_neg() & 7) as usize;
-                for (i, c) in d.get(skew..).unwrap_or(&[]).chunks_exact(8).enumerate() {
-                    let t = u64::from_le_bytes(c.try_into().expect("8 bytes"));
+                let (words, _) = d.get(skew..).unwrap_or(&[]).as_chunks::<8>();
+                for (i, c) in words.iter().enumerate() {
+                    let t = u64::from_le_bytes(*c);
                     let at = s.lo + (skew + i * 8) as u64;
                     if t != 0
                         && matches!(self.region(t), Region::Code | Region::Writable)

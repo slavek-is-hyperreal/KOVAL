@@ -1342,9 +1342,19 @@ impl<'a> Solver<'a> {
                 // calls through pointers recorded.
                 let dispatcher =
                     || o.dispatches || o.reads.iter().any(|c| self.pointer_cells.contains(c));
+                // A small cpuid helper whose arguments choose the bit.
+                let helper = || {
+                    let args = [7, 6, 2, 1, 8, 9].iter().fold(0u16, |m, r| m | 1 << r);
+                    small()
+                        && self.runs_cpuid(**u)
+                        && self.file.members[**u]
+                            .iter()
+                            .any(|m| self.file.reads(self.file.fs[*m].start) & args != 0)
+                };
                 (o.informs_caller
                     || o.needs_caller
-                    || !o.reads.is_empty() && small() && !dispatcher())
+                    || !o.reads.is_empty() && small() && !dispatcher()
+                    || helper())
                     && o.fail.is_none()
                     && !self.file.inline.contains(u)
             })
@@ -1445,7 +1455,7 @@ impl<'a> Solver<'a> {
         let taken = self.taken();
         // Calls and jumps between units: target unit to (from unit, ip, facts).
         let mut direct: BTreeSet<(u64, u64)> = BTreeSet::new();
-        let mut incoming: HashMap<usize, Vec<(usize, u64, Option<Facts>)>> = HashMap::new();
+        let mut incoming: Incoming = HashMap::new();
         for r in &self.code {
             let (Some(u), Some(t)) = (self.unit_of_ref(r), f.func_at(r.to)) else {
                 continue;
@@ -1597,9 +1607,13 @@ impl<'a> Solver<'a> {
     }
 }
 
+/// Calls into each unit: (calling unit, call address, facts there; `None`:
+/// the analysis did not reach the call).
+type Incoming = HashMap<usize, Vec<(usize, u64, Option<Facts>)>>;
+
 struct Context<'a, 'b> {
     s: &'a Solver<'b>,
-    incoming: &'a HashMap<usize, Vec<(usize, u64, Option<Facts>)>>,
+    incoming: &'a Incoming,
     open: &'a HashMap<usize, Option<Reason>>,
     entry: &'a HashMap<usize, Facts>,
 }

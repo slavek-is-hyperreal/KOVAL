@@ -207,6 +207,15 @@ What level 2 does not see, or assumes:
 - 32-bit files get level 1 only, and there addresses computed from the GOT
   base (`GOTOFF`) are not recognised; no test covers 32-bit guards.
 
+- Stripped fixed-address files: the start-up code and libgcc's
+  `__cpu_indicator_init` have no unwind entries there, so a flag next to them
+  is used by "code outside every known function" and not followed.
+
+Known misses of the fixtures (`unknown` where a guard exists; listed in
+`doctor/tests/guards.rs`): a tristate flag at clang -O0, a feature level and a
+function pointer chosen by `cmov` at gcc -O2, and RustCrypto-style atomics at -O0 (read through calls that
+get the atomic's address).
+
 `doctor/tests/mutations.sh` breaks these rules one at a time and checks that
 the tests notice.
 

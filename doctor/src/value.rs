@@ -6,6 +6,8 @@
 use crate::cpu::{self, Facts, IMPOSSIBLE};
 use std::rc::Rc;
 
+/// At most this many open bits are enumerated as alternatives.
+const ENUM_BITS: usize = 3;
 /// At most this many alternatives in `V::Set`.
 const SET_MAX: usize = 10;
 
@@ -91,7 +93,41 @@ impl V {
     pub fn alts(&self) -> Option<Vec<(u64, Facts)>> {
         match self {
             V::Set(s) => Some(s.to_vec()),
-            _ => self.as_const().map(|c| vec![(c, 0)]),
+            V::Known { .. } | V::Bits(_) => {
+                if let Some(c) = self.as_const() {
+                    return Some(vec![(c, 0)]);
+                }
+                // A few open bits (a flag that starts at 0xff and becomes a
+                // feature bit): every combination, each proving what its
+                // bits prove.
+                let b = self.bits();
+                let mut base = 0u64;
+                let mut open = Vec::new();
+                for (i, x) in b.iter().enumerate() {
+                    if *x == ONE {
+                        base |= 1 << i;
+                    } else if *x != ZERO {
+                        open.push(i);
+                    }
+                }
+                if open.len() > ENUM_BITS {
+                    return None;
+                }
+                Some(
+                    (0..1u64 << open.len())
+                        .map(|k| {
+                            open.iter().enumerate().fold((base, 0), |(v, f), (j, i)| {
+                                if k >> j & 1 == 1 {
+                                    (v | 1 << i, f | b[*i].0)
+                                } else {
+                                    (v, f | b[*i].1)
+                                }
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
         }
     }
 
@@ -583,6 +619,16 @@ mod tests {
         let l = V::from_alts(vec![(0, 0), (2, B), (3, A | B)]);
         assert_eq!(l.below(2, 32), (0, B));
         assert_eq!(l.below(3, 32), (0, A | B));
+    }
+
+    #[test]
+    fn an_initial_value_does_not_hide_a_later_feature_bit() {
+        let mut l = Loss::default();
+        let mut bit = V::c(0).bits();
+        bit[0] = (A, 0);
+        let v = V::c(0xff).join(0, &V::from_bits(&bit), 0, &mut l);
+        assert_eq!(v.eq(1, 8), (A, 0));
+        assert_eq!(v.eq(0xff, 8).0, 0);
     }
 
     #[test]

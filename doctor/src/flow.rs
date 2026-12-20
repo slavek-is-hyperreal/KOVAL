@@ -615,9 +615,9 @@ impl<'a, W: World> Flow<'a, W> {
                     continue;
                 }
                 let live = live.get(&t).copied().unwrap_or(!0);
-                for k in 0..16 {
+                for (k, r) in st.r.iter_mut().enumerate() {
                     if live >> k & 1 == 0 {
-                        st.r[k] = UNK;
+                        *r = UNK;
                     }
                 }
                 let e = out.edges.entry((b, t)).or_insert((branch, gain));
@@ -740,6 +740,14 @@ impl<'a, W: World> Flow<'a, W> {
                 }
                 if single {
                     return self.invoke(ts[0].0, s, false);
+                }
+                // Registers no target reads are not arguments (the register
+                // that held the target, for one).
+                let read = ts.iter().fold(0u16, |m, (t, _)| m | self.world.reads(*t));
+                for i in CALL_READS {
+                    if read >> i & 1 == 0 {
+                        s.r[i] = UNK;
+                    }
                 }
                 self.opaque(s, None);
             }
@@ -936,11 +944,11 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     fn clobber_call(&mut self, s: &mut State, callee: Option<u64>) {
-        for i in 0..16 {
-            let kept = CALL_KEEPS.contains(&i)
-                && (s.r[i] == UNK || callee.is_none_or(|t| self.world.breaks(t) >> i & 1 == 0));
+        let broken = callee.map_or(0, |t| self.world.breaks(t));
+        for (i, r) in s.r.iter_mut().enumerate() {
+            let kept = CALL_KEEPS.contains(&i) && (*r == UNK || broken >> i & 1 == 0);
             if i != RSP && !kept {
-                s.r[i] = UNK;
+                *r = UNK;
             }
         }
         s.x = std::array::from_fn(|_| [UNK, UNK]);
