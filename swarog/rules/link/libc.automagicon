@@ -1,0 +1,24 @@
+{
+  "format": "automagicon",
+  "version": 0,
+  "description": "SWARog Ext link rules for C library functions (glibc, x86-64). Enabled per project with [swarog_ext] link in koval.toml.",
+  "rules": [
+    { "id": "ct-memcmp", "layer": "link",
+      "match": { "symbols": ["memcmp", "bcmp", "__memcmpeq"] },
+      "when": { "targets": ["x86_64-unknown-linux-gnu"], "languages": ["c", "c++"], "libc": "glibc" },
+      "action": "replace",
+      "replace": { "method": "wrap", "source": "src/ct_memcmp.c",
+                   "cflags": ["-fno-builtin-memcmp", "-fno-builtin-bcmp"] },
+      "oracle": { "driver": "cmp3", "source": "oracle/cmp3.c",
+                  "checks": [ { "symbol": "memcmp", "compare": "sign" },
+                              { "symbol": "bcmp", "compare": "zero" },
+                              { "symbol": "__memcmpeq", "compare": "zero" } ] },
+      "note": "Comparisons whose time does not depend on the data: memcmp on a secret (a MAC, a token) leaks the position of the first difference. The results keep the C contract (memcmp: the sign; bcmp, __memcmpeq: zero or not). -fno-builtin keeps the compiler from inlining small comparisons or turning memcmp into bcmp or __memcmpeq. Slower than glibc for long buffers." },
+    { "id": "audit-unbounded-copy", "layer": "link",
+      "match": { "symbols": ["strcpy", "strcat", "sprintf", "vsprintf", "gets"] },
+      "when": { "targets": ["x86_64-unknown-linux-gnu"], "languages": ["c", "c++"], "libc": "glibc" },
+      "action": "detect",
+      "reason": "copies into a buffer whose size the function is never told; a long input overflows it",
+      "note": "Lists the call sites only. A bounded replacement cannot be made at link time: the size of the destination is known only to the compiler (_FORTIFY_SOURCE), never to the callee." }
+  ]
+}

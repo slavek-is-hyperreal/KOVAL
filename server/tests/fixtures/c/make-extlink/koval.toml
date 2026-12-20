@@ -1,0 +1,6 @@
+# SWARog Ext link rules (docs/koval-toml.md): a constant-time memcmp and a
+# list of unbounded copies. legacy.c defines its own bcmp, which --wrap
+# cannot redirect inside that file; "warn" records the site.
+[swarog_ext]
+link = ["ct-memcmp", "audit-unbounded-copy"]
+on_unredirected = "warn"

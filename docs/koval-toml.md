@@ -458,6 +458,68 @@ timeout_secs = 60                 # default; per run, 1 to 600
 Only the wall clock changes: `CLOCK_MONOTONIC` does not. The test finds
 failures the program reports; it does not find truncated times by itself.
 
+### Replacing linked functions: `[swarog_ext]`
+
+Opt-in, C/C++ only, never on by default. A SWARog Ext **link rule** replaces
+a function X of the C library by a vetted implementation Y in the whole
+program, or only lists where X is called. The rules ship with Koval
+(`swarog/rules/link/`, format in `swarog/docs/rules.md`); a project only
+chooses them.
+
+```toml
+[swarog_ext]
+link = ["ct-memcmp", "audit-unbounded-copy"]   # rule ids, in any order
+on_unredirected = "error"                      # default; "warn" keeps the build and records the sites
+```
+
+| Rule | Action | What it does |
+|---|---|---|
+| `ct-memcmp` | replace | `memcmp`, `bcmp` and `__memcmpeq` whose time does not depend on the data (no early exit), for comparisons of secrets (MACs, tokens). Same results under the C contract (the sign; zero or not). Adds `-fno-builtin-memcmp -fno-builtin-bcmp`. Slower than glibc on long buffers. |
+| `audit-unbounded-copy` | detect | Lists every call of `strcpy`, `strcat`, `sprintf`, `vsprintf` and `gets` as a warning. Changes nothing. |
+
+How a `replace` rule is applied and proven:
+
+1. **Before the build**, in the build VM and before any code of the project
+   runs, the replacement is compiled with the build's `CC`, and the rule's
+   **oracle** runs: a driver calls X (the C library's) and Y on the same
+   inputs (about 3,600 cases: every length up to 72, differences at the
+   start, middle and end with bytes that tell signed from unsigned, long and
+   random buffers, all alignments). The server makes the inputs, computes the
+   correct result itself and compares both. A difference fails the job
+   (`KV-B0009`).
+2. **The build** gets `-Wl,--wrap=X` and the replacement object in `LDFLAGS`,
+   and the rule's `-fno-builtin-X` in `CFLAGS` (so the compiler neither inlines
+   small comparisons nor turns `memcmp` into `bcmp` or `__memcmpeq`). A build
+   that ignores `LDFLAGS` or `CFLAGS` is not rewritten, and step 3 says so.
+3. **After the build** the server disassembles every returned program and
+   lists the calls that reach Y and the calls that still reach X. It also
+   checks that the Y in the program is byte for byte the code the oracle
+   tested.
+
+The **known limit** of `--wrap`: it redirects only references to an
+undefined X. Calls inside an object file that defines X itself (a project
+with its own `bcmp`), and calls inside shared libraries (`libstdc++` calls
+`memcmp` itself; the C library's internal calls) keep using X. Koval lists
+them: the first kind with each call site, which fails the job (`KV-B0010`)
+unless `on_unredirected = "warn"`; the second by library, as a warning
+(a claim from the build VM; such calls cannot be redirected at link time).
+
+- Unknown rule ids, a rule listed twice, a Rust project, a target other than
+  `x86_64-unknown-linux-gnu`, or builds without the Firecracker sandbox are
+  refused before any build (`KV-B0009`). Unknown keys are refused.
+- The record is `build_metadata.swarog_ext.link` (also in the signed
+  provenance statement): per rule the hashes of its files, the flags, each
+  oracle check (`pass`, the number of cases and the hash of the inputs),
+  and per returned program the redirected and not redirected call sites
+  (address, function, `direct`/`plt`/`got`).
+- The oracle's output and the library list come from the VM that also runs
+  the project's build, so they are claims, like the time-travel results; the
+  call sites and the byte comparison are the server's own analysis.
+- The rules, their files and the policy are part of the cache key. The VM
+  gets 300 seconds more for compiling and running the oracles.
+- A rule without an oracle can only detect: the rule format does not allow
+  a replacement without one.
+
 ### Reproducible timestamps: `SOURCE_DATE_EPOCH`
 
 Every build (C/C++ and Rust) runs with `SOURCE_DATE_EPOCH` set to the

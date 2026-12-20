@@ -51,7 +51,11 @@ pub struct CacheKeyInput<'a> {
     /// time-travel test are the same as before the field existed and their
     /// cache entries stay valid (no `CACHE_KEY_VERSION` bump).
     #[serde(skip_serializing_if = "str::is_empty")]
-    pub time_travel: &'a str,
+    pub time_travel: &'a str,    /// SWARog Ext link rules of the job (rule ids, the hashes of their files,
+    /// the policy; see `extlink::Plan::cache_string`); empty without rules.
+    /// Left out when empty, like `time_travel`.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub swarog_ext: &'a str,
 }
 
 #[derive(Serialize)]
@@ -144,6 +148,7 @@ mod tests {
             cmake_args: vec![],
             submodules: "",
             time_travel: "",
+            swarog_ext: "",
         }
     }
 
@@ -197,6 +202,7 @@ mod tests {
             Box::new(|i| i.swarog = "enable=Auto;plugin=none"),
             Box::new(|i| i.submodules = "3rdparty/x|https://example.com/x|1111111111111111111111111111111111111111"),
             Box::new(|i| i.time_travel = "run=[\"t\"];at=2147483640;on_failure=error;timeout=60"),
+            Box::new(|i| i.swarog_ext = "link=[\"ct-memcmp\"]"),
         ];
         for (n, f) in variants.iter().enumerate() {
             let mut i = base(hw(&["avx2"], 1.0));

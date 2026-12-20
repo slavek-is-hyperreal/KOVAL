@@ -2,8 +2,9 @@
 
 What SWARog does with an intrinsic is data: one rule per decision, in
 `swarog/rules/*.automagicon`. How a lowering works is code: a rule names a C++
-function of `swarog/lib/SWARogLower.cpp`. The same format is meant for SWARog Ext
-(link, build-flag and source rewrites, see `docs/roadmap.md`).
+function of `swarog/lib/SWARogLower.cpp`. SWARog Ext uses the same format, schema
+and tool: its link rules are described [below](#layer-link-swarog-ext); build-flag
+and source rules are planned (see `docs/roadmap.md`).
 
 At build time `tools/automagicon/automagicon.py` (Python standard library only)
 checks the files and writes `SWARogRules.inc`, the C++ tables for the LLVM major
@@ -34,7 +35,7 @@ second definition of the format.
 | Field | Meaning |
 |---|---|
 | `id` | Stable, unique over all files. Used in messages and by `-swarog-debug-drop-rule`. |
-| `layer` | `ir`. The names `link`, `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
+| `layer` | `ir`; `link` has its own fields ([below](#layer-link-swarog-ext)). The names `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
 | `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). Two instructions have names in the same style: `llvm.fpext.half` (`fpext` of half) and `llvm.fptrunc.half` (`fptrunc` of float to half). |
 | `llvm` | Optional `min` and `max` LLVM major (inclusive) for which the rule exists. |
 | `requires` | Feature spec that makes the instruction legal: `a`, `a+b` (both), `a+b\|c` (either alternative), `""` (always). LLVM feature names, plus the synthetic `rdtscp`. |
@@ -176,3 +177,82 @@ python3 swarog/tools/automagicon/matrix.py drift --llvm 24 --names names.txt
 
 `ctest` of a build for a major without a committed file prints the same comparison
 and fails.
+
+## Layer link (SWARog Ext)
+
+A link rule replaces a linked function X by an implementation Y in a whole C/C++
+program, or only lists where X is called. The files are `rules/link/*.automagicon`;
+the code they name is next to them (`rules/link/src/`, `rules/link/oracle/`). The
+build server compiles them in (`server/src/extlink.rs`) and a project enables them
+in `koval.toml` (`[swarog_ext] link`, see `docs/koval-toml.md`). They are in a
+directory of their own, so the ir tools (`generate`, `cover`, the matrix, the
+doctor) never see them; those tools also ignore link rules passed to them.
+
+```json
+{ "id": "ct-memcmp", "layer": "link",
+  "match": { "symbols": ["memcmp", "bcmp", "__memcmpeq"] },
+  "when": { "targets": ["x86_64-unknown-linux-gnu"], "languages": ["c", "c++"], "libc": "glibc" },
+  "action": "replace",
+  "replace": { "method": "wrap", "source": "src/ct_memcmp.c",
+               "cflags": ["-fno-builtin-memcmp", "-fno-builtin-bcmp"] },
+  "oracle": { "driver": "cmp3", "source": "oracle/cmp3.c",
+              "checks": [ { "symbol": "memcmp", "compare": "sign" },
+                          { "symbol": "bcmp", "compare": "zero" },
+                          { "symbol": "__memcmpeq", "compare": "zero" } ] } }
+```
+
+| Field | Meaning |
+|---|---|
+| `match.symbols` | The functions (linker symbols) the rule is about. |
+| `when` | Where it may apply: `targets` (Rust target triples), `languages` (`c`, `c++`), `libc` (`glibc`). A project that enables it for anything else is refused. |
+| `action` | `replace` (needs `replace` and `oracle`) or `detect` (needs `reason`; `replace` and `oracle` are not allowed). |
+| `replace.method` | `wrap`: `-Wl,--wrap=<symbol>` for every symbol; the source defines `__wrap_<symbol>` for each (checked). `defsym` is reserved and refused: `--defsym` would also give the definition to shared libraries that call the symbol, which changes them too. |
+| `replace.source` | The C source of Y, built by the server in the build VM with the build's `CC` and `-O2 -fPIC -fno-builtin`. Its `__wrap_` functions should be hidden, so that a shared library linked with the same flags does not export them. |
+| `replace.cflags` | Only `-fno-builtin-<symbol of the rule>`: flags for the project build that keep calls as calls (otherwise the compiler may inline them or call another symbol). |
+| `oracle.driver` | A driver kind the server knows: it makes the inputs and computes the reference results. `cmp3`: `int f(const void *, const void *, size_t)`. |
+| `oracle.source` | The driver program: it reads the inputs, calls X (the library's) and `__wrap_X` on each and prints both results. |
+| `oracle.checks` | Exactly one per symbol: `compare` is `exact` (equal values), `sign` (equal signs) or `zero` (both zero or both non-zero), the contract of the function. |
+| `reason`, `note` | As for ir rules; `reason` is printed with every detected call. |
+
+**Rules without an oracle never rewrite.** The schema allows `replace` and
+`oracle` only together, and `detect` with neither; a detect rule adds no flags and
+no files to a build.
+
+**How a rule is proven.** The oracle runs in the build VM before the project's
+code: X and Y on the same inputs (for `cmp3` about 3,600 cases), compared by the
+server with its own reference: X must agree with it (else there is no verdict) and
+so must Y (else the rule is wrong and the job fails). After the build the server
+disassembles the returned programs (`server/src/extlink_sites.rs`): calls of
+`__wrap_X` (redirected), calls of X through its PLT entry or GOT slot or of a
+definition in the program (not redirected), and compares the bytes of each
+`__wrap_X` with those of the driver that passed. Equivalence is shown on the tested
+inputs only: a driver kind is added only for functions whose contract a finite,
+structured input set covers well (for `cmp3`: every length up to 72, differences at
+the start, middle and end, bytes that tell signed from unsigned, a later difference
+of the opposite sign, long and random buffers, all alignments).
+
+**Known limit of `--wrap`.** It redirects only undefined references. Calls inside
+the object file that defines X, and calls inside shared libraries, keep using X.
+The first kind is listed with each site (and fails the job unless the project
+accepts it); the second is listed per library.
+
+**Format version.** Link rules did not change the format's version: a file with
+a link rule was refused by every earlier reader ("not implemented"), so no reader
+can misread one.
+
+### Checks
+
+| What | Where |
+|---|---|
+| Schema, the files exist, `__wrap_` defined for each symbol, `cflags` name only symbols of the rule, one check per symbol, one replacement per symbol over all files, `defsym` refused | `automagicon.py link` and `check`, `ctest -R swarog-rules` |
+| The server compiles the same plan as `automagicon.py link`, and every file of `rules/link` is compiled in | `cargo test -p server extlink` |
+| Inputs, reference, judging; flags; the sites of a program compiled on the test machine | `cargo test -p server extlink` |
+| A real C build in a Firecracker VM: rule applied, oracle run, sites and record; a wrong replacement fails; a detect rule changes nothing | `KOVAL_TEST_FC=1 cargo test -p server test_ext_link_c_in_vm` |
+
+### The shipped rules
+
+| Rule | Why |
+|---|---|
+| `ct-memcmp` (replace) | `memcmp` on a secret (a MAC, a token) leaks where the first difference is through its time; this is a classic timing bug, and a whole program can be fixed without touching its code. The replacement reads every byte without a branch on the data and returns glibc's value (the byte difference), so the sign, the only result C promises, is the same. Its oracle can show equivalence because the contract is small and the inputs cover it. Constant time itself is a property of the code (no data-dependent branch, checked by reading it), not something the oracle measures. |
+| `audit-unbounded-copy` (detect) | `strcpy`, `strcat`, `sprintf`, `vsprintf`, `gets` copy into a buffer whose size they are never told. A bounded replacement cannot be made at link time: only the compiler knows the size of the destination (`_FORTIFY_SOURCE`), so the rule only lists the calls. |
+

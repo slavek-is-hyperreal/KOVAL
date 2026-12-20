@@ -299,6 +299,12 @@ fn run_job(
         Ok(p) => p,
         Err(e) => return fail_job(&e),
     };
+    // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
+    let ext_link = match ext_link_plan(&raw, is_c, job.target.as_deref(), in_vm) {
+        Ok(p) => p,
+        Err(e) => return fail_job(&e),
+    };
+    let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
     if is_c {
         c_flags = match crate::backend::c::rule_flags(&job.hardware, &config, &raw) {
             Ok(f) => f,
@@ -408,6 +414,7 @@ fn run_job(
             cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
             submodules: submodules_cache.as_str(),
             time_travel: time_travel_cache.as_str(),
+            swarog_ext: ext_link_cache.as_str(),
         };
         crate::cache::compute_cache_key(&input)
     };
@@ -527,10 +534,11 @@ fn run_job(
             archive: artifacts_dir.join(&archive_name),
             timeout_secs,
             time_travel: time_travel.as_ref(),
+            ext_link: ext_link.as_ref(),
         };
         match build_in_vm(&vm_cfg, &vm) {
-            Ok((p, meta, tt)) => {
-                build_metadata = metadata_json(meta.as_ref(), &submodules, tt.as_ref());
+            Ok((p, meta, tt, ext)) => {
+                build_metadata = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -557,7 +565,7 @@ fn run_job(
         };
         match backend.build(&request) {
             Ok(out) => {
-                build_metadata = metadata_json(None, &submodules, None);
+                build_metadata = metadata_json(None, &submodules, None, None);
                 out.archive_path
             }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
@@ -590,14 +598,16 @@ fn run_job(
 
 /// The job's build metadata document (`GET /build/{id}/status`, field
 /// `build_metadata`): the SWARog part (x86 targets) and the fetched
-/// submodules (`source.submodules`, only when there are any) and the
-/// time-travel report (`time_travel`, only with `[time_travel]`).
+/// submodules (`source.submodules`, only when there are any), the
+/// time-travel report (`time_travel`, only with `[time_travel]`) and the
+/// SWARog Ext record (`swarog_ext`, only with `[swarog_ext]` rules).
 fn metadata_json(
     m: Option<&crate::swarog::Metadata>,
     submodules: &[crate::submodules::SubmoduleInfo],
     time_travel: Option<&crate::timetravel::Report>,
+    ext_link: Option<&crate::extlink::Report>,
 ) -> Option<String> {
-    if m.is_none() && submodules.is_empty() && time_travel.is_none() {
+    if m.is_none() && submodules.is_empty() && time_travel.is_none() && ext_link.is_none() {
         return None;
     }
     let mut doc = serde_json::json!({ "schema": 1 });
@@ -609,6 +619,9 @@ fn metadata_json(
     }
     if let Some(t) = time_travel {
         doc["time_travel"] = serde_json::json!(t);
+    }
+    if let Some(x) = ext_link {
+        doc["swarog_ext"] = serde_json::json!({ "link": x });
     }
     Some(doc.to_string())
 }
@@ -671,6 +684,16 @@ fn swarog_plan(
     Ok(Some(plan))
 }
 
+/// The job's SWARog Ext link rules (`[swarog_ext] link`), checked against
+/// the job; `None` without rules.
+fn ext_link_plan(raw_toml: &str, is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Option<crate::extlink::Plan>, String> {
+    let rules = crate::extlink::builtin();
+    match crate::extlink::parse_policy(raw_toml, &rules)? {
+        Some(p) => crate::extlink::plan(p, &rules, is_c, target, in_vm).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Inputs of one sandboxed build.
 struct VmJob<'a> {
     job: &'a Job,
@@ -693,11 +716,20 @@ struct VmJob<'a> {
     timeout_secs: u64,
     /// `[time_travel]` test run in the VM after the build, if any.
     time_travel: Option<&'a crate::timetravel::Policy>,
+    /// SWARog Ext link rules (C/C++ only), applied in every build of the job.
+    ext_link: Option<&'a crate::extlink::Plan>,
 }
 
-/// A packaged VM build: the archive, the SWARog metadata (x86 targets) and
-/// the time-travel report (with `[time_travel]`).
-type VmBuilt = (PathBuf, Option<crate::swarog::Metadata>, Option<crate::timetravel::Report>);
+/// A packaged VM build: the archive, the SWARog metadata (x86 targets), the
+/// time-travel report (with `[time_travel]`) and the SWARog Ext record (with
+/// link rules).
+type VmBuilt = (PathBuf, Option<crate::swarog::Metadata>, Option<crate::timetravel::Report>, Option<crate::extlink::Report>);
+
+/// The SWARog Ext record of a successful VM run; `Err` fails the job
+/// (`KV-B0009`/`KV-B0010`, see `extlink`).
+fn ext_link_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::extlink::Report>, String> {
+    v.ext_link.map(|p| crate::extlink::report_from_outputs(p, out_dir)).transpose()
+}
 
 /// The time-travel report of a successful VM run, read from its returned
 /// outputs; `Err` fails the job (`KV-B0007`/`KV-B0008`, see `timetravel`).
@@ -791,6 +823,7 @@ fn run_rust_in_vm(
             target,
             timeout_secs: v.timeout_secs,
             time_travel: v.time_travel,
+            ext_link: None,
         },
     );
     finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
@@ -821,8 +854,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         // SWARog off or not an x86 target: the build as before.
         _ => {
             let built = run(&v.job.id, false)?;
-            let r = time_travel_report(v, &built.out_dir)
-                .and_then(|tt| package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt)));
+            let r = time_travel_report(v, &built.out_dir).and_then(|tt| {
+                let ext = ext_link_report(v, &built.out_dir)?;
+                package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext))
+            });
             built.cleanup();
             return r;
         }
@@ -955,6 +990,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     }
     let result = (|| {
         let tt = time_travel_report(v, &chosen.out_dir)?;
+        let ext = ext_link_report(v, &chosen.out_dir)?;
         if meta.applied {
             let f = chosen.out_dir.join("koval-swarog.json");
             if f.exists() {
@@ -964,10 +1000,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 .map_err(|e| e.to_string())?;
             std::fs::write(&f, text).map_err(|e| format!("write SWARog metadata: {}", e))?;
         }
-        package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt))
+        package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt, ext))
     })();
     chosen.cleanup();
-    result.map(|(p, tt)| (p, Some(meta), tt))
+    result.map(|(p, tt, ext)| (p, Some(meta), tt, ext))
 }
 
 /// Outputs of one VM run (removed by `cleanup`).
@@ -1008,6 +1044,12 @@ fn run_c_in_vm(
             flags.cflags.push("-ffp-contract=off".to_string());
         }
     }
+    if let Some(x) = v.ext_link {
+        // The rules' -fno-builtin-* (C and C++) and --wrap with the replacement objects.
+        let (c, l) = x.build_flags();
+        flags.cflags.extend(c);
+        flags.ldflags.extend(l);
+    }
     let mut env = v.build_config.env.clone();
     add_hardware_json(v, &mut env, &mut meta_files)?;
     let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
@@ -1041,6 +1083,7 @@ fn run_c_in_vm(
             target: None,
             timeout_secs: v.timeout_secs,
             time_travel: v.time_travel,
+            ext_link: v.ext_link,
         },
     );
     finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")
@@ -1785,7 +1828,7 @@ mod tests {
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], source_date_epoch: "1", pgo_merged: None,
-            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt),
+            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None,
         };
         // The VM's part: live lines, the returned program and its log.
         let run = |vm_id: &str, with_swarog: bool| {
@@ -2139,6 +2182,7 @@ mod tests {
             archive: archive.clone(),
             timeout_secs: 900,
             time_travel: None,
+            ext_link: None,
         };
         let out = build_in_vm(&cfg, &v).expect("sandboxed build").0;
         assert_eq!(out, archive);
@@ -2267,6 +2311,7 @@ fn main() {
             archive: archive.clone(),
             timeout_secs: 900,
             time_travel: None,
+            ext_link: None,
         };
         build_in_vm(&cfg, &v).expect("sandboxed build");
         let x = root.join("x");
@@ -2376,6 +2421,7 @@ fn main() {
                 archive: archive.clone(),
                 timeout_secs: 900,
                 time_travel: None,
+                ext_link: None,
             };
             let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
             assert_eq!(out, archive);
@@ -2423,7 +2469,7 @@ fn main() {
             exceptions: vec![],
             warnings: vec![],
         };
-        let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None).unwrap()).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
         let facts = koval_provenance::statement::BuildFacts { build_metadata: Some(doc), ..Default::default() };
         let st = koval_provenance::statement::build(&facts);
@@ -2448,12 +2494,12 @@ fn main() {
     /// also for Rust builds without SWARog metadata or submodules.
     #[test]
     fn test_metadata_json_includes_time_travel() {
-        assert_eq!(metadata_json(None, &[], None), None);
+        assert_eq!(metadata_json(None, &[], None, None), None);
         let p = crate::timetravel::parse_policy("[time_travel]\nrun = [\"t\"]\n").unwrap().unwrap();
         let ok = [crate::timetravel::Reported::Exit(0); 3];
         let (r, e) = crate::timetravel::evaluate(&p, &ok);
         assert!(e.is_none());
-        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], r.as_ref()).unwrap()).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], r.as_ref(), None).unwrap()).unwrap();
         assert_eq!(doc["schema"], 1);
         assert_eq!(doc["time_travel"]["verdict"], "pass");
         assert_eq!(doc["time_travel"]["instants"][0]["at"], "2038-01-19T03:14:00Z");
@@ -2542,6 +2588,7 @@ fn main() {
                 archive: archive.clone(),
                 timeout_secs: 900,
                 time_travel: Some(&policy),
+                ext_link: None,
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -2555,7 +2602,7 @@ fn main() {
                 assert!(log.contains("time does not fit in int32_t"), "{}", log);
                 continue;
             }
-            let (out, meta, tt) = res.expect("sandboxed build");
+            let (out, meta, tt, _) = res.expect("sandboxed build");
             let report = tt.expect("time-travel report");
             eprintln!("[{}] report: {}", name, serde_json::to_string(&report).unwrap());
             assert_eq!(report.verdict, want, "{:?}", report);
@@ -2571,6 +2618,170 @@ fn main() {
             // Only the program is in the artifact, never the results directory.
             let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "y2038check");
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// SWARog Ext link rules end to end in a real microVM (direct-dev
+    /// launcher), on the make-extlink fixture (a secret memcmp, a sort by
+    /// memcmp, a strcpy, a bcmp the project defines and calls in one file):
+    /// - "warn": ct-memcmp and audit-unbounded-copy applied; the three oracles
+    ///   pass, every memcmp call of the program reaches the replacement, the
+    ///   project's own bcmp call is listed as not redirected, the strcpy
+    ///   calls are listed, and the program still gives the right results;
+    /// - "error": the same with on_unredirected = "error" fails (KV-B0010);
+    /// - "broken": a replacement that compares signed bytes fails its oracle
+    ///   (KV-B0009) and the job fails;
+    /// - "detect": a rule without an oracle changes nothing.
+    ///
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=<firecracker>.
+    #[test]
+    fn test_ext_link_c_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use crate::extlink;
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_xl_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-extlink");
+        let (_, detection) = crate::backend::select(&src, Some("xlcheck"), None).unwrap();
+        let fixture_toml = std::fs::read_to_string(src.join("koval.toml")).unwrap();
+        let rules = extlink::builtin();
+        // A replacement that compares signed bytes: wrong for bytes >= 0x80.
+        let ct = extlink::RULE_SOURCES.iter().find(|(n, _)| *n == "src/ct_memcmp.c").unwrap().1;
+        let signed = ct.replace("(uint32_t)x[i] - (uint32_t)y[i]", "(uint32_t)(signed char)x[i] - (uint32_t)(signed char)y[i]");
+        assert_ne!(signed, ct);
+        let srcs: Vec<(&str, &str)> = extlink::RULE_SOURCES.iter().map(|(n, s)| (*n, if *n == "src/ct_memcmp.c" { signed.as_str() } else { *s })).collect();
+        let broken_rules = extlink::load(extlink::RULE_FILES, &srcs).unwrap();
+        let cases: [(&str, String, &[extlink::LinkRule]); 4] = [
+            ("warn", fixture_toml.clone(), &rules),
+            ("error", fixture_toml.replace("on_unredirected = \"warn\"\n", ""), &rules),
+            ("broken", fixture_toml.clone(), &broken_rules),
+            ("detect", "[swarog_ext]\nlink = [\"audit-unbounded-copy\"]\n".to_string(), &rules),
+        ];
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        for (name, toml_text, rule_set) in cases {
+            let policy = extlink::parse_policy(&toml_text, rule_set).unwrap().expect("[swarog_ext]");
+            let plan = extlink::plan(policy, rule_set, true, None, true).unwrap();
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/extlink".to_string(),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: Some("xlcheck".to_string()),
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+            };
+            let build_config = forge::BuildConfig::default();
+            let archive = root.join(format!("{}.tar.gz", name));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &root.join(format!("meta-{}", name)),
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &Default::default(),
+                swarog: None,
+                cmake_args: &[],
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: archive.clone(),
+                timeout_secs: 900,
+                time_travel: None,
+                ext_link: Some(&plan),
+            };
+            let res = build_in_vm(&cfg, &v);
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            let xl_log: Vec<&str> = log.lines().filter(|l| l.starts_with("swarog-ext:")).collect();
+            eprintln!("[{}] guest log:\n  {}", name, xl_log.join("\n  "));
+            if name != "detect" {
+                assert!(log.contains("swarog-ext: oracle of memcmp (rule 0, driver cmp3)"), "log {} ({} bytes):\n{}", job_log_path(&root, &job.id).display(), log.len(), log);
+            }
+            match name {
+                "error" => {
+                    let e = res.expect_err("calls not redirected fail under on_unredirected = error");
+                    eprintln!("[{}] error: {}", name, e);
+                    assert!(e.starts_with("KV-B0010"), "{}", e);
+                    assert!(e.contains("bcmp") && e.contains("legacy_equal") && e.contains("defines it itself"), "{}", e);
+                    continue;
+                }
+                "broken" => {
+                    let e = res.expect_err("a wrong replacement fails its oracle");
+                    eprintln!("[{}] error: {}", name, e);
+                    assert!(e.starts_with("KV-B0009") && e.contains("found a difference"), "{}", e);
+                    assert!(e.contains("rule ct-memcmp: the oracle of memcmp"), "{}", e);
+                    continue;
+                }
+                _ => {}
+            }
+            let (out, _, _, ext) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
+            let report = ext.expect("SWARog Ext record");
+            eprintln!("[{}] record: {}", name, serde_json::to_string(&report).unwrap());
+            // The returned program: extracted and analysed again here, and run.
+            let x = root.join(format!("x-{}", name));
+            std::fs::create_dir_all(&x).unwrap();
+            assert!(Command::new("tar").arg("-xzf").arg(&out).arg("-C").arg(&x).status().unwrap().success());
+            let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "xlcheck", "only the program is packed");
+            let bin = std::fs::read(x.join("xlcheck")).unwrap();
+            let sites = crate::extlink_sites::analyze_elf(&bin, &["memcmp", "bcmp", "strcpy"]).unwrap();
+            let run = Command::new(x.join("xlcheck")).output().unwrap();
+            let stdout = String::from_utf8_lossy(&run.stdout).to_string();
+            eprintln!("[{}] program: {}", name, stdout.trim());
+            assert!(run.status.success() && stdout.contains("order 01 02 7f 80") && stdout.ends_with(": ok\n"), "{}", stdout);
+            let audit = report.rules.iter().find(|r| r.id == "audit-unbounded-copy").unwrap();
+            assert!(audit.oracle.is_empty() && audit.ldflags.is_empty() && audit.files.is_empty());
+            assert!(audit.sites > 0, "strcpy sites: {:?}", audit);
+            assert!(report.warnings.iter().any(|w| w.contains("(detect)") && w.contains("strcpy")), "{:?}", report.warnings);
+            if name == "detect" {
+                // Nothing rewritten: memcmp is still the C library's.
+                assert_eq!(report.rules.len(), 1);
+                assert!(sites.symbols.iter().all(|s| !s.wrapper_defined && s.redirected == 0), "{:?}", sites.symbols);
+                assert!(sites.symbols[0].imported || sites.symbols[0].original == 0, "{:?}", sites.symbols[0]);
+                assert!(!log.contains("replacement compiled"), "{}", log);
+                continue;
+            }
+            let ct = report.rules.iter().find(|r| r.id == "ct-memcmp").unwrap();
+            assert_eq!(ct.oracle.len(), 3, "{:?}", ct.oracle);
+            assert!(ct.oracle.iter().all(|o| o.verdict == "pass" && o.cases > 3000), "{:?}", ct.oracle);
+            assert_eq!(ct.ldflags, ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq"]);
+            assert_eq!(ct.files.len(), 2);
+            // Every memcmp call reaches the replacement; none the C library's.
+            let m = &sites.symbols[0];
+            assert!(!m.imported && m.wrapper_defined && m.original == 0 && m.redirected >= 2, "{:?}", m);
+            let rm = ct.binaries[0].symbols.iter().find(|s| s.symbol == "memcmp").unwrap();
+            assert_eq!((rm.redirected, rm.original), (m.redirected, 0));
+            assert!(rm.redirected_sites.iter().any(|s| s.function.as_deref() == Some("check_token")), "{:?}", rm);
+            // The project's own bcmp: the known limit, listed with its site.
+            let b = ct.binaries[0].symbols.iter().find(|s| s.symbol == "bcmp").unwrap();
+            assert!(b.defined && b.original >= 1, "{:?}", b);
+            assert!(b.original_sites.iter().any(|s| s.function.as_deref() == Some("legacy_equal")), "{:?}", b);
+            assert_eq!(ct.sites_not_redirected, b.original);
+            assert!(report.warnings.iter().any(|w| w.contains("legacy_equal") && w.contains("defines it itself")), "{:?}", report.warnings);
+            // The build record carries it (and so the provenance statement).
+            let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], None, Some(&report)).unwrap()).unwrap();
+            assert_eq!(doc["swarog_ext"]["link"]["rules"][0]["id"], "ct-memcmp");
+            assert_eq!(doc["swarog_ext"]["link"]["rules"][0]["oracle"][0]["verdict"], "pass");
         }
         std::fs::remove_dir_all(&root).ok();
     }
@@ -2673,6 +2884,7 @@ fn main() {
                 archive: archive.clone(),
                 timeout_secs: 900,
                 time_travel: None,
+                ext_link: None,
             };
             let res = build_in_vm(&cfg, &v);
             if !ok {
@@ -2682,7 +2894,7 @@ fn main() {
                 assert!(e.contains("vp") && e.contains("CC"), "{}", e);
                 continue;
             }
-            let (out, meta, _) = res.expect("sandboxed build");
+            let (out, meta, _, _) = res.expect("sandboxed build");
             let x = root.join(format!("x-{}", name));
             std::fs::create_dir_all(&x).unwrap();
             Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();
@@ -2889,6 +3101,7 @@ fn main() {
                 archive: archive.clone(),
                 timeout_secs: 900,
                 time_travel: None,
+                ext_link: None,
             };
             let res = build_in_vm(&cfg, &v);
             if !code.is_empty() {
@@ -2899,7 +3112,7 @@ fn main() {
                 assert!(e.contains(want), "{}", e);
                 continue;
             }
-            let (out, meta, _) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
+            let (out, meta, _, _) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
             let x = root.join(format!("x-{}", name));
             std::fs::create_dir_all(&x).unwrap();
             Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();
