@@ -244,8 +244,11 @@ async fn live_job_streams_lines_status_and_end() {
         db::finish_job(&conn.lock().unwrap(), &id, "done", "t", None).unwrap();
         drop(reg);
     });
+    // The phase may be read just after the lines (the worker sets it after
+    // starting the job, as in production), so read until both arrived.
+    let has_phase = |got: &[Ev]| got.iter().any(|e| e.name == "status" && e.data["phase"] == "build");
     let mut got = Vec::new();
-    while got.iter().filter(|e: &&Ev| e.name == "log").flat_map(|e| e.data["lines"].as_array().unwrap().clone()).count() < 2 {
+    while got.iter().filter(|e: &&Ev| e.name == "log").flat_map(|e| e.data["lines"].as_array().unwrap().clone()).count() < 2 || !has_phase(&got) {
         got.push(s.next().await.unwrap());
     }
     assert!(got.iter().any(|e| e.name == "status" && e.data["status"] == "building" && e.data["phase"] == "build"), "{got:?}");

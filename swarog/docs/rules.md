@@ -36,7 +36,7 @@ second definition of the format.
 |---|---|
 | `id` | Stable, unique over all files. Used in messages and by `-swarog-debug-drop-rule`. |
 | `layer` | `ir`; `link` has its own fields ([below](#layer-link-swarog-ext)). The names `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
-| `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). |
+| `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). Two instructions have names in the same style: `llvm.fpext.half` (`fpext` of half) and `llvm.fptrunc.half` (`fptrunc` of float to half). |
 | `llvm` | Optional `min` and `max` LLVM major (inclusive) for which the rule exists. |
 | `requires` | Feature spec that makes the instruction legal: `a`, `a+b` (both), `a+b\|c` (either alternative), `""` (always). LLVM feature names, plus the synthetic `rdtscp`. |
 | `requires_narrow` | Optional: replaces `requires` for the 128 and 256-bit forms of a name (suffix `.128`/`.256`, else the first vector type in the name). Used by AVX-512 families, whose narrow forms need AVX512VL or have a VEX twin. |
@@ -69,12 +69,33 @@ rules whose LLVM ranges overlap, whether as `exact` or as `prefix`: the tool
 reports it as ambiguous. The winning rule is used as a whole; nothing is inherited
 from a less specific one.
 
+## Generic IR
+
+A generic intrinsic or instruction is legal for every target, so a rule for one applies only where
+LLVM's own expansion would be a library call or wrong: in a function that was **compiled for** the
+feature (its own `target-cpu` and `target-features`, before the pass rewrites them), on a target
+without it. `floorf` in a function without SSE4.1 stays what it is: the program already needs libm.
+
+| Rule | Function compiled for | Without the rule |
+|---|---|---|
+| `generic.fma`, `generic.fmuladd` | FMA or AVX512F | `fmaf` / `fma` |
+| `generic.round` (floor, ceil, trunc, roundeven, rint, nearbyint, round of float and double) | SSE4.1 | `floorf`, `roundevenf`, ... per element |
+| `generic.half-to-float`, `generic.float-to-half` | F16C | `__extendhfsf2`, `__truncsfhf2` per element |
+| `generic.pdep`, `generic.pext` (LLVM 23) | any | - |
+
+`generic.round` and the half rules need SSE2 on the target; without it the library calls stay.
+Arithmetic, compares and integer conversions on half are first written out as conversions and
+float operations, as the backend does. What stays a library call, as in the native build: double to
+half (`__truncdfhf2`). Not handled: constrained (`strictfp`) intrinsics, and math intrinsics
+directly on half (`llvm.floor.f16`).
+
 ## Checks
 
 | What | Where |
 |---|---|
 | Schema, unknown or repeated fields, reserved layers, duplicate ids, ambiguous matches, unknown functions and arguments, missing oracle | every build (`generate`) |
 | Oracle names an existing test; negative tests of all of the above; no opt-in key in the C++ source | `ctest -R swarog-rules` (no LLVM needed) |
+| The lowered object of every test program and rung needs no library function that its native build does not need | every `group_equiv` test, the `strip` group and the inventories (`test/check-new-symbols.sh`) |
 | The oracle's program really calls the rule's intrinsics | every `group_equiv` test (`automagicon.py cover`) |
 | Every intrinsic of this LLVM has a rule, every rule decides at least one, feature names exist | `ctest -R swarog-table` |
 | The tests notice a wrong rule (feature spec, argument) | mutations 31 and 32 of `test/run-mutation.sh` |

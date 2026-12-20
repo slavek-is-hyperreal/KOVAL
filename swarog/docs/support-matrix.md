@@ -29,29 +29,29 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 156 | 6 | 17 | 6 | 7 | 1085 | 1472 |
-| 18 | x86-64 | 195 | 172 | 12 | 1 | 0 | 7 | 1085 | 1472 |
-| 18 | core2 | 232 | 160 | 12 | 1 | 0 | 7 | 1060 | 1472 |
-| 18 | ivybridge | 355 | 104 | 12 | 1 | 0 | 6 | 994 | 1472 |
-| 18 | haswell | 447 | 19 | 6 | 1 | 0 | 6 | 993 | 1472 |
-| 19 | pentium-m-m32 | 194 | 156 | 6 | 17 | 6 | 7 | 1043 | 1429 |
-| 19 | x86-64 | 194 | 172 | 12 | 1 | 0 | 7 | 1043 | 1429 |
-| 19 | core2 | 231 | 160 | 12 | 1 | 0 | 7 | 1018 | 1429 |
-| 19 | ivybridge | 354 | 104 | 12 | 1 | 0 | 6 | 952 | 1429 |
-| 19 | haswell | 446 | 19 | 6 | 1 | 0 | 6 | 951 | 1429 |
-| 23 | pentium-m-m32 | 194 | 156 | 6 | 17 | 4 | 7 | 1329 | 1713 |
-| 23 | x86-64 | 194 | 170 | 12 | 1 | 0 | 7 | 1329 | 1713 |
-| 23 | core2 | 231 | 158 | 12 | 1 | 0 | 7 | 1304 | 1713 |
-| 23 | ivybridge | 354 | 102 | 12 | 1 | 0 | 6 | 1238 | 1713 |
-| 23 | haswell | 444 | 19 | 6 | 1 | 0 | 6 | 1237 | 1713 |
+| 18 | pentium-m-m32 | 195 | 165 | 6 | 17 | 6 | 7 | 1085 | 1481 |
+| 18 | x86-64 | 195 | 181 | 12 | 1 | 0 | 7 | 1085 | 1481 |
+| 18 | core2 | 232 | 169 | 12 | 1 | 0 | 7 | 1060 | 1481 |
+| 18 | ivybridge | 364 | 104 | 12 | 1 | 0 | 6 | 994 | 1481 |
+| 18 | haswell | 456 | 19 | 6 | 1 | 0 | 6 | 993 | 1481 |
+| 19 | pentium-m-m32 | 194 | 165 | 6 | 17 | 6 | 7 | 1043 | 1438 |
+| 19 | x86-64 | 194 | 181 | 12 | 1 | 0 | 7 | 1043 | 1438 |
+| 19 | core2 | 231 | 169 | 12 | 1 | 0 | 7 | 1018 | 1438 |
+| 19 | ivybridge | 363 | 104 | 12 | 1 | 0 | 6 | 952 | 1438 |
+| 19 | haswell | 455 | 19 | 6 | 1 | 0 | 6 | 951 | 1438 |
+| 23 | pentium-m-m32 | 194 | 165 | 6 | 17 | 4 | 7 | 1329 | 1722 |
+| 23 | x86-64 | 194 | 179 | 12 | 1 | 0 | 7 | 1329 | 1722 |
+| 23 | core2 | 231 | 167 | 12 | 1 | 0 | 7 | 1304 | 1722 |
+| 23 | ivybridge | 363 | 102 | 12 | 1 | 0 | 6 | 1238 | 1722 |
+| 23 | haswell | 453 | 19 | 6 | 1 | 0 | 6 | 1237 | 1722 |
 
 Intrinsics that only some of these LLVM majors have:
 
 | LLVM | intrinsics | not in this LLVM |
 |---|---:|---:|
-| 18 | 1472 | 288 |
-| 19 | 1429 | 331 |
-| 23 | 1713 | 47 |
+| 18 | 1481 | 288 |
+| 19 | 1438 | 331 |
+| 23 | 1722 | 47 |
 
 ## By family
 
@@ -62,7 +62,7 @@ forms). LLVM majors with the same numbers share a row.
 |---|---|---|---|---|---|---|---|
 | avx | `avx` | 18, 19, 23 | lowered 9, refused 47 | lowered 9, refused 47 | lowered 9, refused 47 | native 56 | native 56 |
 | avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | lowered 77 | lowered 77 | native 77 |
-| avx | `f16c` | 18, 19, 23 | lowered 2 | lowered 2 | lowered 2 | native 2 | native 2 |
+| avx | `f16c` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | native 4 | native 4 |
 | bmi | `bmi` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | native 2 |
 | bmi | `bmi2` | 18, 19 | lowered 3, n/a 3 | lowered 6 | lowered 6 | lowered 6 | native 6 |
 | bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
@@ -80,7 +80,7 @@ forms). LLVM majors with the same numbers share a row.
 | sse | `sse` | 18, 19, 23 | native 32, lowered 2 | native 32, lowered 2 | native 32, lowered 2 | native 34 | native 34 |
 | sse | `sse2` | 18, 19, 23 | native 58, lowered 2 | native 58, lowered 2 | native 58, lowered 2 | native 60 | native 60 |
 | sse | `sse3` | 18, 19, 23 | refused 9 | refused 9 | native 9 | native 9 | native 9 |
-| sse | `sse4.1` | 18, 19, 23 | lowered 16 | lowered 16 | lowered 16 | native 16 | native 16 |
+| sse | `sse4.1` | 18, 19, 23 | lowered 23 | lowered 23 | lowered 23 | native 23 | native 23 |
 | sse | `sse4.2` | 18, 19, 23 | lowered 14 | lowered 14 | lowered 14 | native 14 | native 14 |
 | sse | `ssse3` | 18, 19, 23 | lowered 12, refused 15 | lowered 12, refused 15 | native 27 | native 27 | native 27 |
 | system | `fsgsbase` | 18, 19, 23 | refused 8 | refused 8 | refused 8 | native 8 | native 8 |

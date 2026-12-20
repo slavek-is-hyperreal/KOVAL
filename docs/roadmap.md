@@ -502,6 +502,11 @@ For every language: a sample project built by Koval for the profile of the
 owner's desktop and of a 32-bit netbook (Pentium M class), run there, with
 timing against a build without Koval (median of several runs).
 
+First result (2026-12-20): SWARog's 84 test programs for Pentium M (LLVM 18, 19,
+23) give on the netbook the same output as the native instructions under SDE
+(`swarog/docs/real-hardware.md`). Timing and Koval-built sample projects are
+still open.
+
 ### Time-travel test
 
 MVP (2026-12-19): `[time_travel]` in `koval.toml` runs a returned program in
