@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "automagicon rule file, version 0",
-  "description": "Rules shared by SWARog (layer ir) and SWARog Ext (layers link, flags, source; not implemented yet). Documented in swarog/docs/rules.md. tools/automagicon/automagicon.py interprets this file, so it may only use the keywords that tool knows.",
+  "description": "Rules shared by SWARog (layer ir) and SWARog Ext (layer link; flags and source are reserved). Documented in swarog/docs/rules.md. tools/automagicon/automagicon.py interprets this file, so it may only use the keywords that tool knows.",
   "type": "object",
   "required": ["format", "version", "rules"],
   "additionalProperties": false,
@@ -9,10 +9,17 @@
     "format": { "const": "automagicon" },
     "version": { "const": 0 },
     "description": { "$ref": "#/$defs/text" },
-    "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rule" } }
+    "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/any_rule" } }
   },
   "$defs": {
     "text": { "type": "string", "pattern": "^[ -~]+$" },
+    "layer": { "enum": ["ir", "link", "flags", "source"] },
+    "any_rule": {
+      "description": "A rule of layer link has its own fields (link_rule); every other layer uses rule.",
+      "if": { "type": "object", "required": ["layer"], "properties": { "layer": { "const": "link" } } },
+      "then": { "$ref": "#/$defs/link_rule" },
+      "else": { "$ref": "#/$defs/rule" }
+    },
     "spec": {
       "description": "Feature spec: 'a', 'a+b' (both needed), 'a+b|c' (either alternative), '' (always available).",
       "type": "string",
@@ -30,7 +37,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
-        "layer": { "enum": ["ir", "link", "flags", "source"] },
+        "layer": { "$ref": "#/$defs/layer" },
         "match": {
           "description": "Whole intrinsic names, or name prefixes. An exact match wins over any prefix; among prefixes the longest wins.",
           "type": "object",
@@ -109,6 +116,100 @@
           "if": { "properties": { "action": { "const": "error" } } },
           "then": { "required": ["reason"] },
           "else": { "properties": { "reason": false } }
+        }
+      ]
+    },
+    "symbol": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "file": {
+      "description": "A file of the rule, relative to the rule file's directory.",
+      "type": "string",
+      "pattern": "^(src|oracle)/[a-z0-9][a-z0-9_-]*\\.c$"
+    },
+    "link_rule": {
+      "type": "object",
+      "required": ["id", "layer", "match", "when", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+        "layer": { "const": "link" },
+        "match": {
+          "description": "The linked functions the rule is about.",
+          "type": "object",
+          "required": ["symbols"],
+          "additionalProperties": false,
+          "properties": { "symbols": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/symbol" } } }
+        },
+        "when": {
+          "description": "Where the rule may apply. A project that enables it for anything else is refused.",
+          "type": "object",
+          "required": ["targets", "languages", "libc"],
+          "additionalProperties": false,
+          "properties": {
+            "targets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["x86_64-unknown-linux-gnu"] } },
+            "languages": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["c", "c++"] } },
+            "libc": { "enum": ["glibc"] }
+          }
+        },
+        "action": {
+          "description": "replace: link the replacement in place of every symbol (needs replace and oracle). detect: only list the call sites.",
+          "enum": ["replace", "detect"]
+        },
+        "replace": {
+          "type": "object",
+          "required": ["method", "source"],
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "description": "wrap: -Wl,--wrap=<symbol> for every symbol; the source defines __wrap_<symbol>. defsym is reserved.",
+              "enum": ["wrap", "defsym"]
+            },
+            "source": { "$ref": "#/$defs/file" },
+            "cflags": {
+              "description": "Compiler flags of the project build that keep the calls as calls: only -fno-builtin-<name>.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^-fno-builtin-[A-Za-z_][A-Za-z0-9_]*$" }
+            }
+          }
+        },
+        "oracle": {
+          "description": "Differential test in the build VM: a driver calls every symbol and its replacement on the same inputs.",
+          "type": "object",
+          "required": ["driver", "source", "checks"],
+          "additionalProperties": false,
+          "properties": {
+            "driver": {
+              "description": "A driver kind Koval knows: it makes the inputs and the reference results. cmp3: int f(const void *, const void *, size_t).",
+              "enum": ["cmp3"]
+            },
+            "source": { "$ref": "#/$defs/file" },
+            "checks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["symbol", "compare"],
+                "additionalProperties": false,
+                "properties": {
+                  "symbol": { "$ref": "#/$defs/symbol" },
+                  "compare": {
+                    "description": "exact: equal values; sign: equal signs; zero: both zero or both non-zero.",
+                    "enum": ["exact", "sign", "zero"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "reason": { "$ref": "#/$defs/text" },
+        "note": { "$ref": "#/$defs/text" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "replace" } } },
+          "then": { "required": ["replace", "oracle"], "properties": { "reason": false } },
+          "else": { "required": ["reason"], "properties": { "replace": false, "oracle": false } }
         }
       ]
     }

@@ -15,6 +15,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "tools", "automagicon", "automagicon.py")
 FILES = sorted(glob.glob(os.path.join(HERE, "..", "rules", "*.automagicon")))
+LINK_FILES = sorted(glob.glob(os.path.join(HERE, "..", "rules", "link", "*.automagicon")))
 TESTS = os.path.join(HERE, "run-tests.sh")
 sys.path.insert(0, os.path.dirname(TOOL))
 sys.dont_write_bytecode = True
@@ -88,7 +89,7 @@ class Synthetic(WithFiles):
         self.refused(self.write("[]"), "expected object")
 
     def test_layers(self):
-        for layer in ("link", "flags", "source"):
+        for layer in ("flags", "source"):
             self.refused(self.rules(NATIVE, edit(LOWER, layer=layer)), "rule 'a.lower': layer '%s' is not implemented" % layer)
         self.refused(self.rules(edit(NATIVE, layer="binary")), 'layer: "binary" is not one of')
         self.refused(self.rules(edit(NATIVE, layer=None)), "missing field 'layer'")
@@ -190,6 +191,94 @@ class Synthetic(WithFiles):
     def test_strings_are_escaped(self):
         t = automagicon.generate(automagicon.load([self.rules(edit(ERROR, reason='a "b" \\n c'))]), 19)
         self.assertIn('"a \\"b\\" \\\\n c"', t)
+
+
+WHEN = {"targets": ["x86_64-unknown-linux-gnu"], "languages": ["c"], "libc": "glibc"}
+WRAP = {"id": "l.wrap", "layer": "link", "match": {"symbols": ["foo", "bar"]}, "when": WHEN, "action": "replace",
+        "replace": {"method": "wrap", "source": "src/y.c", "cflags": ["-fno-builtin-foo"]},
+        "oracle": {"driver": "cmp3", "source": "oracle/d.c",
+                   "checks": [{"symbol": "foo", "compare": "sign"}, {"symbol": "bar", "compare": "zero"}]}}
+DETECT = {"id": "l.detect", "layer": "link", "match": {"symbols": ["gets"]}, "when": WHEN, "action": "detect",
+          "reason": "unbounded"}
+
+
+class Link(WithFiles):
+    """Rules of layer link (SWARog Ext)."""
+
+    def setUp(self):
+        super().setUp()
+        for d, name, text in (("src", "y.c", "int __wrap_foo(void) {}\nint __wrap_bar (void) {}\n"),
+                              ("oracle", "d.c", "int main(void) { return 0; }\n")):
+            os.makedirs(os.path.join(self.dir, d), exist_ok=True)
+            self.write(text, os.path.join(d, name))
+
+    def link(self, *rules):
+        return self.refused_or(self.rules(*rules))
+
+    def refused_or(self, path):
+        return self.run_tool("link", path)
+
+    def test_compile(self):
+        r = self.run_tool("link", self.rules(WRAP, DETECT))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        w, d = out["rules"]
+        self.assertEqual(w["ldflags"], ["-Wl,--wrap=foo", "-Wl,--wrap=bar"])
+        self.assertEqual(w["cflags"], ["-fno-builtin-foo"])
+        self.assertEqual(len(w["source"]["sha256"]), 64)
+        self.assertEqual(w["oracle"]["driver"], "cmp3")
+        # a rule without an oracle never gets flags or a replacement
+        self.assertEqual(sorted(d), ["action", "id", "reason", "symbols", "when"])
+
+    def test_ir_tools_ignore_link_rules(self):
+        p = self.rules(LOWER, WRAP, DETECT)
+        r = self.run_tool("generate", "--llvm", "19", p)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("l.wrap", r.stdout)
+        self.assertEqual(r.stdout, self.run_tool("generate", "--llvm", "19", self.rules(LOWER)).stdout)
+        self.assertNotRegex(self.run_tool("check", "--tests", TESTS, p).stderr, "l.wrap|l.detect")
+        self.assertEqual(automagicon.for_llvm(automagicon.load([p]), 19), [automagicon.load([p])[0]])
+
+    def test_refused(self):
+        cmd = ("link",)
+        self.refused(self.rules(edit(WRAP, oracle=None)), "rule 'l.wrap': missing field 'oracle'", *cmd)
+        self.refused(self.rules(edit(WRAP, replace=None)), "missing field 'replace'", *cmd)
+        self.refused(self.rules(edit(WRAP, reason="x")), "reason: not allowed here", *cmd)
+        # detect only: no replacement, no oracle, a reason
+        self.refused(self.rules(edit(DETECT, replace=WRAP["replace"])), "replace: not allowed here", *cmd)
+        self.refused(self.rules(edit(DETECT, oracle=WRAP["oracle"])), "oracle: not allowed here", *cmd)
+        self.refused(self.rules(edit(DETECT, reason=None)), "missing field 'reason'", *cmd)
+        self.refused(self.rules(edit(WRAP, requires="avx2")), "unknown field 'requires'", *cmd)
+        self.refused(self.rules(edit(WRAP, match={"exact": ["llvm.x86.a"]})), "match: missing field 'symbols'", *cmd)
+        self.refused(self.rules(edit(WRAP, match={"symbols": ["a b"]})), "does not match", *cmd)
+        self.refused(self.rules(edit(WRAP, when=dict(WHEN, targets=["i686-unknown-linux-gnu"]))), "is not one of", *cmd)
+        self.refused(self.rules(edit(WRAP, when=dict(WHEN, libc="musl"))), "is not one of", *cmd)
+        self.refused(self.rules(edit(WRAP, when=dict(WHEN, languages=["rust"]))), "is not one of", *cmd)
+        self.refused(self.rules(edit(WRAP, action="lower")), 'action: "lower" is not one of replace, detect', *cmd)
+
+    def test_files_and_symbols(self):
+        def rep(**k):
+            return self.rules(edit(WRAP, replace=dict(WRAP["replace"], **k)))
+        cmd = ("link",)
+        self.refused(rep(method="defsym"), "replace.method: 'defsym' is not implemented", *cmd)
+        self.refused(rep(source="src/none.c"), "file src/none.c not found", *cmd)
+        self.refused(rep(source="../y.c"), "does not match", *cmd)
+        self.refused(rep(cflags=["-O3"]), "does not match", *cmd)
+        self.refused(rep(cflags=["-fno-builtin-memcpy"]), "names no symbol of the rule", *cmd)
+        self.refused(self.rules(edit(WRAP, match={"symbols": ["foo", "baz"]})), "does not define __wrap_baz", *cmd)
+        checks = [{"symbol": "foo", "compare": "sign"}]
+        self.refused(self.rules(edit(WRAP, oracle=dict(WRAP["oracle"], checks=checks))), "must check exactly", *cmd)
+        self.refused(self.rules(edit(WRAP, oracle=dict(WRAP["oracle"], checks=checks * 2 + WRAP["oracle"]["checks"][1:]))),
+                     "foo is checked twice", *cmd)
+        self.refused(self.rules(edit(WRAP, oracle=dict(WRAP["oracle"], driver="any"))), "is not one of cmp3", *cmd)
+        bad = dict(WRAP["oracle"], checks=[{"symbol": "foo", "compare": "close"}, WRAP["oracle"]["checks"][1]])
+        self.refused(self.rules(edit(WRAP, oracle=bad)), "is not one of exact, sign, zero", *cmd)
+
+    def test_one_replacement_per_symbol(self):
+        self.refused(self.rules(WRAP, edit(WRAP, id="l.other")), "symbol 'foo' is already replaced by .*'l.wrap'", "link")
+        # detecting a replaced symbol is fine
+        self.assertEqual(self.run_tool("link", self.rules(WRAP, edit(DETECT, match={"symbols": ["foo"]}))).returncode, 0)
+        self.refused(self.rules(WRAP, edit(DETECT, id="l.wrap")), "the id is already used", "link")
 
 
 class Matrix(WithFiles):
@@ -300,6 +389,16 @@ class RuleFiles(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(TOOL), "matrix.py"), "verify"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_link_rules(self):
+        self.assertGreater(len(LINK_FILES), 0)
+        r = subprocess.run([sys.executable, "-I", TOOL, "link", *LINK_FILES], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rules = json.loads(r.stdout)["rules"]
+        # every replacing rule has an oracle; ids do not clash with the ir rules
+        self.assertTrue(all("oracle" in x for x in rules if x["action"] == "replace"))
+        r = subprocess.run([sys.executable, "-I", TOOL, "link", *FILES, *LINK_FILES], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_no_table_in_the_source(self):
         # no intrinsic name and no opt-in key may come back into the C++ code

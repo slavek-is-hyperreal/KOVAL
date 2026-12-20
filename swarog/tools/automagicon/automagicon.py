@@ -9,11 +9,17 @@
       all checks of 'generate'; every oracle must name an existing test, every helper a function in helpers/src
   automagicon.py cover --llvm <major> --oracle <name> --ir <file.ll> <file>...
       every intrinsic whose rule names this oracle must be called in the IR of the oracle's program
+  automagicon.py link [-o <out.json>] <file>...
+      the rules of layer link (SWARog Ext) as the build server applies them: symbols, conditions,
+      compiler and linker flags, the files of the replacement and the oracle with their sha256
+
+The ir commands use only rules of layer ir, so link rules may be passed to them too.
 
 Python standard library only: it runs inside the image builds. Any problem in
 a rule file is an error (exit 1) that names the file and the rule.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -21,7 +27,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
-LAYERS_DONE = ("ir",)
+LAYERS_DONE = ("ir", "link")
 REWRITES = ("lower", "opt-in")
 
 # ---- what a rule may name ------------------------------------------------------
@@ -160,7 +166,7 @@ def load_file(path, schema):
         raise RuleError("%s: %s" % (path, e))
     rules = doc.get("rules") if isinstance(doc, dict) else None
     rules = rules if isinstance(rules, list) else []
-    layers = schema["$defs"]["rule"]["properties"]["layer"]["enum"]
+    layers = schema["$defs"]["layer"]["enum"]
     i = None
     try:
         validate(doc, dict(schema, properties=dict(schema["properties"], rules={"type": "array", "minItems": 1})),
@@ -170,7 +176,10 @@ def load_file(path, schema):
             if isinstance(r, dict) and r.get("layer") in layers and r["layer"] not in LAYERS_DONE:
                 raise RuleError("layer '%s' is not implemented (implemented: %s)" % (r["layer"], ", ".join(LAYERS_DONE)))
             validate(r, schema["properties"]["rules"]["items"], schema, "")
-            check_rule(r)
+            if r["layer"] == "link":
+                check_link_rule(r, os.path.dirname(os.path.abspath(path)))
+            else:
+                check_rule(r)
             r["where"] = rule_name(path, i, r)
     except RuleError as e:
         raise RuleError("%s: %s" % (path if i is None else rule_name(path, i, rules[i]), e))
@@ -195,6 +204,69 @@ def check_rule(r):
         emit_call(r["replace"])
 
 
+LINK_METHODS_DONE = ("wrap",)
+
+
+def check_link_rule(r, base):
+    """Checks of a link rule beyond the schema; reads its files (kept in r["files"])."""
+    syms = r["match"]["symbols"]
+    r["files"] = {}
+
+    def read(rel, what):
+        p = os.path.join(base, rel)
+        try:
+            with open(p, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            raise RuleError("%s: file %s not found next to the rule file" % (what, rel))
+        r["files"][rel] = text
+        return text
+    if r["action"] != "replace":
+        return
+    rep = r["replace"]
+    if rep["method"] not in LINK_METHODS_DONE:
+        raise RuleError("replace.method: '%s' is not implemented (implemented: %s)" % (rep["method"], ", ".join(LINK_METHODS_DONE)))
+    src = read(rep["source"], "replace.source")
+    for s in syms:
+        if not re.search(r"\b__wrap_%s\s*\(" % re.escape(s), src):
+            raise RuleError("replace.source: %s does not define __wrap_%s" % (rep["source"], s))
+    for f in rep.get("cflags", []):
+        if f[len("-fno-builtin-"):] not in syms:
+            raise RuleError("replace.cflags: %s names no symbol of the rule" % f)
+    o = r["oracle"]
+    read(o["source"], "oracle.source")
+    checked = [c["symbol"] for c in o["checks"]]
+    for s in checked:
+        if checked.count(s) > 1:
+            raise RuleError("oracle.checks: %s is checked twice" % s)
+    if sorted(checked) != sorted(syms):
+        raise RuleError("oracle.checks: must check exactly the symbols %s" % ", ".join(syms))
+
+
+def compile_link(rules):
+    """The link rules as the server applies them (server/src/extlink.rs does the same)."""
+    out = []
+    for r in rules:
+        if r["layer"] != "link":
+            continue
+        c = {"id": r["id"], "action": r["action"], "symbols": r["match"]["symbols"], "when": r["when"]}
+        if r["action"] == "replace":
+            rep, o = r["replace"], r["oracle"]
+            c["cflags"] = rep.get("cflags", [])
+            c["ldflags"] = ["-Wl,--wrap=" + s for s in r["match"]["symbols"]]
+            c["source"] = {"path": rep["source"], "sha256": sha256(r["files"][rep["source"]])}
+            c["oracle"] = {"driver": o["driver"], "checks": o["checks"],
+                           "source": {"path": o["source"], "sha256": sha256(r["files"][o["source"]])}}
+        else:
+            c["reason"] = r["reason"]
+        out.append(c)
+    return {"format": "automagicon-link", "version": 0, "rules": out}
+
+
+def sha256(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def llvm_range(r):
     a = r.get("llvm", {})
     return a.get("min", 0), a.get("max", sys.maxsize)
@@ -214,11 +286,18 @@ def load(paths):
     rules = []
     for p in sorted(paths):
         rules += load_file(p, schema)
-    ids, taken = {}, {}
+    ids, taken, wrapped = {}, {}, {}
     for r in rules:
         if r["id"] in ids:
             raise RuleError("%s: the id is already used in %s" % (r["where"], ids[r["id"]]))
         ids[r["id"]] = r["where"]
+        if r["layer"] == "link":
+            # two replacements of one symbol could never be enabled together
+            for s in r["match"]["symbols"] if r["action"] == "replace" else []:
+                if s in wrapped:
+                    raise RuleError("%s: symbol '%s' is already replaced by %s" % (r["where"], s, wrapped[s]))
+                wrapped[s] = r["where"]
+            continue
         # The winner of a name is decided by the match strings alone (exact, then longest
         # prefix), so no string may appear twice for the same LLVM, in either kind.
         for _, n in patterns(r):
@@ -231,7 +310,8 @@ def load(paths):
 
 
 def for_llvm(rules, major):
-    return [r for r in rules if llvm_range(r)[0] <= major <= llvm_range(r)[1]]
+    """The ir rules that exist for this LLVM major."""
+    return [r for r in rules if r["layer"] == "ir" and llvm_range(r)[0] <= major <= llvm_range(r)[1]]
 
 
 def classify(rules, name):
@@ -296,7 +376,7 @@ def generate(rules, major):
                 cstr(n), cstr(r["id"]), tail, fn, cstr(",".join(r.get("replace", {}).get("helpers", []))))))
     rows["exact"].sort()                                    # binary search
     rows["prefix"].sort(key=lambda x: (-len(x[0]), x[0]))   # the first match is the longest
-    keys = sorted({r["opt_in"]["key"] for r in rules if "opt_in" in r})
+    keys = sorted({r["opt_in"]["key"] for r in rules if r["layer"] == "ir" and "opt_in" in r})
     out = ["// Generated by tools/automagicon/automagicon.py from rules/*.automagicon for LLVM %d. Do not edit." % major]
     for kind, name in (("exact", "ExactRules"), ("prefix", "PrefixRules")):
         out += ["const Rule %s[] = {" % name] + [t for _, t in rows[kind]] + ["};"]
@@ -330,7 +410,7 @@ def check_helpers(rules, directory):
             defined |= set(re.findall(r"^(?:pub extern \"C\" fn |\w+!\()swarog_(\w+)", f.read(), re.M))
     named = set()
     for r in rules:
-        for h in r.get("replace", {}).get("helpers", []):
+        for h in r.get("replace", {}).get("helpers", []) if r["layer"] == "ir" else []:
             if h not in defined:
                 raise RuleError("%s: helper '%s' is not defined in helpers/src" % (r["where"], h))
             named.add(h)
@@ -341,7 +421,7 @@ def check_helpers(rules, directory):
 def check_oracles(rules, script):
     known = test_names(script)
     for r in rules:
-        for o in r.get("oracle", []):
+        for o in r.get("oracle", []) if r["layer"] == "ir" else []:
             if o not in known:
                 raise RuleError("%s: oracle '%s' is not a test of %s" % (r["where"], o, os.path.basename(script)))
 
@@ -369,13 +449,22 @@ def main(argv):
     v.add_argument("--llvm", type=int, required=True)
     v.add_argument("--oracle", required=True)
     v.add_argument("--ir", required=True)
-    for p in (g, c, v):
+    k = sub.add_parser("link")
+    k.add_argument("-o", "--output")
+    for p in (g, c, v, k):
         p.add_argument("files", nargs="+")
     a = ap.parse_args(argv)
     try:
         rules = load(a.files)
         if a.cmd == "generate":
             text = generate(rules, a.llvm)
+            if a.output:
+                with open(a.output, "w", encoding="utf-8") as f:
+                    f.write(text)
+            else:
+                sys.stdout.write(text)
+        elif a.cmd == "link":
+            text = json.dumps(compile_link(rules), indent=1, sort_keys=True) + "\n"
             if a.output:
                 with open(a.output, "w", encoding="utf-8") as f:
                     f.write(text)
