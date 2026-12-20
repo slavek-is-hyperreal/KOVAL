@@ -10,7 +10,23 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::worker::run_with_timeout;
+use crate::worker::{run_with_timeout, run_with_timeout_ex, StdoutSink, StopHook};
+
+/// Feeds the VM's console output (Firecracker's stdout) into the live view
+/// of the job the current worker thread runs; without one it is dropped.
+/// The pipe is always drained, so the VM never blocks on it.
+fn console_sink() -> StdoutSink {
+    match crate::live::current() {
+        Some(live) => Box::new(move |b: &[u8]| live.push_bytes(b)),
+        None => Box::new(|_: &[u8]| {}),
+    }
+}
+
+fn flush_console() {
+    if let Some(live) = crate::live::current() {
+        live.flush_console();
+    }
+}
 
 /// Guest init (PID 1) and the extractor are shared with the deploy scripts.
 const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh");
@@ -20,7 +36,10 @@ const GUEST_TIME_TRAVEL: &str = include_str!("../../../deploy/firecracker/guest-
 const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
-pub const BOOT_ARGS: &str = "reboot=k panic=1 pci=off 8250.nr_uarts=0 ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c \"mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh\"";
+/// The serial port is enabled (no `8250.nr_uarts=0`) for the live log: the
+/// guest mirrors its build log to `/dev/ttyS0`, which Firecracker writes to
+/// its stdout. No `console=` is given, so kernel messages stay on tty0.
+pub const BOOT_ARGS: &str = "reboot=k panic=1 pci=off ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c \"mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh\"";
 
 /// How builds are executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,7 +348,7 @@ pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
     std::fs::create_dir_all(&job_dir).map_err(|e| format!("create job dir: {}", e))?;
     let result = run_build_inner(cfg, b, &job_dir, &work);
     // Images are large; outputs were already extracted into `work/out`.
-    for f in ["vmlinux", "rootfs.squashfs", "ctl.img", "in.img", "out.img", "vm.json"] {
+    for f in ["vmlinux", "rootfs.squashfs", "ctl.img", "in.img", "out.img", "vm.json", "cancel"] {
         std::fs::remove_file(job_dir.join(f)).ok();
     }
     std::fs::remove_dir(&job_dir).ok();
@@ -446,15 +465,24 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     Ok(VmResult { out_dir: out, guest_exit, guest_log })
 }
 
-fn launch_jail(cfg: &Config, job_id: &str, _job_dir: &Path, timeout: u64) -> Result<(), String> {
+fn launch_jail(cfg: &Config, job_id: &str, job_dir: &Path, timeout: u64) -> Result<(), String> {
     let helper = cfg.helper.to_string_lossy().to_string();
     let t = timeout.to_string();
     let v = cfg.vcpus.to_string();
     let m = cfg.mem_mib.to_string();
-    // The helper enforces `timeout` itself; we wait a little longer. We cannot
-    // SIGKILL a root process; on our timeout sudo relays SIGTERM to the helper.
-    let out = run_with_timeout(&system_tool("sudo"), &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120)
-        .map_err(|e| format!("sandbox helper: {}", e))?;
+    // The helper enforces `timeout` itself; we wait a little longer. We may
+    // not signal sudo or the helper (they run as root), so a cancel (or our
+    // own timeout) creates the file `cancel` in the job directory. The
+    // helper's supervisor loop looks for it every 0.5 s and then stops the VM
+    // exactly as on a timeout.
+    let cancel_file = job_dir.join("cancel");
+    let on_stop: StopHook = Box::new(move || {
+        std::fs::write(&cancel_file, b"").ok();
+    });
+    // The helper passes the VM's console (serial port) through its stdout.
+    let out = run_with_timeout_ex(&system_tool("sudo"), &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120, Some(console_sink()), Some(on_stop));
+    flush_console();
+    let out = out.map_err(|e| format!("sandbox helper: {}", e))?;
     match out.status.code() {
         Some(0) => Ok(()),
         Some(11) => Err(format!("build timed out after {} s", timeout)),
@@ -483,10 +511,13 @@ fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), Strin
     std::fs::write(&cfg_path, vm.to_string()).map_err(|e| e.to_string())?;
     let fc = cfg.firecracker.to_string_lossy().to_string();
     let cp = cfg_path.to_string_lossy().to_string();
-    match run_with_timeout(&fc, &["--no-api", "--config-file", &cp, "--level", "Error"], &HashMap::new(), job_dir, timeout) {
+    let run = run_with_timeout_ex(&fc, &["--no-api", "--config-file", &cp, "--level", "Error"], &HashMap::new(), job_dir, timeout, Some(console_sink()), None);
+    flush_console();
+    match run {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(format!("firecracker exited with {}", out.status)),
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(format!("build timed out after {} s", timeout)),
+        Err(e) if e.kind() == crate::worker::CANCELLED_KIND => Err("build cancelled".to_string()),
         Err(e) => Err(format!("firecracker: {}", e)),
     }
 }
@@ -654,6 +685,37 @@ mod tests {
         assert!(!is_valid_env_key("A B"));
     }
 
+    /// The supervisor loop of the real helper script, run without root
+    /// around a plain `sleep`: the cancel file stops it with exit 12, a
+    /// timeout still with 11, a normal end with 0.
+    #[test]
+    fn test_jail_helper_loop_stops_on_cancel_file() {
+        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        let from = helper.find("\nrc=0\nSECONDS=0\n").expect("loop start");
+        let to = from + helper[from..].find("\nVM_PID=\"\"\n").expect("loop end");
+        let body = &helper[from..to];
+        let dir = std::env::temp_dir().join(format!("koval_loop_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |vm_secs: &str, timeout: &str| {
+            let script = format!("set -euo pipefail\nsleep {vm_secs} &\nVM_PID=$!\nJOB_DIR='{}'; TIMEOUT={timeout}\n{body}\nkill -0 $VM_PID 2>/dev/null && exit 99\nexit $rc\n", dir.display());
+            let start = std::time::Instant::now();
+            let s = std::process::Command::new("bash").args(["-c", &script]).status().unwrap();
+            (s.code(), start.elapsed())
+        };
+        assert_eq!(run("1", "20").0, Some(0));
+        assert_eq!(run("20", "1").0, Some(11));
+        let d = dir.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            std::fs::write(d.join("cancel"), b"").unwrap();
+        });
+        let (code, took) = run("20", "20");
+        t.join().unwrap();
+        assert_eq!(code, Some(12));
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn test_boot_args_match_jail_helper() {
         let helper = include_str!("../../../deploy/firecracker/koval-jail");
@@ -663,6 +725,114 @@ mod tests {
             .expect("BOOT_ARGS in koval-jail");
         let value = line.trim_start_matches("BOOT_ARGS='").trim_end_matches('\'');
         assert_eq!(value, BOOT_ARGS.replace("\\\"", "\""));
+    }
+
+    /// Live console and cancel in a real microVM (direct mode, C image).
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=...
+    /// (KOVAL_FC_ROOTFS must also point to an existing file.)
+    #[test]
+    fn test_direct_vm_live_log_and_cancel() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") || std::env::var("KOVAL_FC_ROOTFS_C").is_err() {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_FC_ROOTFS_C to run");
+            return;
+        }
+        use std::time::{Duration, Instant};
+        let lookup = |k: &str| if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() };
+        let mut cfg = Config::from_lookup(lookup).expect("sandbox config").for_backend("c").unwrap();
+        let root = std::env::temp_dir().join(format!("koval_fc_live_{}", uuid::Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("Makefile"),
+            "all:\n\t@for i in 1 2 3 4 5 6 7 8; do printf 'tick %s \\033[31mred\\033[0m\\n' $$i; sleep 1; done\n\tcc -o hello hello.c\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("hello.c"), "#include <stdio.h>\nint main(void){puts(\"hi\");return 0;}\n").unwrap();
+        let env = HashMap::new();
+        let args = vec!["make".to_string()];
+        fn build<'a>(job_id: &'a str, src: &'a Path, env: &'a HashMap<String, String>, args: &'a [String]) -> VmBuild<'a> {
+            VmBuild {
+                guest: Guest::C,
+                job_id,
+                src,
+                vendor: None,
+                meta_files: vec![],
+                env,
+                cargo_args: args,
+                collect: Collect::Multi,
+                target: None,
+                timeout_secs: 300,
+                time_travel: None,
+            }
+        }
+
+        // 1. Lines arrive while the VM runs, cleaned.
+        let job = uuid::Uuid::new_v4().to_string();
+        let reg = crate::live::register(&job);
+        let l = reg.live().clone();
+        let start = Instant::now();
+        let watcher = std::thread::spawn(move || {
+            for _ in 0..1200 {
+                if l.read_after(0, 100, 1 << 20).lines.iter().any(|x| x.starts_with("tick 1")) {
+                    return Some(start.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            None
+        });
+        let res = run_build(&cfg, &build(&job, &src, &env, &args)).expect("vm build");
+        let total = start.elapsed();
+        let first = watcher.join().unwrap().expect("tick 1 seen live");
+        assert_eq!(res.guest_exit, Some(0), "{}", res.guest_log);
+        let lines = reg.live().read_after(0, 1000, 1 << 20).lines;
+        eprintln!("live: first line after {first:?}, VM done after {total:?}; {} live lines: {lines:?}", lines.len());
+        assert!(total - first > Duration::from_secs(5), "the first line came {first:?}, the VM ended at {total:?}");
+        assert!(lines.contains(&"tick 8 red".to_string()), "{lines:?}");
+        assert!(res.guest_log.contains("tick 8 \u{1b}[31mred"), "the stored log is the raw one");
+        drop(reg);
+
+        // 2. Cancel stops the VM through the timeout path.
+        let job = uuid::Uuid::new_v4().to_string();
+        let reg = crate::live::register(&job);
+        let l = reg.live().clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4));
+            l.request_cancel()
+        });
+        let start = Instant::now();
+        let r = run_build(&cfg, &build(&job, &src, &env, &args));
+        let took = start.elapsed();
+        assert_eq!(canceller.join().unwrap(), crate::live::CancelOutcome::Requested);
+        let e = r.expect_err("cancelled build");
+        eprintln!("cancel: run_build returned after {took:?}: {e}");
+        assert!(e.contains("cancelled"), "{e}");
+        assert!(took < Duration::from_secs(12), "took {took:?}");
+        let ps = std::process::Command::new("pgrep").args(["-f", &job]).output().unwrap();
+        assert!(ps.stdout.is_empty(), "no process of the job is left: {}", String::from_utf8_lossy(&ps.stdout));
+        assert!(!cfg.jobs_dir.join(&job).exists(), "job directory removed");
+        drop(reg);
+
+        // 3. A burst (about 300 KB at once): the guest skips ahead and says
+        // so, the build is not held up, the stored log is complete.
+        std::fs::write(src.join("Makefile"), "all:\n\t@for i in $$(seq 1 10000); do echo burst line number $$i of it; done; sleep 2\n\tcc -o hello hello.c\n").unwrap();
+        let job = uuid::Uuid::new_v4().to_string();
+        let reg = crate::live::register(&job);
+        let start = Instant::now();
+        let res = run_build(&cfg, &build(&job, &src, &env, &args)).expect("burst build");
+        let took = start.elapsed();
+        let b = reg.live().read_after(0, 100_000, 1 << 24);
+        let stored = root.join("stored.log");
+        std::fs::write(&stored, &res.guest_log).unwrap();
+        reg.live().compare_with_stored(&stored);
+        eprintln!("burst: {} log bytes, {} live lines, VM done after {took:?}", res.guest_log.len(), b.lines.len());
+        assert!(res.guest_log.contains("burst line number 10000 of it"));
+        assert!(b.lines.iter().any(|l| l.contains("not shown in the live view")), "{:?}", b.lines.first());
+        assert!(b.lines.iter().any(|l| l.starts_with("cc -o hello")), "the end of the log is shown");
+        assert!(!reg.live().matches_stored());
+        assert!(took < Duration::from_secs(8), "{took:?}");
+        drop(reg);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// End-to-end build in a real microVM (direct mode). Needs KVM and images:

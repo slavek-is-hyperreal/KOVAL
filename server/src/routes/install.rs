@@ -330,6 +330,7 @@ mod tests {
             artifacts_dir: PathBuf::from("/tmp/artifacts"),
             rate_limit_limit: 10,
             auth: Default::default(),
+            streams: Default::default(),
         };
 
         let router = Router::new()

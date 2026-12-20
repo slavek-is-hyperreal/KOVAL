@@ -505,6 +505,7 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         artifacts_dir: std::path::PathBuf::from("/nonexistent"),
         rate_limit_limit: 100,
         auth: settings(&idp, AuthMode::Both),
+        streams: Default::default(),
     };
     let app = Router::new()
         .route("/whoami", get(crate::routes::whoami::whoami_handler))
@@ -577,6 +578,7 @@ fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
         artifacts_dir: std::path::PathBuf::from("/nonexistent"),
         rate_limit_limit: 1000,
         auth: s,
+        streams: Default::default(),
     };
     let app = Router::new()
         .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))

@@ -41,6 +41,15 @@ impl BuildWorker {
         let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
             while let Some(job) = self.receiver.recv().await {
+                // A job cancelled while it waited in the queue never starts
+                // and does not wait for a build slot.
+                let still_queued = {
+                    let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+                    db::get_job_status(&conn, &job.id).ok().flatten().map(|s| s.status == "queued").unwrap_or(false)
+                };
+                if !still_queued {
+                    continue;
+                }
                 // Wait for a free build slot before starting the next job, so
                 // the number of simultaneous builds is bounded.
                 let permit = match slots.clone().acquire_owned().await {
@@ -76,13 +85,40 @@ pub fn process_job(
     job: Job,
     artifacts_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Registered before the job starts, so that a cancel request always finds
+    // a running job in the live registry.
+    let registration = crate::live::register(&job.id);
+    let live = registration.live().clone();
+    let job_id = job.id.clone();
+    let result = run_job(conn_mutex, job, artifacts_dir, &live);
+    if result.is_err() {
+        // An internal error must not leave the job `building` for ever.
+        let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", CANCELLED_MSG) };
+        let conn = conn_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        db::finish_job(&conn, &job_id, status, &Utc::now().to_rfc3339(), Some(msg))?;
+    }
+    // Tell readers whether the live lines are the start of the stored log.
+    live.compare_with_stored(&job_log_path(artifacts_dir, &job_id));
+    result
+}
+
+fn run_job(
+    conn_mutex: &Arc<Mutex<Connection>>,
+    job: Job,
+    artifacts_dir: &Path,
+    live: &Arc<crate::live::JobLive>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let now_str = Utc::now().to_rfc3339();
 
-    // 1. Transition state in DB: building
+    // 1. Transition state in DB: building. Only a job that is still queued
+    //    starts (it may have been cancelled).
     {
         let conn = conn_mutex.lock().unwrap();
-        db::update_job_status(&conn, &job.id, "building", Some(&now_str), None, None)?;
+        if !db::start_job(&conn, &job.id, &now_str)? {
+            return Ok(());
+        }
     }
+    live.set_phase("fetch");
 
     // Define temporary build path
     let build_dir = build_dir_for(&job.id);
@@ -91,17 +127,21 @@ pub fn process_job(
     let meta_dir = meta_dir_for(&job.id);
     cleanup_job_dirs(&build_dir, &meta_dir);
 
-    // Helper closure to fail the job and update DB
+    // Helper closure to fail the job and update DB. A job whose cancel was
+    // requested ends `cancelled` instead, whatever error stopped it.
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
         let finished_str = Utc::now().to_rfc3339();
         let webhooks = {
             let conn = conn_mutex.lock().unwrap();
             db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
         };
+        // The failure is final too: take the commit point, so that a cancel
+        // that comes later is refused (409) instead of answered 202.
+        let (status, msg) = if live.begin_commit() { ("failed", err_msg) } else { ("cancelled", CANCELLED_MSG) };
 
         {
             let conn = conn_mutex.lock().unwrap();
-            db::update_job_status(&conn, &job.id, "failed", None, Some(&finished_str), Some(err_msg))?;
+            db::finish_job(&conn, &job.id, status, &finished_str, Some(msg))?;
         }
 
         cleanup_job_dirs(&build_dir, &meta_dir);
@@ -109,7 +149,7 @@ pub fn process_job(
         // Trigger Webhook Delivery
         let payload = schema::WebhookPayload {
             job_id: job.id.clone(),
-            status: "failed".to_string(),
+            status: status.to_string(),
             finished_at: Some(finished_str),
             project: job.project.clone(),
             sha256: None,
@@ -137,6 +177,9 @@ pub fn process_job(
     if let Err(err) = validate_git_ref(&job.git_ref) {
         return fail_job(&err);
     }
+
+    // Cancel checkpoint: also stops between steps whose commands already ended.
+    let cancelled = || live.cancel_requested();
 
     // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
     let resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
@@ -182,6 +225,10 @@ pub fn process_job(
     };
 
     let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+    if cancelled() {
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("prepare");
 
     // Where untrusted code runs. Misconfiguration fails the job; there is
     // never a fallback from the VM to a host build.
@@ -430,6 +477,12 @@ pub fn process_job(
             // (and its artifact replaces the cache entry).
             let intact = std::fs::copy(&cached_path, &archive_path).is_ok() && archive_matches(&archive_path, &cached_sha);
             if intact {
+                // Point of no return: from here the job is signed and finishes.
+                if !live.begin_commit() {
+                    std::fs::remove_file(&archive_path).ok();
+                    return fail_job(CANCELLED_MSG);
+                }
+                live.set_phase("sign");
                 let file_size = archive_path.metadata()?.len();
                 if let Err(e) = attach_provenance(&archive_path, "cache_hit", cached_meta.as_deref()) {
                     return fail_job(&e);
@@ -448,6 +501,11 @@ pub fn process_job(
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(3600);
+
+    if cancelled() {
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("build");
 
     // 7. Build and package
     let archive_name = format!("{}.tar.gz", job.id);
@@ -510,6 +568,14 @@ pub fn process_job(
     // 8. Calculate SHA256 of the created artifact
     let sha256_hash = sha256_file(&archive_path)?;
     let file_size = archive_path.metadata()?.len();
+
+    // Point of no return: a cancel that came first wins (the artifact is
+    // removed, nothing is signed, cached or stored); later ones are refused.
+    if !live.begin_commit() {
+        std::fs::remove_file(&archive_path).ok();
+        return fail_job(CANCELLED_MSG);
+    }
+    live.set_phase("sign");
 
     // 8.5. Signed provenance (statement, log entry, bundle next to the archive).
     if let Err(e) = attach_provenance(&archive_path, "built", build_metadata.as_deref()) {
@@ -831,6 +897,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         } else {
             plan.can_apply().and_then(|_| {
                 let id = uuid::Uuid::new_v4().to_string();
+                begin_second_build(v.archive.parent().unwrap_or(Path::new(".")), &v.job.id);
                 let built = run(&id, true)?;
                 match swarog::scan_dir(&built.out_dir, flags) {
                     Ok(s) => Ok((built, s)),
@@ -995,11 +1062,22 @@ fn finish_vm_run(
         Ok(r) => r,
         Err(e) => {
             std::fs::remove_dir_all(&work).ok();
+            // No output disk (timeout, cancel, sandbox error): keep what the
+            // live view saw of this build, so it can still be read.
+            if let Some(live) = crate::live::current() {
+                let b = live.read_after(0, crate::live::RING_MAX_LINES, crate::live::RING_MAX_BYTES);
+                // In a second build the ring also holds the first one.
+                let own = if vm_id == v.job.id { 0 } else { b.lines.iter().rposition(|l| l == BUILD_2_HEADER).map_or(0, |i| i + 1) };
+                let mut text: String = b.lines[own..].iter().flat_map(|l| [l.as_str(), "\n"]).collect();
+                if !text.is_empty() || vm_id != v.job.id {
+                    text.push_str(&format!("[koval: the VM did not finish ({e}); this is the live console view of this build, not its full log]\n"));
+                    save_build_log(artifacts_dir, v, vm_id, &text);
+                }
+            }
             return Err(e);
         }
     };
-    let log_name = if vm_id == v.job.id { v.job.id.clone() } else { format!("{}.swarog", v.job.id) };
-    save_job_log(artifacts_dir, &log_name, &res.guest_log);
+    save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
     if res.guest_exit != Some(0) {
         std::fs::remove_dir_all(&work).ok();
         let code = if with_swarog && res.guest_log.contains("swarog: ") {
@@ -1067,6 +1145,9 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
     }
 }
 
+/// `error_msg` of a cancelled job.
+pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
+
 /// Returns (artifact path, sha256) of a finished cached build, if any.
 fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
     let job_id = db::get_cache_entry(conn, cache_key).ok()??;
@@ -1108,7 +1189,7 @@ fn finish_job_done(
         if let Some(key) = cache_key {
             db::insert_cache_entry(&conn, key, &job.id, &finished_str)?;
         }
-        db::update_job_status(&conn, &job.id, "done", None, Some(&finished_str), None)?;
+        db::finish_job(&conn, &job.id, "done", &finished_str, None)?;
     }
 
     let payload = schema::WebhookPayload {
@@ -1153,6 +1234,28 @@ const INHERITED_ENV: &[&str] = &[
     "NO_PROXY",
 ];
 
+/// Receives a command's stdout while it runs (instead of collecting it).
+pub type StdoutSink = Box<dyn FnMut(&[u8]) + Send>;
+
+/// How long a cancelled command gets after SIGTERM before the timeout path
+/// (SIGKILL to its process group) runs.
+const CANCEL_GRACE_SECS: u64 = 5;
+
+/// Called once when a command is cancelled or timed out.
+pub type StopHook = Box<dyn Fn() + Send>;
+
+/// SIGKILL to a whole process group (best effort).
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", "--", &format!("-{}", pid)])
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Error kind of a command stopped by a cancel request.
+pub const CANCELLED_KIND: std::io::ErrorKind = std::io::ErrorKind::Interrupted;
+
 pub fn run_with_timeout(
     program: &str,
     args: &[&str],
@@ -1160,8 +1263,36 @@ pub fn run_with_timeout(
     dir: &std::path::Path,
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
+    run_with_timeout_ex(program, args, envs, dir, timeout_secs, None, None)
+}
+
+/// Runs a command with a time limit. With `stdout_sink`, stdout is passed
+/// to the sink as it arrives (and drained to the end, so the child never
+/// blocks on a full pipe); the returned `stdout` is then empty.
+///
+/// On a worker thread that runs a job (`live::register`), a cancel request
+/// for that job stops the command: SIGTERM to the child, then after a grace
+/// period the same SIGKILL path as a timeout; what is left of its process
+/// group is killed in any case. The error then has kind [`CANCELLED_KIND`].
+///
+/// `on_stop` replaces the signals' effect for a command this user may not
+/// signal (the jail helper runs as root): it asks the command to stop by
+/// other means, and the function then waits until the command has ended.
+pub fn run_with_timeout_ex(
+    program: &str,
+    args: &[&str],
+    envs: &HashMap<String, String>,
+    dir: &std::path::Path,
+    timeout_secs: u64,
+    stdout_sink: Option<StdoutSink>,
+    on_stop: Option<StopHook>,
+) -> Result<std::process::Output, std::io::Error> {
     use tokio::io::AsyncReadExt;
 
+    let cancel = crate::live::current().map(|l| l.cancel_flag());
+    if cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+        return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+    }
     let execute = async {
         let mut cmd = tokio::process::Command::new(program);
         cmd.args(args).env_clear();
@@ -1189,7 +1320,20 @@ pub fn run_with_timeout(
         let mut stderr = child.stderr.take().expect("stderr is piped");
         let stdout_task = tokio::spawn(async move {
             let mut buf = Vec::new();
-            let _ = stdout.read_to_end(&mut buf).await;
+            match stdout_sink {
+                None => {
+                    let _ = stdout.read_to_end(&mut buf).await;
+                }
+                Some(mut sink) => {
+                    let mut chunk = vec![0u8; 16 * 1024];
+                    loop {
+                        match stdout.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => sink(&chunk[..n]),
+                        }
+                    }
+                }
+            }
             buf
         });
         let stderr_task = tokio::spawn(async move {
@@ -1198,7 +1342,50 @@ pub fn run_with_timeout(
             buf
         });
 
-        match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), child.wait()).await {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+        let cancelled = || cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+        let mut was_cancelled = false;
+        let waited = loop {
+            let step = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+            match tokio::time::timeout_at(step.min(deadline), child.wait()).await {
+                Ok(r) => break Ok(r),
+                Err(_) if tokio::time::Instant::now() >= deadline => break Err(()),
+                Err(_) if cancelled() => {
+                    was_cancelled = true;
+                    if let Some(stop) = &on_stop {
+                        stop();
+                        break Ok(child.wait().await);
+                    }
+                    let pid = child.id();
+                    #[cfg(unix)]
+                    if let Some(pid) = pid {
+                        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+                    }
+                    let grace = tokio::time::Instant::now() + std::time::Duration::from_secs(CANCEL_GRACE_SECS);
+                    match tokio::time::timeout_at(grace.min(deadline), child.wait()).await {
+                        Ok(r) => {
+                            // The command ended; its children may not have.
+                            if let Some(pid) = pid {
+                                kill_group(pid);
+                            }
+                            break Ok(r);
+                        }
+                        Err(_) => break Err(()),
+                    }
+                }
+                Err(_) => {}
+            }
+        };
+        if was_cancelled {
+            // Same draining as below, then report the cancel.
+            if let Ok(Ok(_)) = &waited {
+                let grace = std::time::Duration::from_secs(10);
+                let _ = tokio::time::timeout(grace, stdout_task).await;
+                let _ = tokio::time::timeout(grace, stderr_task).await;
+                return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+            }
+        }
+        match waited {
             Ok(Ok(status)) => {
                 // A leftover grandchild could keep the pipes open; do not wait forever.
                 let grace = std::time::Duration::from_secs(10);
@@ -1215,17 +1402,20 @@ pub fn run_with_timeout(
                 Ok(std::process::Output { status, stdout, stderr })
             }
             Ok(Err(e)) => Err(e),
-            Err(_) => {
-                #[cfg(unix)]
+            Err(()) => {
+                if let Some(stop) = &on_stop {
+                    stop();
+                }
                 if let Some(pid) = child.id() {
-                    let _ = std::process::Command::new("kill")
-                        .args(["-KILL", "--", &format!("-{}", pid)])
-                        .status();
+                    kill_group(pid);
                 }
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 stdout_task.abort();
                 stderr_task.abort();
+                if was_cancelled {
+                    return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
+                }
                 Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Build command timed out"))
             }
         }
@@ -1410,11 +1600,112 @@ pub fn job_log_path(artifacts_dir: &Path, job_id: &str) -> PathBuf {
     artifacts_dir.join(format!("{}.log", job_id))
 }
 
-/// Stores the full guest build log next to the job's artifact.
-fn save_job_log(artifacts_dir: &Path, job_id: &str, log: &str) {
-    let bytes = log.as_bytes();
-    let start = bytes.len().saturating_sub(MAX_JOB_LOG_BYTES);
-    std::fs::write(job_log_path(artifacts_dir, job_id), &bytes[start..]).ok();
+/// First line of a job log that holds two builds. A log of one build has no
+/// header.
+pub const BUILD_1_HEADER: &str = "[koval: build 1 of 2, without SWARog]";
+/// The line between the first build's log and the second's.
+pub const BUILD_2_HEADER: &str = "[koval: build 2 of 2, rebuilt with SWARog because the first one had instructions outside the target]";
+
+/// The last `max` bytes of a log, from the start of a line where possible.
+fn log_tail(log: &str, max: usize) -> &str {
+    if log.len() <= max {
+        return log;
+    }
+    let mut start = log.len() - max;
+    while !log.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = &log[start..];
+    match tail.find('\n') {
+        Some(i) if i + 1 < tail.len() => &tail[i + 1..],
+        _ => tail,
+    }
+}
+
+/// One job log of two builds, at most [`MAX_JOB_LOG_BYTES`]. The second
+/// build is the one that decides, so it keeps its end first; the first build
+/// gets the room that is left and also loses its start, not its end.
+fn join_build_logs(first: &str, second: &str) -> String {
+    const CUT: &str = "[koval: the start of this build's log was cut]\n";
+    let fixed = BUILD_1_HEADER.len() + BUILD_2_HEADER.len() + 3 + 2 * CUT.len();
+    let room = MAX_JOB_LOG_BYTES - fixed;
+    let s = log_tail(second, room);
+    let f = log_tail(first, room - s.len());
+    let mut out = String::with_capacity(fixed + f.len() + s.len());
+    out.push_str(BUILD_1_HEADER);
+    out.push('\n');
+    if f.len() < first.len() {
+        out.push_str(CUT);
+    }
+    out.push_str(f);
+    if !f.is_empty() && !f.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(BUILD_2_HEADER);
+    out.push('\n');
+    if s.len() < second.len() {
+        out.push_str(CUT);
+    }
+    out.push_str(s);
+    out
+}
+
+/// Replaces a job's log in one step, so a reader never sees half of it.
+fn write_job_log(artifacts_dir: &Path, job_id: &str, log: &str) {
+    let path = job_log_path(artifacts_dir, job_id);
+    let tmp = artifacts_dir.join(format!("{}.log.tmp", job_id));
+    if let Err(e) = std::fs::write(&tmp, log).and_then(|_| std::fs::rename(&tmp, &path)) {
+        eprintln!("Job {}: cannot store the build log: {}", job_id, e);
+    }
+}
+
+/// The first build needs a rebuild: its log gets a header, and the live
+/// view starts again with the same lines, so that both stay the same text.
+fn begin_second_build(artifacts_dir: &Path, job_id: &str) {
+    let first = std::fs::read(job_log_path(artifacts_dir, job_id)).unwrap_or_default();
+    let both = join_build_logs(&String::from_utf8_lossy(&first), "");
+    write_job_log(artifacts_dir, job_id, &both);
+    if let Some(live) = crate::live::current() {
+        live.restart_with(both.as_bytes());
+        live.set_phase("rebuild");
+    }
+}
+
+/// Stores the guest log of one build in the job's log: the first build alone,
+/// the second after the first (`begin_second_build` wrote the headers).
+fn save_build_log(artifacts_dir: &Path, v: &VmJob, vm_id: &str, log: &str) {
+    if vm_id == v.job.id {
+        write_job_log(artifacts_dir, &v.job.id, log_tail(log, MAX_JOB_LOG_BYTES));
+        return;
+    }
+    let stored = std::fs::read(job_log_path(artifacts_dir, &v.job.id)).unwrap_or_default();
+    let stored = String::from_utf8_lossy(&stored);
+    // Server-written: header 1, the first log, header 2 at the very end.
+    let first = stored.strip_prefix(BUILD_1_HEADER).and_then(|s| s.strip_prefix('\n')).unwrap_or(&stored);
+    let first = first.strip_suffix('\n').and_then(|s| s.strip_suffix(BUILD_2_HEADER)).unwrap_or(first);
+    write_job_log(artifacts_dir, &v.job.id, &join_build_logs(first, log));
+}
+
+/// Servers before 2026-12-20 stored the log of a rebuild as
+/// `<job>.swarog.log`, which no endpoint returned and nothing removed. Puts
+/// each of them into its job's log and removes it. Returns how many.
+pub fn merge_old_rebuild_logs(artifacts_dir: &Path) -> usize {
+    let mut n = 0;
+    for e in std::fs::read_dir(artifacts_dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_suffix(".swarog.log").filter(|id| crate::routes::log::is_job_id(id)) else { continue };
+        let read = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).to_string());
+        let Ok(second) = read(&e.path()) else { continue };
+        let first = read(&job_log_path(artifacts_dir, id)).unwrap_or_default();
+        // Already merged by a run that stopped before the removal.
+        if !first.starts_with(BUILD_1_HEADER) {
+            write_job_log(artifacts_dir, id, &join_build_logs(&first, &second));
+        }
+        if read(&job_log_path(artifacts_dir, id)).is_ok_and(|s| s.starts_with(BUILD_1_HEADER)) && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
@@ -1452,6 +1743,118 @@ pub fn validate_project_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A job built twice (plain, then with SWARog) whose second build fails
+    /// its time-travel test: the error says "See the job log", so the job log
+    /// must hold both builds in order.
+    #[test]
+    fn test_job_log_holds_both_builds_when_the_second_fails() {
+        use crate::swarog::{Enable, Plan, PluginIdentity, Policy};
+        let root = std::env::temp_dir().join(format!("koval_two_builds_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("jobs")).unwrap();
+        // Two programs: one with an AVX2 instruction, one without.
+        for (name, body) in [("dirty", "__asm__ volatile(\"vpaddd %ymm1, %ymm2, %ymm3\");"), ("clean", "")] {
+            let c = root.join(format!("{name}.c"));
+            std::fs::write(&c, format!("int main(void) {{ {body} return 0; }}\n")).unwrap();
+            let s = Command::new("gcc").arg("-o").arg(root.join(name)).arg(&c).status().expect("gcc");
+            assert!(s.success());
+        }
+        let env = |k: &str| (k == "KOVAL_SANDBOX").then(|| "host-unsafe-dev".to_string());
+        let mut cfg = crate::sandbox::Config::from_lookup(env).unwrap();
+        cfg.jobs_dir = root.join("jobs");
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = ["sse", "sse2", "cx16", "popcnt"].iter().map(|s| s.to_string()).collect();
+        let job = Job {
+            id: uuid::Uuid::new_v4().to_string(), token_id: 1, project: "https://example.invalid/p".into(), git_ref: "main".into(), hardware,
+            binary: None, package: None, target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None,
+        };
+        let plan = Plan {
+            policy: Policy { enable: Enable::Auto, ..Default::default() },
+            scan: true,
+            first_with_swarog: false,
+            features: vec!["+sse2".into()],
+            compiler_overridden: None,
+            plugin: Some(PluginIdentity {
+                swarog_version: "t".into(), commit: "t".into(), llvm_version: "19".into(), plugin_path: "/p".into(),
+                plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
+            }),
+        };
+        let tt = crate::timetravel::parse_policy("[time_travel]\nrun = [\"prog\"]\n").unwrap().unwrap();
+        let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("p".into()));
+        let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
+        let v = VmJob {
+            job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
+            c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], source_date_epoch: "1", pgo_merged: None,
+            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt),
+        };
+        // The VM's part: live lines, the returned program and its log.
+        let run = |vm_id: &str, with_swarog: bool| {
+            let (prog, log) = if with_swarog { ("clean", "second one\nsecond two\n") } else { ("dirty", "first one\nfirst two\n") };
+            if let Some(l) = crate::live::current() {
+                l.push_bytes(log.as_bytes());
+            }
+            let out_dir = cfg.jobs_dir.join(vm_id).with_extension("work").join("out");
+            std::fs::create_dir_all(&out_dir).unwrap();
+            std::fs::copy(root.join(prog), out_dir.join("prog")).unwrap();
+            finish_vm_run(&cfg, &v, vm_id, with_swarog, Ok(crate::sandbox::VmResult { out_dir, guest_exit: Some(0), guest_log: log.to_string() }), "build")
+        };
+        let reg = crate::live::register(&job.id);
+        let Err(err) = build_checked(&v, &run) else { panic!("no time-travel results: the job must fail") };
+        assert!(err.contains("See the job log"), "{err}");
+        let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap();
+        assert_eq!(
+            log,
+            "[koval: build 1 of 2, without SWARog]\nfirst one\nfirst two\n\
+             [koval: build 2 of 2, rebuilt with SWARog because the first one had instructions outside the target]\nsecond one\nsecond two\n"
+        );
+        assert!(!root.join(format!("{}.swarog.log", job.id)).exists());
+        // The live view has the same lines with the same numbers.
+        let live = reg.live();
+        assert_eq!(live.read_after(0, 100, 1 << 20).lines, log.lines().collect::<Vec<_>>());
+        live.compare_with_stored(&job_log_path(&root, &job.id));
+        assert!(live.matches_stored());
+        drop(reg);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_joined_log_never_loses_the_end_of_the_second_build() {
+        let big = |tag: &str, n: usize| (0..n).map(|i| format!("{tag} line {i:08}\n")).collect::<String>();
+        let (f, s) = (big("first", 400_000), big("second", 200_000)); // 8.0 MB and 4.2 MB
+        let j = join_build_logs(&f, &s);
+        assert!(j.len() <= MAX_JOB_LOG_BYTES && j.len() > MAX_JOB_LOG_BYTES - 200, "{}", j.len());
+        assert!(j.ends_with(&s), "the whole second build is kept");
+        assert!(j.starts_with(&format!("{BUILD_1_HEADER}\n[koval: the start of this build's log was cut]\nfirst line ")));
+        assert!(j.contains(&format!("first line 00399999\n{BUILD_2_HEADER}\nsecond line 00000000\n")));
+        // A second build larger than the cap: its end is kept.
+        let j = join_build_logs("first\n", &big("second", 500_000));
+        assert!(j.len() <= MAX_JOB_LOG_BYTES);
+        assert!(j.ends_with("second line 00499999\n") && j.starts_with(BUILD_1_HEADER) && j.contains(BUILD_2_HEADER));
+        assert_eq!(log_tail("a\n\u{17c}\u{17c}\u{17c}\nend\n", 8), "end\n");
+    }
+
+    #[test]
+    fn test_old_rebuild_logs_are_merged_and_removed() {
+        let dir = std::env::temp_dir().join(format!("koval_old_logs_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids: Vec<String> = (0..2).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        std::fs::write(job_log_path(&dir, &ids[0]), "one").unwrap();
+        for id in &ids {
+            std::fs::write(dir.join(format!("{id}.swarog.log")), "two\n").unwrap();
+        }
+        std::fs::write(dir.join("notes.swarog.log"), "not a job").unwrap();
+        assert_eq!(merge_old_rebuild_logs(&dir), 2);
+        let read = |id: &str| std::fs::read_to_string(job_log_path(&dir, id)).unwrap();
+        assert_eq!(read(&ids[0]), format!("{BUILD_1_HEADER}\none\n{BUILD_2_HEADER}\ntwo\n"));
+        assert_eq!(read(&ids[1]), format!("{BUILD_1_HEADER}\n{BUILD_2_HEADER}\ntwo\n"));
+        // An interrupted merge: the log is merged already, the file is only removed.
+        std::fs::write(dir.join(format!("{}.swarog.log", ids[0])), "two\n").unwrap();
+        assert_eq!(merge_old_rebuild_logs(&dir), 1);
+        assert_eq!(read(&ids[0]).matches("two").count(), 1);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".swarog.log")).collect();
+        assert_eq!(left.len(), 1, "only the file that is no job's");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn test_git_ref_validation() {

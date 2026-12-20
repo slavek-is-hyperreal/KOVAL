@@ -81,7 +81,7 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 An embedded SQLite database (`KOVAL_DB`):
 
 1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
-2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), selection, `cmake_args`, error text, artifact path.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), selection, `cmake_args`, error text, artifact path.
 3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
@@ -102,7 +102,7 @@ The cache key is the SHA-256 of canonical JSON over the backend, toolchain versi
 
 ## Webhooks
 
-After a job becomes `done` or `failed`, the worker sends an HMAC-signed `POST` (signature over `timestamp.body`, `X-Koval-Timestamp`) to the principal's webhooks. Destinations must be `https`, are checked against loopback, private and metadata ranges after DNS resolution, the connection is pinned to the checked address, and redirects are not followed.
+After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-signed `POST` (signature over `timestamp.body`, `X-Koval-Timestamp`) to the principal's webhooks. Destinations must be `https`, are checked against loopback, private and metadata ranges after DNS resolution, the connection is pinned to the checked address, and redirects are not followed.
 
 ---
 

@@ -21,11 +21,25 @@ pub const SLOW_DOWN_STEP_S: u64 = 5;
 /// A cached access token is refreshed this long before it expires.
 const EXPIRY_MARGIN_S: u64 = 30;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OidcSettings {
     pub issuer: String,
     pub client_id: String,
     pub scope: String,
+    /// Only for confidential clients (the panel's App Server); sent to the
+    /// identity provider and nowhere else.
+    pub client_secret: Option<String>,
+}
+
+impl std::fmt::Debug for OidcSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcSettings")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("scope", &self.scope)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl OidcSettings {
@@ -36,7 +50,7 @@ impl OidcSettings {
 
     /// Settings for an already validated issuer URL.
     pub fn for_issuer(issuer: &str) -> Self {
-        OidcSettings { issuer: issuer.trim_end_matches('/').to_string(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into() }
+        OidcSettings { issuer: issuer.trim_end_matches('/').to_string(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into(), client_secret: None }
     }
 
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
@@ -44,7 +58,7 @@ impl OidcSettings {
         if issuer.is_empty() {
             return None;
         }
-        Some(OidcSettings { issuer, client_id: CLI_CLIENT_ID.into(), scope: "openid".into() })
+        Some(OidcSettings { issuer, client_id: CLI_CLIENT_ID.into(), scope: "openid".into(), client_secret: None })
     }
 }
 
@@ -177,8 +191,17 @@ enum TokenReply {
     Err(OAuthError),
 }
 
-fn post_form(http: &Client, url: &str, form: &[(&str, &str)]) -> Result<TokenReply, KovalError> {
-    let resp = http.post(url).form(form).send().map_err(net)?;
+/// The form fields that identify the client, with the secret of a confidential one.
+fn client_fields(s: &OidcSettings) -> Vec<(&str, &str)> {
+    let mut v = vec![("client_id", s.client_id.as_str())];
+    if let Some(secret) = &s.client_secret {
+        v.push(("client_secret", secret.as_str()));
+    }
+    v
+}
+
+fn post_form(http: &Client, s: &OidcSettings, url: &str, form: &[(&str, &str)]) -> Result<TokenReply, KovalError> {
+    let resp = http.post(url).form(&[form, &client_fields(s)].concat()).send().map_err(net)?;
     let status = resp.status();
     let body = resp.text().map_err(net)?;
     if status.is_success() {
@@ -232,7 +255,7 @@ pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<Dev
     let challenge = pkce_challenge(&verifier);
     let resp = http
         .post(&url)
-        .form(&[("client_id", s.client_id.as_str()), ("scope", s.scope.as_str()), ("code_challenge", challenge.as_str()), ("code_challenge_method", "S256")])
+        .form(&[client_fields(s), vec![("scope", s.scope.as_str()), ("code_challenge", challenge.as_str()), ("code_challenge_method", "S256")]].concat())
         .send()
         .map_err(net)?;
     let status = resp.status();
@@ -253,6 +276,32 @@ pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<Dev
     })
 }
 
+/// Answer to one poll of the token endpoint.
+#[derive(Debug)]
+pub enum DevicePoll {
+    /// Not approved yet: ask again after the interval.
+    Pending,
+    /// Not approved yet, and the interval must grow by [`SLOW_DOWN_STEP_S`].
+    SlowDown,
+    Approved(StoredSession),
+}
+
+/// Asks the token endpoint once. A denied or expired login is an error. For
+/// callers that wait in their own way (the panel's async sessions).
+pub fn poll_device_once(http: &Client, s: &OidcSettings, token_endpoint: &str, a: &DeviceAuthorization) -> Result<DevicePoll, KovalError> {
+    let form = [("grant_type", DEVICE_GRANT), ("device_code", a.device_code.as_str()), ("code_verifier", a.code_verifier.as_str())];
+    match post_form(http, s, token_endpoint, &form)? {
+        TokenReply::Ok(t) => session_from(s, t, None).map(DevicePoll::Approved),
+        TokenReply::Err(e) => match e.error.as_str() {
+            "authorization_pending" => Ok(DevicePoll::Pending),
+            "slow_down" => Ok(DevicePoll::SlowDown),
+            "access_denied" => Err(err(ErrorCode::AccessDenied, "the login was denied")),
+            "expired_token" => Err(err(ErrorCode::DeviceCodeExpired, "the login code expired before it was approved")),
+            _ => Err(err(ErrorCode::AccessDenied, format!("login failed: {}", describe(&e)))),
+        },
+    }
+}
+
 /// Step 2: polls until the user approves, denies, or the code expires.
 /// `sleep` is injected so tests do not wait; elapsed time is the sum of the
 /// sleeps. `authorization_pending` continues, `slow_down` adds 5 s.
@@ -268,20 +317,10 @@ pub fn poll_device_token(
     loop {
         sleep(Duration::from_secs(interval));
         elapsed += interval;
-        let reply = post_form(
-            http,
-            &d.token_endpoint,
-            &[("grant_type", DEVICE_GRANT), ("device_code", &a.device_code), ("client_id", &s.client_id), ("code_verifier", &a.code_verifier)],
-        )?;
-        match reply {
-            TokenReply::Ok(t) => return session_from(s, t, None),
-            TokenReply::Err(e) => match e.error.as_str() {
-                "authorization_pending" => {}
-                "slow_down" => interval += SLOW_DOWN_STEP_S,
-                "access_denied" => return Err(err(ErrorCode::AccessDenied, "the login was denied")),
-                "expired_token" => return Err(err(ErrorCode::DeviceCodeExpired, "the login code expired before it was approved")),
-                _ => return Err(err(ErrorCode::AccessDenied, format!("login failed: {}", describe(&e)))),
-            },
+        match poll_device_once(http, s, &d.token_endpoint, a)? {
+            DevicePoll::Approved(session) => return Ok(session),
+            DevicePoll::Pending => {}
+            DevicePoll::SlowDown => interval += SLOW_DOWN_STEP_S,
         }
         if elapsed >= a.expires_in {
             return Err(err(ErrorCode::DeviceCodeExpired, "the login code expired before it was approved"));
@@ -312,24 +351,42 @@ pub fn access_token_from_session(http: &Client, s: &OidcSettings, path: &Path) -
     if sess.issuer != s.issuer || sess.client_id != s.client_id {
         return Ok(None);
     }
-    if let Some(t) = &sess.access_token {
-        if sess.access_expires_at > now_unix() + EXPIRY_MARGIN_S {
-            return Ok(Some(t.clone()));
-        }
+    if let Some(t) = fresh_access_token(&sess) {
+        return Ok(Some(t.to_string()));
     }
+    sess = refresh_session(http, s, &sess)?;
+    save_session(path, &sess)?;
+    Ok(sess.access_token)
+}
+
+/// A new access token (and the rotated refresh token) for `sess`. A session
+/// the provider no longer accepts yields `KV-A0011`.
+pub fn refresh_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> Result<StoredSession, KovalError> {
     let d = discover(http, &s.issuer)?;
-    let reply = post_form(http, &d.token_endpoint, &[("grant_type", "refresh_token"), ("refresh_token", &sess.refresh_token), ("client_id", &s.client_id)])?;
-    match reply {
-        TokenReply::Ok(t) => {
-            sess = session_from(s, t, Some(&sess.refresh_token))?;
-            let tok = sess.access_token.clone();
-            save_session(path, &sess)?;
-            Ok(tok)
-        }
+    match post_form(http, s, &d.token_endpoint, &[("grant_type", "refresh_token"), ("refresh_token", &sess.refresh_token)])? {
+        TokenReply::Ok(t) => session_from(s, t, Some(&sess.refresh_token)),
         TokenReply::Err(e) if e.error == "invalid_grant" => {
             Err(err(ErrorCode::LoginRequired, "the stored login expired or was revoked").with_hint("Run: koval login"))
         }
         TokenReply::Err(e) => Err(err(ErrorCode::Infra, format!("token refresh failed: {}", describe(&e)))),
+    }
+}
+
+/// The session's access token, unless it is about to expire.
+pub fn fresh_access_token(sess: &StoredSession) -> Option<&str> {
+    sess.access_token.as_deref().filter(|_| sess.access_expires_at > now_unix() + EXPIRY_MARGIN_S)
+}
+
+/// Revokes the refresh token at the provider.
+pub fn revoke_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> Result<(), KovalError> {
+    let d = discover(http, &s.issuer)?;
+    let url = d.revocation_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, "the identity provider has no revocation endpoint"))?;
+    let form = [client_fields(s), vec![("token", sess.refresh_token.as_str()), ("token_type_hint", "refresh_token")]].concat();
+    let resp = http.post(&url).form(&form).send().map_err(net)?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(err(ErrorCode::Infra, format!("revocation failed: HTTP {}", resp.status().as_u16())))
     }
 }
 
@@ -338,20 +395,7 @@ pub fn access_token_from_session(http: &Client, s: &OidcSettings, path: &Path) -
 /// provider cannot be reached; that case is reported as an error afterwards.
 pub fn logout(http: &Client, s: &OidcSettings, path: &Path) -> Result<bool, KovalError> {
     let Some(sess) = load_session(path) else { return Ok(false) };
-    let revoke = (|| -> Result<(), KovalError> {
-        let d = discover(http, &s.issuer)?;
-        let url = d.revocation_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, "the identity provider has no revocation endpoint"))?;
-        let resp = http
-            .post(&url)
-            .form(&[("token", sess.refresh_token.as_str()), ("token_type_hint", "refresh_token"), ("client_id", s.client_id.as_str())])
-            .send()
-            .map_err(net)?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(err(ErrorCode::Infra, format!("revocation failed: HTTP {}", resp.status().as_u16())))
-        }
-    })();
+    let revoke = revoke_session(http, s, &sess);
     std::fs::remove_file(path).map_err(|e| err(ErrorCode::LocalIo, format!("cannot delete session file: {e}")))?;
     revoke.map(|_| true).map_err(|e| KovalError::new(e.code, format!("local session removed, but the server-side revoke failed: {}", e.message)))
 }
@@ -366,8 +410,9 @@ pub struct CachedAccess {
 /// Fetches an access token with client credentials. The secret was read from a
 /// file by the caller; it is sent only in the POST body.
 pub fn client_credentials(http: &Client, issuer: &str, client_id: &str, secret: &str) -> Result<CachedAccess, KovalError> {
+    let s = OidcSettings { issuer: issuer.into(), client_id: client_id.into(), scope: String::new(), client_secret: Some(secret.into()) };
     let d = discover(http, issuer)?;
-    match post_form(http, &d.token_endpoint, &[("grant_type", "client_credentials"), ("client_id", client_id), ("client_secret", secret)])? {
+    match post_form(http, &s, &d.token_endpoint, &[("grant_type", "client_credentials")])? {
         TokenReply::Ok(t) => Ok(CachedAccess { token: t.access_token, expires_at: now_unix() + t.expires_in.unwrap_or(60) }),
         TokenReply::Err(e) => Err(err(ErrorCode::Unauthorized, format!("client credentials rejected: {}", describe(&e)))),
     }
@@ -463,7 +508,7 @@ mod tests {
     }
 
     fn settings(m: &Mock) -> OidcSettings {
-        OidcSettings { issuer: m.base.clone(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into() }
+        OidcSettings { issuer: m.base.clone(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into(), client_secret: None }
     }
 
     fn tmpdir(tag: &str) -> PathBuf {
@@ -660,5 +705,29 @@ mod tests {
         let s = OidcSettings::from_lookup(&|k| (k == "KOVAL_OIDC_ISSUER").then(|| "http://127.0.0.1:8180/realms/koval/".to_string())).unwrap();
         assert_eq!(s.issuer, "http://127.0.0.1:8180/realms/koval");
         assert_eq!(s.client_id, "koval-cli");
+    }
+
+    #[test]
+    fn confidential_client_sends_its_secret_and_never_prints_it() {
+        let m = Mock::start(Box::new(|base, path, _b, _n| match path {
+            "/.well-known/openid-configuration" => (200, disc(base)),
+            "/token" => (200, r#"{"access_token":"at2","refresh_token":"rt2","expires_in":300}"#.into()),
+            "/revoke" => (200, "{}".into()),
+            _ => (404, "{}".into()),
+        }));
+        let s = OidcSettings { client_id: "koval-panel".into(), client_secret: Some("s3cret".into()), ..settings(&m) };
+        assert!(!format!("{s:?}").contains("s3cret"));
+        let http = http_client().unwrap();
+        let old = StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt1".into(), access_token: None, access_expires_at: 0 };
+        assert_eq!(fresh_access_token(&old), None);
+        let new = refresh_session(&http, &s, &old).unwrap();
+        assert_eq!((new.refresh_token.as_str(), fresh_access_token(&new)), ("rt2", Some("at2")));
+        revoke_session(&http, &s, &new).unwrap();
+        for (path, refresh) in [("/token", ("refresh_token", "rt1")), ("/revoke", ("token", "rt2"))] {
+            let b = &m.hits(path)[0];
+            assert_eq!(form(b, "client_secret").as_deref(), Some("s3cret"), "{path}");
+            assert_eq!(form(b, "client_id").as_deref(), Some("koval-panel"), "{path}");
+            assert_eq!(form(b, refresh.0).as_deref(), Some(refresh.1), "{path}");
+        }
     }
 }

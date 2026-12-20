@@ -1019,6 +1019,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "koval-panel"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "koval-core",
+ "reqwest",
+ "schema",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "koval-provenance"
 version = "0.1.0"
 dependencies = [
@@ -1614,6 +1627,7 @@ dependencies = [
  "base64 0.22.1",
  "bcrypt",
  "chrono",
+ "futures-util",
  "hmac",
  "iced-x86",
  "jsonwebtoken",
