@@ -6,7 +6,7 @@
 #  1. keep +sse4.1/+popcnt (hidden pass option) -> the ISA check must FAIL
 #  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
 #  ...
-#  36-40. rounding and half conversions
+#  36-41. rounding and half conversions
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 #  27, 34, 35. change the bitcode helpers or how they are linked -> the fp and helpers tests must FAIL
@@ -297,6 +297,8 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "half snan" '^(ph2ps(256)?|sh2ss|h2d)_' '^ph2ps_rc0$' -swarog-debug-fp-mutation=7
   echo "== mutation 39: float to half ignores MXCSR.DAZ"
   expect_fmut "half daz" '^(f2h(_v[48])?|h_ops)_(daz|dazftz|all)$' '^f2h_all$' -swarog-debug-fp-mutation=8
+  echo "== mutation 41: half to float gives -0 for a +0 half when MXCSR.RC rounds down (0.5 - 0.5)"
+  expect_fmut "half zero sign" '^(ph2ps(256)?|sh2ss|h2d|h_ops)_rc1$' '^ph2ps_rc1$' -swarog-debug-fp-mutation=9
   echo "== mutation 40: the rules for floor & co. / half removed: library calls appear"
   $CLANG -O2 -mavx -mf16c -c "$HERE/round_equiv.c" -o rnm.native.o
   new_syms() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" rnm.ll -o rns.bc 2> /dev/null &&
@@ -306,7 +308,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
     else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
   done
-else echo "== mutations 19-30, 34-38 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+else echo "== mutations 19-30, 36-41 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
