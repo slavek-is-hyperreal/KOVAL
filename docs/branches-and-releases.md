@@ -1,0 +1,47 @@
+# Branches, versions and releases
+
+Owner's decision, 2026-12-21.
+
+## Branches
+
+| Branch | What goes there | Who moves it |
+|---|---|---|
+| `dev` | continuous work: every merged feature, fix and doc | developers and agents, after their own tests |
+| `test` | a state of `dev` proposed for `main` | a developer or agent pushes a commit of `dev` |
+| `main` | only commits that passed every required check on `test` | the `promote` workflow, never a person directly |
+
+A push to `test` runs every required workflow (`docs`, `rust`, `supply-chain`, `swarog`,
+`doctor-action`). When all of them succeeded for that commit, `promote` moves `main` to it:
+fast-forward only, never a merge commit or a force push. If `main` is not an ancestor of the commit,
+nothing moves and a person has to look. `kvm-probe` is informational and not required.
+
+The SWARog tests with Intel SDE and the Firecracker VM tests cannot run on GitHub's runners; they
+run on the build host before a commit is pushed to `test`, and their results are named in the commit
+or merge message.
+
+## Versions
+
+Semantic versioning, `v0.MINOR.PATCH` until KOVAL is declared stable (`v1.0.0`):
+
+- MINOR: new features, or changes that break something (allowed before 1.0; every breaking change
+  is written in the release notes);
+- PATCH: only bug and security fixes;
+- release candidates: `v0.2.0-rc.1`.
+
+| Part | Version |
+|---|---|
+| Server, `koval` CLI, `koval-core`, panel, `swarog doctor`, provenance (the Cargo workspace) | one shared version, tag `vX.Y.Z` |
+| SWARog (the pass plugin, usable without KOVAL) | its own version (`SWAROG_VERSION` in `swarog/lib/SWARogLower.cpp`), tag `swarog-vX.Y.Z` |
+| GitHub Action `action/doctor` | the repository tag, plus a moving major tag `v0`; users should pin by commit SHA |
+| Contracts: API JSON (`"schema": N`), hardware profile (KHP vN), rule files (`.automagicon` vN), error codes | their own numbers; a change of a contract is always a new MINOR of the whole, named in the notes |
+| Guest images and kernel | the commit they were built from, as today; the release notes list them with checksums |
+
+## Releases
+
+1. Releases are made only from `main`, and a release (tag) needs the owner's approval.
+2. `CHANGELOG.md` in the "Keep a Changelog" style: Added, Changed, Fixed, Security.
+3. The version in the code (`Cargo.toml`, `SWAROG_VERSION`) changes in the same commit as the
+   CHANGELOG entry.
+4. The tag is signed; the GitHub release carries the notes and the checksums of the published files.
+
+First releases (planned after the next batch deployment): KOVAL `v0.1.0`, SWARog `0.6.0`.

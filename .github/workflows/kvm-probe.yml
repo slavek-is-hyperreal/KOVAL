@@ -1,7 +1,7 @@
 name: kvm-probe
 on:
   push:
-    branches: [dev]
+    branches: [dev, test]
   pull_request:
     branches: [main]
 permissions:

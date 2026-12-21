@@ -8,6 +8,13 @@ Status words: **done** is implemented and tested; **next** is what should exist 
 
 ## Decisions in force
 
+**Branches and versions** (2026-12-21): `dev` for continuous work, `test` for
+a state proposed for `main`, `main` moved only by the `promote` workflow when
+every required check passed on `test` (fast-forward only). Semantic
+versioning `v0.MINOR.PATCH` with one version for the KOVAL workspace and its
+own for SWARog; contracts keep their own numbers; releases from `main` only,
+with the owner's approval (`branches-and-releases.md`).
+
 **Pledge (2026-12-18): Koval's core, SWARog and every item of this roadmap
 stay under the MIT licence, permanently. The licence of the core will not be
 changed. Paid offerings, if any, are services around the open code

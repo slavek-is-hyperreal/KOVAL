@@ -1,0 +1,49 @@
+name: promote
+# Branch model (docs/branches-and-releases.md): a push to `test` runs every required workflow; when all of
+# them succeeded for that commit, `main` moves to it (fast-forward only, never a merge or a force push).
+on:
+  workflow_run:
+    workflows: [docs, rust, supply-chain, swarog, doctor-action]
+    types: [completed]
+    branches: [test]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: promote
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every required workflow passed for this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          required="docs rust supply-chain swarog doctor-action"
+          runs=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&branch=test&event=push&per_page=100")
+          for w in $required; do
+            c=$(jq -r --arg w "$w" '[.workflow_runs[] | select(.name == $w)] | sort_by(.run_attempt) | last | .conclusion // "missing"' <<<"$runs")
+            echo "$w: $c"
+            [ "$c" = success ] || { echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.ready == 'true'
+        with:
+          fetch-depth: 0
+      - name: Move main to the tested commit (fast-forward only)
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor origin/main "$SHA" || { echo "::error::main is not an ancestor of $SHA; a person has to look"; exit 1; }
+          git push origin "$SHA:refs/heads/main"
+          echo "main -> $SHA" >> "$GITHUB_STEP_SUMMARY"
