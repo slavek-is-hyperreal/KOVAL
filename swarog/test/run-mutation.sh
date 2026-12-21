@@ -7,6 +7,7 @@
 #  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
 #  ...
 #  36-41. rounding and half conversions
+#  50-53. f32 FMA fast path, permd/permps on AVX
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 #  60-62. the loop-free clmul helper (hole mask, high-half reversal, Karatsuba)
@@ -309,6 +310,10 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma odd step" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=8
   echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
+  echo "== mutation 50: f32 FMA fast path without the midpoint test (double rounding at float ties)"
+  expect_fmut "fma fast midpoint" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=9
+  echo "== mutation 51: f32 FMA fast path also for denormal results (double rounding on the denormal grid)"
+  expect_fmut "fma fast denormal" "$FMAT32" '^fmadd_ps256$' -swarog-debug-fma-mutation=10
   # rounding and half <-> float (round_equiv.c), same method
   FPN=rnm
   $CLANG -O2 -mavx -mf16c "$HERE/round_equiv.c" -o rnm.oracle &&
@@ -325,6 +330,25 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "half daz" '^(f2h(_v[48])?|h_ops)_(daz|dazftz|all)$' '^f2h_all$' -swarog-debug-fp-mutation=8
   echo "== mutation 41: half to float gives -0 for a +0 half when MXCSR.RC rounds down (0.5 - 0.5)"
   expect_fmut "half zero sign" '^(ph2ps(256)?|sh2ss|h2d|h_ops)_rc1$' '^ph2ps_rc1$' -swarog-debug-fp-mutation=9
+  # permd/permps on AVX (Ivy Bridge): swarog_equiv.c lowered for ivybridge, run on SDE -ivb
+  ITERS_P=2000
+  $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P "$HERE/swarog_equiv.c" -o pvm.oracle &&
+  prlimit --core=0 "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
+  $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P -S -emit-llvm "$HERE/swarog_equiv.c" -o pvm.ll
+  mutate_ivb() {
+    SWAROG_TARGET_CPU=ivybridge $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
+    $CLANG -O2 pvm.bc -o pvm.bin -lm 2> /dev/null || return 2
+    prlimit --core=0 "$SDE" -ivb -- ./pvm.bin > pvm.out 2>/dev/null
+    DIFFS=$(diff pvm.oracle.out pvm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s pvm.out ] && [ -z "$DIFFS" ] && cmp -s pvm.oracle.out pvm.out
+  }
+  if mutate_ivb; then echo "permd control: ivybridge lowering equals the oracle (ok)"; else echo "permd control FAILED: $DIFFS"; fail=1; fi
+  for pm in "52 1 index bit 3 instead of bit 2" "53 2 the 128-bit halves swapped"; do
+    set -- $pm; echo "== mutation $1: permd/permps on AVX: ${pm#* * }"
+    if mutate_ivb -swarog-debug-perm-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
+    elif [ "$DIFFS" = "permd permps " ]; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  done
   echo "== mutation 40: the rules for floor & co. / half removed: library calls appear"
   $CLANG -O2 -mavx -mf16c -c "$HERE/round_equiv.c" -o rnm.native.o
   new_syms() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" rnm.ll -o rns.bc 2> /dev/null &&
@@ -334,7 +358,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
     else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
   done
-else echo "== mutations 19-30, 36-41 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+else echo "== mutations 19-30, 36-41, 50-53 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
