@@ -237,8 +237,8 @@ provenance records.
   rate-limited in the guest (about 32 KiB/s); the stored log stays the
   reference. Needs the new `koval-jail` installed (it passes the console
   through); with the old helper the stream shows status changes and the
-  stored log at the end. Not yet run through the jailer on the
-  deployment host.
+  stored log at the end. The server code is in the deployed commit 80aa32d;
+  not yet run through the jailer on the deployment host.
 - **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
   `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
   jobs). Stopping a running VM also needs the new `koval-jail`.
@@ -281,8 +281,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    code are gone. Only the `ir` layer exists; signing and the per-rule
    provenance record follow on the same format.
 4. **Rust integration** (route decided 2026-12-18). The "now" part is
-   **implemented (2026-12-19), not deployed**: it needs the new Rust
-   guest image. Design, limits and results: `swarog/docs/koval-integration.md`,
+   **implemented (2026-12-19), merged**: the server code is in the deployed
+   commit 80aa32d; it needs the new Rust guest image (whether that is installed
+   is not recorded here). Design, limits and results: `swarog/docs/koval-integration.md`,
    section 8.
    - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
