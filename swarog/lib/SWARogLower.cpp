@@ -1120,62 +1120,14 @@ bool fmaFastPath() {
   return Impl != "odd-always";
 }
 
-// Fast path: s = RN53(p + c) is monotonic in the exact value and every midpoint of two
-// adjacent floats is a double, so where s is not such a midpoint, RN24(s) = RN24(p + c):
-// the round-to-odd fix-up can only change a midpoint. In the normal float range a midpoint
-// is a double whose low 29 significand bits are 1 followed by 28 zeros. Below 2^-126 the
-// float grid is coarser, so a nonzero |s| < 2^-126 goes the exact way as well; s = 0 is exact
-// (p and c are multiples of 2^-298: a nonzero sum is at least that, far from rounding to 0).
-// inf and NaN: s itself, as the exact path gives. When any element needs it, the whole
-// vector takes the exact path (a branch; it is rare for ordinary data).
 Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
   Type *Ty = A->getType();
-  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
-  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
+  Type *DT = B.getDoubleTy();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty))
     DT = vty(DT, VT->getNumElements());
-    IT = vty(IT, VT->getNumElements());
-  }
   Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
   Value *P = B.CreateFMul(A64, B64); // exact
-  Value *S = B.CreateFAdd(P, C64);
-  if (!fmaFastPath())
-    return fmaOddFinish(B, Ty, P, C64, S);
-  Value *SI = B.CreateBitCast(S, IT);
-  auto K = [&](uint64_t V) { return ConstantInt::get(IT, V); };
-  Value *Mid = B.CreateICmpEQ(B.CreateAnd(SI, K((1ull << 29) - 1)), K(1ull << 28));
-  if (OptDbgFmaMut == 9) // MUTATION TEST ONLY
-    Mid = ConstantInt::getFalse(Mid->getType());
-  Value *Abs = B.CreateAnd(SI, K(~(1ull << 63)));
-  // 0 < |s| < 2^-126 (integer compare of the bits; NaN and inf are above)
-  Value *Tiny = B.CreateAnd(B.CreateICmpNE(Abs, K(0)), B.CreateICmpULT(Abs, K(0x3810000000000000ull)));
-  if (OptDbgFmaMut == 10) // MUTATION TEST ONLY
-    Tiny = ConstantInt::getFalse(Tiny->getType());
-  Value *Need = B.CreateOr(Mid, Tiny);
-  if (Need->getType()->isVectorTy())
-    Need = B.CreateOrReduce(Need);
-  Value *Fast = B.CreateFPTrunc(S, Ty);
-  // if (Need) { exact } : split the block at the insertion point
-  BasicBlock *Head = B.GetInsertBlock(), *Tail;
-  if (B.GetInsertPoint() == Head->end()) { // a block still being written (the helper function)
-    Tail = BasicBlock::Create(B.getContext(), "swarog.fma.join", Head->getParent());
-  } else {
-    Tail = Head->splitBasicBlock(B.GetInsertPoint(), "swarog.fma.join");
-    Head->getTerminator()->eraseFromParent();
-  }
-  BasicBlock *Exact = BasicBlock::Create(B.getContext(), "swarog.fma.exact", Head->getParent(), Tail);
-  B.SetInsertPoint(Head);
-  B.CreateCondBr(Need, Exact, Tail);
-  B.SetInsertPoint(Exact);
-  Value *Slow = fmaOddFinish(B, Ty, P, C64, S);
-  B.CreateBr(Tail);
-  if (Tail->empty())
-    B.SetInsertPoint(Tail);
-  else
-    B.SetInsertPoint(&*Tail->begin());
-  PHINode *R = B.CreatePHI(Ty, 2, "swarog.fma");
-  R->addIncoming(Fast, Head);
-  R->addIncoming(Slow, Exact);
-  return R;
+  return fmaOddFinish(B, Ty, P, C64, B.CreateFAdd(P, C64));
 }
 
 // Function attributes under which the backend may treat FP arithmetic as real
@@ -1268,6 +1220,52 @@ Value *fmaSoft(Ctx &X, Value *A, Value *Bv, Value *C) {
   return R;
 }
 
+// The f32 fast path. s = RN53(p + c) is monotonic in the exact value and every midpoint of
+// two adjacent floats is a double, so where s is not such a midpoint, RN24(s) = RN24(p + c):
+// the round-to-odd fix-up only matters at a midpoint. In the normal float range a midpoint is
+// a double whose low 29 significand bits are 1 and 28 zeros. Below 2^-126 the float grid is
+// coarser: a nonzero |s| < 2^-126 takes the exact path; s = 0 is exact (p and c are
+// multiples of 2^-298, so a nonzero sum cannot round to 0). A NaN s (NaN input or invalid
+// operation) takes the exact path, which applies the NaN rules; inf is s itself. Returns
+// fptrunc(s) and the condition "some element needs the exact path".
+std::pair<Value *, Value *> fmaFastSum(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
+    DT = vty(DT, VT->getNumElements());
+    IT = vty(IT, VT->getNumElements());
+  }
+  Value *P = B.CreateFMul(B.CreateFPExt(A, DT), B.CreateFPExt(Bv, DT)); // exact
+  Value *S = B.CreateFAdd(P, B.CreateFPExt(C, DT));
+  // midpoint: the low 32 bits of each double, shifted left by 3, are 0x80000000
+  unsigned N = Ty->isVectorTy() ? asVec(Ty)->getNumElements() : 1;
+  Value *Lo;
+  if (Ty->isVectorTy()) {
+    SmallVector<int, 16> Ev;
+    for (unsigned I = 0; I < N; ++I)
+      Ev.push_back(2 * I);
+    Value *W = B.CreateBitCast(S, vty(B.getInt32Ty(), 2 * N));
+    Lo = B.CreateShuffleVector(W, W, Ev);
+  } else {
+    Lo = B.CreateTrunc(B.CreateBitCast(S, IT), B.getInt32Ty());
+  }
+  Type *LT = Lo->getType();
+  Value *Mid = B.CreateICmpEQ(B.CreateShl(Lo, ConstantInt::get(LT, 3)), ConstantInt::get(LT, 0x80000000u));
+  if (OptDbgFmaMut == 9) // MUTATION TEST ONLY
+    Mid = ConstantInt::getFalse(Mid->getType());
+  // not (|s| >= 2^-126 or s == 0): a nonzero value below the normal floats, or NaN
+  // (s is never a denormal double, so MXCSR.DAZ does not change these compares)
+  Value *Abs = B.CreateUnaryIntrinsic(Intrinsic::fabs, S);
+  Value *Tiny = B.CreateAnd(B.CreateFCmpULT(Abs, ConstantFP::get(DT, 0x1p-126)),
+                            B.CreateFCmpUNE(S, ConstantFP::get(DT, 0.0)));
+  if (OptDbgFmaMut == 10) // MUTATION TEST ONLY: denormal results on the fast path (NaN still not)
+    Tiny = B.CreateFCmpUNO(S, S);
+  Value *Need = B.CreateOr(Mid, Tiny);
+  if (Need->getType()->isVectorTy())
+    Need = B.CreateOrReduce(Need);
+  return {B.CreateFPTrunc(S, Ty), Need};
+}
+
 // Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
 // compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
@@ -1295,6 +1293,21 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
   // either: NaN inputs give a NaN, with the bits mulps/addps produce.
   if (Unfused)
     return B.CreateFAdd(B.CreateFMul(An, Bv), Cs);
+  // f32 fast path (fmaFastSum): if (some element needs it) { the exact path, NaN rules
+  // included } else fptrunc(s). Not in functions with loose FP attributes: the backend could
+  // there turn fptrunc(fpext(a) * fpext(b) + fpext(c)) into float arithmetic.
+  Value *Fast = nullptr;
+  BasicBlock *Head = nullptr, *Tail = nullptr;
+  if (W == 32 && fmaUseOdd(X.T) && fmaFastPath() && !looseFPFunction(*B.GetInsertBlock()->getParent())) {
+    Value *Need;
+    std::tie(Fast, Need) = fmaFastSum(B, An, Bv, Cs);
+    Head = B.GetInsertBlock();
+    Tail = Head->splitBasicBlock(B.GetInsertPoint(), "swarog.fma.join");
+    Head->getTerminator()->eraseFromParent();
+    BasicBlock *Exact = BasicBlock::Create(B.getContext(), "swarog.fma.exact", Head->getParent(), Tail);
+    IRBuilder<>(Head).CreateCondBr(Need, Exact, Tail);
+    B.SetInsertPoint(Exact);
+  }
   Value *R = fmaSoft(X, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
@@ -1309,7 +1322,16 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
                                    : B.CreateSelect(NA, IA, B.CreateSelect(NB, IB, IC));
   Value *Any = B.CreateOr(NA, B.CreateOr(NB, NC));
   Value *Out = B.CreateSelect(B.CreateFCmpUNO(R, R), DefC, B.CreateBitCast(R, IT));
-  return B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+  Value *Res = B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+  if (!Fast)
+    return Res;
+  BasicBlock *ExactEnd = B.GetInsertBlock();
+  B.CreateBr(Tail);
+  B.SetInsertPoint(&*Tail->begin());
+  PHINode *Phi = B.CreatePHI(Ty, 2, "swarog.fma");
+  Phi->addIncoming(Fast, Head);
+  Phi->addIncoming(Res, ExactEnd);
+  return Phi;
 }
 
 // llvm.fma / llvm.fmuladd in a function compiled for FMA (vfmadd/vfmsub/vfnmadd/vfnmsub)
