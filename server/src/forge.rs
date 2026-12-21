@@ -335,6 +335,7 @@ mod tests {
                 cache_line_size: Some(64),
                 cpu_base_freq_mhz: Some(2500),
                 cpu_max_freq_mhz: Some(4200),
+                caches: None,
                 ..Default::default()
             },
             memory: MemoryProfile {

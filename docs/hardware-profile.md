@@ -74,6 +74,19 @@ Each table gives the JSON type, whether the member is required, the unit, and in
 | `kernel_version` | string or null | no | none | The first line of `/proc/version`, trimmed, verbatim (for example `Linux version 6.1.0-18-686 (debian-kernel@lists.debian.org) (gcc ...) #1 SMP ...`). Absent or null: unknown. See B.6. |
 | `cpu_base_freq_mhz` | integer or null | no | MHz | `cpufreq/base_frequency` of logical CPU 0 divided by 1000 (kHz to MHz, truncated). If that file is missing or unreadable, `cpufreq/cpuinfo_min_freq` divided by 1000, which is the *minimum* frequency (see B.3). Absent or null: unknown. |
 | `cpu_max_freq_mhz` | integer or null | no | MHz | `cpufreq/cpuinfo_max_freq` of logical CPU 0 divided by 1000, truncated. Absent or null: unknown. |
+| `caches` | array of objects or absent | no | none | Structured caches of logical CPU 0 (see 6.1.1). Read from `/sys/devices/system/cpu/cpu0/cache/index*/`; where sysfs has no cache information, on x86 from CPUID leaf 4 (Intel) or `0x8000001D` (AMD). Absent: unknown (an older probe, or no source). Added as an additive change (9.1); `cache_topology` stays. |
+
+#### 6.1.1 Cache objects (`caches[]`)
+| Member | Type | Required | Unit | Meaning |
+|---|---|---|---|---|
+| `level` | integer | yes | none | 1, 2, 3, ... |
+| `kind` | string | yes | none | `data`, `instruction` or `unified`. |
+| `size_bytes` | integer | yes | bytes | Size of one cache instance (sysfs `size`, K = KiB, M = MiB; or CPUID ways x partitions x line x sets). Not divided by the number of sharing CPUs. |
+| `line_size` | integer or null | no | bytes | `coherency_line_size` / CPUID line size. |
+| `associativity` | integer or null | no | ways | `ways_of_associativity` / CPUID ways. Absent: unknown or fully associative. |
+| `shared_cpus` | integer or null | no | logical CPUs | Number of logical CPUs that share this cache (`shared_cpu_list`; CPUID: maximum addressable IDs sharing it, which can exceed the real number). |
+
+The server does not put `caches` in the build cache key (a consumer reads them only through `koval.toml` `[cache]`, see `docs/koval-toml.md`).
 
 ### 6.2 Memory (`memory`)
 
@@ -285,3 +298,4 @@ These are properties of the current implementation that this document describes 
 |---|---|---|
 | 2026-12-03 | `730e2dd` | First specification of format version 0, describing the implementation at `e6a669b`. |
 | 2026-12-18 | (this revision) | Extended GPU device members (6.4), `browser` member (6.6), `vram_bytes` is the largest device-local heap, PCIe lookup by vendor and device id. |
+| 2026-12-21 | (this revision) | Additive: optional structured `cpu.caches` (6.1.1), no version change. |

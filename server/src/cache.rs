@@ -78,6 +78,9 @@ pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
     p.memory.latency_ns_ram = None;
     p.storage.read_speed_mbs = 0.0;
     p.storage.write_speed_mbs = 0.0;
+    // Structured caches reach the build only through `[cache] defines`, which
+    // puts the values into the flags / env (and so into the key) when on.
+    p.cpu.caches = None;
     p
 }
 
@@ -209,6 +212,23 @@ mod tests {
             f(&mut i);
             assert_ne!(k, compute_cache_key(&i), "variant {} did not change the key", n);
         }
+    }
+
+    #[test]
+    fn test_cache_key_covers_cache_sizes_only_with_the_option_on() {
+        let mut with_caches = hw(&[], 0.0);
+        with_caches.cpu.caches = Some(vec![schema::CacheInfo { level: 1, kind: "data".into(), size_bytes: 32768, ..Default::default() }]);
+        let a = base(hw(&[], 0.0));
+        let b = base(with_caches.clone());
+        assert_eq!(compute_cache_key(&a), compute_cache_key(&b), "option off: not in the key");
+        let flags = format!("-O2 {}", crate::cachedefs::c_defines(&with_caches.cpu).join(" "));
+        let mut c = base(hw(&[], 0.0));
+        c.rustflags = &flags;
+        assert_ne!(compute_cache_key(&a), compute_cache_key(&c));
+        let env = crate::cachedefs::rust_env(&with_caches.cpu);
+        let mut d = base(hw(&[], 0.0));
+        d.env = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_ne!(compute_cache_key(&a), compute_cache_key(&d));
     }
 
     #[test]

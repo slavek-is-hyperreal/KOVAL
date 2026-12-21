@@ -224,7 +224,7 @@ fn run_job(
         Err(err) => return fail_job(&err),
     };
 
-    let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+    let mut build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
     if cancelled() {
         return fail_job(CANCELLED_MSG);
     }
@@ -266,6 +266,19 @@ fn run_job(
     };
     let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
 
+    // `[cache] defines = true`: cache sizes of the target as env for Rust builds
+    // (C/C++ get -D flags below). Part of the env, so part of the cache key.
+    let cache_defines = {
+        let raw = match read_project_file(&build_dir.join("koval.toml")) {
+            Ok(r) => r.unwrap_or_default(),
+            Err(err) => return fail_job(&err),
+        };
+        match crate::cachedefs::parse_enabled(&raw) {
+            Ok(b) => b,
+            Err(e) => return fail_job(&e),
+        }
+    };
+
     // 5. Detect the project and determine build mode
     let (backend, detection) = match crate::backend::select(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
         Ok(x) => x,
@@ -278,6 +291,11 @@ fn run_job(
         Err(e) => return fail_job(&e),
     };
     let is_c = matches!(detection, Detection::C(_));
+    if cache_defines && !is_c {
+        for (k, v) in crate::cachedefs::rust_env(&job.hardware.cpu) {
+            build_config.env.insert(k, v);
+        }
+    }
     if is_c {
         if !in_vm {
             return fail_job("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev");
@@ -312,6 +330,10 @@ fn run_job(
         };
         let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
         c_flags.cflags.splice(0..0, defaults);
+        if cache_defines {
+            let pgo = job.job_type.starts_with("pgo_");
+            crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
+        }
         c_flags.finalize();
         c_flags_rules = c_flags.cache_string();
     }
@@ -2442,6 +2464,58 @@ fn main() {
                 std::fs::copy(x.join(prog), keep).unwrap();
             }
         }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `[cache] defines = true` in a microVM: a tiny C program prints the
+    /// CACHEPARAMS_L1D_BYTES the build passed (gcc, with the --param flags too).
+    /// Same environment as `test_build_c_fixtures_in_vm`.
+    #[test]
+    fn test_cache_defines_reach_c_build_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_cache_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/make-cache");
+        let (_, detection) = crate::backend::select(&src, Some("cachedemo"), None).unwrap();
+        let mut hardware = schema::HardwareProfile::default();
+        let c = |level, kind: &str, size| schema::CacheInfo { level, kind: kind.into(), size_bytes: size, line_size: Some(64), associativity: Some(8), shared_cpus: Some(1) };
+        hardware.cpu.caches = Some(vec![c(1, "data", 49152), c(2, "unified", 1 << 20)]);
+        let job = Job {
+            id: Uuid::new_v4().to_string(), token_id: 1, project: "https://example.invalid/c".to_string(),
+            git_ref: "main".to_string(), hardware: hardware.clone(), binary: Some("cachedemo".to_string()), package: None,
+            target: None, job_type: "standard".to_string(), pgo_source_job_id: None, cmake_args: None,
+        };
+        let build_config = forge::BuildConfig::default();
+        let mut flags = crate::backend::c::CFlags::default();
+        crate::cachedefs::apply_c(&hardware.cpu, &build_config.env, false, &mut flags.cflags);
+        let archive = root.join("cache.tar.gz");
+        let v = VmJob {
+            job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
+            rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], source_date_epoch: "1234567890", pgo_merged: None,
+            hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None,
+        };
+        build_in_vm(&cfg, &v).expect("sandboxed C build");
+        let x = root.join("x");
+        std::fs::create_dir_all(&x).unwrap();
+        Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
+        let out = Command::new(x.join("cachedemo")).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert_eq!(text, "CACHEPARAMS_L1D_BYTES=49152 CACHEPARAMS_LINE_BYTES=64\n");
         std::fs::remove_dir_all(&root).ok();
     }
 

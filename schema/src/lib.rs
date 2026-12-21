@@ -13,6 +13,34 @@ pub struct CpuProfile {
     pub cpu_base_freq_mhz: Option<u64>,
     #[serde(default)]
     pub cpu_max_freq_mhz: Option<u64>,
+    /// Structured caches of logical CPU 0 (docs/hardware-profile.md 5.1).
+    /// `None`: unknown (old probe or no source).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caches: Option<Vec<CacheInfo>>,
+}
+
+/// One cache of logical CPU 0.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct CacheInfo {
+    /// 1, 2, 3 ...
+    pub level: u8,
+    /// `data`, `instruction` or `unified`.
+    pub kind: String,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub line_size: Option<u64>,
+    #[serde(default)]
+    pub associativity: Option<u32>,
+    /// Logical CPUs that share this cache.
+    #[serde(default)]
+    pub shared_cpus: Option<u32>,
+}
+
+impl CpuProfile {
+    /// Size of the first cache of `level` that holds data (`data` or `unified`).
+    pub fn data_cache(&self, level: u8) -> Option<&CacheInfo> {
+        self.caches.as_ref()?.iter().find(|c| c.level == level && c.kind != "instruction" && c.size_bytes > 0)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -282,6 +310,19 @@ pub fn issuer_url_is_acceptable(issuer: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_profile_without_caches_parses() {
+        let old = r#"{"flags":[],"cache_topology":"L1d:32K","core_count":2}"#;
+        let c: CpuProfile = serde_json::from_str(old).unwrap();
+        assert_eq!(c.caches, None);
+        assert!(!serde_json::to_string(&c).unwrap().contains("caches"), "absent when unknown");
+        let new = r#"{"flags":[],"cache_topology":"","core_count":2,"caches":[{"level":1,"kind":"data","size_bytes":32768},{"level":2,"kind":"unified","size_bytes":262144,"line_size":64,"associativity":8,"shared_cpus":2}],"future":1}"#;
+        let c: CpuProfile = serde_json::from_str(new).unwrap();
+        assert_eq!(c.data_cache(1).unwrap().size_bytes, 32768);
+        assert_eq!(c.data_cache(2).unwrap().shared_cpus, Some(2));
+        assert!(c.data_cache(3).is_none());
+    }
 
     #[test]
     fn issuer_acceptance() {
@@ -641,6 +682,7 @@ mod tests {
                 kernel_version: Some("Linux 5.15.0".to_string()),
                 cpu_base_freq_mhz: Some(2500),
                 cpu_max_freq_mhz: Some(4200),
+                caches: None,
             },
             memory: MemoryProfile {
                 total_bytes: 8589934592,
