@@ -2,13 +2,17 @@
 //! instructions the target lacks, attribute them to functions, build the
 //! reference graph for guard detection, and locate sites through DWARF.
 
+use crate::cpu;
 use crate::elf::{self, Elf};
 use crate::guard::{self, Edge, Graph, RefKind};
+use crate::image::Image;
 use crate::isa;
+use crate::level2::{self, FeatureFlag, Need, Reason, Verdict};
 use crate::rules::{self, Class, Classification, Rule};
-use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
+use iced_x86::{Decoder, DecoderOptions, EncodingKind, Instruction, Mnemonic, OpKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// At most this many addresses and source locations per site group.
 pub const LIST_MAX: usize = 8;
@@ -155,7 +159,11 @@ pub fn functions(e: &Elf, b: &[u8]) -> Vec<Func> {
 /// End (when known) and (is global, name) of the symbols at one start address.
 type StartInfo = (Option<u64>, Vec<(bool, String)>);
 /// Missing feature names, count and first addresses of one site group.
-type GroupAcc = (Vec<String>, u64, Vec<u64>);
+type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>);
+/// Mnemonic, missing feature set, state, reason code.
+type GroupKey = (String, String, GuardState, &'static str);
+/// Code, function, needed features, tested features.
+type FindingKey = (&'static str, Option<usize>, Vec<String>, Vec<String>);
 
 fn func_at(fs: &[Func], a: u64) -> Option<usize> {
     let i = fs.partition_point(|f| f.start <= a);
@@ -180,17 +188,49 @@ impl GuardState {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct GuardEvidence {
     /// `ifunc`: the function is an ifunc implementation, or reached only
-    /// from one.
+    /// from one. `cpuid_branch`: every path to the instruction passes a
+    /// successful test of the features it needs.
     pub kind: &'static str,
-    pub resolver: String,
+    /// `ifunc` only.
+    pub resolver: Option<String>,
     /// The implementation the resolver selects (this function, or the one
-    /// it is reached from).
-    pub dispatched: String,
+    /// it is reached from); `ifunc` only.
+    pub dispatched: Option<String>,
     /// `STT_GNU_IFUNC symbol` and/or `IRELATIVE relocation`.
     pub via: Vec<&'static str>,
+    /// `cpuid_branch`: CPU features (and `os_*`, `osxsave`) proven on every
+    /// path.
+    pub tests: Vec<String>,
+    /// The branches that prove it, at most 4: "0x10cd in main".
+    pub branches: Vec<String>,
+    /// Calls the proof goes through, at most 4.
+    pub callers: Vec<String>,
+    /// Whether operating-system support for the AVX or AVX-512 registers is
+    /// tested too; `null`: not needed, or not checked (`ifunc`).
+    pub os_support_checked: Option<bool>,
+}
+
+/// A defect in a feature test, separate from the guard states.
+#[derive(Debug, Clone, Serialize)]
+pub struct Finding {
+    /// `wrong_feature_test`: the code tests CPU features, but not the one it
+    /// uses. `missing_os_check`: a guard for AVX or AVX-512 code that does
+    /// not test operating-system support.
+    pub code: &'static str,
+    pub function: Option<String>,
+    /// First instruction concerned.
+    pub address: String,
+    /// Instructions concerned.
+    pub count: u64,
+    pub needs: Vec<String>,
+    pub tested: Vec<String>,
+    /// The target passes the tests that are there, so the instruction can
+    /// run on it.
+    pub target_passes: bool,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -208,6 +248,10 @@ pub struct SiteGroup {
     /// SWARog class of the missing feature set (`classes` in the report).
     pub swarog: Class,
     pub count: u64,
+    pub guard: GuardState,
+    pub evidence: Option<GuardEvidence>,
+    /// Why the group is not `guarded`.
+    pub reason: Option<Reason>,
     /// First addresses (file virtual addresses).
     pub addresses: Vec<String>,
     /// Distinct DWARF locations of the listed addresses.
@@ -222,6 +266,7 @@ pub struct FunctionReport {
     pub demangled: Option<String>,
     /// Start address; `None` for code outside every known function.
     pub address: Option<String>,
+    /// `guarded` only when every site of the function is.
     pub guard: GuardState,
     pub evidence: Option<GuardEvidence>,
     /// Observations that do not change `guard` (heuristic hints).
@@ -240,6 +285,13 @@ pub struct Mechanisms {
     pub cpu_feature_symbols: Vec<String>,
     /// Named exceptions applied (`IMPL_LIST_FUNCTIONS`).
     pub ignored_address_takers: Vec<String>,
+    /// Globals that hold CPU features, with the features they were seen to
+    /// hold (level 2).
+    pub feature_flags: Vec<FeatureFlag>,
+    /// Functions that take part in feature tests (level 2), and how many of
+    /// them could not be analysed.
+    pub functions_analysed: usize,
+    pub functions_not_analysable: usize,
 }
 
 impl Mechanisms {
@@ -279,6 +331,7 @@ pub struct FileAnalysis {
     /// Outside instructions per missing feature set, not `guarded`.
     pub needs_action_by_features: BTreeMap<String, u64>,
     pub functions: Vec<FunctionReport>,
+    pub findings: Vec<Finding>,
 }
 
 /// Classifications, keyed by missing feature set (`avx2`, `avx512f+avx512vl`).
@@ -327,6 +380,28 @@ struct Site {
     mnemonic: String,
     key: String,
     names: Vec<String>,
+    need: Need,
+}
+
+/// What proves that `ins` can run: its missing CPU features and, for vector
+/// instructions, the register state the operating system must save.
+fn need(ins: &Instruction, f: Option<usize>, miss: &[isa::Missing]) -> Need {
+    let vector = (0..ins.op_count()).any(|i| {
+        let r = ins.op_register(i);
+        ins.op_kind(i) == OpKind::Register && (r.is_vector_register() || r.is_k())
+    }) || matches!(ins.mnemonic(), Mnemonic::Vzeroupper | Mnemonic::Vzeroall);
+    Need {
+        ip: ins.ip(),
+        function: f,
+        facts: miss
+            .iter()
+            .try_fold(0, |a, m| Some(a | cpu::of(m.feature)?)),
+        os: match ins.encoding() {
+            EncodingKind::EVEX => cpu::os_need(true),
+            EncodingKind::VEX | EncodingKind::XOP if vector => cpu::os_need(false),
+            _ => 0,
+        },
+    }
 }
 
 /// Analyses one file. `classes` collects the classification of every
@@ -373,6 +448,8 @@ pub fn analyze(
                 .any(|n| IMPL_LIST_FUNCTIONS.contains(&n.as_str()))
         })
         .collect();
+    let image = Image::new(e, b);
+    let mut refs = (e.bitness == 64).then(|| level2::Collector::new(&image, e, fs.len()));
     let mut ins = Instruction::default();
     for (s, code) in e.exec_sections(b) {
         let mut d = Decoder::with_ip(e.bitness, code, s.addr, DecoderOptions::NONE);
@@ -385,6 +462,9 @@ pub fn analyze(
             a.instructions += 1;
             let ip = ins.ip();
             let fi = func_at(&fs, ip);
+            if let Some(r) = &mut refs {
+                r.visit(&ins, fi, &fs);
+            }
             let mut add_ref = |t: u64, kind: RefKind| {
                 if let Some(to) = func_at(&fs, t) {
                     g.edges.push(Edge {
@@ -464,6 +544,7 @@ pub fn analyze(
                     mnemonic: format!("{:?}", ins.mnemonic()).to_ascii_lowercase(),
                     key,
                     names,
+                    need: need(&ins, fi, &miss),
                 },
             ));
         }
@@ -583,6 +664,22 @@ pub fn analyze(
     let guarded = guard::guarded(&g);
     let no_mechanism = a.mechanisms.none();
 
+    // Level 2 for what level 1 leaves open.
+    let level1 = |f: &Option<usize>| f.is_some_and(|f| guarded.contains_key(&f));
+    let needs: Vec<Need> = sites
+        .iter()
+        .filter(|(f, _)| !level1(f))
+        .map(|(_, s)| s.need)
+        .collect();
+    let proof = match refs {
+        Some(r) => level2::solve(r, e, b, &fs, &needs),
+        None => level2::Result2::default(),
+    };
+    let mut verdicts = proof.verdicts.into_iter();
+    a.mechanisms.feature_flags = proof.flags;
+    a.mechanisms.functions_analysed = proof.analysed;
+    a.mechanisms.functions_not_analysable = proof.not_analysable;
+
     // Hints: functions that execute cpuid, read a location a cpuid function
     // writes, or reference a CPU-feature symbol.
     let cpuid_writes: BTreeMap<u64, usize> = writes
@@ -634,45 +731,66 @@ pub fn analyze(
     let (dw, dinfo) = load_dwarf(e, b);
     a.debug_info = dinfo;
 
-    // Group the sites per function, mnemonic and feature set.
-    let mut per_fn: BTreeMap<Option<usize>, BTreeMap<(String, String), GroupAcc>> = BTreeMap::new();
+    // Group the sites per function, mnemonic, feature set and guard.
+    let mut per_fn: BTreeMap<Option<usize>, BTreeMap<GroupKey, GroupAcc>> = BTreeMap::new();
+    let mut findings: BTreeMap<FindingKey, (u64, u64)> = BTreeMap::new();
     for (f, s) in sites {
+        let verdict = if level1(&f) {
+            None
+        } else {
+            verdicts.next().flatten()
+        };
+        let (state, code) = match verdict.as_deref() {
+            _ if level1(&f) => (GuardState::Guarded, ""),
+            Some(Verdict::Guarded { .. }) => (GuardState::Guarded, ""),
+            _ if no_mechanism => (GuardState::Unguarded, ""),
+            Some(Verdict::Unproven { reason, .. }) => (GuardState::Unknown, reason.code),
+            None => (GuardState::Unknown, ""),
+        };
+        let finding = match verdict.as_deref() {
+            Some(Verdict::Guarded {
+                tests,
+                os_checked: Some(false),
+                ..
+            }) => Some(("missing_os_check", tests)),
+            Some(Verdict::Unproven { tested, reason }) if reason.code == "other_feature_tested" => {
+                Some(("wrong_feature_test", tested))
+            }
+            _ => None,
+        };
+        if let Some((code, tested)) = finding {
+            let e = findings
+                .entry((code, f, s.names.clone(), tested.clone()))
+                .or_insert((s.ip, 0));
+            e.1 += 1;
+        }
         let ent = per_fn
             .entry(f)
             .or_default()
-            .entry((s.mnemonic, s.key))
-            .or_insert((s.names, 0, Vec::new()));
+            .entry((s.mnemonic, s.key, state, code))
+            .or_insert((s.names, 0, Vec::new(), verdict));
         ent.1 += 1;
         if ent.2.len() < LIST_MAX {
             ent.2.push(s.ip);
         }
     }
     for (f, groups) in per_fn {
-        let (state, evidence) = match f.and_then(|f| guarded.get(&f)) {
-            Some(ev) => {
-                let via: Vec<&'static str> = irelative
-                    .get(&ev.resolver)
-                    .map(|s| s.iter().copied().collect())
-                    .unwrap_or_default();
-                (
-                    GuardState::Guarded,
-                    Some(GuardEvidence {
-                        kind: "ifunc",
-                        resolver: fname(ev.resolver),
-                        dispatched: fname(ev.dispatched),
-                        via,
-                    }),
-                )
-            }
-            None if no_mechanism => (GuardState::Unguarded, None),
-            None => (GuardState::Unknown, None),
-        };
+        let ifunc = f.and_then(|f| guarded.get(&f)).map(|ev| GuardEvidence {
+            kind: "ifunc",
+            resolver: Some(fname(ev.resolver)),
+            dispatched: Some(fname(ev.dispatched)),
+            via: irelative
+                .get(&ev.resolver)
+                .map(|s| s.iter().copied().collect())
+                .unwrap_or_default(),
+            ..Default::default()
+        });
         let mut fr = FunctionReport {
             name: f.and_then(|f| fs[f].names.first().cloned()),
             demangled: f.and_then(|f| fs[f].names.first().map(|n| demangle(n))),
             address: f.map(|f| format!("{:#x}", fs[f].start)),
-            guard: state,
-            evidence,
+            guard: GuardState::Guarded,
+            evidence: None,
             hints: hints
                 .remove(&f)
                 .map(|h| h.into_iter().collect())
@@ -680,7 +798,7 @@ pub fn analyze(
             outside: 0,
             sites: Vec::new(),
         };
-        for ((mnemonic, key), (names, count, ips)) in groups {
+        for ((mnemonic, key, state, _), (names, count, ips, verdict)) in groups {
             let class = classes.get(&key).map(|c| c.class).unwrap_or(Class::Unknown);
             let mut locations: Vec<Location> = Vec::new();
             if let Some(dw) = &dw {
@@ -707,20 +825,94 @@ pub fn analyze(
             }
             if state != GuardState::Guarded {
                 *a.needs_action_by_features.entry(key.clone()).or_insert(0) += count;
+                fr.guard = state;
             }
+            let (evidence, reason) = match verdict.as_deref().cloned() {
+                Some(Verdict::Guarded {
+                    tests,
+                    branches,
+                    callers,
+                    os_checked,
+                }) => (
+                    Some(GuardEvidence {
+                        kind: "cpuid_branch",
+                        tests,
+                        branches,
+                        callers,
+                        os_support_checked: os_checked,
+                        ..Default::default()
+                    }),
+                    None,
+                ),
+                Some(Verdict::Unproven { reason, .. }) if state == GuardState::Unknown => {
+                    (None, Some(reason))
+                }
+                _ => (ifunc.clone(), None),
+            };
             fr.sites.push(SiteGroup {
                 mnemonic,
                 features: names,
                 swarog: class,
                 count,
+                guard: state,
+                evidence,
+                reason,
                 addresses: ips.iter().map(|x| format!("{:#x}", x)).collect(),
                 locations,
             });
         }
-        fr.sites
-            .sort_by(|x, y| y.count.cmp(&x.count).then(x.mnemonic.cmp(&y.mnemonic)));
+        fr.sites.sort_by(|x, y| {
+            (x.guard == GuardState::Guarded)
+                .cmp(&(y.guard == GuardState::Guarded))
+                .then(y.count.cmp(&x.count))
+                .then(x.mnemonic.cmp(&y.mnemonic))
+        });
+        if fr.guard == GuardState::Guarded {
+            fr.evidence = fr.sites.iter().find_map(|s| s.evidence.clone());
+        }
         a.functions.push(fr);
     }
+    a.findings = findings
+        .into_iter()
+        .map(|((code, f, needs, tested), (ip, count))| {
+            let target_passes = tested
+                .iter()
+                .filter_map(|t| isa::flags_of(t))
+                .all(|p| p.iter().any(|n| flags.iter().any(|x| x == n)));
+            let cpu: Vec<&str> = tested
+                .iter()
+                .map(|s| s.as_str())
+                .filter(|s| !s.starts_with("os"))
+                .collect();
+            let text = if code == "wrong_feature_test" {
+                format!(
+                    "runs {} instructions after a test of {}{}",
+                    needs.join("+"),
+                    cpu.join(", "),
+                    if target_passes {
+                        ", which this target passes"
+                    } else {
+                        ""
+                    }
+                )
+            } else {
+                format!(
+                    "the guard of {} code does not test that the operating system saves the registers (OSXSAVE and XGETBV)",
+                    needs.join("+")
+                )
+            };
+            Finding {
+                code,
+                function: f.map(&fname),
+                address: format!("{:#x}", ip),
+                count,
+                needs,
+                tested,
+                target_passes,
+                text,
+            }
+        })
+        .collect();
     // Needs action first, then by size.
     a.functions.sort_by(|x, y| {
         (x.guard == GuardState::Guarded)

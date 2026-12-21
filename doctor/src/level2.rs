@@ -1,0 +1,1807 @@
+//! Guard detection, level 2: which instructions run only after a successful
+//! test of the CPU features they need (see `docs/swarog-doctor.md`).
+//!
+//! Two fixpoints over the file:
+//!
+//! 1. Cells. A global that receives a value derived from `cpuid`/`xgetbv` is
+//!    followed if every access to it is visible: it is not exported, no
+//!    pointer to its object leaves the analysed code, and every function
+//!    that touches the object can be analysed. Its value is the join of its
+//!    initial value and every store in the file, so the order in which code
+//!    runs does not matter.
+//! 2. Entry facts. What is proven at a function's entry is what every call
+//!    and jump to it proves; a function that can be reached in any other way
+//!    (exported, address taken, unknown code) starts with nothing.
+
+use crate::analyze::{demangle, Func};
+use crate::cpu::{self, Facts, IMPOSSIBLE};
+use crate::elf::Elf;
+use crate::flow::{reads_at, unsaved, Events, Flow, Memory, Outcome, Region, Unit, World};
+use crate::image::{noreturn_name, Image};
+use crate::value::{Loss, V};
+use iced_x86::{
+    Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory, Mnemonic, OpAccess,
+    OpKind, Register,
+};
+use serde::Serialize;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
+
+/// More functions than this involved in feature tests: give up.
+const MAX_UNITS: usize = 20_000;
+const MAX_ROUNDS: usize = 40;
+/// A function of at most this many bytes is followed when it is given a
+/// pointer to a feature cell.
+const MAX_FOLLOW: u64 = 4096;
+/// Widest vector store, and how far a folded index moves a base address.
+const SLACK: u64 = 64;
+/// A function of at most this many instructions that reads a feature cell is
+/// taken for an accessor: the caller chooses the feature.
+const SMALL: usize = 150;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Jump,
+    Call,
+    /// The address is taken.
+    Take,
+    /// Read or written directly.
+    Access,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Ref {
+    pub to: u64,
+    pub ip: u64,
+    /// Function index; `NO_FN` for code outside every known function.
+    pub from: u32,
+    pub kind: Use,
+    /// Bytes accessed (`Access` only).
+    pub size: u32,
+}
+
+impl Ref {
+    /// Touches `[lo, hi)`: points into it, or accesses bytes of it.
+    fn touches(&self, lo: u64, hi: u64) -> bool {
+        (lo..hi).contains(&self.to)
+            || self.kind == Use::Access && self.to < lo && self.to + self.size as u64 > lo
+    }
+}
+
+const NO_FN: u32 = u32::MAX;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Ends {
+    ret: bool,
+    indirect: bool,
+    cpuid: bool,
+}
+
+/// Collects references while the file is decoded once.
+pub struct Collector<'a> {
+    pub image: &'a Image<'a>,
+    fixed: bool,
+    code: Vec<Ref>,
+    data: Vec<Ref>,
+    /// Constant data addresses the code names.
+    consts: Vec<u64>,
+    ends: Vec<Ends>,
+    info: InstructionInfoFactory,
+    /// Where the previous instruction continues, and its function.
+    falls: Option<(u64, u64, Option<usize>)>,
+}
+
+impl<'a> Collector<'a> {
+    pub fn new(image: &'a Image<'a>, e: &Elf, functions: usize) -> Self {
+        Collector {
+            image,
+            fixed: e.etype == 2,
+            code: Vec::new(),
+            data: Vec::new(),
+            consts: Vec::new(),
+            ends: vec![Ends::default(); functions],
+            info: InstructionInfoFactory::new(),
+            falls: None,
+        }
+    }
+
+    fn add(&mut self, to: u64, ip: u64, from: Option<usize>, kind: Use) {
+        self.add_sized(to, ip, from, kind, 0);
+    }
+
+    fn add_sized(&mut self, to: u64, ip: u64, from: Option<usize>, kind: Use, size: u32) {
+        let r = Ref {
+            to,
+            ip,
+            from: from.map_or(NO_FN, |f| f as u32),
+            kind,
+            size,
+        };
+        match self.image.region(to) {
+            Region::Code => self.code.push(r),
+            Region::Writable => self.data.push(r),
+            Region::Const if self.consts.last() != Some(&to) => self.consts.push(to),
+            _ => {}
+        }
+    }
+
+    pub fn visit(&mut self, x: &Instruction, f: Option<usize>, fs: &[Func]) {
+        let ip = x.ip();
+        let flow = x.flow_control();
+        if let Some((next, from, g)) = self.falls.take() {
+            // One function runs into the next.
+            if next == ip && g != f && f.is_some_and(|f| fs[f].start == ip) {
+                self.add(ip, from, g, Use::Jump);
+            }
+        }
+        let continues = matches!(flow, FlowControl::Next | FlowControl::ConditionalBranch);
+        if continues && !matches!(x.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) {
+            self.falls = Some((x.next_ip(), ip, f));
+        }
+        if let Some(i) = f {
+            let e = &mut self.ends[i];
+            match flow {
+                FlowControl::Return => e.ret = true,
+                FlowControl::IndirectBranch => e.indirect = true,
+                _ => {}
+            }
+            if matches!(x.mnemonic(), Mnemonic::Cpuid | Mnemonic::Xgetbv) {
+                e.cpuid = true;
+            }
+        }
+        let t = x.near_branch_target();
+        if t != 0 {
+            let inside = f.is_some_and(|f| t > fs[f].start && t < fs[f].end);
+            if !inside {
+                let call = flow == FlowControl::Call;
+                self.add(t, ip, f, if call { Use::Call } else { Use::Jump });
+            }
+            return;
+        }
+        for i in 0..x.op_count() {
+            match x.op_kind(i) {
+                OpKind::Memory => self.memory(x, f),
+                OpKind::Immediate32 | OpKind::Immediate32to64 | OpKind::Immediate64
+                    if self.fixed =>
+                {
+                    self.add(x.immediate(i), ip, f, Use::Take);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn memory(&mut self, x: &Instruction, f: Option<usize>) {
+        let ip = x.ip();
+        let (b, i) = (x.memory_base(), x.memory_index());
+        let a = if x.is_ip_rel_memory_operand() {
+            x.ip_rel_memory_address()
+        } else if self.fixed && !matches!(x.segment_prefix(), Register::FS | Register::GS) {
+            x.memory_displacement64()
+        } else {
+            return;
+        };
+        let direct = x.is_ip_rel_memory_operand() || b == Register::None && i == Register::None;
+        if x.mnemonic() == Mnemonic::Lea || !direct {
+            self.add(a, ip, f, Use::Take);
+            return;
+        }
+        match self.image.region(a) {
+            Region::Writable => {
+                // Strings and `rep` stores: any size.
+                let size = if x.is_string_instruction() {
+                    u32::MAX
+                } else {
+                    (x.memory_size().size() as u32).max(1)
+                };
+                self.add_sized(a, ip, f, Use::Access, size)
+            }
+            Region::Const if x.memory_size().size() == 8 => {
+                self.add(a, ip, f, Use::Access);
+                // A GOT slot: the use of the address it holds.
+                if let Some(t) = self.image.value(a, 8).as_const() {
+                    let kind = match x.flow_control() {
+                        FlowControl::IndirectCall => Use::Call,
+                        FlowControl::IndirectBranch => Use::Jump,
+                        _ => Use::Take,
+                    };
+                    self.add(t, ip, f, kind);
+                }
+            }
+            Region::Code => {
+                // Data in code; only a write matters.
+                let w = self
+                    .info
+                    .info(x)
+                    .used_memory()
+                    .iter()
+                    .any(|m| matches!(m.access(), OpAccess::Write | OpAccess::ReadWrite));
+                if w {
+                    self.add(a, ip, f, Use::Take);
+                }
+            }
+            Region::Const => self.add(a, ip, f, Use::Access),
+            _ => {}
+        }
+    }
+}
+
+/// Serialised per file: the globals that hold CPU features.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FeatureFlag {
+    pub address: String,
+    pub symbol: Option<String>,
+    /// `std_detect`, `cpu_model`, or `None` for the project's own.
+    pub runtime: Option<&'static str>,
+    pub features: Vec<String>,
+    /// Why tests of it prove nothing; `None` when it is followed.
+    pub not_followed: Option<String>,
+}
+
+/// An instruction the target lacks.
+#[derive(Debug, Clone, Copy)]
+pub struct Need {
+    pub ip: u64,
+    pub function: Option<usize>,
+    /// `None`: no known CPUID bit proves it.
+    pub facts: Option<Facts>,
+    /// Operating-system state it needs.
+    pub os: Facts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Reason {
+    /// Stable code, see `docs/swarog-doctor.md`.
+    pub code: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Verdict {
+    Guarded {
+        tests: Vec<String>,
+        /// The branches that establish it, "0x… in function".
+        branches: Vec<String>,
+        /// Calls the proof goes through, "0x… in function".
+        callers: Vec<String>,
+        /// `None`: the instruction needs no operating-system support.
+        os_checked: Option<bool>,
+    },
+    Unproven {
+        /// CPU features proven on every path, not enough for the site.
+        tested: Vec<String>,
+        reason: Reason,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct Result2 {
+    /// One per need, shared between sites with the same proof; `None`: level 2
+    /// does not apply to this file.
+    pub verdicts: Vec<Option<Rc<Verdict>>>,
+    pub flags: Vec<FeatureFlag>,
+    pub analysed: usize,
+    pub not_analysable: usize,
+}
+
+impl Result2 {
+    fn refuse(&mut self, code: &'static str, text: &str) {
+        let v = Rc::new(Verdict::Unproven {
+            tested: Vec::new(),
+            reason: Reason {
+                code,
+                text: text.into(),
+            },
+        });
+        self.verdicts.fill(Some(v));
+    }
+}
+
+struct File<'a> {
+    fs: &'a [Func],
+    image: &'a Image<'a>,
+    bytes: &'a [u8],
+    elf: &'a Elf,
+    /// Function to unit, unit to functions.
+    unit_of: Vec<usize>,
+    members: Vec<Vec<usize>>,
+    /// Functions entered from outside their unit.
+    entered: Vec<bool>,
+    pads: BTreeMap<u64, ()>,
+    noreturn: BTreeSet<u64>,
+    /// Constant data addresses the code names, sorted.
+    consts: Vec<u64>,
+    inline: BTreeSet<usize>,
+    units: RefCell<HashMap<usize, Rc<Unit>>>,
+    reads: RefCell<HashMap<u64, u16>>,
+    broken: RefCell<HashMap<u64, u16>>,
+    /// The `lea`s of `(de)register_tm_clones`.
+    tm_ips: BTreeSet<u64>,
+}
+
+impl File<'_> {
+    fn func_at(&self, a: u64) -> Option<usize> {
+        func_at(self.fs, a)
+    }
+
+    fn unit(&self, id: usize) -> Rc<Unit> {
+        if let Some(u) = self.units.borrow().get(&id) {
+            return u.clone();
+        }
+        let mut code = Vec::new();
+        let mut ranges = Vec::new();
+        let mut starts = Vec::new();
+        let mut pads = Vec::new();
+        for &m in &self.members[id] {
+            let f = &self.fs[m];
+            ranges.push((f.start, f.end));
+            if self.entered[m] {
+                starts.push(f.start);
+            }
+            pads.extend(self.pads.range(f.start..f.end).map(|x| *x.0));
+            let Some(o) = self.elf.vaddr_to_off(f.start) else {
+                continue;
+            };
+            let b = &self.bytes
+                [o.min(self.bytes.len())..(o + (f.end - f.start) as usize).min(self.bytes.len())];
+            let mut d = Decoder::with_ip(64, b, f.start, DecoderOptions::NONE);
+            code.extend(d.iter());
+        }
+        let u = Rc::new(Unit {
+            ranges,
+            code,
+            starts,
+            pads,
+        });
+        self.units.borrow_mut().insert(id, u.clone());
+        u
+    }
+
+    fn name(&self, f: usize) -> String {
+        self.fs[f]
+            .names
+            .first()
+            .map(|n| demangle(n))
+            .unwrap_or_else(|| format!("function at {:#x}", self.fs[f].start))
+    }
+
+    fn place(&self, ip: u64) -> String {
+        match self.func_at(ip) {
+            Some(f) => format!("{:#x} in {}", ip, self.name(f)),
+            None => format!("{:#x}", ip),
+        }
+    }
+}
+
+fn func_at(fs: &[Func], a: u64) -> Option<usize> {
+    let i = fs.partition_point(|f| f.start <= a);
+    (i > 0 && a < fs[i - 1].end).then(|| i - 1)
+}
+
+impl World for File<'_> {
+    fn region(&self, a: u64) -> Region {
+        self.image.region(a)
+    }
+    fn constant(&self, a: u64, size: u32) -> V {
+        self.image.value(a, size)
+    }
+    fn callee(&self, a: u64) -> Option<Rc<Unit>> {
+        let f = self.func_at(a)?;
+        let u = self.unit_of[f];
+        (self.fs[f].start == a && self.inline.contains(&u)).then(|| self.unit(u))
+    }
+    fn reads(&self, a: u64) -> u16 {
+        let Some(f) = self.func_at(a).filter(|f| self.fs[*f].start == a) else {
+            return !0;
+        };
+        if let Some(r) = self.reads.borrow().get(&a) {
+            return *r;
+        }
+        let r = reads_at(&self.unit(self.unit_of[f]), a);
+        self.reads.borrow_mut().insert(a, r);
+        r
+    }
+    fn breaks(&self, a: u64) -> u16 {
+        if let Some(r) = self.broken.borrow().get(&a) {
+            return *r;
+        }
+        // The callee itself and what it calls. Compiled functions save what
+        // they write, so only chains of assembly matter, and those are short.
+        let mut seen = BTreeSet::new();
+        let mut work = vec![a];
+        let mut r = 0;
+        while let Some(t) = work.pop() {
+            if seen.len() > 64 || !seen.insert(t) {
+                continue;
+            }
+            let Some(f) = self.func_at(t).filter(|f| self.fs[*f].start == t) else {
+                continue;
+            };
+            let u = self.unit(self.unit_of[f]);
+            r |= unsaved(&u);
+            work.extend(
+                u.code
+                    .iter()
+                    .filter(|x| x.flow_control() == FlowControl::Call)
+                    .map(|x| x.near_branch_target()),
+            );
+        }
+        self.broken.borrow_mut().insert(a, r);
+        r
+    }
+    fn no_pointer(&self, ip: u64) -> bool {
+        self.tm_ips.contains(&ip)
+    }
+    fn referenced(&self, a: u64) -> bool {
+        self.consts.binary_search(&a).is_ok()
+    }
+    fn noreturn(&self, a: u64) -> bool {
+        self.noreturn.contains(&a) || self.image.import(a).is_some_and(noreturn_name)
+    }
+}
+
+/// `.gcc_except_table` landing pads of every function, from `.eh_frame`.
+fn landing_pads(e: &Elf, b: &[u8]) -> BTreeMap<u64, ()> {
+    use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, Pointer, UnwindSection};
+    let mut pads = BTreeMap::new();
+    let Some(s) = e.section(".eh_frame") else {
+        return pads;
+    };
+    let mut eh = EhFrame::new(e.data(b, s), LittleEndian);
+    eh.set_address_size(8);
+    let mut bases = BaseAddresses::default().set_eh_frame(s.addr);
+    if let Some(t) = e.section(".text") {
+        bases = bases.set_text(t.addr);
+    }
+    if let Some(g) = e.section(".got") {
+        bases = bases.set_got(g.addr);
+    }
+    let mut entries = eh.entries(&bases);
+    while let Ok(Some(x)) = entries.next() {
+        let CieOrFde::Fde(p) = x else { continue };
+        let Ok(f) = p.parse(|sec, b, o| sec.cie_from_offset(b, o)) else {
+            continue;
+        };
+        if let Some(Pointer::Direct(a)) = f.lsda() {
+            if a != 0 {
+                if let Some(v) = e.vaddr_to_off(a).and_then(|o| b.get(o..)) {
+                    lsda(v, f.initial_address(), &mut pads);
+                }
+            }
+        }
+    }
+    pads
+}
+
+/// Itanium C++ ABI exception tables: the landing pads of one function.
+fn lsda(mut d: &[u8], function: u64, pads: &mut BTreeMap<u64, ()>) -> Option<()> {
+    fn byte(d: &mut &[u8]) -> Option<u8> {
+        let (a, r) = d.split_first()?;
+        *d = r;
+        Some(*a)
+    }
+    fn uleb(d: &mut &[u8]) -> Option<u64> {
+        let (mut v, mut s) = (0u64, 0);
+        loop {
+            let b = byte(d)?;
+            v |= ((b & 0x7f) as u64).checked_shl(s)?;
+            s += 7;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+    }
+    fn value(d: &mut &[u8], enc: u8) -> Option<u64> {
+        let n = match enc & 0xf {
+            1 => return uleb(d),
+            0 | 4 | 0xc => 8,
+            3 | 0xb => 4,
+            2 | 0xa => 2,
+            _ => return None,
+        };
+        let (a, r) = (d.get(..n)?, d.get(n..)?);
+        let mut x = [0u8; 8];
+        x[..n].copy_from_slice(a);
+        *d = r;
+        Some(u64::from_le_bytes(x))
+    }
+    let enc = byte(&mut d)?;
+    let base = if enc == 0xff {
+        function
+    } else {
+        // A separate landing pad base (gcc's split functions use 0).
+        value(&mut d, enc)?
+    };
+    if byte(&mut d)? != 0xff {
+        uleb(&mut d)?;
+    }
+    let enc = byte(&mut d)?;
+    let n = uleb(&mut d)? as usize;
+    let mut t = d.get(..n)?;
+    while !t.is_empty() {
+        value(&mut t, enc)?;
+        value(&mut t, enc)?;
+        let pad = value(&mut t, enc)?;
+        uleb(&mut t)?;
+        if pad != 0 {
+            pads.insert(base.wrapping_add(pad), ());
+        }
+    }
+    Some(())
+}
+
+/// Bits of `__cpu_model.__cpu_features[0]`: `enum processor_features` of
+/// libgcc and compiler-rt, an ABI. Used only to recognise the object in
+/// files without symbols.
+const CPU_MODEL_BITS: &[(u32, &str)] = &[
+    (2, "popcnt"),
+    (4, "sse2"),
+    (5, "sse3"),
+    (6, "ssse3"),
+    (7, "sse4_1"),
+    (8, "sse4_2"),
+    (9, "avx"),
+    (10, "avx2"),
+    (14, "fma"),
+    (15, "avx512f"),
+    (16, "bmi1"),
+    (17, "bmi2"),
+    (18, "aes"),
+    (19, "pclmulqdq"),
+    (20, "avx512vl"),
+    (21, "avx512bw"),
+    (22, "avx512dq"),
+    (23, "avx512cd"),
+    (26, "avx512_vbmi"),
+    (27, "avx512_ifma"),
+    (31, "avx512_vbmi2"),
+];
+
+/// The first bits of `std_detect::detect::cache::CACHE` (`enum Feature` of
+/// Rust's x86 std_detect); used like `CPU_MODEL_BITS`.
+const STD_DETECT_BITS: &[(u32, &str)] = &[
+    (0, "aes"),
+    (1, "pclmulqdq"),
+    (2, "rdrand"),
+    (3, "rdseed"),
+    (6, "sse"),
+    (7, "sse2"),
+    (8, "sse3"),
+    (9, "ssse3"),
+    (10, "sse4_1"),
+    (11, "sse4_2"),
+    (14, "avx"),
+    (15, "avx2"),
+];
+
+#[derive(Debug, Clone)]
+struct Object {
+    lo: u64,
+    hi: u64,
+    runtime: Option<&'static str>,
+}
+
+impl Object {
+    /// Where an access that reaches the object can start (a 64-byte store).
+    fn below(&self) -> u64 {
+        self.lo.saturating_sub(SLACK - 1)
+    }
+
+    /// Addresses that can be a pointer into the object. Compilers fold the
+    /// offset of `a[i - 1]` into the base and count down from the end, so for
+    /// anything indexable the neighbourhood counts too.
+    fn pointers(&self) -> std::ops::Range<u64> {
+        if self.hi - self.lo > 8 {
+            self.below()..self.hi + SLACK
+        } else {
+            self.lo..self.hi
+        }
+    }
+}
+
+struct Solver<'a> {
+    file: File<'a>,
+    code: Vec<Ref>,
+    data: Vec<Ref>,
+    pointers: Vec<(u64, u64, bool)>,
+    /// Objects with a size: (start, end, name), sorted.
+    symbols: Vec<(u64, u64, String)>,
+    exported: Vec<(u64, u64, String)>,
+    /// Recognised run-time objects of files without symbols.
+    runtime: Vec<Object>,
+    interesting: BTreeSet<usize>,
+    cells: BTreeMap<u64, (u32, Object)>,
+    rejected: BTreeMap<u64, String>,
+    /// Objects found not to be private; never followed again.
+    banned: Vec<(u64, u64)>,
+    /// Functions other modules can call.
+    open_to_all: BTreeSet<usize>,
+    facts_seen: BTreeMap<u64, Facts>,
+    /// Cells that hold function addresses.
+    pointer_cells: BTreeSet<u64>,
+    results: BTreeMap<usize, Outcome>,
+    escapes: BTreeSet<u64>,
+    /// (callee, address passed to it) where the call was not followed.
+    passed: BTreeSet<(u64, u64)>,
+    /// Addresses dropped while joining values in the cells.
+    lost: BTreeSet<u64>,
+    events: BTreeMap<usize, Events>,
+    mem: Memory,
+}
+
+fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
+    let a = v.partition_point(|r| r.to < lo);
+    let b = v.partition_point(|r| r.to < hi);
+    &v[a..b]
+}
+
+/// Proves guards for `needs`. Level 1 (ifunc) results are separate evidence
+/// and not used here.
+pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Result2 {
+    let mut none = Result2 {
+        verdicts: needs.iter().map(|_| None).collect(),
+        ..Default::default()
+    };
+    if e.bitness != 64 || needs.is_empty() {
+        return none;
+    }
+    // Go and Haskell code does not follow the C calling convention.
+    let foreign = [".gopclntab", ".go.buildinfo"]
+        .iter()
+        .any(|n| e.section(n).is_some())
+        || e.symtab.iter().any(|s| s.name == "stg_ap_v_info");
+    if foreign {
+        none.refuse(
+            "calling_convention",
+            "code with another calling convention (Go, Haskell) is not analysed",
+        );
+        return none;
+    }
+    if !c.ends.iter().any(|x| x.cpuid) {
+        none.refuse(
+            "no_feature_test",
+            "no known function of this file runs cpuid",
+        );
+        return none;
+    }
+    let mut s = Solver::new(c, e, b, fs);
+    let tm: BTreeSet<u64> = s
+        .data
+        .iter()
+        .filter(|r| r.kind == Use::Take && s.tm_clones(r))
+        .map(|r| r.ip)
+        .collect();
+    s.file.tm_ips = tm;
+    if !s.cells() {
+        none.refuse(
+            "too_complex",
+            "too many functions take part in CPU feature tests",
+        );
+        return none;
+    }
+    s.verdicts(needs)
+}
+
+impl<'a> Solver<'a> {
+    fn new(c: Collector<'a>, e: &'a Elf, b: &'a [u8], fs: &'a [Func]) -> Solver<'a> {
+        let (mut code, mut data, mut consts, image, ends) =
+            (c.code, c.data, c.consts, c.image, c.ends);
+        consts.sort_unstable();
+        consts.dedup();
+        code.sort_by_key(|r| (r.to, r.ip));
+        data.sort_by_key(|r| (r.to, r.ip));
+        // Units: functions joined by jumps into each other's middle.
+        let mut up: Vec<usize> = (0..fs.len()).collect();
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        for r in &code {
+            if r.kind != Use::Jump || r.from == NO_FN {
+                continue;
+            }
+            if let Some(t) = func_at(fs, r.to) {
+                if fs[t].start != r.to && t != r.from as usize {
+                    let (a, b) = (root(&mut up, t), root(&mut up, r.from as usize));
+                    up[a.max(b)] = a.min(b);
+                }
+            }
+        }
+        let unit_of: Vec<usize> = (0..fs.len()).map(|i| root(&mut up, i)).collect();
+        let mut members = vec![Vec::new(); fs.len()];
+        for (i, u) in unit_of.iter().enumerate() {
+            members[*u].push(i);
+        }
+        let pointers = image.pointers();
+        let pointed: BTreeSet<u64> = pointers.iter().map(|p| p.1).collect();
+        let exported: BTreeSet<u64> = e
+            .dynsym
+            .iter()
+            .filter(|s| s.exported())
+            .map(|s| s.value)
+            .collect();
+        let entered = (0..fs.len())
+            .map(|i| {
+                let a = fs[i].start;
+                let refs = range(&code, a, a + 1);
+                members[unit_of[i]].len() == 1
+                    || refs.is_empty()
+                    || pointed.contains(&a)
+                    || exported.contains(&a)
+                    || refs.iter().any(|r| {
+                        r.kind != Use::Jump
+                            || r.from == NO_FN
+                            || unit_of[r.from as usize] != unit_of[i]
+                    })
+            })
+            .collect();
+        // Functions that never return: no return, no unknown jump, and every
+        // jump out goes to another such function.
+        let mut outs: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+        for r in code
+            .iter()
+            .filter(|r| r.kind == Use::Jump && r.from != NO_FN)
+        {
+            outs.entry(r.from as usize).or_default().push(r.to);
+        }
+        let mut noreturn: BTreeSet<u64> = BTreeSet::new();
+        loop {
+            let n = noreturn.len();
+            for (i, f) in fs.iter().enumerate() {
+                let x = &ends[i];
+                if x.ret || x.indirect || noreturn.contains(&f.start) {
+                    continue;
+                }
+                let stops =
+                    |t: &u64| noreturn.contains(t) || image.import(*t).is_some_and(noreturn_name);
+                let jumps = outs.get(&i).map_or(&[][..], |v| v);
+                if jumps.iter().all(stops) && ends_for_good(e, b, f) {
+                    noreturn.insert(f.start);
+                }
+            }
+            if noreturn.len() == n {
+                break;
+            }
+        }
+        let sized = |v: &[crate::elf::Symbol], exported: bool| {
+            let mut o: Vec<(u64, u64, String)> = v
+                .iter()
+                .filter(|s| s.typ == 1 && s.defined && s.size > 0 && (!exported || s.exported()))
+                .map(|s| (s.value, s.value + s.size, s.name.clone()))
+                .collect();
+            o.sort();
+            o
+        };
+        let mut symbols = sized(&e.symtab, false);
+        symbols.extend(sized(&e.dynsym, false));
+        symbols.sort();
+        symbols.dedup();
+        let interesting = ends
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.cpuid)
+            .map(|(i, _)| unit_of[i])
+            .collect();
+        Solver {
+            file: File {
+                fs,
+                image,
+                bytes: b,
+                elf: e,
+                unit_of,
+                members,
+                entered,
+                pads: landing_pads(e, b),
+                noreturn,
+                consts,
+                inline: BTreeSet::new(),
+                units: RefCell::new(HashMap::new()),
+                reads: RefCell::new(HashMap::new()),
+                broken: RefCell::new(HashMap::new()),
+                tm_ips: BTreeSet::new(),
+            },
+            code,
+            data,
+            pointers,
+            symbols,
+            exported: sized(&e.dynsym, true),
+            runtime: Vec::new(),
+            interesting,
+            cells: BTreeMap::new(),
+            rejected: BTreeMap::new(),
+            banned: Vec::new(),
+            open_to_all: e
+                .dynsym
+                .iter()
+                .filter(|s| s.exported() && matches!(s.typ, 2 | 10))
+                .filter_map(|s| func_at(fs, s.value))
+                .collect(),
+            facts_seen: BTreeMap::new(),
+            pointer_cells: BTreeSet::new(),
+            results: BTreeMap::new(),
+            escapes: BTreeSet::new(),
+            passed: BTreeSet::new(),
+            lost: BTreeSet::new(),
+            events: BTreeMap::new(),
+            mem: Memory::default(),
+        }
+    }
+
+    fn unit_of_ref(&self, r: &Ref) -> Option<usize> {
+        (r.from != NO_FN).then(|| self.file.unit_of[r.from as usize])
+    }
+
+    /// Finds the feature cells and everything that tests them. False: gave up.
+    fn cells(&mut self) -> bool {
+        // Functions whose callees are followed from now on; `None`: the cells
+        // changed, start over.
+        let mut again: Option<BTreeSet<u64>> = None;
+        for _ in 0..MAX_ROUNDS {
+            if self.interesting.len() > MAX_UNITS {
+                return false;
+            }
+            self.fixpoint(again);
+            let followed = self.file.inline.clone();
+            let rejected = self.reject();
+            let added = self.candidates();
+            self.callers();
+            let new: BTreeSet<u64> = self
+                .file
+                .inline
+                .difference(&followed)
+                .flat_map(|u| &self.file.members[*u])
+                .map(|m| self.file.fs[*m].start)
+                .collect();
+            if !rejected && !added && new.is_empty() {
+                return true;
+            }
+            again = (!rejected && !added).then_some(new);
+        }
+        false
+    }
+
+    /// Analyses the interesting functions until the cells are stable: all of
+    /// them, or only what calls one of `again`.
+    fn fixpoint(&mut self, again: Option<BTreeSet<u64>>) {
+        let stale: BTreeSet<usize> = match &again {
+            None => self.interesting.clone(),
+            Some(new) => self
+                .interesting
+                .iter()
+                .filter(|u| {
+                    self.results
+                        .get(u)
+                        .is_none_or(|o| !o.opaque.is_disjoint(new))
+                })
+                .copied()
+                .collect(),
+        };
+        // A function that stores to a cell may now store something better:
+        // the cells only ever get weaker, so start over.
+        let restart = again.is_none()
+            || stale.iter().any(|u| {
+                self.events.get(u).is_some_and(|e| {
+                    e.stores
+                        .iter()
+                        .any(|(a, n, _, _)| self.mem.overlapping(*a, *n as u64).next().is_some())
+                })
+            });
+        let mut work: VecDeque<usize> = if restart {
+            self.mem = Memory::default();
+            for (a, (size, _)) in &self.cells {
+                self.mem
+                    .cells
+                    .insert(*a, (*size, self.file.image.value(*a, *size)));
+            }
+            self.results.clear();
+            self.events.clear();
+            self.lost.clear();
+            self.interesting.iter().copied().collect()
+        } else {
+            stale.into_iter().collect()
+        };
+        let mut queued: BTreeSet<usize> = work.iter().copied().collect();
+        let mut memo = BTreeMap::new();
+        while let Some(u) = work.pop_front() {
+            queued.remove(&u);
+            let unit = self.file.unit(u);
+            let mut ev = Events::default();
+            let o = Flow::new(&self.file, &self.mem, &mut ev, &mut memo).unit(&unit);
+            let mut lost = Loss::default();
+            let mut dirty = BTreeSet::new();
+            for (a, size, v, _) in &ev.stores {
+                let hit: Vec<u64> = self
+                    .mem
+                    .overlapping(*a, *size as u64)
+                    .map(|x| x.0)
+                    .collect();
+                if !hit.is_empty() && self.mem.store(*a, *size, v, &mut lost) {
+                    dirty.extend(hit);
+                }
+            }
+            self.lost.extend(lost.addrs);
+            self.events.insert(u, ev);
+            self.results.insert(u, o);
+            if !dirty.is_empty() {
+                memo.clear();
+                for (k, r) in &self.results {
+                    if r.reads.iter().any(|c| dirty.contains(c)) && queued.insert(*k) {
+                        work.push_back(*k);
+                    }
+                }
+            }
+        }
+        self.escapes = self.lost.clone();
+        self.passed.clear();
+        for e in self.events.values() {
+            self.escapes.extend(&e.escapes);
+            self.passed.extend(&e.passed);
+        }
+        self.pointer_cells.clear();
+        for (a, (_, v)) in &self.mem.cells {
+            self.facts_seen.insert(*a, v.all_facts());
+            let code = |x: &(u64, Facts)| self.file.image.region(x.0) == Region::Code;
+            if v.alts().is_some_and(|l| l.iter().any(code)) {
+                self.pointer_cells.insert(*a);
+            }
+        }
+    }
+
+    /// Drops cells that turned out not to be private. True when any did.
+    fn reject(&mut self) -> bool {
+        // A pointer passed to a small function of this file: follow it there.
+        let mut follow = BTreeSet::new();
+        for (t, a) in &self.passed {
+            if !self.cells.values().any(|(_, o)| o.pointers().contains(a)) {
+                continue;
+            }
+            match self.file.func_at(*t) {
+                Some(f)
+                    if self.file.fs[f].start == *t
+                        && self.file.fs[f].end - t <= MAX_FOLLOW
+                        && !self.file.inline.contains(&self.file.unit_of[f]) =>
+                {
+                    follow.insert(self.file.unit_of[f]);
+                }
+                _ => {
+                    self.escapes.insert(*a);
+                }
+            }
+        }
+        let mut bad: Vec<(u64, String)> = Vec::new();
+        for (a, (_, o)) in &self.cells {
+            // The run-time libraries' own objects are private to their
+            // initialiser by construction; a pointer left in a register is
+            // not a use.
+            let private = o.runtime.is_some();
+            let escaped = (!private)
+                .then(|| {
+                    self.escapes
+                        .range(o.pointers())
+                        .find(|t| self.reaches(o, **t))
+                })
+                .flatten();
+            let why = if let Some(x) = escaped {
+                Some(format!("a pointer to it ({:#x}) is passed on", x))
+            } else {
+                range(&self.data, o.below(), o.hi).iter().find_map(|r| {
+                    if !r.touches(o.lo, o.hi) {
+                        return None;
+                    }
+                    let u = self.unit_of_ref(r)?;
+                    let why = self.results.get(&u)?.fail.as_ref()?;
+                    if private && !self.runs_cpuid(u) {
+                        return None;
+                    }
+                    Some(format!(
+                        "it is used by {}, which cannot be analysed ({})",
+                        self.file.name(r.from as usize),
+                        why
+                    ))
+                })
+            };
+            if let Some(w) = why {
+                bad.push((*a, w));
+            }
+        }
+        for (a, w) in &bad {
+            if let Some((_, o)) = self.cells.remove(a) {
+                self.banned.push((o.lo, o.hi));
+            }
+            self.rejected.insert(*a, w.clone());
+        }
+        self.interesting.extend(&follow);
+        self.file.inline.extend(&follow);
+        !bad.is_empty()
+    }
+
+    /// Adds cells for new stores of feature values. True when any was added.
+    fn candidates(&mut self) -> bool {
+        self.recognise();
+        let mut new: BTreeMap<u64, (u32, Facts)> = BTreeMap::new();
+        for (a, size, v, says) in self.events.values().flat_map(|e| &e.stores) {
+            if *says {
+                let e = new.entry(*a).or_insert((*size, 0));
+                e.0 = e.0.max(*size);
+                e.1 |= v.all_facts();
+            }
+        }
+        let mut changed = false;
+        for (a, (size, facts)) in new {
+            let f = self.facts_seen.entry(a).or_insert(0);
+            *f |= facts;
+            let recognised = self.runtime.iter().any(|o| o.lo <= a && a < o.hi);
+            if self.banned.iter().any(|(lo, hi)| *lo <= a && a < *hi)
+                || self.rejected.contains_key(&a) && !recognised
+            {
+                continue;
+            }
+            let covered = self
+                .cells
+                .range(..=a)
+                .next_back()
+                .is_some_and(|(c, (s, _))| c + *s as u64 >= a + size as u64);
+            if covered {
+                continue;
+            }
+            match self.private(a, size) {
+                Ok(o) => {
+                    // One cell for overlapping accesses.
+                    let (mut lo, mut hi) = (a, a + size as u64);
+                    let old: Vec<u64> = self
+                        .cells
+                        .iter()
+                        .filter(|(c, (s, _))| **c < hi && **c + *s as u64 > lo)
+                        .map(|(c, _)| *c)
+                        .collect();
+                    for c in old {
+                        let (s, _) = self.cells.remove(&c).expect("just listed");
+                        lo = lo.min(c);
+                        hi = hi.max(c + s as u64);
+                    }
+                    if hi - lo > 8 {
+                        self.rejected
+                            .insert(a, "it is stored in overlapping parts".into());
+                        self.banned.push((lo, hi));
+                    } else {
+                        self.rejected.remove(&a);
+                        for r in range(&self.data, o.below(), o.hi + SLACK) {
+                            self.interesting.extend(self.unit_of_ref(r));
+                        }
+                        self.cells.insert(lo, ((hi - lo) as u32, o));
+                    }
+                    changed = true;
+                }
+                Err(w) => {
+                    self.rejected.insert(a, w);
+                }
+            }
+        }
+        changed
+    }
+
+    /// A pointer to `t` can be used to reach the object: it points into it,
+    /// or near it and not into another object.
+    fn reaches(&self, o: &Object, t: u64) -> bool {
+        (o.lo..o.hi).contains(&t)
+            || o.pointers().contains(&t)
+                && !self.symbols.iter().any(|(lo, hi, _)| *lo <= t && t < *hi)
+    }
+
+    fn runs_cpuid(&self, u: usize) -> bool {
+        self.file
+            .unit(u)
+            .code
+            .iter()
+            .any(|x| x.mnemonic() == Mnemonic::Cpuid)
+    }
+
+    /// The object a cell belongs to, if every access to it can be seen.
+    fn private(&self, a: u64, size: u32) -> Result<Object, String> {
+        let hi = a + size as u64;
+        if self.file.image.copied(a, hi) {
+            return Err("another module's data is copied there".into());
+        }
+        if let Some((_, _, n)) = self
+            .exported
+            .iter()
+            .find(|(lo, h, n)| *lo < hi && a < *h && !n.starts_with("__cpu_"))
+        {
+            return Err(format!("{} is exported: other modules can write it", n));
+        }
+        let covering = self
+            .symbols
+            .iter()
+            .filter(|(lo, h, _)| *lo <= a && hi <= *h)
+            .max_by_key(|(lo, h, _)| h - lo);
+        let o = match covering {
+            Some((lo, h, n)) => Object {
+                lo: *lo,
+                hi: *h,
+                runtime: if n.contains("std_detect") && n.contains("5CACHE") {
+                    Some("std_detect")
+                } else if matches!(n.as_str(), "__cpu_model" | "__cpu_features2") {
+                    Some("cpu_model")
+                } else {
+                    None
+                },
+            },
+            None => match self.runtime.iter().find(|o| o.lo <= a && hi <= o.hi) {
+                Some(o) => o.clone(),
+                None => {
+                    // No symbol says where the object starts. Accept only
+                    // when no address that could be its start is taken.
+                    let s = self.file.image.section_start(a);
+                    let below = range(&self.data, s, hi + SLACK)
+                        .iter()
+                        .find(|r| r.kind == Use::Take && !self.tm_clones(r))
+                        .map(|r| r.to)
+                        .or_else(|| {
+                            // __dso_handle points to itself.
+                            self.pointers
+                                .iter()
+                                .find(|(p, t, _)| *t >= s && *t < hi + SLACK && p != t)
+                                .map(|x| x.1)
+                        });
+                    if let Some(x) = below {
+                        return Err(format!(
+                            "no symbol gives the object's bounds, and a pointer to {:#x} could reach it",
+                            x
+                        ));
+                    }
+                    Object {
+                        lo: a,
+                        hi,
+                        runtime: None,
+                    }
+                }
+            },
+        };
+        if let Some((p, _, _)) = self
+            .pointers
+            .iter()
+            .find(|(p, t, _)| self.reaches(&o, *t) && p != t)
+        {
+            return Err(format!("a pointer to it is stored at {:#x}", p));
+        }
+        if let Some(r) = range(&self.data, o.below(), o.hi)
+            .iter()
+            .find(|r| r.from == NO_FN && r.touches(o.lo, o.hi) && !self.tm_clones(r))
+        {
+            return Err(format!(
+                "code outside every known function uses it at {:#x}",
+                r.ip
+            ));
+        }
+        Ok(o)
+    }
+
+    /// The start-up code's `(de)register_tm_clones`: takes the address of the
+    /// end of the data only to compare it with itself (when the table is empty;
+    /// the same address twice means the call after it never runs). A function
+    /// of at most 64 bytes that does `lea rdi, [X]; lea rax|rsi, [X]; cmp|sub`
+    /// or `mov r32, X; cmp|sub r64, X`.
+    fn tm_clones(&self, r: &Ref) -> bool {
+        // The function, or in a stripped file the code between two known
+        // functions.
+        let fs = self.file.fs;
+        let (lo, hi) = if r.from == NO_FN {
+            let i = fs.partition_point(|f| f.start <= r.ip);
+            let lo = if i > 0 {
+                fs[i - 1].end
+            } else {
+                r.ip.saturating_sub(64)
+            };
+            (lo, fs.get(i).map_or(r.ip + 64, |f| f.start))
+        } else {
+            let f = &fs[r.from as usize];
+            (f.start, f.end)
+        };
+        if hi.saturating_sub(lo) > 512 {
+            return false;
+        }
+        let Some(o) = self.file.elf.vaddr_to_off(lo) else {
+            return false;
+        };
+        let b = self
+            .file
+            .bytes
+            .get(o..o + (hi - lo) as usize)
+            .unwrap_or(&[]);
+        let x: Vec<Instruction> = Decoder::with_ip(64, b, lo, DecoderOptions::NONE)
+            .iter()
+            .collect();
+        let at = |i: &Instruction| -> Option<u64> {
+            if i.is_ip_rel_memory_operand() && i.mnemonic() == Mnemonic::Lea {
+                Some(i.ip_rel_memory_address())
+            } else {
+                (0..i.op_count())
+                    .find(|k| {
+                        matches!(i.op_kind(*k), OpKind::Immediate32 | OpKind::Immediate32to64)
+                    })
+                    .map(|k| i.immediate(k))
+            }
+        };
+        x.windows(3).any(|w| {
+            if !(w[0].ip()..w[0].ip() + 48).contains(&r.ip) {
+                return false;
+            }
+            let lea = |i: &Instruction| i.mnemonic() == Mnemonic::Lea && at(i) == Some(r.to);
+            let cmp = |i: &Instruction| matches!(i.mnemonic(), Mnemonic::Cmp | Mnemonic::Sub);
+            let pie = lea(&w[0]) && lea(&w[1]) && cmp(&w[2]) && {
+                let regs = [w[2].op0_register(), w[2].op1_register()];
+                regs.contains(&w[0].op0_register()) && regs.contains(&w[1].op0_register())
+            };
+            let fixed = w[0].mnemonic() == Mnemonic::Mov
+                && at(&w[0]) == Some(r.to)
+                && cmp(&w[1])
+                && at(&w[1]) == Some(r.to)
+                && w[1].op0_register().full_register() == w[0].op0_register().full_register();
+            pie || fixed
+        })
+    }
+
+    /// In a file without symbols: Rust's `std_detect` cache and libgcc's
+    /// `__cpu_model`, from what their initialisers store.
+    fn recognise(&mut self) {
+        let mut found = Vec::new();
+        for (u, e) in &self.events {
+            let stores = &e.stores;
+            if !self.runs_cpuid(*u) {
+                continue;
+            }
+            // std_detect: a word with the first features in std's order and
+            // the top bit always set ("initialised"), then more such words.
+            let words: BTreeMap<u64, &V> = stores
+                .iter()
+                .filter(|(_, n, v, _)| *n == 8 && v.bit(63).1 == IMPOSSIBLE)
+                .map(|(a, _, v, _)| (*a, v))
+                .collect();
+            for (a, v) in &words {
+                let b = v.bits();
+                let layout = STD_DETECT_BITS.iter().all(|(k, n)| {
+                    let f = b[*k as usize].0;
+                    !cpu::impossible(f) && cpu::closure(f) & cpu::named(n) != 0
+                });
+                if layout {
+                    let mut hi = a + 8;
+                    while words.contains_key(&hi) {
+                        hi += 8;
+                    }
+                    found.push(Object {
+                        lo: *a,
+                        hi,
+                        runtime: Some("std_detect"),
+                    });
+                }
+            }
+            // __cpu_model: single feature bits set in one word at offset 12,
+            // at the places the ABI gives them.
+            let mut bits: BTreeMap<u64, (BTreeSet<u32>, bool)> = BTreeMap::new();
+            for (a, _, v, _) in stores.iter().filter(|s| s.1 == 4) {
+                let b = v.bits();
+                for (k, name) in CPU_MODEL_BITS {
+                    let x = b[*k as usize];
+                    if x.1 == IMPOSSIBLE && !cpu::impossible(x.0) {
+                        let e = bits.entry(*a).or_default();
+                        if cpu::closure(x.0) & cpu::named(name) != 0 {
+                            e.0.insert(*k);
+                        } else {
+                            e.1 = true;
+                        }
+                    }
+                }
+            }
+            for (a, (good, wrong)) in bits {
+                if good.len() < 15 || wrong || a < 12 {
+                    continue;
+                }
+                let all: BTreeSet<u64> = stores.iter().map(|s| s.0).collect();
+                found.push(Object {
+                    lo: a - 12,
+                    hi: a + 4,
+                    runtime: Some("cpu_model"),
+                });
+                // __cpu_features2, wherever it was placed.
+                for s in all.iter().filter(|s| **s >= a + 4 || **s < a - 12) {
+                    let first = !all.contains(&(s - 4)) || s - 4 == a;
+                    if first {
+                        let mut hi = s + 4;
+                        while all.contains(&hi) && hi != a - 12 {
+                            hi += 4;
+                        }
+                        found.push(Object {
+                            lo: *s,
+                            hi,
+                            runtime: Some("cpu_model"),
+                        });
+                    }
+                }
+            }
+        }
+        for o in found {
+            if !self.runtime.iter().any(|x| x.lo == o.lo && x.hi == o.hi) {
+                self.runtime.push(o);
+            }
+        }
+    }
+
+    /// Callers that learn features from a call are analysed too, with the
+    /// callee evaluated in their context.
+    fn callers(&mut self) {
+        let tell: Vec<usize> = self
+            .results
+            .iter()
+            .filter(|(u, o)| {
+                let small = || self.file.unit(**u).code.len() <= SMALL;
+                // A dispatcher is better analysed on its own: only there are
+                // calls through pointers recorded.
+                let dispatcher =
+                    || o.dispatches || o.reads.iter().any(|c| self.pointer_cells.contains(c));
+                // A small cpuid helper whose arguments choose the bit.
+                let helper = || {
+                    let args = [7, 6, 2, 1, 8, 9].iter().fold(0u16, |m, r| m | 1 << r);
+                    small()
+                        && self.runs_cpuid(**u)
+                        && self.file.members[**u]
+                            .iter()
+                            .any(|m| self.file.reads(self.file.fs[*m].start) & args != 0)
+                };
+                (o.informs_caller
+                    || o.needs_caller
+                    || !o.reads.is_empty() && small() && !dispatcher()
+                    || helper())
+                    && o.fail.is_none()
+                    && !self.file.inline.contains(u)
+            })
+            .map(|(u, _)| *u)
+            .collect();
+        for u in &tell {
+            self.file.inline.insert(*u);
+            for m in self.file.members[*u].clone() {
+                let a = self.file.fs[m].start;
+                for r in range(&self.code, a, a + 1) {
+                    if r.kind != Use::Take {
+                        self.interesting.extend(self.unit_of_ref(r));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Why a unit can be entered with nothing proven; `None`: only by the
+    /// calls and jumps in `incoming`.
+    fn open(&self, u: usize, taken: &BTreeSet<u64>) -> Option<Reason> {
+        for &m in &self.file.members[u] {
+            let f = &self.file.fs[m];
+            if self.open_to_all.contains(&m) {
+                return Some(Reason {
+                    code: "exported",
+                    text: format!("{} is exported: any module can call it", self.file.name(m)),
+                });
+            }
+            if taken.contains(&f.start) {
+                return Some(Reason {
+                    code: "address_taken",
+                    text: format!(
+                        "the address of {} is taken: it may be called through a pointer",
+                        self.file.name(m)
+                    ),
+                });
+            }
+        }
+        None
+    }
+
+    /// Function starts (or any address in a function, when something other
+    /// than a jump inside its unit leads to its middle) that can be reached
+    /// by something other than visible direct calls.
+    fn taken(&self) -> BTreeSet<u64> {
+        let f = &self.file;
+        let mut t = BTreeSet::new();
+        let mut add = |a: u64| {
+            if let Some(i) = f.func_at(a) {
+                t.insert(f.fs[i].start);
+            }
+        };
+        let e = f.elf;
+        add(e.entry);
+        e.init_fini.iter().for_each(|a| add(*a));
+        for (_, a, _) in &self.pointers {
+            add(*a);
+        }
+        for r in &e.relocs {
+            if e.is_irelative(r.typ) {
+                add(r.addend as u64);
+            }
+        }
+        for s in e.symtab.iter().chain(&e.dynsym) {
+            if s.defined && s.typ == crate::elf::STT_GNU_IFUNC {
+                add(s.value);
+            }
+        }
+        for a in self.escapes.iter().chain(self.passed.iter().map(|x| &x.1)) {
+            if let Some(i) = f.func_at(*a) {
+                if f.fs[i].start == *a {
+                    add(*a);
+                }
+            }
+        }
+        for r in &self.code {
+            let Some(i) = f.func_at(r.to) else { continue };
+            let start = f.fs[i].start == r.to;
+            let seen = self
+                .unit_of_ref(r)
+                .and_then(|u| self.results.get(&u))
+                .is_some_and(|o| o.fail.is_none() && o.at(r.ip).is_some());
+            match r.kind {
+                // Followed by the flow analysis: an escape would be listed.
+                Use::Take if start && seen => {}
+                Use::Take => add(r.to),
+                _ if r.from == NO_FN => add(r.to),
+                Use::Call if !start => add(r.to),
+                _ => {}
+            }
+        }
+        t
+    }
+
+    fn verdicts(&self, needs: &[Need]) -> Result2 {
+        let f = &self.file;
+        let taken = self.taken();
+        // Calls and jumps between units: target unit to (from unit, ip, facts).
+        let mut direct: BTreeSet<(u64, u64)> = BTreeSet::new();
+        let mut incoming: Incoming = HashMap::new();
+        for r in &self.code {
+            let (Some(u), Some(t)) = (self.unit_of_ref(r), f.func_at(r.to)) else {
+                continue;
+            };
+            let tu = f.unit_of[t];
+            if r.kind == Use::Take || (r.kind == Use::Jump && tu == u) {
+                continue;
+            }
+            let local = match self.results.get(&u) {
+                // Not analysed: nothing is tested there.
+                None => Some(0),
+                Some(o) if o.fail.is_some() => Some(0),
+                Some(o) => o.out.get(&(r.ip, r.to)).copied(),
+            };
+            direct.insert((r.ip, r.to));
+            incoming.entry(tu).or_default().push((u, r.ip, local));
+        }
+        // Through function pointers the analysis resolved.
+        for (u, o) in &self.results {
+            for ((ip, t), p) in &o.out {
+                if direct.contains(&(*ip, *t)) {
+                    continue;
+                }
+                if let Some(x) = f.func_at(*t) {
+                    if f.fs[x].start == *t && f.unit_of[x] != *u {
+                        incoming
+                            .entry(f.unit_of[x])
+                            .or_default()
+                            .push((*u, *ip, Some(*p)));
+                    }
+                }
+            }
+        }
+        // Entry facts: start from "everything" and weaken.
+        let mut open: HashMap<usize, Option<Reason>> = HashMap::new();
+        let mut entry: HashMap<usize, Facts> = HashMap::new();
+        let mut todo: Vec<usize> = needs
+            .iter()
+            .filter_map(|n| n.function.map(|i| f.unit_of[i]))
+            .collect();
+        let none = Vec::new();
+        while let Some(u) = todo.pop() {
+            if entry.contains_key(&u) {
+                continue;
+            }
+            let o = self.open(u, &taken);
+            let calls = incoming.get(&u).unwrap_or(&none);
+            let start = if o.is_some() || calls.is_empty() {
+                0
+            } else {
+                todo.extend(calls.iter().map(|c| c.0));
+                IMPOSSIBLE
+            };
+            entry.insert(u, start);
+            open.insert(u, o);
+        }
+        loop {
+            let mut changed = false;
+            let keys: Vec<usize> = entry.keys().copied().collect();
+            for u in keys {
+                if entry[&u] == 0 {
+                    continue;
+                }
+                let n = incoming.get(&u).unwrap_or(&none).iter().fold(
+                    IMPOSSIBLE,
+                    // A call the analysis never reached proves nothing.
+                    |a, (g, _, p)| a & p.map_or(0, |p| p | entry.get(g).copied().unwrap_or(0)),
+                );
+                if n != entry[&u] {
+                    entry.insert(u, n);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // A group of functions only reached from itself.
+        for x in entry.values_mut() {
+            if cpu::impossible(*x) {
+                *x = 0;
+            }
+        }
+        let ctx = Context {
+            s: self,
+            incoming: &incoming,
+            open: &open,
+            entry: &entry,
+        };
+        // The same facts for the same need in one function: one verdict (its
+        // evidence is that of the first site).
+        type Key = (Option<usize>, Option<Facts>, Option<Facts>, Facts);
+        let mut known: HashMap<Key, Rc<Verdict>> = HashMap::new();
+        let verdicts = needs
+            .iter()
+            .map(|n| {
+                let at = n.function.and_then(|i| ctx.local(f.unit_of[i], n.ip));
+                let v = known
+                    .entry((n.function, at, n.facts, n.os))
+                    .or_insert_with(|| Rc::new(ctx.verdict(n)));
+                Some(v.clone())
+            })
+            .collect();
+        Result2 {
+            verdicts,
+            flags: self.flags(),
+            analysed: self.results.len(),
+            not_analysable: self.results.values().filter(|o| o.fail.is_some()).count(),
+        }
+    }
+
+    fn symbol(&self, a: u64) -> Option<String> {
+        self.symbols
+            .iter()
+            .find(|(lo, hi, _)| *lo <= a && a < *hi)
+            .map(|(lo, _, n)| {
+                if a == *lo {
+                    demangle(n)
+                } else {
+                    format!("{}+{:#x}", demangle(n), a - lo)
+                }
+            })
+    }
+
+    fn flags(&self) -> Vec<FeatureFlag> {
+        let mut v: BTreeMap<u64, FeatureFlag> = BTreeMap::new();
+        let mut add = |a: u64, runtime, why: Option<String>| {
+            let features = cpu::names(cpu::features(self.facts_seen.get(&a).copied().unwrap_or(0)));
+            if !features.is_empty() {
+                v.insert(
+                    a,
+                    FeatureFlag {
+                        address: format!("{:#x}", a),
+                        symbol: self.symbol(a),
+                        runtime,
+                        features,
+                        not_followed: why,
+                    },
+                );
+            }
+        };
+        for (a, w) in &self.rejected {
+            add(*a, None, Some(w.clone()));
+        }
+        for (a, (_, o)) in &self.cells {
+            add(*a, o.runtime, None);
+        }
+        v.into_values().collect()
+    }
+}
+
+/// Calls into each unit: (calling unit, call address, facts there; `None`:
+/// the analysis did not reach the call).
+type Incoming = HashMap<usize, Vec<(usize, u64, Option<Facts>)>>;
+
+struct Context<'a, 'b> {
+    s: &'a Solver<'b>,
+    incoming: &'a Incoming,
+    open: &'a HashMap<usize, Option<Reason>>,
+    entry: &'a HashMap<usize, Facts>,
+}
+
+impl Context<'_, '_> {
+    /// What the function itself proves before an instruction; `None`: the
+    /// analysis did not get there.
+    fn local(&self, u: usize, ip: u64) -> Option<Facts> {
+        match self.s.results.get(&u) {
+            Some(o) if o.fail.is_none() => o.at(ip),
+            _ => Some(0),
+        }
+    }
+
+    fn verdict(&self, n: &Need) -> Verdict {
+        let unproven = |tested: Facts, code, text: String| Verdict::Unproven {
+            tested: cpu::names(cpu::features(tested)),
+            reason: Reason { code, text },
+        };
+        let Some(i) = n.function else {
+            return unproven(0, "no_function", "code outside every known function".into());
+        };
+        let f = &self.s.file;
+        let u = f.unit_of[i];
+        let entry = self.entry.get(&u).copied().unwrap_or(0);
+        let Some(local) = self.local(u, n.ip) else {
+            return unproven(
+                entry,
+                "not_reached",
+                "the analysis found no path to this code".into(),
+            );
+        };
+        let p = local | entry;
+        if cpu::impossible(p) {
+            return unproven(
+                0,
+                "never_true",
+                "the condition is never true in this file".into(),
+            );
+        }
+        let all = cpu::closure(p);
+        let Some(need) = n.facts else {
+            return unproven(
+                p,
+                "no_cpuid_bit",
+                "no CPUID bit is known for this feature".into(),
+            );
+        };
+        if all & need == need {
+            let (mut branches, mut callers) = (Vec::new(), Vec::new());
+            self.trace(u, Some(n.ip), need, &mut branches, &mut callers, 0);
+            branches.sort();
+            branches.dedup();
+            branches.truncate(4);
+            return Verdict::Guarded {
+                tests: cpu::names(p),
+                branches: branches.iter().map(|a| f.place(*a)).collect(),
+                callers: callers.iter().take(4).map(|a| f.place(*a)).collect(),
+                os_checked: (n.os != 0).then_some(p & n.os == n.os),
+            };
+        }
+        let missing = cpu::names(need & !all).join(", ");
+        if cpu::features(p) != 0 {
+            return unproven(
+                p,
+                "other_feature_tested",
+                format!(
+                    "the tests on the way prove {}, not {}",
+                    cpu::names(cpu::features(p)).join(", "),
+                    missing
+                ),
+            );
+        }
+        if let Some(w) = self.s.results.get(&u).and_then(|o| o.fail.as_ref()) {
+            return unproven(
+                0,
+                "not_analysable",
+                format!("{} cannot be analysed: {}", f.name(i), w),
+            );
+        }
+        if let Some(Some(r)) = self.open.get(&u) {
+            return Verdict::Unproven {
+                tested: Vec::new(),
+                reason: r.clone(),
+            };
+        }
+        let calls = self.incoming.get(&u);
+        match calls.and_then(|c| {
+            c.iter().find(|(g, _, p)| {
+                let q = p.unwrap_or(0) | self.entry.get(g).copied().unwrap_or(0);
+                cpu::closure(q) & need != need
+            })
+        }) {
+            Some((_, ip, _)) => unproven(
+                0,
+                "unguarded_call",
+                format!(
+                    "reached from {} without a test of {}",
+                    f.place(*ip),
+                    missing
+                ),
+            ),
+            None => unproven(0, "no_caller", "no call to this function was found".into()),
+        }
+    }
+
+    /// The branches after which `need` holds, backwards from `ip` (from the
+    /// callers, when it holds at the entry).
+    fn trace(
+        &self,
+        u: usize,
+        ip: Option<u64>,
+        need: Facts,
+        branches: &mut Vec<u64>,
+        callers: &mut Vec<u64>,
+        depth: u32,
+    ) {
+        let entry = self.entry.get(&u).copied().unwrap_or(0);
+        if cpu::closure(entry) & need == need {
+            let Some(calls) = self.incoming.get(&u) else {
+                return;
+            };
+            if depth < 4 {
+                for (g, at, _) in calls.iter().take(4) {
+                    if *g != u {
+                        callers.push(*at);
+                        self.trace(*g, Some(*at), need, branches, callers, depth + 1);
+                    }
+                }
+            }
+            return;
+        }
+        let (Some(ip), Some(o)) = (ip, self.s.results.get(&u)) else {
+            return;
+        };
+        let holds = |p: Facts| cpu::closure(p | entry) & need == need;
+        // Conditional call (tail jump): the branch itself is the guard.
+        let Some(here) = o.at(ip) else { return };
+        if !holds(here) {
+            branches.push(ip);
+            return;
+        }
+        let mut blocks: BTreeSet<u64> = BTreeSet::new();
+        let starts: BTreeSet<u64> = o.edges.keys().flat_map(|(a, b)| [*a, *b]).collect();
+        let Some(b) = starts.range(..=ip).next_back() else {
+            return;
+        };
+        let mut work = vec![*b];
+        while let Some(b) = work.pop() {
+            if !blocks.insert(b) {
+                continue;
+            }
+            for ((from, to), (branch, _)) in &o.edges {
+                if *to != b {
+                    continue;
+                }
+                if o.at(*branch).is_some_and(holds) {
+                    work.push(*from);
+                } else {
+                    branches.push(*branch);
+                }
+            }
+        }
+    }
+}
+
+/// The last instruction of a function without returns and unknown jumps is a
+/// trap, an endless loop, or a call to a function that does not return.
+fn ends_for_good(e: &Elf, b: &[u8], f: &Func) -> bool {
+    let Some(o) = e.vaddr_to_off(f.start) else {
+        return false;
+    };
+    let Some(code) = b.get(o..o + (f.end - f.start) as usize) else {
+        return false;
+    };
+    let mut last = None;
+    for x in Decoder::with_ip(64, code, f.start, DecoderOptions::NONE).iter() {
+        if x.is_invalid() {
+            return false;
+        }
+        if !matches!(x.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) {
+            last = Some(x);
+        }
+    }
+    last.is_some_and(|x| match x.flow_control() {
+        FlowControl::Exception | FlowControl::UnconditionalBranch => true,
+        // A call at the very end: the compiler knew it does not return.
+        FlowControl::Call | FlowControl::IndirectCall => x.next_ip() >= f.end,
+        _ => false,
+    })
+}

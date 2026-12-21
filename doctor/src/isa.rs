@@ -136,6 +136,14 @@ pub fn display_name(f: C) -> String {
     format!("{:?}", f).to_ascii_lowercase()
 }
 
+/// Probe flags of a feature by its `display_name`; `None` for names that are
+/// not instruction features (`osxsave`, `os_ymm`) and for the baseline.
+pub fn flags_of(name: &str) -> Option<&'static [&'static str]> {
+    C::values()
+        .find(|c| display_name(*c) == name)
+        .and_then(feature_flags)
+}
+
 /// A missing feature of one instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Missing {
