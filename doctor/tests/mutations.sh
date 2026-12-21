@@ -51,7 +51,10 @@ mutate address-taken level2.rs 'if taken.contains(&f.start)' 'if taken.contains(
 mutate initial-value level2.rs '*size, self.file.image.value(*a, *size)' '*size, V::c(0)'
 mutate escaped-pointer level2.rs '(!private)' '(!private && o.lo == 0)'
 mutate exported-flag level2.rs '*lo < hi && a < *h && !n.starts_with("__cpu_")' '*lo < hi && a < *h && n.starts_with("__cpu_")'
-mutate landing-pads level2.rs 'pads: landing_pads(e, b)' 'pads: BTreeMap::new()'
+# Without the pad list a pad is still entered with nothing proven (as code
+# nothing visible leads to), so dropping the list is no error; giving pads
+# every fact is.
+mutate landing-pads flow.rs $'for a in &u.pads {\n            ins.insert(*a, unknown());' $'for a in &u.pads {\n            ins.insert(*a, State { p: !0 >> 1, ..unknown() });'
 mutate os-check level2.rs '.then_some(p & n.os == n.os)' '.then_some(p & n.os == n.os || n.os != 0)'
 mutate stack-escape flow.rs 'if s.leaked || top.is_none() {' 'if top.is_none() {'
 mutate unknown-subleaf cpu.rs '(!has_subleaves || sub == Some(x.sub))' '(!has_subleaves || sub != Some(99))'

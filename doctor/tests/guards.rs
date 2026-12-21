@@ -773,6 +773,31 @@ fn exported_flag_and_function() {
             );
         }
     }
+    // An executable that exports its flag (-rdynamic): a library it loads
+    // can write it, although every access in this file is direct.
+    let exe = r#"int have;
+        NI static void work(int *a) { if (have) avx2(a); else base(a); }
+        int main(int argc, char **argv) { ARRAY
+            have = has_avx2();
+            work(a);
+            printf("%d\n", a[3]); return 0; }"#;
+    std::fs::write(
+        d.join("e.c"),
+        format!("{PRELUDE}{}", exe.replace("ARRAY", ARRAY)),
+    )
+    .unwrap();
+    for cc in ["gcc", "clang"] {
+        let bin = d.join(format!("{cc}-rdynamic"));
+        let mut c = Command::new(cc);
+        c.current_dir(&d)
+            .args(["-O2", "-rdynamic", "e.c", "-o"])
+            .arg(&bin);
+        let Some(o) = run(&mut c) else { continue };
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let f = doctor(&bin, "ivybridge");
+        assert_eq!(f["counts"]["guarded"], 0, "{cc} rdynamic: {f}");
+        assert!(f.to_string().contains("is exported"), "{cc} rdynamic: {f}");
+    }
 }
 
 /// An exception handler runs after a throw from anywhere in the try block,
