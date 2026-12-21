@@ -58,6 +58,21 @@
             "null"
           ],
           "minimum": 0
+        },
+        "caches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["level", "kind", "size_bytes"],
+            "properties": {
+              "level": { "type": "integer", "minimum": 1 },
+              "kind": { "enum": ["data", "instruction", "unified"] },
+              "size_bytes": { "type": "integer", "minimum": 0 },
+              "line_size": { "type": ["integer", "null"], "minimum": 0 },
+              "associativity": { "type": ["integer", "null"], "minimum": 0 },
+              "shared_cpus": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
         }
       }
     },

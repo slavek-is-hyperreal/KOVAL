@@ -264,6 +264,34 @@ before any build starts:
 - The arguments are part of the build cache key, in order. A PGO optimize job
   inherits the arguments of its instrumented job.
 
+### Cache parameters of the target: `[cache] defines`
+
+Opt-in (default off). The probe's structured caches (`docs/hardware-profile.md` 6.1.1) are passed to the build:
+
+```toml
+[cache]
+defines = true
+```
+
+Names follow the cache-parameters convention CPC-1 (`CACHEPARAMS_*`), bytes and counts only:
+
+| Name | Value |
+|---|---|
+| `CACHEPARAMS_VERSION` | `1`. |
+| `CACHEPARAMS_L1D_BYTES`, `_L2_BYTES`, `_L3_BYTES` | Size in bytes of one instance of that cache. |
+| `CACHEPARAMS_L1D_WAYS`, `_L2_WAYS`, `_L3_WAYS` | Associativity. |
+| `CACHEPARAMS_L1D_SHARERS`, `_L2_SHARERS`, `_L3_SHARERS` | Logical CPUs sharing one instance (per-thread share = bytes / sharers). |
+| `CACHEPARAMS_LINE_BYTES` | L1d line size (else the profile's `cache_line_size`). |
+| `CACHEPARAMS_PAD_BYTES` | Distance against false sharing: the line size, at least 128 on x86 and AArch64. |
+
+A value the profile does not know (or that is 0) is left out, never passed as 0. The probe reads logical CPU 0 only, so on hybrid CPUs the values are those of CPU 0, not the minimum over core classes (planned).
+
+- **C/C++:** `-DCACHEPARAMS_L1D_BYTES=32768 ...` in `CFLAGS` and `CXXFLAGS` (a plain Makefile that sets `CFLAGS` itself, or `make CFLAGS=...` on the command line, overrides them; delivery through a compiler wrapper is planned). **Rust:** the same names as environment variables for `build.rs` (read them with `option_env!`; `cargo:rerun-if-env-changed` is not needed, a different value is a different cache key).
+- **GCC only:** when both `CC` and `CXX` are GCC (the default for non-PGO jobs), the build also gets `--param=l1-cache-size=<KiB>`, `--param=l1-cache-line-size=<bytes>` and `--param=l2-cache-size=<KiB>` (GCC wants KiB for sizes). This deliberately overrides GCC's own values; for example `-march=native` on some machines sets `l2-cache-size` to the L3 size, here the real L2 is passed. Clang has no such params, so they are never passed to clang (PGO jobs use clang by default, and so does any project that sets `CC = "clang"`). Future work: Polly's `-polly-target-1st-cache-level-size` / `-2nd-` (bytes) are the matching clang hook; Polly itself is not enabled.
+- Only values the profile knows are passed; an old profile without `caches` gives at most the line size values. Use `#ifdef` / `option_env!` for them (an absent value means: use your default).
+- The values are part of the build cache key exactly when the option is on (they are part of the flags or the environment). With the option off nothing changes and the structured caches are not in the key.
+- Unknown keys in `[cache]` and non-boolean values fail the job.
+
 ### SIMD intrinsics above the target: `[swarog]`
 
 C/C++ and Rust projects for x86 are checked against the target CPU: the server

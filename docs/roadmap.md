@@ -256,7 +256,9 @@ Run the deployment against a real realm with Google login configured by the oper
 
 ### Cache-aware builds
 
-The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DKOVAL_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
+**Steps 1-3 done (2026-12-21, in dev, not deployed):** structured `cpu.caches` in the profile (sysfs, CPUID fallback), opt-in `[cache] defines = true` giving the `CACHEPARAMS_*` values (convention CPC-1) to C/C++ (`-D`) and Rust (env), GCC `--param` for l1/l2 cache sizes (never for clang); see `docs/koval-toml.md`. Still planned: `koval.toml` rules on cache sizes, BOLT. Original plan:
+
+The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DCACHEPARAMS_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
 
 
 Additions (2026-12-18): **model-driven tuning** (ATLAS → Yotov 2005 → BLIS)
