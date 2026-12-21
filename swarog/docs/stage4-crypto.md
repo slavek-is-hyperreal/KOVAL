@@ -153,7 +153,7 @@ no shift amount and no division depends on the data. Three kinds of evidence, in
    (a) right after lowering and (b) after the whole `default<O2>` pipeline, for core2, x86-64 and
    ivybridge at `-O0` and `-O2` input, over all 17 helpers.
 2. **The checker is tested on bad code.** The opt-in `aes-table` helpers MUST be rejected
-   (`secret-dependent address (GEP index)`), and so must a clmul with the classic "skip zero bits"
+   (`secret-dependent address (GEP index)`), and so must a clmul with a "zero operand" shortcut
    branch (hidden mutation 6, `conditional branch on secret data`), also after `-O2`.
 3. **Machine code**: the final `-O2` object code of the clmul, AES (6) and SHA (5 sampled) helpers
    has 0 conditional jumps and no `[base+index*scale]` memory operand (`lea` is arithmetic and not
