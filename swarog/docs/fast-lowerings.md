@@ -46,3 +46,43 @@ large, multiplied by 2^-112. The code is written from that description, not copi
 
 Exhaustive over all 65,536 halves and 8 MXCSR settings against vcvtph2ps (test `fp/round`).
 Mutation 41: the sign of a zero result left as the subtraction gives it.
+
+Also in step 2: the 256-bit `pmaddwd` and `psadbw` became two native SSE2 instructions
+(`split128` now takes the 128-bit intrinsic's own feature, SSE2 or SSSE3). The generic form of
+`pmaddwd` with a constant multiplier of 1, as ggml and llamafile write the widening sum, was
+legalized to sign extensions and shuffles instead of one instruction.
+
+## 3. vpermd / vpermps on AVX
+
+Before: eight variable-index extracts through the stack. Now, where the target has AVX: `vpermilps`
+on the low 128-bit half copied to both halves and on the high half copied to both (each takes
+`idx[1:0]` per element), and `vblendvps` picks the second where bit 2 of the index is set (shifted
+to the sign bit; `blendv` reads only that bit). Nine instructions; data movement only, so MXCSR
+and NaN payloads cannot matter. Proven over all 8^8 index patterns (random upper index bits,
+signalling NaN data, MXCSR default and DAZ+FTZ) against the definition, and by `equiv/avx2`
+under SDE `-ivb`. Mutations 52 (index bit 3 picks the half) and 53 (halves swapped).
+
+## 5. f32 FMA: a fast path
+
+The round-to-odd sequence (fixes-2026-12.md) computes `s = p + c` in double and a TwoSum error
+term on every call. Rounding to double is monotonic, and every midpoint of two adjacent floats is a
+double; so where `s` is not such a midpoint, `fptrunc(s)` is already the correctly rounded fused
+result, and the odd fix-up can only matter at a midpoint. The fast path computes `s`, tests each
+element, and branches:
+
+| element | path |
+|---|---|
+| low 29 significand bits of `s` are 1 followed by 28 zeros (a float midpoint) | exact |
+| 0 < \|s\| < 2^-126 (the float grid is coarser there: a denormal result) | exact |
+| NaN (a NaN input or an invalid operation: the instruction's NaN rules) | exact |
+| `s` = 0 (exact: p and c are multiples of 2^-298), infinity, everything else | `fptrunc(s)` |
+
+One element on the exact path sends the whole vector there; the exact path is the previous code,
+NaN rules included. The double compares are not changed by MXCSR.DAZ (`s` is never a denormal
+double). Functions with loose floating-point attributes keep the previous code: the backend could
+there turn `fptrunc(fpext(a) * fpext(b) + fpext(c))` into float arithmetic. `SWAROG_FMA_IMPL=odd-always`
+turns the fast path off.
+
+New test data in `fp_equiv.c`: ties on the denormal grid (`a*b = 2^-150 - 2^-182`, `c` an odd
+multiple of 2^-149: in double the sum rounds to a midpoint of two denormal floats while the exact
+value is not one). Mutations 50 (no midpoint test) and 51 (denormal results on the fast path).
