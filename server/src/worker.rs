@@ -2797,7 +2797,15 @@ fn main() {
         assert_ne!(signed, ct);
         let srcs: Vec<(&str, &str)> = extlink::RULE_SOURCES.iter().map(|(n, s)| (*n, if *n == "src/ct_memcmp.c" { signed.as_str() } else { *s })).collect();
         let broken_rules = extlink::load(extlink::RULE_FILES, &srcs).unwrap();
-        let cases: [(&str, String, &[extlink::LinkRule]); 4] = [
+        // The same project whose Makefile assigns LDFLAGS itself: Koval's flags
+        // and the project's both reach the link.
+        let own = root.join("own-ldflags-src");
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(Command::new("cp").arg("-a").arg(format!("{}/.", src.display())).arg(&own).status().unwrap().success());
+        let makefile = std::fs::read_to_string(own.join("Makefile")).unwrap();
+        std::fs::write(own.join("Makefile"), format!("LDFLAGS = -Wl,--defsym=project_marker=1\n{}", makefile)).unwrap();
+        let cases: [(&str, String, &[extlink::LinkRule]); 5] = [
+            ("own-ldflags", fixture_toml.clone(), &rules),
             ("warn", fixture_toml.clone(), &rules),
             ("error", fixture_toml.replace("on_unredirected = \"warn\"\n", ""), &rules),
             ("broken", fixture_toml.clone(), &broken_rules),
@@ -2825,7 +2833,7 @@ fn main() {
             let archive = root.join(format!("{}.tar.gz", name));
             let v = VmJob {
                 job: &job,
-                build_dir: &src,
+                build_dir: if name == "own-ldflags" { &own } else { &src },
                 meta_dir: &root.join(format!("meta-{}", name)),
                 detection: &detection,
                 build_config: &build_config,
@@ -2879,6 +2887,7 @@ fn main() {
             let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "xlcheck", "only the program is packed");
             let bin = std::fs::read(x.join("xlcheck")).unwrap();
+            assert_eq!(bin.windows(14).any(|w| w == b"project_marker"), name == "own-ldflags", "the Makefile's own LDFLAGS");
             let sites = crate::extlink_sites::analyze_elf(&bin, &["memcmp", "bcmp", "strcpy"]).unwrap();
             let run = Command::new(x.join("xlcheck")).output().unwrap();
             let stdout = String::from_utf8_lossy(&run.stdout).to_string();
