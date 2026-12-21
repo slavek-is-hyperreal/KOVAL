@@ -284,6 +284,10 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma odd step" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=8
   echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
+  echo "== mutation 50: f32 FMA fast path without the midpoint test (double rounding at float ties)"
+  expect_fmut "fma fast midpoint" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=9
+  echo "== mutation 51: f32 FMA fast path also for denormal results (double rounding on the denormal grid)"
+  expect_fmut "fma fast denormal" "$FMAT32" '^fmadd_ps256$' -swarog-debug-fma-mutation=10
   # rounding and half <-> float (round_equiv.c), same method
   FPN=rnm
   $CLANG -O2 -mavx -mf16c "$HERE/round_equiv.c" -o rnm.oracle &&
@@ -300,10 +304,6 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "half daz" '^(f2h(_v[48])?|h_ops)_(daz|dazftz|all)$' '^f2h_all$' -swarog-debug-fp-mutation=8
   echo "== mutation 41: half to float gives -0 for a +0 half when MXCSR.RC rounds down (0.5 - 0.5)"
   expect_fmut "half zero sign" '^(ph2ps(256)?|sh2ss|h2d|h_ops)_rc1$' '^ph2ps_rc1$' -swarog-debug-fp-mutation=9
-  echo "== mutation 50: f32 FMA fast path without the midpoint test (double rounding at float ties)"
-  expect_fmut "fma fast midpoint" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=9
-  echo "== mutation 51: f32 FMA fast path also for denormal results (double rounding on the denormal grid)"
-  expect_fmut "fma fast denormal" "$FMAT32" '^fmadd_ps256$' -swarog-debug-fma-mutation=10
   # permd/permps on AVX (Ivy Bridge): swarog_equiv.c lowered for ivybridge, run on SDE -ivb
   ITERS_P=2000
   $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P "$HERE/swarog_equiv.c" -o pvm.oracle &&
