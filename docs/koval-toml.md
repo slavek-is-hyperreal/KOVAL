@@ -408,9 +408,11 @@ until    = "guard proofs for ifunc resolvers - roadmap Binary insight item 1"
   (`enable = false` with an exception is an error).
 
 **Rust.** Code behind `is_x86_feature_detected!` is accepted when the proof
-succeeds. An intrinsic SWARog cannot lower still fails the SWARog build,
-guarded or not; with `enable = "auto"` a build whose findings are all proven or
-excepted is returned as it is, without a rebuild. See
+succeeds. Not everything is: `f64::mul_add` on a target without FMA still needs
+an exception for `fma4` (`compiler_builtins` picks that version through a
+function pointer). An intrinsic SWARog cannot lower still fails the SWARog
+build, guarded or not; with `enable = "auto"` a build whose findings are all
+proven or excepted is returned as it is, without a rebuild. See
 `swarog/docs/koval-integration.md`, sections 8.5 and 8.6.
 
 ### Git submodules: `[source]`

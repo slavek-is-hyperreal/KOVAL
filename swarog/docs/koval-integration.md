@@ -378,10 +378,11 @@ SWARog. What that means:
   when they are used, but then the scan reports them and a SWARog rebuild cannot remove
   them:
   - A program that calls `f32::mul_add` or `f64::mul_add` on a target without FMA gets
-    `vfmadd213ss`, `vfmaddss` and so on in `fmaf_with_fma` and its siblings. It
-    needs an exception for `fma` and `fma4`.
+    `vfmadd213ss`, `vfmaddss` and so on in `fmaf_with_fma` and its siblings. The
+    scan proves the guard of the FMA versions but not of the FMA4 ones (they are
+    chosen through a function pointer), so it still needs an exception for `fma4`.
   - A program that uses `is_x86_feature_detected!` on a CPU without XSAVE (before Sandy
-    Bridge) gets one `xgetbv`. It needs an exception for `xsave`.
+    Bridge) gets one `xgetbv`. Its guard is proven; nothing is needed.
 - A rebuild of `std` with the plugin (`-Z build-std`) is not used: it needs the library
   sources and more unstable flags, and gains nothing for x86-64 targets.
 
