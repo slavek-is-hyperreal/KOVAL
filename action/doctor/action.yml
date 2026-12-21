@@ -1,0 +1,84 @@
+name: KOVAL doctor
+description: Fail or warn when release binaries use instructions above a minimum CPU without a proven CPUID guard.
+author: KOVAL
+branding:
+  icon: cpu
+  color: gray-dark
+inputs:
+  binaries:
+    description: Glob of the ELF files to check, relative to the workspace (for example "target/release/myapp" or "build/bin/*"). Several globs may be separated by spaces or newlines.
+    required: true
+  min-cpu:
+    description: The lowest CPU you promise to support. x86-64, x86-64-v2, x86-64-v3, x86-64-v4 or a CPU name the doctor accepts (nehalem, ivybridge, haswell, ...).
+    default: x86-64-v2
+  fail-on:
+    description: "unguarded: fail on sites with no guard mechanism in the file. unknown: also fail on sites whose guard is not proven. never: only report."
+    default: unguarded
+  closure:
+    description: "Also check the shared libraries the binaries need (true or false). Off by default: system libraries are not yours to fix."
+    default: "false"
+  doctor-version:
+    description: Tag or commit of the KOVAL repository to build the doctor from. Default is the ref this action was used at.
+    default: ""
+  doctor-path:
+    description: Path of an existing swarog binary. When set, nothing is installed.
+    default: ""
+outputs:
+  result:
+    description: pass, warn or fail
+    value: ${{ steps.run.outputs.result }}
+  checked:
+    description: Number of files checked
+    value: ${{ steps.run.outputs.checked }}
+  unguarded:
+    description: Sites with no guard mechanism in their file
+    value: ${{ steps.run.outputs.unguarded }}
+  unknown:
+    description: Sites whose guard is not proven
+    value: ${{ steps.run.outputs.unknown }}
+  guarded:
+    description: Sites proven guarded
+    value: ${{ steps.run.outputs.guarded }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve doctor version
+      id: ver
+      shell: bash
+      env:
+        VERSION: ${{ inputs.doctor-version != '' && inputs.doctor-version || github.action_ref }}
+        DOCTOR_PATH: ${{ inputs.doctor-path }}
+      run: |
+        if [ -n "$DOCTOR_PATH" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+        if [ -z "$VERSION" ]; then
+          echo "::error::doctor-version is empty and the action was not used from a ref; set doctor-version to a tag or commit"
+          exit 2
+        fi
+        printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::bad doctor-version"; exit 2; }
+        echo "skip=false" >> "$GITHUB_OUTPUT"
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+    - name: Cache doctor
+      if: steps.ver.outputs.skip == 'false'
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/koval-doctor
+        key: koval-doctor-${{ runner.os }}-${{ runner.arch }}-${{ steps.ver.outputs.version }}
+    - name: Install doctor
+      if: steps.ver.outputs.skip == 'false' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ steps.ver.outputs.version }}
+      run: |
+        cargo install --locked --git https://github.com/slavek-is-hyperreal/KOVAL \
+          --rev "$VERSION" --root "$RUNNER_TEMP/koval-doctor" swarog-doctor
+    - name: Check binaries
+      id: run
+      shell: bash
+      env:
+        BINARIES: ${{ inputs.binaries }}
+        MIN_CPU: ${{ inputs.min-cpu }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        CLOSURE: ${{ inputs.closure }}
+        SWAROG: ${{ inputs.doctor-path != '' && inputs.doctor-path || format('{0}/koval-doctor/bin/swarog', runner.temp) }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

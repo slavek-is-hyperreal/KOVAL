@@ -19,6 +19,9 @@ The tool is the `swarog` binary of the `swarog-doctor` crate
 (`cargo build -p swarog-doctor`). Its library holds the ISA feature table
 that the server's host scan uses too, so both agree on what a target lacks.
 
+A CI check built on it: the GitHub Action [`action/doctor`](../action/doctor/README.md)
+(release binaries against a minimum CPU, `fail-on` unguarded / unknown / never).
+
 ## Target
 
 - A CPU name as LLVM's `-march` defines it: `x86-64`, `x86-64-v2`,

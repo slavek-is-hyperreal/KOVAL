@@ -1,0 +1,71 @@
+name: doctor-action
+on:
+  push:
+    branches: [dev]
+    paths: ['action/doctor/**', 'doctor/**', '.github/workflows/doctor-action.yml']
+  pull_request:
+    branches: [main]
+    paths: ['action/doctor/**', 'doctor/**', '.github/workflows/doctor-action.yml']
+permissions:
+  contents: read
+concurrency:
+  group: doctor-action-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  action:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the doctor and two test programs
+        run: |
+          cargo build --locked --release -p swarog-doctor
+          mkdir -p t
+          cat > t/unguarded.c <<'C'
+          #include <stdio.h>
+          __attribute__((target("avx2"), noinline)) int f(int x) {
+            volatile int a[8] = {x,1,2,3,4,5,6,7}; int s = 0;
+            for (int i = 0; i < 8; i++) s += a[i];
+            return s;
+          }
+          int main(int c, char **v) { (void)v; printf("%d\n", f(c)); return 0; }
+          C
+          sed 's/printf("%d\\n", f(c))/printf("%d\\n", __builtin_cpu_supports("avx2") ? f(c) : 0)/' t/unguarded.c > t/guarded.c
+          grep -q __builtin_cpu_supports t/guarded.c
+          gcc -O2 -mno-avx2 -o t/unguarded t/unguarded.c
+          gcc -O2 -mno-avx2 -o t/guarded t/guarded.c
+          # the AVX2 function must really contain a VEX instruction
+          objdump -d t/unguarded | grep -Eq 'vmovd|vpbroadcast|vpadd|vmovdqa|vzeroupper'
+      - name: Unguarded AVX2 above x86-64-v2 must fail
+        id: bad
+        uses: ./action/doctor
+        continue-on-error: true
+        with:
+          binaries: t/unguarded
+          min-cpu: x86-64-v2
+          doctor-path: target/release/swarog
+      - name: Guarded AVX2 must pass
+        id: good
+        uses: ./action/doctor
+        with:
+          binaries: t/guarded
+          min-cpu: x86-64-v2
+          doctor-path: target/release/swarog
+      - name: fail-on never must pass on the unguarded binary
+        id: never
+        uses: ./action/doctor
+        with:
+          binaries: t/unguarded
+          fail-on: never
+          doctor-path: target/release/swarog
+      - name: Check the results
+        env:
+          BAD: ${{ steps.bad.outcome }}
+          BAD_RESULT: ${{ steps.bad.outputs.result }}
+          BAD_N: ${{ steps.bad.outputs.unguarded }}
+          GOOD_RESULT: ${{ steps.good.outputs.result }}
+          NEVER_RESULT: ${{ steps.never.outputs.result }}
+        run: |
+          [ "$BAD" = failure ] && [ "$BAD_RESULT" = fail ] && [ "$BAD_N" -gt 0 ]
+          [ "$GOOD_RESULT" = pass ]
+          [ "$NEVER_RESULT" = warn ]

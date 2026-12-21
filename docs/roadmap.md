@@ -556,6 +556,9 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    2 (CPUID tests proven by data flow, x86-64), in review. Not yet: core
    files, source/IR, the SDE run, `koval doctor`, and the host scan using the
    guard states.
+   2026-12-21: first step of item 8, the GitHub Action `action/doctor` (composite,
+   `min-cpu` and `fail-on`, job summary), tested by `.github/workflows/doctor-action.yml`;
+   not yet run on GitHub, not yet published under a tag.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
    instances), `calls` and `inlined_into` edges, stored as shards per compile
@@ -612,6 +615,8 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    first). KOVAL itself as a service called from Actions comes with a public
    server; GitHub's standard Linux runners expose `/dev/kvm` (checked in our
    CI, 2026-12-20).
+   Status (2026-12-21): the doctor Action is written (`action/doctor`) and
+   tested by hand; its GitHub workflow has not run yet. SWARog Action: not started.
 
 
 Additions (2026-12-18):
