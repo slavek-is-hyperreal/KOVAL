@@ -34,6 +34,12 @@ const GUEST_BUILD_RUST: &str = include_str!("../../../deploy/firecracker/guest-b
 const GUEST_BUILD_C: &str = include_str!("../../../deploy/firecracker/guest-build-c.sh");
 const GUEST_TIME_TRAVEL: &str = include_str!("../../../deploy/firecracker/guest-time-travel.sh");
 const GUEST_EXT_LINK: &str = include_str!("../../../deploy/firecracker/guest-ext-link.sh");
+/// SHA-256 of the C/C++ guest script (part of the cache key of C/C++ jobs).
+pub fn guest_c_script_sha256() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(GUEST_BUILD_C.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect()
+}
+
 const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
@@ -553,6 +559,77 @@ fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `guest-build-c.sh` on a plain Makefile without a VM, with this
+    /// machine's make and cc: the project's own `LDFLAGS`, however it assigns
+    /// them, stays in front of Koval's link flags.
+    #[test]
+    fn test_make_keeps_the_projects_ldflags() {
+        let have = |p: &str| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+        if !have("make") || !have("gcc") {
+            eprintln!("skipped: no make or gcc");
+            return;
+        }
+        // --defsym: visible in the program only if it reached the link.
+        const KOVAL: &str = "-Wl,--defsym=koval_marker=0x42 -Wl,-rpath,$ORIGIN/koval";
+        // (name, LDFLAGS lines of the Makefile, LDFLAGS as make sees them without Koval's)
+        let cases = [
+            ("recursive", "LDFLAGS = -lm", "-lm"),
+            ("simple", "LDFLAGS := -lm -Wl,-rpath,$$ORIGIN", "-lm -Wl,-rpath,$ORIGIN"),
+            ("append", "LDFLAGS += -lm", "-lm"),
+            ("if-unset", "LDFLAGS ?= -lm", "-lm"),
+            ("reference", "LDFLAGS = $(LIBS)\nLIBS = -lm -Wl,-O1", "-lm -Wl,-O1"),
+            ("override", "override LDFLAGS += -lm", "-lm"),
+            ("none", "", ""),
+        ];
+        for (name, lines, project) in cases {
+            for koval in [KOVAL, ""] {
+                let root = std::env::temp_dir().join(format!("koval_make_{}_{}", name, uuid::Uuid::new_v4()));
+                let (ctl, src, out) = (root.join("ctl"), root.join("in/src"), root.join("out"));
+                for d in [&ctl, &src, &out] {
+                    std::fs::create_dir_all(d).unwrap();
+                }
+                // sqrt of a volatile: the link fails without -lm.
+                let lm = if lines.is_empty() { "-lm" } else { "" };
+                std::fs::write(src.join("main.c"), "#include <math.h>\nvolatile double x = 2; int main(void) { return sqrt(x) > 9; }\n").unwrap();
+                std::fs::write(
+                    src.join("Makefile"),
+                    format!("{}\napp: main.c\n\t$(CC) -O0 -fno-builtin -o $@ main.c $(LDFLAGS) {}\n\tprintf '%s' '$(LDFLAGS)' > ldflags.txt\n", lines, lm),
+                )
+                .unwrap();
+                let env = if koval.is_empty() { "CC=gcc\0".to_string() } else { format!("CC=gcc\0LDFLAGS={}\0KOVAL_LDFLAGS={}\0", koval, koval) };
+                std::fs::write(ctl.join("env"), env).unwrap();
+                std::fs::write(ctl.join("args"), "make\0").unwrap();
+                std::fs::write(ctl.join("collect"), "multi\0\0\0").unwrap();
+                let script = GUEST_BUILD_C.replace("/run/", &format!("{}/", root.display())).replace("/etc/profile.d/", "/nonexistent/");
+                std::fs::write(root.join("build.sh"), script).unwrap();
+                let o = std::process::Command::new("bash")
+                    .arg(root.join("build.sh"))
+                    .env_clear()
+                    .env("PATH", "/usr/bin:/bin")
+                    .env("OUT", &out)
+                    .output()
+                    .unwrap();
+                let log = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                // Without Koval's flags nothing changes: make runs as before.
+                assert!(o.status.success(), "{} {:?}: {}", name, koval, log);
+                let seen = std::fs::read_to_string(src.join("ldflags.txt")).unwrap();
+                let want = match (project, koval) {
+                    (p, "") => p.to_string(),
+                    ("", k) => k.to_string(),
+                    (p, k) => format!("{} {}", p, k),
+                };
+                // `override ... +=` appends after the command line.
+                let want = if name == "override" && !koval.is_empty() { format!("{} {}", koval, project) } else { want };
+                assert_eq!(seen.split_whitespace().collect::<Vec<_>>(), want.split_whitespace().collect::<Vec<_>>(), "{} {:?}: {}", name, koval, log);
+                let bin = std::fs::read(out.join("app")).unwrap();
+                let has = |w: &[u8]| bin.windows(w.len()).any(|x| x == w);
+                assert_eq!(has(b"koval_marker"), !koval.is_empty(), "{} {:?}", name, koval);
+                assert!(!log.contains("cannot read the Makefile"), "{}", log);
+                std::fs::remove_dir_all(&root).ok();
+            }
+        }
+    }
 
     #[test]
     fn test_mode_parsing_defaults_to_jail() {

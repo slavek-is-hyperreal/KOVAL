@@ -21,6 +21,7 @@ pub mod targets;
 pub mod pgo;
 pub mod sandbox;
 pub mod swarog;
+pub mod isaguard;
 pub mod submodules;
 pub mod timetravel;
 pub mod extlink;
@@ -146,6 +147,10 @@ pub(crate) fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io
 async fn main() {
     // Local administration (no HTTP): `server admin break-glass ...`
     let args: Vec<String> = std::env::args().collect();
+    // Child of the ISA scan (no configuration, no database, no network).
+    if args.get(1).map(|s| s.as_str()) == Some(isaguard::SUBCOMMAND) {
+        std::process::exit(isaguard::child_main(&args[2..]));
+    }
     if args.get(1).map(|s| s.as_str()) == Some("admin") {
         std::process::exit(admin::run(&args[2..]));
     }

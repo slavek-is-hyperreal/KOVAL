@@ -504,7 +504,7 @@ impl Plan {
     /// Text for the cache key: everything that decides what this job builds.
     pub fn cache_string(&self) -> String {
         format!(
-            "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};plugin={}",
+            "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};guards={};plugin={}",
             self.policy.enable,
             self.policy.allow,
             self.policy.on_violation,
@@ -512,6 +512,7 @@ impl Plan {
             self.scan,
             self.features,
             self.compiler_overridden,
+            crate::isaguard::POLICY_VERSION,
             self.plugin.as_ref().map(|p| p.cache_string()).unwrap_or_else(|| "none".to_string())
         )
     }
@@ -595,6 +596,11 @@ pub struct Violation {
     pub needs: Vec<String>,
     /// Nearest preceding function symbol, when the binary has a symbol table.
     pub function: Option<String>,
+    /// `unguarded` or `unknown`, and why, once the guard analysis ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Result of scanning one file.
@@ -733,6 +739,11 @@ fn elf_sections(b: &[u8]) -> Option<ElfInfo> {
     Some((bitness, secs, syms))
 }
 
+/// An ELF header that says x86 (32-bit) or x86-64.
+fn is_x86_elf(b: &[u8]) -> bool {
+    b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!((b[4], rd16(b, 18, b[5] == 1)), (2, Some(62)) | (1, Some(3)))
+}
+
 /// Scans one file against the target's probe flags. `Ok(None)` when it is
 /// not an x86 ELF file (scripts, data).
 pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
@@ -743,6 +754,10 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path.display(), e))?;
     let Some((bitness, secs, syms)) = elf_sections(&bytes) else {
+        // An x86 ELF file that cannot be read must not pass as "not code".
+        if is_x86_elf(&bytes) {
+            return Err(format!("{}: a malformed x86 ELF file cannot be scanned", path.display()));
+        }
         return Ok(None);
     };
     let has = |names: &[&str]| names.iter().any(|n| profile_flags.iter().any(|f| f == n));
@@ -792,7 +807,7 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
                 let ip = ins.ip();
                 let idx = syms.partition_point(|(a, _)| *a <= ip);
                 let function = if idx > 0 { Some(syms[idx - 1].1.clone()) } else { None };
-                r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function });
+                r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
             }
         }
     }
@@ -898,6 +913,26 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
     out
 }
 
+/// Warnings about `[[swarog.exception]]` itself: it is deprecated (CPUID
+/// guards are proven now), and an entry that accepts nothing should go.
+pub fn exception_warnings(exceptions: &[Exception], applied: &[AppliedException]) -> Vec<String> {
+    if exceptions.is_empty() {
+        return Vec::new();
+    }
+    let mut w = vec![format!(
+        "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
+         is accepted without it. It is still honoured for code that cannot be proven; {} of {} entries accepted something in this build.",
+        exceptions.iter().filter(|e| applied.iter().any(|a| a.pattern == e.file)).count(),
+        exceptions.len()
+    )];
+    for e in exceptions {
+        if !applied.iter().any(|a| a.pattern == e.file) {
+            w.push(format!("[[swarog.exception]] {:?} (features {}) accepted nothing in this build: remove it", e.file, e.features.join("+")));
+        }
+    }
+    w
+}
+
 /// Short text of the violations for an error message (first 5 per file).
 pub fn violations_text(scans: &[ScanResult]) -> String {
     let mut s = String::new();
@@ -906,12 +941,17 @@ pub fn violations_text(scans: &[ScanResult]) -> String {
         s.push_str(&format!("{}: {} of {} instructions outside the target ({})\n", r.file, r.outside, r.instructions, mn.join(", ")));
         for v in r.violations.iter().take(5) {
             s.push_str(&format!(
-                "  {} {} needs {} in {}\n",
+                "  {} {} needs {} in {}",
                 v.address,
                 v.instruction,
                 v.needs.join("+"),
                 v.function.as_deref().unwrap_or("?")
             ));
+            match (v.guard.as_deref(), v.reason.as_deref()) {
+                (Some("unguarded"), Some(why)) => s.push_str(&format!(": UNGUARDED ({})\n", why)),
+                (Some(state), Some(why)) => s.push_str(&format!(": guard {} ({})\n", state.to_ascii_uppercase(), why)),
+                _ => s.push('\n'),
+            }
         }
     }
     s
@@ -1058,6 +1098,11 @@ pub struct Metadata {
     /// Findings of the scan accepted by `[[swarog.exception]]`, with the
     /// exception's reason and until.
     pub exceptions: Vec<AppliedException>,
+    /// Instructions of the scan accepted because every path to them passes a
+    /// CPUID test of the features they need (`isaguard`).
+    pub guarded: Vec<crate::isaguard::GuardedFile>,
+    /// Instructions not proven guarded, per file (before exceptions).
+    pub unproven: Vec<crate::isaguard::UnprovenFile>,
     pub warnings: Vec<String>,
 }
 

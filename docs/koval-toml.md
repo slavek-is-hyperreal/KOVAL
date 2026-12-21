@@ -217,7 +217,7 @@ fields are used instead of `rustflags`:
 |---|---|---|
 | `cflags` | Array of Strings | Added to `CFLAGS` and `CXXFLAGS`. |
 | `cxxflags` | Array of Strings | Added to `CXXFLAGS` after `cflags`. |
-| `ldflags` | Array of Strings | Added to `LDFLAGS`. |
+| `ldflags` | Array of Strings | Added to `LDFLAGS`. A plain Makefile gets them on make's command line, after its own `LDFLAGS` (see below). |
 | `env` | Table | Environment for the build (for example `CC = "clang"`). |
 
 Each flag must be one token without whitespace. `-ffp-contract=off` is added
@@ -226,6 +226,17 @@ automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
 `CFLAGS` from the environment, so a plain `Makefile` must use `CFLAGS ?=` or
 `CFLAGS +=` for them to take effect. There is no network in the build:
 vendor your dependencies. See `docs/plugins.md` for the whole flow.
+
+**Link flags in a plain Makefile.** When Koval has link flags (`ldflags` of a
+rule, `[swarog_ext]` link rules, PGO), it reads the value your Makefile gives
+`LDFLAGS` (with none in the environment, so `?=` applies your default) and
+runs `make LDFLAGS="<yours> <Koval's>"`. `=`, `:=`, `+=` and `?=` are kept, and
+`override LDFLAGS += ...` keeps working. Limits: target-specific values
+(`prog: LDFLAGS += -lm`) are replaced; sub-makes get the top Makefile's value
+instead of their own; a recipe that does not use `$(LDFLAGS)` does not get the
+flags (for link rules the job then fails with `KV-B0010`); a value that
+depends on the goal or on automatic variables is read without them. Without
+Koval link flags, make runs as before.
 
 ```toml
 [[rules]]
@@ -344,11 +355,25 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
 
 Design and details: `swarog/docs/koval-integration.md`.
 
-#### Exceptions for CPUID-guarded code: `[[swarog.exception]]`
+#### CPUID-guarded code
 
-The scan cannot tell code that sits behind a CPUID check (it will never run
-on a CPU that lacks the feature) from code that will crash. Until `swarog
-doctor` recognises CPUID guards, a project can name such code explicitly:
+Code that runs only after a CPUID check never runs on a CPU that lacks the
+feature. The server proves this from the machine code (`swarog doctor` guard
+level 2, [swarog-doctor.md](swarog-doctor.md)) and accepts the proven
+instructions without any configuration; they are recorded in
+`build_metadata.swarog.guarded`. The proof must cover the feature the
+instruction needs (a test of SSE4.2 does not cover AVX2). What cannot be
+proven fails the build as `unguarded` or `unknown`, with the reason:
+dispatch through `ifunc` or `target_clones` (the resolver's condition is not
+checked yet), dispatch tables, flags kept in heap objects or exported
+variables, 32-bit code, and code without any CPUID test.
+
+#### Exceptions for what cannot be proven: `[[swarog.exception]]` (deprecated)
+
+**Deprecated (2026-12-22):** proven guards need no exception. The key is still
+honoured for code that cannot be proven, every build that uses it gets a
+deprecation warning, and an entry that accepts nothing is reported so that you
+can remove it. A project can name such code explicitly:
 
 ```toml
 [swarog]
@@ -356,9 +381,9 @@ enable = true            # on_violation stays "error"
 
 [[swarog.exception]]
 file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
-features = ["lzcnt"]       # the ISA features allowed there, as the scan names them
-reason   = "lzcnt in miniaudio's FLAC decoder, run only after a CPUID check"
-until    = "swarog doctor guard detection - roadmap Binary insight item 1"
+features = ["avx2"]        # the ISA features allowed there, as the scan names them
+reason   = "chosen by an ifunc resolver after a CPUID check"
+until    = "guard proofs for ifunc resolvers - roadmap Binary insight item 1"
 ```
 
 - `file`, `features`, `reason` and `until` are all required; the server
@@ -382,20 +407,10 @@ until    = "swarog doctor guard detection - roadmap Binary insight item 1"
 - Exceptions are part of the cache key. They need SWARog not switched off
   (`enable = false` with an exception is an error).
 
-**Rust.** Code behind `is_x86_feature_detected!` needs an exception when SWARog has
-no lowering for it, which is the case for most AVX-512 intrinsics. So do a few
-CPUID-guarded functions of the precompiled standard library, which SWARog does
-not see. The most common one is `mul_add` on a target without FMA:
-
-```toml
-[[swarog.exception]]
-file     = "my-program"
-features = ["fma", "fma4"]
-reason   = "f64::mul_add: compiler_builtins picks its FMA version after a CPUID check"
-until    = "swarog doctor guard detection - roadmap Binary insight item 1"
-```
-
-Keep `enable = "auto"` with such exceptions, and see
+**Rust.** Code behind `is_x86_feature_detected!` is accepted when the proof
+succeeds. An intrinsic SWARog cannot lower still fails the SWARog build,
+guarded or not; with `enable = "auto"` a build whose findings are all proven or
+excepted is returned as it is, without a rebuild. See
 `swarog/docs/koval-integration.md`, sections 8.5 and 8.6.
 
 ### Git submodules: `[source]`
@@ -512,9 +527,10 @@ How a `replace` rule is applied and proven:
    **oracle** runs: a driver calls X (the C library's) and Y on the same
    inputs (about 3,600 cases: every length up to 72, differences at the
    start, middle and end with bytes that tell signed from unsigned, long and
-   random buffers, all alignments). The server makes the inputs, computes the
-   correct result itself and compares both. A difference fails the job
-   (`KV-B0009`).
+   random buffers, all alignments). The server makes the inputs and computes the
+   correct result itself. A difference, or a driver that gives no result, fails
+   the job **before the build starts** (`KV-B0009`, with the function and the
+   first differing case).
 2. **The build** gets `-Wl,--wrap=X` and the replacement object in `LDFLAGS`,
    and the rule's `-fno-builtin-X` in `CFLAGS` (so the compiler neither inlines
    small comparisons nor turns `memcmp` into `bcmp` or `__memcmpeq`). A build

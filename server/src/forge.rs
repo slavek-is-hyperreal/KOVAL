@@ -293,7 +293,7 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
         "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
-        "KOVAL_HARDWARE_JSON", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
+        "KOVAL_HARDWARE_JSON", "KOVAL_LDFLAGS", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
     ];
     // SWAROG_*: SWARog's opt-ins, target and report come only from the
     // `[swarog]` table and the server (never through `env`).
