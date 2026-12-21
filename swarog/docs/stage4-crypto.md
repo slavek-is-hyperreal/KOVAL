@@ -116,11 +116,11 @@ rejects the table variant.
 
 ### PCLMULQDQ
 
-LLVM 18 has no generic carry-less multiply (trunk has `llvm.clmul`; when the pass moves to an
-LLVM that has it, `swarog.clmul64` should be replaced by it). `swarog.clmul64(a, b)` is a loop with
-the fixed trip count 64 over all bits of `b`: `mask = -((b >> i) & 1); lo ^= (a << i) & mask;
-hi ^= ((a >> 1) >> (63 - i)) & mask`. The only branch is on the public counter; the double shift
-avoids the shift by 64 at `i = 0`. The imm8 picks the quadwords of the operands
+`swarog.clmul64(a, b)` multiplies with integer multiplies on operands with holes, without a loop
+(since 2026-12-21; before, a loop of 64 iterations over the bits of `b`). Method and numbers:
+[fast-lowerings.md](fast-lowerings.md#4-pclmulqdq-without-pclmul-integer-multiplies). LLVM 23 has
+a generic `llvm.clmul`; the pass does not use it (it would leave the expansion to the backend).
+The imm8 picks the quadwords of the operands
 (`imm[0]` for `a`, `imm[4]` for `b`; `imm[3:1]` and `imm[7:5]` are ignored, tested). 256 / 512-bit
 VPCLMULQDQ apply the same lowering to every 128-bit lane with the same imm.
 
@@ -155,14 +155,14 @@ no shift amount and no division depends on the data. Three kinds of evidence, in
 2. **The checker is tested on bad code.** The opt-in `aes-table` helpers MUST be rejected
    (`secret-dependent address (GEP index)`), and so must a clmul with the classic "skip zero bits"
    branch (hidden mutation 6, `conditional branch on secret data`), also after `-O2`.
-3. **Machine code**: the final `-O2` object code of the AES (6), SHA (5 sampled) helpers has 0
-   conditional jumps and no `[base+index*scale]` memory operand (`lea` is arithmetic and not
-   counted), on core2, x86-64 and 32-bit pentium-m. (`swarog.clmul64` is a counted loop and has its
-   loop branch; the checker proves that branch depends on the public counter only.)
+3. **Machine code**: the final `-O2` object code of the clmul, AES (6) and SHA (5 sampled) helpers
+   has 0 conditional jumps and no `[base+index*scale]` memory operand (`lea` is arithmetic and not
+   counted), on core2, x86-64 and 32-bit pentium-m; the clmul has no library call (`__muldi3`).
+   The 32-bit clmul helper is also checked in IR, before and after `-O2`.
 
 What this does *not* cover: instructions whose latency depends on their operands on some
-microarchitecture (`imul`/`div` on old Intel, denormals) are avoided by construction here (no
-multiplication, no division), but no per-microarchitecture timing proof is claimed; and a
+microarchitecture (`div`, denormals) are avoided by construction here (no division; the clmul
+multiplies, and relies on `mul`/`imul` being constant time on Intel x86, see fast-lowerings.md), but no per-microarchitecture timing proof is claimed; and a
 dudect-style wall-clock test was NOT run (timing on a shared machine is noise, and the task made it
 informational only).
 
@@ -199,15 +199,14 @@ and a branching clmul rejected by the constant-time checker. All detected.
 | aesdeclast | 366 | 384 | 456 | 1 |
 | aesimc | 54 | 60 | 63 | 1 |
 | aeskeygenassist | 247 | 255 | 305 | 1 |
-| pclmulqdq (loop, 64 iterations of ~35) | 48 static, ~2200 executed | 48 | 69 | 1 |
+| pclmulqdq (no loop since 2026-12-21; before: 64 iterations, ~2200 executed) | 215 | 215 | 285 | 1 |
 | sha1rnds4 | 56-72 | 60-76 | 60-80 | 1 |
 | sha256rnds2 | 95 | 95 | 107 | 1 |
 | sha1nexte / sha1msg1 / sha1msg2 | 11 / 5 / 16 | same | same | 1 |
 | sha256msg1 / msg2 | 18 / 34 | same | same | 1 |
 
-A full AES-128 block (10 rounds) costs roughly 2,700 instructions; the clmul is the expensive one
-(a pclmulqdq in a GHASH loop is about 2 orders of magnitude slower). These are instruction counts, not
-timings (no benchmarking was done).
+A full AES-128 block (10 rounds) costs roughly 2,700 instructions. These are instruction counts, not
+timings (no benchmarking was done here; the clmul timings are in fast-lowerings.md).
 
 ## Open points
 

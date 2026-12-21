@@ -402,27 +402,6 @@ run_bmi() {
     $CLANG -O1 -mtbm -DBW=32 -DITERS=10 "$HERE/tbm_equiv.c" -o "$B/tbm_native.bin" 2> /dev/null
     check "tbm/SDE does not decode TBM (reference oracle is necessary)" bash -c "! prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin > /dev/null 2>&1 && prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin 2>&1 | grep -q 'Instruction bytes are: 8f '"
   fi
-  # ---- pclmulqdq, many inputs (clmul_bulk.c): the lowered code and the instruction in one
-  # program. Natively on a host with PCLMULQDQ (10^7 random pairs x 5 products and the edge
-  # pairs); else under SDE Westmere with 10^5 pairs.
-  local bulk="" bn=${SWAROG_CLMUL_BULK:-10000000}
-  if grep -q -w pclmulqdq /proc/cpuinfo 2> /dev/null; then bulk=native
-  elif [ $HAVE_SDE = 1 ]; then bulk=sde; bn=100000; fi
-  if [ -z "$bulk" ]; then skip "crypto/clmul_bulk" "no PCLMULQDQ and no SDE"
-  else
-    local r cpu flags n
-    $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o"
-    for r in "core2|-O2" "x86-64|-O0" "pentium-m|-O2 $M32" "pentium-m|-O0 $M32"; do
-      cpu=${r%%|*}; flags=${r#*|}; n="$B/bulk.$cpu${flags%% *}"
-      if ! swarog_cc $cpu "" $flags -mpclmul -DBULK_SW -c "$HERE/clmul_bulk.c" -o "$n.sw.o" 2> "$n.err" ||
-         ! $CLANG -O2 ${flags#* } -mpclmul -c "$HERE/clmul_bulk.c" -o "$n.hw.o" 2>> "$n.err"; then bad "crypto/clmul_bulk $cpu $flags build" "$(head -c 200 "$n.err")"; continue; fi
-      if [[ $flags == *-m32* ]]; then
-        ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.sw.o" "$n.hw.o" "$B/start32.o" /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"
-      else $CLANG "$n.sw.o" "$n.hw.o" -o "$n.bin" 2>> "$n.err"; fi
-      local run=(prlimit --core=0); [ $bulk = sde ] && { [[ $flags == *-m32* ]] && run=(sde32 -wsm) || run=(sde -wsm); }
-      check "crypto/clmul_bulk $cpu $flags ($bulk): lowered = pclmulqdq, $bn random pairs + edge" bash -c "! objdump -d $n.sw.o | grep -q pclmul && ${run[*]} $n.bin $bn | tee $n.out | grep -q ' 0 differ\$'"
-    done
-  fi
   # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
   # per LLVM version: LLVM 23 removed llvm.x86.bmi.pdep/pext; clang 23 emits the
   # generic llvm.pdep/llvm.pext instead (lowered by the pass to the same helper)
@@ -781,6 +760,27 @@ run_crypto() {
       done
     done
     [ $bad = 0 ] && ok_ "crypto/known answers (FIPS-197, NIST SHA-1/SHA-256, GCM tc2) on oracle and rungs ($n outputs)" || bad "crypto/known answers" "$bad wrong"
+  fi
+  # ---- pclmulqdq, many inputs (clmul_bulk.c): the lowered code and the instruction in one
+  # program. Natively on a host with PCLMULQDQ (10^7 random pairs x 5 products and the edge
+  # pairs); else under SDE Westmere with 10^5 pairs.
+  local bulk="" bn=${SWAROG_CLMUL_BULK:-10000000}
+  if grep -q -w pclmulqdq /proc/cpuinfo 2> /dev/null; then bulk=native
+  elif [ $HAVE_SDE = 1 ]; then bulk=sde; bn=100000; fi
+  if [ -z "$bulk" ]; then skip "crypto/clmul_bulk" "no PCLMULQDQ and no SDE"
+  else
+    local r cpu flags n
+    $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o"
+    for r in "core2|-O2" "x86-64|-O0" "pentium-m|-O2 $M32" "pentium-m|-O0 $M32"; do
+      cpu=${r%%|*}; flags=${r#*|}; n="$B/bulk.$cpu${flags%% *}"
+      if ! swarog_cc $cpu "" $flags -mpclmul -DBULK_SW -c "$HERE/clmul_bulk.c" -o "$n.sw.o" 2> "$n.err" ||
+         ! $CLANG -O2 ${flags#* } -mpclmul -c "$HERE/clmul_bulk.c" -o "$n.hw.o" 2>> "$n.err"; then bad "crypto/clmul_bulk $cpu $flags build" "$(head -c 200 "$n.err")"; continue; fi
+      if [[ $flags == *-m32* ]]; then
+        ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.sw.o" "$n.hw.o" "$B/start32.o" /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"
+      else $CLANG "$n.sw.o" "$n.hw.o" -o "$n.bin" 2>> "$n.err"; fi
+      local run=(prlimit --core=0); [ $bulk = sde ] && { [[ $flags == *-m32* ]] && run=(sde32 -wsm) || run=(sde -wsm); }
+      check "crypto/clmul_bulk $cpu $flags ($bulk): lowered = pclmulqdq, $bn random pairs + edge" bash -c "! objdump -d $n.sw.o | grep -q -P '\\tv?pclmul' && ${run[*]} $n.bin $bn | tee $n.out | grep -q ' 0 differ\$'"
+    done
   fi
   # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
   local o

@@ -116,7 +116,7 @@ Caveat: each intrinsic is run on only **three input sets** (random, edge values,
 Limitations:
 
 - x86 only. The AVX-512 ladder is partial: of the AVX-512F intrinsics, about half are lowered or native on the lower rungs and about 1000 are still unsupported (see the matrix, stage 3 state).
-- Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is a 64-iteration loop; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
+- Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see inline assembly; use `scan-asm src`.
 - Tested on LLVM 18, 19 and 23 only; 16, 17 and 20 to 22 are not tested yet (see [docs/llvm-versions.md](docs/llvm-versions.md)).
