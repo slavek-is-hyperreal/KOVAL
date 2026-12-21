@@ -2596,6 +2596,8 @@ fn main() {
             scan_without_swarog: None,
             guest_report: Some(Default::default()),
             exceptions: vec![],
+            guarded: Vec::new(),
+            unproven: Vec::new(),
             warnings: vec![],
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
@@ -3085,6 +3087,7 @@ fn main() {
     /// the SWARog build returns (`Err`: it fails with this message).
     fn checked(toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
         use crate::isaguard::fixtures;
+        use uuid::Uuid;
         let root = fixtures::dir("checked");
         let plain = fixtures::compile(&root.join("plain"), "prog", binary);
         let second = rebuilt.map(|m| fixtures::compile(&root.join("second"), "prog", m)).map_err(String::from);

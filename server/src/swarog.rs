@@ -1502,7 +1502,7 @@ mod tests {
             r.outside += 1;
             *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
-                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None });
+                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None });
             }
         }
         r.outside += 1;

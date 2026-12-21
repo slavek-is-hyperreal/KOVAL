@@ -504,7 +504,8 @@ mod tests {
             Ok(p)
         };
         let nothing = |_: &Path, _: &[String], _: Duration| Ok(Proof::default());
-        for prover in [&fail as &Prover, &more, &other, &nothing] {
+        type Borrowed<'a> = &'a dyn Fn(&Path, &[String], Duration) -> Result<Proof, String>;
+        for prover in [&fail as Borrowed, &more, &other, &nothing] {
             let j = judge(&scans, &d, &ivy(), prover);
             assert_eq!(j.remaining[0].outside, scans[0].outside);
             assert_eq!(j.remaining[0].by_needs, scans[0].by_needs);
