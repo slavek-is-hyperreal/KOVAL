@@ -2590,64 +2590,33 @@ Value *lowerAesKeygen(Ctx &X) {
 }
 
 // ---- carry-less multiplication ---------------------------------------------
-// 64x64 -> 128. A fixed loop over all 64 bits of b: mask = -(bit i of b),
-// accumulate (a << i) & mask into a 128-bit (lo, hi) pair. No data-dependent
-// branch (the only branch is on the public counter), no table.
-// LLVM 18 has no generic carry-less multiply intrinsic; trunk has llvm.clmul
-// (not in 18), which would replace this loop.
-Function *clmulHelper(Module &M) {
-  LLVMContext &C = M.getContext();
+// 64x64 -> 128 by integer multiplies on operands with holes (helpers/src/clmul.rs, method of
+// T. Pornin, BearSSL): no branch, no table, no loop. 64-bit targets: clmul_ct64 (32 64-bit
+// imul, bit reversal for the high half); 32-bit targets: clmul_ct32 (48 32x32->64 mul,
+// Karatsuba). The out-of-line linkonce function swarog.clmul64 is the unit the constant-time
+// checker analyses; the helper is inlined into it.
+Function *clmulHelper(Ctx &X) {
+  LLVMContext &C = X.C();
   Type *I64 = Type::getInt64Ty(C);
-  int Mut = OptDbgCryptoMut;
-  return cryptoHelper(M, "swarog.clmul64", FunctionType::get(v2i64(C), {I64, I64}, false),
+  bool M32 = Triple(X.M.getTargetTriple()).getArch() == Triple::x86;
+  Function *H = OptDbgCryptoMut == 6 ? nullptr : bitcodeHelper(X, M32 ? "clmul_ct32" : "clmul_ct64");
+  if (H)
+    H->addFnAttr(Attribute::AlwaysInline);
+  return cryptoHelper(X.M, "swarog.clmul64", FunctionType::get(v2i64(C), {I64, I64}, false),
                       {"a", "b"}, [&](IRBuilder<> &B, Function *F) {
     Value *A = F->getArg(0), *Bv = F->getArg(1);
-    BasicBlock *Entry = B.GetInsertBlock();
-    BasicBlock *Loop = BasicBlock::Create(C, "loop", F);
-    BasicBlock *Exit = BasicBlock::Create(C, "exit", F);
-    B.CreateBr(Loop);
-    B.SetInsertPoint(Loop);
-    PHINode *I = B.CreatePHI(I64, 2, "i");
-    PHINode *Lo = B.CreatePHI(I64, 2, "lo");
-    PHINode *Hi = B.CreatePHI(I64, 2, "hi");
-    Value *Bit = B.CreateAnd(B.CreateLShr(Bv, I), B.getInt64(1));
-    Value *Mask = B.CreateSub(B.getInt64(0), Bit);
-    Value *NLo, *NHi;
-    if (Mut == 6) {
-      // Mutation 6 (constant-time checker test only): the usual "skip zero bits" shortcut,
-      // a data-dependent branch. swarogCtCheck must reject this.
-      BasicBlock *Take = BasicBlock::Create(C, "take", F);
-      BasicBlock *Join = BasicBlock::Create(C, "join", F);
-      B.CreateCondBr(B.CreateICmpNE(Bit, B.getInt64(0)), Take, Join);
-      B.SetInsertPoint(Take);
-      Value *TLo = B.CreateXor(Lo, B.CreateShl(A, I));
-      Value *THi = B.CreateXor(Hi, B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I)));
-      B.CreateBr(Join);
-      B.SetInsertPoint(Join);
-      PHINode *PL = B.CreatePHI(I64, 2), *PH = B.CreatePHI(I64, 2);
-      PL->addIncoming(TLo, Take); PL->addIncoming(Lo, Loop);
-      PH->addIncoming(THi, Take); PH->addIncoming(Hi, Loop);
-      NLo = PL; NHi = PH;
-    } else {
-      NLo = B.CreateXor(Lo, B.CreateAnd(B.CreateShl(A, I), Mask));
-      // (a >> 1) >> (63 - i) == a >> (64 - i), and is 0 (not poison) for i == 0
-      Value *HiPart = B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I));
-      NHi = B.CreateXor(Hi, B.CreateAnd(HiPart, Mask));
+    if (!H) {
+      // Mutation 6 (constant-time checker test only): the usual "zero operand" shortcut, a
+      // data-dependent branch, around the old loop-free product. swarogCtCheck must reject it.
+      BasicBlock *Zero = BasicBlock::Create(C, "zero", F), *Mul = BasicBlock::Create(C, "mul", F);
+      B.CreateCondBr(B.CreateICmpEQ(A, B.getInt64(0)), Zero, Mul);
+      B.SetInsertPoint(Zero);
+      B.CreateRet(Constant::getNullValue(v2i64(C)));
+      B.SetInsertPoint(Mul);
+      H = bitcodeHelper(X, M32 ? "clmul_ct32" : "clmul_ct64");
     }
-    Value *NI = B.CreateAdd(I, B.getInt64(1));
-    BasicBlock *Latch = B.GetInsertBlock();
-    B.CreateCondBr(B.CreateICmpNE(NI, B.getInt64(64)), Loop, Exit);
-    I->addIncoming(B.getInt64(0), Entry);
-    I->addIncoming(NI, Latch);
-    Lo->addIncoming(B.getInt64(0), Entry);
-    Lo->addIncoming(NLo, Latch);
-    Hi->addIncoming(B.getInt64(0), Entry);
-    Hi->addIncoming(NHi, Latch);
-    B.SetInsertPoint(Exit);
-    Value *R = PoisonValue::get(v2i64(C));
-    R = B.CreateInsertElement(R, NLo, B.getInt32(0));
-    R = B.CreateInsertElement(R, NHi, B.getInt32(1));
-    B.CreateRet(R);
+    Value *P = B.CreateBitCast(B.CreateCall(H, {A, Bv}), v2i64(C)); // i128: lo in element 0
+    B.CreateRet(P);
   });
 }
 
@@ -2659,7 +2628,7 @@ Value *lowerPclmul(Ctx &X) {
   if (!constImm(X, 2, "pclmulqdq", Imm))
     return nullptr;
   IRBuilder<> &B = X.B;
-  Function *H = clmulHelper(X.M);
+  Function *H = clmulHelper(X);
   // Mutation 5 (tests only): the half selection of the two operands is swapped.
   unsigned SelA = OptDbgCryptoMut == 5 ? (Imm >> 4) & 1 : Imm & 1;
   unsigned SelB = OptDbgCryptoMut == 5 ? Imm & 1 : (Imm >> 4) & 1;
