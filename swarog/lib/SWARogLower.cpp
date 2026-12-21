@@ -192,7 +192,7 @@ static cl::opt<int> OptDbgFpMut(
              "rounding (imm 1..3) rounds to nearest even, 5 floor/ceil compare the fraction with "
              "0 instead of x with trunc(x) (wrong under FTZ), 6 f32 rounding truncates with "
              "cvtps2dq (depends on MXCSR.RC), 7 half to float does not quiet a signalling NaN, "
-             "8 float to half ignores MXCSR.DAZ"),
+             "8 float to half ignores MXCSR.DAZ, 9 half to float gives -0 for +0 under RC = down"),
     cl::init(0));
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
@@ -639,15 +639,16 @@ Value *lowerPshufb256(Ctx &X) {
   return shuf(B, R0, R1, Cat);
 }
 
-// Rung selection: when the target has SSSE3, split a 256-bit AVX2 operation
-// into two native 128-bit SSSE3 operations (exact, because the AVX2 forms work
-// per 128-bit lane). Returns nullptr if not applicable.
+// Rung selection: when the target has the 128-bit instruction (SSE2 or SSSE3, by its
+// name), split a 256-bit AVX2 operation into two native 128-bit operations (exact,
+// because the AVX2 forms work per 128-bit lane). Returns nullptr if not applicable.
 bool genericOnly() {
   static bool Env = std::getenv("SWAROG_GENERIC_ONLY") != nullptr;
   return OptGenericOnly || Env;
 }
 Value *trySplit(Ctx &X, Intrinsic::ID ID) {
-  if (!X.T.has("ssse3") || genericOnly())
+  const char *Need = Intrinsic::getBaseName(ID).starts_with("llvm.x86.sse2.") ? "sse2" : "ssse3";
+  if (!X.T.has(Need) || genericOnly())
     return nullptr;
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0);
@@ -1595,17 +1596,26 @@ Value *halfToFloat4(IRBuilder<> &B, Value *H) { // <4 x i16>
   auto *IT = vty(B.getInt32Ty(), 4);
   Type *FT = vty(B.getFloatTy(), 4);
   auto C = [&](uint32_t V) { return ConstantInt::get(IT, V); };
+  auto F = [&](Value *V) { return B.CreateBitCast(V, FT); };
   Value *U = B.CreateZExt(H, IT), *Em = B.CreateAnd(U, C(0x7FFF));
   Value *Sign = B.CreateShl(B.CreateAnd(U, C(0x8000)), C(16));
-  // normal: exponent bias 15 -> 127; exponent field 31 (inf, NaN) -> 255
-  Value *Max = B.CreateSExt(B.CreateICmpSGT(Em, C(0x7BFF)), IT);
-  Value *Nm = B.CreateAdd(B.CreateAdd(B.CreateShl(Em, C(13)), C(112u << 23)), B.CreateAnd(Max, C(112u << 23)));
-  if (OptDbgFpMut != 7)
-    Nm = B.CreateOr(Nm, B.CreateAnd(B.CreateSExt(B.CreateICmpSGT(Em, C(0x7C00)), IT), C(0x400000)));
-  // denormal or zero: m * 2^-24, an exact product of two normal numbers (or +0)
-  Value *Dn = B.CreateFMul(B.CreateSIToFP(Em, FT), ConstantFP::get(FT, 0x1p-24));
-  Value *R = B.CreateSelect(B.CreateICmpSLT(Em, C(0x400)), B.CreateBitCast(Dn, IT), Nm);
-  return B.CreateBitCast(B.CreateOr(R, Sign), FT);
+  // Exponent field 1..31: the bits moved into place with the exponent rebased by +224, i.e. the
+  // value times 2^112, then one multiply by 2^-112. Both factors are normal and the product
+  // is exact, so RC, DAZ and FTZ cannot change it; inf stays inf and the multiply quiets a
+  // signalling NaN, keeping its payload, as vcvtph2ps does.
+  Value *Up = B.CreateAdd(B.CreateShl(Em, C(13)), C(224u << 23));
+  Value *Nm = B.CreateFMul(F(Up), ConstantFP::get(FT, 0x1p-112));
+  if (OptDbgFpMut == 7) // MUTATION TEST ONLY: NaN not quieted (the value without the multiply)
+    Nm = B.CreateSelect(B.CreateICmpUGT(Em, C(0x7C00)),
+                        F(B.CreateOr(B.CreateShl(Em, C(13)), C(0x7F800000))), Nm);
+  // Exponent field 0 (denormal or zero): 0.5 + m * 2^-24 is exact, and subtracting 0.5 leaves
+  // m * 2^-24 exactly (a normal float). Zero gives -0 when RC rounds down: the sign is set below.
+  Value *Dn = B.CreateFSub(F(B.CreateOr(Em, C(126u << 23))), ConstantFP::get(FT, 0.5));
+  Value *DnI = B.CreateBitCast(Dn, IT);
+  if (OptDbgFpMut != 9) // MUTATION TEST ONLY: keeps the -0 of RC = down
+    DnI = B.CreateAnd(DnI, C(0x7FFFFFFF));
+  Value *R = B.CreateSelect(B.CreateICmpULT(Em, C(0x400)), DnI, B.CreateBitCast(Nm, IT));
+  return F(B.CreateOr(R, Sign));
 }
 
 Value *lowerFpExtHalf(Ctx &X) {
