@@ -735,13 +735,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koval_loop_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let run = |vm_secs: &str, timeout: &str| {
-            let script = format!("set -euo pipefail\nsleep {vm_secs} &\nVM_PID=$!\nJOB_DIR='{}'; TIMEOUT={timeout}\n{body}\nkill -0 $VM_PID 2>/dev/null && exit 99\nexit $rc\n", dir.display());
+            // stop_vm needs root (cgroup.kill); here it only stops the stand-in VM and leaves a mark
+            let script = format!("set -euo pipefail\nstop_vm() {{ kill -KILL $VM_PID 2>/dev/null || true; touch '{d}/stopped'; }}\nsleep {vm_secs} &\nVM_PID=$!\nJOB_DIR='{d}'; TIMEOUT={timeout}\n{body}\nkill -0 $VM_PID 2>/dev/null && exit 99\nexit $rc\n", d = dir.display());
             let start = std::time::Instant::now();
             let s = std::process::Command::new("bash").args(["-c", &script]).status().unwrap();
             (s.code(), start.elapsed())
         };
         assert_eq!(run("1", "20").0, Some(0));
         assert_eq!(run("20", "1").0, Some(11));
+        assert!(dir.join("stopped").exists(), "a timeout goes through stop_vm");
+        std::fs::remove_file(dir.join("stopped")).unwrap();
         let d = dir.clone();
         let t = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -750,6 +753,7 @@ mod tests {
         let (code, took) = run("20", "20");
         t.join().unwrap();
         assert_eq!(code, Some(12));
+        assert!(dir.join("stopped").exists(), "cancel goes through stop_vm (cgroup.kill), not only the supervisor");
         assert!(took < std::time::Duration::from_secs(5), "{took:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
