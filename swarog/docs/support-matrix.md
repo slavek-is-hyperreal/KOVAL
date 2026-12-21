@@ -29,21 +29,21 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 165 | 6 | 17 | 6 | 7 | 1085 | 1481 |
-| 18 | x86-64 | 195 | 181 | 12 | 1 | 0 | 7 | 1085 | 1481 |
-| 18 | core2 | 232 | 169 | 12 | 1 | 0 | 7 | 1060 | 1481 |
-| 18 | ivybridge | 364 | 104 | 12 | 1 | 0 | 6 | 994 | 1481 |
-| 18 | haswell | 456 | 19 | 6 | 1 | 0 | 6 | 993 | 1481 |
-| 19 | pentium-m-m32 | 194 | 165 | 6 | 17 | 6 | 7 | 1043 | 1438 |
-| 19 | x86-64 | 194 | 181 | 12 | 1 | 0 | 7 | 1043 | 1438 |
-| 19 | core2 | 231 | 169 | 12 | 1 | 0 | 7 | 1018 | 1438 |
-| 19 | ivybridge | 363 | 104 | 12 | 1 | 0 | 6 | 952 | 1438 |
-| 19 | haswell | 455 | 19 | 6 | 1 | 0 | 6 | 951 | 1438 |
-| 23 | pentium-m-m32 | 194 | 165 | 6 | 17 | 4 | 7 | 1329 | 1722 |
-| 23 | x86-64 | 194 | 179 | 12 | 1 | 0 | 7 | 1329 | 1722 |
-| 23 | core2 | 231 | 167 | 12 | 1 | 0 | 7 | 1304 | 1722 |
-| 23 | ivybridge | 363 | 102 | 12 | 1 | 0 | 6 | 1238 | 1722 |
-| 23 | haswell | 453 | 19 | 6 | 1 | 0 | 6 | 1237 | 1722 |
+| 18 | pentium-m-m32 | 195 | 164 | 7 | 17 | 6 | 7 | 1085 | 1481 |
+| 18 | x86-64 | 195 | 178 | 15 | 1 | 0 | 7 | 1085 | 1481 |
+| 18 | core2 | 232 | 166 | 15 | 1 | 0 | 7 | 1060 | 1481 |
+| 18 | ivybridge | 364 | 102 | 14 | 1 | 0 | 6 | 994 | 1481 |
+| 18 | haswell | 456 | 17 | 8 | 1 | 0 | 6 | 993 | 1481 |
+| 19 | pentium-m-m32 | 194 | 164 | 7 | 17 | 6 | 7 | 1043 | 1438 |
+| 19 | x86-64 | 194 | 178 | 15 | 1 | 0 | 7 | 1043 | 1438 |
+| 19 | core2 | 231 | 166 | 15 | 1 | 0 | 7 | 1018 | 1438 |
+| 19 | ivybridge | 363 | 102 | 14 | 1 | 0 | 6 | 952 | 1438 |
+| 19 | haswell | 455 | 17 | 8 | 1 | 0 | 6 | 951 | 1438 |
+| 23 | pentium-m-m32 | 194 | 164 | 7 | 17 | 4 | 7 | 1329 | 1722 |
+| 23 | x86-64 | 194 | 176 | 15 | 1 | 0 | 7 | 1329 | 1722 |
+| 23 | core2 | 231 | 164 | 15 | 1 | 0 | 7 | 1304 | 1722 |
+| 23 | ivybridge | 363 | 100 | 14 | 1 | 0 | 6 | 1238 | 1722 |
+| 23 | haswell | 453 | 17 | 8 | 1 | 0 | 6 | 1237 | 1722 |
 
 Intrinsics that only some of these LLVM majors have:
 
@@ -68,11 +68,11 @@ forms). LLVM majors with the same numbers share a row.
 | bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
 | bmi | `tbm` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | lowered 2 |
 | crypto | `aes` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | native 6 | native 6 |
-| crypto | `pclmul` | 18, 19, 23 | lowered 1 | lowered 1 | lowered 1 | native 1 | native 1 |
+| crypto | `pclmul` | 18, 19, 23 | helper 1 | helper 1 | helper 1 | native 1 | native 1 |
 | crypto | `vaes+avx` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
 | crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
-| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | lowered 1 |
-| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | lowered 1 | lowered 1 | lowered 1 | lowered 1 |
+| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | helper 1 | helper 1 |
+| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | helper 1 | helper 1 |
 | fma | `avx512f` | 18, 19, 23 | untested 6 | helper 6 | helper 6 | helper 6 | helper 6 |
 | fma | `fma` | 18, 19, 23 | helper 6 | helper 6 | helper 6 | helper 6 | native 6 |
 | sse | `crc32` | 18, 19, 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | native 4 | native 4 |
