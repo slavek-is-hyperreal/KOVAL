@@ -93,9 +93,26 @@ JUID=$((UID_BASE + SLOT)); JGID=$JUID
 
 # The jailer places the chroot at <base>/<exec-file name>/<id>/root.
 JAIL_ROOT="$CHROOT_BASE/firecracker/$JOB_ID/root"
+# Stops the whole VM. Killing the supervisor is not enough: the jailer drops its
+# privileges before it starts Firecracker, which clears the parent-death signal
+# of unshare --kill-child, so Firecracker would keep running (and its uid slot
+# would be reused while it runs). cgroup.kill stops every process of the job's
+# cgroup; we wait until it is empty.
+stop_vm() {
+    local cg="/sys/fs/cgroup/koval/$JOB_ID"
+    if [ -n "${VM_PID:-}" ]; then kill -KILL "$VM_PID" 2>/dev/null || true; fi
+    if [ -d "$cg" ] && [ ! -L "$cg" ]; then
+        echo 1 > "$cg/cgroup.kill" 2>/dev/null || true
+        for _ in $(seq 100); do
+            [ -s "$cg/cgroup.procs" ] || break
+            sleep 0.1
+        done
+        [ ! -s "$cg/cgroup.procs" ] || echo "koval-jail: processes of $JOB_ID survive cgroup.kill" >&2
+    fi
+}
 cleanup() {
     rc=$?
-    if [ -n "${VM_PID:-}" ]; then kill -KILL "$VM_PID" 2>/dev/null || true; fi
+    stop_vm
     if [ -d "$CHROOT_BASE/firecracker/$JOB_ID" ] && [ ! -L "$CHROOT_BASE/firecracker/$JOB_ID" ]; then
         rm -r --one-file-system -- "$CHROOT_BASE/firecracker/$JOB_ID" || true
     fi
@@ -180,12 +197,12 @@ rc=0
 SECONDS=0
 while kill -0 "$VM_PID" 2>/dev/null; do
     if [ "$SECONDS" -ge "$TIMEOUT" ]; then
-        kill -KILL "$VM_PID" 2>/dev/null || true
+        stop_vm
         rc=11
         break
     fi
     if [ -e "$JOB_DIR/cancel" ]; then
-        kill -KILL "$VM_PID" 2>/dev/null || true
+        stop_vm
         rc=12
         break
     fi
