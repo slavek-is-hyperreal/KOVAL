@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 1)</title>
+<meta name="description" content="Mała konwencja: ten sam kod buduje się wszędzie z rozsądnymi wartościami domyślnymi, a ze zmierzonymi rozmiarami pamięci podręcznej docelowej maszyny, gdy poda je narzędzie budujące.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/cacheparams/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/cacheparams/">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/">KOVAL</a>
+  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/cacheparams/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="draft">Szkic 1, 2026-12-21. Tłumaczenie robocze. Uwagi mile widziane na GitHubie.</p>
+<h1>CACHEPARAMS: napisz raz, zbuduj pod każdą pamięć podręczną</h1>
+<p class="lead">Kod, który dzieli mnożenie macierzy na bloki, dobiera wielkość bufora albo wyrównuje dane przeciw false sharing, potrzebuje rozmiarów pamięci podręcznej maszyny, na której działa. Dziś każdy projekt wpisuje własne przypuszczenia albo wykrywa je w czasie działania, czasem błędnie. Nie ma wspólnego sposobu, żeby narzędzie budujące przekazało projektowi, co ma docelowa maszyna.</p>
+<p class="lead">CACHEPARAMS to mała konwencja właśnie do tego. Zwykły build, bez żadnego narzędzia, kompiluje się i działa z rozsądnymi wartościami domyślnymi. Narzędzie, które zna docelową maszynę, na przykład KOVAL, ustawia kilka zmiennych i ten sam kod dostaje zmierzone wartości przy kompilacji. Polecenia budowania projektu się nie zmieniają.</p>
+
+<h2>Wartości</h2>
+<p>Liczby całkowite, w bajtach albo sztukach, dla jednego rdzenia. Podawane jako zmienne środowiskowe i jako makra <code>-D</code> o dokładnie tych nazwach.</p>
+<table>
+  <tr><th>Nazwa</th><th>Znaczenie</th><th>Domyślnie</th></tr>
+  <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Wersja konwencji użyta przez dostawcę</td><td>1</td></tr>
+  <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Długość linii L1D, potęga dwójki</td><td>64</td></tr>
+  <tr><td><code>CACHEPARAMS_PAD_BYTES</code></td><td>Odstęp chroniący przed false sharing, wielokrotność linii</td><td>= linia</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Rozmiar jednego egzemplarza tej pamięci</td><td>32768, 262144, 2097152</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Skojarzeniowość</td><td>8, 8, 16</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Ile logicznych procesorów dzieli jeden egzemplarz; udział wątku to bajty / ta liczba</td><td>1</td></tr>
+</table>
+
+<h2>Zasady</h2>
+<ul>
+  <li><b>Brak wartości to nie błąd.</b> Nieustawiona albo 0 znaczy „nieznana” i używana jest wartość domyślna. Pusta albo nieliczbowa to błąd kompilacji, więc śmieci nie przejdą po cichu.</li>
+  <li><b>Tylko prędkość.</b> Wartości mogą zmieniać prędkość, nigdy poprawność, publiczny interfejs ani format plików. Stosuje się je do całego drzewa budowania, nigdy w instalowanych nagłówkach.</li>
+  <li><b>Procesory hybrydowe</b> (rdzenie wydajnościowe i energooszczędne): dostawca podaje wartości bezpieczne dla każdego rdzenia, czyli najmniejsze rozmiary i skojarzeniowość, największą linię, odstęp i współdzielenie.</li>
+  <li><b>Docelowa maszyna, nie ta, na której budujemy.</b> Projekt nie mierzy maszyny budującej w swoim skrypcie budowania.</li>
+  <li><b>Powtarzalność.</b> Wartości są wejściem builda jak flagi kompilatora. Cache buildów używa ich znormalizowanego zestawu, więc maszyny z taką samą pamięcią podręczną dzielą jeden build.</li>
+  <li><b>Wersje.</b> <code>CACHEPARAMS_VERSION</code> zmienia się tylko, gdy zmienia się znaczenie istniejącej nazwy. Nowe nazwy go nie zmieniają, a nazw nigdy nie używa się ponownie.</li>
+</ul>
+
+<h2>Jak użyć w projekcie</h2>
+<p>C i C++: jeden nagłówek z wartościami domyślnymi.</p>
+<pre>#include "cacheparams.h"
+enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
+struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
+<p>Rust: mała biblioteka bez zależności i bez skryptu budowania. Cargo samo przebudowuje projekt, gdy wartości się zmienią.</p>
+<pre>const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+struct Panel&lt;const K: usize&gt;([f64; K]);
+type P = Panel&lt;KC&gt;;</pre>
+<p><code>CACHEPARAMS_MEASURED</code> (C) i <code>cacheparams::MEASURED</code> (Rust) mówią, czy dostawca podał wartości, więc biblioteka może wtedy wrócić do własnego wykrywania w czasie działania.</p>
+
+<h2>Jak narzędzie budujące je podaje</h2>
+<ol>
+  <li>Zmienne środowiskowe o tych nazwach. Dla Rusta to cały interfejs.</li>
+  <li>Makra <code>-D</code> dla C i C++, najlepiej przez nakładkę na kompilator (<code>CC</code>, <code>CXX</code>). Zwykłe <code>CFLAGS</code> są zawodne: CMake czyta je tylko przy pierwszej konfiguracji i ignoruje <code>CPPFLAGS</code>, a <code>make CFLAGS=...</code> je zastępuje.</li>
+  <li>Opcjonalnie te same wartości w języku kompilatora: GCC <code>--param l1-cache-size</code> (w KiB) albo opcje pamięci podręcznej LLVM Polly (w bajtach).</li>
+</ol>
+
+<h2>Stan</h2>
+<p>Szkic 1. Nagłówek i biblioteka Rusta, razem z testem zgodności, powstają w repozytorium KOVAL na licencji MIT lub Apache-2.0, żeby każdy mógł je skopiować. Zanim nazwiemy konwencję stabilną, chcemy jednego uczciwego pomiaru: mnożenie macierzy z dopasowanymi wartościami, z domyślnymi i z wartościami innej maszyny, na dwóch procesorach. Przepustowość i opóźnienia pamięci zostały poza wersją 1: nic z nich jeszcze nie korzysta, a pomiary są zaszumione.</p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+</body>
+</html>
