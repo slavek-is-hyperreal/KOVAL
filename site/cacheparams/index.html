@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CACHEPARAMS: a convention for cache-aware builds (draft 1)</title>
+<meta name="description" content="A small convention that lets one source tree build with sensible defaults everywhere, and with the measured cache sizes of the target when a build tool provides them.">
+<link rel="canonical" href="https://koval.slavekm.pl/cacheparams/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/cacheparams/">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/cacheparams/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="draft">Draft 1, 2026-12-21. Comments welcome on GitHub.</p>
+<h1>CACHEPARAMS: write it once, build it for every cache</h1>
+<p class="lead">Code that blocks a matrix product, sizes a buffer or pads against false sharing needs the cache sizes of the machine it runs on. Today every project hard-codes its own guesses, or detects them at run time, sometimes wrongly. There is no common way for a build tool to tell a project what the target has.</p>
+<p class="lead">CACHEPARAMS is a small convention for that. A plain build with no build tool involved compiles and runs with sensible defaults. A build tool that knows the target, such as KOVAL, sets a few variables, and the same code gets the measured values at compile time. Nothing in the project's build commands changes.</p>
+
+<h2>The values</h2>
+<p>Integers, in bytes or counts, for one core. Set as environment variables and as <code>-D</code> macros with exactly these names.</p>
+<table>
+  <tr><th>Name</th><th>Meaning</th><th>Default</th></tr>
+  <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Version of the convention the provider used</td><td>1</td></tr>
+  <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Cache line size of L1D, a power of two</td><td>64</td></tr>
+  <tr><td><code>CACHEPARAMS_PAD_BYTES</code></td><td>Distance that avoids false sharing, a multiple of the line</td><td>= line</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Size of one instance of that cache</td><td>32768, 262144, 2097152</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Associativity</td><td>8, 8, 16</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Logical CPUs sharing one instance; one thread's share is bytes / sharers</td><td>1</td></tr>
+</table>
+
+<h2>Rules</h2>
+<ul>
+  <li><b>Unknown is not an error.</b> An unset value, or 0, means "unknown" and the default is used. An empty or non-decimal value is a compile error, so garbage never passes silently.</li>
+  <li><b>Speed only.</b> The values may change speed, never correctness, a public ABI or a file format. Apply them to the whole build tree, never to installed headers.</li>
+  <li><b>Hybrid CPUs</b> (performance and efficiency cores): the provider reports values safe for every core the program may run on, the smallest sizes and ways, the largest line, padding and sharing.</li>
+  <li><b>The target, not the build host.</b> Values describe the machine the program is built for. A project must not measure the build host in its build script.</li>
+  <li><b>Reproducible.</b> The values are build inputs like compiler flags. A build cache keys on the normalised set of values, so machines with the same caches share one build.</li>
+  <li><b>Versioning.</b> <code>CACHEPARAMS_VERSION</code> changes only when the meaning of an existing name changes. New names do not change it, and a name is never reused.</li>
+</ul>
+
+<h2>How a project uses it</h2>
+<p>C and C++: include one header that supplies the defaults.</p>
+<pre>#include "cacheparams.h"
+enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
+struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
+<p>Rust: a tiny crate with no dependencies and no build script. Cargo rebuilds by itself when the values change.</p>
+<pre>const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+struct Panel&lt;const K: usize&gt;([f64; K]);
+type P = Panel&lt;KC&gt;;</pre>
+<p><code>CACHEPARAMS_MEASURED</code> (C) and <code>cacheparams::MEASURED</code> (Rust) say whether a provider gave the values, so a library can fall back to its own run-time detection when it did not.</p>
+
+<h2>How a build tool provides it</h2>
+<ol>
+  <li>Environment variables with the names above. That is the whole interface for Rust.</li>
+  <li><code>-D</code> macros for C and C++, best through a compiler wrapper (<code>CC</code>, <code>CXX</code>). Plain <code>CFLAGS</code> are not reliable: CMake reads them only at the first configure and ignores <code>CPPFLAGS</code>, and <code>make CFLAGS=...</code> replaces them.</li>
+  <li>Optionally, the same values in the compiler's own terms: GCC <code>--param l1-cache-size</code> (in KiB) or LLVM Polly's cache options (in bytes).</li>
+</ol>
+
+<h2>Status</h2>
+<p>Draft 1. The reference header and Rust crate, with a conformance test, are being written in the KOVAL repository, under MIT or Apache-2.0, so that anyone can copy them. Before the convention is called stable we want one honest measurement: a blocked matrix product built with fitted values, with defaults, and with another machine's values, on two CPUs. Memory bandwidth and latency are left out of version 1: nothing uses them yet, and they are noisy.</p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

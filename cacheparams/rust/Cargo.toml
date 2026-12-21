@@ -1,0 +1,12 @@
+[package]
+name = "cacheparams"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Reference implementation of the Cache Parameters Convention (CPC-1): build-time cache sizes with safe defaults"
+license = "MIT OR Apache-2.0"
+publish = false
+keywords = ["cache", "build", "convention"]
+categories = ["no-std", "hardware-support"]
+
+[dependencies]

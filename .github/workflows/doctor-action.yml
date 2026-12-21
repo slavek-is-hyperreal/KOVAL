@@ -1,8 +1,8 @@
 name: doctor-action
 on:
   push:
-    branches: [dev]
-    paths: ['action/doctor/**', 'doctor/**', '.github/workflows/doctor-action.yml']
+    # test: always (every required check runs before main moves); dev: only when the action changes
+    branches: [dev, test]
   pull_request:
     branches: [main]
     paths: ['action/doctor/**', 'doctor/**', '.github/workflows/doctor-action.yml']
