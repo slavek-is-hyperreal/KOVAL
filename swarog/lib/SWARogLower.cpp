@@ -200,7 +200,8 @@ static cl::opt<int> OptDbgFmaMut(
              "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN, "
              "6 f32 round-to-odd FMA without the odd fix-up, 7 f32 round-to-odd FMA with "
              "TwoSum missing its (c - bb) term, 8 f32 round-to-odd fix-up "
-             "as 'bits | 1' instead of a step towards the error"),
+             "as 'bits | 1' instead of a step towards the error, 9 f32 FMA fast path without "
+             "the midpoint test, 10 f32 FMA fast path also for denormal results"),
     cl::init(0));
 static cl::opt<std::string> OptFmaImpl(
     "swarog-fma-impl", cl::Hidden,
@@ -723,10 +724,32 @@ Value *lowerPack(Ctx &X, bool Unsigned) {
   return shuf(B, TA, TB, Mask);
 }
 
+static cl::opt<int> OptDbgPermMut(
+    "swarog-debug-perm-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 permd/permps on AVX picks the 128-bit half by index bit 3 "
+             "instead of bit 2, 2 the halves swapped"),
+    cl::init(0));
+
+// vpermd / vpermps (r[i] = a[idx[i] & 7]). With AVX (Ivy Bridge): vpermilps on the low half
+// copied to both halves and on the high half copied to both, each with idx[1:0] per element,
+// then vblendvps picks the second where idx bit 2 is set (moved to the sign bit; blendv reads
+// only that bit). Data movement only: no arithmetic, so MXCSR and NaN payloads do not matter.
 Value *lowerPermVar(Ctx &X) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Idx = X.arg(1);
   unsigned N = nelts(A);
+  if (N == 8 && X.T.has("avx") && !genericOnly()) {
+    Type *FT = vty(B.getFloatTy(), 8);
+    Value *Af = B.CreateBitCast(A, FT);
+    Value *Lo = shuf(B, Af, Af, {0, 1, 2, 3, 0, 1, 2, 3}), *Hi = shuf(B, Af, Af, {4, 5, 6, 7, 4, 5, 6, 7});
+    if (OptDbgPermMut == 2)
+      std::swap(Lo, Hi);
+    Function *Pv = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_vpermilvar_ps_256);
+    Value *PL = B.CreateCall(Pv, {Lo, Idx}), *PH = B.CreateCall(Pv, {Hi, Idx});
+    Value *Sel = B.CreateShl(Idx, ConstantInt::get(Idx->getType(), OptDbgPermMut == 1 ? 28 : 29));
+    Function *Bl = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_blendv_ps_256);
+    return B.CreateBitCast(B.CreateCall(Bl, {PL, PH, B.CreateBitCast(Sel, FT)}), A->getType());
+  }
   Value *R = PoisonValue::get(A->getType());
   for (unsigned I = 0; I < N; ++I) {
     Value *Ix = B.CreateExtractElement(Idx, B.getInt32(I));
@@ -1066,16 +1089,11 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
 // Assumptions: the double operations are SSE2 (x87 extended precision breaks TwoSum;
 // the caller checks the target) and MXCSR.RC is round to nearest (TwoSum needs it;
 // the integer helper always rounds to nearest even as well).
-Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
-  Type *Ty = A->getType();
-  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
-  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
-    DT = vty(DT, VT->getNumElements());
+// Steps 2-4 for s = p + c already computed (DT, IT: the double and i64 types of the shape).
+Value *fmaOddFinish(IRBuilder<> &B, Type *Ty, Value *P, Value *C64, Value *S) {
+  Type *DT = S->getType(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(DT))
     IT = vty(IT, VT->getNumElements());
-  }
-  Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
-  Value *P = B.CreateFMul(A64, B64); // exact
-  Value *S = B.CreateFAdd(P, C64);
   // TwoSum: E = (p - (s - bb)) + (c - bb) with bb = s - p
   Value *Bb = B.CreateFSub(S, P);
   Value *Da = B.CreateFSub(P, B.CreateFSub(S, Bb)), *Db = B.CreateFSub(C64, Bb);
@@ -1091,6 +1109,73 @@ Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
   Value *RO = OptDbgFmaMut == 6 ? SI // MUTATION TEST ONLY: no round-to-odd fix-up
                                 : B.CreateSelect(B.CreateAnd(Inexact, Even), Odd, SI);
   return B.CreateFPTrunc(B.CreateBitCast(RO, DT), Ty);
+}
+
+// The fast path (-swarog-fma-impl=odd-always / $SWAROG_FMA_IMPL turns it off, for comparisons).
+bool fmaFastPath() {
+  std::string Impl = OptFmaImpl;
+  if (Impl.empty())
+    if (const char *E = std::getenv("SWAROG_FMA_IMPL"))
+      Impl = E;
+  return Impl != "odd-always";
+}
+
+// Fast path: s = RN53(p + c) is monotonic in the exact value and every midpoint of two
+// adjacent floats is a double, so where s is not such a midpoint, RN24(s) = RN24(p + c):
+// the round-to-odd fix-up can only change a midpoint. In the normal float range a midpoint
+// is a double whose low 29 significand bits are 1 followed by 28 zeros. Below 2^-126 the
+// float grid is coarser, so a nonzero |s| < 2^-126 goes the exact way as well; s = 0 is exact
+// (p and c are multiples of 2^-298: a nonzero sum is at least that, far from rounding to 0).
+// inf and NaN: s itself, as the exact path gives. When any element needs it, the whole
+// vector takes the exact path (a branch; it is rare for ordinary data).
+Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
+    DT = vty(DT, VT->getNumElements());
+    IT = vty(IT, VT->getNumElements());
+  }
+  Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
+  Value *P = B.CreateFMul(A64, B64); // exact
+  Value *S = B.CreateFAdd(P, C64);
+  if (!fmaFastPath())
+    return fmaOddFinish(B, Ty, P, C64, S);
+  Value *SI = B.CreateBitCast(S, IT);
+  auto K = [&](uint64_t V) { return ConstantInt::get(IT, V); };
+  Value *Mid = B.CreateICmpEQ(B.CreateAnd(SI, K((1ull << 29) - 1)), K(1ull << 28));
+  if (OptDbgFmaMut == 9) // MUTATION TEST ONLY
+    Mid = ConstantInt::getFalse(Mid->getType());
+  Value *Abs = B.CreateAnd(SI, K(~(1ull << 63)));
+  // 0 < |s| < 2^-126 (integer compare of the bits; NaN and inf are above)
+  Value *Tiny = B.CreateAnd(B.CreateICmpNE(Abs, K(0)), B.CreateICmpULT(Abs, K(0x3810000000000000ull)));
+  if (OptDbgFmaMut == 10) // MUTATION TEST ONLY
+    Tiny = ConstantInt::getFalse(Tiny->getType());
+  Value *Need = B.CreateOr(Mid, Tiny);
+  if (Need->getType()->isVectorTy())
+    Need = B.CreateOrReduce(Need);
+  Value *Fast = B.CreateFPTrunc(S, Ty);
+  // if (Need) { exact } : split the block at the insertion point
+  BasicBlock *Head = B.GetInsertBlock(), *Tail;
+  if (B.GetInsertPoint() == Head->end()) { // a block still being written (the helper function)
+    Tail = BasicBlock::Create(B.getContext(), "swarog.fma.join", Head->getParent());
+  } else {
+    Tail = Head->splitBasicBlock(B.GetInsertPoint(), "swarog.fma.join");
+    Head->getTerminator()->eraseFromParent();
+  }
+  BasicBlock *Exact = BasicBlock::Create(B.getContext(), "swarog.fma.exact", Head->getParent(), Tail);
+  B.SetInsertPoint(Head);
+  B.CreateCondBr(Need, Exact, Tail);
+  B.SetInsertPoint(Exact);
+  Value *Slow = fmaOddFinish(B, Ty, P, C64, S);
+  B.CreateBr(Tail);
+  if (Tail->empty())
+    B.SetInsertPoint(Tail);
+  else
+    B.SetInsertPoint(&*Tail->begin());
+  PHINode *R = B.CreatePHI(Ty, 2, "swarog.fma");
+  R->addIncoming(Fast, Head);
+  R->addIncoming(Slow, Exact);
+  return R;
 }
 
 // Function attributes under which the backend may treat FP arithmetic as real
