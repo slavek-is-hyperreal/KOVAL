@@ -13,7 +13,7 @@ pub struct CpuProfile {
     pub cpu_base_freq_mhz: Option<u64>,
     #[serde(default)]
     pub cpu_max_freq_mhz: Option<u64>,
-    /// Structured caches of logical CPU 0 (docs/hardware-profile.md 5.1).
+    /// Structured caches of logical CPU 0 (docs/hardware-profile.md 6.1.1).
     /// `None`: unknown (old probe or no source).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caches: Option<Vec<CacheInfo>>,

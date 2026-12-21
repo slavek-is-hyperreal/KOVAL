@@ -164,6 +164,7 @@ fn decode_cpuid_cache(eax: u32, ebx: u32, ecx: u32) -> Option<CacheInfo> {
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(unused_unsafe)] // `__cpuid_count` is a safe function since newer Rust versions, unsafe before
 fn cpuid_caches() -> Vec<CacheInfo> {
     #[cfg(target_arch = "x86")]
     use std::arch::x86::__cpuid_count as cpuid;
