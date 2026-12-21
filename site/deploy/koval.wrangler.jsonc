@@ -1,0 +1,13 @@
+// Cloudflare Worker with static assets for koval.slavekm.pl (the same setup as the OxiUI sites).
+// Deploy from the repository root: npx wrangler@4.86.0 deploy --config site/deploy/koval.wrangler.jsonc
+{
+  "name": "koval-site",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "..",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  },
+  "workers_dev": false,
+  "routes": [{ "pattern": "koval.slavekm.pl", "custom_domain": true }]
+}
