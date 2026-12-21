@@ -295,7 +295,16 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
      (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
      expiry) until `swarog doctor` recognises CPUID guards.
 5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
-6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5 (lower rungs for Pentium M class CPUs, AVX-512 subset). Ivy Bridge class targets are already covered by stages 1 to 4.
+6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5. Ivy Bridge class targets are already covered by stages 1 to 4.
+   **Stage 5 is the full x86 compatibility matrix** (owner, 2026-12-21): every x86 instruction set
+   extension from XED's tables (Apache-2.0), grouped by generation and CPU model; a generator that
+   writes one test program per intrinsic with edge-case inputs by type (C first, Rust through
+   `core::arch` later); the native result under Intel SDE for every generation up to AVX-512, AMX and
+   AVX10, compared bit for bit with the lowered program on every rung, with the Eee PC (Pentium M, no
+   SSE3) as the real-hardware floor; AVX-512 family by family, masked forms described once in the rule
+   core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
+   and `.S` files are out of reach (see Binary insight). Speed is secondary: the goal is the principle
+   "runs everywhere, bit for bit".
 
 
 Verification additions (2026-12-18):
@@ -354,7 +363,7 @@ Stages:
    full test suite passes on LLVM 18, 19 and 23. Signing and the
    per-rule provenance record follow on the same format.
 2. **Link layer** with the differential sandbox test: the first SWARog Ext
-   rules. **Done (2026-12-20, branch `swarog-ext-link`, not merged):** link
+   rules. **Done (2026-12-20, merged 2026-12-21):** link
    rules in the same format and tool (`swarog/docs/rules.md`, "Layer link"),
    `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
    replacement built in the VM, the oracle (driver kind `cmp3`) run in the
@@ -366,6 +375,12 @@ Stages:
    of rule files (with the ir rules), `--defsym` (reserved), project-supplied
    rules (needed for item 6 of "Binary insight"), an oracle run in a VM of its
    own so that its result is not a claim of the VM that ran the build.
+   Decisions on the link layer (owner, 2026-12-21): the oracle stays in the
+   build VM for KOVAL's own rules, a separate oracle VM comes with rules from
+   others; a failing oracle stops the job before the build; rules supplied by
+   projects only after rule files are signed; Makefile projects also get
+   `make LDFLAGS=...` on the command line, as `CC` already is; new driver kinds
+   only for a concrete case (first candidate: the BitNet hot kernel).
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
@@ -580,6 +595,23 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
      SSSE3 version of one ternary kernel gave the same text and was faster
      than the lowered AVX2 code, and the first, wrong attempt was caught by
      comparison with the SWARog build.
+7. **Code SWARog cannot lower** (inline assembly, `.S` files, prebuilt
+   objects; owner, 2026-12-20): `swarog doctor` names each site with file
+   and line (DWARF) and the missing feature, and a source scan finds such
+   blocks before the build. An AI agent may propose a replacement in C or in
+   intrinsics SWARog can lower; it is accepted only if the original under
+   Intel SDE and the replacement agree bit for bit (plus the constant-time
+   check for crypto code), and it is delivered as an upstream patch or a
+   SWARog Ext rule with the evidence in provenance.
+8. **KOVAL and SWARog in GitHub Actions** (owner, 2026-12-21): first a
+   `swarog doctor` Action that fails or warns when release binaries use
+   instructions above a declared minimum CPU without a CPUID guard (research
+   2026-12-20 found no Action with guard detection; `elfx86exts`, MIT, lists
+   extensions only). Then a SWARog Action that builds release binaries for
+   several x86-64 levels from one AVX2 code base (C/C++, LLVM 18 and 19
+   first). KOVAL itself as a service called from Actions comes with a public
+   server; GitHub's standard Linux runners expose `/dev/kvm` (checked in our
+   CI, 2026-12-20).
 
 
 Additions (2026-12-18):
