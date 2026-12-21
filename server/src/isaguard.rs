@@ -224,7 +224,7 @@ fn child_command(path: &Path, flags: &[String]) -> Vec<String> {
 }
 
 /// How one file is analysed.
-pub type Prover = dyn Fn(&Path, &[String], Duration) -> Result<Proof, String>;
+pub type Prover<'a> = dyn Fn(&Path, &[String], Duration) -> Result<Proof, String> + 'a;
 
 /// The server's prover: a child process. (Unit tests have no server binary to
 /// start and call the analysis directly; `tests/isaguard.rs` runs the child.)
@@ -504,8 +504,7 @@ mod tests {
             Ok(p)
         };
         let nothing = |_: &Path, _: &[String], _: Duration| Ok(Proof::default());
-        type Borrowed<'a> = &'a dyn Fn(&Path, &[String], Duration) -> Result<Proof, String>;
-        for prover in [&fail as Borrowed, &more, &other, &nothing] {
+        for prover in [&fail as &Prover, &more, &other, &nothing] {
             let j = judge(&scans, &d, &ivy(), prover);
             assert_eq!(j.remaining[0].outside, scans[0].outside);
             assert_eq!(j.remaining[0].by_needs, scans[0].by_needs);

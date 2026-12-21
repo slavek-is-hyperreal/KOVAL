@@ -3155,7 +3155,7 @@ fn main() {
         let (meta, runs) = checked("", GUARDED, Err("must not be built"));
         let meta = meta.unwrap();
         assert_eq!(runs, 1);
-        assert!(!meta.applied && meta.decision.starts_with("scan clean"), "{}", meta.decision);
+        assert!(!meta.applied && meta.decision.contains("guarded by CPUID"), "{}", meta.decision);
         assert_eq!(meta.guarded[0].by_needs.keys().collect::<Vec<_>>(), ["avx2"]);
         assert!(meta.scan[0].outside > 0 && meta.unproven.is_empty() && meta.exceptions.is_empty());
         assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);

@@ -1326,14 +1326,14 @@ mod tests {
     }
 
     #[test]
-    fn scan_ignores_non_elf_and_truncated_files() {
+    fn scan_ignores_non_elf_files_and_refuses_broken_x86_ones() {
         let d = std::env::temp_dir().join(format!("koval_scan_{}", uuid::Uuid::new_v4()));
         std::fs::write(&d, b"#!/bin/sh\necho hi\n").unwrap();
         assert!(scan_elf(&d, &[]).unwrap().is_none());
         let mut e = elf_with_code(VPADDD_YMM);
-        e.truncate(80); // section headers gone
+        e.truncate(80); // section headers gone: must not pass as "not code"
         std::fs::write(&d, &e).unwrap();
-        assert!(scan_elf(&d, &[]).unwrap().is_none());
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
         let mut e = elf_with_code(VPADDD_YMM);
         e[18] = 183; // aarch64
         std::fs::write(&d, &e).unwrap();

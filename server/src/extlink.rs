@@ -916,9 +916,9 @@ mod tests {
         assert_eq!(l, ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq", "/run/in/koval-ext/xl-1.o"]);
         let f: BTreeMap<String, Vec<u8>> = pl.ctl_files().into_iter().collect();
         assert_eq!(f["xl-rules"], b"1\0");
-        assert_eq!(f["xl-checks"], b"1\0memcmp\0cmp3\x001\0bcmp\0cmp3\x001\0__memcmpeq\0cmp3\0");
+        assert_eq!(f["xl-checks"], b"1\0memcmp\0cmp3\0sign\x001\0bcmp\0cmp3\0zero\x001\0__memcmpeq\0cmp3\0zero\0");
         assert!(String::from_utf8_lossy(&f["xl-1.c"]).contains("__wrap_memcmp"));
-        assert!(f.contains_key("xl-1-oracle.c") && f.contains_key("xl-cases-cmp3.bin"));
+        assert!(f.contains_key("xl-1-oracle.c") && f.contains_key("xl-cases-cmp3.bin") && f.contains_key("xl-cases-cmp3.expect"));
         assert!(!f.contains_key("xl-0.c"), "a detect rule has no replacement");
         assert!(String::from_utf8_lossy(&f["xl-symbols"]).contains("strcpy\0"));
         // Only detect rules: no flags at all.
