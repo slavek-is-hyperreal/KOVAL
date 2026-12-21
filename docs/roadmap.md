@@ -137,7 +137,6 @@ The current version of each decision; the date is when it was last changed.
   (`KV-B0004`). The exception exists because the scan cannot see CPUID
   guards (for example the `lzcnt` in bitnet.cpp's miniaudio); it should
   disappear when Binary insight item 1 marks sites `guarded`.
-
 - **Guard detection replaces the exception** (2026-12-21): the scan uses the
   doctor's proofs; `[[swarog.exception]]` is deprecated (see SWARog integration).
 - Hard lowerings may be written as Rust `no_std` helpers shipped as LLVM
