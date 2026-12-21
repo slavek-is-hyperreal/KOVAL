@@ -36,6 +36,21 @@ Semantic versioning, `v0.MINOR.PATCH` until KOVAL is declared stable (`v1.0.0`):
 | Contracts: API JSON (`"schema": N`), hardware profile (KHP vN), rule files (`.automagicon` vN), error codes | their own numbers; a change of a contract is always a new MINOR of the whole, named in the notes |
 | Guest images and kernel | the commit they were built from, as today; the release notes list them with checksums |
 
+## When to promote and when to raise the version
+
+Owner's decision, 2026-12-22: no calendar. The coordinating agent decides, after important,
+finished changes:
+
+- **`dev` to `test`** when a feature or a group of related fixes is complete, its documentation is
+  in the same state, and the tests that need the build host (Intel SDE, microVM) passed. Half-done
+  work stays on `dev`. Security fixes go at once.
+- **`test` to `main`** is automatic when the required checks pass; nothing is pushed to `main` by hand.
+- **MINOR** when `main` has gained something a user would notice, or a contract changed; several
+  features that belong together share one version. **PATCH** for fixes alone, without waiting for
+  features.
+- No version for documentation, refactoring or CI changes alone.
+- A tag and a GitHub release still need the owner's approval (see Releases).
+
 ## Releases
 
 1. Releases are made only from `main`, and a release (tag) needs the owner's approval.
