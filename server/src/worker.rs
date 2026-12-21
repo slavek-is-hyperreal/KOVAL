@@ -1043,11 +1043,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     meta.warnings.extend(final_judged.warnings);
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
-    if let Some(live) = crate::live::current() {
-        for w in meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]")) {
-            live.push_line(format!("[koval: warning: {}]", w));
-        }
-    }
+    // Warnings about the deprecated key also go to the live view and the job
+    // log, where a person looks.
+    log_warnings(v, meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]")));
     if let Some(s) = second {
         s.cleanup();
     }
@@ -1067,6 +1065,27 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     })();
     chosen.cleanup();
     result.map(|(p, tt, ext)| (p, Some(meta), tt, ext))
+}
+
+/// Appends `warnings` to the live view and the stored job log.
+fn log_warnings<'a>(v: &VmJob, warnings: impl Iterator<Item = &'a String>) {
+    let lines: String = warnings.map(|w| format!("[koval: warning: {}]\n", w)).collect();
+    if lines.is_empty() {
+        return;
+    }
+    if let Some(live) = crate::live::current() {
+        for l in lines.lines() {
+            live.push_line(l);
+        }
+    }
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
+    let stored = std::fs::read(job_log_path(artifacts_dir, &v.job.id)).unwrap_or_default();
+    let mut log = String::from_utf8_lossy(&stored).into_owned();
+    if !log.is_empty() && !log.ends_with('\n') {
+        log.push('\n');
+    }
+    log.push_str(&lines);
+    write_job_log(artifacts_dir, &v.job.id, log_tail(&log, MAX_JOB_LOG_BYTES));
 }
 
 /// Outputs of one VM run (removed by `cleanup`).
@@ -1192,10 +1211,13 @@ fn finish_vm_run(
     if res.guest_exit != Some(0) {
         // A failing link-layer oracle stops the guest before the build; the
         // results are judged here, before they are removed.
-        let stopped = v
-            .ext_link
-            .filter(|_| res.guest_exit == Some(crate::extlink::ORACLE_EXIT))
-            .map(|p| crate::extlink::stopped_before_build(p, &res.out_dir));
+        let stopped = v.ext_link.and_then(|p| {
+            if res.guest_exit == Some(crate::extlink::ORACLE_EXIT) {
+                crate::extlink::stopped_before_build(p, &res.out_dir)
+            } else {
+                crate::extlink::replacement_failed(res.guest_exit, &res.guest_log)
+            }
+        });
         std::fs::remove_dir_all(&work).ok();
         if let Some(e) = stopped {
             return Err(e);
@@ -3148,6 +3170,10 @@ fn main() {
             Ok(VmRun { out_dir: work.join("out"), work })
         });
         let res = res.map(|(_, meta, _, _)| meta.expect("metadata"));
+        if let Ok(m) = &res {
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            assert_eq!(log.contains("[koval: warning: [[swarog.exception]] is deprecated"), !m.policy.exceptions.is_empty(), "{}", log);
+        }
         std::fs::remove_dir_all(&root).ok();
         (res, runs.get())
     }
@@ -3201,7 +3227,7 @@ fn main() {
         // ... and reported as useless when the guard is proven.
         let meta = checked(EXC, GUARDED, Err("must not be built")).0.unwrap();
         assert!(meta.exceptions.is_empty());
-        assert!(meta.warnings.iter().any(|w| w.contains("accepted nothing")), "{:?}", meta.warnings);
+        assert!(meta.warnings.iter().any(|w| w.contains("not needed for this target")), "{:?}", meta.warnings);
 
         // A failing link-layer oracle in the SWARog rebuild stays that error,
         // also when violations would only warn.

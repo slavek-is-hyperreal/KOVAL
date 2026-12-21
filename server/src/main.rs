@@ -151,6 +151,10 @@ async fn main() {
     if args.get(1).map(|s| s.as_str()) == Some(isaguard::SUBCOMMAND) {
         std::process::exit(isaguard::child_main(&args[2..]));
     }
+    // The same analysis as a scan runs it, child process included.
+    if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
+        std::process::exit(isaguard::judge_main(&args[2..]));
+    }
     if args.get(1).map(|s| s.as_str()) == Some("admin") {
         std::process::exit(admin::run(&args[2..]));
     }

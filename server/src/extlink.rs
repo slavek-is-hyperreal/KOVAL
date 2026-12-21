@@ -676,19 +676,24 @@ fn judge_oracles(i: usize, r: &LinkRule, res: &Path, cases: &[Case], cases_sha: 
     Ok((results, tested_code))
 }
 
-/// The job's error when the guest stopped before the build (exit
-/// `ORACLE_EXIT`): names the function and the first difference. Always an
-/// error: a guest that stopped although the server finds nothing wrong is not
-/// believed either.
-pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> String {
+/// The job's error when the guest exit status is `ORACLE_EXIT`: names the
+/// function and the first difference. `None` when every oracle passes: a
+/// project's own build can end with the same status, and the job then fails
+/// with its build log as any failed build does.
+pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> Option<String> {
     let res = out_dir.join(RESULTS_DIR);
     let cases = cmp3_cases();
     let cases_sha = sha256_hex(&cmp3_encode(&cases));
-    let why = plan
-        .replacing()
+    plan.replacing()
         .find_map(|(i, r)| judge_oracles(i, r, &res, &cases, &cases_sha).err())
-        .unwrap_or_else(|| "the build VM reported a failing oracle, but its results do not show which; see the job log".to_string());
-    format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, why)
+        .map(|why| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, why))
+}
+
+/// The job's error when a replacement did not compile (the guest says so in
+/// its log before the build starts).
+pub fn replacement_failed(guest_exit: Option<i32>, guest_log: &str) -> Option<String> {
+    let line = guest_log.lines().find(|l| l.starts_with("swarog-ext: the replacement of rule") && l.contains("does not compile"))?;
+    (guest_exit == Some(5)).then(|| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, line.chars().take(200).collect::<String>()))
 }
 
 /// Reads the guest's results from a returned output directory, analyses
@@ -1019,7 +1024,7 @@ mod tests {
             // the build below never starts.
             let st = phase("prepare");
             if st == Some(ORACLE_EXIT) {
-                let e = stopped_before_build(&pl, &out);
+                let e = stopped_before_build(&pl, &out).expect("a failing oracle");
                 std::fs::remove_dir_all(&root).ok();
                 return Err(e);
             }
@@ -1048,6 +1053,31 @@ mod tests {
         };
         let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
         let r = run("good", &rules(), &toml, true, None).unwrap();
+        // A build that happens to end with the oracle's status, after passing
+        // oracles, is not an oracle failure.
+        {
+            let d = std::env::temp_dir().join(format!("koval_xl_exit6_{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(d.join(RESULTS_DIR)).unwrap();
+            let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), true, None, true).unwrap();
+            let cases = cmp3_cases();
+            let good: String = cases.iter().map(|c| format!("{} {}\n", cmp3_reference(c), cmp3_reference(c))).collect();
+            std::fs::write(d.join("x.c"), "#include <string.h>\nint __wrap_memcmp(const void*,const void*,size_t);int __wrap_bcmp(const void*,const void*,size_t);int __wrap___memcmpeq(const void*,const void*,size_t);\n").unwrap();
+            for c in ["memcmp", "bcmp", "__memcmpeq"] {
+                let src = format!("#include <stddef.h>\nint {c}(const void*,const void*,size_t);int __wrap_{c}(const void*a,const void*b,size_t n){{return 0;}}\nvolatile size_t n=1;int main(void){{return {c}(\"a\",\"b\",n)+__wrap_{c}(\"a\",\"b\",n);}}\n");
+                std::fs::write(d.join("drv.c"), src).unwrap();
+                let st = std::process::Command::new("cc").args(["-fno-builtin", "-o"]).arg(d.join(RESULTS_DIR).join(format!("driver-0-{c}"))).arg(d.join("drv.c")).status().unwrap();
+                assert!(st.success());
+                std::fs::write(d.join(RESULTS_DIR).join(format!("oracle-0-{c}.status")), "0\n").unwrap();
+                std::fs::write(d.join(RESULTS_DIR).join(format!("oracle-0-{c}.txt")), &good).unwrap();
+            }
+            assert_eq!(stopped_before_build(&pl, &d), None);
+            std::fs::write(d.join(RESULTS_DIR).join("oracle-0-bcmp.status"), "134\n").unwrap();
+            assert!(stopped_before_build(&pl, &d).unwrap().contains("oracle of bcmp"));
+            std::fs::remove_dir_all(&d).ok();
+        }
+        assert!(replacement_failed(Some(5), "swarog-ext: the replacement of rule 0 does not compile with gcc\n").unwrap().starts_with(CODE_ORACLE));
+        assert_eq!(replacement_failed(Some(2), "swarog-ext: the replacement of rule 0 does not compile with gcc\n"), None);
+        assert_eq!(replacement_failed(Some(5), "configure: error\n"), None);
         let ct = &r.rules[0];
         assert_eq!(ct.oracle.len(), 3);
         assert!(ct.oracle.iter().all(|o| o.verdict == "pass"), "{:?}", ct.oracle);

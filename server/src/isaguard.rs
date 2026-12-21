@@ -163,6 +163,26 @@ pub fn child_main(args: &[String]) -> i32 {
     }
 }
 
+/// `server __isa-judge <dir> <flag,flag,...>`: scans a directory and proves
+/// what it can, as a build job does (the analyses in child processes).
+pub fn judge_main(args: &[String]) -> i32 {
+    let [dir, flags] = args else {
+        eprintln!("usage: __isa-judge <dir> <flags>");
+        return 2;
+    };
+    let flags: Vec<String> = flags.split(',').filter(|f| !f.is_empty()).map(String::from).collect();
+    let scans = match crate::swarog::scan_dir(Path::new(dir), &flags) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}", e);
+            return 1;
+        }
+    };
+    let j = judge(&scans, Path::new(dir), &flags, &default_prover);
+    println!("{}", serde_json::json!({ "guarded": j.guarded, "unproven": j.unproven, "warnings": j.warnings }));
+    0
+}
+
 /// Runs `command` (program and arguments) and reads a `Proof` from it. A
 /// time-out, a failing status, too much output or anything that does not
 /// parse is an error.

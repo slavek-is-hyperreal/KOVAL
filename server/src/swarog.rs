@@ -919,15 +919,20 @@ pub fn exception_warnings(exceptions: &[Exception], applied: &[AppliedException]
     if exceptions.is_empty() {
         return Vec::new();
     }
+    let used = |e: &Exception| applied.iter().any(|a| a.pattern == e.file && a.features == e.features);
     let mut w = vec![format!(
         "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
          is accepted without it. It is still honoured for code that cannot be proven; {} of {} entries accepted something in this build.",
-        exceptions.iter().filter(|e| applied.iter().any(|a| a.pattern == e.file)).count(),
+        exceptions.iter().filter(|e| used(e)).count(),
         exceptions.len()
     )];
     for e in exceptions {
-        if !applied.iter().any(|a| a.pattern == e.file) {
-            w.push(format!("[[swarog.exception]] {:?} (features {}) accepted nothing in this build: remove it", e.file, e.features.join("+")));
+        if !used(e) {
+            w.push(format!(
+                "[[swarog.exception]] {:?} (features {}) is not needed for this target and build; remove it if no other target needs it",
+                e.file,
+                e.features.join("+")
+            ));
         }
     }
     w
