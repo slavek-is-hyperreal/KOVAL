@@ -29,21 +29,21 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 164 | 7 | 21 | 7 | 9 | 1078 | 1481 |
-| 18 | x86-64 | 195 | 178 | 15 | 6 | 0 | 9 | 1078 | 1481 |
-| 18 | core2 | 232 | 166 | 15 | 6 | 0 | 9 | 1053 | 1481 |
-| 18 | ivybridge | 364 | 102 | 14 | 2 | 0 | 9 | 990 | 1481 |
-| 18 | haswell | 456 | 17 | 8 | 2 | 0 | 9 | 989 | 1481 |
-| 19 | pentium-m-m32 | 194 | 164 | 7 | 21 | 7 | 9 | 1036 | 1438 |
-| 19 | x86-64 | 194 | 178 | 15 | 6 | 0 | 9 | 1036 | 1438 |
-| 19 | core2 | 231 | 166 | 15 | 6 | 0 | 9 | 1011 | 1438 |
-| 19 | ivybridge | 363 | 102 | 14 | 2 | 0 | 9 | 948 | 1438 |
-| 19 | haswell | 455 | 17 | 8 | 2 | 0 | 9 | 947 | 1438 |
-| 23 | pentium-m-m32 | 194 | 164 | 7 | 21 | 5 | 9 | 1322 | 1722 |
-| 23 | x86-64 | 194 | 176 | 15 | 6 | 0 | 9 | 1322 | 1722 |
-| 23 | core2 | 231 | 164 | 15 | 6 | 0 | 9 | 1297 | 1722 |
-| 23 | ivybridge | 363 | 100 | 14 | 2 | 0 | 9 | 1234 | 1722 |
-| 23 | haswell | 453 | 17 | 8 | 2 | 0 | 9 | 1233 | 1722 |
+| 18 | pentium-m-m32 | 195 | 164 | 7 | 38 | 7 | 9 | 1061 | 1481 |
+| 18 | x86-64 | 195 | 195 | 15 | 6 | 0 | 9 | 1061 | 1481 |
+| 18 | core2 | 232 | 183 | 15 | 6 | 0 | 9 | 1036 | 1481 |
+| 18 | ivybridge | 364 | 119 | 14 | 2 | 0 | 9 | 973 | 1481 |
+| 18 | haswell | 456 | 34 | 8 | 2 | 0 | 9 | 972 | 1481 |
+| 19 | pentium-m-m32 | 194 | 164 | 7 | 38 | 7 | 9 | 1019 | 1438 |
+| 19 | x86-64 | 194 | 195 | 15 | 6 | 0 | 9 | 1019 | 1438 |
+| 19 | core2 | 231 | 183 | 15 | 6 | 0 | 9 | 994 | 1438 |
+| 19 | ivybridge | 363 | 119 | 14 | 2 | 0 | 9 | 931 | 1438 |
+| 19 | haswell | 455 | 34 | 8 | 2 | 0 | 9 | 930 | 1438 |
+| 23 | pentium-m-m32 | 194 | 164 | 7 | 38 | 5 | 9 | 1305 | 1722 |
+| 23 | x86-64 | 194 | 193 | 15 | 6 | 0 | 9 | 1305 | 1722 |
+| 23 | core2 | 231 | 181 | 15 | 6 | 0 | 9 | 1280 | 1722 |
+| 23 | ivybridge | 363 | 117 | 14 | 2 | 0 | 9 | 1217 | 1722 |
+| 23 | haswell | 453 | 34 | 8 | 2 | 0 | 9 | 1216 | 1722 |
 
 Intrinsics that only some of these LLVM majors have:
 
@@ -63,6 +63,9 @@ forms). LLVM majors with the same numbers share a row.
 | avx | `avx` | 18, 19, 23 | lowered 9, refused 47 | lowered 9, refused 47 | lowered 9, refused 47 | native 56 | native 56 |
 | avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | lowered 77 | lowered 77 | native 77 |
 | avx | `f16c` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | native 4 | native 4 |
+| avx512 | `avx512bw` | 18, 19, 23 | untested 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 |
+| avx512 | `avx512f` | 18, 19, 23 | untested 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 |
+| avx512 | `avx512f+avx512vl` | 18, 19, 23 | untested 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 |
 | bmi | `bmi` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | native 2 |
 | bmi | `bmi2` | 18, 19 | lowered 3, n/a 3 | lowered 6 | lowered 6 | lowered 6 | native 6 |
 | bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
@@ -100,7 +103,7 @@ Families with one state on every rung:
 | native | 19, 23 | `mmx` 53 |
 | opt-in | 18, 19, 23 | `clflushopt` 1, `clwb` 1, `rdseed` 3, `rtm` 4 |
 | refused | 18 | `avx512er` 10, `avx512pf` 8, `3dnow` 19, `3dnowa` 5 |
-| refused | 18, 19, 23 | `amx-bf16` 2, `amx-complex` 4, `amx-fp16` 2, `amx-int8` 8, `amx-tile` 12, `avxneconvert` 14, `avxvnniint16` 12, `avxvnniint8` 12, `avx512bf16` 9, `avx512bitalg` 3, `avx512bw` 59, `avx512cd` 12, `avx512dq` 68, `avx512f` 326, `avx512f+avx512vl` 65, `avx512fp16` 154, `avx512ifma` 6, `avx512vbmi` 9, `avx512vbmi2` 12, `avx512vnni` 12, `avx512vp2intersect` 6, `gfni` 3, `gfni+avx` 3, `gfni+avx512f` 3, `kl` 7, `sha512` 3, `sm3` 3, `sm4` 4, `widekl` 4, `sse4a` 4, `xop` 46, `clzero` 1, `cmpccxadd` 2, `enqcmd` 2, `lwp` 6, `movdir64b` 1, `movdiri` 2, `mwaitx` 2, `pku` 2, `ptwrite` 2, `raoint` 8, `rdpru` 1, `serialize` 1, `shstk` 12, `tsxldtrk` 2, `uintr` 4, `usermsr` 2, `waitpkg` 3, `wbnoinvd` 1, `xsavec` 2, `xsaves` 4 |
+| refused | 18, 19, 23 | `amx-bf16` 2, `amx-complex` 4, `amx-fp16` 2, `amx-int8` 8, `amx-tile` 12, `avxneconvert` 14, `avxvnniint16` 12, `avxvnniint8` 12, `avx512bf16` 9, `avx512bitalg` 3, `avx512cd` 12, `avx512dq` 68, `avx512fp16` 154, `avx512ifma` 6, `avx512vbmi` 9, `avx512vbmi2` 12, `avx512vnni` 12, `avx512vp2intersect` 6, `gfni` 3, `gfni+avx` 3, `gfni+avx512f` 3, `kl` 7, `sha512` 3, `sm3` 3, `sm4` 4, `widekl` 4, `sse4a` 4, `xop` 46, `clzero` 1, `cmpccxadd` 2, `enqcmd` 2, `lwp` 6, `movdir64b` 1, `movdiri` 2, `mwaitx` 2, `pku` 2, `ptwrite` 2, `raoint` 8, `rdpru` 1, `serialize` 1, `shstk` 12, `tsxldtrk` 2, `uintr` 4, `usermsr` 2, `waitpkg` 3, `wbnoinvd` 1, `xsavec` 2, `xsaves` 4 |
 | refused | 23 | `amx-avx512+avx10.2` 18, `amx-fp8` 8, `amx-movrs` 4, `avx10.2` 233, `avx512bmm` 2, `avx512bmm+avx512vl` 2, `movrs` 5, `movrs+avx10.2` 12, `sm4+avx10.2` 2 |
 | untested | 18, 19, 23 | `cldemote` 1, `rdpid` 1 |
 
@@ -110,7 +113,9 @@ Names are without `llvm.x86.`.
 
 | Requires | Rungs | LLVM | Intrinsics |
 |---|---|---|---|
-| `avx512f` | pentium-m-m32 | 18, 19, 23 | `avx512.vfmadd.f32` `avx512.vfmadd.f64` `avx512.vfmadd.pd.512` `avx512.vfmadd.ps.512` `avx512.vfmaddsub.pd.512` `avx512.vfmaddsub.ps.512` |
+| `avx512bw` | pentium-m-m32 | 18, 19, 23 | `avx512.pslli.w.512` `avx512.psrai.w.512` `avx512.psrli.w.512` |
+| `avx512f` | pentium-m-m32 | 18, 19, 23 | `avx512.pslli.d.512` `avx512.pslli.q.512` `avx512.psrai.d.512` `avx512.psrai.q.512` `avx512.psrli.d.512` `avx512.psrli.q.512` `avx512.pternlog.d.512` `avx512.pternlog.q.512` `avx512.vfmadd.f32` `avx512.vfmadd.f64` `avx512.vfmadd.pd.512` `avx512.vfmadd.ps.512` `avx512.vfmaddsub.pd.512` `avx512.vfmaddsub.ps.512` |
+| `avx512f+avx512vl` | pentium-m-m32 | 18, 19, 23 | `avx512.psrai.q.128` `avx512.psrai.q.256` `avx512.pternlog.d.128` `avx512.pternlog.d.256` `avx512.pternlog.q.128` `avx512.pternlog.q.256` |
 | `cldemote` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `cldemote` |
 | `rdpid` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `rdpid` |
 | `rdrnd` | pentium-m-m32, x86-64, core2 | 18, 19, 23 | `rdrand.16` `rdrand.32` |
