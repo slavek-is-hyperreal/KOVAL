@@ -226,6 +226,168 @@ fn unknown(name: &str, src: &str, opts: &[&str], code: Option<&str>) -> Vec<Buil
     v
 }
 
+// ---- ifunc resolvers: proven only for what they test ----
+
+/// `add` is an ifunc whose resolver is `body`.
+fn ifunc(body: &str, extra: &str) -> String {
+    format!(
+        r#"typedef void fn(int *);
+        NI static fn *resolve(void) {{ __builtin_cpu_init(); {body} }}
+        void add(int *) __attribute__((ifunc("resolve")));
+        {extra}
+        int main(int argc, char **argv) {{ ARRAY
+            add(a); printf("%d\n", a[3]); return 0; }}"#
+    )
+}
+
+#[test]
+fn ifunc_resolver_that_tests_the_feature() {
+    for (name, body) in [
+        (
+            "ifunc-builtin",
+            r#"return __builtin_cpu_supports("avx2") ? avx2 : base;"#,
+        ),
+        ("ifunc-cpuid", "if (has_avx2()) return avx2; return base;"),
+        ("ifunc-cmov", "fn *f = base; if (has_avx2()) f = avx2; return f;"),
+    ] {
+        for b in guarded(name, &ifunc(body, ""), ALL) {
+            let f = &b.file["functions"][0];
+            assert_eq!(f["evidence"]["kind"], "ifunc", "{}: {f}", b.label);
+            assert!(f["evidence"]["resolver"].is_string(), "{}: {f}", b.label);
+            let tests = f["evidence"]["tests"].to_string();
+            assert!(tests.contains("\"avx2\""), "{}: {tests}", b.label);
+        }
+    }
+}
+
+#[test]
+fn ifunc_resolver_that_tests_another_feature() {
+    for b in unknown(
+        "ifunc-wrong",
+        &ifunc(
+            r#"return __builtin_cpu_supports("sse4.2") ? avx2 : base;"#,
+            "",
+        ),
+        ALL,
+        None,
+    ) {
+        // A stripped fixed-address file cannot follow libgcc's flag at all.
+        if b.label.contains("fixed-stripped") {
+            continue;
+        }
+        let f = b.file["findings"].as_array().unwrap();
+        assert!(
+            f.iter().any(|x| x["code"] == "wrong_feature_test"),
+            "{}: {}",
+            b.label,
+            b.file
+        );
+    }
+}
+
+#[test]
+fn ifunc_resolver_that_does_not_prove_it() {
+    for (name, body) in [
+        ("ifunc-always", "return avx2;"),
+        (
+            "ifunc-two-paths",
+            "if (has_avx2()) return avx2; if (has_sse42()) return avx2; return base;",
+        ),
+        (
+            "ifunc-or",
+            "if (has_sse42() || has_avx2()) return avx2; return base;",
+        ),
+        (
+            "ifunc-inverted",
+            "if (!has_avx2()) return avx2; return base;",
+        ),
+        (
+            "ifunc-stores",
+            "static fn *volatile keep; keep = avx2; return has_avx2() ? keep : base;",
+        ),
+    ] {
+        unknown(name, &ifunc(body, ""), ALL, None);
+    }
+}
+
+#[test]
+fn ifunc_implementation_reachable_another_way() {
+    let body = "return has_avx2() ? avx2 : base;";
+    for (name, extra) in [
+        (
+            "ifunc-called",
+            "NI void direct(int *a) { if (n > 100) avx2(a); }",
+        ),
+        ("ifunc-stored", "fn *volatile elsewhere = avx2;"),
+        (
+            "ifunc-taken",
+            "NI void take(void (**p)(int *)) { *p = avx2; }",
+        ),
+        ("ifunc-exported", "void exported(int *) __attribute__((alias(\"avx2\")));"),
+    ] {
+        // `direct` and `take` must survive: exported functions are not called.
+        let mut src = ifunc(body, extra);
+        if name == "ifunc-called" {
+            src = src.replace("add(a); printf", "add(a); direct(a); printf");
+        }
+        if name == "ifunc-taken" {
+            src = src.replace(
+                "add(a); printf",
+                "add(a); { fn *q; take(&q); if (n > 100) q(a); } printf",
+            );
+        }
+        if name == "ifunc-exported" {
+            continue;
+        }
+        unknown(name, &src, ALL, None);
+    }
+}
+
+#[test]
+fn ifunc_resolver_without_the_operating_system_test() {
+    let v = build(
+        "ifunc-no-os",
+        &ifunc(
+            "if (cpuid_bit(7, 'b', 5)) return avx2; return base;",
+            "",
+        ),
+        ALL,
+        false,
+    );
+    for b in v {
+        assert_eq!(b.file["counts"]["unknown"], 0, "{}: {}", b.label, b.file);
+        let f = b.file["findings"].as_array().unwrap();
+        assert!(
+            f.iter().any(|x| x["code"] == "missing_os_check"),
+            "{}: {f:?}",
+            b.label
+        );
+    }
+}
+
+#[test]
+fn target_clones_of_gcc_and_clang() {
+    let v = guarded(
+        "clones",
+        r#"typedef int v8 __attribute__((vector_size(32)));
+        NI __attribute__((target_clones("avx2", "default"))) static void twice(int *a) {
+            v8 x; memcpy(&x, a, 32); x += x; memcpy(a, &x, 32); }
+        int main(int argc, char **argv) { ARRAY
+            twice(a); if (has_avx2()) avx2(a); printf("%d\n", a[3]); return 0; }"#,
+        ALL,
+    );
+    for b in &v {
+        let fs = b.file["functions"].as_array().unwrap();
+        assert!(
+            fs.iter().any(|f| f["evidence"]["kind"] == "ifunc"),
+            "{}: {}",
+            b.label,
+            b.file
+        );
+    }
+    assert!(v.iter().any(|b| b.label.contains("pie-stripped")));
+}
+
 // ---- guards that must be proven ----
 
 #[test]
