@@ -200,7 +200,8 @@ static cl::opt<int> OptDbgFmaMut(
              "2 NaN priority b before a, 3 no fneg look-through, 4 positive default NaN, "
              "6 f32 round-to-odd FMA without the odd fix-up, 7 f32 round-to-odd FMA with "
              "TwoSum missing its (c - bb) term, 8 f32 round-to-odd fix-up "
-             "as 'bits | 1' instead of a step towards the error"),
+             "as 'bits | 1' instead of a step towards the error, 9 f32 FMA fast path without "
+             "the midpoint test, 10 f32 FMA fast path also for denormal results"),
     cl::init(0));
 static cl::opt<std::string> OptFmaImpl(
     "swarog-fma-impl", cl::Hidden,
@@ -723,10 +724,32 @@ Value *lowerPack(Ctx &X, bool Unsigned) {
   return shuf(B, TA, TB, Mask);
 }
 
+static cl::opt<int> OptDbgPermMut(
+    "swarog-debug-perm-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 permd/permps on AVX picks the 128-bit half by index bit 3 "
+             "instead of bit 2, 2 the halves swapped"),
+    cl::init(0));
+
+// vpermd / vpermps (r[i] = a[idx[i] & 7]). With AVX (Ivy Bridge): vpermilps on the low half
+// copied to both halves and on the high half copied to both, each with idx[1:0] per element,
+// then vblendvps picks the second where idx bit 2 is set (moved to the sign bit; blendv reads
+// only that bit). Data movement only: no arithmetic, so MXCSR and NaN payloads do not matter.
 Value *lowerPermVar(Ctx &X) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Idx = X.arg(1);
   unsigned N = nelts(A);
+  if (N == 8 && X.T.has("avx") && !genericOnly()) {
+    Type *FT = vty(B.getFloatTy(), 8);
+    Value *Af = B.CreateBitCast(A, FT);
+    Value *Lo = shuf(B, Af, Af, {0, 1, 2, 3, 0, 1, 2, 3}), *Hi = shuf(B, Af, Af, {4, 5, 6, 7, 4, 5, 6, 7});
+    if (OptDbgPermMut == 2)
+      std::swap(Lo, Hi);
+    Function *Pv = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_vpermilvar_ps_256);
+    Value *PL = B.CreateCall(Pv, {Lo, Idx}), *PH = B.CreateCall(Pv, {Hi, Idx});
+    Value *Sel = B.CreateShl(Idx, ConstantInt::get(Idx->getType(), OptDbgPermMut == 1 ? 28 : 29));
+    Function *Bl = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_blendv_ps_256);
+    return B.CreateBitCast(B.CreateCall(Bl, {PL, PH, B.CreateBitCast(Sel, FT)}), A->getType());
+  }
   Value *R = PoisonValue::get(A->getType());
   for (unsigned I = 0; I < N; ++I) {
     Value *Ix = B.CreateExtractElement(Idx, B.getInt32(I));
@@ -1066,16 +1089,11 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
 // Assumptions: the double operations are SSE2 (x87 extended precision breaks TwoSum;
 // the caller checks the target) and MXCSR.RC is round to nearest (TwoSum needs it;
 // the integer helper always rounds to nearest even as well).
-Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
-  Type *Ty = A->getType();
-  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
-  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
-    DT = vty(DT, VT->getNumElements());
+// Steps 2-4 for s = p + c already computed (DT, IT: the double and i64 types of the shape).
+Value *fmaOddFinish(IRBuilder<> &B, Type *Ty, Value *P, Value *C64, Value *S) {
+  Type *DT = S->getType(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(DT))
     IT = vty(IT, VT->getNumElements());
-  }
-  Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
-  Value *P = B.CreateFMul(A64, B64); // exact
-  Value *S = B.CreateFAdd(P, C64);
   // TwoSum: E = (p - (s - bb)) + (c - bb) with bb = s - p
   Value *Bb = B.CreateFSub(S, P);
   Value *Da = B.CreateFSub(P, B.CreateFSub(S, Bb)), *Db = B.CreateFSub(C64, Bb);
@@ -1091,6 +1109,25 @@ Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
   Value *RO = OptDbgFmaMut == 6 ? SI // MUTATION TEST ONLY: no round-to-odd fix-up
                                 : B.CreateSelect(B.CreateAnd(Inexact, Even), Odd, SI);
   return B.CreateFPTrunc(B.CreateBitCast(RO, DT), Ty);
+}
+
+// The fast path (-swarog-fma-impl=odd-always / $SWAROG_FMA_IMPL turns it off, for comparisons).
+bool fmaFastPath() {
+  std::string Impl = OptFmaImpl;
+  if (Impl.empty())
+    if (const char *E = std::getenv("SWAROG_FMA_IMPL"))
+      Impl = E;
+  return Impl != "odd-always";
+}
+
+Value *fmaOddBody(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  Type *DT = B.getDoubleTy();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty))
+    DT = vty(DT, VT->getNumElements());
+  Value *A64 = B.CreateFPExt(A, DT), *B64 = B.CreateFPExt(Bv, DT), *C64 = B.CreateFPExt(C, DT);
+  Value *P = B.CreateFMul(A64, B64); // exact
+  return fmaOddFinish(B, Ty, P, C64, B.CreateFAdd(P, C64));
 }
 
 // Function attributes under which the backend may treat FP arithmetic as real
@@ -1183,6 +1220,52 @@ Value *fmaSoft(Ctx &X, Value *A, Value *Bv, Value *C) {
   return R;
 }
 
+// The f32 fast path. s = RN53(p + c) is monotonic in the exact value and every midpoint of
+// two adjacent floats is a double, so where s is not such a midpoint, RN24(s) = RN24(p + c):
+// the round-to-odd fix-up only matters at a midpoint. In the normal float range a midpoint is
+// a double whose low 29 significand bits are 1 and 28 zeros. Below 2^-126 the float grid is
+// coarser: a nonzero |s| < 2^-126 takes the exact path; s = 0 is exact (p and c are
+// multiples of 2^-298, so a nonzero sum cannot round to 0). A NaN s (NaN input or invalid
+// operation) takes the exact path, which applies the NaN rules; inf is s itself. Returns
+// fptrunc(s) and the condition "some element needs the exact path".
+std::pair<Value *, Value *> fmaFastSum(IRBuilder<> &B, Value *A, Value *Bv, Value *C) {
+  Type *Ty = A->getType();
+  Type *DT = B.getDoubleTy(), *IT = B.getInt64Ty();
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty)) {
+    DT = vty(DT, VT->getNumElements());
+    IT = vty(IT, VT->getNumElements());
+  }
+  Value *P = B.CreateFMul(B.CreateFPExt(A, DT), B.CreateFPExt(Bv, DT)); // exact
+  Value *S = B.CreateFAdd(P, B.CreateFPExt(C, DT));
+  // midpoint: the low 32 bits of each double, shifted left by 3, are 0x80000000
+  unsigned N = Ty->isVectorTy() ? asVec(Ty)->getNumElements() : 1;
+  Value *Lo;
+  if (Ty->isVectorTy()) {
+    SmallVector<int, 16> Ev;
+    for (unsigned I = 0; I < N; ++I)
+      Ev.push_back(2 * I);
+    Value *W = B.CreateBitCast(S, vty(B.getInt32Ty(), 2 * N));
+    Lo = B.CreateShuffleVector(W, W, Ev);
+  } else {
+    Lo = B.CreateTrunc(B.CreateBitCast(S, IT), B.getInt32Ty());
+  }
+  Type *LT = Lo->getType();
+  Value *Mid = B.CreateICmpEQ(B.CreateShl(Lo, ConstantInt::get(LT, 3)), ConstantInt::get(LT, 0x80000000u));
+  if (OptDbgFmaMut == 9) // MUTATION TEST ONLY
+    Mid = ConstantInt::getFalse(Mid->getType());
+  // not (|s| >= 2^-126 or s == 0): a nonzero value below the normal floats, or NaN
+  // (s is never a denormal double, so MXCSR.DAZ does not change these compares)
+  Value *Abs = B.CreateUnaryIntrinsic(Intrinsic::fabs, S);
+  Value *Tiny = B.CreateAnd(B.CreateFCmpULT(Abs, ConstantFP::get(DT, 0x1p-126)),
+                            B.CreateFCmpUNE(S, ConstantFP::get(DT, 0.0)));
+  if (OptDbgFmaMut == 10) // MUTATION TEST ONLY: denormal results on the fast path (NaN still not)
+    Tiny = B.CreateFCmpUNO(S, S);
+  Value *Need = B.CreateOr(Mid, Tiny);
+  if (Need->getType()->isVectorTy())
+    Need = B.CreateOrReduce(Need);
+  return {B.CreateFPTrunc(S, Ty), Need};
+}
+
 // Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
 // compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
@@ -1210,6 +1293,21 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
   // either: NaN inputs give a NaN, with the bits mulps/addps produce.
   if (Unfused)
     return B.CreateFAdd(B.CreateFMul(An, Bv), Cs);
+  // f32 fast path (fmaFastSum): if (some element needs it) { the exact path, NaN rules
+  // included } else fptrunc(s). Not in functions with loose FP attributes: the backend could
+  // there turn fptrunc(fpext(a) * fpext(b) + fpext(c)) into float arithmetic.
+  Value *Fast = nullptr;
+  BasicBlock *Head = nullptr, *Tail = nullptr;
+  if (W == 32 && fmaUseOdd(X.T) && fmaFastPath() && !looseFPFunction(*B.GetInsertBlock()->getParent())) {
+    Value *Need;
+    std::tie(Fast, Need) = fmaFastSum(B, An, Bv, Cs);
+    Head = B.GetInsertBlock();
+    Tail = Head->splitBasicBlock(B.GetInsertPoint(), "swarog.fma.join");
+    Head->getTerminator()->eraseFromParent();
+    BasicBlock *Exact = BasicBlock::Create(B.getContext(), "swarog.fma.exact", Head->getParent(), Tail);
+    IRBuilder<>(Head).CreateCondBr(Need, Exact, Tail);
+    B.SetInsertPoint(Exact);
+  }
   Value *R = fmaSoft(X, An, Bv, Cs);
   APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
   APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
@@ -1224,7 +1322,16 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
                                    : B.CreateSelect(NA, IA, B.CreateSelect(NB, IB, IC));
   Value *Any = B.CreateOr(NA, B.CreateOr(NB, NC));
   Value *Out = B.CreateSelect(B.CreateFCmpUNO(R, R), DefC, B.CreateBitCast(R, IT));
-  return B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+  Value *Res = B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+  if (!Fast)
+    return Res;
+  BasicBlock *ExactEnd = B.GetInsertBlock();
+  B.CreateBr(Tail);
+  B.SetInsertPoint(&*Tail->begin());
+  PHINode *Phi = B.CreatePHI(Ty, 2, "swarog.fma");
+  Phi->addIncoming(Fast, Head);
+  Phi->addIncoming(Res, ExactEnd);
+  return Phi;
 }
 
 // llvm.fma / llvm.fmuladd in a function compiled for FMA (vfmadd/vfmsub/vfnmadd/vfnmsub)
@@ -2590,64 +2697,33 @@ Value *lowerAesKeygen(Ctx &X) {
 }
 
 // ---- carry-less multiplication ---------------------------------------------
-// 64x64 -> 128. A fixed loop over all 64 bits of b: mask = -(bit i of b),
-// accumulate (a << i) & mask into a 128-bit (lo, hi) pair. No data-dependent
-// branch (the only branch is on the public counter), no table.
-// LLVM 18 has no generic carry-less multiply intrinsic; trunk has llvm.clmul
-// (not in 18), which would replace this loop.
-Function *clmulHelper(Module &M) {
-  LLVMContext &C = M.getContext();
+// 64x64 -> 128 by integer multiplies on operands with holes (helpers/src/clmul.rs, method of
+// T. Pornin, BearSSL): no branch, no table, no loop. 64-bit targets: clmul_ct64 (32 64-bit
+// imul, bit reversal for the high half); 32-bit targets: clmul_ct32 (48 32x32->64 mul,
+// Karatsuba). The out-of-line linkonce function swarog.clmul64 is the unit the constant-time
+// checker analyses; the helper is inlined into it.
+Function *clmulHelper(Ctx &X) {
+  LLVMContext &C = X.C();
   Type *I64 = Type::getInt64Ty(C);
-  int Mut = OptDbgCryptoMut;
-  return cryptoHelper(M, "swarog.clmul64", FunctionType::get(v2i64(C), {I64, I64}, false),
+  bool M32 = Triple(X.M.getTargetTriple()).getArch() == Triple::x86;
+  Function *H = OptDbgCryptoMut == 6 ? nullptr : bitcodeHelper(X, M32 ? "clmul_ct32" : "clmul_ct64");
+  if (H)
+    H->addFnAttr(Attribute::AlwaysInline);
+  return cryptoHelper(X.M, "swarog.clmul64", FunctionType::get(v2i64(C), {I64, I64}, false),
                       {"a", "b"}, [&](IRBuilder<> &B, Function *F) {
     Value *A = F->getArg(0), *Bv = F->getArg(1);
-    BasicBlock *Entry = B.GetInsertBlock();
-    BasicBlock *Loop = BasicBlock::Create(C, "loop", F);
-    BasicBlock *Exit = BasicBlock::Create(C, "exit", F);
-    B.CreateBr(Loop);
-    B.SetInsertPoint(Loop);
-    PHINode *I = B.CreatePHI(I64, 2, "i");
-    PHINode *Lo = B.CreatePHI(I64, 2, "lo");
-    PHINode *Hi = B.CreatePHI(I64, 2, "hi");
-    Value *Bit = B.CreateAnd(B.CreateLShr(Bv, I), B.getInt64(1));
-    Value *Mask = B.CreateSub(B.getInt64(0), Bit);
-    Value *NLo, *NHi;
-    if (Mut == 6) {
-      // Mutation 6 (constant-time checker test only): the usual "skip zero bits" shortcut,
-      // a data-dependent branch. swarogCtCheck must reject this.
-      BasicBlock *Take = BasicBlock::Create(C, "take", F);
-      BasicBlock *Join = BasicBlock::Create(C, "join", F);
-      B.CreateCondBr(B.CreateICmpNE(Bit, B.getInt64(0)), Take, Join);
-      B.SetInsertPoint(Take);
-      Value *TLo = B.CreateXor(Lo, B.CreateShl(A, I));
-      Value *THi = B.CreateXor(Hi, B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I)));
-      B.CreateBr(Join);
-      B.SetInsertPoint(Join);
-      PHINode *PL = B.CreatePHI(I64, 2), *PH = B.CreatePHI(I64, 2);
-      PL->addIncoming(TLo, Take); PL->addIncoming(Lo, Loop);
-      PH->addIncoming(THi, Take); PH->addIncoming(Hi, Loop);
-      NLo = PL; NHi = PH;
-    } else {
-      NLo = B.CreateXor(Lo, B.CreateAnd(B.CreateShl(A, I), Mask));
-      // (a >> 1) >> (63 - i) == a >> (64 - i), and is 0 (not poison) for i == 0
-      Value *HiPart = B.CreateLShr(B.CreateLShr(A, B.getInt64(1)), B.CreateSub(B.getInt64(63), I));
-      NHi = B.CreateXor(Hi, B.CreateAnd(HiPart, Mask));
+    if (!H) {
+      // Mutation 6 (constant-time checker test only): the usual "zero operand" shortcut, a
+      // data-dependent branch, around the old loop-free product. swarogCtCheck must reject it.
+      BasicBlock *Zero = BasicBlock::Create(C, "zero", F), *Mul = BasicBlock::Create(C, "mul", F);
+      B.CreateCondBr(B.CreateICmpEQ(A, B.getInt64(0)), Zero, Mul);
+      B.SetInsertPoint(Zero);
+      B.CreateRet(Constant::getNullValue(v2i64(C)));
+      B.SetInsertPoint(Mul);
+      H = bitcodeHelper(X, M32 ? "clmul_ct32" : "clmul_ct64");
     }
-    Value *NI = B.CreateAdd(I, B.getInt64(1));
-    BasicBlock *Latch = B.GetInsertBlock();
-    B.CreateCondBr(B.CreateICmpNE(NI, B.getInt64(64)), Loop, Exit);
-    I->addIncoming(B.getInt64(0), Entry);
-    I->addIncoming(NI, Latch);
-    Lo->addIncoming(B.getInt64(0), Entry);
-    Lo->addIncoming(NLo, Latch);
-    Hi->addIncoming(B.getInt64(0), Entry);
-    Hi->addIncoming(NHi, Latch);
-    B.SetInsertPoint(Exit);
-    Value *R = PoisonValue::get(v2i64(C));
-    R = B.CreateInsertElement(R, NLo, B.getInt32(0));
-    R = B.CreateInsertElement(R, NHi, B.getInt32(1));
-    B.CreateRet(R);
+    Value *P = B.CreateBitCast(B.CreateCall(H, {A, Bv}), v2i64(C)); // i128: lo in element 0
+    B.CreateRet(P);
   });
 }
 
@@ -2659,7 +2735,7 @@ Value *lowerPclmul(Ctx &X) {
   if (!constImm(X, 2, "pclmulqdq", Imm))
     return nullptr;
   IRBuilder<> &B = X.B;
-  Function *H = clmulHelper(X.M);
+  Function *H = clmulHelper(X);
   // Mutation 5 (tests only): the half selection of the two operands is swapped.
   unsigned SelA = OptDbgCryptoMut == 5 ? (Imm >> 4) & 1 : Imm & 1;
   unsigned SelB = OptDbgCryptoMut == 5 ? Imm & 1 : (Imm >> 4) & 1;

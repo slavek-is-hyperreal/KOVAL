@@ -201,6 +201,45 @@ static uint64_t hclmul(unsigned which, int iters) {
   }
   return h;
 }
+// every imm8 (the instruction reads only bits 0 and 4), 64 random pairs each
+#define IMM16(X, h) X(h##0) X(h##1) X(h##2) X(h##3) X(h##4) X(h##5) X(h##6) X(h##7) \
+  X(h##8) X(h##9) X(h##a) X(h##b) X(h##c) X(h##d) X(h##e) X(h##f)
+#define IMM256(X) IMM16(X, 0x0) IMM16(X, 0x1) IMM16(X, 0x2) IMM16(X, 0x3) IMM16(X, 0x4) IMM16(X, 0x5) \
+  IMM16(X, 0x6) IMM16(X, 0x7) IMM16(X, 0x8) IMM16(X, 0x9) IMM16(X, 0xa) IMM16(X, 0xb) IMM16(X, 0xc) \
+  IMM16(X, 0xd) IMM16(X, 0xe) IMM16(X, 0xf)
+static uint64_t hclmul_all_imm(void) {
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (unsigned imm = 0; imm < 256; imm++)
+    for (int i = 0; i < 64; i++) {
+      __m128i a = rnd128(), b = rnd128(), r = _mm_setzero_si128();
+      switch (imm) {
+#define C(I) case I: r = _mm_clmulepi64_si128(a, b, I); break;
+      IMM256(C)
+#undef C
+      }
+      h = fnv_m128(h, r);
+    }
+  return h;
+}
+// edge operands: 0, all ones, every single bit, every 4th / alternate bits, masks; all pairs,
+// the 4 half selections (different values in the other half)
+static uint64_t hclmul_edge(void) {
+  uint64_t v[96], h = 0xcbf29ce484222325ull;
+  int n = 0;
+  v[n++] = 0; v[n++] = ~0ull; v[n++] = 0x5555555555555555ull; v[n++] = 0xAAAAAAAAAAAAAAAAull;
+  for (int k = 0; k < 4; k++) v[n++] = 0x1111111111111111ull << k;
+  for (int i = 0; i < 64; i++) v[n++] = 1ull << i;
+  for (int i = 0; i < 64; i += 8) { v[n++] = ~(1ull << i); v[n++] = (2ull << (i + 7)) - 1; }
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++) {
+      __m128i a = _mm_set_epi64x((long long)v[i], (long long)~v[j]), b = _mm_set_epi64x((long long)v[i], (long long)v[j]);
+      h = fnv_m128(h, _mm_clmulepi64_si128(a, b, 0x00));
+      h = fnv_m128(h, _mm_clmulepi64_si128(a, b, 0x01));
+      h = fnv_m128(h, _mm_clmulepi64_si128(a, b, 0x10));
+      h = fnv_m128(h, _mm_clmulepi64_si128(a, b, 0x11));
+    }
+  return h;
+}
 // 128x128 polynomial product mod x^128+x^7+x^2+x+1 in GCM bit order, plain C
 static void to_poly(uint64_t p[2], const uint8_t *b) {
   p[0] = p[1] = 0;
@@ -236,6 +275,8 @@ static void pclmul_tests(void) {
   static const char *nm[12] = {"clmul_imm00", "clmul_imm01", "clmul_imm10", "clmul_imm11", "clmul_imm0e", "clmul_imm1f",
                                "clmul_immee", "clmul_immef", "clmul_immfe", "clmul_immff", "clmul_imm2a", "clmul_imm75"};
   for (unsigned w = 0; w < 12; w++) put(nm[w], hclmul(w, w < 4 ? ITERS : ITERS / 5));
+  put("clmul_imm_all256", hclmul_all_imm());
+  put("clmul_edge", hclmul_edge());
   // small known products and identities (carry-less: 3*3 = 5, 0x11*0x11 = 0x101, x*1 = x)
   uint64_t r[2];
   _mm_storeu_si128((__m128i *)r, _mm_clmulepi64_si128(_mm_set_epi64x(0, 3), _mm_set_epi64x(0, 3), 0x00));
