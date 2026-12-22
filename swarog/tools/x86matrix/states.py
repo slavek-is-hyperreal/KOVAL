@@ -238,10 +238,12 @@ def compute(tools, plugin, major, cat, rungs, work, names=None):
         os.path.join(common.ROOT, "rules", "*.automagicon")))), major)
     helper_rules = [r for r in rules if "helpers" in r.get("replace", {})]
     compiled = {}
+    inv = common.load(os.path.join(common.MATRIXDIR, "inventory.json"))
+    sets_known = {k: set(v["chips"]) for k, v in inv["isa_sets"].items()}
     result = {n: {} for n in names}
     features = {}
     for rung in rungs:
-        cpu, bits, _ = RUNGS[rung]
+        cpu, bits, rung_chip = RUNGS[rung]
         if bits not in compiled:
             compiled[bits] = front_end(tools["clang"], tools["opt"], work, cat, units, bits)
         files, missing = compiled[bits]
@@ -264,7 +266,11 @@ def compute(tools, plugin, major, cat, rungs, work, names=None):
                 helper = any((automagicon.classify(rules, i) or {}) in helper_rules for i in low)
                 state[sym] = "helper" if helper else "lowered"
             elif not lacks:
-                state[sym] = "native"
+                # no feature asked for, yet the instruction LLVM selects natively is one the CPU
+                # lacks (_tzcnt_u64 is TZCNT): the rung gets generic code
+                missing_set = not cat[n]["llvm"] and any(
+                    s_ in sets_known and rung_chip not in sets_known[s_] for _, s_ in cat[n].get("instructions", []))
+                state[sym] = "generic" if missing_set else "native"
             elif "native" in kinds and not lacks_base(cat[n], feats):
                 state[sym] = "native"
             else:

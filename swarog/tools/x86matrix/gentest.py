@@ -19,8 +19,11 @@ import os
 import re
 import resource
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -31,8 +34,7 @@ TESTDIR = os.path.join(common.ROOT, "test")
 
 # ---- what is not tested, by class -------------------------------------------------------------
 UNSUPPORTED = [
-    ("gather/scatter: the index vector is an address, random values would fault",
-     r"gather|scatter"),
+    ("prefetching gather and scatter: no observable result", r"(gather|scatter)pf|prefetch_\w*(gather|scatter)"),
     ("AMX tiles: state set up by tile configuration", r"tile|_tdp|_tcmm|_tcvt|_tmul|amx"),
     ("Key Locker: machine-specific wrapping keys", r"_loadiwkey|_encodekey|_mm_aes\w*kl|_mm_aes\w*wide"),
     ("MXCSR read or write: state, not a value", r"_mm_getcsr|_mm_setcsr|_mm_ldmxcsr|_mm_stmxcsr|_MM_"),
@@ -97,13 +99,50 @@ def operand_class(t):
         return "C_F64", 8
     if base in ("_Float16", "__fp16"):
         return "C_F16", 2
-    if base == "__bfloat16":
+    if base == "_Complex _Float16":
+        return "C_F16", 4
+    if base in ("__bfloat16", "__bf16"):
         return "C_BF16", 2
-    for pat, n in ((r"char|__mmask8|__int8", 1), (r"short|__mmask16", 2), (r"long long|__int64|__mmask64", 8),
-                   (r"__int128", 16), (r"long", 4), (r"int|__mmask32|unsigned|_MM\w+", 4)):
+    m = re.match(r"__mmask(8|16|32|64)$", base)
+    if m:
+        return "C_MASK", int(m.group(1)) // 8
+    for pat, n in ((r"^(unsigned |signed )?char$|^__int8$|^__u?int8(_t)?$", 1),
+                   (r"^(unsigned |signed )?short( int)?$|^__u?int16(_t)?$", 2),
+                   (r"long long|^__int64|^__u?int64(_t)?$", 8), (r"__int128", 16),
+                   (r"^(unsigned |signed )?long( int)?$|^size_t$", 4),
+                   (r"^(unsigned|signed)( int)?$|^(unsigned )?int$|^__u?int32(_t)?$|_ENUM$|^enum |^_MM_CMPINT", 4)):
         if re.search(pat, base):
             return "C_INT", n
-    return "C_INT", 8
+    m = re.match(r"__v(\d+)(sf|df|qi|hi|si|di|du|qu|hu|su|hf|bf)$", base)
+    if m:
+        width = {"sf": 4, "df": 8, "hf": 2, "bf": 2, "qi": 1, "qu": 1, "hi": 2, "hu": 2, "si": 4, "su": 4,
+                 "di": 8, "du": 8}[m.group(2)]
+        kind = {"sf": "C_F32", "df": "C_F64", "hf": "C_F16", "bf": "C_BF16"}.get(m.group(2), "C_INT")
+        return kind, int(m.group(1)) * width
+    raise ValueError("unknown operand type %r" % t)
+
+
+def index_param(name, entry):
+    """The parameter of a gather or scatter that holds indices: the first integer vector that is
+    not the pass-through, i.e. the one after the base pointer (and after the mask of a scatter)."""
+    if not re.search(r"gather|scatter", name):
+        return None
+    ptr = next((i for i, p in enumerate(entry["params"]) if p["kind"] == "ptr"), None)
+    if ptr is None:
+        return None
+    for i in range(ptr + 1, len(entry["params"])):
+        p = entry["params"][i]
+        if re.match(r"__m(64|128|256|512)i", p["type"].replace("const ", "")):
+            return i, "C_IDX64" if re.search(r"i64(gather|scatter)", name) else "C_IDX32"
+    return None
+
+
+def operands(name, entry):
+    cls = [operand_class(p["type"]) if p["kind"] != "imm" else ("C_NONE", 0) for p in entry["params"]]
+    idx = index_param(name, entry)
+    if idx:
+        cls[idx[0]] = (idx[1], cls[idx[0]][1])
+    return cls
 
 
 # ---- sources -------------------------------------------------------------------------------------
@@ -123,13 +162,22 @@ def source(cat, names, excluded, bits):
             out.append(common.wrapper(sym, e, combo))
             fns.append(sym)
         out.append("static const fn_t f%d[] = {%s};" % (i, ",".join(fns)))
-        cls = [operand_class(p["type"]) if p["kind"] != "imm" else ("C_NONE", 0) for p in e["params"]]
-        cls = cls[:6] + [("C_NONE", 0)] * (6 - len(cls))
+        cls = operands(n, e)[:6]
+        cls = cls + [("C_NONE", 0)] * (6 - len(cls))
+        roles, data, other = [], 0, 2
+        for c, _ in cls:
+            if c in ("C_INT", "C_F32", "C_F64", "C_F16", "C_BF16"):
+                roles.append(data)
+                data += 1
+            else:
+                roles.append(other)
+                other += 1
         usesmem = any(c == "C_PTR" for c, _ in cls)
         fpenv = 1 if any(c in ("C_F32", "C_F64", "C_F16", "C_BF16") for c, _ in cls) or \
             re.search(r"_(ps|pd|ph|ss|sd|sh|pbh)($|_)|cvt", n) else 0
-        rows.append('{"%s", %d, {%s}, {%s}, %d, f%d, 0, %d, %d, %d, %d, %d}' % (
-            n, len(e["params"]), ",".join(c for c, _ in cls), ",".join(str(b) for _, b in cls), len(imms), i,
+        rows.append('{"%s", %d, {%s}, {%s}, {%s}, %d, f%d, 0, %d, %d, %d, %d, %d}' % (
+            n, len(e["params"]), ",".join(c for c, _ in cls), ",".join(str(b) for _, b in cls),
+            ",".join(map(str, roles)), len(imms), i,
             len(imms[0]), valid_bytes(n), 1 if re.match(ZERO_UNDEFINED, n) else 0, 1 if usesmem else 0, fpenv))
     out.append("static const struct test tests[] = {\n%s\n};" % ",\n".join(rows))
     out.append("int main(int argc, char **argv) { return drive(tests, %d, argc, argv); }" % len(rows))
@@ -155,6 +203,10 @@ def chunks(cat, names):
 
 
 # ---- building ------------------------------------------------------------------------------------
+class BuildError(Exception):
+    pass
+
+
 class Build:
     def __init__(self, args, tools, cat):
         self.a, self.tools, self.cat = args, tools, cat
@@ -171,6 +223,8 @@ class Build:
                 f.write(source(self.cat, names, excluded, bits))
             cmd = [self.clang, "-O%d" % opt, *common.FRONT, "-I", common.HERE, src]
             env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
+            env["LLVM_DISABLE_SYMBOLIZATION"] = "1"
+            env["TMPDIR"] = work
             if bits == 32:
                 cmd += common.M32
             if rung:
@@ -200,9 +254,35 @@ class Build:
                     if m:
                         bad[(names[int(m.group(1))], int(m.group(2)))] = msgs[0]
             if not bad:
-                sys.exit("build %s: %s" % (tag, r.stderr[-3000:]))
+                if not re.search(r"PLEASE (submit|ATTACH)|Stack dump|frontend command failed", r.stderr):
+                    raise BuildError("build %s: %s" % (tag, r.stderr[-1500:]))
+                crashed = self.crashers(names, names, excluded, src, cmd, env)
+                if not crashed:
+                    raise BuildError("build %s: the compiler crashes, not on one intrinsic" % tag)
+                for n in crashed:
+                    for v in range(len(self.cat[n].get("imms", [[]]))):
+                        bad[(n, v)] = "the compiler crashes (with the plugin)" if rung else "the compiler crashes"
             excluded.update(bad)
-        sys.exit("build %s does not converge" % tag)
+        raise BuildError("build %s does not converge" % tag)
+
+    def crashers(self, names, part, excluded, src, cmd, env):
+        """The intrinsics of `part` whose wrappers crash the compiler, by halving."""
+        only = dict(excluded)
+        for n in names:
+            if n not in part:
+                for v in range(len(self.cat[n].get("imms", [[]]))):
+                    only[(n, v)] = "left out"
+        probe = src[:-2] + ".probe.c"
+        with open(probe, "w") as f:
+            f.write(source(self.cat, names, only, 64))
+        r = common.run([probe if x == src else x for x in cmd] + ["-c", "-o", probe + ".o"], env=env)
+        if not r.returncode or not re.search(r"PLEASE (submit|ATTACH)|Stack dump|frontend command failed", r.stderr):
+            return []
+        if len(part) == 1:
+            return part
+        half = len(part) // 2
+        return (self.crashers(names, part[:half], excluded, src, cmd, env)
+                + self.crashers(names, part[half:], excluded, src, cmd, env))
 
     def link(self, obj, out, bits):
         if bits == 64:
@@ -245,6 +325,25 @@ def unlimit_as():
     resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
 
 
+RSS_LIMIT = 3000000 * 1024
+
+
+def resident(group):
+    """Resident bytes of the processes of one process group."""
+    total = 0
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % d) as f:
+                w = f.read().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if int(w[2]) == group:
+            total += int(w[21]) * resource.getpagesize()
+    return total
+
+
 class Runner:
     def __init__(self, sde):
         self.sde = sde
@@ -256,11 +355,22 @@ class Runner:
         else:
             exe = self.sde if bits == 64 else re.sub(r"64$", "", self.sde)
             cmd, pre = [exe, "-" + chip, "--", *cmd_args], unlimit_as
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, preexec_fn=pre)
-            return r.stdout, r.returncode, r.stderr[-500:]
-        except subprocess.TimeoutExpired as e:
-            return (e.stdout or b"").decode(errors="replace"), -1, "timeout"
+        out, err = tempfile.TemporaryFile("w+"), tempfile.TemporaryFile("w+")
+        p = subprocess.Popen(cmd, stdout=out, stderr=err, preexec_fn=pre, start_new_session=True)
+        end, why = time.monotonic() + timeout, None
+        while p.poll() is None:
+            if time.monotonic() > end:
+                why = "timeout"
+            elif resident(p.pid) > RSS_LIMIT:
+                why = "resident memory over %d MB" % (RSS_LIMIT >> 20)
+            if why:
+                os.killpg(p.pid, signal.SIGKILL)  # only the group this call started
+                p.wait()
+                break
+            time.sleep(0.05)
+        out.seek(0)
+        err.seek(0)
+        return out.read(), -1 if why else p.returncode, why or err.read()[-500:]
 
     def results(self, binary, chip, bits, names):
         """{(name, variant, mxcsr mode): hash} and {name: why it did not finish}; restarts after a crash."""
@@ -279,7 +389,7 @@ class Runner:
             if ended:
                 break
             if last is None:
-                sys.exit("%s produced nothing under %s: rc %s %s" % (binary, chip, rc, err))
+                raise BuildError("%s produced nothing under %s: rc %s %s" % (binary, chip, rc, err))
             broken[names[last]] = "crash or timeout (rc %s) %s" % (rc, err.strip().split("\n")[-1][:120])
             first = last + 1
         return hashes, broken
@@ -303,6 +413,26 @@ def oracle_chip(entry, host, sde):
     if need & AMD_ONLY or not sde:
         return None
     return NEWEST
+
+
+def lane_width(name):
+    """Bytes of a floating point element of the result, or 0."""
+    m = re.search(r"_(ps|ss|pd|sd|ph|sh)($|_)", name)
+    return {"ps": 4, "ss": 4, "pd": 8, "sd": 8, "ph": 2, "sh": 2}[m.group(1)] if m else 0
+
+
+def only_nan(a, b, width):
+    """Whether every element that differs between the two hex results is a NaN in both."""
+    frac = {2: 10, 4: 23, 8: 52}[width]
+    for k in range(0, len(a), 2 * width):
+        x, y = (int.from_bytes(bytes.fromhex(s[k:k + 2 * width]), "little") for s in (a, b))
+        if x == y:
+            continue
+        for v in (x, y):
+            body = v & ((1 << (8 * width - 1)) - 1)
+            if body <= (((1 << (8 * width - 1 - frac)) - 1) << frac):
+                return False
+    return True
 
 
 def compare(name, ran, refs, lowered):
@@ -329,7 +459,7 @@ def compare(name, ran, refs, lowered):
     return {"r": "ok"}
 
 
-def first_difference(runner, low, low_chip, bits, ref, ref_chip, index, variant, mode, imms):
+def first_difference(runner, low, low_chip, bits, ref, ref_chip, index, variant, mode, imms, name):
     """The first case whose raw bits differ: the reproducer."""
     a = runner.run([low, "-d", str(index), str(variant), str(mode)], low_chip, bits)[0].split("\n")
     b = runner.run([ref, "-d", str(index), str(variant), str(mode)], ref_chip, 64)[0].split("\n")
@@ -337,7 +467,9 @@ def first_difference(runner, low, low_chip, bits, ref, ref_chip, index, variant,
     if not diff:
         return {"imms": imms, "note": "no differing case in the dump (difference in the memory block)"}
     got, want = diff[0]
-    return {"imms": imms, "mxcsr_mode": mode, "differing_cases": len(diff), "inputs": " ".join(w for w in got[4:] if not w.startswith("out=")),
+    width = lane_width(name)
+    nan = bool(width) and all(only_nan(x[-1][4:], y[-1][4:], width) for x, y in diff if x and y)
+    return {"imms": imms, "nan_only": nan, "mxcsr_mode": mode, "differing_cases": len(diff), "inputs": " ".join(w for w in got[4:] if not w.startswith("out=")),
             "lowered": got[-1][4:], "native": want[-1][4:]}
 
 
@@ -401,15 +533,21 @@ def run_rung(a, tools, cat, rung, names, work):
                     ref2 = os.path.join(d, "ref2.bin")
                     row["case"] = first_difference(runner, low, None if native_rung else RUNG_CHIP[rung], bits,
                                                    ref2, None if chip == "native" else chip,
-                                                   part.index(n), v, mode, cat[n].get("imms", [[]])[v])
+                                                   part.index(n), v, mode, cat[n].get("imms", [[]])[v], n)
                 if why:
                     row["refused_variants"] = len(variants) - len(ran)
                     row["why"] = why[0]
             res[n] = row
         return res
 
+    def guarded(job):
+        try:
+            return one(job)
+        except (BuildError, ValueError) as e:
+            return {n: {"r": "build-failed", "why": str(e)[:600]} for n in job[2]}
+
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        for res in pool.map(one, jobs):
+        for res in pool.map(guarded, jobs):
             rows.update(res)
     return rows
 
@@ -485,6 +623,10 @@ def main():
             if i:
                 skipped = {}
         rows = run_rung(a, tools, cat, rung, names, a.work)
+        if states:
+            idx = [r["name"] for r in states["rungs"]].index(rung)
+            for n, row in rows.items():
+                row["origin"] = states["codes"][states["intrinsics"][n]["s"][idx]]
         for n, why in skipped.items():
             rows[n] = {"r": "unsupported", "why": why}
         result[rung] = rows
@@ -493,13 +635,13 @@ def main():
             count[row["r"]] = count.get(row["r"], 0) + 1
         print("%s: %s" % (rung, " ".join("%s=%d" % kv for kv in sorted(count.items()))))
         known = common.load(a.known)["mismatches"] if a.known and os.path.exists(a.known) else {}
-        bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash")}
+        bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash", "build-failed")}
         expected = {n for n, k in known.items() if rung in k["rungs"]}
         for n in sorted(bad):
             tag = "KNOWN-MISMATCH" if n in expected else "MISMATCH"
             failed |= n not in expected
             row = rows[n]
-            print("  %s %s %s %s" % (tag, rung, n, row["why"] if row["r"] == "crash" else
+            print("  %s %s %s %s" % (tag, rung, n, row["why"][:200] if "variants" not in row else
                                    "%s: immediates %s (%d of %d), MXCSR modes %s" % (
                                        row["r"], row["variants"][:4], len(row["variants"]), row["of"], row["modes"])))
             if "case" in row:

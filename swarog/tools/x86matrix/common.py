@@ -76,12 +76,13 @@ def pointee_is_const(t):
 
 def wrapper(symbol, entry, imms=(), features=None, qualifier="__attribute__((noinline)) "):
     """C source (one line) of the wrapper of a catalogue entry with the given immediate values."""
-    body, args, it = [], [], iter(imms)
+    body, args, it, pointers = [], [], iter(imms), 0
     for i, p in enumerate(entry["params"]):
         if p["kind"] == "imm":
             args.append(str(next(it)))
         elif p["kind"] == "ptr":
-            args.append("(%s)(void *)(mem + %d)" % (p["type"], 0))
+            args.append("(%s)(void *)(mem + %d)" % (p["type"], 256 * min(pointers, 2)))
+            pointers += 1
         else:
             body.append("%s a%d; __builtin_memcpy(&a%d, in + %d, sizeof a%d);" % (p["type"], i, i, i * SLOT, i))
             args.append("a%d" % i)

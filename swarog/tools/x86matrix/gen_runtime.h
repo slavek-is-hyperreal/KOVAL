@@ -10,7 +10,7 @@ typedef unsigned char u8;
 int printf(const char *, ...);
 int fflush(void *);
 
-enum { C_INT, C_F32, C_F64, C_F16, C_BF16, C_PTR, C_NONE };
+enum { C_INT, C_F32, C_F64, C_F16, C_BF16, C_PTR, C_NONE, C_IDX32, C_IDX64, C_MASK };
 
 static const u64 E8[] = {0, 1, 2, 0x7f, 0x80, 0x81, 0xff, 0xfe, 0x40, 0x3f, 0x55, 0xaa, 0x10, 0x0f};
 static const u64 E16[] = {0, 1, 2, 0x7fff, 0x8000, 0x8001, 0xffff, 0xfffe, 0x00ff, 0xff00, 0x007f, 0x0080, 0x5555, 0xaaaa};
@@ -69,6 +69,17 @@ static void lanes(u8 *out, u32 bytes, int width, const u64 *pool, int P, int par
 #define CASES 1400
 static void operand(u8 *out, u32 bytes, int cls, int param, u32 k) {
   u64 r = mix((u64)k * 64 + param);
+  if (cls == C_IDX32 || cls == C_IDX64) { // gather and scatter indices: inside the memory block
+    int w = cls == C_IDX32 ? 4 : 8;
+    for (u32 l = 0; l * w < bytes; l++)
+      put(out, l * w, w, mix(r + l) % 60);
+    return;
+  }
+  if (cls == C_MASK) { // all, none, single bits, alternating, random
+    u64 m = k % 5 == 0 ? ~0ull : k % 5 == 1 ? 0 : k % 5 == 2 ? 1ull << (k / 5 % 64) : k % 5 == 3 ? 0xaaaaaaaaaaaaaaaaull << (k / 5 % 2) : mix(r);
+    put(out, 0, bytes < 8 ? bytes : 8, m);
+    return;
+  }
   if (cls == C_INT || cls == C_PTR) {
     u32 phase = k / BLOCK;
     switch (phase) {
@@ -122,13 +133,14 @@ static void operand(u8 *out, u32 bytes, int cls, int param, u32 k) {
 }
 
 #define OUTBYTES 64
-#define MEMBYTES 512
+#define MEMBYTES 768
 typedef void (*fn_t)(const u8 *, u8 *, u8 *);
 
 struct test {
   const char *name;
   int nparam;
   u8 cls[6], bytes[6];
+  u8 role[6];          // position among the data operands (masks and pointers not counted)
   int nimm;            // immediate variants, 1 without immediates
   const fn_t *fn;      // nimm functions
   const short *imms;   // immediate values for the dump, nimm * nimmparam
@@ -162,7 +174,7 @@ static void one_case(const struct test *t, int v, u32 k) {
     g_out[i] = 0;
   for (int p = 0; p < t->nparam; p++)
     if (t->cls[p] != C_NONE && t->cls[p] != C_PTR)
-      operand(g_in + 64 * p, t->bytes[p], t->cls[p], p, k);
+      operand(g_in + 64 * p, t->bytes[p], t->cls[p], t->role[p], k);
   if (t->usesmem)
     operand(g_mem, MEMBYTES, C_INT, 3, k);
   __builtin_ia32_ldmxcsr(MXCSR[g_mode]);

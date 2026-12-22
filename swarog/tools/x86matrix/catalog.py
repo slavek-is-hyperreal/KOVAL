@@ -313,11 +313,20 @@ def immediates(clang, work, entries):
         total = 1
         for v in lists:
             total *= len(v)
-        combos = list(itertools.product(*lists))
+
+        def combo(k):
+            # the k-th element of the product, without building it (four 256-valued immediates)
+            out = []
+            for v in reversed(lists):
+                k, r = divmod(k, len(v))
+                out.append(v[r])
+            return tuple(reversed(out))
+
         if total > MAX_COMBOS:
-            step = total / MAX_COMBOS
-            combos = [combos[int(j * step)] for j in range(MAX_COMBOS)]
+            combos = [combo(j * total // MAX_COMBOS) for j in range(MAX_COMBOS)]
             entries[n]["imm_sampled"] = total
+        else:
+            combos = [combo(j) for j in range(total)]
         entries[n]["imms"] = [list(c) for c in combos]
     # drop combinations that only fail together
     lines, keys = [], []
@@ -348,7 +357,10 @@ def callees(clang, work, entries, names):
         f.write(common.PRELUDE)
         for i, n in enumerate(names):
             e = entries[n]
-            f.write(common.wrapper(symbol(i), e, e.get("imms", [[]])[0]) + "\n")
+            imms = e.get("imms", [[]])
+            picks = sorted({0, len(imms) - 1, len(imms) // 2, min(len(imms) - 1, 8), min(len(imms) - 1, 31)})
+            for j, k in enumerate(picks):
+                f.write(common.wrapper("%s_%d" % (symbol(i), j), e, imms[k]) + "\n")
     ir = os.path.join(work, "ir.ll")
     r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", *common.FRONT, src, "-o", ir])
     if r.returncode:
@@ -361,7 +373,7 @@ def callees(clang, work, entries, names):
         bodies[m.group(1)] = set(re.findall(r"@([\w.]+)\(", m.group(0).split("{", 1)[1]))
     out = {}
     for i, n in enumerate(names):
-        seen, todo, x86 = set(), [symbol(i)], set()
+        seen, todo, x86 = set(), ["%s_%d" % (symbol(i), j) for j in range(5)], set()
         while todo:
             for c in bodies.get(todo.pop(), ()):
                 if c in bodies and c not in seen:
@@ -446,17 +458,39 @@ def instructions(clang, xed, work, entries, names):
     return {n: drop_boilerplate(v) for n, v in out.items()}
 
 
+def refresh_callees(a):
+    """Recompute only the llvm column of an existing catalogue."""
+    clang = common.tool(a.llvm_bin, a.llvm, "clang")
+    obj = common.load(a.output)
+    entries = {n: dict(row, name=n, params=[{"type": t, "kind": k} for t, k in row["params"]])
+               for n, row in obj["intrinsics"].items()}
+    names = sorted(entries)
+    x86 = {}
+    for i in range(0, len(names), 500):
+        x86.update(callees(clang, a.work, entries, names[i:i + 500]))
+    changed = sum(obj["intrinsics"][n]["llvm"] != x86[n] for n in names)
+    for n in names:
+        obj["intrinsics"][n]["llvm"] = x86[n]
+    with open(a.output, "w", encoding="utf-8") as f:
+        f.write(common.dump_lines(obj, "intrinsics"))
+    print("callees changed for %d of %d" % (changed, len(names)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--llvm", type=int, required=True)
     ap.add_argument("--llvm-bin")
     ap.add_argument("--work", required=True)
+    ap.add_argument("--refresh-callees", action="store_true", help="only update the llvm column of -o")
     ap.add_argument("--resume", action="store_true", help="reuse stage.json of --work")
     ap.add_argument("--only", help="regular expression of names (for debugging)")
     ap.add_argument("--xed64", help="xed64 of the Intel SDE kit (instruction column)")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
     common.limit()
+    if a.refresh_callees:
+        refresh_callees(a)
+        return
     clang = common.tool(a.llvm_bin, a.llvm, "clang")
     os.makedirs(a.work, exist_ok=True)
     stage = os.path.join(a.work, "stage.json")
