@@ -92,7 +92,8 @@ The one skipped check needs a ggml object. Checks per group (18 and 19; 23 diffe
 | 2 | SSE4.2 and SSE4.1: CRC32C (not zlib CRC-32), the whole `pcmpistr/pcmpestr` family (all 128 imm8 modes), `blendv`, `dpps`, `insertps`, `mpsadbw`, `phminposuw`, `ptest`, `round` (MXCSR-honouring), `rdtscp` opt-in, mode-feature preservation, tzcnt policy | [stage2-sse4.md](docs/stage2-sse4.md) |
 | 3 | BMI1/BMI2/TBM: `bextr`, `bextri`, `bzhi`, `pdep`, `pext` (loop, or straight-line code for constant masks), inventory of LZCNT/POPCNT/ADX/MOVBE/MULX (generic IR), tzcnt/lzcnt policy | [stage3-bmi.md](docs/stage3-bmi.md) |
 | 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](docs/stage4-crypto.md) |
-| 5 (next) | Lower SIMD rungs for the Pentium M, and an AVX-512 subset | not started |
+| 5A | The full x86 compatibility matrix (XED inventory, every C intrinsic on 20 rungs) and a test generator; no new lowering | [stage5-matrix.md](docs/stage5-matrix.md), [stage5-generator.md](docs/stage5-generator.md) |
+| 5B (next) | Lowerings, starting with the crashes and differences 5A found | not started |
 
 Measured on the ggml AVX2 kernels (`quants.c`, [inventory](docs/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. These are the stage-1 figures; re-measured after the 2026-12 fixes with a different pipeline the object is 10366 instructions for Ivy Bridge (native 3953, 961 outside the Ivy Bridge ISA), still 0 outside the target and no libm `fmaf` call (see the end of the inventory). Code size and speed cost are real; the point is correct code on the target, not parity with native.
 
@@ -158,7 +159,7 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (18 `ctest` tests, `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix`, plus `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 35). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix`, plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 35). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
