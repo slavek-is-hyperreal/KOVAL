@@ -1,5 +1,7 @@
 # Idea: a code graph of every build, and structured queries for agents
 
+> Since then: part of the plan in [docs/roadmap.md](../docs/roadmap.md#binary-insight-for-people-and-agents); not built.
+
 Status: idea only (2026-12-18). Not planned yet.
 
 Koval already has the project's sources inside the sandbox and the compiler's

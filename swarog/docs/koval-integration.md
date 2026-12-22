@@ -92,9 +92,10 @@ optimized build must use the same compiler, so use `enable = true` for them.
 
 **Behaviour change.** Before this step, a C/C++ build with instructions the target
 lacks was returned silently (and crashed with SIGILL on the target). Now it fails with
-`KV-B0002` when SWARog cannot fix it. Code behind a CPUID check is legitimate, but the
-scan cannot tell it apart; such projects need `on_violation = "warn"`. Whether the
-default should be relaxed to `warn` is an open decision for the owner.
+`KV-B0002` when SWARog cannot fix it. Since 2026-12-22 the scan accepts instructions
+proven to run only after a CPUID test (section 8.6); what it cannot prove still needs
+`on_violation = "warn"` or the deprecated `[[swarog.exception]]`. The default stays
+`"error"` (see [Open decisions](#open-decisions-owner)).
 
 **Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
 variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
@@ -170,6 +171,8 @@ therefore comes from the **host**:
   and gives a different result.
 - Violations are counted per mnemonic. The first 20 are listed with their address,
   instruction, the missing feature and the enclosing function (from `.symtab`).
+- Instructions proven to run only after a CPUID test of the feature they need are not
+  violations (`server/src/isaguard.rs`, `docs/swarog-doctor.md`; since 2026-12-22).
 - Errors start with a stable code (`core/src/error.rs`, `koval explain`):
   - `KV-B0002 isa_violation`: binaries outside the target.
   - `KV-B0003 swarog_failed`: SWARog cannot be applied (no plugin in the image, or
@@ -289,11 +292,11 @@ Dated 2026-12-19. Code: `swarog/rustc-wrapper/` (the `RUSTC_WRAPPER`),
 `koval-swarog.json` and cache string. Only the function that runs one build differs.
 Dependencies are fetched once, also when a project is built twice.
 
-**Behaviour change.** Rust builds for x86 were not scanned before. Now a binary with
-instructions the target lacks is rebuilt with SWARog or fails. Most projects that use
-`memchr`, `regex` or a hashing crate contain AVX2 code behind a CPUID check, so on a
-target without AVX2 they are built twice. Without the plugin in the image such projects
-fail with `KV-B0002`: install the new image together with the server.
+**Behaviour change.** Rust builds for x86 were not scanned before. Since 2026-12-19 a
+Rust project without a `[swarog]` table gets `enable = "scan"`: the build is returned
+and instructions above the target give a warning. With a `[swarog]` table the policy
+above applies; without the plugin in the image `enable = true` fails with `KV-B0003`
+and an out-of-target build under `"auto"` with `KV-B0002`.
 
 Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan;
 `enable = true` is then an error.

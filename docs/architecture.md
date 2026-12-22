@@ -14,7 +14,11 @@ Koval is a Cargo workspace:
 - **probe** (binary): runs on the target device, inspects the local machine (CPU flags, RAM, `O_DIRECT` disk throughput, memory latency by pointer chasing, NUMA, cache topology, Vulkan devices through dynamic `ash` bindings) and prints a JSON hardware profile.
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
 - **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the human and agent renderers. The CLI is a thin layer over it, and so can other clients be.
-- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`), webhooks, PGO, `plan` (dry run) and the machine-readable `schema` and `explain` commands. See `cli.md`.
+- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`, `job log`, `job cancel`), webhooks, PGO, `plan` (dry run), `verify` and the machine-readable `schema` and `explain` commands. See `cli.md`.
+- **provenance** (library, `koval-provenance`): canonical JSON, the in-toto/SLSA statement, post-quantum signing and verification, Merkle log proofs; used by the server and the CLI (`provenance.md`).
+- **panel** (binary `koval-panel`): the App Server of the OxiUI panel (`panel.md`).
+- **doctor** (`swarog` binary and library, crate `swarog-doctor`): finds instructions a target CPU lacks; its feature table and guard proofs are also used by the server's scan (`swarog-doctor.md`).
+- **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
 
 Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
 
@@ -38,7 +42,8 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
                                  11. collect: strict extraction of declared outputs  <------------ (one raw output disk)
-                                 12. pack tar.gz, SHA-256, store artifact, status done/failed, webhooks
+                                 12. pack tar.gz, SHA-256, store artifact, sign provenance (when keys exist),
+                                     status done/failed/cancelled, webhooks
         <-- GET /build/:id/status, /log, /binary
 ```
 
@@ -87,6 +92,7 @@ An embedded SQLite database (`KOVAL_DB`):
 5. **rate_limit**: per-principal request timestamps.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
 7. **build_cache**: cache key to completed job id.
+8. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
 
@@ -131,6 +137,5 @@ Rust builds go through the same policy and scan; there a `RUSTC_WRAPPER` in the 
 
 ## Planned Components
 
-- **Provenance and signatures** (`provenance.md`): in-toto/SLSA attestations signed with ML-DSA-87 plus SLH-DSA, a key list endpoint and `koval verify`.
-- **[OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel**: a per-user panel (separate App Server process) authenticated through the same Keycloak device flow.
+- **Rest of provenance** (`provenance.md`, "Deferred"): input trust levels, signed guest images, consistency proofs, CBOM.
 - **Out-of-process plugins** and a shared LLVM link layer (LTO, PGO, BOLT).

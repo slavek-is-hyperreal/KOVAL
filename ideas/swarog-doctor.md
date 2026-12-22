@@ -1,5 +1,7 @@
 # Idea: `swarog doctor`, ISA detection and rewrite advice for people and AI agents
 
+> Built since: an MVP with guard detection ([docs/swarog-doctor.md](../docs/swarog-doctor.md)); the rest is in [docs/roadmap.md](../docs/roadmap.md#binary-insight-for-people-and-agents).
+
 Status: idea only, not planned yet (owner's note, 2026-12-18).
 
 ## The situation it is for

@@ -157,7 +157,9 @@ binary targeted baseline x86-64, with no AVX despite the profile. This was
 fixed afterwards by server-side default hardware rules (profile →
 `target-feature`) for projects without `koval.toml`; see `koval-toml.md`.
 
-### Current images (2026-12-17)
+### Images
+
+The two images of 2026-12-22 are the current ones.
 
 | Image | Version | SHA-256 |
 |---|---|---|
@@ -166,8 +168,12 @@ fixed afterwards by server-side default hardware rules (profile →
 | Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `deploy/images/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
 | C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-18 | Debian 13 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 216 packages (gcc 14.2, clang-19 / llvm-19-dev `1:19.1.7-3+b1`, cmake 3.31, python3 3.13), archive keys limited to the two RSA-4096 trixie automatic keys. SWARog 0.5 from commit `dc3afb0d81fb` built inside against Debian's shared libLLVM 19 (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `370775e1...2e58`); smoke test and SWARog `ctest` without SDE (13/13) passed during the build. File `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`, built by `deploy/images/build-c-image.sh`. Installed 2026-12-18 | `8f12c21eeb262076297d8e94916079d347332cbaefac15d6246a2db8bec7964a` |
 | Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the Rust image above (Rust 1.100.1), 254 packages including python3, plus SWARog 0.5 from commit `e81cec3b30de`: the plugin built inside against the LLVM 23.1.5 sources of this rustc, and the `RUSTC_WRAPPER` (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `580f4b1b...7d48`); smoke test passed during the build. File `koval-rust-1.100.1-swarog-e81cec3b30de-trixie.squashfs`, built by `deploy/images/build-rust-image.sh`. A validation build, not installed; replaced by the build from `4009f3cb62c0` below | `be98530278baea24736063a70a2071467af0aa788eeca451fa4093d2c1bde3c8` |
-| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the C/C++ image with SWARog above (216 packages, the same LLVM packages), with SWARog from commit `4009f3cb62c0`: rule core, plain `fma-unfused`. Plugin sha256 `8487bd95...1b26`; smoke test and `ctest` without SDE and without the mutation test (14/14) passed during the build. File `koval-c-swarog-4009f3cb62c0-trixie.squashfs`. Built for the next deployment | `d85fb38a2d8de2de8918ee910233b2fc0d8584df273d15d3444040b585ba17e3` |
-| Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the Rust image with SWARog above (254 packages), from commit `4009f3cb62c0`. Plugin sha256 `18855fee...7aa7`, wrapper sha256 `15149b5a...0e45`; smoke test passed during the build. File `koval-rust-1.100.1-swarog-4009f3cb62c0-trixie.squashfs`. Built for the next deployment | `fb36c0ad9b61dafe9a5fb4ab337775c3637404e8b624cb604e7399254932f1a9` |
+| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the C/C++ image with SWARog above (216 packages, the same LLVM packages), with SWARog from commit `4009f3cb62c0`: rule core, plain `fma-unfused`. Plugin sha256 `8487bd95...1b26`; smoke test and `ctest` without SDE and without the mutation test (14/14) passed during the build. File `koval-c-swarog-4009f3cb62c0-trixie.squashfs`. Installed 2026-12-19; replaced 2026-12-21 | `d85fb38a2d8de2de8918ee910233b2fc0d8584df273d15d3444040b585ba17e3` |
+| Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-19 | As the Rust image with SWARog above (254 packages), from commit `4009f3cb62c0`. Plugin sha256 `18855fee...7aa7`, wrapper sha256 `15149b5a...0e45`; smoke test passed during the build. File `koval-rust-1.100.1-swarog-4009f3cb62c0-trixie.squashfs`. Installed 2026-12-19; replaced 2026-12-21 | `fb36c0ad9b61dafe9a5fb4ab337775c3637404e8b624cb604e7399254932f1a9` |
+| Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-21 | As the Rust image with SWARog above (254 packages), SWARog 0.5 from commit `3712bfc03e38`. Smoke test passed during the build. File `koval-rust-1.100.1-swarog-3712bfc03e38-trixie.squashfs`. Installed with server commit `80aa32d`; replaced 2026-12-22 | `8a0f622bcbb9a3c6f22269affd8a3017cbde3020f801e7f60a61295b0954f6cb` |
+| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-21 | As the C/C++ image with SWARog above (216 packages), SWARog 0.5 from commit `3712bfc03e38`. Smoke test and `ctest` without SDE and without the mutation test (17/17) passed during the build. File `koval-c-swarog-3712bfc03e38-trixie.squashfs`. Installed with server commit `80aa32d`; replaced 2026-12-22 | `0c36f948fb9b013eecaefe5302f3110e0f3d89a812b8ab4266e3aa1748dac2ae` |
+| Rust plugin root filesystem with SWARog (squashfs, zstd), 2026-12-22 | As the Rust image with SWARog above (254 packages, LLVM 23.1.5), SWARog 0.5 from commit `d597d89758a4`. Smoke test passed during the build. File `koval-rust-1.100.1-swarog-d597d89758a4-trixie.squashfs`. Installed with server commit `4faacba` | `157b9fda25635c2462a0eb032d9d640608c0d9743db129a0597aaa1ff7588554` |
+| C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-22 | As the C/C++ image with SWARog above (216 packages, LLVM 19.1.7), SWARog 0.5 from commit `3c55ea188cf0`. Smoke test and `ctest` without SDE and without the mutation test (17/17) passed during the build. File `koval-c-swarog-3c55ea188cf0-trixie.squashfs`. Installed with server commit `4faacba` | `63cd5f144115199531a3d1413760fc06a2e4d621f6f7e3e8e113d5e8e8496bb7` |
 
 The server uses the kernel (`KOVAL_FC_KERNEL`) and the **Rust plugin image**
 (`KOVAL_FC_ROOTFS`) for Rust jobs, and the C/C++ image (`KOVAL_FC_ROOTFS_C`)
@@ -194,6 +200,6 @@ Known gaps:
 - The Rust release key fingerprint was checked against the key served by
   static.rust-lang.org only, with no second channel.
 
-- The rootfs is not bit-reproducible yet, because there is no snapshot.debian.org pin.
+- The rootfs is not bit-reproducible yet: `build-c-image.sh` can pin a snapshot.debian.org date (`SNAPSHOT`, optional), `build-rust-image.sh` cannot.
 - The kernel keeps PCI and ACPI on (the VM boots with `pci=off`).
-- Neither image is signed yet. They will be signed with the PQ keys once `provenance.md` is implemented.
+- No image is signed yet. Signing them with the post-quantum keys is still open (`provenance.md`, "Deferred").

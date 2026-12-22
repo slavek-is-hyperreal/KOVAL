@@ -19,14 +19,15 @@ Authorization: Bearer <token>
 - A valid Keycloak token without enough role gets `403` with the code `KV-A0003` in the body. Legacy API tokens are not role-scoped: they can use every route except the administrator routes, which need the admin flag.
 - A request body that is not valid JSON for the endpoint gets `422`.
 - Request bodies are limited to 50 MiB.
+- Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
 Required permission per endpoint (Keycloak role, each role includes the one above it):
 
 | Permission | Endpoints |
 |---|---|
-| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /ui` (and `GET /`, with its static scripts) |
-| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
-| `koval-build` | `POST /build`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
+| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /ui` (and `GET /`, with its static scripts) |
+| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
 ### Error Bodies
@@ -36,7 +37,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 {"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
 ```
 
-`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. The one exception is the deadline of `POST /plan` (504, `KV-I0004`, with its own message). Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
@@ -46,7 +47,8 @@ The API enforces a sliding-window rate limit per token (default 20 requests per 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
-- **Cache Key**: SHA-256 of a canonical JSON document containing the build backend, toolchain versions (for Rust `rustc -vV` and `cargo -vV` in the project directory), job type, PGO profile hash (for `pgo_optimize`), project URL, the **resolved commit SHA**, the effective `RUSTFLAGS`/features/environment produced by the `koval.toml` rules, the hardware profile without noisy benchmark fields, target, binary, package and the effective CMake arguments.
+- **Cache Key**: SHA-256 of a canonical JSON document of everything that affects the result, including the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
+- **Sharing**: the cache is shared by all users of an instance.
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
 - **Cache Fallback**: if the cached archive is missing on disk, the job is built normally and its artifact replaces the cache entry.
@@ -105,6 +107,7 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **kernel_version** (String or Null): Host OS kernel release.
     - **cpu_base_freq_mhz** (Integer or Null): Nominal base CPU frequency in MHz.
     - **cpu_max_freq_mhz** (Integer or Null): Peak turbo CPU frequency in MHz.
+    - **caches** (Array of Objects, Optional): structured caches of logical CPU 0, see [hardware-profile.md](hardware-profile.md#611-cache-objects-caches).
   - **memory** (Object):
     - **total_bytes** (Integer): Total physical RAM on the device in bytes.
     - **available_bytes** (Integer): Free physical RAM on the device in bytes.
@@ -136,7 +139,7 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **node_count** (Integer): Number of NUMA memory nodes.
     - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
   - **browser** (Object or Null, Optional): browser capabilities, sent by the web UI probe.
-- **project** (String, Required): URL or path of the target Rust project to build (e.g. `"https://github.com/example/project.git"`).
+- **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused.
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`).
 - **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
 - **binary** (String, Optional): The name of a specific binary target to compile (e.g. `"server"`). If omitted or `null`, Koval automatically builds the target package, or all workspace/package binaries if not specified.
@@ -861,7 +864,7 @@ Retrieves the last 50 build jobs submitted by the authenticated token, newest fi
   - **id** (String): Unique job UUID.
   - **project** (String): Project repository URL.
   - **git_ref** (String): Target branch/tag/hash.
-  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`; `"cancelled"`).
+  - **status** (String): Compilation state (one of `"queued"`, `"building"`, `"done"`, `"failed"`, `"cancelled"`).
   - **queued_at** (String): ISO 8601 submission timestamp.
   - **started_at** (String or Null): ISO 8601 start timestamp.
   - **finished_at** (String or Null): ISO 8601 completion timestamp.
@@ -920,7 +923,7 @@ Orchestrates the dynamic hardware profiling, build enqueuing, and download pipel
 Generates and serves a POSIX-compliant shell script configured specifically for the target project.
 
 ##### Path Parameters
-- **project** (String, Required): URL-encoded repository URL or path (e.g. `%2Fkoval` or `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`). Public endpoint: no token is needed to download the script.
+- **project** (String, Required): URL-encoded `https://` repository URL (e.g. `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`); a job for any other URL fails. Public endpoint: no token is needed to download the script.
 
 ##### Query Parameters
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
@@ -938,12 +941,12 @@ All values are validated before rendering and rejected with **400 Bad Request** 
 
 ##### Example Command
 ```bash
-curl -s "http://localhost:8080/install/%2Fkoval?ref=main" | KOVAL_TOKEN="$KOVAL_TOKEN" sh
+curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproject?ref=main" | KOVAL_TOKEN="$KOVAL_TOKEN" sh
 ```
 
 Legacy form (token in the URL, not recommended):
 ```bash
-curl -s "http://localhost:8080/install/%2Fkoval?ref=main&token=$KOVAL_TOKEN" > install.sh
+curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproject?ref=main&token=$KOVAL_TOKEN" > install.sh
 ```
 
 ---
@@ -977,7 +980,7 @@ Accepts a hardware profile from the client probe and enqueues a standard build j
 - `Content-Type: application/json` (Required)
 
 ##### Query Parameters
-- **project** (String, Required): Target repository path/URL.
+- **project** (String, Required): `https://` URL of the repository.
 - **ref** (String, Required): Target Git branch/tag/hash.
 - **binary**, **package** (String, Optional): same meaning and rules as in `POST /build`.
 
@@ -995,12 +998,13 @@ JSON object representing the hardware profile collected by the client probe (the
 - **400 Bad Request**: Invalid `binary` or `package`.
 - **401 Unauthorized**: Missing or invalid Bearer token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role.
+- **422 Unprocessable Entity**: The body is not a valid hardware profile.
 - **429 Too Many Requests**: Token rate limit exceeded.
 - **503 Service Unavailable**: Build queue is full.
 
 ##### Example Command
 ```bash
-curl -X POST "http://localhost:8080/forge/install?project=%2Fkoval&ref=main" \
+curl -X POST "http://localhost:8080/forge/install?project=https%3A%2F%2Fgithub.com%2Fexample%2Fproject&ref=main" \
   -H "Authorization: Bearer $KOVAL_TOKEN" \
   -H "Content-Type: application/json" \
   -d @profile.json
