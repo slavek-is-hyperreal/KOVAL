@@ -20,6 +20,7 @@ a rule file is an error (exit 1) that names the file and the rule.
 """
 import argparse
 import hashlib
+import glob
 import json
 import os
 import re
@@ -63,7 +64,7 @@ FUNCTIONS.update({
 })
 # stage 5B, package wide512 (lib/lower/wide512.inc)
 FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
-  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
+  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict lowerW5Broadcastm""".split()})
 _W5SAT = {"trunc": "W5Sat::Trunc", "signed": "W5Sat::Signed", "unsigned": "W5Sat::Unsigned"}
 FUNCTIONS.update({
     "lowerW5Pack": {"saturation": UNSIGNED},
@@ -401,10 +402,14 @@ def generate(rules, major):
 
 # ---- oracles -----------------------------------------------------------------------------
 def test_names(script):
-    """Test groups of run-tests.sh ('bmi') and their equivalence tests ('bmi/tbm32')."""
+    """Test groups of run-tests.sh ('bmi') and groups/*.sh, and their equivalence tests ('bmi/tbm32')."""
     names, group = set(), None
-    with open(script, encoding="utf-8") as f:
-        for line in f:
+    directory = os.path.join(os.path.dirname(os.path.abspath(script)), "groups")
+    own = sorted(glob.glob(os.path.join(directory, "*.sh")))
+    for path in [script] + [p for p in own if not p.endswith("-mutation.sh")]:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+        for line in lines:
             m = re.match(r"run_(\w+)\(\) \{", line)
             if m:
                 group = m.group(1)

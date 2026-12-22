@@ -10,14 +10,17 @@ run_wide512() {
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "x86-64-O2|x86-64|-O2|-p4p" "ivb-O2|ivybridge|-O2|-ivb"
     "hsw-O2|haswell|-O2|-hsw" "pentium-m-m32|pentium-m|-O2 $M32|-p4"
   )
+  group_equiv lanes "$HERE/wide512_lanes.c" "$FE" -skx "${RUNGS[@]}"
+  group_equiv shift "$HERE/wide512_shift.c" "$FE" -skx "${RUNGS[@]}"
+  group_equiv perm "$HERE/wide512_perm.c" "$FE" -skx "${RUNGS[@]}"
+  group_equiv narrow "$HERE/wide512_narrow.c" "$FE" -skx "${RUNGS[@]}"
+  # on a CPU that has AVX-512, the oracle programs also run on the real hardware
   local t
   for t in lanes shift perm narrow; do
-    group_equiv "$t" "$HERE/wide512_$t.c" "$FE" -skx "${RUNGS[@]}"
-    # on a CPU that has AVX-512, the oracle program also runs on the real hardware
     if [ $HAVE_SDE = 1 ] && grep -qw avx512bw /proc/cpuinfo && grep -qw avx512cd /proc/cpuinfo; then
       check "equiv/$t: the real AVX-512 CPU agrees with the SDE oracle" \
         bash -c "prlimit --core=0 ./$t.oracle > $t.hw.out && cmp $t.oracle.out $t.hw.out"
-    fi
+    else skip "equiv/$t: real AVX-512 CPU" "no SDE, or a CPU without it"; fi
   done
 
   # constant time: the variable shuffles, compress and expand (ct_wide512.c)

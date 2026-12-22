@@ -89,9 +89,6 @@
           "llvm.x86.avx512.uitofp.round.v4f16.v4i64"] },
       "requires": "avx512dq", "requires_narrow": "avx512dq+avx512vl", "action": "native",
       "note": "The sitofp/uitofp forms are the int64 conversions with embedded rounding (vcvtqq2pd, vcvtqq2ps, vcvtuqq2pd, vcvtuqq2ps)." },
-    { "id": "avx512cd", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.avx512.broadcastm"] },
-      "requires": "avx512cd", "requires_narrow": "avx512cd+avx512vl", "action": "native" },
     { "id": "avx512vbmi", "layer": "ir",
       "match": { "prefix": [
           "llvm.x86.avx512.permvar.qi", "llvm.x86.avx512.vpermi2var.qi",

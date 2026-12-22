@@ -511,3 +511,10 @@ Value *lowerW5Conflict(Ctx &X) {
   }
   return R;
 }
+
+// vpbroadcastmb2q / vpbroadcastmw2d: the mask, zero-extended, in every element.
+Value *lowerW5Broadcastm(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  auto *VT = asVec(X.CI.getType());
+  return B.CreateVectorSplat(VT->getNumElements(), B.CreateZExt(X.arg(0), VT->getElementType()));
+}
