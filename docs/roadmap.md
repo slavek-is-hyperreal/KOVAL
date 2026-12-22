@@ -186,6 +186,8 @@ The current version of each decision; the date is when it was last changed.
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
+5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
+   64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
 
 ### Popular projects build as they are
 
