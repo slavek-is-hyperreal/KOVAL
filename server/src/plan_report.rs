@@ -61,6 +61,9 @@ impl Flags {
 /// Every flag, feature, environment variable and CMake argument of the plan.
 /// The `rustflags` entries joined, and the `cflags` / `cxxflags` / `ldflags`
 /// entries in order, are exactly what the job passes on (tested).
+/// Origin of the flags of `ctarget::CTarget::wrapper_flags`.
+const WRAPPER_SOURCE: &str = "32-bit x86 target: in front of the other flags in every compiler call";
+
 fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFlag>, String> {
     let config = &plan.config;
     let matching: Vec<usize> = (0..config.rules.len()).filter(|&i| forge::rule_matches(&config.rules[i], &job.hardware)).collect();
@@ -112,6 +115,10 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             let source = "[swarog_ext] link rules";
             cflags.into_iter().for_each(|v| out.add("cflags", v, source));
             ldflags.into_iter().for_each(|v| out.add("ldflags", v, source));
+        }
+        // The compiler wrappers of a 32-bit build put these in front of all of the above.
+        for v in crate::ctarget::get(target)?.wrapper_flags(&job.hardware) {
+            out.add("cflags", v, WRAPPER_SOURCE);
         }
     } else {
         if config.defaults.hardware {
@@ -224,7 +231,11 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     let config = &plan.config;
     if job.hardware.cpu.flags.is_empty() {
         w.push("the hardware profile names no CPU features: the build gets no CPU-specific flags".to_string());
-    } else if config.defaults.hardware && crate::hwdefaults::cpu_features(&job.hardware, job.target.as_deref()).is_empty() {
+    } else if config.defaults.hardware
+        // A 32-bit CPU with nothing above SSE2 is an ordinary C/C++ target.
+        && !(plan.is_c && job.target.as_deref() == Some(crate::ctarget::I686))
+        && crate::hwdefaults::cpu_features(&job.hardware, job.target.as_deref()).is_empty()
+    {
         w.push("the default hardware rules add nothing: the profile's CPU does not fit the target architecture or names no known feature".to_string());
     }
     let matching: Vec<usize> = (0..config.rules.len()).filter(|&i| forge::rule_matches(&config.rules[i], &job.hardware)).collect();

@@ -4,7 +4,8 @@
 CC = gcc
 CXX = g++
 HOSTCC = cc
-CFLAGS = -O2 -Wall
+# A default that only an unset CFLAGS leaves in place.
+CFLAGS ?= -O2 -Wall
 CXXFLAGS = -O2 -Wall -std=c++17
 prefix ?= /usr/local
 

@@ -287,8 +287,9 @@ flags come later and win.
 transition, so the system libraries there use a 32-bit `time_t`, and it
 overflows in 2038. A `[time_travel]` test shows that.
 
-`-march`/`-mtune` of the profile's CPU features are added to `CFLAGS` as for
-x86-64 (`-mtune=generic`). The stack is aligned to 16 bytes, gcc's and clang's
+Features of the profile's CPU above the baseline (SSE3 and newer) are added to
+`CFLAGS` as for x86-64, with `-mtune=generic`; a CPU with nothing above SSE2 gets
+no `CFLAGS` from Koval, so the project's own default (`-O2`) stays. The stack is aligned to 16 bytes, gcc's and clang's
 default on Linux i386; no flag is needed.
 
 **The build itself** runs on the 64-bit build VM under `setarch i686`, so
@@ -297,7 +298,8 @@ built during the build run. `gcc`, `g++`, `cc`, `c++`, `clang`, `as`, `ld` on
 `PATH` are 32-bit, so a hard-coded `CC = gcc` is fine. CMake looks for
 libraries and packages in the sysroot and in the project only, and
 `pkg-config` in the sysroot. Only the C and C++ libraries are in the sysroot
-(no zlib or other system libraries: vendor them).
+(no zlib or other system libraries: vendor them). Compile C++ with `g++` (or
+`clang++`): `gcc file.cpp` does not get the sysroot's C++ headers.
 
 **What fails.** x86-64 assembly (the assembler refuses it, and the log says
 that this was a 32-bit build), `-m64`, a compiler named by a full path outside

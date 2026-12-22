@@ -21,6 +21,12 @@ int main(void) {
 #else
     int sse = 0;
 #endif
+#ifdef __OPTIMIZE__
+    int opt = 1;
+#else
+    int opt = 0;
+#endif
+    printf("optimized=%d\n", opt);
     printf("ptr=%zu off_t=%zu time_t=%zu sse2_math=%d answer=%d table=%d\n", sizeof(void *), sizeof(off_t),
            sizeof(time_t), sse, answer(), TABLE_SUM);
     printf("sum=%.17g\n", sum);

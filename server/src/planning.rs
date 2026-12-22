@@ -244,7 +244,13 @@ pub fn plan(
         }
         c_flags.finalize();
         // The guest script decides how the flags reach the build.
-        c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
+        let target = crate::ctarget::get(job.target.as_deref()).map_err(Project)?;
+        c_flags_rules = format!(
+            "{};guest={};wrapper={:?}",
+            c_flags.cache_string(),
+            crate::sandbox::guest_c_script_sha256(),
+            target.wrapper_flags(&job.hardware)
+        );
     }
 
     // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.

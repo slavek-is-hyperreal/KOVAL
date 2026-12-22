@@ -2635,11 +2635,28 @@ fn main() {
             assert_eq!(meta.target_cpu, "pentium-m");
             let x = unpack(fixture, &archive);
             let numbers = run(&x.join("numbers"));
-            assert!(numbers.starts_with("ptr=4 off_t=8 time_t=4 sse2_math=1 answer=42 table=5050\n"), "{}: {}", fixture, numbers);
+            // Also where the project's own default is the only -O (autotools, `CFLAGS ?=`).
+            assert!(numbers.starts_with("optimized=1\n"), "{}: {}", fixture, numbers);
+            assert!(numbers.contains("ptr=4 off_t=8 time_t=4 sse2_math=1 answer=42 table=5050\n"), "{}: {}", fixture, numbers);
             assert_eq!(run(&x.join("words")), "caught sum=12 ptr=4\n", "{}", fixture);
             eprintln!("[{}] {}", fixture, numbers.trim().replace('\n', "; "));
             sums.push(sum_line(&numbers));
         }
+        // The control of the 64-bit-only library: a 64-bit build does find it.
+        let (res, log, _) = build("cmake-x86-64", "i686-cmake", &ivy, None, &[], "");
+        res.unwrap_or_else(|e| panic!("cmake x86-64: {}\n{}", e, log));
+
+        // The control of the emulator: AVX does fail on its Pentium 4.
+        if let Ok(sde) = std::env::var("KOVAL_TEST_SDE") {
+            std::fs::write(root.join("avx.s"), ".globl _start\n_start:\n vaddps %xmm0, %xmm0, %xmm0\n movl $1, %eax\n xorl %ebx, %ebx\n int $0x80\n").unwrap();
+            let ok = |c: &mut Command| assert!(c.current_dir(&root).status().unwrap().success());
+            ok(Command::new("as").args(["--32", "-o", "avx.o", "avx.s"]));
+            ok(Command::new("ld").args(["-m", "elf_i386", "-o", "avx", "avx.o"]));
+            ok(&mut Command::new(root.join("avx")));
+            let out = Command::new(sde).args(["-p4", "--"]).arg(root.join("avx")).output().unwrap();
+            assert!(!out.status.success(), "SDE -p4 ran an AVX instruction: {:?}", out);
+        }
+
         // The same source for x86-64 gives the same floating-point result.
         let (res, log, target) = build("x86-64", "i686-make", &ivy, None, &[], "");
         assert_eq!(target, None);
