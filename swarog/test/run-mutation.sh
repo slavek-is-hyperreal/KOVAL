@@ -7,8 +7,10 @@
 #  2. drop the RDRAND rule                      -> the negative test's message regex must FAIL
 #  ...
 #  36-41. rounding and half conversions
+#  50-53. f32 FMA fast path, permd/permps on AVX
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
+#  60-62. the loop-free clmul helper (hole mask, high-half reversal, Karatsuba)
 #  27, 34, 35. change the bitcode helpers or how they are linked -> the fp and helpers tests must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
@@ -213,13 +215,38 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   case "$DIFFS" in *sha256rnds2*) echo "  (sha256rnds2 differs too)";; *) echo "MUTATION NOT DETECTED in sha256rnds2"; fail=1;; esac
   echo "== mutation 17: pclmulqdq imm half-select swapped"
   if mutate_crypto cm_pcl "$PCLFE" -wsm; then echo "control: lowered PCLMUL equals the oracle (ok)"; else echo "control FAILED: $DIFFS"; fail=1; fi
-  expect_cmut "clmul imm" '^(clmul_imm|ghash_)|^clmul_known$' '^clmul_imm01$' cm_pcl "$PCLFE" -wsm -swarog-debug-crypto-mutation=5
+  expect_cmut "clmul imm" '^(clmul_imm|clmul_edge|ghash_)|^clmul_known$' '^clmul_imm01$' cm_pcl "$PCLFE" -wsm -swarog-debug-crypto-mutation=5
   case "$DIFFS" in *clmul_imm00*|*clmul_imm11*) echo "UNEXPECTED: imm 0x00/0x11 must be unaffected"; fail=1;; esac
   echo "== mutation 18: a data-dependent branch in the lowered clmul is rejected by the constant-time checker"
   $CLANG -O2 $PCLFE $CW -S -emit-llvm "$HERE/crypto_equiv.c" -o ctm.ll
   SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check ctm.ll -disable-output 2> ctm0.err && echo "control: checker accepts the real clmul (ok)" || { echo "control FAILED"; fail=1; }
   if SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-ct-check -swarog-debug-crypto-mutation=6 ctm.ll -disable-output 2> ctm1.err; then echo "MUTATION NOT DETECTED"; fail=1
   else echo "detected: $(grep -m1 VIOLATION ctm1.err | cut -c1-110)"; fi
+  # the loop-free clmul helper (helpers/src/clmul.rs): core2 (clmul_ct64) through crypto_equiv.c,
+  # pentium-m (clmul_ct32) through clmul_bulk.c against the instruction (natively if the host has
+  # it, else SDE Westmere)
+  bulk32() { # plugin: 0 if the lowered 32-bit pclmulqdq equals the instruction
+    local F="-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H -mpclmul" run=(prlimit --core=0)
+    grep -q -w pclmulqdq /proc/cpuinfo || run=(prlimit --core=0 "${SDE%64}" -wsm --)
+    SWAROG_TARGET_CPU=pentium-m $CLANG $F -DBULK_SW -fpass-plugin="$1" -c "$HERE/clmul_bulk.c" -o b32.sw.o &&
+    $CLANG $F -c "$HERE/clmul_bulk.c" -o b32.hw.o && $CLANG -m32 -c "$HERE/start32.s" -o start32.o &&
+    ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 b32.sw.o b32.hw.o start32.o /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o b32.bin || return 2
+    "${run[@]}" ./b32.bin 100000 > b32.out; grep -q ' 0 differ$' b32.out
+  }
+  expect_bulk32() { # label plugin
+    bulk32 "$2"; case $? in 0) echo "MUTATION NOT DETECTED ($1, 32-bit)"; fail=1 ;; 2) echo "mutation run failed to build ($1, 32-bit)"; fail=1 ;;
+      *) echo "detected ($1, 32-bit): $(tail -1 b32.out)" ;; esac
+  }
+  if bulk32 "$PLUGIN"; then echo "control: lowered 32-bit PCLMUL equals the instruction (ok)"; else echo "control FAILED (32-bit clmul)"; fail=1; fi
+  echo "== mutation 60: clmul helper without the hole mask of one bit class (the carries of a column kept)"
+  if build_mutant helpers60 helpers/src/clmul.rs 's/ | z3 & M0 << 3$/ | z3/'; then
+    PLUGIN=$MUTANT expect_cmut "clmul hole mask" '^(clmul_|ghash_)' '^clmul_imm00$' cm_pcl "$PCLFE" -wsm
+    expect_bulk32 "clmul hole mask" "$MUTANT"; fi
+  echo "== mutation 61: clmul high half: the reversed product not shifted by one (64-bit)"
+  if build_mutant helpers61 helpers/src/clmul.rs 's/\.reverse_bits() >> 1;/.reverse_bits();/'; then
+    PLUGIN=$MUTANT expect_cmut "clmul reversal" '^(clmul_|ghash_)' '^clmul_imm00$' cm_pcl "$PCLFE" -wsm; fi
+  echo "== mutation 62: clmul Karatsuba middle term without the low product (32-bit)"
+  if build_mutant helpers62 helpers/src/clmul.rs 's/\^ lo \^ hi;/^ hi;/'; then expect_bulk32 "clmul karatsuba" "$MUTANT"; fi
 else echo "== mutations 13-18 SKIPPED (no SDE: AES/SHA/PCLMUL oracle needs it)"; fi
 
 # ---- fixes after stage 4: cmp predicates, vcvtps2ph rounding, FMA NaN rules, f32 round to odd ----
@@ -283,6 +310,10 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "fma odd step" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=8
   echo "== control: the integer f32 helper (-swarog-fma-impl=int) also equals the oracle"
   if mutate_fp -swarog-fma-impl=int; then echo "fp control (int f32 helper) ok"; else echo "fp control (int f32 helper) FAILED: $DIFFS"; fail=1; fi
+  echo "== mutation 50: f32 FMA fast path without the midpoint test (double rounding at float ties)"
+  expect_fmut "fma fast midpoint" "$FMAT32" '^fmadd_ps$' -swarog-debug-fma-mutation=9
+  echo "== mutation 51: f32 FMA fast path also for denormal results (double rounding on the denormal grid)"
+  expect_fmut "fma fast denormal" "$FMAT32" '^fmadd_ps256$' -swarog-debug-fma-mutation=10
   # rounding and half <-> float (round_equiv.c), same method
   FPN=rnm
   $CLANG -O2 -mavx -mf16c "$HERE/round_equiv.c" -o rnm.oracle &&
@@ -299,6 +330,25 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   expect_fmut "half daz" '^(f2h(_v[48])?|h_ops)_(daz|dazftz|all)$' '^f2h_all$' -swarog-debug-fp-mutation=8
   echo "== mutation 41: half to float gives -0 for a +0 half when MXCSR.RC rounds down (0.5 - 0.5)"
   expect_fmut "half zero sign" '^(ph2ps(256)?|sh2ss|h2d|h_ops)_rc1$' '^ph2ps_rc1$' -swarog-debug-fp-mutation=9
+  # permd/permps on AVX (Ivy Bridge): swarog_equiv.c lowered for ivybridge, run on SDE -ivb
+  ITERS_P=2000
+  $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P "$HERE/swarog_equiv.c" -o pvm.oracle &&
+  prlimit --core=0 "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
+  $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P -S -emit-llvm "$HERE/swarog_equiv.c" -o pvm.ll
+  mutate_ivb() {
+    SWAROG_TARGET_CPU=ivybridge $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
+    $CLANG -O2 pvm.bc -o pvm.bin -lm 2> /dev/null || return 2
+    prlimit --core=0 "$SDE" -ivb -- ./pvm.bin > pvm.out 2>/dev/null
+    DIFFS=$(diff pvm.oracle.out pvm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s pvm.out ] && [ -z "$DIFFS" ] && cmp -s pvm.oracle.out pvm.out
+  }
+  if mutate_ivb; then echo "permd control: ivybridge lowering equals the oracle (ok)"; else echo "permd control FAILED: $DIFFS"; fail=1; fi
+  for pm in "52 1 index bit 3 instead of bit 2" "53 2 the 128-bit halves swapped"; do
+    set -- $pm; echo "== mutation $1: permd/permps on AVX: ${pm#* * }"
+    if mutate_ivb -swarog-debug-perm-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
+    elif [ "$DIFFS" = "permd permps " ]; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  done
   echo "== mutation 40: the rules for floor & co. / half removed: library calls appear"
   $CLANG -O2 -mavx -mf16c -c "$HERE/round_equiv.c" -o rnm.native.o
   new_syms() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" rnm.ll -o rns.bc 2> /dev/null &&
@@ -308,7 +358,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
     else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
   done
-else echo "== mutations 19-30, 36-41 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+else echo "== mutations 19-30, 36-41, 50-53 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }

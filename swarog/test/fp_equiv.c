@@ -292,6 +292,14 @@ static uint64_t run_test(const struct Test *t) {
             vb[l] = (uint32_t)(rnd() & 0x80000000u) | (e2 << 23) | 0x800u;
             vc[l] = (uint32_t)(rnd() & 0x807FFFFFu) | ((e1 + e2 - 127 - 130 - (uint32_t)(rnd() % 40)) << 23);
           }
+          if (mode == 2 && (it / 5) % 2 && (l & 1)) {
+            // a tie on the denormal grid: a*b = 2^-75(1+2^-16) * 2^-75(1-2^-16) = 2^-150 - 2^-182 and
+            // c = k*2^-149 with 2^21 <= k < 2^23: in double the sum rounds to c +- 2^-150, a midpoint
+            // of two denormal floats, while the exact value is not one
+            va[l] = (uint32_t)(rnd() & 0x80000000u) | (52u << 23) | 0x80u;
+            vb[l] = (uint32_t)(rnd() & 0x80000000u) | (51u << 23) | 0x7FFF00u;
+            vc[l] = (uint32_t)(rnd() & 0x80000000u) | (0x200001u + ((uint32_t)rnd() & 0x5FFFFEu));
+          }
         }
         memcpy(a, va, 32); memcpy(b, vb, 32); memcpy(c, vc, 32);
       } else {

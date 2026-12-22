@@ -164,9 +164,10 @@ class Synthetic(WithFiles):
             return self.rules(edit(LOWER, replace={"function": "lowerFmaGeneric", "helpers": list(names)}))
         r = self.run_tool("generate", "--llvm", "19", use("fma_f32", "fma_f64"))
         self.assertIn('return lowerFmaGeneric(X); }, "fma_f32,fma_f64"}', r.stdout)
-        self.assertEqual(self.run_tool("check", "--tests", TESTS, use("fma_f32", "fma_f64")).returncode, 0)
+        every = ("fma_f32", "fma_f64", "clmul_ct64", "clmul_ct32")  # every helper of helpers/src
+        self.assertEqual(self.run_tool("check", "--tests", TESTS, use(*every)).returncode, 0)
         self.refused(use("fma_f32", "fma_f16"), "rule 'a.lower': helper 'fma_f16' is not defined in helpers/src", "check", "--tests", TESTS)
-        self.refused(use("fma_f32"), "helpers/src: no rule names fma_f64", "check", "--tests", TESTS)
+        self.refused(use(*(n for n in every if n != "fma_f64")), "helpers/src: no rule names fma_f64$", "check", "--tests", TESTS)
 
     def test_cover(self):
         ll = self.write("%r = call <4 x i64> @llvm.x86.a.pack(<4 x i64> %a)\n"

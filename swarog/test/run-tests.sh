@@ -761,6 +761,30 @@ run_crypto() {
     done
     [ $bad = 0 ] && ok_ "crypto/known answers (FIPS-197, NIST SHA-1/SHA-256, GCM tc2) on oracle and rungs ($n outputs)" || bad "crypto/known answers" "$bad wrong"
   fi
+  # ---- pclmulqdq, many inputs (clmul_bulk.c): the lowered code and the instruction in one
+  # program. Natively on a host with PCLMULQDQ (10^7 random pairs x 5 products and the edge
+  # pairs); else under SDE Westmere with 10^5 pairs.
+  local bulk="" bn=${SWAROG_CLMUL_BULK:-10000000}
+  if grep -q -w pclmulqdq /proc/cpuinfo 2> /dev/null; then bulk=native
+  elif [ $HAVE_SDE = 1 ]; then bulk=sde; bn=100000; fi
+  if [ -z "$bulk" ]; then skip "crypto/clmul_bulk" "no PCLMULQDQ and no SDE"
+  else
+    local r cpu flags n
+    $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o"
+    for r in "core2|-O2" "x86-64|-O0" "pentium-m|-O2 $M32" "pentium-m|-O0 $M32"; do
+      cpu=${r%%|*}; flags=${r#*|}; n="$B/bulk.$cpu${flags%% *}"
+      # The 32-bit programs need the 32-bit C library (not in the C guest image).
+      if [[ $flags == *-m32* ]] && ! [ -e /lib32/ld-linux.so.2 -a -e /usr/lib32/libc.so.6 -a -e /usr/lib32/libgcc_s.so.1 ]; then
+        skip "crypto/clmul_bulk $cpu $flags" "no 32-bit C library"; continue; fi
+      if ! swarog_cc $cpu "" $flags -mpclmul -DBULK_SW -c "$HERE/clmul_bulk.c" -o "$n.sw.o" 2> "$n.err" ||
+         ! $CLANG -O2 ${flags#* } -mpclmul -c "$HERE/clmul_bulk.c" -o "$n.hw.o" 2>> "$n.err"; then bad "crypto/clmul_bulk $cpu $flags build" "$(head -c 200 "$n.err")"; continue; fi
+      if [[ $flags == *-m32* ]]; then
+        ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.sw.o" "$n.hw.o" "$B/start32.o" /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"
+      else $CLANG "$n.sw.o" "$n.hw.o" -o "$n.bin" 2>> "$n.err"; fi
+      local run=(prlimit --core=0); [ $bulk = sde ] && { [[ $flags == *-m32* ]] && run=(sde32 -wsm) || run=(sde -wsm); }
+      check "crypto/clmul_bulk $cpu $flags ($bulk): lowered = pclmulqdq, $bn random pairs + edge" bash -c "! objdump -d $n.sw.o | grep -q -P '\\tv?pclmul' && ${run[*]} $n.bin $bn | tee $n.out | grep -q ' 0 differ\$'"
+    done
+  fi
   # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
   local o
   for o in O0 O2; do
@@ -859,6 +883,11 @@ run_ct() {
       else bad "ct/$cpu -$o: static check after -O2" "$(grep -m1 VIOLATION $B/ct2.$cpu.$o.txt)"; fi
     done
   done
+  # the 32-bit helper (clmul_ct32), before and after the optimizer
+  $CLANG -O2 $AF -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H -DCR_PCLMUL $W -S -emit-llvm "$HERE/crypto_equiv.c" -o "$B/ce32.ll"
+  for o in "swarog-lower" "swarog-lower,default<O2>,swarog-ct-check"; do
+    check "ct/pentium-m -m32 ($o): swarog.clmul64 has 0 violations" bash -c "SWAROG_TARGET_CPU=pentium-m $OPT -load-pass-plugin=$PLUGIN -passes='$o' -swarog-ct-check $B/ce32.ll -disable-output 2> $B/ct32.txt; grep -q 'swarog.clmul64: ok' $B/ct32.txt && ! grep -q VIOLATION $B/ct32.txt"
+  done
   # the helpers analysed (one line per helper), for the record
   check "ct/helper set: 6 AES, clmul64, 4 sha1rnds4, 6 other SHA, per-width" bash -c "for h in aes.enc aes.enclast aes.dec aes.declast aes.imc aes.keygen clmul64 sha1rnds4.0 sha1rnds4.1 sha1rnds4.2 sha1rnds4.3 sha1nexte sha1msg1 sha1msg2 sha256rnds2 sha256msg1 sha256msg2; do grep -q \"swarog.\$h: ok\" $B/ct1.core2.O2.txt || { echo missing \$h; exit 1; }; done"
   # (b) controls: the checker must reject these
@@ -879,7 +908,7 @@ run_ct() {
     if ! SWAROG_LOWER_ALL=1 swarog_cc $cpu "" -O2 $AF $extra -DCR_AES -DCR_PCLMUL -DCR_SHA -c "$HERE/crypto_equiv.c" -o "$B/m.$cpu.o" 2> "$B/m.$cpu.err"; then bad "ct/$cpu machine build" "$(head -c 200 $B/m.$cpu.err)"; continue; fi
     objdump -d --no-show-raw-insn -M intel "$B/m.$cpu.o" > "$B/m.$cpu.s"
     local h nj ni
-    for h in swarog.aes.enc swarog.aes.enclast swarog.aes.dec swarog.aes.declast swarog.aes.imc swarog.aes.keygen swarog.sha1rnds4.0 swarog.sha1rnds4.2 swarog.sha1msg2 swarog.sha256rnds2 swarog.sha256msg2; do
+    for h in swarog.clmul64 swarog.aes.enc swarog.aes.enclast swarog.aes.dec swarog.aes.declast swarog.aes.imc swarog.aes.keygen swarog.sha1rnds4.0 swarog.sha1rnds4.2 swarog.sha1msg2 swarog.sha256rnds2 swarog.sha256msg2; do
       awk -v h="<$h>:" '$2==h {f=1; next} /^$/ {f=0} f' "$B/m.$cpu.s" > "$B/f.$cpu.$h.s"
       nj=$(grep -c -E '\sj(a|ae|b|be|c|e|g|ge|l|le|na|nae|nb|nbe|nc|ne|ng|nge|nl|nle|no|np|ns|nz|o|p|pe|po|s|z|cxz|ecxz|rcxz)\s' "$B/f.$cpu.$h.s")
       ni=$(grep -c . "$B/f.$cpu.$h.s")
@@ -887,8 +916,10 @@ run_ct() {
     done
     # no memory operand with an index register in the AES / SHA helpers (a table lookup would have one)
     local idx
-    idx=$(cat "$B"/f.$cpu.swarog.aes.*.s "$B"/f.$cpu.swarog.sha*.s | grep -v -w lea | grep -c -E '\[[a-z0-9]+\+[a-z0-9]+\*[1248]')
-    [ "$idx" = 0 ] && ok_ "ct/$cpu machine code: no indexed memory operand in the AES/SHA helpers" || bad "ct/$cpu indexed memory operands" "$idx"
+    idx=$(cat "$B"/f.$cpu.swarog.aes.*.s "$B"/f.$cpu.swarog.sha*.s "$B"/f.$cpu.swarog.clmul64.s | grep -v -w lea | grep -c -E '\[[a-z0-9]+\+[a-z0-9]+\*[1248]')
+    # clmul: only multiply instructions, no library call for a 64-bit multiply (__muldi3)
+    check "ct/$cpu machine code swarog.clmul64: $(grep -c -E '\s(i?mul|pmuludq)\s' "$B/f.$cpu.swarog.clmul64.s") multiplies, no library call" bash -c "! nm -u $B/m.$cpu.o | grep -q -E 'muldi|multi' && ! grep -E '\scall\s' $B/f.$cpu.swarog.clmul64.s | grep -q -v -E 'swarog\.clmul64\+'"
+    [ "$idx" = 0 ] && ok_ "ct/$cpu machine code: no indexed memory operand in the AES/SHA/clmul helpers" || bad "ct/$cpu indexed memory operands" "$idx"
   done
 }
 

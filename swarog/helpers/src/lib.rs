@@ -15,4 +15,5 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod clmul;
 mod fma;
