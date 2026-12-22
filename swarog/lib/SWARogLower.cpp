@@ -3944,7 +3944,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         if (R->OperandFeature)
           if (const char *Extra = R->OperandFeature(Call); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
-        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
+        bool No32 = Triple(M.getTargetTriple()).isArch32Bit() && f512Only64(Full);
+        if (No32 && !(R->Fn && (R->A == Action::Lower || (R->A == Action::OptIn && allowedKey(R->Key))))) {
+          Fail(Full, F, "requires a 64-bit target");
+          continue;
+        }
+        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow) && !No32) {
           Rep.add(F, Full, "native");
           continue; // legal on the target: stays a native instruction
         }

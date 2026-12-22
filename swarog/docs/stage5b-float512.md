@@ -12,6 +12,7 @@ and `test/float512_*.c`.
 | unsigned to floating point gave -0 for 0 under round-down (R4, and the same effect of LLVM's expansion for 32 and 64-bit sources) | in functions compiled for AVX-512, targets without it: the result goes through memory and `fabs`. On 32-bit targets 64-bit integers are converted in integers, because LLVM uses the x87 unit there, which ignores MXCSR.RC | `equiv/u2f` |
 | FMA4 intrinsics called libm `fma`/`fmaf` on targets without FMA | the FMA rules apply to functions compiled for FMA4 too | `equiv/fma4` (the oracle build computes with FMA3: SDE has no FMA4) |
 | `_mm_femms` without 3DNow! was kept | `emms` (LLVM 18; later LLVM has no 3DNow!) | group check |
+| intrinsics of 64-bit mode in a 32-bit module | refused with "requires a 64-bit target", also when the CPU has the feature, unless a rule lowers them (`crc32.64.64`, the BMI 64-bit forms) | group checks, one of them against `matrix/x86` |
 
 Facts found on the way, from Intel SDE (`-spr`):
 

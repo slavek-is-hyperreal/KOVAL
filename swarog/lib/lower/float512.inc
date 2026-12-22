@@ -283,3 +283,31 @@ static Value *lowerF512Femms(Ctx &X) {
   X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_mmx_emms));
   return nullptr;
 }
+
+// ---- intrinsics that exist only in 64-bit mode ------------------------------
+// Those the headers of clang 18, 19 and 23 do not offer under -m32 (matrix/x86: state "n/a"
+// on the 32-bit rung for every C name that becomes them), and rdrand.64 (under -m32 the C
+// function of that name uses rdrand.32 twice).
+static bool f512Only64(StringRef Name) {
+  if (!Name.consume_front("llvm.x86."))
+    return false;
+  for (StringRef P : {"tile", "tdp", "tcvt", "tcmm", "cast.tile.", "cast.vector.to.tile", "ldtilecfg",
+                      "sttilecfg", "movrs", "avx10.vmovrs"})
+    if (Name.starts_with(P))
+      return true;
+  static const char *const Exact[] = {
+      "aadd64", "aand64", "aor64", "axor64", "addcarry.64", "subborrow.64", "bmi.bextr.64", "bmi.bzhi.64",
+      "bmi.pdep.64", "bmi.pext.64", "tbm.bextri.u64", "sse42.crc32.64.64", "sse.cvtss2si64", "sse.cvttss2si64",
+      "sse2.cvtsd2si64", "sse2.cvttsd2si64", "sse.cvtsi642ss", "avx512.cvtsi2sd64", "avx512.cvtsi2ss64",
+      "avx512.cvtusi642sd", "avx512.cvtusi642ss", "avx512.cvttsd2si64", "avx512.cvttsd2usi64",
+      "avx512.cvttss2si64", "avx512.cvttss2usi64", "avx512.vcvtsd2si64", "avx512.vcvtsd2usi64",
+      "avx512.vcvtss2si64", "avx512.vcvtss2usi64", "avx10.vcvttsd2sis64", "avx10.vcvttsd2usis64",
+      "avx10.vcvttss2sis64", "avx10.vcvttss2usis64", "avx512fp16.vcvtsh2si64", "avx512fp16.vcvtsh2usi64",
+      "avx512fp16.vcvtsi642sh", "avx512fp16.vcvttsh2si64", "avx512fp16.vcvttsh2usi64",
+      "avx512fp16.vcvtusi642sh", "clui", "stui", "testui", "senduipi", "cmpccxadd32", "cmpccxadd64",
+      "directstore64", "fxrstor64", "fxsave64", "xrstor64", "xrstors64", "xsave64", "xsavec64", "xsaveopt64",
+      "xsaves64", "lwpins64", "lwpval64", "ptwrite64", "rdfsbase.32", "rdfsbase.64", "rdgsbase.32",
+      "rdgsbase.64", "wrfsbase.32", "wrfsbase.64", "wrgsbase.32", "wrgsbase.64", "rdrand.64", "rdseed.64",
+      "urdmsr", "uwrmsr", "wrssq", "wrussq"};
+  return llvm::is_contained(Exact, Name);
+}
