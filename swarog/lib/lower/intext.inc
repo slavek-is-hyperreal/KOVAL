@@ -13,6 +13,11 @@ static cl::opt<int> OptDbgIntMut(
              "125: affine matrix row order; 126: byte permutes ignore the top index bit; 127: multishift does not "
              "take the next byte (vpshufbitqmb: takes it); 128: vp2intersect skips one rotation; 129: GFNI/IFMA read an element chosen by data"));
 
+static cl::opt<int> OptDbgSm4Mut(
+    "swarog-debug-sm4-mutation", cl::init(0), cl::Hidden,
+    cl::desc("1: vector permute inverse with 1/0 = 0; 2: nibble maps ignore the high nibble; 3: a constant affine "
+             "matrix of the second quadword ignored; 4: constant of the output map dropped on the bit planes"));
+
 // ---- chunking ----------------------------------------------------------------
 // The widest integer vector the target has (SSE2 width without AVX2).
 unsigned intWidth(Ctx &X) { return X.T.has("avx2") && !genericOnly() ? 256 : 128; }
@@ -186,6 +191,192 @@ Value *lowerIfma(Ctx &X, bool High) {
   return B.CreateBitCast(R, X.CI.getType());
 }
 
+// May the lowering emit instructions of Feature here? The target must have it and the calling
+// function must be compiled with it (the backend selects pshufb only then).
+bool mayUse(Ctx &X, StringRef Feature) {
+  if (!X.T.has(Feature) || genericOnly())
+    return false;
+  SmallVector<StringRef, 32> F;
+  X.CI.getFunction()->getFnAttribute("target-features").getValueAsString().split(F, ',');
+  return llvm::is_contained(F, ("+" + Feature).str());
+}
+
+// ---- GF(2^8) inverses between two affine maps, without tables in memory --------
+uint8_t gfMulByte(uint8_t A, uint8_t Bv) {
+  uint8_t R = 0;
+  for (int I = 0; I < 8; ++I, A = (A << 1) ^ (A & 0x80 ? 0x1b : 0))
+    if (Bv >> I & 1)
+      R ^= A;
+  return R;
+}
+uint8_t gfPowByte(uint8_t A, unsigned E) {
+  uint8_t R = 1;
+  for (unsigned I = 0; I < E; ++I)
+    R = gfMulByte(R, A);
+  return R;
+}
+
+// An affine map of bytes over GF(2): the columns of the matrix and the constant.
+struct ByteMap {
+  uint8_t Col[8];
+  uint8_t C;
+  uint8_t linear(uint8_t V) const {
+    uint8_t R = 0;
+    for (int J = 0; J < 8; ++J)
+      if (V >> J & 1)
+        R ^= Col[J];
+    return R;
+  }
+  uint8_t operator()(uint8_t V) const { return linear(V) ^ C; }
+};
+ByteMap byteMap(function_ref<uint8_t(uint8_t)> F) {
+  ByteMap M;
+  M.C = F(0);
+  for (int J = 0; J < 8; ++J)
+    M.Col[J] = F(1u << J) ^ M.C;
+  return M;
+}
+ByteMap identityMap() {
+  return byteMap([](uint8_t V) { return V; });
+}
+// The matrix of gf2p8affineqb: output bit i = parity(byte 7-i of Q & x).
+ByteMap gfniMap(uint64_t Q, uint8_t C) {
+  return byteMap([&](uint8_t V) {
+    uint8_t R = 0;
+    for (int I = 0; I < 8; ++I)
+      R |= (llvm::popcount((unsigned)((Q >> (8 * (7 - I))) & V)) & 1) << I;
+    return (uint8_t)(R ^ C);
+  });
+}
+// The inverse of the linear part of the AES S-box affine map (its constant is 0x63).
+uint8_t aesLinearInverse(uint8_t S) {
+  auto Rot = [](uint8_t V, int N) { return (uint8_t)(V << N | V >> (8 - N)); };
+  return Rot(S, 1) ^ Rot(S, 3) ^ Rot(S, 6);
+}
+
+Constant *bytes16(IRBuilder<> &B, function_ref<uint8_t(unsigned)> F) {
+  SmallVector<Constant *, 16> V;
+  for (unsigned I = 0; I < 16; ++I)
+    V.push_back(B.getInt8(F(I)));
+  return ConstantVector::get(V);
+}
+std::pair<Value *, Value *> nibbles(IRBuilder<> &B, Value *V) {
+  Value *Hi = bitsAs(B, B.CreateLShr(bitsAs(B, V, 16), splatOf(bitsAs(B, V, 16), 4)), 8);
+  return {B.CreateAnd(V, splatOf(V, 15)), B.CreateAnd(Hi, splatOf(Hi, 15))};
+}
+// An affine map of 16 bytes as two pshufb lookups, one per nibble (SSSE3).
+Value *nibbleMap(Ctx &X, Value *V, const ByteMap &M) {
+  IRBuilder<> &B = X.B;
+  auto [Lo, Hi] = nibbles(B, V);
+  Value *R = pshufb128(X, bytes16(B, [&](unsigned N) { return M(N); }), Lo);
+  if (OptDbgSm4Mut == 2)
+    return R;
+  return B.CreateXor(R, pshufb128(X, bytes16(B, [&](unsigned N) { return M.linear(N << 4); }), Hi));
+}
+
+// Out(inverse(In(v))) on 16 bytes with seven pshufb and two more for In (SSSE3), in the
+// vector permute style of M. Hamburg, "Accelerating AES with Vector Permute Instructions"
+// (CHES 2009). The tables are computed here:
+// GF(2^8) is written as x = i*u + k*w over F = GF(2^4) with the norm c*(k^2 + a*i*k + a*i^2),
+// z^2 + a*z + a irreducible over F. With j = i + k and N' = k^2 + a*i*k + a*i^2,
+//   io = 1/(1/i + a/k) + j = N'/(k + a*i),   jo = 1/(1/j + a/k) + i = N'/(k + a*j),
+// and 1/x is linear in 1/io and 1/jo. "1/0" is the byte 0x80: pshufb gives 0 for it.
+struct VPermTower {
+  uint8_t F[16];    // the elements of GF(2^4) inside the AES field, by their 4-bit index
+  uint8_t Split[256]; // x -> i << 4 | k
+  uint8_t A;        // index of a
+  uint8_t U, W;     // 1/x = U * 1/io + W * 1/jo
+};
+const VPermTower &vpermTower() {
+  static const VPermTower T = [] {
+    VPermTower R = {};
+    // a basis of GF(2^4) = {z : z^16 = z}
+    unsigned Size = 1;
+    for (unsigned Z = 1; Size < 16; ++Z) {
+      if (gfPowByte(Z, 16) != Z || llvm::is_contained(ArrayRef<uint8_t>(R.F, Size), Z))
+        continue;
+      for (unsigned I = 0; I < Size; ++I)
+        R.F[Size + I] = R.F[I] ^ Z;
+      Size *= 2;
+    }
+    auto Norm = [](uint8_t V) { return gfPowByte(V, 17); };
+    for (unsigned Ai = 1; Ai < 16; ++Ai) {
+      uint8_t Av = R.F[Ai];
+      bool Root = false;
+      for (uint8_t Z : R.F)
+        Root |= (gfMulByte(Z, Z) ^ gfMulByte(Av, Z) ^ Av) == 0;
+      if (Root)
+        continue;
+      for (unsigned Wv = 1; Wv < 256; ++Wv)
+        for (unsigned Uv = 1; Uv < 256; ++Uv) {
+          uint8_t C = Norm(Wv);
+          if (Norm(Uv) != gfMulByte(C, Av) || Norm(Uv ^ Wv) != C)
+            continue;
+          R.A = Ai;
+          for (unsigned I = 0; I < 16; ++I)
+            for (unsigned K = 0; K < 16; ++K)
+              R.Split[gfMulByte(R.F[I], Uv) ^ gfMulByte(R.F[K], Wv)] = I << 4 | K;
+          auto Inv = [](uint8_t V) { return gfPowByte(V, 254); };
+          uint8_t Ub = gfPowByte(Uv, 16), Wb = gfPowByte(Wv, 16), Ic = Inv(C);
+          uint8_t Sum = gfMulByte(gfMulByte(Ub, Ic), Inv(Av)); // U + W
+          R.W = gfMulByte(gfMulByte(Wb, Ic) ^ Sum, Inv(Av));
+          R.U = Sum ^ R.W;
+          return R;
+        }
+    }
+    llvm_unreachable("no tower basis of GF(2^8)");
+  }();
+  return T;
+}
+
+Value *vpermInverse(Ctx &X, Value *V, const ByteMap &In, const ByteMap &Out) {
+  IRBuilder<> &B = X.B;
+  const VPermTower &T = vpermTower();
+  auto Index = [&](uint8_t E) {
+    for (unsigned I = 0; I < 16; ++I)
+      if (T.F[I] == E)
+        return I;
+    llvm_unreachable("not in GF(2^4)");
+  };
+  // n -> index of s/F[n], or 0x80 for n = 0
+  auto Over = [&](uint8_t S) {
+    return bytes16(B, [&](unsigned N) -> uint8_t {
+      if (!N)
+        return OptDbgSm4Mut == 1 ? 0 : 0x80;
+      return Index(gfMulByte(S, gfPowByte(T.F[N], 254)));
+    });
+  };
+  Constant *InvT = Over(1), *AOverT = Over(T.F[T.A]);
+  auto Look = [&](Value *Table, Value *Ix) { return pshufb128(X, Table, Ix); };
+  ByteMap Split = byteMap([&](uint8_t N) { return T.Split[In(N)]; });
+  auto [K, I] = nibbles(B, nibbleMap(X, V, Split));
+  Value *J = B.CreateXor(I, K);
+  Value *Ak = Look(AOverT, K);
+  Value *Iak = B.CreateXor(Look(InvT, I), Ak), *Jak = B.CreateXor(Look(InvT, J), Ak);
+  Value *Io = B.CreateXor(Look(InvT, Iak), J), *Jo = B.CreateXor(Look(InvT, Jak), I);
+  auto OutT = [&](uint8_t S) {
+    return bytes16(B, [&](unsigned N) { return Out.linear(gfMulByte(S, gfPowByte(T.F[N], 254))); });
+  };
+  Value *R = B.CreateXor(Look(OutT(T.U), Io), Look(OutT(T.W), Jo));
+  // the constant stays outside the tables: an infinite index makes pshufb return 0
+  return B.CreateXor(R, splatOf(R, Out.C));
+}
+
+// Out(inverse(In(v))) on 16 bytes (<16 x i8>), inverse in the AES field with 0 -> 0.
+//  * SSSE3: vpermInverse. An aesenclast form is not used: measured on Ivy Bridge it gave at
+//    most 7% more throughput and 9% more latency.
+//  * else: the Boyar-Peralta circuit of the AES lowering, both maps on its bit planes.
+Value *gfInvMap(Ctx &X, Value *V, const ByteMap &In, const ByteMap &Out) {
+  IRBuilder<> &B = X.B;
+  if (mayUse(X, "ssse3"))
+    return vpermInverse(X, V, In, Out);
+  // the circuit gives Aff(inverse(v)) with Aff(y) = L(y) + 0x63: undo Aff, then apply Out
+  ByteMap Post = byteMap([&](uint8_t S) { return Out(aesLinearInverse(S ^ 0x63)); });
+  if (OptDbgSm4Mut == 4)
+    Post.C = 0;
+  return bitsAs(B, sboxBP(B, bitsAs(B, V, 64), 0, In.Col, In.C, Post.Col, Post.C), 8);
+}
+
 // ---- GFNI ----------------------------------------------------------------------
 // GF(2^8) product of bytes modulo x^8+x^4+x^3+x+1: Horner over the bits of b.
 Value *gfMul(IRBuilder<> &B, Value *A, Value *Bv) {
@@ -202,10 +393,34 @@ Value *gfMul(IRBuilder<> &B, Value *A, Value *Bv) {
   return R;
 }
 
+// The affine transform of 16 bytes by two pshufb lookups per quadword, whose tables are
+// computed from the transposed matrix (byte j of a quadword of Columns = column j). For a
+// constant matrix the tables fold to constants, and equal matrices in both quadwords leave
+// two pshufb; with a variable matrix this would be longer than the column loop.
+Value *affineByTables(Ctx &X, Value *XV, Value *Columns, unsigned Imm) {
+  IRBuilder<> &B = X.B;
+  auto [Lo, Hi] = nibbles(B, XV);
+  Value *Half[2];
+  for (unsigned Q = 0; Q < 2; ++Q) {
+    Value *T[2] = {splatOf(XV, Imm), Constant::getNullValue(XV->getType())};
+    for (unsigned J = 0; J < 8; ++J) {
+      unsigned At = 8 * (OptDbgSm4Mut == 3 ? 0 : Q) + J;
+      Value *Col = B.CreateShuffleVector(Columns, SmallVector<int, 16>(16, At));
+      Value *Has = bytes16(B, [&](unsigned N) { return (N >> (J & 3) & 1) ? 0xff : 0; });
+      T[J / 4] = B.CreateXor(T[J / 4], B.CreateAnd(Col, Has));
+    }
+    Half[Q] = B.CreateXor(pshufb128(X, T[0], Lo), pshufb128(X, T[1], Hi));
+  }
+  return B.CreateShuffleVector(Half[0], Half[1], {0, 1, 2, 3, 4, 5, 6, 7, 24, 25, 26, 27, 28, 29, 30, 31});
+}
+
 // Affine transform over GF(2) with the 8 x 8 matrix of each 64-bit lane: bit i of an output
 // byte is parity(matrix byte 7-i & x) ^ imm bit i. It is evaluated by columns: the matrix is
 // transposed once (constant matrices fold away) and column j is added where bit j of x is set.
-Value *gfAffine(IRBuilder<> &B, Value *XV, Value *Matrix, unsigned Imm) {
+// Whether the matrix is constant is only known after inlining: both forms are emitted, selected
+// by llvm.is.constant, and the optimizer keeps one.
+Value *gfAffine(Ctx &X, Value *XV, Value *Matrix, unsigned Imm) {
+  IRBuilder<> &B = X.B;
   unsigned N = nelts(XV);
   Type *BT = XV->getType();
   Value *M = bitsAs(B, Matrix, 8);
@@ -221,6 +436,12 @@ Value *gfAffine(IRBuilder<> &B, Value *XV, Value *Matrix, unsigned Imm) {
   Swap(14, 0x0000CCCC0000CCCCull);
   Swap(28, 0x00000000F0F0F0F0ull);
   Value *Tb = bitsAs(B, T, 8);
+  Value *Known = nullptr, *Fast = nullptr;
+  if (mayUse(X, "ssse3") && !X.CI.getFunction()->hasOptNone()) {
+    Value *Q = bitsAs(B, Matrix, 64);
+    Known = B.CreateIntrinsic(Intrinsic::is_constant, {Q->getType()}, {Q});
+    Fast = chunked(B, {XV, Tb}, 128, [&](ArrayRef<Value *> P) { return affineByTables(X, P[0], P[1], Imm); });
+  }
   Value *R = splatOf(XV, Imm);
   for (unsigned J = 0; J < 8; ++J) {
     SmallVector<int, 32> Bc;
@@ -231,35 +452,7 @@ Value *gfAffine(IRBuilder<> &B, Value *XV, Value *Matrix, unsigned Imm) {
     Value *Set = B.CreateSExt(B.CreateICmpEQ(B.CreateAnd(XV, Bit), Bit), BT);
     R = B.CreateXor(R, B.CreateAnd(Set, Col));
   }
-  return R;
-}
-
-// Was the calling function compiled with AES-NI, and does the target have it? (The backend
-// selects aesenclast only in a function with the feature.)
-bool mayUseAes(Ctx &X) {
-  if (!X.T.has("aes") || genericOnly())
-    return false;
-  SmallVector<StringRef, 32> F;
-  X.CI.getFunction()->getFnAttribute("target-features").getValueAsString().split(F, ',');
-  return llvm::is_contained(F, "+aes");
-}
-
-// Multiplicative inverse in GF(2^8) (0 -> 0) of 16 bytes: the inverse AES affine map of the
-// AES S-box (aesenclast after undoing ShiftRows where AES-NI may be used, else the
-// Boyar-Peralta circuit).
-Value *gfInv16(Ctx &X, Value *V) {
-  IRBuilder<> &B = X.B;
-  Value *Q = bitsAs(B, V, 64), *S;
-  if (mayUseAes(X)) {
-    int Fwd[16], Inv[16];
-    shiftRowsMask(true, Fwd);
-    for (int I = 0; I < 16; ++I)
-      Inv[Fwd[I]] = I;
-    Value *In = bytePerm(B, Q, Inv);
-    S = callX86(X, Intrinsic::x86_aesni_aesenclast, {In, Constant::getNullValue(In->getType())});
-  } else
-    S = sboxBP(B, Q, 0);
-  return bitsAs(B, affine16(B, S, false), 8);
+  return Known ? B.CreateSelect(Known, Fast, R) : R;
 }
 
 enum class GfOp { Mul, Affine, AffineInv };
@@ -270,7 +463,7 @@ Value *lowerGfni(Ctx &X, GfOp Op) {
   if (Op != GfOp::Mul && !constImm(X, 2, "immediate", Imm))
     return nullptr;
   Value *A = bitsAs(B, X.arg(0), 8), *Bv = bitsAs(B, X.arg(1), 8);
-  // The inverse works on 16 bytes at a time (aesenclast and the S-box circuit).
+  // The inverse works on 16 bytes at a time (pshufb tables and the S-box circuit).
   unsigned Width = Op == GfOp::AffineInv ? 128 : intWidth(X);
   Value *R = chunked(B, {A, Bv}, Width, [&](ArrayRef<Value *> P) -> Value * {
     Value *In = P[0];
@@ -279,8 +472,8 @@ Value *lowerGfni(Ctx &X, GfOp Op) {
     if (Op == GfOp::Mul)
       return gfMul(B, In, P[1]);
     if (Op == GfOp::AffineInv)
-      In = gfInv16(X, In);
-    return gfAffine(B, In, P[1], Imm & 0xff);
+      In = gfInvMap(X, In, identityMap(), identityMap());
+    return gfAffine(X, In, P[1], Imm & 0xff);
   });
   return B.CreateBitCast(R, X.CI.getType());
 }
@@ -575,41 +768,49 @@ Value *lowerSm3Rnds2(Ctx &X) {
   return B.CreateBitCast(mk4(B, A, Bb, E, F), X.CI.getType());
 }
 
-// The SM4 S-box on the four bytes of a word: affine, inverse in the AES field (which is
-// isomorphic to SM4's), affine. The two matrices and constants follow from the S-box of
-// GB/T 32907 and an isomorphism of the two fields; the tests compare all 256 inputs.
-Value *sm4Sub(Ctx &X, Value *Word) {
-  IRBuilder<> &B = X.B;
-  Value *V = B.CreateVectorSplat(4, Word);
-  V = bitsAs(B, V, 8);
-  Value *M1 = B.CreateVectorSplat(2, B.getInt64(0x4C287DB91A22505Dull));
-  Value *M2 = B.CreateVectorSplat(2, B.getInt64(0xF3AB34A974A6B589ull));
-  V = gfInv16(X, gfAffine(B, V, M1, 0x3e));
-  V = gfAffine(B, V, M2, 0xd3);
-  return lane(B, bitsAs(B, V, 32), 0);
+// The SM4 S-box on 16 bytes: affine, inverse in the AES field (which is isomorphic to SM4's),
+// affine. The two matrices and constants follow from the S-box of GB/T 32907 and an
+// isomorphism of the two fields; the tests compare all 256 inputs.
+Value *sm4Sbox(Ctx &X, Value *V) {
+  return gfInvMap(X, V, gfniMap(0x4C287DB91A22505Dull, 0x3e), gfniMap(0xF3AB34A974A6B589ull, 0xd3));
 }
 
 // Four rounds of the key schedule (Key) or of the cipher in every 128-bit lane:
-// x[i + 4] = x[i] ^ L(S(x[i+1] ^ x[i+2] ^ x[i+3] ^ k[i])).
+// x[i + 4] = x[i] ^ L(S(x[i+1] ^ x[i+2] ^ x[i+3] ^ k[i])). The lanes (1, 2 or 4 blocks) run
+// side by side: element l of a vector W[i] is word i of lane l mod Lanes, so one S-box
+// evaluation serves all of them.
 Value *lowerSm4(Ctx &X, bool Key) {
   IRBuilder<> &B = X.B;
   Value *A = bitsAs(B, X.arg(0), 32), *K = bitsAs(B, X.arg(1), 32);
-  Value *R = chunked(B, {A, K}, 128, [&](ArrayRef<Value *> P) -> Value * {
-    Value *W[8];
-    for (unsigned I = 0; I < 4; ++I)
-      W[I] = lane(B, P[0], I);
-    for (unsigned I = 0; I < 4; ++I) {
-      Value *T = B.CreateXor(B.CreateXor(W[I + 1], W[I + 2]), B.CreateXor(W[I + 3], lane(B, P[1], I)));
-      T = sm4Sub(X, T);
-      Value *L = T;
-      if (Key)
-        L = B.CreateXor(L, B.CreateXor(rotl32(B, T, OptDbgIntMut == 123 ? 14 : 13), rotl32(B, T, 23)));
-      else
-        for (unsigned N : {OptDbgIntMut == 123 ? 3u : 2u, 10u, 18u, 24u})
-          L = B.CreateXor(L, rotl32(B, T, N));
-      W[I + 4] = B.CreateXor(W[I], L);
+  unsigned Lanes = nelts(A) / 4;
+  auto Word = [&](Value *V, unsigned I) {
+    SmallVector<int, 4> M;
+    for (unsigned L = 0; L < 4; ++L)
+      M.push_back(4 * (L % Lanes) + I);
+    return B.CreateShuffleVector(V, M);
+  };
+  Value *W[8];
+  for (unsigned I = 0; I < 4; ++I)
+    W[I] = Word(A, I);
+  if (OptDbgIntMut == 129)
+    W[1] = leakElement(B, W[1], Word(K, 0));
+  for (unsigned I = 0; I < 4; ++I) {
+    Value *T = B.CreateXor(B.CreateXor(W[I + 1], W[I + 2]), B.CreateXor(W[I + 3], Word(K, I)));
+    T = bitsAs(B, sm4Sbox(X, bitsAs(B, T, 8)), 32);
+    Value *L;
+    if (Key)
+      L = B.CreateXor(T, B.CreateXor(rotlV(B, T, OptDbgIntMut == 123 ? 14 : 13), rotlV(B, T, 23)));
+    else {
+      // T ^ rol2 ^ rol10 ^ rol18 ^ rol24: byte rotates are shuffles, one rotate by 2 bits
+      Value *Y = B.CreateXor(T, B.CreateXor(rotlV(B, T, 8), rotlV(B, T, 16)));
+      L = B.CreateXor(B.CreateXor(T, rotlV(B, T, 24)), rotlV(B, Y, OptDbgIntMut == 123 ? 3 : 2));
     }
-    return mk4(B, W[7], W[6], W[5], W[4]);
-  });
-  return B.CreateBitCast(R, X.CI.getType());
+    W[I + 4] = B.CreateXor(W[I], L);
+  }
+  Value *All = concat128(B, {W[4], W[5], W[6], W[7]});
+  SmallVector<int, 16> Back;
+  for (unsigned L = 0; L < Lanes; ++L)
+    for (unsigned I = 0; I < 4; ++I)
+      Back.push_back(4 * I + L);
+  return B.CreateBitCast(B.CreateShuffleVector(All, Back), X.CI.getType());
 }

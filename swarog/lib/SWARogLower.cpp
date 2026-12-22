@@ -2720,7 +2720,10 @@ Value *invMixColumns(IRBuilder<> &B, Value *A) {
 // XNOR is XOR with the constant 0x0101.. The tests compare the result with the
 // hardware instruction for all 256 inputs (aesenclast / aesdeclast, zero key) and
 // with random blocks; the S-box is also checked against its definition.
-Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
+// With InCol / OutCol the circuit also applies an affine map (columns and constant) to its
+// input and to its output, on the bit planes (the SM4 and GFNI lowerings).
+Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut, const uint8_t *InCol = nullptr, uint8_t InC = 0,
+              const uint8_t *OutCol = nullptr, uint8_t OutC = 0) {
   LLVMContext &C = B.getContext();
   Constant *One = splat2(C, 0x0101010101010101ull);
   auto X = [&](Value *A, Value *Bv) { return B.CreateXor(A, Bv); };
@@ -2729,6 +2732,21 @@ Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
   Value *U[8]; // U[0] is the MSB (bit 7)
   for (int I = 0; I < 8; ++I)
     U[I] = B.CreateAnd(B.CreateLShr(Vin, splat2(C, 7 - I)), One);
+  // bit i of the mapped byte = XOR of the planes j whose column j has bit i
+  auto Mapped = [&](Value *const Plane[8], const uint8_t *Col, uint8_t K, int Bit) {
+    Value *R = (K >> Bit & 1) ? One : Constant::getNullValue(Vin->getType());
+    for (int J = 0; J < 8; ++J)
+      if (Col[J] >> Bit & 1)
+        R = X(R, Plane[J]);
+    return R;
+  };
+  if (InCol) {
+    Value *Plane[8];
+    for (int J = 0; J < 8; ++J)
+      Plane[J] = U[7 - J];
+    for (int I = 0; I < 8; ++I)
+      U[7 - I] = Mapped(Plane, InCol, InC, I);
+  }
   Value *U0 = U[0], *U1 = U[1], *U2 = U[2], *U3 = U[3], *U4 = U[4], *U5 = U[5], *U6 = U[6], *U7 = U[7];
   // top linear layer
   Value *T1 = X(U0, U3), *T2 = X(U0, U5), *T3 = X(U0, U6), *T4 = X(U3, U5), *T5 = X(U4, U6);
@@ -2768,6 +2786,14 @@ Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
   S[5] = X(L25, L29);
   S[6] = N(L13, L27);
   S[7] = N(L6, L23);
+  if (OutCol) {
+    Value *Plane[8], *Out[8];
+    for (int J = 0; J < 8; ++J)
+      Plane[J] = S[7 - J];
+    for (int I = 0; I < 8; ++I)
+      Out[7 - I] = Mapped(Plane, OutCol, OutC, I);
+    std::copy(Out, Out + 8, S);
+  }
   Value *R = Constant::getNullValue(Vin->getType());
   for (int I = 0; I < 8; ++I)
     R = B.CreateOr(R, B.CreateShl(S[I], splat2(C, 7 - I)));
@@ -3177,6 +3203,9 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
     for (BasicBlock &BB : F)
       for (Instruction &I : BB) {
         if (Taint.count(&I) || I.getType()->isVoidTy())
+          continue;
+        // whether a value is a compile-time constant says nothing about it at run time
+        if (auto *II = dyn_cast<IntrinsicInst>(&I); II && II->getIntrinsicID() == Intrinsic::is_constant)
           continue;
         for (Value *Op : I.operands())
           if (Taint.count(Op)) {
