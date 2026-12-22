@@ -518,12 +518,18 @@ def main():
         pch = precompiled(clang, a.work)
 
         def check(n):
+            # a feature may depend on the immediate (compare predicates above 7 need AVX), so a
+            # spread of the immediates is compiled, not only the first
             e = entries[n]
-            for _ in range(8):
-                msgs = compile_one(clang, pch, common.wrapper("w", e, e.get("imms", [[]])[0]))
-                if not msgs or not adjust(e, msgs):
-                    return msgs[0] if msgs else None
-            return "does not converge"
+            imms = e.get("imms", [[]])
+            for k in sorted({0, len(imms) - 1, len(imms) // 2, min(len(imms) - 1, 8), min(len(imms) - 1, 31)}):
+                for _ in range(8):
+                    msgs = compile_one(clang, pch, common.wrapper("w", e, imms[k]))
+                    if not msgs or not adjust(e, msgs):
+                        break
+                if msgs:
+                    return msgs[0]
+            return None
 
         with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
             for n, why in zip(names, list(pool.map(check, names))):
