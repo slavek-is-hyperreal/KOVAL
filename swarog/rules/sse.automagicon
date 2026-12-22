@@ -19,7 +19,7 @@
       "match": { "exact": ["llvm.x86.ssse3.pshuf.b.128"] },
       "requires": "ssse3", "action": "lower",
       "replace": { "function": "lowerPshufb128" },
-      "oracle": ["equiv/avx2"] },
+      "oracle": ["equiv/avx2", "ct"], "constant_time": true },
     { "id": "ssse3.phadd", "layer": "ir",
       "match": { "exact": ["llvm.x86.ssse3.phadd.w.128", "llvm.x86.ssse3.phadd.d.128"] },
       "requires": "ssse3", "action": "lower",
