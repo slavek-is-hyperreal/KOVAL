@@ -14,6 +14,9 @@ files = subprocess.check_output(["git", "ls-files", "*.md"], cwd=root, text=True
 link = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|!\[[^\]]*\]\(([^)\s]+)\)")
 bad = 0
 for f in filter(None, files):
+    # Blog posts use site URLs; site/blog/blog.mjs checks their links.
+    if f.startswith("site/blog/posts/"):
+        continue
     path = os.path.join(root, f)
     try:
         text = open(path, encoding="utf-8").read()

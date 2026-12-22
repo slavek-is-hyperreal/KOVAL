@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pięć szybszych zamienników brakujących instrukcji - KOVAL</title>
+<meta name="description" content="Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/">KOVAL</a>
+  <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-22-faster-replacements/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<h1>Pięć szybszych zamienników brakujących instrukcji</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 grudnia 2026</time></p>
+<article class="post-body">
+<p>SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Wszystkie są w gałęzi <code>main</code>. Wydania jeszcze nie ma.</p>
+<h2>Pięć kroków</h2>
+<ol>
+<li>Zaokrąglanie i konwersje liczb połówkowej precyzji nie wywołują już funkcji bibliotecznych na procesorach bez SSE4.1 lub F16C. Kod SSE2 jest wstawiany w miejscu.</li>
+<li>Konwersja z połówkowej precyzji do float to teraz jedno mnożenie: 4,5 ns zamiast 5,7 ns na 8 wartości. Dwie inne operacje 256-bitowe zajmują po dwie instrukcje SSE2.</li>
+<li><code>vpermd</code> i <code>vpermps</code> na procesorach z samym AVX: dziewięć instrukcji zamiast przechodzenia przez stos.</li>
+<li><code>pclmulqdq</code>, używana w kryptografii, bez rozszerzenia PCLMUL: zwykłe mnożenia całkowite zamiast pętli o 64 krokach, bez skoków i tablic, według metody z biblioteki BearSSL.</li>
+<li>Mnożenie z dodawaniem i jednym zaokrągleniem (FMA) na liczbach float: krótka ścieżka dla prawie wszystkich danych, wolna i dokładna tylko w rzadkich przypadkach.</li>
+</ol>
+<p>Wszystkie czasy zmierzono na jednym procesorze Ivy Bridge i5-3450 z LLVM 19. Wiersze dla Core 2 to kod zbudowany pod ten procesor i uruchomiony na i5, a nie pomiar prawdziwego Core 2.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Operacja, ns na instrukcję</th><th>Zbudowane pod</th><th>Przed</th><th>Po</th></tr>
+<tr><td><code>vpermd</code>, 256 bitów</td><td>Ivy Bridge</td><td>3,72</td><td>1,91</td></tr>
+<tr><td><code>psadbw</code>, 256 bitów</td><td>Core 2</td><td>6,16</td><td>0,97</td></tr>
+<tr><td><code>pclmulqdq</code>, niezależne iloczyny</td><td>Core 2</td><td>90,5</td><td>21,4</td></tr>
+<tr><td>FMA na float, 256 bitów</td><td>Core 2</td><td>27,3</td><td>12,8</td></tr>
+</table></div>
+<p>Nowe FMA ma też najgorszy przypadek. Gdy każdy wynik jest liczbą zdenormalizowaną, potrafi być do 7% wolniejsze niż przedtem.</p>
+<h2>Jak sprawdzana jest dokładność</h2>
+<p>Programy testowe wykonują zamiennik i prawdziwą instrukcję na tych samych danych i porównują bity. Gdy danych wejściowych jest dość mało, sprawdzany jest każdy przypadek: wszystkie 65 536 wartości połówkowej precyzji w 8 trybach obliczeń i wszystkie układy indeksów <code>vpermd</code>. Celowo zepsute wersje muszą wywrócić testy.</p>
+<p>Są też granice. Flagi wyjątków nie są odtwarzane. FMA jest dokładne w domyślnym trybie zaokrąglania, do najbliższej wartości. Pozostałe tryby zaokrąglania i ustawienie traktujące liczby zdenormalizowane jak zera nie są objęte tą gwarancją.</p>
+<h2>Gdzie nic nie przyspieszyło</h2>
+<p>Testem był model Microsoftu BitNet b1.58 2B-4T, generowanie 32 tokenów, pięć przeplatanych serii.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Wersja, tokeny na sekundę (mediana)</th><th>Przed</th><th>Po</th></tr>
+<tr><td>dokładne FMA</td><td>1,92 (od 1,85 do 1,93)</td><td>1,88 (od 1,86 do 1,90)</td></tr>
+<tr><td>opcja <code>fma-unfused</code></td><td>10,62 (od 10,32 do 11,71)</td><td>12,39 (od 11,43 do 12,52)</td></tr>
+</table></div>
+<p>Zysk w drugim wierszu nie pochodzi ze zmian w FMA. Daje go zmiana 256-bitowej instrukcji <code>pmaddwd</code> z kroku 2.</p>
+<p>Opcja <code>fma-unfused</code> zaokrągla dwa razy zamiast raz, więc jej wyniki różnią się od wyników procesora z FMA. Trzeba ją włączyć ręcznie. Przy dokładnych obliczeniach model nie przyspieszył, choć zmienione funkcje mierzone osobno są od 1,6 do 1,7 raza szybsze. Przyczyna nie jest jeszcze znana.</p>
+<p>Pełne tabele są w pliku <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md">fast-lowerings.md</a>.</p>
+</article>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a href="/pl/blog/feed.xml">Kanał Atom</a></p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+</body>
+</html>

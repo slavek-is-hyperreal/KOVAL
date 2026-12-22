@@ -25,3 +25,14 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .projects { font-size: .9rem; color: var(--dim); border-bottom: 1px solid var(--line); padding-bottom: .6rem; margin-bottom: 1.2rem; }
 .projects a { margin-left: .9rem; color: var(--accent); text-decoration: none; }
 .projects a[aria-current] { text-decoration: underline; }
+.post-item { border-bottom: 1px solid var(--line); padding: .25rem 0 .75rem; }
+.post-item h2 { margin: 1.5rem 0 .25rem; }
+.post-item h2 a { color: var(--accent); text-decoration: none; }
+.post-item h2 a:hover { text-decoration: underline; }
+.byline, .crumbs { color: var(--dim); font-size: .92rem; margin: .25rem 0; }
+.crumbs { margin-top: 2rem; }
+.crumbs + h1 { margin-top: .5rem; }
+.post-body code, .post-item p { overflow-wrap: anywhere; }
+.post-body pre code { overflow-wrap: normal; }
+.post-links { margin-top: 2.5rem; }
+.table-scroll { overflow-x: auto; }

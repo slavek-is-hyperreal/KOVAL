@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="pl">
+<id>tag:koval.slavekm.pl,2026-12-22:blog/pl</id>
+<title>KOVAL: blog deweloperski</title>
+<subtitle>Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.</subtitle>
+<link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/pl/blog/feed.xml"/>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/"/>
+<updated>2026-12-22T08:08:00+01:00</updated>
+<author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-koval-and-swarog</id>
+<title>Czym są KOVAL i SWARog i po co powstały</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-22-koval-and-swarog/"/>
+<published>2026-12-22T08:08:00+01:00</published>
+<updated>2026-12-22T08:08:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<summary>Serwer, który buduje program pod maszynę, na której ma działać, oraz przebieg kompilatora zastępujący instrukcje, których starszy procesor nie ma.</summary>
+<content type="html">&lt;p&gt;Gotowe wydanie programu zwykle musi działać na wielu komputerach. Korzysta więc tylko z tego, co mają wszystkie. Nowszy procesor albo większa pamięć podręczna pozostają częściowo niewykorzystane. Pomaga kompilacja na docelowym komputerze, ale wtedy to on musi wykonać całe budowanie.&lt;/p&gt;
+&lt;h2&gt;KOVAL&lt;/h2&gt;
+&lt;p&gt;KOVAL to serwer budujący programy. Na docelowej maszynie uruchamia się mały program pomiarowy. Opisuje on możliwości procesora, pamięci podręczne, pamięć, dyski i kartę graficzną. Serwer zamienia ten opis na flagi kompilatora, pobiera źródła i buduje program. Każde budowanie działa w osobnej mikromaszynie Firecracker bez sieci. Wynik wraca na docelową maszynę. Obsługiwane są projekty w Ruście oraz w C i C++ (CMake, autotools, zwykły Makefile). Gotowy wynik może zostać podpisany dwoma algorytmami postkwantowymi (ML-DSA-87 i SLH-DSA), a polecenie &lt;code&gt;koval verify&lt;/code&gt; sprawdza podpisy.&lt;/p&gt;
+&lt;p&gt;Przykład z pomiaru to llama.cpp b13418 na procesorze Intel Core i5-3450, uruchomiony przez &lt;code&gt;llama-bench -t 4&lt;/code&gt; na trójkowym modelu 1,5B. Oficjalny plik z wydania dla tego procesora przetwarzał około 9,1 tokenu na sekundę przy wczytywaniu promptu i 6,5 przy generowaniu. Wersja zbudowana przez KOVAL osiągała około 21,9 i 13,3. Na czterech promptach dała wynik identyczny co do bajtu. Zysk pochodzi głównie z nowszego kompilatora (GCC 14.2 zamiast 11.4), a nie ze specjalnych instrukcji procesora. Szczegóły są w &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-llama-cpp-2026-12.md&quot;&gt;opisie pomiaru&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;SWARog&lt;/h2&gt;
+&lt;p&gt;Część kodu ma szybką ścieżkę tylko dla nowszych instrukcji, na przykład AVX2. Na starszym procesorze taki program kończy się błędem albo korzysta z wolnego kodu zastępczego. SWARog to przebieg w kompilatorze LLVM. Zastępuje każdą brakującą instrukcję ciągiem instrukcji, które procesor potrafi wykonać. Źródła projektu zostają bez zmian. Gdy SWARog nie ma zamiennika, kończy pracę błędem. KOVAL może go użyć w projektach w C, C++ i Ruście, których build nie pasuje do docelowego procesora.&lt;/p&gt;
+&lt;p&gt;Zamiennik jest porównywany z prawdziwą instrukcją. Ten sam program testowy działa raz z oryginalnymi instrukcjami w emulatorze Intela (SDE), a raz w wersji dla starszego procesora. Wyniki muszą być identyczne. Testy przechodzą z LLVM 18, 19 i 23.&lt;/p&gt;
+&lt;p&gt;Był też test na prawdziwym starym sprzęcie: Celeron M 900 MHz z rodziny Pentium M, bez SSE3. Uruchomiono na nim 84 pliki testowe (28 programów, każdy zbudowany trzema wersjami LLVM). Wszystkie dały wyniki identyczne co do bajtu z zapisanymi w emulatorze. Test wykonano 20 grudnia na wcześniejszym stanie kodu i nie mierzył szybkości.&lt;/p&gt;
+&lt;h2&gt;Ograniczenia i stan prac&lt;/h2&gt;
+&lt;p&gt;SWARog obsługuje tylko x86. AVX-512 jest pokryte częściowo. Nie widzi ręcznie pisanego asemblera. Kod zastępczy bywa wyraźnie wolniejszy od oryginalnej instrukcji.&lt;/p&gt;
+&lt;p&gt;KOVAL nie ma jeszcze żadnego wydania i nie działa jako publiczna usługa. Źródła są w &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;repozytorium&lt;/a&gt; na licencji MIT. Nowe zmiany trafiają najpierw do gałęzi &lt;code&gt;dev&lt;/code&gt;.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-faster-replacements</id>
+<title>Pięć szybszych zamienników brakujących instrukcji</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/"/>
+<published>2026-12-22T08:07:00+01:00</published>
+<updated>2026-12-22T08:07:00+01:00</updated>
+<category term="swarog"/>
+<category term="performance"/>
+<summary>Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.</summary>
+<content type="html">&lt;p&gt;SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Wszystkie są w gałęzi &lt;code&gt;main&lt;/code&gt;. Wydania jeszcze nie ma.&lt;/p&gt;
+&lt;h2&gt;Pięć kroków&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Zaokrąglanie i konwersje liczb połówkowej precyzji nie wywołują już funkcji bibliotecznych na procesorach bez SSE4.1 lub F16C. Kod SSE2 jest wstawiany w miejscu.&lt;/li&gt;
+&lt;li&gt;Konwersja z połówkowej precyzji do float to teraz jedno mnożenie: 4,5 ns zamiast 5,7 ns na 8 wartości. Dwie inne operacje 256-bitowe zajmują po dwie instrukcje SSE2.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;vpermd&lt;/code&gt; i &lt;code&gt;vpermps&lt;/code&gt; na procesorach z samym AVX: dziewięć instrukcji zamiast przechodzenia przez stos.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;pclmulqdq&lt;/code&gt;, używana w kryptografii, bez rozszerzenia PCLMUL: zwykłe mnożenia całkowite zamiast pętli o 64 krokach, bez skoków i tablic, według metody z biblioteki BearSSL.&lt;/li&gt;
+&lt;li&gt;Mnożenie z dodawaniem i jednym zaokrągleniem (FMA) na liczbach float: krótka ścieżka dla prawie wszystkich danych, wolna i dokładna tylko w rzadkich przypadkach.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;Wszystkie czasy zmierzono na jednym procesorze Ivy Bridge i5-3450 z LLVM 19. Wiersze dla Core 2 to kod zbudowany pod ten procesor i uruchomiony na i5, a nie pomiar prawdziwego Core 2.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Operacja, ns na instrukcję&lt;/th&gt;&lt;th&gt;Zbudowane pod&lt;/th&gt;&lt;th&gt;Przed&lt;/th&gt;&lt;th&gt;Po&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;vpermd&lt;/code&gt;, 256 bitów&lt;/td&gt;&lt;td&gt;Ivy Bridge&lt;/td&gt;&lt;td&gt;3,72&lt;/td&gt;&lt;td&gt;1,91&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;psadbw&lt;/code&gt;, 256 bitów&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;6,16&lt;/td&gt;&lt;td&gt;0,97&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;pclmulqdq&lt;/code&gt;, niezależne iloczyny&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;90,5&lt;/td&gt;&lt;td&gt;21,4&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;FMA na float, 256 bitów&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;27,3&lt;/td&gt;&lt;td&gt;12,8&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;Nowe FMA ma też najgorszy przypadek. Gdy każdy wynik jest liczbą zdenormalizowaną, potrafi być do 7% wolniejsze niż przedtem.&lt;/p&gt;
+&lt;h2&gt;Jak sprawdzana jest dokładność&lt;/h2&gt;
+&lt;p&gt;Programy testowe wykonują zamiennik i prawdziwą instrukcję na tych samych danych i porównują bity. Gdy danych wejściowych jest dość mało, sprawdzany jest każdy przypadek: wszystkie 65 536 wartości połówkowej precyzji w 8 trybach obliczeń i wszystkie układy indeksów &lt;code&gt;vpermd&lt;/code&gt;. Celowo zepsute wersje muszą wywrócić testy.&lt;/p&gt;
+&lt;p&gt;Są też granice. Flagi wyjątków nie są odtwarzane. FMA jest dokładne w domyślnym trybie zaokrąglania, do najbliższej wartości. Pozostałe tryby zaokrąglania i ustawienie traktujące liczby zdenormalizowane jak zera nie są objęte tą gwarancją.&lt;/p&gt;
+&lt;h2&gt;Gdzie nic nie przyspieszyło&lt;/h2&gt;
+&lt;p&gt;Testem był model Microsoftu BitNet b1.58 2B-4T, generowanie 32 tokenów, pięć przeplatanych serii.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Wersja, tokeny na sekundę (mediana)&lt;/th&gt;&lt;th&gt;Przed&lt;/th&gt;&lt;th&gt;Po&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;dokładne FMA&lt;/td&gt;&lt;td&gt;1,92 (od 1,85 do 1,93)&lt;/td&gt;&lt;td&gt;1,88 (od 1,86 do 1,90)&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;opcja &lt;code&gt;fma-unfused&lt;/code&gt;&lt;/td&gt;&lt;td&gt;10,62 (od 10,32 do 11,71)&lt;/td&gt;&lt;td&gt;12,39 (od 11,43 do 12,52)&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;Zysk w drugim wierszu nie pochodzi ze zmian w FMA. Daje go zmiana 256-bitowej instrukcji &lt;code&gt;pmaddwd&lt;/code&gt; z kroku 2.&lt;/p&gt;
+&lt;p&gt;Opcja &lt;code&gt;fma-unfused&lt;/code&gt; zaokrągla dwa razy zamiast raz, więc jej wyniki różnią się od wyników procesora z FMA. Trzeba ją włączyć ręcznie. Przy dokładnych obliczeniach model nie przyspieszył, choć zmienione funkcje mierzone osobno są od 1,6 do 1,7 raza szybsze. Przyczyna nie jest jeszcze znana.&lt;/p&gt;
+&lt;p&gt;Pełne tabele są w pliku &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md&quot;&gt;fast-lowerings.md&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-packed-data-bigger-cache</id>
+<title>Upakowane dane jako większy cache: co pokazał pomiar</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-22-packed-data-bigger-cache/"/>
+<published>2026-12-22T08:06:00+01:00</published>
+<updated>2026-12-22T08:06:00+01:00</updated>
+<category term="performance"/>
+<category term="cache"/>
+<category term="research"/>
+<summary>Liczby zapisane na mniejszej liczbie bitów łatwiej mieszczą się w pamięci podręcznej. Czasem to pomaga, a zwykłe kafelkowanie pętli daje dużą część tego samego efektu.</summary>
+<content type="html">&lt;p&gt;Wiele programów trzyma małe liczby w 32-bitowych zmiennych. Można je zapisać na 8, 10 lub 16 bitach i dodać wspólną wartość bazową dla każdego bloku 1024 liczb. Wtedy w tej samej pamięci podręcznej mieści się ich od dwóch do czterech razy więcej. Pytanie brzmiało, czy obliczenia będą od tego szybsze. To eksperyment: w KOVAL ani w SWARogu nie ma takiego kodu. Sam pomysł jest stary. Badacze baz danych opisali go w 2006 roku, a później mierzyły go między innymi projekty takie jak FastLanes.&lt;/p&gt;
+&lt;h2&gt;Warunki&lt;/h2&gt;
+&lt;p&gt;Jeden procesor Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3). Liczono sumy i iloczyny skalarne na wygenerowanych danych, które zawsze mieszczą się w swojej szerokości. Każdy wynik porównano z wynikiem na danych nieupakowanych i żaden się nie różnił.&lt;/p&gt;
+&lt;h2&gt;Co pomogło&lt;/h2&gt;
+&lt;p&gt;Liczenie bezpośrednio na wąskich wartościach, w jednym przejściu po danych w L3 albo w RAM, było od 1,55 do 4,3 raza szybsze od szybszej wersji bez pakowania. Wyniki wielowątkowe w RAM wyglądają lepiej, niż powinny, bo kod bez pakowania zwalnia przy czterech wątkach.&lt;/p&gt;
+&lt;p&gt;Drugi wariant, czyli rozpakowanie do 32 bitów i te same działania co wcześniej, byłby wygodniejszy w użyciu. W L3 był na ogół wolniejszy od szybszej wersji bez pakowania: osiągał od 0,3 do 0,84 jej szybkości. Wobec tych samych 32-bitowych działań na danych nieupakowanych doszedł najwyżej do 1,07. W RAM przy czterech wątkach był od 1,88 do 3,4 raza szybszy, a przy jednym różnie: od 0,76 do 1,86.&lt;/p&gt;
+&lt;h2&gt;Kafelkowanie pętli&lt;/h2&gt;
+&lt;p&gt;Kafelkowanie polega na tym, że program bierze porcję mieszczącą się w pamięci podręcznej, wykonuje na niej kilka przejść i dopiero potem idzie dalej. Nie wymaga pakowania. Tabela pokazuje pierwszy wariant, czyli liczenie na wąskich wartościach, dla 12 MB danych przed pakowaniem, 16 przejść, 3 wątki, AVX.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Szerokość&lt;/th&gt;&lt;th&gt;Pętli nie da się kafelkować&lt;/th&gt;&lt;th&gt;Wobec kafelkowanych danych bez pakowania&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;8 bitów&lt;/td&gt;&lt;td&gt;8,9 raza szybciej&lt;/td&gt;&lt;td&gt;3,3 raza szybciej&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;10 bitów&lt;/td&gt;&lt;td&gt;3,6 raza szybciej&lt;/td&gt;&lt;td&gt;1,17 raza szybciej&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;16 bitów&lt;/td&gt;&lt;td&gt;4,4 raza szybciej&lt;/td&gt;&lt;td&gt;2,05 raza szybciej&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;Duże liczby dotyczą więc pętli, których nie da się kafelkować, na przykład gdy każde przejście potrzebuje wyniku poprzedniego. Wobec kafelkowania duża część przewagi znika. To, co zostaje dla 8 i 16 bitów, bierze się z węższych działań i mniejszej liczby bajtów do przesłania.&lt;/p&gt;
+&lt;h2&gt;Próg&lt;/h2&gt;
+&lt;p&gt;Przed pomiarem przyjęto, że warto to robić od przyspieszenia 1,3 raza. Po zobaczeniu wyników próg obniżono do 1,1 raza. Warto o tym pamiętać, czytając wnioski. Dla 10 bitów wobec kafelkowania wynik wyniósł od 1,06 do 1,23 raza przy trzech wątkach i od 1,02 do 1,08 przy jednym. Część tego zakresu nie sięga więc nawet niższego progu.&lt;/p&gt;
+&lt;h2&gt;Gdzie pakowanie przegrywa&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Dane upakowane na 10 bitach, które i tak mieszczą się w L1: 0,78 szybkości dla sumy i 0,87 dla iloczynu skalarnego.&lt;/li&gt;
+&lt;li&gt;Obliczenie ograniczone przez same działania, wielomian 8 stopnia w L1: 0,90, 0,77 i 0,70 szybkości dla 8, 10 i 16 bitów.&lt;/li&gt;
+&lt;li&gt;Samo pakowanie kosztuje od około 1 do 2 ns na wartość. Danych czytanych tylko raz nie warto pakować w trakcie działania programu.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;To jedna maszyna i dwa rodzaje obliczeń, które wyjątkowo dobrze pasują do tej metody. Prawdziwy program dopiero musi pokazać to samo.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-plan-cache-time-travel</id>
+<title>koval plan, rozmiary cache i test w roku 2038</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-22-plan-cache-time-travel/"/>
+<published>2026-12-22T08:05:00+01:00</published>
+<updated>2026-12-22T08:05:00+01:00</updated>
+<category term="koval"/>
+<category term="cli"/>
+<category term="testing"/>
+<summary>Zobacz, co zrobiłoby budowanie, zanim je uruchomisz, przekaż kodowi rozmiary pamięci podręcznej i sprawdź program z zegarem ustawionym na 2038 rok.</summary>
+<content type="html">&lt;p&gt;Trzy nowe funkcje KOVAL odpowiadają na trzy pytania: co zrobi serwer, jaką pamięć podręczną ma docelowa maszyna i czy program będzie działał za kilkanaście lat. Wydania jeszcze nie ma i potrzebny jest własny serwer KOVAL. Wszystkie trzy są w gałęzi &lt;code&gt;main&lt;/code&gt;.&lt;/p&gt;
+&lt;h2&gt;koval plan&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;koval plan&lt;/code&gt; to próba na sucho. Pokazuje, co by się stało, i niczego nie buduje.&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;koval plan https://github.com/you/project \
+    --profile hardware.json&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Plik &lt;code&gt;hardware.json&lt;/code&gt; to opis, który program pomiarowy zapisuje na docelowej maszynie. Odpowiedź pokazuje dokładny commit, sposób budowania, każdą flagę kompilatora razem z regułą, z której wynika, czy może zostać użyty SWARog i czy wynik jest już w pamięci serwera. Serwer pobiera źródła, ale nie uruchamia żadnego kodu projektu. Ostrzega, gdy już po źródłach widać, że budowanie się nie uda. Inne błędy wyjdą dopiero przy prawdziwym budowaniu. Z opcją &lt;code&gt;--json&lt;/code&gt; to samo dostają skrypty.&lt;/p&gt;
+&lt;h2&gt;Rozmiary pamięci podręcznej jako stałe&lt;/h2&gt;
+&lt;p&gt;Kod, który przetwarza dane porcjami, musi dobrać ich rozmiar. Po dodaniu tych linii do &lt;code&gt;koval.toml&lt;/code&gt; KOVAL przekazuje do budowania rozmiary pamięci podręcznej docelowego procesora:&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;[cache]
+defines = true&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;C i C++ dostają makra takie jak &lt;code&gt;CACHEPARAMS_L2_BYTES&lt;/code&gt;, a Rust zmienne środowiskowe o tych samych nazwach. Wartość, której program pomiarowy nie zna, jest pomijana, więc kod musi mieć własną domyślną. Funkcja jest domyślnie wyłączona. Makefile, który nadpisuje &lt;code&gt;CFLAGS&lt;/code&gt;, gubi te makra. Na procesorach z różnymi rodzajami rdzeni odczytywany jest tylko pierwszy. Nazwy pochodzą z &lt;a href=&quot;https://koval.slavekm.pl/pl/cacheparams/&quot;&gt;CACHEPARAMS&lt;/a&gt;, szkicu konwencji, z której mogą korzystać także inne narzędzia. Zysk zależy od programu, więc ten wpis nie podaje żadnej liczby.&lt;/p&gt;
+&lt;h2&gt;Podróż w czasie&lt;/h2&gt;
+&lt;p&gt;Licznik czasu zapisany jako 32-bitowa liczba ze znakiem przepełni się 19 stycznia 2038 roku. KOVAL może uruchomić zbudowany program z zegarem maszyny wirtualnej ustawionym na tę chwilę:&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;[time_travel]
+run = [&amp;quot;mytool&amp;quot;, &amp;quot;--self-test&amp;quot;]
+at = [&amp;quot;y2038&amp;quot;, &amp;quot;y2038-after&amp;quot;]&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Program działa raz z prawdziwym czasem i po razie dla każdej wybranej chwili. &lt;code&gt;y2038&lt;/code&gt; startuje 7 sekund przed przepełnieniem, a &lt;code&gt;y2038-after&lt;/code&gt; już po nim. Jeśli dziś program przechodzi, a wtedy nie, budowanie kończy się błędem &lt;code&gt;KV-B0007&lt;/code&gt;. Po ustawieniu &lt;code&gt;on_failure = &amp;quot;warn&amp;quot;&lt;/code&gt; zostaje tylko ostrzeżenie.&lt;/p&gt;
+&lt;p&gt;Ważny warunek: test zalicza kod wyjścia 0. Program sam musi sprawdzić coś, co zależy od czasu. Program, który tylko wypisuje swoją wersję, przejdzie w każdym roku. Są też gotowe ustawienia dla roku 2036 (format czasu NTP) i 2106 (32-bitowe sekundy bez znaku).&lt;/p&gt;
+&lt;p&gt;Szczegóły są w dokumentacji &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/cli.md&quot;&gt;wiersza poleceń&lt;/a&gt; i pliku &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/koval-toml.md&quot;&gt;koval.toml&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
+</feed>

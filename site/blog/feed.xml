@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+<id>tag:koval.slavekm.pl,2026-12-22:blog/en</id>
+<title>KOVAL dev blog</title>
+<subtitle>Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.</subtitle>
+<link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/blog/feed.xml"/>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/"/>
+<updated>2026-12-22T08:08:00+01:00</updated>
+<author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:en/2026-12-22-koval-and-swarog</id>
+<title>What KOVAL and SWARog are, and why</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/2026-12-22-koval-and-swarog/"/>
+<published>2026-12-22T08:08:00+01:00</published>
+<updated>2026-12-22T08:08:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<summary>A build server that compiles for the machine that will run the program, and a compiler pass that replaces instructions an older CPU does not have.</summary>
+<content type="html">&lt;p&gt;A released program is usually built for many computers at once, so it uses only what all of them have. A newer processor or a larger cache stays partly unused. Compiling on the target machine helps, but then that machine has to do the whole build.&lt;/p&gt;
+&lt;h2&gt;KOVAL&lt;/h2&gt;
+&lt;p&gt;KOVAL is a build server. A small probe runs on the target machine and describes it: CPU features, caches, memory, storage, GPU. The server turns that profile into compiler flags, fetches the source and builds it. The build runs in its own Firecracker microVM without a network. The result goes back to the target machine. Rust projects are supported, and C and C++ with CMake, autotools or a plain Makefile. Each finished build can be signed with two post-quantum signature schemes (ML-DSA-87 and SLH-DSA), and &lt;code&gt;koval verify&lt;/code&gt; checks the signatures.&lt;/p&gt;
+&lt;p&gt;One measured example is llama.cpp b13418 on an Intel Core i5-3450, run with &lt;code&gt;llama-bench -t 4&lt;/code&gt; on a ternary 1.5B model. The official release binary for that CPU did about 9.1 tokens per second on the prompt and 6.5 in generation. The KOVAL build did about 21.9 and 13.3, with byte-identical output on four prompts. The gain comes mostly from a newer compiler (GCC 14.2 against 11.4), not from special CPU instructions. Details are in the &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-llama-cpp-2026-12.md&quot;&gt;result page&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;SWARog&lt;/h2&gt;
+&lt;p&gt;Some code has a fast path only for newer instructions, such as AVX2. On an older CPU it either crashes or falls back to slow code. SWARog is an LLVM compiler pass that takes such code and replaces each missing instruction with a sequence the CPU can run. The project's source stays as it is. Where SWARog has no replacement, it stops with an error. KOVAL can use it for C, C++ and Rust builds that do not fit the target CPU.&lt;/p&gt;
+&lt;p&gt;A replacement is tested against the real instruction. The same test program runs once with the original instructions under Intel's emulator (SDE) and once in the version for the older CPU, and the outputs must match. This is done with LLVM 18, 19 and 23.&lt;/p&gt;
+&lt;p&gt;There was also a run on real old hardware, a 900 MHz Celeron M of the Pentium M family, without SSE3. It ran 84 test binaries (28 programs, each built with three LLVM versions) and all gave byte-identical results to the ones recorded under the emulator. That run was done on 20 December with an earlier state of the code, and it did not measure speed.&lt;/p&gt;
+&lt;h2&gt;Limits and status&lt;/h2&gt;
+&lt;p&gt;SWARog handles x86 only. AVX-512 is covered partly. It cannot see hand-written assembly, and the replaced code is often slower than the original instruction.&lt;/p&gt;
+&lt;p&gt;KOVAL has no release yet and is not offered as a public service. The source is in the &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;repository&lt;/a&gt; under the MIT licence. New work lands in the &lt;code&gt;dev&lt;/code&gt; branch first.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:en/2026-12-22-faster-replacements</id>
+<title>Five faster replacements for missing instructions</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/2026-12-22-faster-replacements/"/>
+<published>2026-12-22T08:07:00+01:00</published>
+<updated>2026-12-22T08:07:00+01:00</updated>
+<category term="swarog"/>
+<category term="performance"/>
+<summary>SWARog's replacements were correct but some were slow. What got faster, how it was checked, and why exact BitNet did not speed up.</summary>
+<content type="html">&lt;p&gt;SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. All of them are in the &lt;code&gt;main&lt;/code&gt; branch. There is no release yet.&lt;/p&gt;
+&lt;h2&gt;The five steps&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;Rounding and half-precision conversions no longer call library functions on CPUs without SSE4.1 or F16C. They are done inline with SSE2.&lt;/li&gt;
+&lt;li&gt;Half to float became one multiplication: 5.7 ns down to 4.5 ns for 8 values. Two other 256-bit operations became two SSE2 instructions each.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;vpermd&lt;/code&gt; and &lt;code&gt;vpermps&lt;/code&gt; on AVX-only CPUs: nine instructions instead of a trip through the stack.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;pclmulqdq&lt;/code&gt;, used in cryptography, without the PCLMUL extension: ordinary integer multiplications instead of a 64-step loop, with no branches or tables, following a method from the BearSSL library.&lt;/li&gt;
+&lt;li&gt;Fused multiply-add on floats: a short path for almost all inputs, the slow exact path only in rare cases.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;All times come from one Ivy Bridge i5-3450 with LLVM 19. The rows for Core 2 are code built for that CPU and run on the i5, not measurements of a real Core 2.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Operation, ns per instruction&lt;/th&gt;&lt;th&gt;Built for&lt;/th&gt;&lt;th&gt;Before&lt;/th&gt;&lt;th&gt;After&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;vpermd&lt;/code&gt;, 256 bit&lt;/td&gt;&lt;td&gt;Ivy Bridge&lt;/td&gt;&lt;td&gt;3.72&lt;/td&gt;&lt;td&gt;1.91&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;psadbw&lt;/code&gt;, 256 bit&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;6.16&lt;/td&gt;&lt;td&gt;0.97&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;pclmulqdq&lt;/code&gt;, independent products&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;90.5&lt;/td&gt;&lt;td&gt;21.4&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;float fused multiply-add, 256 bit&lt;/td&gt;&lt;td&gt;Core 2&lt;/td&gt;&lt;td&gt;27.3&lt;/td&gt;&lt;td&gt;12.8&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;The new multiply-add has a worst case: when every result is a denormal number, it can be up to 7% slower than before.&lt;/p&gt;
+&lt;h2&gt;How exactness is checked&lt;/h2&gt;
+&lt;p&gt;Test programs run each replacement and the real instruction on the same data and compare the bits. Where the input space is small enough, every case is tried: all 65,536 half values in 8 floating-point modes, and all index patterns of &lt;code&gt;vpermd&lt;/code&gt;. Deliberately broken versions must make the tests fail.&lt;/p&gt;
+&lt;p&gt;There are limits. Exception flags are not reproduced. The multiply-add is exact in the default rounding mode, round to nearest; other rounding modes and the denormals-are-zero setting are not covered.&lt;/p&gt;
+&lt;h2&gt;Where nothing got faster&lt;/h2&gt;
+&lt;p&gt;The test case was Microsoft's BitNet b1.58 2B-4T model, generating 32 tokens, five alternating rounds.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Build, tokens per second (median)&lt;/th&gt;&lt;th&gt;Before&lt;/th&gt;&lt;th&gt;After&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;exact fused multiply-add&lt;/td&gt;&lt;td&gt;1.92 (1.85 to 1.93)&lt;/td&gt;&lt;td&gt;1.88 (1.86 to 1.90)&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;&lt;code&gt;fma-unfused&lt;/code&gt; option&lt;/td&gt;&lt;td&gt;10.62 (10.32 to 11.71)&lt;/td&gt;&lt;td&gt;12.39 (11.43 to 12.52)&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;The gain in the second row does not come from the multiply-add work. It comes from the 256-bit &lt;code&gt;pmaddwd&lt;/code&gt; change in step 2.&lt;/p&gt;
+&lt;p&gt;The &lt;code&gt;fma-unfused&lt;/code&gt; option rounds twice instead of once, so its results are not the same as on a CPU with that instruction. It has to be switched on by hand. With exact arithmetic the model did not get faster, although the changed functions are 1.6 to 1.7 times faster when measured alone. The reason is not known yet.&lt;/p&gt;
+&lt;p&gt;Full tables are in &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md&quot;&gt;fast-lowerings.md&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:en/2026-12-22-packed-data-bigger-cache</id>
+<title>Packed data as a bigger cache: what the measurement said</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/2026-12-22-packed-data-bigger-cache/"/>
+<published>2026-12-22T08:06:00+01:00</published>
+<updated>2026-12-22T08:06:00+01:00</updated>
+<category term="performance"/>
+<category term="cache"/>
+<category term="research"/>
+<summary>Storing numbers in fewer bits lets more of them fit in the cache. It helps in some cases, and ordinary loop tiling gives much of the same effect.</summary>
+<content type="html">&lt;p&gt;Many programs keep small numbers in 32-bit integers. Stored in 8, 10 or 16 bits, plus a common base for each block of 1024 values, two to four times as many of them fit in the same cache. The question was whether this makes computation faster. This is an experiment: KOVAL and SWARog contain no code for it. The idea itself is old; database research described it in 2006, and projects such as FastLanes have measured it since.&lt;/p&gt;
+&lt;h2&gt;Setup&lt;/h2&gt;
+&lt;p&gt;One Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3), sums and dot products on generated data that always fits its width. Every result was compared with the result on unpacked data, and none differed.&lt;/p&gt;
+&lt;h2&gt;What helped&lt;/h2&gt;
+&lt;p&gt;Computing directly on the narrow values, in one pass over data in L3 or in RAM, was 1.55 to 4.3 times faster than the faster unpacked version. The multi-thread figures in RAM look better than they are, because the unpacked code slows down with four threads.&lt;/p&gt;
+&lt;p&gt;The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was mostly slower than the faster unpacked version: 0.3 to 0.84 times its speed. Against the same 32-bit arithmetic on unpacked data it reached 1.07 at best. In RAM it was 1.88 to 3.4 times faster with four threads, and mixed with one thread: 0.76 to 1.86.&lt;/p&gt;
+&lt;h2&gt;Loop tiling&lt;/h2&gt;
+&lt;p&gt;Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows the first variant, computing directly on narrow values, with 12 MB of raw data, 16 passes, 3 threads, AVX.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Width&lt;/th&gt;&lt;th&gt;Loop cannot be tiled&lt;/th&gt;&lt;th&gt;Against tiled unpacked data&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;8 bit&lt;/td&gt;&lt;td&gt;8.9 times faster&lt;/td&gt;&lt;td&gt;3.3 times faster&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;10 bit&lt;/td&gt;&lt;td&gt;3.6 times faster&lt;/td&gt;&lt;td&gt;1.17 times faster&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;16 bit&lt;/td&gt;&lt;td&gt;4.4 times faster&lt;/td&gt;&lt;td&gt;2.05 times faster&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;So the large numbers apply to loops that cannot be tiled, for example when each pass needs the previous one. Against tiled data, much of the advantage disappears. What remains for 8 and 16 bits comes from narrower arithmetic and fewer bytes to move.&lt;/p&gt;
+&lt;h2&gt;The threshold&lt;/h2&gt;
+&lt;p&gt;Before the measurement, the bar for &amp;quot;worth doing&amp;quot; was set at 1.3 times. After seeing the results, it was lowered to 1.1 times. That change should be known when reading the verdict. For 10 bits against tiled data the range was 1.06 to 1.23 times with three threads and 1.02 to 1.08 with one, so part of it stays below even the lower bar.&lt;/p&gt;
+&lt;h2&gt;Where packing loses&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;10-bit packed data already in L1: 0.78 times the speed for sums and 0.87 for dot products.&lt;/li&gt;
+&lt;li&gt;A calculation limited by arithmetic, a degree-8 polynomial in L1: 0.90, 0.77 and 0.70 times for 8, 10 and 16 bits.&lt;/li&gt;
+&lt;li&gt;Packing costs time: about 1 to 2 ns per value. Data read only once should not be packed while the program runs.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;This is one machine and two kernels that suit the method well. A real program still has to show the same.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:en/2026-12-22-plan-cache-time-travel</id>
+<title>koval plan, cache sizes and a test in the year 2038</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/2026-12-22-plan-cache-time-travel/"/>
+<published>2026-12-22T08:05:00+01:00</published>
+<updated>2026-12-22T08:05:00+01:00</updated>
+<category term="koval"/>
+<category term="cli"/>
+<category term="testing"/>
+<summary>See what a build would do before running it, pass the target's cache sizes to your code, and run your program with the clock set to 2038.</summary>
+<content type="html">&lt;p&gt;Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. All three are in the &lt;code&gt;main&lt;/code&gt; branch.&lt;/p&gt;
+&lt;h2&gt;koval plan&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;koval plan&lt;/code&gt; is a dry run of a build. It prints what would happen and builds nothing.&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;koval plan https://github.com/you/project \
+    --profile hardware.json&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;&lt;code&gt;hardware.json&lt;/code&gt; is the description that the probe writes on the target machine. The answer shows the exact commit, how the project will be built, every compiler flag with the rule that produced it, whether SWARog may be used, and whether the result is already in the cache. The server fetches the source but runs no code from the project. It warns when the source already shows that the build would fail. Other errors appear only in a real build. Add &lt;code&gt;--json&lt;/code&gt; to get the same as data for scripts.&lt;/p&gt;
+&lt;h2&gt;Cache sizes as constants&lt;/h2&gt;
+&lt;p&gt;Code that processes data in blocks has to pick a block size. With this in &lt;code&gt;koval.toml&lt;/code&gt;, KOVAL passes the target's cache sizes to the build:&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;[cache]
+defines = true&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;C and C++ get macros such as &lt;code&gt;CACHEPARAMS_L2_BYTES&lt;/code&gt;, Rust gets environment variables with the same names. A value that the probe does not know is left out, so the code needs its own default. It is off unless you turn it on, a Makefile that overwrites &lt;code&gt;CFLAGS&lt;/code&gt; loses the macros, and on processors with mixed core types only the first core is read. The names follow &lt;a href=&quot;https://koval.slavekm.pl/cacheparams/&quot;&gt;CACHEPARAMS&lt;/a&gt;, a draft convention that other build tools can use too. How much a program gains depends on the program; no figure is claimed here.&lt;/p&gt;
+&lt;h2&gt;Time travel&lt;/h2&gt;
+&lt;p&gt;A signed 32-bit time counter overflows on 19 January 2038. KOVAL can run a program built by it with the virtual machine's clock set to that moment:&lt;/p&gt;
+&lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;[time_travel]
+run = [&amp;quot;mytool&amp;quot;, &amp;quot;--self-test&amp;quot;]
+at = [&amp;quot;y2038&amp;quot;, &amp;quot;y2038-after&amp;quot;]&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;The program runs once at the real time and once for each chosen instant. &lt;code&gt;y2038&lt;/code&gt; starts 7 seconds before the overflow and &lt;code&gt;y2038-after&lt;/code&gt; starts after it. If it passes today and fails then, the build fails with the code &lt;code&gt;KV-B0007&lt;/code&gt;, or only warns if you set &lt;code&gt;on_failure = &amp;quot;warn&amp;quot;&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;The important condition: passing means exit status 0. The program has to check something that depends on the time. A program that only prints its version passes in every year. Other presets cover 2036 (the NTP time format) and 2106 (unsigned 32-bit seconds).&lt;/p&gt;
+&lt;p&gt;Details are in the documentation of &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/cli.md&quot;&gt;the command line&lt;/a&gt; and of &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/koval-toml.md&quot;&gt;koval.toml&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
+</feed>
