@@ -886,6 +886,12 @@ impl VmRun {
     }
 }
 
+/// Whether a SWARog build of C/C++ adds `-ffp-contract=off` to these flags
+/// (also shown by `POST /plan`).
+pub(crate) fn swarog_needs_fp_guard(flags: &crate::backend::c::CFlags) -> bool {
+    !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract="))
+}
+
 /// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
 /// VM's job directories (the job id, or a fresh UUID for a rebuild).
 fn run_c_in_vm(
@@ -908,7 +914,7 @@ fn run_c_in_vm(
         // clang contracts a*b+c into an FMA by default; keep results
         // independent of the target's FMA (unless the project chose).
         // (CXXFLAGS = cflags + cxxflags, so one entry covers both.)
-        if !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract=")) {
+        if swarog_needs_fp_guard(&flags) {
             flags.cflags.push("-ffp-contract=off".to_string());
         }
     }
@@ -1077,7 +1083,7 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
 pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
 
 /// Returns (artifact path, sha256) of a finished cached build, if any.
-fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
+pub(crate) fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
     let job_id = db::get_cache_entry(conn, cache_key).ok()??;
     let status = db::get_job_status(conn, &job_id).ok()??;
     if status.status != "done" {

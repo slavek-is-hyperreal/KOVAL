@@ -42,6 +42,7 @@ fn setup(rate: usize, streams: live::StreamSlots) -> T {
         rate_limit_limit: rate,
         auth: Default::default(),
         streams: streams.clone(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/build/:id/log", get(routes::log::log_handler))

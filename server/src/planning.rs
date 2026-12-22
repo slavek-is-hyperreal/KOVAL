@@ -8,8 +8,9 @@ use crate::backend::{BuildBackend, Detection};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
+pub(crate) use crate::worker::c_default_flags;
 use crate::worker::{
-    c_default_flags, commit_epoch, ext_link_plan, fetch_source, fetch_timeout_secs, read_project_file,
+    commit_epoch, ext_link_plan, fetch_source, fetch_timeout_secs, read_project_file,
     resolve_cmake_args, sha256_file, swarog_plan, validate_git_ref, validate_project_url,
 };
 use rusqlite::Connection;

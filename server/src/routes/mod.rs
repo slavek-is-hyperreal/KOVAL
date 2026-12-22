@@ -12,6 +12,7 @@ pub mod ui;
 pub mod jobs;
 pub mod install;
 pub mod pgo;
+pub mod plan;
 pub mod whoami;
 pub mod auth_config;
 pub mod log;
@@ -36,6 +37,8 @@ pub struct AppState {
     pub auth: crate::auth::AuthSettings,
     /// Open log streams per principal and in total.
     pub streams: Arc<crate::live::StreamSlots>,
+    /// Limits of `POST /plan`.
+    pub plans: Arc<plan::PlanSettings>,
 }
 
 /// Middleware: loads missing OIDC signing keys (async) before the handler

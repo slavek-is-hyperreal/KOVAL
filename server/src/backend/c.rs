@@ -242,20 +242,34 @@ struct CRuleFlags {
 /// and `BuildConfig` carries them, replace this by reading them from
 /// `forge::build_config` and delete the second parse of `koval.toml`.
 pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<CFlags, String> {
-    let extra: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
     let mut flags = CFlags::default();
-    for (rule, extra) in parsed.rules.iter().zip(extra.rules.iter()) {
+    for (_, f) in rule_flags_by_rule(hardware, parsed, raw_toml)? {
+        flags.append(&f);
+    }
+    Ok(flags)
+}
+
+/// The flags of each matching rule that has any, with the rule's index.
+pub fn rule_flags_by_rule(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<Vec<(usize, CFlags)>, String> {
+    let extra: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    let mut out = Vec::new();
+    for (index, (rule, extra)) in parsed.rules.iter().zip(extra.rules.iter()).enumerate() {
         if extra.cflags.is_none() && extra.cxxflags.is_none() && extra.ldflags.is_none() {
             continue;
         }
         if !forge::rule_matches(rule, hardware) {
             continue;
         }
-        flags.cflags.extend(extra.cflags.iter().flatten().cloned());
-        flags.cxxflags.extend(extra.cxxflags.iter().flatten().cloned());
-        flags.ldflags.extend(extra.ldflags.iter().flatten().cloned());
+        out.push((
+            index,
+            CFlags {
+                cflags: extra.cflags.clone().unwrap_or_default(),
+                cxxflags: extra.cxxflags.clone().unwrap_or_default(),
+                ldflags: extra.ldflags.clone().unwrap_or_default(),
+            },
+        ));
     }
-    Ok(flags)
+    Ok(out)
 }
 
 /// Clang PGO, instrumentation phase: raw profiles are written under `dir`.

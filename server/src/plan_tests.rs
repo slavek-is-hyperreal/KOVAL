@@ -94,6 +94,7 @@ fn hardware() -> schema::HardwareProfile {
     let mut h = schema::HardwareProfile::default();
     h.cpu.flags = HW_FLAGS.iter().map(|s| s.to_string()).collect();
     h.cpu.core_count = 4;
+    h.cpu.cache_line_size = Some(64);
     h.memory.total_bytes = 8 << 30;
     h.memory.available_bytes = 1 << 30;
     h
@@ -234,4 +235,382 @@ fn real_c_job_in_vm_mode_uses_this_key() {
         swarog_ext: "",
     });
     assert_job_uses_key(&d.0, vm_sandbox(&d.0), job(&url), &key);
+}
+
+// ---------------------------------------------------------------------------
+// POST /plan
+// ---------------------------------------------------------------------------
+
+use crate::live::StreamSlots;
+use crate::routes::plan::PlanSettings;
+use crate::routes::AppState;
+use axum::{body::Body, http::header, http::Request, http::StatusCode, routing::post, Router};
+use schema::plan::BuildPlan;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::util::ServiceExt;
+
+struct Server {
+    app: Router,
+    state: AppState,
+    /// Base directory of the plan checkouts.
+    plans: PathBuf,
+    token: i64,
+}
+
+fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duration, rate: usize) -> Server {
+    let conn = db::init_db(":memory:").unwrap();
+    let ts = crate::clock::now_stored();
+    let token = db::insert_token(&conn, &crate::auth::hash_token("alice").unwrap(), "Alice", &ts).unwrap();
+    db::insert_token(&conn, &crate::auth::hash_token("bob").unwrap(), "Bob", &ts).unwrap();
+    let plans = root.join("plans");
+    std::fs::create_dir_all(&plans).unwrap();
+    let (queue, _rx) = crate::queue::JobQueue::new(5);
+    let state = AppState {
+        conn: Arc::new(Mutex::new(conn)),
+        queue: Arc::new(queue),
+        artifacts_dir: root.join("artifacts"),
+        rate_limit_limit: rate,
+        auth: Default::default(),
+        streams: Default::default(),
+        plans: Arc::new(PlanSettings { slots: Arc::new(StreamSlots::new(1, 2)), timeout, dir: plans.clone(), sandbox }),
+    };
+    let app = Router::new().route("/plan", post(crate::routes::plan::plan_handler)).with_state(state.clone());
+    Server { app, state, plans, token }
+}
+
+fn vm_server(root: &Path) -> Server {
+    server(root, Some(vm_sandbox(root)), Duration::from_secs(60), 100)
+}
+
+fn request(project: &str) -> Value {
+    json!({ "project": project, "git_ref": "main", "hardware": hardware() })
+}
+
+fn http(bearer: Option<&str>, body: String) -> Request<Body> {
+    let mut r = Request::builder().method("POST").uri("/plan").header(header::CONTENT_TYPE, "application/json");
+    if let Some(t) = bearer {
+        r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    r.body(Body::from(body)).unwrap()
+}
+
+async fn send(s: &Server, bearer: Option<&str>, body: String) -> (StatusCode, Value) {
+    let r = s.app.clone().oneshot(http(bearer, body)).await.unwrap();
+    let status = r.status();
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn plan_of(s: &Server, request: &Value) -> BuildPlan {
+    let (status, body) = send(s, Some("alice"), request.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_value(body).unwrap()
+}
+
+fn left_behind(s: &Server) -> usize {
+    std::fs::read_dir(&s.plans).unwrap().count()
+}
+
+fn rows(s: &Server) -> Vec<i64> {
+    let c = s.state.conn.lock().unwrap();
+    ["jobs", "build_cache", "artifacts", "transparency_log", "webhooks"]
+        .iter()
+        .map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap())
+        .collect()
+}
+
+fn joined(plan: &BuildPlan, kind: &str) -> String {
+    plan.flags.iter().filter(|f| f.kind == kind).map(|f| f.value.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// The plan's key is the key a real job computes: seed it, and the job ends
+/// `done` with the seeded artifact; the next plan reports the hit.
+async fn assert_key_is_the_jobs(root: &Path, s: &Server, sandbox: crate::sandbox::Config, url: &str) -> BuildPlan {
+    let plan = plan_of(s, &request(url)).await;
+    assert_eq!(plan.cache.status, "miss");
+    let key = plan.cache.key.clone().expect("key");
+    let (dir, u, k) = (root.to_path_buf(), url.to_string(), key.clone());
+    tokio::task::spawn_blocking(move || assert_job_uses_key(&dir, sandbox, job(&u), &k)).await.unwrap();
+    seed_cache(&s.state.conn.lock().unwrap(), root, &key);
+    let again = plan_of(s, &request(url)).await;
+    assert_eq!((again.cache.status.as_str(), again.cache.key.as_deref()), ("hit", Some(key.as_str())));
+    assert_eq!(left_behind(s), 0);
+    plan
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_of_a_rust_project_in_the_vm() {
+    let d = Dir::new();
+    let (url, commit) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let before = rows(&s);
+    let first = plan_of(&s, &request(&url)).await;
+    assert_eq!(rows(&s), before, "a plan writes nothing");
+    let (root, sandbox) = (d.0.clone(), vm_sandbox(&d.0));
+    let key = first.cache.key.clone().unwrap();
+    assert_eq!(key, rust_key(&url, &commit, &image_id("rust image"), true));
+    let u = url.clone();
+    tokio::task::spawn_blocking(move || assert_job_uses_key(&root, sandbox, job(&u), &key)).await.unwrap();
+
+    assert_eq!((first.schema, first.kind.as_str()), (1, "build_plan"));
+    assert_eq!(first.commit, commit);
+    assert_eq!((first.backend.as_str(), first.sandbox.as_str()), ("rust", "firecracker"));
+    assert_eq!(first.image.as_ref().unwrap().rootfs, sha("rust image"));
+    assert_eq!(first.toolchain, None);
+    assert_eq!(joined(&first, "rustflags"), format!("-C {TARGET_FEATURE} -C opt-level=3"));
+    assert!(first.flags[0].source.starts_with("default hardware rules"), "{:?}", first.flags[0]);
+    assert_eq!(first.flags[1].source, "koval.toml [[rules]] #1 (cpu_flags=[\"avx\"])");
+    assert_eq!(joined(&first, "feature"), "simd");
+    assert_eq!(joined(&first, "env"), "FOO=1");
+    assert!(first.warnings.iter().any(|w| w.contains("PATH is blocked")), "{:?}", first.warnings);
+    assert_eq!(first.cache.status, "miss");
+
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, first.cache.key.as_deref().unwrap());
+    assert_eq!(plan_of(&s, &request(&url)).await.cache.status, "hit");
+    // another user sees the same answer, and nothing about who built it
+    let (_, body) = send(&s, Some("bob"), request(&url).to_string()).await;
+    assert_eq!(body["cache"]["status"], "hit");
+    assert!(!body.to_string().contains("tar.gz") && !body.to_string().contains("job_id"));
+    // another profile is another key
+    let mut other = request(&url);
+    other["hardware"]["cpu"]["core_count"] = json!(64);
+    let other = plan_of(&s, &other).await;
+    assert_eq!(other.cache.status, "miss");
+    assert_ne!(other.cache.key, first.cache.key);
+    // instrumented builds are never cached
+    let mut pgo = request(&url);
+    pgo["pgo_phase"] = json!("instrument");
+    let pgo = plan_of(&s, &pgo).await;
+    assert_eq!((pgo.job_type.as_str(), pgo.cache.status.as_str()), ("pgo_instrument", "not_cacheable"));
+    assert!(joined(&pgo, "rustflags").ends_with("(the directory is chosen per job)"));
+    assert!(!serde_json::to_string(&pgo).unwrap().contains(d.0.to_str().unwrap()), "no host paths");
+    assert_eq!(left_behind(&s), 0);
+}
+
+#[test]
+fn plan_of_a_rust_project_on_the_host_has_the_jobs_key() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = server(&d.0, Some(host_sandbox()), Duration::from_secs(60), 100);
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let plan = rt.block_on(plan_of(&s, &request(&url)));
+    assert_eq!((plan.sandbox.as_str(), plan.image.clone()), ("host-unsafe-dev", None));
+    assert!(plan.toolchain.as_deref().unwrap().starts_with("rustc="));
+    assert_eq!(plan.swarog.applied, "no");
+    assert_job_uses_key(&d.0, host_sandbox(), job(&url), plan.cache.key.as_deref().unwrap());
+}
+
+const C_KOVAL: &str = "[[rules]]\ncpu_flags = [\"avx\"]\ncflags = [\"-O3\"]\ncxxflags = [\"-fno-rtti\"]\nldflags = [\"-s\"]\nrustflags = [\"-g\"]\n\n[[rules]]\nmin_cores = 64\ncflags = [\"-DNEVER\"]\n\n[cache]\ndefines = true\n\n[swarog]\nenable = \"auto\"\n\n[[swarog.exception]]\nfile = \"a.so\"\nfeatures = [\"lzcnt\"]\nreason = \"r\"\nuntil = \"roadmap item\"\n";
+
+#[test]
+fn plan_of_a_c_project_has_the_jobs_key_and_flags() {
+    let d = Dir::new();
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n\t$(error a plan must not run make)\n"), ("koval.toml", C_KOVAL)]);
+    let s = vm_server(&d.0);
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let plan = rt.block_on(assert_key_is_the_jobs(&d.0, &s, vm_sandbox(&d.0), &url));
+    assert_eq!((plan.backend.as_str(), plan.build_system.as_str()), ("c", "make"));
+    assert_eq!(plan.image.as_ref().unwrap().rootfs, sha("c image"));
+
+    // The listed flags are exactly the job's.
+    let job = job(&url);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let build = d.0.join("checkout");
+    let context = crate::planning::Context { conn: &conn, build_dir: &build, artifacts_dir: &d.0, run_project_toolchain: true };
+    let sandbox = vm_sandbox(&d.0);
+    let p = crate::planning::plan(&job, crate::planning::checkout(&job, &build).unwrap(), &context, move || Ok(sandbox)).unwrap();
+    assert_eq!(joined(&plan, "cflags"), p.c_flags.cflags.join(" "));
+    assert_eq!(joined(&plan, "cxxflags"), p.c_flags.cxxflags.join(" "));
+    assert_eq!(joined(&plan, "ldflags"), p.c_flags.ldflags.join(" "));
+    assert!(joined(&plan, "cflags").contains("-DCACHEPARAMS_VERSION=1") && !joined(&plan, "cflags").contains("NEVER"));
+    assert!(plan.flags.iter().any(|f| f.value == "-O3" && f.source == "koval.toml [[rules]] #1 (cpu_flags=[\"avx\"])"));
+    assert!(plan.flags.iter().any(|f| f.source == "[cache] defines = true"));
+    assert!(plan.cache_defines);
+    // What only a build can tell is not guessed; no plugin means no rebuild.
+    assert_eq!((plan.swarog.mode.as_str(), plan.swarog.applied.as_str(), plan.swarog.isa_scan.as_str()), ("auto", "no", "after_build"));
+    assert!(plan.swarog.reason.contains("no SWARog plugin"), "{}", plan.swarog.reason);
+    assert!(plan.warnings.iter().any(|w| w.contains("deprecated")), "{:?}", plan.warnings);
+    assert!(plan.warnings.iter().any(|w| w.contains("rustflags and features do nothing")), "{:?}", plan.warnings);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_refuses_bad_requests() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let code = |v: &Value| v["code"].as_str().unwrap_or_default().to_string();
+    let ok = request(&url);
+    let with = |k: &str, v: Value| {
+        let mut r = ok.clone();
+        r[k] = v;
+        r.to_string()
+    };
+
+    for bearer in [None, Some("mallory")] {
+        let (st, v) = send(&s, bearer, "{}".to_string()).await;
+        assert_eq!((st, code(&v).as_str()), (StatusCode::UNAUTHORIZED, "KV-A0002"));
+        assert!(!v.to_string().contains("hardware"), "schema leaked to an anonymous caller");
+    }
+    let (st, v) = send(&s, Some("alice"), "{".to_string()).await;
+    assert_eq!((st, code(&v).as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "KV-U0004"));
+    for body in [
+        with("target", json!("sparc-unknown-linux-gnu")),
+        with("binary", json!("-x")),
+        with("package", json!("a b")),
+        with("cmake_args", json!(["-DCMAKE_C_COMPILER=gcc"])),
+        with("pgo_phase", json!("optimize")),
+        with("project", json!("file:///etc")),
+        with("project", json!("http://example.com/r")),
+        with("git_ref", json!("--upload-pack=x")),
+        with("git_ref", json!("a..b")),
+    ] {
+        let (st, v) = send(&s, Some("alice"), body.clone()).await;
+        assert_eq!((st, code(&v).as_str()), (StatusCode::BAD_REQUEST, "KV-U0004"), "{body}: {v}");
+    }
+    assert_eq!(left_behind(&s), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_reports_why_the_build_would_fail() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let huge = format!("# {}\n", "x".repeat(1024 * 1024));
+    let manifest = ("Cargo.toml", RUST_MANIFEST);
+    type Files<'a> = Vec<(&'a str, &'a str)>;
+    let cases: Vec<(Files, &str, &str)> = vec![
+        (vec![manifest, ("koval.toml", &huge)], "KV-B0001", "koval.toml is too large"),
+        (vec![manifest, ("koval.toml", "[[rules]\n")], "KV-B0001", "invalid table header"),
+        (vec![("README", "x")], "KV-B0001", "No supported project"),
+        (vec![manifest, ("koval.toml", "[time_travel]\nrun = [\"x\"]\nat = [\"2038-02-30T00:00:00Z\"]\n")], "KV-B0008", "time_travel"),
+        (vec![manifest, ("koval.toml", "[[swarog.exception]]\nfile = \"a\"\nfeatures = [\"avx\"]\nreason = \"r\"\nuntil = \"2020-01-01\"\n")], "KV-B0004", "2020-01-01"),
+    ];
+    for (files, want_code, want) in cases {
+        let (url, _) = remote(&d.0, &files);
+        let (st, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{want}: {v}");
+        assert_eq!(v["code"], want_code, "{v}");
+        assert!(v["message"].as_str().unwrap().contains(want), "{v}");
+    }
+    // a ref the repository does not have: the fetch fails
+    let (url, _) = remote(&d.0, &[manifest]);
+    let mut r = request(&url);
+    r["git_ref"] = json!("no-such-branch");
+    let (st, v) = send(&s, Some("alice"), r.to_string()).await;
+    assert_eq!((st, v["message"].as_str().unwrap()), (StatusCode::UNPROCESSABLE_ENTITY, "Failed to fetch git ref: no-such-branch"));
+    assert_eq!(left_behind(&s), 0);
+    assert_eq!(s.state.plans.slots.count(s.token), (0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_hides_server_problems() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let mut sandbox = vm_sandbox(&d.0);
+    sandbox.rootfs = d.0.join("missing-image");
+    let s = server(&d.0, Some(sandbox), Duration::from_secs(60), 100);
+    let (st, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+    assert_eq!((st, v["code"].as_str().unwrap()), (StatusCode::INTERNAL_SERVER_ERROR, "KV-I0001"));
+    assert!(!v.to_string().contains("missing-image") && !v.to_string().contains(d.0.to_str().unwrap()), "{v}");
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// Without a VM, a checkout that selects its toolchain is not run: the
+/// toolchain here is a script of the project that leaves a mark.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_does_not_run_a_toolchain_chosen_by_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new();
+    let mark = d.0.join("ran");
+    let repo_files: Vec<(&str, &str)> = vec![("Cargo.toml", RUST_MANIFEST), ("rust-toolchain.toml", "[toolchain]\npath = \"tc\"\n")];
+    let script = format!("#!/bin/sh\ntouch {}\n", mark.display());
+    let mut files = repo_files.clone();
+    files.push(("tc/bin/rustc", &script));
+    files.push(("tc/bin/cargo", &script));
+    let (url, _) = remote(&d.0, &files);
+    // git keeps the executable bit
+    let repo = PathBuf::from(crate::worker::test_remotes::resolve(&url));
+    for f in ["tc/bin/rustc", "tc/bin/cargo"] {
+        std::fs::set_permissions(repo.join(f), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&repo, &["commit", "-qam", "x"]);
+    let s = server(&d.0, Some(host_sandbox()), Duration::from_secs(60), 100);
+    let plan = plan_of(&s, &request(&url)).await;
+    assert_eq!((plan.cache.status.as_str(), plan.cache.key, plan.toolchain), ("unknown", None, None));
+    assert!(!mark.exists(), "a program of the project ran");
+}
+
+/// A plan whose fetch hangs: a server that accepts and never answers.
+async fn silent_remote() -> (tokio::net::TcpListener, String) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/p", l.local_addr().unwrap());
+    (l, url)
+}
+
+/// git is gone (its connection closes), the checkout removed, the slot free.
+async fn assert_stopped(s: &Server, mut held: tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let closed = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut buf = [0u8; 4096];
+        while matches!(held.read(&mut buf).await, Ok(n) if n > 0) {}
+    })
+    .await;
+    assert!(closed.is_ok(), "git still holds the connection");
+    for _ in 0..200 {
+        if left_behind(s) == 0 && s.state.plans.slots.count(s.token) == (0, 0) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not cleaned up: {} dirs, slots {:?}", left_behind(s), s.state.plans.slots.count(s.token));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_deadline_stops_the_fetch() {
+    let d = Dir::new();
+    let s = server(&d.0, Some(vm_sandbox(&d.0)), Duration::from_secs(3), 100);
+    let (listener, url) = silent_remote().await;
+    let call = tokio::spawn({
+        let app = s.app.clone();
+        let body = request(&url).to_string();
+        async move { app.oneshot(http(Some("alice"), body)).await.unwrap() }
+    });
+    let (held, _) = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await.expect("git connects").unwrap();
+    // one plan per user at a time
+    let (st, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+    assert_eq!((st, v["code"].as_str().unwrap()), (StatusCode::TOO_MANY_REQUESTS, "KV-R0001"));
+    let r = call.await.unwrap();
+    assert_eq!(r.status(), StatusCode::GATEWAY_TIMEOUT);
+    let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(v["code"], "KV-I0004");
+    assert_stopped(&s, held).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_stops_when_the_client_goes_away() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (listener, url) = silent_remote().await;
+    let call = tokio::spawn({
+        let app = s.app.clone();
+        let body = request(&url).to_string();
+        async move { app.oneshot(http(Some("alice"), body)).await.unwrap() }
+    });
+    let (held, _) = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await.expect("git connects").unwrap();
+    assert_eq!(left_behind(&s), 1);
+    // what hyper does with the handler's future on a disconnect
+    call.abort();
+    assert_stopped(&s, held).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_is_rate_limited_like_a_build() {
+    let d = Dir::new();
+    let s = server(&d.0, Some(vm_sandbox(&d.0)), Duration::from_secs(60), 2);
+    let bad = request("http://x").to_string();
+    for _ in 0..2 {
+        assert_eq!(send(&s, Some("alice"), bad.clone()).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (st, v) = send(&s, Some("alice"), bad).await;
+    assert_eq!((st, v["code"].as_str().unwrap()), (StatusCode::TOO_MANY_REQUESTS, "KV-R0001"));
 }

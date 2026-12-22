@@ -18,25 +18,10 @@ pub async fn build_handler(
     body: axum::body::Bytes,
 ) -> Response {
     // 1. Authenticate and enforce rate-limiting
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
-    };
-
     let now = crate::clock::now();
-    
-    // Scoped lock for DB operations
-    let token = {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
-            Ok(t) => t,
-            Err(e) => return auth::error_response(&e),
-        }
+    let token = match authenticate_build(&state, &headers, now) {
+        Ok(t) => t,
+        Err(r) => return r,
     };
 
     let payload: JobRequest = match crate::routes::parse_json(&body) {
@@ -44,42 +29,9 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
-    // 1.5. Validate compilation target if provided
-    if let Some(ref t) = payload.target {
-        if !crate::targets::is_supported(t) {
-            return crate::apierr::err(StatusCode::BAD_REQUEST, "Unsupported compilation target");
-        }
-    }
-
-    if let Some(ref b) = payload.binary {
-        if !is_valid_cargo_name(b) {
-            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid binary name");
-        }
-    }
-
-    if let Some(ref p) = payload.package {
-        if !is_valid_cargo_name(p) {
-            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid package name");
-        }
-    }
-
-    // 1.55. Validate extra CMake arguments (the backend is not known yet; the
-    //       worker refuses them for projects that are not built with CMake).
-    let cmake_args = match payload.cmake_args.as_deref() {
-        None | Some([]) => None,
-        Some(args) => match crate::backend::c::validate_cmake_args(args) {
-            Ok(v) => Some(v),
-            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, format!("Invalid cmake_args: {}", e)),
-        },
-    };
-
-    // 1.6. Validate pgo_phase
-    let job_type = match payload.pgo_phase.as_deref() {
-        None => "standard",
-        Some("instrument") => "pgo_instrument",
-        Some(_) => {
-            return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid pgo_phase. Only 'instrument' is permitted on build request")
-        }
+    let (job_type, cmake_args) = match validate_request(&payload) {
+        Ok(v) => v,
+        Err(r) => return r,
     };
 
     // 2. Gather hardware profile using target probe binary (from target device payload)
@@ -153,6 +105,56 @@ pub async fn build_handler(
             crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
+}
+
+/// The caller of a route that needs the build permission (`POST /build` and
+/// `POST /plan`): bearer token, role and rate limit.
+#[allow(clippy::result_large_err)]
+pub fn authenticate_build(state: &AppState, headers: &HeaderMap, now: crate::clock::Timestamp) -> Result<schema::Token, Response> {
+    let token_str = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(|| crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"))?;
+    let conn = state.conn.lock().unwrap();
+    auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build)
+        .map_err(|e| auth::error_response(&e))
+}
+
+/// Checks a build request: the job type and the validated CMake arguments.
+#[allow(clippy::result_large_err)]
+pub fn validate_request(payload: &JobRequest) -> Result<(&'static str, Option<Vec<String>>), Response> {
+    let bad = |m: String| Err(crate::apierr::err(StatusCode::BAD_REQUEST, m));
+    if let Some(ref t) = payload.target {
+        if !crate::targets::is_supported(t) {
+            return bad("Unsupported compilation target".to_string());
+        }
+    }
+    if let Some(ref b) = payload.binary {
+        if !is_valid_cargo_name(b) {
+            return bad("Invalid binary name".to_string());
+        }
+    }
+    if let Some(ref p) = payload.package {
+        if !is_valid_cargo_name(p) {
+            return bad("Invalid package name".to_string());
+        }
+    }
+    // The backend is not known yet; the worker refuses CMake arguments for
+    // projects that are not built with CMake.
+    let cmake_args = match payload.cmake_args.as_deref() {
+        None | Some([]) => None,
+        Some(args) => match crate::backend::c::validate_cmake_args(args) {
+            Ok(v) => Some(v),
+            Err(e) => return bad(format!("Invalid cmake_args: {}", e)),
+        },
+    };
+    let job_type = match payload.pgo_phase.as_deref() {
+        None => "standard",
+        Some("instrument") => "pgo_instrument",
+        Some(_) => return bad("Invalid pgo_phase. Only 'instrument' is permitted on build request".to_string()),
+    };
+    Ok((job_type, cmake_args))
 }
 
 pub fn is_valid_cargo_name(s: &str) -> bool {

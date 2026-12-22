@@ -331,6 +331,7 @@ mod tests {
             rate_limit_limit: 10,
             auth: Default::default(),
             streams: Default::default(),
+            plans: Default::default(),
         };
 
         let router = Router::new()

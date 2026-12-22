@@ -32,6 +32,7 @@ fn app(rate: usize) -> Router {
         rate_limit_limit: rate,
         auth: Default::default(),
             streams: Default::default(),
+            plans: Default::default(),
     };
     Router::new()
         .route("/build", post(routes::build::build_handler))
@@ -181,6 +182,7 @@ async fn forced_db_error_does_not_leak_internal_text() {
         rate_limit_limit: 100,
         auth: Default::default(),
             streams: Default::default(),
+            plans: Default::default(),
     };
     let app = Router::new().route("/jobs", get(routes::jobs::list_jobs_handler)).with_state(state);
     let (s, _, v) = call(&app, "GET", "/jobs", Some("alice_bearer"), "").await;

@@ -506,12 +506,14 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         rate_limit_limit: 100,
         auth: settings(&idp, AuthMode::Both),
         streams: Default::default(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/whoami", get(crate::routes::whoami::whoami_handler))
         .route("/jobs", get(crate::routes::jobs::list_jobs_handler))
         .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
         .route("/build", axum::routing::post(crate::routes::build::build_handler))
+        .route("/plan", axum::routing::post(crate::routes::plan::plan_handler))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
         .with_state(state);
     let get_as = |uri: &str, tok: String| {
@@ -554,6 +556,14 @@ async fn http_routes_return_401_403_and_whoami_sub() {
     // Authorization is decided before the body is parsed: an invalid body
     // from a caller without the role must not reveal the request schema.
     assert_eq!(st, StatusCode::FORBIDDEN);
+    // a plan needs the same role as a build
+    for (bearer, want) in [(Some(&read), StatusCode::FORBIDDEN), (None, StatusCode::UNAUTHORIZED)] {
+        let mut r = Request::builder().method("POST").uri("/plan").header(header::CONTENT_TYPE, "application/json");
+        if let Some(t) = bearer {
+            r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        assert_eq!(app.clone().oneshot(r.body(Body::from("{}")).unwrap()).await.unwrap().status(), want);
+    }
     let r = Request::builder().method("POST").uri("/build")
         .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
     let resp = app.clone().oneshot(r).await.unwrap();
@@ -579,6 +589,7 @@ fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
         rate_limit_limit: 1000,
         auth: s,
         streams: Default::default(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))
