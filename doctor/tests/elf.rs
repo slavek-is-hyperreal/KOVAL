@@ -141,6 +141,20 @@ fn sections_that_disagree_with_the_program_headers() {
     let (p, mut b) = good("mismatch");
     let h = section_header(&b, ".text");
     let off = u64_at(&b, h + 24);
+    // The section before reaches up to it, whatever the linker's padding:
+    // what no section covers then starts where the wrong section does, the
+    // case in which the wrong bytes could be taken for the loaded ones.
+    let addr = u64_at(&b, h + 16);
+    let before = Elf::parse(&b)
+        .unwrap()
+        .sections
+        .iter()
+        .filter(|s| s.flags & 2 != 0 && s.size > 0 && s.addr < addr)
+        .max_by_key(|s| s.addr)
+        .unwrap()
+        .clone();
+    let hb = section_header(&b, &before.name);
+    put(&mut b, hb + 32, addr - before.addr);
     // Where the sites are in the undamaged file: what is loaded is read, so
     // they stay there whatever the section header shows.
     let sites = |b: &[u8]| -> std::collections::BTreeSet<String> {
