@@ -32,8 +32,28 @@ The same applies to `dpps`: the legacy instruction is commutable for LLVM, and i
 emitted with the operands swapped. With SSE4.1 the second operand is prepared the same way. Below
 SSE4.1 the sum order is the one observed on an Intel CPU (and SDE): products, pair sums with the odd
 product first, then in elements 0 and 1 the low pair first and in elements 2 and 3 the high pair.
-Intel documents no such order; another vendor may return another NaN. The 128-bit `dpps` lowering of
-stage 2 does not follow it (documented there).
+Intel documents no such order, and AMD differs: on an EPYC Genoa the native `vdpps` returns another
+NaN than the lowering does below SSE4.1 (the values that are not NaN are equal). With SSE4.1 on the
+target the lowering uses the target's own `dpps`. The test compares the NaN payloads on Intel hosts
+only. The 128-bit `dpps` lowering of stage 2 differs in NaN payloads (documented there).
+
+## Cost
+
+Instructions per function (load operands, operate, store, return), LLVM 18, -O2:
+
+| Operation | pentium-m -m32 | x86-64 | core2 |
+|---|---|---|---|
+| `_mm_hadd_ps`, `_mm_addsub_ps` | 17 | 14 | 5 (native) |
+| `_mm256_dp_ps` | 62 | 59 | 57 |
+| `_mm_permutevar_ps` | 33 | 25 | 25 |
+| `_mm256_testz_si256` | 18 | 15 | 15 |
+| `_mm256_testnzc_ps` | 25 | 22 | 22 |
+| `_mm256_movemask_ps` | 10 | 8 | 8 |
+| `_mm256_maskload_ps` | 65 | 64 | 64 |
+| `_mm256_maskstore_ps` | 60 | 57 | 55 |
+| `_mm256_cvttpd_epi32` | 9 | 7 | 7 |
+| `_mm_shuffle_pi8` | 109 | 89 | 4 (native) |
+| `_mm_maddubs_pi16` | 20 | 17 | 4 (native) |
 
 ## rcp and rsqrt
 
@@ -55,6 +75,15 @@ hand-written IR) and have the same lowering; their test is `test/sse3avx_mmx.ll`
 |---|---|
 | `monitor`, `mwait` | arm and wait on a cache line, normally privileged; no user-space sequence does the same |
 | `pcmpistr*` with immediate bit 7 set | reserved encoding (stage 2), unchanged |
+
+## How it is tested
+
+`test/groups/sse3avx.sh`: one program with edge and random operands under seven MXCSR settings,
+compared with the native instructions (SDE, which runs what the host has on the host) on Pentium M
+(32-bit), x86-64, Core 2, Nehalem, Ivy Bridge and Haswell, also with every rule forced to lower; all 256
+immediates of `dp_ps`; masked loads and stores across inaccessible pages; the MMX-register intrinsics
+from IR (LLVM 20 and later); the constant-time checker on the variable shuffles. Run on an Intel
+host (LLVM 18) and an AMD host with AVX (LLVM 19 and 23).
 
 ## Limits
 
