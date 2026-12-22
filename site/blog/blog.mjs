@@ -19,14 +19,14 @@ const SLUG = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const T = {
   en: {
-    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', rss: 'RSS', roadmap: 'Roadmap', other: 'Polski', nav: 'Projects',
+    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', rss: 'RSS', roadmap: 'Roadmap', compat: 'Compatibility', other: 'Polski', nav: 'Projects',
     desc: 'Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.',
     back: 'All posts', home: '/', slavekm: 'https://slavekm.pl/', oxiui: 'https://oxiui.slavekm.pl/', oxiscript: 'https://oxiscript.slavekm.pl/',
     footer: 'KOVAL and SWARog, MIT licence. No cookies, no trackers.',
     months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   },
   pl: {
-    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', rss: 'Kanał RSS', roadmap: 'Roadmapa', other: 'English', nav: 'Projekty',
+    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', rss: 'Kanał RSS', roadmap: 'Roadmapa', compat: 'Zgodność', other: 'English', nav: 'Projekty',
     desc: 'Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.',
     back: 'Wszystkie wpisy', home: '/pl/', slavekm: 'https://slavekm.pl/pl/', oxiui: 'https://oxiui.slavekm.pl/pl/', oxiscript: 'https://oxiscript.slavekm.pl/pl/',
     footer: 'KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.',
@@ -181,7 +181,7 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l}" href="${ORIGIN}${blogU
 <nav class="projects" aria-label="${t.nav}">${t.nav}: <a href="${t.slavekm}">slavekm.pl</a><a href="${t.oxiui}">OxiUI</a><a href="${t.oxiscript}">OxiScript</a><a href="${t.home}" aria-current="true">KOVAL</a></nav>
 <header>
   <a class="brand" href="${t.home}">KOVAL</a>
-  <nav><a href="${blogUrl(lang)}" aria-current="${slug ? 'true' : 'page'}">Blog</a><a href="${t.home}roadmap/">${t.roadmap}</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="${blogUrl(otherLang, slug)}" hreflang="${otherLang}" lang="${otherLang}">${t.other}</a></nav>
+  <nav><a href="${blogUrl(lang)}" aria-current="${slug ? 'true' : 'page'}">Blog</a><a href="${t.home}compat/">${t.compat}</a><a href="${t.home}roadmap/">${t.roadmap}</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="${blogUrl(otherLang, slug)}" hreflang="${otherLang}" lang="${otherLang}">${t.other}</a></nav>
 </header>
 <main>
 ${main}
@@ -262,7 +262,7 @@ ${posts.length ? `<lastBuildDate>${utc(posts[0])}</lastBuildDate>\n` : ''}${item
 }
 
 /** Sources that site/.assetsignore keeps off the web; a post must not link to them. */
-const isSource = (rel) => /^(blog\/posts(\/|$)|blog\/[^/]+\.mjs$|deploy(\/|$)|_headers$|\.assetsignore$)/.test(rel);
+const isSource = (rel) => /^(blog\/posts(\/|$)|blog\/[^/]+\.mjs$|deploy(\/|$)|pages(\/|$)|_headers$|\.assetsignore$)/.test(rel);
 
 /** Returns Map(path relative to the site -> content) for every generated file. */
 export function build(siteDir = SITE_DIR) {
