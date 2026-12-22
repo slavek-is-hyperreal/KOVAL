@@ -128,7 +128,7 @@ def main():
                 'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="%s/blob/dev/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO)]))
         for lang, functions in loaded:
             name = lang["title"]
-            title = t("x86 instructions in %s" % name, "Instrukcje x86 w %s" % name)
+            title = t("x86 instructions in %s" % name, "Instrukcje x86 w języku %s" % name)
             desc = t("Every x86 function of %s and what happens to it on five processors when KOVAL builds with SWARog." % name,
                      "Każda funkcja x86 języka %s i to, co się z nią dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem." % name)
             others = " · ".join('<a href="%s/compat/%s/">%s</a>' % (p, x["slug"], x["title"]) for x, _ in loaded if x is not lang)

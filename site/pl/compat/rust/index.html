@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Instrukcje x86 w Rust - KOVAL</title>
+<title>Instrukcje x86 w języku Rust - KOVAL</title>
 <meta name="description" content="Każda funkcja x86 języka Rust i to, co się z nią dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/compat/rust/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/rust/">
@@ -24,7 +24,7 @@
 </header>
 <main>
 <p class="crumbs"><a href="/pl/compat/">Zgodność</a> · inne języki: <a href="/pl/compat/c/">C</a> · <a href="/pl/compat/cpp/">C++</a></p>
-<h1>Instrukcje x86 w Rust</h1>
+<h1>Instrukcje x86 w języku Rust</h1>
 <p class="lead">Każda funkcja x86 języka Rust i to, co się z nią dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.</p>
 <p class="dim">Stan na 22 grudnia 2026. Wydania jeszcze nie ma.</p>
 <p>Funkcje <code>core::arch</code> dla x86 i x86-64 w Ruście 1.100.1 (LLVM 23), w tym 123 tylko w wersji nightly. Skompilowano je z optymalizacją, po jednym wywołaniu, a nie w prawdziwym programie. Testy wyników pochodzą z programów w C, więc <b>działa</b> pokazujemy tylko wtedy, gdy funkcja w Ruście zamienia się w te same wywołania zależne od procesora co sprawdzona funkcja w C; w przeciwnym razie, także gdy żadna takich nie ma, piszemy <b>buduje się</b>. Nie sprawdzono funkcji napisanych wstawką asemblera na procesorach bez danej instrukcji ani kilku, których kompilator nie wstawia w miejsce wywołania.</p>
