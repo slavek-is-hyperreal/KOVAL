@@ -1,0 +1,20 @@
+#!/bin/sh
+# KOVAL: a compiler of the 32-bit x86 (i686) toolchain in the C build image. Installed under
+# /usr/lib/koval/i686/bin, first on PATH in a 32-bit build, under the usual compiler names: a
+# project that hard-codes "CC = gcc" builds 32-bit too. It compiles for i686 against the Debian 12
+# i386 sysroot; KOVAL_CC_FLAGS (set by the server) come before the project's own flags, which win.
+I=/usr/lib/koval/i686
+S=$I/sysroot
+CXXINC="-nostdinc++ -isystem $S/usr/include/c++/12 -isystem $S/usr/include/i386-linux-gnu/c++/12 -isystem $S/usr/include/c++/12/backward"
+LIBDIR=-L$S/usr/lib/gcc/i686-linux-gnu/12
+# gcc 14 would take the startup files and libc.so from the image's own multilib (/usr/lib32, Debian
+# 13): -B makes it take them from the sysroot.
+START=-B$S/usr/lib/i386-linux-gnu/
+# shellcheck disable=SC2086
+case "${0##*/}" in
+    g++*|c++|i686-linux-gnu-g++*) exec /usr/bin/g++-14 --sysroot="$S" -m32 $CXXINC "$START" "$LIBDIR" $KOVAL_CC_FLAGS "$@" ;;
+    clang++*) exec /usr/bin/clang++-19 --target=i686-linux-gnu --sysroot="$S" $KOVAL_CC_FLAGS "$@" ;;
+    clang*) exec /usr/bin/clang-19 --target=i686-linux-gnu --sysroot="$S" $KOVAL_CC_FLAGS "$@" ;;
+    cpp*) exec /usr/bin/cpp-14 --sysroot="$S" -m32 $KOVAL_CC_FLAGS "$@" ;;
+    *) exec /usr/bin/gcc-14 --sysroot="$S" -m32 "$START" "$LIBDIR" $KOVAL_CC_FLAGS "$@" ;;
+esac
