@@ -144,8 +144,7 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::pla
         _ => false,
     };
     let cache = crate::plan_report::cache_answer(&job.job_type, plan.cache_key.as_deref(), stored);
-    let raw = crate::worker::read_project_file(&dir.join("koval.toml")).map_err(PlanError::Project)?.unwrap_or_default();
-    crate::plan_report::describe(job, &plan, &raw, cache).map_err(PlanError::Project)
+    crate::plan_report::describe(job, &plan, dir, cache).map_err(PlanError::Project)
 }
 
 /// The leading `KV-Bnnnn` code of a job error message.

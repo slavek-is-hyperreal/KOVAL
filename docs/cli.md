@@ -353,7 +353,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 7 | not_found | no | Job, artifact or profile does not exist |
 | 10 | infra | yes | Server error, network error, unparsable response |
 | 11 | rate_limited | yes | Too many requests (429) |
-| 12 | timeout | yes | Client timeout elapsed; the job may still run |
+| 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
 | 13 | pending | yes | Not finished yet |
 | 14 | cancelled | no | The job was cancelled (`job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed |

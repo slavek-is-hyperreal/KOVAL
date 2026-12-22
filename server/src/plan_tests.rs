@@ -614,3 +614,35 @@ async fn plan_is_rate_limited_like_a_build() {
     let (st, v) = send(&s, Some("alice"), bad).await;
     assert_eq!((st, v["code"].as_str().unwrap()), (StatusCode::TOO_MANY_REQUESTS, "KV-R0001"));
 }
+
+/// A build that must fail for a reason the checkout shows is announced, unless
+/// the cache serves it: then no build runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_warns_about_a_build_that_cannot_succeed() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let failing = |p: &BuildPlan| p.warnings.iter().filter(|w| w.starts_with("the build would fail: ")).cloned().collect::<Vec<_>>();
+
+    // Rust without Cargo.lock: the dependency fetch refuses it.
+    let (url, _) = rust_remote(&d.0);
+    let miss = plan_of(&s, &request(&url)).await;
+    assert_eq!(failing(&miss), ["the build would fail: Cargo.lock is required (commit it to the repository)"]);
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, miss.cache.key.as_deref().unwrap());
+    let hit = plan_of(&s, &request(&url)).await;
+    assert_eq!((hit.cache.status.as_str(), failing(&hit).len()), ("hit", 0));
+
+    // with a lockfile there is nothing to announce
+    let lock = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, _) = remote(&d.0, &[("Cargo.toml", RUST_MANIFEST), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]);
+    assert_eq!(failing(&plan_of(&s, &request(&url)).await), Vec::<String>::new());
+
+    // C: a flag with a space cannot be passed to the guest.
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n"), ("koval.toml", "[[rules]]\ncflags = [\"-O2 -g\"]\n")]);
+    let c = plan_of(&s, &request(&url)).await;
+    assert_eq!(failing(&c).len(), 1, "{:?}", c.warnings);
+    assert!(failing(&c)[0].contains("-O2 -g"));
+    // PGO instrumentation flags, with their server paths, are not checked or shown
+    let mut pgo = request(&url);
+    pgo["pgo_phase"] = json!("instrument");
+    assert!(!serde_json::to_string(&plan_of(&s, &pgo).await).unwrap().contains(d.0.to_str().unwrap()));
+}

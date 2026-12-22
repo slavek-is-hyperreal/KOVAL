@@ -36,7 +36,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 {"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
 ```
 
-`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is always generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. The one exception is the deadline of `POST /plan` (504, `KV-I0004`, with its own message). Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
@@ -205,6 +205,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - **Request**: exactly the body of `POST /build` (section 1).
 - **Who may call it**: the same as `POST /build`: a legacy token, or a Keycloak token with `koval-build`. It counts against the same rate limit. No job, webhook, cache entry, log or provenance record is written.
 - **What it does**: the server applies the same checks to the request, project URL and git ref, fetches the source (and submodules, when `[source] submodules = true`) the same way a job does, and runs the same planning code as the worker. No code of the project runs: no `configure`, `cmake`, `make` or `cargo` command that builds, and no dependency fetch.
+- **Warnings** include `the build would fail: ...` when the checkout already shows it and the cache cannot serve the result: the lockfile rules of the dependency fetch (Rust) and flags the guest cannot take (C/C++). Other failures show only in a build.
 - **Synchronous**: the answer comes when the fetch is done. Nothing has to be stored or cleaned up later, so there is no plan job. One plan per user and `KOVAL_MAX_CONCURRENT_PLANS` (default 2) in total run at once; the whole plan must finish within `KOVAL_PLAN_TIMEOUT_SECS` (default 120, at most 600). On the deadline, and when the client disconnects, `git` is stopped and the checkout removed. A reverse proxy with a shorter time limit ends the request earlier.
 
 **200 OK**:

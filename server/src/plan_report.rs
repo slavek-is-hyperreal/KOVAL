@@ -6,6 +6,7 @@ use crate::forge::{ForgeRule, KovalToml};
 use crate::queue::Job;
 use crate::swarog::Enable;
 use crate::{forge, planning};
+use std::path::Path;
 use schema::plan::{BuildPlan, PlanCache, PlanFlag, PlanImage, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
 
 /// What the build cache holds for the plan's key, as seen by the caller.
@@ -159,9 +160,9 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
     Ok(out.0)
 }
 
-fn swarog_section(job: &Job, plan: &planning::Plan) -> PlanSwarog {
+fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanSwarog {
     let mut s = PlanSwarog { applied: "no".to_string(), isa_scan: "not_run".to_string(), mode: "off".to_string(), ..Default::default() };
-    let Some(p) = &plan.swarog else {
+    let Some(p) = swarog else {
         s.reason = "builds without the VM sandbox have no SWARog plugin".to_string();
         return s;
     };
@@ -188,7 +189,7 @@ fn swarog_section(job: &Job, plan: &planning::Plan) -> PlanSwarog {
         ("no", "enable = \"scan\": the binaries are only scanned".to_string())
     } else if let Err(e) = p.can_apply() {
         ("no", format!("enable = \"auto\" cannot rebuild with SWARog here: {e}"))
-    } else if job.job_type != "standard" {
+    } else if job_type != "standard" {
         ("no", "PGO jobs are not rebuilt with SWARog under enable = \"auto\"".to_string())
     } else {
         ("unknown", "enable = \"auto\": rebuilt with SWARog only if the ISA scan of the plain build finds instructions the target lacks".to_string())
@@ -227,8 +228,36 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     w
 }
 
-/// The answer of the plan endpoint.
-pub fn describe(job: &Job, plan: &planning::Plan, raw_toml: &str, cache: PlanCache) -> Result<BuildPlan, String> {
+/// Failures of the build that the checkout already shows, by the checks the
+/// worker runs after planning: the dependency fetch's lockfile policy (Rust)
+/// and the flag syntax of the guest environment (C/C++). A cache hit reaches
+/// neither.
+fn certain_failures(plan: &planning::Plan, build_dir: &Path) -> Vec<String> {
+    let found = if !plan.in_vm {
+        None
+    } else if plan.is_c {
+        // Without the PGO flags: their paths are the server's.
+        let mut flags = plan.c_flags.clone();
+        for list in [&mut flags.cflags, &mut flags.ldflags] {
+            list.retain(|f| !f.starts_with("-fprofile-instr-generate="));
+        }
+        flags.env_pairs().err()
+    } else {
+        crate::fetch::check_lockfile(build_dir).err()
+    };
+    found.map(|e| format!("the build would fail: {e}")).into_iter().collect()
+}
+
+/// The answer of the plan endpoint for the checkout in `build_dir`.
+pub fn describe(
+    job: &Job,
+    plan: &planning::Plan,
+    build_dir: &Path,
+    cache: PlanCache,
+) -> Result<BuildPlan, String> {
+    let raw_toml = crate::worker::read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
+    let mut all_warnings = if cache.status == "hit" { Vec::new() } else { certain_failures(plan, build_dir) };
+    all_warnings.extend(warnings(job, plan));
     let build_system = match &plan.detection {
         crate::backend::Detection::C(c) => c.system.guest_name().to_string(),
         crate::backend::Detection::Rust(mode) => {
@@ -265,9 +294,9 @@ pub fn describe(job: &Job, plan: &planning::Plan, raw_toml: &str, cache: PlanCac
         image,
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),
-        flags: flags(job, plan, raw_toml)?,
+        flags: flags(job, plan, &raw_toml)?,
         cache_defines: plan.cache_defines,
-        swarog: swarog_section(job, plan),
+        swarog: swarog_section(plan.swarog.as_ref(), &job.job_type),
         link_rules: plan.ext_link.as_ref().map(|x| x.policy.link.clone()).unwrap_or_default(),
         time_travel: plan.time_travel.as_ref().map(|t| PlanTimeTravel {
             run: t.run.clone(),
@@ -280,6 +309,54 @@ pub fn describe(job: &Job, plan: &planning::Plan, raw_toml: &str, cache: PlanCac
             timeout_secs: t.timeout_secs,
         }),
         cache,
-        warnings: warnings(job, plan),
+        warnings: all_warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::swarog::{Plan, PluginIdentity, Policy};
+
+    /// What only a build can tell is `unknown`; everything else is decided.
+    #[test]
+    fn swarog_applied_is_unknown_only_for_an_auto_rebuild_that_can_happen() {
+        let plugin = PluginIdentity {
+            swarog_version: "t".into(), commit: "t".into(), llvm_version: "19".into(), plugin_path: "/p".into(),
+            plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
+        };
+        let base = Plan {
+            policy: Policy { enable: Enable::Auto, ..Default::default() },
+            scan: true,
+            first_with_swarog: false,
+            features: vec!["+sse2".into()],
+            compiler_overridden: None,
+            plugin: Some(plugin),
+        };
+        let with = |enable: Enable, change: &dyn Fn(&mut Plan)| {
+            let mut p = base.clone();
+            p.policy.enable = enable;
+            p.first_with_swarog = enable == Enable::On;
+            p.scan = enable != Enable::Off;
+            change(&mut p);
+            p
+        };
+        let same = |_: &mut Plan| {};
+        let cases: [(&str, Plan, &str, &str); 8] = [
+            ("auto", with(Enable::Auto, &same), "standard", "unknown"),
+            ("auto, PGO", with(Enable::Auto, &same), "pgo_instrument", "no"),
+            ("auto, CC set", with(Enable::Auto, &|p| p.compiler_overridden = Some("CC".into())), "standard", "no"),
+            ("auto, no plugin", with(Enable::Auto, &|p| p.plugin = None), "standard", "no"),
+            ("on", with(Enable::On, &same), "standard", "yes"),
+            ("scan", with(Enable::Scan, &same), "standard", "no"),
+            ("off", with(Enable::Off, &same), "standard", "no"),
+            ("not x86", with(Enable::Auto, &|p| { p.scan = false; p.features = Vec::new() }), "standard", "no"),
+        ];
+        for (name, plan, job_type, want) in cases {
+            let s = swarog_section(Some(&plan), job_type);
+            assert_eq!(s.applied, want, "{name}: {}", s.reason);
+            assert_eq!(s.isa_scan == "after_build", plan.scan, "{name}");
+        }
+        assert_eq!(swarog_section(None, "standard").applied, "no");
+    }
 }
