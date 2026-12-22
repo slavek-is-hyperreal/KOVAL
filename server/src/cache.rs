@@ -81,6 +81,10 @@ pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
     // Structured caches reach the build only through `[cache] defines`, which
     // puts the values into the flags / env (and so into the key) when on.
     p.cpu.caches = None;
+    // What the probe says about its run and measures beyond the members above (bandwidths, piece sizes,
+    // uncertain values) differs between runs. A build that is to use one of these values gets it through
+    // its flags or environment, which are part of the key, as for `caches`.
+    p.probe = None;
     p
 }
 

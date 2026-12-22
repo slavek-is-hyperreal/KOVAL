@@ -382,6 +382,7 @@ mod tests {
                 ],
             },
             browser: None,
+            probe: None,
         }
     }
 
