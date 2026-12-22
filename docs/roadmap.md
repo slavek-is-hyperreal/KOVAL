@@ -167,6 +167,9 @@ The current version of each decision; the date is when it was last changed.
 - **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `job wait`.
 - **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
 - **Security review** of December 2026: findings fixed with regression tests and mutation checks (`security-review-2026-12.md`).
+- **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`swarog/docs/koval-integration.md`).
+- **Provenance, first slice:** signed statements, transparency log, `koval verify` (`provenance.md`).
+- **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`).
 - **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`results-llama-cpp-2026-12.md`).
 - **SWARog stages 1 to 4** (separate tool, `swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
 
@@ -281,17 +284,16 @@ provenance records.
 
 ### Observability and agent workflow
 
-- **Done (2026-12-22, merged, not deployed): plan endpoint** (`POST /plan`, `koval plan`): flags with their origin, backend, SWARog mode, guest image and cache status of a build without running it (see [api.md](api.md)). The panel does not use it yet.
+- **Done and deployed (2026-12-22): plan endpoint** (`POST /plan`, `koval plan`): flags with their origin, backend, SWARog mode, guest image and cache status of a build without running it (see [api.md](api.md)). The panel does not use it yet.
 - **Done (2026-12-20): SSE stream of build logs** (`GET /build/{id}/log/stream`,
   `koval job log --follow`). Live lines come from the build VM's serial port,
   rate-limited in the guest (about 32 KiB/s); the stored log stays the
-  reference. Needs the new `koval-jail` installed (it passes the console
-  through); with the old helper the stream shows status changes and the
-  stored log at the end. The server code is in the deployed commit 80aa32d;
-  not yet run through the jailer on the deployment host.
+  reference. Needs the `koval-jail` of 2026-12-20 or later (it passes the
+  console through). Deployed and checked through the jailer (2026-12-22).
 - **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
   `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
-  jobs). Stopping a running VM also needs the new `koval-jail`.
+  jobs). Deployed; cancelling a running VM checked through the jailer
+  (2026-12-22).
 - Open: the fetch and vendoring phases have no live output; the live view
   of a chatty build is partial.
 
@@ -299,7 +301,7 @@ provenance records.
 
 A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
 
-**First slice done (2026-12-19, branch `koval-panel`):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
+**First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
 ### Keycloak in production
 
@@ -307,7 +309,7 @@ Run the deployment against a real realm with Google login configured by the oper
 
 ### Cache-aware builds
 
-**Steps 1-3 done (2026-12-21, in dev, not deployed):** structured `cpu.caches` in the profile (sysfs, CPUID fallback), opt-in `[cache] defines = true` giving the `CACHEPARAMS_*` values (convention CPC-1) to C/C++ (`-D`) and Rust (env), GCC `--param` for l1/l2 cache sizes (never for clang); see `docs/koval-toml.md`. Still planned: `koval.toml` rules on cache sizes, BOLT. Original plan:
+**Steps 1-3 done and deployed (2026-12-22):** structured `cpu.caches` in the profile (sysfs, CPUID fallback), opt-in `[cache] defines = true` giving the `CACHEPARAMS_*` values (convention CPC-1) to C/C++ (`-D`) and Rust (env), GCC `--param` for l1/l2 cache sizes (never for clang); see `docs/koval-toml.md`. Still planned: `koval.toml` rules on cache sizes, BOLT. Original plan:
 
 The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DCACHEPARAMS_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
 
@@ -331,9 +333,8 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    code are gone. Only the `ir` layer exists; signing and the per-rule
    provenance record follow on the same format.
 4. **Rust integration** (route decided 2026-12-18). The "now" part is
-   **implemented (2026-12-19), merged**: the server code is in the deployed
-   commit 80aa32d; it needs the new Rust guest image (whether that is installed
-   is not recorded here). Design, limits and results: `swarog/docs/koval-integration.md`,
+   **implemented (2026-12-19) and deployed**, with a Rust guest image that
+   carries the plugin. Design, limits and results: `swarog/docs/koval-integration.md`,
    section 8.
    - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
@@ -424,7 +425,7 @@ Stages:
    full test suite passes on LLVM 18, 19 and 23. Signing and the
    per-rule provenance record follow on the same format.
 2. **Link layer** with the differential sandbox test: the first SWARog Ext
-   rules. **Done (2026-12-20, merged 2026-12-21, not deployed):** link
+   rules. **Done and deployed (merged 2026-12-21):** link
    rules in the same format and tool (`swarog/docs/rules.md`, "Layer link"),
    `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
    replacement built in the VM, the oracle (driver kind `cmp3`) run in the
@@ -442,8 +443,7 @@ Stages:
    projects only after rule files are signed; Makefile projects also get
    `make LDFLAGS=...` on the command line, as `CC` already is; new driver kinds
    only for a concrete case (first candidate: the BitNet hot kernel). The early
-   stop and the `LDFLAGS` delivery are implemented (2026-12-22, in dev, not
-   deployed).
+   stop and the `LDFLAGS` delivery are implemented and deployed (2026-12-22).
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
@@ -678,8 +678,8 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    first). KOVAL itself as a service called from Actions comes with a public
    server; GitHub's standard Linux runners expose `/dev/kvm` (checked in our
    CI, 2026-12-20).
-   Status (2026-12-21): the doctor Action is merged into dev (`action/doctor`),
-   not released, and tested by hand; its GitHub workflow has not run yet. SWARog
+   Status (2026-12-22): the doctor Action is merged (`action/doctor`), not
+   released; its GitHub workflow passes. SWARog
    Action: not started.
 
 
@@ -702,7 +702,7 @@ The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest
 - Reproducible guest rootfs (snapshot.debian.org pin) and a pinned musl cross toolchain for i686.
 - Build Firecracker from its signed source tag instead of trusting the release `SHA256SUMS` alone.
 - A C backend `llvm-profdata` chosen per backend (the merge currently uses the Rust toolchain's LLVM).
-- **Done (2026-12-22, merged, not deployed): `chrono` replaced with `jiff` in the server** (`server/src/clock.rs`). The text stored in SQLite has the same form as before (`+00:00`, 0, 3, 6 or 9 fractional digits), so old and new rows compare correctly together; the dated ignore of RUSTSEC-2026-0543 is gone from `deny.toml`.
+- **Done and deployed (2026-12-22): `chrono` replaced with `jiff` in the server** (`server/src/clock.rs`). The text stored in SQLite has the same form as before (`+00:00`, 0, 3, 6 or 9 fractional digits), so old and new rows compare correctly together; the dated ignore of RUSTSEC-2026-0543 is gone from `deny.toml`.
 
 ### GitHub Actions integration
 
