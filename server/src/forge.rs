@@ -85,6 +85,167 @@ pub fn effective_build_config(
     build
 }
 
+/// Whether every condition of `rule` holds for `hardware`.
+pub fn rule_matches(rule: &ForgeRule, hardware: &HardwareProfile) -> bool {
+    let mut matched = true;
+
+    // 1. CPU flags match (all specified flags must be present)
+    if let Some(ref req_flags) = rule.cpu_flags {
+        let cpu_flags = &hardware.cpu.flags;
+        if !req_flags.iter().all(|f| cpu_flags.contains(f)) {
+            matched = false;
+        }
+    }
+
+    // 2. Minimum cores
+    if let Some(min_cores) = rule.min_cores {
+        if hardware.cpu.core_count < min_cores {
+            matched = false;
+        }
+    }
+
+    // 3. Minimum memory in GB
+    if let Some(min_mem) = rule.min_memory_gb {
+        let total_gb = (hardware.memory.total_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+        if total_gb < min_mem {
+            matched = false;
+        }
+    }
+
+    // 4. Minimum memory bandwidth
+    if let Some(min_bw) = rule.min_memory_bandwidth {
+        if hardware.memory.bandwidth_mbs < min_bw {
+            matched = false;
+        }
+    }
+
+    // 5. io_uring
+    if let Some(req_uring) = rule.require_io_uring {
+        if hardware.storage.io_uring != req_uring {
+            matched = false;
+        }
+    }
+
+    // 6. O_DIRECT
+    if let Some(req_direct) = rule.require_o_direct {
+        if hardware.storage.o_direct != req_direct {
+            matched = false;
+        }
+    }
+
+    // 7. Storage read speed
+    if let Some(min_read) = rule.min_storage_read_mbs {
+        if hardware.storage.read_speed_mbs < min_read {
+            matched = false;
+        }
+    }
+
+    // 8. GPU criteria
+    if rule.min_gpu_vram_gb.is_some()
+        || rule.min_gpu_shared_memory_kb.is_some()
+        || rule.gpu_subgroup_size.is_some()
+        || rule.require_gpu_features.is_some()
+        || rule.require_gpu_driver.is_some()
+    {
+        let mut has_matching_gpu = false;
+        for dev in &hardware.gpu.devices {
+            let mut dev_matches = true;
+
+            if let Some(min_vram) = rule.min_gpu_vram_gb {
+                let vram_gb = (dev.vram_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+                if vram_gb < min_vram {
+                    dev_matches = false;
+                }
+            }
+
+            if let Some(min_shared_kb) = rule.min_gpu_shared_memory_kb {
+                if (dev.max_compute_shared_memory_bytes / 1024) < min_shared_kb {
+                    dev_matches = false;
+                }
+            }
+
+            if let Some(req_subgroup) = rule.gpu_subgroup_size {
+                if dev.subgroup_size != req_subgroup {
+                    dev_matches = false;
+                }
+            }
+
+            if let Some(ref req_driver) = rule.require_gpu_driver {
+                let d_name = dev.driver_name.as_deref().unwrap_or("");
+                let d_info = dev.driver_info.as_deref().unwrap_or("");
+                if !d_name.to_lowercase().contains(&req_driver.to_lowercase())
+                    && !d_info.to_lowercase().contains(&req_driver.to_lowercase())
+                {
+                    dev_matches = false;
+                }
+            }
+
+            if let Some(ref req_features) = rule.require_gpu_features {
+                for feat in req_features {
+                    let ok = match feat.as_str() {
+                        "shader_int64" => dev.has_shader_int64,
+                        "buffer_int64_atomics" => dev.has_buffer_int64_atomics,
+                        "shared_int64_atomics" => dev.has_shared_int64_atomics,
+                        "vulkan_memory_model" => dev.has_vulkan_memory_model,
+                        "timeline_semaphores" => dev.has_timeline_semaphores,
+                        "buffer_device_address" => dev.has_buffer_device_address,
+                        subgroup_op if subgroup_op.starts_with("subgroup_") => {
+                            let op = subgroup_op.trim_start_matches("subgroup_");
+                            dev.supported_subgroup_operations.iter().any(|s| s.eq_ignore_ascii_case(op))
+                        }
+                        _ => false,
+                    };
+                    if !ok {
+                        dev_matches = false;
+                        break;
+                    }
+                }
+            }
+
+            if dev_matches {
+                has_matching_gpu = true;
+                break;
+            }
+        }
+        if !has_matching_gpu {
+            matched = false;
+        }
+    }
+
+    // 9. min_cpu_base_freq_mhz
+    if let Some(min_base) = rule.min_cpu_base_freq_mhz {
+        match hardware.cpu.cpu_base_freq_mhz {
+            Some(freq) if freq >= min_base => {}
+            _ => matched = false,
+        }
+    }
+
+    // 10. min_cpu_max_freq_mhz
+    if let Some(min_max) = rule.min_cpu_max_freq_mhz {
+        match hardware.cpu.cpu_max_freq_mhz {
+            Some(freq) if freq >= min_max => {}
+            _ => matched = false,
+        }
+    }
+
+    // 11. min_numa_nodes
+    if let Some(min_nodes) = rule.min_numa_nodes {
+        if hardware.numa.node_count < min_nodes {
+            matched = false;
+        }
+    }
+
+    // 12. require_cache_line_size
+    if let Some(req_line_size) = rule.require_cache_line_size {
+        match hardware.cpu.cache_line_size {
+            Some(line_size) if line_size == req_line_size => {}
+            _ => matched = false,
+        }
+    }
+
+    matched
+}
+
 /// Pure function: matches HardwareProfile and KovalToml rules to produce BuildConfig
 /// (project rules only; see [`effective_build_config`] for what a job gets).
 pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConfig {
@@ -93,164 +254,8 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
     let mut collected_features: Vec<String> = Vec::new();
 
     for rule in &config.rules {
-        let mut matched = true;
-
-        // 1. CPU flags match (all specified flags must be present)
-        if let Some(ref req_flags) = rule.cpu_flags {
-            let cpu_flags = &hardware.cpu.flags;
-            if !req_flags.iter().all(|f| cpu_flags.contains(f)) {
-                matched = false;
-            }
-        }
-
-        // 2. Minimum cores
-        if let Some(min_cores) = rule.min_cores {
-            if hardware.cpu.core_count < min_cores {
-                matched = false;
-            }
-        }
-
-        // 3. Minimum memory in GB
-        if let Some(min_mem) = rule.min_memory_gb {
-            let total_gb = (hardware.memory.total_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-            if total_gb < min_mem {
-                matched = false;
-            }
-        }
-
-        // 4. Minimum memory bandwidth
-        if let Some(min_bw) = rule.min_memory_bandwidth {
-            if hardware.memory.bandwidth_mbs < min_bw {
-                matched = false;
-            }
-        }
-
-        // 5. io_uring
-        if let Some(req_uring) = rule.require_io_uring {
-            if hardware.storage.io_uring != req_uring {
-                matched = false;
-            }
-        }
-
-        // 6. O_DIRECT
-        if let Some(req_direct) = rule.require_o_direct {
-            if hardware.storage.o_direct != req_direct {
-                matched = false;
-            }
-        }
-
-        // 7. Storage read speed
-        if let Some(min_read) = rule.min_storage_read_mbs {
-            if hardware.storage.read_speed_mbs < min_read {
-                matched = false;
-            }
-        }
-
-        // 8. GPU criteria
-        if rule.min_gpu_vram_gb.is_some()
-            || rule.min_gpu_shared_memory_kb.is_some()
-            || rule.gpu_subgroup_size.is_some()
-            || rule.require_gpu_features.is_some()
-            || rule.require_gpu_driver.is_some()
-        {
-            let mut has_matching_gpu = false;
-            for dev in &hardware.gpu.devices {
-                let mut dev_matches = true;
-
-                if let Some(min_vram) = rule.min_gpu_vram_gb {
-                    let vram_gb = (dev.vram_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-                    if vram_gb < min_vram {
-                        dev_matches = false;
-                    }
-                }
-
-                if let Some(min_shared_kb) = rule.min_gpu_shared_memory_kb {
-                    if (dev.max_compute_shared_memory_bytes / 1024) < min_shared_kb {
-                        dev_matches = false;
-                    }
-                }
-
-                if let Some(req_subgroup) = rule.gpu_subgroup_size {
-                    if dev.subgroup_size != req_subgroup {
-                        dev_matches = false;
-                    }
-                }
-
-                if let Some(ref req_driver) = rule.require_gpu_driver {
-                    let d_name = dev.driver_name.as_deref().unwrap_or("");
-                    let d_info = dev.driver_info.as_deref().unwrap_or("");
-                    if !d_name.to_lowercase().contains(&req_driver.to_lowercase())
-                        && !d_info.to_lowercase().contains(&req_driver.to_lowercase())
-                    {
-                        dev_matches = false;
-                    }
-                }
-
-                if let Some(ref req_features) = rule.require_gpu_features {
-                    for feat in req_features {
-                        let ok = match feat.as_str() {
-                            "shader_int64" => dev.has_shader_int64,
-                            "buffer_int64_atomics" => dev.has_buffer_int64_atomics,
-                            "shared_int64_atomics" => dev.has_shared_int64_atomics,
-                            "vulkan_memory_model" => dev.has_vulkan_memory_model,
-                            "timeline_semaphores" => dev.has_timeline_semaphores,
-                            "buffer_device_address" => dev.has_buffer_device_address,
-                            subgroup_op if subgroup_op.starts_with("subgroup_") => {
-                                let op = subgroup_op.trim_start_matches("subgroup_");
-                                dev.supported_subgroup_operations.iter().any(|s| s.eq_ignore_ascii_case(op))
-                            }
-                            _ => false,
-                        };
-                        if !ok {
-                            dev_matches = false;
-                            break;
-                        }
-                    }
-                }
-
-                if dev_matches {
-                    has_matching_gpu = true;
-                    break;
-                }
-            }
-            if !has_matching_gpu {
-                matched = false;
-            }
-        }
-
-        // 9. min_cpu_base_freq_mhz
-        if let Some(min_base) = rule.min_cpu_base_freq_mhz {
-            match hardware.cpu.cpu_base_freq_mhz {
-                Some(freq) if freq >= min_base => {}
-                _ => matched = false,
-            }
-        }
-
-        // 10. min_cpu_max_freq_mhz
-        if let Some(min_max) = rule.min_cpu_max_freq_mhz {
-            match hardware.cpu.cpu_max_freq_mhz {
-                Some(freq) if freq >= min_max => {}
-                _ => matched = false,
-            }
-        }
-
-        // 11. min_numa_nodes
-        if let Some(min_nodes) = rule.min_numa_nodes {
-            if hardware.numa.node_count < min_nodes {
-                matched = false;
-            }
-        }
-
-        // 12. require_cache_line_size
-        if let Some(req_line_size) = rule.require_cache_line_size {
-            match hardware.cpu.cache_line_size {
-                Some(line_size) if line_size == req_line_size => {}
-                _ => matched = false,
-            }
-        }
-
         // Apply rule if matched
-        if matched {
+        if rule_matches(rule, hardware) {
             if let Some(ref flags) = rule.rustflags {
                 collected_flags.extend(flags.iter().cloned());
             }
@@ -292,6 +297,7 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
         "KOVAL_DB", "KOVAL_ADMIN_TOKEN", "KOVAL_BCRYPT_COST", "KOVAL_PORT", "KOVAL_BIND",
         "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
+        "KOVAL_MAX_CONCURRENT_PLANS", "KOVAL_PLAN_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
         "KOVAL_HARDWARE_JSON", "KOVAL_LDFLAGS", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
     ];

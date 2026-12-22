@@ -248,12 +248,7 @@ pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str
         if extra.cflags.is_none() && extra.cxxflags.is_none() && extra.ldflags.is_none() {
             continue;
         }
-        let mut probe = rule.clone();
-        probe.rustflags = Some(vec!["match".to_string()]);
-        probe.env = None;
-        probe.features = None;
-        let single = KovalToml { rules: vec![probe], ..Default::default() };
-        if forge::build_config(hardware, &single).rustflags != "match" {
+        if !forge::rule_matches(rule, hardware) {
             continue;
         }
         flags.cflags.extend(extra.cflags.iter().flatten().cloned());
