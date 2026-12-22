@@ -44,7 +44,7 @@ pub const CODE_EXCEPTION: &str = "KV-B0004";
 
 /// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused. They are the
 /// `opt_in` keys of `swarog/rules/*.automagicon` (checked by a test).
-pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"];
+pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"];
 
 /// Limits on the guest-written reports (untrusted input).
 const REPORT_MAX_FILES: usize = 20_000;
@@ -652,294 +652,189 @@ pub struct ScanResult {
     pub undecodable: u64,
 }
 
-fn rd16(b: &[u8], o: usize, le: bool) -> Option<u16> {
-    let s: [u8; 2] = b.get(o..o + 2)?.try_into().ok()?;
-    Some(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) })
-}
-fn rd32(b: &[u8], o: usize, le: bool) -> Option<u32> {
-    let s: [u8; 4] = b.get(o..o + 4)?.try_into().ok()?;
-    Some(if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
-}
-fn rd64(b: &[u8], o: usize, le: bool) -> Option<u64> {
-    let s: [u8; 8] = b.get(o..o + 8)?.try_into().ok()?;
-    Some(if le { u64::from_le_bytes(s) } else { u64::from_be_bytes(s) })
-}
-
-struct Section {
-    addr: u64,
-    off: usize,
-    size: usize,
-}
-
-/// Executable sections and function symbols of an x86 ELF file. `None` for
-/// anything that is not an x86 or x86-64 ELF file.
-/// Bitness, executable sections and (address, name) of function symbols.
-type ElfInfo = (u32, Vec<Section>, Vec<(u64, String)>);
-
-fn elf_sections(b: &[u8]) -> Option<ElfInfo> {
-    if b.len() < 52 || &b[..4] != b"\x7fELF" {
-        return None;
-    }
-    let is64 = match b[4] {
-        1 => false,
-        2 => true,
-        _ => return None,
-    };
-    let le = b[5] == 1;
-    let machine = rd16(b, 18, le)?;
-    let bitness = match (machine, is64) {
-        (62, true) => 64,
-        (3, false) => 32,
-        _ => return None,
-    };
-    let (shoff, shentsize, shnum) = if is64 {
-        (rd64(b, 40, le)? as usize, rd16(b, 58, le)? as usize, rd16(b, 60, le)? as usize)
-    } else {
-        (rd32(b, 32, le)? as usize, rd16(b, 46, le)? as usize, rd16(b, 48, le)? as usize)
-    };
-    struct Sh {
-        typ: u32,
-        flags: u64,
-        addr: u64,
-        off: usize,
-        size: usize,
-        link: u32,
-        entsize: usize,
-    }
-    // Without a section table nothing says where the code is (the table was
-    // removed, the program packed, or there are more sections than the header
-    // can count): that is not "no code".
-    if shnum == 0 {
-        return None;
-    }
-    let mut shs = Vec::new();
-    for i in 0..shnum.min(65535) {
-        let o = shoff.checked_add(i.checked_mul(shentsize)?)?;
-        let sh = if is64 {
-            Sh {
-                typ: rd32(b, o + 4, le)?,
-                flags: rd64(b, o + 8, le)?,
-                addr: rd64(b, o + 16, le)?,
-                off: rd64(b, o + 24, le)? as usize,
-                size: rd64(b, o + 32, le)? as usize,
-                link: rd32(b, o + 40, le)?,
-                entsize: rd64(b, o + 56, le)? as usize,
-            }
-        } else {
-            Sh {
-                typ: rd32(b, o + 4, le)?,
-                flags: rd32(b, o + 8, le)? as u64,
-                addr: rd32(b, o + 12, le)? as u64,
-                off: rd32(b, o + 16, le)? as usize,
-                size: rd32(b, o + 20, le)? as usize,
-                link: rd32(b, o + 24, le)?,
-                entsize: rd32(b, o + 36, le)? as usize,
-            }
-        };
-        shs.push(sh);
-    }
-    const SHT_PROGBITS: u32 = 1;
-    const SHT_SYMTAB: u32 = 2;
-    const SHF_EXECINSTR: u64 = 4;
-    let mut secs = Vec::new();
-    for s in &shs {
-        if s.typ == SHT_PROGBITS && s.flags & SHF_EXECINSTR != 0 && s.off.checked_add(s.size)? <= b.len() {
-            secs.push(Section { addr: s.addr, off: s.off, size: s.size });
-        }
-    }
-    let mut syms = Vec::new();
-    for s in shs.iter().filter(|s| s.typ == SHT_SYMTAB) {
-        let strtab = shs.get(s.link as usize)?;
-        let es = if s.entsize == 0 { if is64 { 24 } else { 16 } } else { s.entsize };
-        let n = s.size / es;
-        for i in 0..n.min(4_000_000) {
-            let o = s.off + i * es;
-            let (name, info, value) = if is64 {
-                (rd32(b, o, le)?, *b.get(o + 4)?, rd64(b, o + 8, le)?)
-            } else {
-                (rd32(b, o, le)?, *b.get(o + 12)?, rd32(b, o + 4, le)? as u64)
-            };
-            if info & 0xf != 2 || value == 0 {
-                continue; // STT_FUNC only
-            }
-            let start = strtab.off.checked_add(name as usize)?;
-            let end = b.get(start..)?.iter().position(|c| *c == 0).map(|p| start + p)?;
-            syms.push((value, String::from_utf8_lossy(&b[start..end]).to_string()));
-        }
-    }
-    syms.sort();
-    Some((bitness, secs, syms))
-}
-
-/// An ELF header that says x86 (32-bit) or x86-64.
+/// An ELF header that names an x86 machine, whatever else it says.
 fn is_x86_elf(b: &[u8]) -> bool {
-    b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!((b[4], rd16(b, 18, b[5] == 1)), (2, Some(62)) | (1, Some(3)))
+    let machine = |le: bool| {
+        b.get(18..20).map(|m| {
+            let m = [m[0], m[1]];
+            if le { u16::from_le_bytes(m) } else { u16::from_be_bytes(m) }
+        })
+    };
+    b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!(machine(b[5] == 1), Some(62 | 3))
 }
 
-/// Adds the instructions of one x86 ELF image (`bytes`) to `r`.
-fn scan_image(bytes: &[u8], (bitness, secs, syms): ElfInfo, profile_flags: &[String], member: Option<&str>, r: &mut ScanResult) {
-    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+/// Counts the instructions of one ELF file that the target lacks into `r`.
+/// `Ok(false)` when it is not x86 ELF. The executable bytes, the functions
+/// and the decoding are `swarog_doctor::code`'s, as in the doctor, so both
+/// count the same instructions. A file that cannot be read in full is an
+/// error: what was not decoded must not pass as clean.
+fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r: &mut ScanResult) -> Result<bool, String> {
+    use iced_x86::Mnemonic;
+    use swarog_doctor::{code, elf};
+    let Some(e) = elf::Elf::parse(bytes) else {
+        return if is_x86_elf(bytes) {
+            Err("a malformed x86 ELF file cannot be scanned".to_string())
+        } else {
+            Ok(false)
+        };
+    };
+    let view = code::view(&e, bytes);
+    if !view.problems.is_empty() {
+        return Err(format!("the file cannot be scanned in full: {}", view.problems.join("; ")));
+    }
+    let functions = code::functions(&e, bytes, &view.ranges);
+    let starts: Vec<u64> = functions.iter().map(|f| f.start).collect();
+    // Names as the file spells them.
+    let mut names: Vec<(u64, &str)> = e
+        .symtab
+        .iter()
+        .filter(|s| s.typ == elf::STT_FUNC && s.value != 0 && e.etype != elf::ET_REL)
+        .map(|s| (s.value, s.name.as_str()))
+        .collect();
+    names.sort_unstable();
     let has = |names: &[&str]| names.iter().any(|n| profile_flags.iter().any(|f| f == n));
     let has_bmi1 = has(&["bmi1"]);
     let mut fmt = iced_x86::FastFormatter::new();
     let mut text = String::new();
-    for s in &secs {
-        let code = &bytes[s.off..s.off + s.size];
-        let mut d = Decoder::with_ip(bitness, code, s.addr, DecoderOptions::NONE);
-        let mut ins = iced_x86::Instruction::default();
-        while d.can_decode() {
-            d.decode_out(&mut ins);
-            if ins.is_invalid() {
-                r.undecodable += 1;
-                continue;
-            }
-            r.instructions += 1;
-            let mut missing: Vec<String> = Vec::new();
-            for f in ins.cpuid_features() {
-                match feature_flags(*f) {
-                    None => {}
-                    Some(names) if !names.is_empty() && has(names) => {}
-                    Some(_) => missing.push(format!("{:?}", f).to_ascii_lowercase()),
-                }
-            }
-            if missing.is_empty() {
-                continue;
-            }
-            if ins.mnemonic() == Mnemonic::Tzcnt && !has_bmi1 && missing == ["bmi1"] {
-                r.tzcnt_on_non_bmi += 1;
-                continue;
-            }
-            if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] && swarog_doctor::isa::is_prefetchw_hint(&ins, &swarog_doctor::isa::missing(&ins, profile_flags)) {
-                r.prefetchw_as_hint += 1;
-                continue;
-            }
-            r.outside += 1;
-            text.clear();
-            fmt.format(&ins, &mut text);
-            let mn = text.split_whitespace().next().unwrap_or("?").to_string();
-            *r.by_mnemonic.entry(mn).or_insert(0) += 1;
-            let mut key = missing.clone();
-            key.sort();
-            key.dedup();
-            *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
-            if r.violations.len() < SCAN_LIST_MAX {
-                let ip = ins.ip();
-                // In a relocatable object every section starts at 0, so an
-                // address names no function: the member is named instead.
-                let function = match member {
-                    Some(m) => Some(m.to_string()),
-                    None => {
-                        let idx = syms.partition_point(|(a, _)| *a <= ip);
-                        (idx > 0).then(|| syms[idx - 1].1.clone())
-                    }
-                };
-                r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
-            }
-        }
-    }
-}
-
-const AR_MAGIC: &[u8] = b"!<arch>\n";
-const THIN_MAGIC: &[u8] = b"!<thin>\n";
-
-/// The object members of a `.a` file as (name, data). Every member except the
-/// symbol and name tables is returned; anything unexpected is an error.
-fn archive_members(b: &[u8]) -> Result<Vec<(String, &[u8])>, &'static str> {
-    let mut out = Vec::new();
-    let mut names: &[u8] = &[];
-    let mut at = AR_MAGIC.len();
-    while at < b.len() {
-        let h = b.get(at..at + 60).ok_or("a member header is cut off")?;
-        if &h[58..60] != b"`\n" {
-            return Err("a member header is damaged");
-        }
-        let size: usize = std::str::from_utf8(&h[48..58]).ok().and_then(|s| s.trim_end().parse().ok()).ok_or("a member size is not a number")?;
-        let end = (at + 60).checked_add(size).ok_or("a member size is too large")?;
-        let mut data = b.get(at + 60..end).ok_or("a member is cut off")?;
-        at = end + (size & 1);
-        let raw = std::str::from_utf8(&h[..16]).map_err(|_| "a member name is not text")?.trim_end();
-        let name = if raw == "/" || raw == "/SYM64/" || raw == "__.SYMDEF" {
-            continue;
-        } else if raw == "//" {
-            names = data;
-            continue;
-        } else if let Some(len) = raw.strip_prefix("#1/") {
-            let len: usize = len.parse().map_err(|_| "a member name length is not a number")?;
-            let name = data.get(..len).ok_or("a member name is cut off")?;
-            data = &data[len..];
-            String::from_utf8_lossy(name).trim_end_matches('\0').to_string()
-        } else if let Some(offset) = raw.strip_prefix('/') {
-            let offset: usize = offset.parse().map_err(|_| "a member name offset is not a number")?;
-            let rest = names.get(offset..).ok_or("a member name offset is out of range")?;
-            let len = rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
-            String::from_utf8_lossy(&rest[..len]).trim_end_matches('/').to_string()
-        } else {
-            raw.trim_end_matches('/').to_string()
+    let mut stray = None;
+    code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, aligned| {
+        let known = || {
+            let i = functions.partition_point(|f| f.start <= ins.ip());
+            i > 0 && ins.ip() < functions[i - 1].end
         };
-        out.push((name.chars().filter(|c| !c.is_control()).take(200).collect(), data));
+        if aligned && known() {
+            stray = stray.or_else(|| view.stray(ins));
+        }
+        if ins.is_invalid() {
+            r.undecodable += 1;
+            return;
+        }
+        r.instructions += 1;
+        let mut missing: Vec<String> = Vec::new();
+        for f in ins.cpuid_features() {
+            match feature_flags(*f) {
+                None => {}
+                Some(names) if !names.is_empty() && has(names) => {}
+                Some(_) => missing.push(format!("{:?}", f).to_ascii_lowercase()),
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        if ins.mnemonic() == Mnemonic::Tzcnt && !has_bmi1 && missing == ["bmi1"] {
+            r.tzcnt_on_non_bmi += 1;
+            return;
+        }
+        if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] {
+            use swarog_doctor::isa;
+            if isa::is_prefetchw_hint(ins, &isa::missing(ins, profile_flags), profile_flags) {
+                r.prefetchw_as_hint += 1;
+                return;
+            }
+        }
+        r.outside += 1;
+        text.clear();
+        fmt.format(ins, &mut text);
+        let mn = text.split_whitespace().next().unwrap_or("?").to_string();
+        *r.by_mnemonic.entry(mn).or_insert(0) += 1;
+        let mut key = missing.clone();
+        key.sort();
+        key.dedup();
+        *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
+        if r.violations.len() < SCAN_LIST_MAX {
+            let ip = ins.ip();
+            // In a relocatable object every section starts at 0, so an
+            // address names no function: the member is named instead.
+            let function = member.map(str::to_string).or_else(|| {
+                let idx = names.partition_point(|(a, _)| *a <= ip);
+                (idx > 0).then(|| names[idx - 1].1.to_string())
+            });
+            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
+        }
+    });
+    match stray {
+        Some(t) => Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable")),
+        None => Ok(true),
     }
-    Ok(out)
 }
 
-/// Disassembles one returned file against the profile: an x86 ELF file, or a
-/// static library of x86 objects. `None` for other files (scripts, headers,
-/// data).
+/// The name of an archive member from its header field `raw`; `long` is the
+/// name table. A BSD long name stands before the contents and is cut off them.
+fn member_name(raw: &str, long: &[u8], data: &mut &[u8]) -> String {
+    let name = if let Some(n) = raw.strip_prefix("#1/").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n <= data.len()) {
+        let (name, rest) = data.split_at(n);
+        *data = rest;
+        String::from_utf8_lossy(name).trim_end_matches('\0').to_string()
+    } else if let Some(rest) = raw.strip_prefix('/').and_then(|o| long.get(o.parse::<usize>().ok()?..)) {
+        let len = rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
+        String::from_utf8_lossy(&rest[..len]).to_string()
+    } else {
+        raw.to_string()
+    };
+    name.trim_end_matches('/').chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+/// Scans one file against the target's probe flags. `Ok(None)` when it is
+/// neither an x86 ELF file nor a static library holding one (scripts, data).
 pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
     use std::io::Read;
-    let cannot = |why: &str| format!("{}: {}", path.display(), why);
-    let io = |e: std::io::Error| format!("{}: {}", path.display(), e);
-    let meta = std::fs::symlink_metadata(path).map_err(io)?;
+    use swarog_doctor::code;
+    let show = path.display();
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {}", show, e))?;
     if !meta.is_file() {
         return Ok(None);
     }
-    let mut head = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(64).read_to_end(&mut head)).map_err(io)?;
-    let archive = head.starts_with(AR_MAGIC);
-    if head.starts_with(THIN_MAGIC) {
-        return Err(cannot("a thin archive only names files outside itself and cannot be scanned"));
-    }
-    if !archive && !head.starts_with(b"\x7fELF") {
+    if meta.len() > SCAN_MAX_FILE_BYTES {
+        let mut head = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| f.take(64).read_to_end(&mut head))
+            .map_err(|e| format!("{}: {}", show, e))?;
+        if is_x86_elf(&head) || head.starts_with(b"!<arch>\n") {
+            return Err(format!("{}: too large to scan", show));
+        }
         return Ok(None);
     }
-    if meta.len() > SCAN_MAX_FILE_BYTES {
-        return Err(cannot("too large to be scanned"));
-    }
-    let bytes = std::fs::read(path).map_err(io)?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", show, e))?;
     let mut r = ScanResult {
         file: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         ..Default::default()
     };
-    if !archive {
-        let Some(info) = elf_sections(&bytes) else {
-            // An x86 ELF file that cannot be read must not pass as "not code".
-            if is_x86_elf(&bytes) {
-                return Err(cannot("a malformed x86 ELF file cannot be scanned"));
+    let mut x86 = false;
+    match code::archive(&bytes) {
+        Some(members) => {
+            // The table of long member names, as GNU ar writes it.
+            let mut long: &[u8] = &[];
+            for (raw, mut data) in members.map_err(|e| format!("{}: {}", show, e))? {
+                if raw == "//" {
+                    long = data;
+                }
+                if matches!(raw.as_str(), "/" | "//" | "/SYM64/" | "__.SYMDEF") {
+                    continue;
+                }
+                let name = member_name(&raw, long, &mut data);
+                if data.is_empty() {
+                    continue;
+                }
+                // A member that is not scanned is not clean: an object of
+                // another kind, or code that does not exist yet (bitcode and
+                // slim link-time-optimisation objects).
+                let lto = || format!("{}: member {} holds link-time-optimisation code, which cannot be scanned (build without LTO)", show, name);
+                if data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
+                    return Err(lto());
+                }
+                let before = r.instructions;
+                if !scan_bytes_of(data, profile_flags, Some(&name), &mut r).map_err(|e| format!("{}({}): {}", show, name, e))? {
+                    return Err(format!("{}: member {} is not an x86 object file that can be scanned", show, name));
+                }
+                if r.instructions == before && data.windows(9).any(|w| w == b".gnu.lto_") {
+                    return Err(lto());
+                }
+                x86 = true;
             }
-            return Ok(None);
-        };
-        scan_image(&bytes, info, profile_flags, None, &mut r);
-        return Ok(Some(r));
+        }
+        None => x86 = scan_bytes_of(&bytes, profile_flags, None, &mut r).map_err(|e| format!("{}: {}", show, e))?,
     }
-    for (name, data) in archive_members(&bytes).map_err(cannot)? {
-        if data.is_empty() {
-            continue;
-        }
-        // Bitcode and slim LTO objects hold no machine code yet: whatever they
-        // become is not known here, so they are not "clean".
-        let lto = || cannot(&format!("member {} holds link-time-optimisation code, which cannot be scanned (build without LTO)", name));
-        if data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
-            return Err(lto());
-        }
-        let Some(info) = elf_sections(data) else {
-            return Err(cannot(&format!("member {} is not an x86 object file that can be scanned", name)));
-        };
-        let before = r.instructions;
-        scan_image(data, info, profile_flags, Some(&name), &mut r);
-        if r.instructions == before && data.windows(9).any(|w| w == b".gnu.lto_") {
-            return Err(lto());
-        }
-    }
-    Ok(Some(r))
+    Ok(x86.then_some(r))
 }
 
 /// Scans every file of the output directory that the artifact may hold (see
@@ -1449,6 +1344,19 @@ mod tests {
         b[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
         b[58..60].copy_from_slice(&64u16.to_le_bytes());
         b[60..62].copy_from_slice(&4u16.to_le_bytes());
+        // One executable PT_LOAD that maps the section where it says it is.
+        let phoff = b.len() as u64;
+        let mut ph = [0u8; 56];
+        ph[0..4].copy_from_slice(&1u32.to_le_bytes());
+        ph[4..8].copy_from_slice(&5u32.to_le_bytes());
+        ph[8..16].copy_from_slice(&(text_off as u64).to_le_bytes());
+        ph[16..24].copy_from_slice(&0x1000u64.to_le_bytes());
+        ph[32..40].copy_from_slice(&(code.len() as u64).to_le_bytes());
+        ph[40..48].copy_from_slice(&(code.len() as u64).to_le_bytes());
+        b.extend_from_slice(&ph);
+        b[32..40].copy_from_slice(&phoff.to_le_bytes());
+        b[54..56].copy_from_slice(&56u16.to_le_bytes());
+        b[56..58].copy_from_slice(&1u16.to_le_bytes());
         b
     }
 
@@ -1488,11 +1396,20 @@ mod tests {
     }
 
     #[test]
-    fn scan_prefetchw_is_a_hint_in_64_bit_code_only() {
+    fn scan_prefetchw_is_a_hint_only_on_targets_known_to_run_it() {
         // prefetchw [rax]; the same bytes are prefetchw [eax] in 32-bit code.
         const PREFETCHW: &[u8] = &[0x0f, 0x0d, 0x08];
-        let r = scan_bytes(PREFETCHW, IVY);
-        assert_eq!((r.prefetchw_as_hint, r.outside), (1, 0), "{:?}", r);
+        const CORE2: &[&str] = &["sse", "sse2", "pni", "ssse3", "lm"];
+        const K8: &[&str] = &["sse", "sse2", "3dnow", "3dnowext", "lm"];
+        const BASELINE: &[&str] = &["sse", "sse2", "lm"];
+        // Core 2 or newer, and AMD's processors before it.
+        for target in [CORE2, K8, IVY] {
+            let r = scan_bytes(PREFETCHW, target);
+            assert_eq!((r.prefetchw_as_hint, r.outside), (1, 0), "{:?} {:?}", target, r);
+        }
+        // A plain x86-64 target: nothing proves it for the first Intel 64.
+        let r = scan_bytes(PREFETCHW, BASELINE);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (0, 1), "{:?}", r);
         // Nothing else is let through with it.
         let r = scan_bytes(&[PREFETCHW, LZCNT].concat(), IVY);
         assert_eq!((r.prefetchw_as_hint, r.outside), (1, 1), "{:?}", r);
@@ -1508,24 +1425,33 @@ mod tests {
         assert_eq!((r.instructions, r.prefetchw_as_hint, r.outside), (1, 0, 1), "{:?}", r);
     }
 
-    /// Minimal ELF32 i386 file with one executable section.
+    /// Minimal ELF32 i386 file: one executable section, loaded by one segment.
     fn elf32_with_code(code: &[u8]) -> Vec<u8> {
         let mut b = vec![0u8; 52];
         b[..4].copy_from_slice(b"\x7fELF");
         (b[4], b[5], b[6]) = (1, 1, 1);
         b[16] = 2; // ET_EXEC
         b[18] = 3; // EM_386
-        let shoff = 52 + code.len();
-        b[32..36].copy_from_slice(&(shoff as u32).to_le_bytes());
-        b[46] = 40; // e_shentsize
-        b[48] = 2; // e_shnum: the null section and .text
         b.extend_from_slice(code);
+        let phoff = b.len() as u32;
+        let size = code.len() as u32;
+        // PT_LOAD, offset, vaddr, paddr, filesz, memsz, R+X, align
+        for word in [1u32, 52, 0x1000, 0x1000, size, size, 5, 1] {
+            b.extend_from_slice(&word.to_le_bytes());
+        }
+        let shoff = b.len() as u32;
         let mut sh = [0u8; 80];
-        sh[44] = 1; // SHT_PROGBITS
-        sh[48] = 6; // SHF_ALLOC | SHF_EXECINSTR
-        sh[56..60].copy_from_slice(&52u32.to_le_bytes());
-        sh[60..64].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        // The null section, then .text: PROGBITS, ALLOC|EXECINSTR, address.
+        for (at, word) in [(44, 1u32), (48, 6), (52, 0x1000), (56, 52), (60, size)] {
+            sh[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
         b.extend_from_slice(&sh);
+        b[28..32].copy_from_slice(&phoff.to_le_bytes());
+        b[32..36].copy_from_slice(&shoff.to_le_bytes());
+        b[42] = 32; // e_phentsize
+        b[44] = 1; // e_phnum
+        b[46] = 40; // e_shentsize
+        b[48] = 2; // e_shnum
         b
     }
 
@@ -1545,16 +1471,42 @@ mod tests {
         let mut e = elf_with_code(VPADDD_YMM);
         e.truncate(80); // section headers gone: must not pass as "not code"
         std::fs::write(&d, &e).unwrap();
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("cannot be scanned"));
+        // An x32 file is x86 code the scan cannot read, not data.
+        let mut e = elf_with_code(VPADDD_YMM);
+        e[4] = 1;
+        std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
+        // Without section headers the bytes are decoded by nobody's rule:
+        // refused, not clean.
+        let mut e = elf_with_code(VPADDD_YMM);
+        e[40..48].fill(0);
+        std::fs::write(&d, &e).unwrap();
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("no section headers"));
         let mut e = elf_with_code(VPADDD_YMM);
         e[60] = 0; // no section table (e_shnum)
         e[61] = 0;
         std::fs::write(&d, &e).unwrap();
-        assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("cannot be scanned"));
         let mut e = elf_with_code(VPADDD_YMM);
         e[18] = 183; // aarch64
         std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap().is_none());
+        std::fs::remove_file(&d).ok();
+    }
+
+    #[test]
+    fn scan_reads_the_members_of_a_static_library() {
+        let mut a = b"!<arch>\n".to_vec();
+        let member = elf_with_code(VPADDD_YMM);
+        a.extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "k.o/", 0, 0, 0, 644, member.len()).as_bytes());
+        a.extend_from_slice(&member);
+        let d = std::env::temp_dir().join(format!("koval_ar_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&d, &a).unwrap();
+        let r = scan_elf(&d, &["avx".to_string()]).unwrap().unwrap();
+        assert_eq!(r.outside, 1, "{:?}", r);
+        std::fs::write(&d, &a[..a.len() - 7]).unwrap();
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("archive"));
         std::fs::remove_file(&d).ok();
     }
 

@@ -50,6 +50,8 @@ pub enum Region {
 /// What the analysis needs to know about the file.
 pub trait World {
     fn region(&self, a: u64) -> Region;
+    /// The unit is an ifunc resolver.
+    fn resolver(&self, u: &Unit) -> bool;
     /// Value in constant memory, `size` bytes (<= 8).
     fn constant(&self, a: u64, size: u32) -> V;
     /// The unit starting at this address, when calls to it are to be
@@ -86,7 +88,7 @@ impl Unit {
     pub fn contains(&self, a: u64) -> bool {
         self.ranges.iter().any(|(s, e)| a >= *s && a < *e)
     }
-    fn index(&self, a: u64) -> Option<usize> {
+    pub(crate) fn index(&self, a: u64) -> Option<usize> {
         self.code.binary_search_by_key(&a, |i| i.ip()).ok()
     }
 }
@@ -101,7 +103,7 @@ impl Memory {
     pub fn overlapping(&self, a: u64, size: u64) -> impl Iterator<Item = (u64, u32, &V)> {
         self.cells
             .range(a.saturating_sub(7)..a.saturating_add(size))
-            .filter(move |(c, (s, _))| **c + *s as u64 > a)
+            .filter(move |(c, (s, _))| c.saturating_add(*s as u64) > a)
             .map(|(c, (s, v))| (*c, *s, v))
     }
     /// Adds a possible value; true when the cell changed.
@@ -112,9 +114,10 @@ impl Memory {
             .collect();
         let mut changed = false;
         for (c, s, old) in hit {
-            let new = if c >= a && c + s as u64 <= a + size as u64 {
+            let (cell_end, end) = (c.saturating_add(s as u64), a.saturating_add(size as u64));
+            let new = if c >= a && cell_end <= end {
                 v.extract((c - a) as u32 * 8, s * 8)
-            } else if a >= c && a + size as u64 <= c + s as u64 {
+            } else if a >= c && end <= cell_end {
                 old.insert((a - c) as u32 * 8, size * 8, v)
             } else {
                 l.lose(v);
@@ -272,8 +275,13 @@ pub struct Outcome {
     pub reads: BTreeSet<u64>,
     /// Functions called but not followed, also from followed callees.
     pub opaque: BTreeSet<u64>,
+    /// Instructions evaluated.
+    pub steps: u64,
     /// Calls one of several known functions through a pointer.
     pub dispatches: bool,
+    /// An ifunc resolver: every value it can return, with the facts proven
+    /// on the paths that return it; `None` when not known.
+    pub returns: Option<Vec<(u64, Facts)>>,
 }
 
 impl Outcome {
@@ -314,6 +322,9 @@ pub struct Flow<'a, W: World> {
     /// The depth limit was met: the result holds, but a shallower call could
     /// learn more.
     cut: bool,
+    /// The unit is one ifunc resolver: it returns a pointer in rax, and rdx
+    /// is a scratch register (no caller of such a function reads it).
+    one_result: bool,
 }
 
 struct Run {
@@ -357,6 +368,7 @@ impl<'a, W: World> Flow<'a, W> {
             steps: 0,
             depth: 0,
             cut: false,
+            one_result: false,
         }
     }
 
@@ -366,13 +378,27 @@ impl<'a, W: World> Flow<'a, W> {
         let r = self.run(u, starts);
         let mut o = r.out;
         if let Some(x) = &r.exit {
-            self.escape(&x.rax);
-            self.escape(&x.rdx);
+            let resolver = self.world.resolver(u);
+            o.returns = resolver.then(|| x.rax.alts()).flatten().map(|l| {
+                l.into_iter()
+                    .map(|(a, f)| (a, f | x.p))
+                    .filter(|(_, f)| !cpu::impossible(*f))
+                    .collect()
+            });
+            // What a resolver returns is followed as a selection; the loader
+            // reads nothing else.
+            if o.returns.is_none() {
+                self.escape(&x.rax);
+            }
+            if o.returns.is_none() {
+                self.escape(&x.rdx);
+            }
             o.informs_caller = x.rax.informative() || x.rdx.informative() || cpu::informative(x.p);
         }
         o.informs_caller |= self.param_store;
         o.needs_caller = self.needs_caller;
         o.dispatches = self.dispatches;
+        o.steps = self.steps;
         (o.opaque, o.reads) = self
             .reads
             .iter()
@@ -381,11 +407,16 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     fn run(&mut self, u: &Unit, starts: Vec<(u64, State)>) -> Run {
+        let outer = self.one_result;
+        self.one_result = u.ranges.len() == 1 && self.world.resolver(u);
         let mut leaders = static_leaders(u);
         let mut tables: BTreeSet<u64> = BTreeSet::new();
         loop {
             match self.pass(u, &starts, &leaders, &mut tables) {
-                Ok(r) => return r,
+                Ok(r) => {
+                    self.one_result = outer;
+                    return r;
+                }
                 Err(new) => leaders.extend(new),
             }
         }
@@ -410,6 +441,21 @@ impl<'a, W: World> Flow<'a, W> {
             leaked: true,
             ..State::entry()
         };
+        // An entry that is not an instruction (a damaged file: no bytes for a
+        // function, or a landing pad inside an instruction): code runs from
+        // there that is not seen, so nothing here is analysed.
+        let entries = starts.iter().map(|s| s.0).chain(u.pads.iter().copied());
+        for a in entries {
+            if u.index(a).is_none() {
+                return Ok(Run {
+                    out: Outcome {
+                        fail: Some(format!("no instruction starts at the entry {a:#x}")),
+                        ..Default::default()
+                    },
+                    exit: None,
+                });
+            }
+        }
         for (a, s) in starts {
             ins.insert(*a, s.clone());
             work.insert(*a);
@@ -419,7 +465,7 @@ impl<'a, W: World> Flow<'a, W> {
             work.insert(*a);
         }
         let targets = static_targets(u);
-        let live = live_in(u, leaders);
+        let live = live_in(u, leaders, self.one_result);
         let mut orphans_done = false;
         loop {
             let Some(b) = work.pop_first() else {
@@ -675,7 +721,11 @@ impl<'a, W: World> Flow<'a, W> {
     fn leave(&mut self, s: &State, exit: &mut Option<Exit>) {
         let e = Exit {
             rax: s.r[RAX].clone(),
-            rdx: s.r[RDX].clone(),
+            rdx: if self.one_result {
+                UNK
+            } else {
+                s.r[RDX].clone()
+            },
             slots: s.slots.clone(),
             p: s.p,
             leaked: s.leaked,
@@ -885,7 +935,7 @@ impl<'a, W: World> Flow<'a, W> {
         }
         c.r[RSP] = V::Frame {
             base,
-            off: if tail { off } else { off - 8 },
+            off: if tail { off } else { off.wrapping_sub(8) },
         };
         c.leaked = s.leaked;
         if shares_frame {
@@ -982,7 +1032,7 @@ impl<'a, W: World> Flow<'a, W> {
             .slots
             .iter()
             .filter(|((b, o), _)| {
-                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < to + 64))
+                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < to.saturating_add(64)))
             })
             .map(|(_, (_, v))| v.clone())
             .collect();
@@ -1118,7 +1168,10 @@ impl<'a, W: World> Flow<'a, W> {
             }
             Addr::Frame(b, o) => {
                 for ((sb, so), (n, v)) in s.slots.range(..=(b, o)).rev().take(1) {
-                    if *sb == b && *so <= o && o + size as i64 <= so + *n as i64 {
+                    if *sb == b
+                        && *so <= o
+                        && o.saturating_add(size as i64) <= so.saturating_add(*n as i64)
+                    {
                         return if *so == o && *n == size {
                             v.clone()
                         } else {
@@ -1166,9 +1219,10 @@ impl<'a, W: World> Flow<'a, W> {
                 let mut r = V::unk(w);
                 for (c, n, v) in hits {
                     self.reads.insert(c);
-                    if c <= a && a + size as u64 <= c + n as u64 {
+                    let (cell_end, end) = (c.saturating_add(n as u64), a.saturating_add(size as u64));
+                    if c <= a && end <= cell_end {
                         r = v.extract((a - c) as u32 * 8, w);
-                    } else if c >= a && c + n as u64 <= a + size as u64 {
+                    } else if c >= a && cell_end <= end {
                         self.escape(&v);
                         r = r.insert((c - a) as u32 * 8, n * 8, &v);
                     } else {
@@ -1226,7 +1280,7 @@ impl<'a, W: World> Flow<'a, W> {
                 self.lose(s, v);
             }
             Addr::Frame(b, o) => {
-                if b != 0 && o + size as i64 > 0 {
+                if b != 0 && o.saturating_add(size as i64) > 0 {
                     // Above the aligned base lies the rest of the frame.
                     self.drop_slots(s);
                     self.lose(s, v);
@@ -1242,16 +1296,18 @@ impl<'a, W: World> Flow<'a, W> {
                         }
                     }
                 }
-                let end = o + size.max(1) as i64;
+                let end = o.saturating_add(size.max(1) as i64);
                 let hit: Vec<(u64, i64)> = s
                     .slots
                     .iter()
-                    .filter(|((sb, so), (n, _))| *sb == b && *so < end && so + *n as i64 > o)
+                    .filter(|((sb, so), (n, _))| {
+                        *sb == b && *so < end && so.saturating_add(*n as i64) > o
+                    })
                     .map(|(k, _)| *k)
                     .collect();
                 for k in hit {
                     let (n, old) = s.slots.remove(&k).expect("just found");
-                    if k.1 <= o && end <= k.1 + n as i64 && n <= 8 && n > size {
+                    if k.1 <= o && end <= k.1.saturating_add(n as i64) && n <= 8 && n > size {
                         // Part of a slot.
                         let nv = old.insert((o - k.1) as u32 * 8, size * 8, v);
                         self.lose(s, &old);
@@ -1642,8 +1698,9 @@ impl<'a, W: World> Flow<'a, W> {
             M::Push => {
                 let v = self.read(x, 0, s);
                 if let V::Frame { base, off } = s.r[RSP] {
-                    s.r[RSP] = V::Frame { base, off: off - 8 };
-                    self.store(Addr::Frame(base, off - 8), 8, &v, s);
+                    let off = off.wrapping_sub(8);
+                    s.r[RSP] = V::Frame { base, off };
+                    self.store(Addr::Frame(base, off), 8, &v, s);
                 } else {
                     self.lose(s, &v);
                 }
@@ -1651,7 +1708,10 @@ impl<'a, W: World> Flow<'a, W> {
             M::Pop if x.op0_kind() == OpKind::Register && width(x.op0_register()) == 64 => {
                 if let V::Frame { base, off } = s.r[RSP] {
                     let v = self.load(Addr::Frame(base, off), 8, s);
-                    s.r[RSP] = V::Frame { base, off: off + 8 };
+                    s.r[RSP] = V::Frame {
+                        base,
+                        off: off.wrapping_add(8),
+                    };
                     self.set(s, x.op0_register(), v);
                 } else {
                     self.set(s, x.op0_register(), UNK);
@@ -1661,7 +1721,10 @@ impl<'a, W: World> Flow<'a, W> {
                 s.r[RSP] = s.r[RBP].clone();
                 if let V::Frame { base, off } = s.r[RSP] {
                     s.r[RBP] = self.load(Addr::Frame(base, off), 8, s);
-                    s.r[RSP] = V::Frame { base, off: off + 8 };
+                    s.r[RSP] = V::Frame {
+                        base,
+                        off: off.wrapping_add(8),
+                    };
                 } else {
                     s.r[RBP] = UNK;
                     s.r[RSP] = UNK;
@@ -1857,8 +1920,8 @@ impl<'a, W: World> Flow<'a, W> {
             [self.read(x, 1, s), V::c(0)]
         } else if x.op1_kind() == OpKind::Memory {
             let off = |a: &Addr| match a {
-                Addr::Abs(v) => Some(Addr::Abs(v.iter().map(|c| c + 8).collect())),
-                Addr::Frame(b, o) => Some(Addr::Frame(*b, o + 8)),
+                Addr::Abs(v) => Some(Addr::Abs(v.iter().map(|c| c.wrapping_add(8)).collect())),
+                Addr::Frame(b, o) => Some(Addr::Frame(*b, o.wrapping_add(8))),
                 _ => None,
             };
             let a = self.address(x, s);
@@ -1884,11 +1947,12 @@ impl<'a, W: World> Flow<'a, W> {
             match a {
                 Addr::Abs(v) => {
                     self.store(Addr::Abs(v.clone()), 8, &src[0], s);
-                    self.store(Addr::Abs(v.iter().map(|c| c + 8).collect()), 8, &src[1], s);
+                    let high = v.iter().map(|c| c.wrapping_add(8)).collect();
+                    self.store(Addr::Abs(high), 8, &src[1], s);
                 }
                 Addr::Frame(b, o) => {
                     self.store(Addr::Frame(b, o), 8, &src[0], s);
-                    self.store(Addr::Frame(b, o + 8), 8, &src[1], s);
+                    self.store(Addr::Frame(b, o.wrapping_add(8)), 8, &src[1], s);
                 }
                 a => {
                     self.store(a, 16, &src[0], s);
@@ -2015,12 +2079,12 @@ impl<'a, W: World> Flow<'a, W> {
                     match a {
                         Addr::Frame(b, o) if size > 8 => {
                             for k in 0..size.div_ceil(8) as i64 {
-                                self.store(Addr::Frame(b, o + 8 * k), 8, &UNK, s);
+                                self.store(Addr::Frame(b, o.wrapping_add(8 * k)), 8, &UNK, s);
                             }
                         }
                         Addr::Abs(l) if size > 8 => {
                             for k in 0..size.div_ceil(8) as u64 {
-                                let l = l.iter().map(|c| c + 8 * k).collect();
+                                let l = l.iter().map(|c| c.wrapping_add(8 * k)).collect();
                                 self.store(Addr::Abs(l), 8, &UNK, s);
                             }
                         }
@@ -2133,7 +2197,7 @@ fn static_leaders(u: &Unit) -> BTreeSet<u64> {
 
 /// Registers (bit per number) that may be read before they are written,
 /// at each block start. A dead register's value must not count as used.
-fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
+fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64, u16> {
     // Per block: (read before written, written), successors.
     struct B {
         uses: u16,
@@ -2183,7 +2247,10 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
         if flow == FlowControl::Return {
             uses |= CALL_KEEPS
                 .iter()
-                .fold(1 << RAX | 1 << RDX, |m, r| m | 1 << r);
+                .fold(
+                    1 << RAX | u16::from(!one_result) << RDX,
+                    |m, r| m | 1 << r,
+                );
         }
         if matches!(flow, FlowControl::Call | FlowControl::IndirectCall) {
             uses |= CALL_READS.iter().fold(1 << RAX, |m, r| m | 1 << r);
@@ -2242,7 +2309,7 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
 
 /// Registers the function at `start` may read before it writes them.
 pub fn reads_at(u: &Unit, start: u64) -> u16 {
-    live_in(u, &static_leaders(u))
+    live_in(u, &static_leaders(u), false)
         .get(&start)
         .copied()
         .unwrap_or(!0)
@@ -2285,4 +2352,99 @@ pub fn unsaved(u: &Unit) -> u16 {
         }
     }
     written & keeps & !saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_x86::{Decoder, DecoderOptions};
+
+    struct Nothing;
+    impl World for Nothing {
+        fn region(&self, _: u64) -> Region {
+            Region::No
+        }
+        fn resolver(&self, _: &Unit) -> bool {
+            false
+        }
+        fn constant(&self, _: u64, size: u32) -> V {
+            V::unk(size * 8)
+        }
+        fn callee(&self, _: u64) -> Option<Rc<Unit>> {
+            None
+        }
+        fn reads(&self, _: u64) -> u16 {
+            !0
+        }
+        fn breaks(&self, _: u64) -> u16 {
+            0
+        }
+        fn no_pointer(&self, _: u64) -> bool {
+            false
+        }
+        fn referenced(&self, _: u64) -> bool {
+            false
+        }
+        fn noreturn(&self, _: u64) -> bool {
+            false
+        }
+    }
+
+    /// Entries a damaged file can name: a function without bytes, a landing
+    /// pad inside an instruction.
+    #[test]
+    fn an_entry_that_is_no_instruction_fails_the_function() {
+        // mov eax, 1; ret
+        let bytes = [0xb8, 1, 0, 0, 0, 0xc3];
+        let code: Vec<Instruction> = Decoder::with_ip(64, &bytes, 0x10, DecoderOptions::NONE)
+            .iter()
+            .collect();
+        let unit = |code: Vec<Instruction>, pads: Vec<u64>| Unit {
+            ranges: vec![(0x10, 0x16)],
+            code,
+            starts: vec![0x10],
+            pads,
+        };
+        for (u, fails) in [
+            (unit(code.clone(), Vec::new()), false),
+            (unit(code, vec![0x12]), true),
+            (unit(Vec::new(), Vec::new()), true),
+        ] {
+            let (mem, mut events, mut memo) = Default::default();
+            let o = Flow::new(&Nothing, &mem, &mut events, &mut memo).unit(&u);
+            assert_eq!(o.fail.is_some(), fails);
+        }
+    }
+
+    /// Frame offsets and addresses are whatever the code computes: stores at
+    /// the ends of the number range must wrap, not panic.
+    #[test]
+    fn offsets_at_the_ends_of_the_range_do_not_overflow() {
+        for base in [0x7fff_ffff_ffff_fff8u64, 0x8000_0000_0000_0000, !7] {
+            for from_stack in [true, false] {
+                let mut bytes = vec![0x48, 0xb8];
+                bytes.extend(base.to_le_bytes()); // mov rax, base
+                if from_stack {
+                    bytes.extend([0x48, 0x01, 0xe0]); // add rax, rsp
+                }
+                bytes.extend([0x0f, 0x11, 0x00]); // movups [rax], xmm0
+                bytes.extend([0x0f, 0x10, 0x00]); // movups xmm0, [rax]
+                bytes.extend([0x0f, 0xae, 0x00]); // fxsave [rax]
+                bytes.extend([0x48, 0x89, 0xc4]); // mov rsp, rax
+                bytes.extend([0x50, 0x58, 0x58, 0xc9, 0xc3]); // push, pop, pop, leave, ret
+                let code: Vec<Instruction> =
+                    Decoder::with_ip(64, &bytes, 0x10, DecoderOptions::NONE)
+                        .iter()
+                        .collect();
+                let u = Unit {
+                    ranges: vec![(0x10, 0x10 + bytes.len() as u64)],
+                    code,
+                    starts: vec![0x10],
+                    pads: Vec::new(),
+                };
+                let (mem, mut events, mut memo) = Default::default();
+                Flow::new(&Nothing, &mem, &mut events, &mut memo).unit(&u);
+            }
+        }
+    }
 }

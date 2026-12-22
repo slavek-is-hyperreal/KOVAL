@@ -54,6 +54,47 @@ A library that is not found is listed in `closure.unresolved` with the
 directories searched; it is never guessed, and the exit code is 1. Libraries
 loaded with `dlopen` are not visible to this walk.
 
+## What is read, and what is not analysed
+
+The executable bytes are those the program headers load (`PT_LOAD` with the
+execute flag), which is what the processor can run; the section headers
+describe them. Executable sections are decoded linearly, and decoding starts
+again at every known function, so data in code cannot hide the function after
+it. A branch into the middle of a decoded instruction is decoded from there
+too (those sites are `unknown`, `overlapping_instructions`).
+
+A file is **not fully analysed** when something above cannot be trusted:
+
+- no section headers (stripped with `sstrip` or `objcopy
+  --strip-section-headers`, many packers);
+- an executable section or segment past the end of the file, or an executable
+  section without contents (a separate debug file);
+- a section that is not where the program headers load it (the loaded bytes
+  are read, not the ones the section shows);
+- a direct branch or call from a known function into an executable segment at
+  an address that is in no executable section;
+- a function symbol or relocation at an impossible address;
+- more than 512 loadable segments or 100,000 sections;
+- bytes of an executable segment that belong to no section and are not padding;
+- the entry point, a function symbol, an unwind entry or an init function in
+  an executable segment but in no section marked executable;
+- a dynamic table (symbols, relocations) that the section headers do not show;
+- truncated or oversized tables (limits: 4 million symbols, 8 million
+  relocations, 4 KiB per name);
+- more than 512 MiB, a static library.
+
+Such a file is listed with its reasons (`files[].not_analysed` or
+`files[].error`), what could be decoded is still reported, **nothing in it is
+`guarded`**, and the exit code is 3. Finding nothing in it proves nothing.
+When the sections are missing, the segments are swept as they are, so data in
+an executable segment can show up as sites that are not real.
+
+An x32 ELF file, or one for another machine, is not read at all: exit code 2
+when it is the file asked about.
+
+An object file (`.o`) is read, but its branches are not relocated: its sites
+are listed as `unknown` (`relocatable_object`).
+
 ## Classification with the rule files
 
 The rules (`swarog/rules/*.automagicon`, compiled into the tool) are written
@@ -80,14 +121,16 @@ site. `tzcnt` on a target without BMI1 is counted separately
 (`prefetchw_as_hint`): it is only a hint. AMD APM volume 3 lists it as supported
 whenever long mode is; the Intel SDM (volume 3B, undefined opcodes) says that
 `0F 0D` opcodes not otherwise defined behave as NOP, from which we infer the
-same for Intel processors that predate the instruction. In 32-bit code it stays
-a violation.
+same for Intel processors that predate the instruction. It is accepted only for a
+target with SSSE3 (Core 2 or newer) or AMD's `3dnow`/`3dnowprefetch`. For a plain
+x86-64 target, and in 32-bit code, it stays a violation.
 
 ## Guard detection
 
 Every site (an instruction the target lacks) gets one state:
 
-- **`guarded`**: proven by level 1 (ifunc) or level 2 (a CPUID test), below.
+- **`guarded`**: proven by the data-flow analysis below: every path to it
+  passes a CPUID test of the features it needs.
 - **`unguarded`**: the file has no guard mechanism at all: no ifunc symbol,
   no `IRELATIVE` relocation, no `cpuid`/`xgetbv`, no CPU-feature symbol
   (`__cpu_model`, `__cpu_indicator_init`, `std_detect`, glibc's
@@ -100,35 +143,12 @@ A false `guarded` would hide a crash, so every doubt resolves to `unknown`.
 The analysis is static; confirm with a run under Intel SDE emulating the
 target.
 
-### Level 1: ifunc
-
-The function is an ifunc implementation, or reached only from one. Evidence
-is required: an ifunc resolver (the value of an `STT_GNU_IFUNC` symbol, or the
-addend of an `R_X86_64_IRELATIVE` / `R_386_IRELATIVE` relocation) takes the
-address of the function's start with `lea` (or an absolute immediate), and
-every other reference to the function comes from functions in the same set: no
-direct call or jump from other code, no call from the resolver itself, no
-pointer in data sections or relocations, not exported, not the entry point or
-`DT_INIT`/`DT_FINI`, no reference from code outside every known function.
-Callees reached only by calls and jumps from such functions are included;
-functions whose address they take are not. GCC/Clang `target_clones` and the
-`ifunc` attribute are recognised this way, in stripped files too (function
-extents then come from `.dynsym` and `.eh_frame`).
-
-Not checked: that the resolver's condition tests the feature the
-implementation needs.
-
-One named exception, applied only to the file whose soname is `libc.so.6`:
-`__libc_ifunc_impl_list` (GLIBC_PRIVATE, used by glibc's own tests) takes the
-address of every ifunc variant to fill a table in which each entry carries its
-CPU condition. Its address-takes are not counted as references; a file where
-this applied lists it in `mechanisms.ignored_address_takers`.
-
-### Level 2: CPUID tests (x86-64 only)
+### The proof (x86-64 only)
 
 A site is `guarded` when every path to it, across calls, passes a test that
 proves the features it needs. The proof is a data-flow analysis of the machine
-code; it needs no symbols for the code and does not look for patterns.
+code; it needs no symbols for the code and does not look for patterns. 32-bit
+code is listed but never proven (`not_x86_64`).
 
 1. **Facts.** A fact is "this CPU has feature F" or "the operating system
    saves this register state". `cpuid` with a known leaf (and subleaf) and
@@ -176,19 +196,70 @@ table whose entries leave the function, or whose end is not certain. A jump
 through a value the analysis lost is taken to go to every target of every jump
 table the function refers to, or to another function.
 
-Reasons for `unknown` (`reason.code`): `exported`, `address_taken`,
+### Other ways code is reached
+
+| Way | What the analysis does |
+|---|---|
+| `.init_array`, `.fini_array`, constructors | a function named there is `address_taken`: a guarded call elsewhere does not count |
+| entry point, `DT_INIT`, `DT_FINI` | entered with nothing proven |
+| PLT, GOT, `IRELATIVE` | calls through a slot go to what it holds; a slot filled by a resolver is followed through the resolver |
+| jump tables, tail calls, `.cold` parts | followed; a table that cannot be bounded makes the function `not_analysable` |
+| AVX state without `XGETBV` | finding `missing_os_check` |
+| a branch into the middle of an instruction | both decodings are listed; the hidden one is `overlapping_instructions` |
+| static and static-pie, stripped files | as other files; stripped fixed-address files have the misses listed below |
+| 32-bit code, object files | listed, never proven |
+| static libraries | `not_analysed` |
+
+### Ifunc resolvers
+
+`ifunc` and `target_clones` implementations are called through a pointer that
+a resolver returns at load time (`STT_GNU_IFUNC` symbols and `IRELATIVE`
+relocations name the resolvers). The resolver is analysed like any function,
+and each implementation it returns counts as a call made with **what is proven
+on the paths that return it** (`evidence.kind = "ifunc"`). So:
+
+- a resolver that tests SSE4.2 and returns AVX2 code proves nothing about
+  AVX2 (`other_feature_tested`, finding `wrong_feature_test`);
+- an implementation returned on two paths needs the test on both;
+- one that is also called directly, exported, or stored in a pointer is
+  `guarded` only if those ways prove the features too;
+- if the resolver's result cannot be followed (read from a table, stored
+  first), every function whose address it takes is `unknown`
+  (`ifunc_not_followed`);
+- a resolver that takes the CPU features from another module, as glibc's
+  `libc` and `libm` do (`_rtld_global_ro`, filled by the dynamic loader),
+  proves nothing here: `no_feature_test` or `unguarded_call`.
+
+GCC and Clang `target_clones` use `__cpu_model`, filled by libgcc's or
+compiler-rt's `__cpu_indicator_init` in the same file, and are proven,
+stripped files included (except as noted below for stripped fixed-address
+files). Clones for an `arch=` level that tests the CPU's model or type rather
+than features are not.
+
+Known misses, all reported `unknown`: glibc, shared or statically linked
+(the features are in `_dl_x86_cpu_features`, whose uses the analysis cannot
+all see); libatomic's 16-byte atomics (the cached `cpuid` word is copied
+before the test that bounds it); a `target_clones("avx512f", ...)` clone
+that uses the 256-bit or scalar FMA instructions the resolver did not test
+(`fma` does not follow from `avx512f`).
+
+Reasons for `unknown` (`reason.code`): `ifunc_not_followed`,
+`overlapping_instructions`, `relocatable_object`, `not_fully_analysed`,
+`not_x86_64`, `exported`, `address_taken`,
 `unguarded_call` (some caller proves nothing), `no_caller`,
 `other_feature_tested`, `not_analysable`, `not_reached`, `never_true` (the
 condition is never true in this file), `no_cpuid_bit`, `no_function` (code
 outside every known function, such as assembly without symbols),
 `no_feature_test` (no known function runs `cpuid`), `calling_convention` (Go,
-Haskell), `too_complex`.
+Haskell), `too_complex` (more than 20,000 functions take part, or the
+analysis of the file would evaluate more than 100 million instructions).
 
 Tests that are there but wrong are listed in `findings`, separately from the
 states:
 
 - `wrong_feature_test`: the tests on every path prove some feature, not the
-  one the code uses (tests SSE4.2, runs AVX2). The site stays `unknown`.
+  one the code uses (tests SSE4.2, runs AVX2; in the code or in an ifunc
+  resolver). The site stays `unknown`.
   `target_passes` says whether the target passes those tests, so that the
   instruction can really run on it.
 - `missing_os_check`: the CPU feature is tested, operating-system support is
@@ -196,7 +267,7 @@ states:
   wrong on a system that does not save the registers. Does not change the
   exit code.
 
-What level 2 does not see, or assumes:
+What the analysis does not see, or assumes:
 
 - Flags passed as arguments, kept in heap or `this` objects, or held in
   dispatch tables (ffmpeg, dav1d, PyTorch ATen, ggml); libraries that keep
@@ -209,12 +280,19 @@ What level 2 does not see, or assumes:
 - Compiled code that follows the System V calling convention and does not
   write outside its objects. Functions that overwrite callee-saved registers
   are detected.
-- Code is decoded linearly, so data inside code can hide the instructions
-  after it; and 32-bit relative offsets to functions stored in data (relative
-  vtables) are not recognised as references. Both could give a false
-  `guarded`, in level 1 too.
-- 32-bit files get level 1 only, and there addresses computed from the GOT
-  base (`GOTOFF`) are not recognised; no test covers 32-bit guards.
+- 32-bit relative offsets to functions stored in data (relative vtables) are
+  not recognised as references: a function reached only so, and also through a
+  proven call, could be wrongly `guarded`.
+- Indirect branches to the middle of an instruction, self-modifying code and
+  code made at run time (JIT, packers that keep their section headers) are not
+  seen. An instruction the decoder does not know (newer than its tables)
+  counts as `undecodable`, not as a site.
+- A file crafted to hide code (executable bytes declared as data in an
+  executable segment and reached only indirectly; relocations that differ
+  between the section and the dynamic tables) can escape. The tool checks
+  builds; it is not a malware scanner.
+- Code reached after `cpuid` in a way the kernel or a debugger changes (a
+  hypervisor that reports features it lacks) is as wrong as the CPU's answer.
 
 - Stripped fixed-address files: the start-up code and libgcc's
   `__cpu_indicator_init` have no unwind entries there, so a flag next to them
@@ -231,23 +309,26 @@ the tests notice.
 ### The server's host scan
 
 The scan (`[swarog]`, [koval-toml.md](koval-toml.md)) is the authority on
-which instructions the target lacks; for each file that has some, the server
-runs this analysis in a child process (time, memory and output limits) and
-removes from the findings **only the instructions proven by level 2**
-(`evidence.kind = "cpuid_branch"`). Everything else fails the build as before,
-as `unguarded` or `unknown` with the reason. In particular:
+which instructions the target lacks. It uses this crate's reader and decoder,
+so both count the same instructions. A file the scan cannot read in full (the
+list above; more than 512 MiB) **fails the scan**, with the file and the
+reason; static libraries are scanned member by member, and nothing in them can
+be proven. For each file with instructions outside the target the server runs
+the analysis in a child process (time, memory and output limits) and removes
+from the findings only the instructions **proven** (`evidence.kind` of
+`cpuid_branch` or `ifunc`). Everything else fails the build, as `unguarded` or
+`unknown` with the reason. In particular:
 
-- A level 1 (`ifunc`) `guarded` is **not** accepted, because level 1 does not
-  check which feature the resolver tests; the server reports
-  `unknown (ifunc_condition_not_checked)`. This includes `target_clones`.
-  (`swarog doctor` and the GitHub Action still report such sites as
-  `guarded`.)
-- 32-bit files have level 1 only, so nothing in them is accepted.
+- 32-bit files and static libraries: nothing is accepted.
 - An analysis that fails, times out, crashes, or does not account for exactly
   the instructions the scan found accepts nothing (`analysis_failed`).
 - `missing_os_check` sites are accepted (the target lacks the CPU feature, so
   the branch is not taken) and recorded as warnings, as are
   `wrong_feature_test` findings.
+
+With `enable = "scan"` a scan that fails is a warning in the job's metadata
+(`ISA scan failed: ...`), and no `scan` results are recorded: that build was
+not checked.
 
 What was accepted is recorded per file in `build_metadata.swarog.guarded`
 (instructions per feature set and the features the tests prove), the rest in
@@ -255,7 +336,7 @@ What was accepted is recorded per file in `build_metadata.swarog.guarded`
 
 `[[swarog.exception]]` is deprecated but still honoured for what cannot be
 proven: dispatch tables, flags in heap objects, exported flags such as
-OpenSSL's, ifunc resolvers, 32-bit code. It will be removed when those are
+OpenSSL's, ifunc resolvers that ask another module, 32-bit code. It will be removed when those are
 covered or have another answer.
 
 ## Output
@@ -265,7 +346,7 @@ included). With `--json`, one JSON document on stdout:
 
 ```json
 {
-  "schema": 1, "type": "doctor", "tool": "swarog doctor 0.1.0",
+  "schema": 2, "type": "doctor", "tool": "swarog doctor 0.1.0",
   "binary": "bin/llama-cli",
   "target": {"name": "ivybridge", "source": "cpu", "flags": ["avx", "..."]},
   "guard_detection": {"level": 2, "heuristic": true, "note": "..."},
@@ -274,11 +355,11 @@ included). With `--json`, one JSON document on stdout:
   "files": [{
     "path": "bin/libmtmd.so.0", "real_path": "...", "name": "libmtmd.so.0",
     "soname": "libmtmd.so.0", "role": "needed", "found_by": "runpath",
-    "needed_by": ["bin/llama-cli"], "error": null,
+    "needed_by": ["bin/llama-cli"], "error": null, "not_analysed": [],
     "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0,
     "symbols": "symtab", "functions_known": 848, "debug_info": "none",
     "mechanisms": {"ifunc_symbols": 0, "irelative_relocations": 0, "cpuid_functions": 1,
-                   "cpu_feature_symbols": [], "ignored_address_takers": [],
+                   "cpu_feature_symbols": [],
                    "feature_flags": [{"address": "0x115388",
                                       "symbol": "ma_dr_flac__gIsLZCNTSupported",
                                       "runtime": null, "features": ["lzcnt"],
@@ -309,7 +390,7 @@ included). With `--json`, one JSON document on stdout:
   "summary": {"files": 13, "files_with_findings": 5, "outside": 8643,
               "guarded": 8026, "unguarded": 0, "unknown": 617, "needs_action": 617,
               "needs_action_by_class": {"lowerable": 21, "unknown": 268, "...": 0},
-              "unresolved_libraries": 0},
+              "unresolved_libraries": 0, "not_analysed": 0},
   "advice": [{"action": "investigate", "file": "libmtmd.so.0", "sites": 23,
               "features": ["lzcnt"], "opt_in_keys": [], "reasons": [], "text": "..."},
              {"action": "needs_exception", "file": "libmtmd.so.0", "...": "..."}]
@@ -321,8 +402,11 @@ glibc accounts for most of the counts.)
 
 Field contract:
 
-- `schema` is 1 (guard level 2 only added fields). New fields may be added within a version; a field that
-  changes meaning or disappears bumps it.
+- `schema` is 2. New fields may be added within a version; a field that
+  changes meaning or disappears bumps it. 2: `evidence.kind = "ifunc"` became
+  a proof with the same fields as `cpuid_branch` (in 1 the resolver's test was
+  not checked), `mechanisms.ignored_address_takers` is gone, and a file can be
+  `not_analysed` (exit code 3).
 - `files[].role`: `root`, `needed` or `interpreter`; `found_by`: `root`,
   `rpath`, `library_path`, `runpath`, `ld.so.conf`, `default`, `path`,
   `interp`. Addresses are file virtual addresses (as `objdump` prints them).
@@ -337,20 +421,22 @@ Field contract:
   `addresses` and `locations` list at most 8. `features` uses the server
   scan's names (`avx2`, `sse4_1`, `lzcnt`, `avx512_vnni`), the names
   `[[swarog.exception]]` takes.
-- `evidence.kind`: `ifunc` (with `resolver`, `dispatched`, `via`) or
-  `cpuid_branch` (with `tests`, `branches`, `callers`, `os_support_checked`);
-  the fields of the other kind are `null` or empty.
+- `evidence.kind`: `cpuid_branch` or `ifunc`. Both have `tests`, `branches`,
+  `callers` and `os_support_checked`; `ifunc` also `resolver`, `dispatched`
+  and `via` (otherwise `null` or empty).
+- `files[].not_analysed`: why the file is not fully analysed (empty when it
+  is); `files[].error`: why it was not analysed at all.
 - `mechanisms.feature_flags`: globals that hold CPU features, the features
   seen in them, and why a flag is not followed (`not_followed`). `runtime` is
   `std_detect`, `cpu_model` or `null`.
-- `findings[]`: see "Level 2". Stable codes.
+- `findings[]`: see "Guard detection". Stable codes.
 - `debug_info`: `dwarf`, `none`, `separate (.gnu_debuglink, not read)`,
   `compressed (not read)` or `unreadable`. Without DWARF, `locations` is empty.
 - `classes`: one entry per missing feature set (key as in `features`, joined
   with `+`).
 - `advice[].action` (stable codes): `rebuild_with_swarog`,
   `rebuild_with_opt_in`, `no_fix`, `investigate`, `fix_guard` (a
-  `wrong_feature_test`), `needs_exception`,
+  `wrong_feature_test`), `needs_exception`, `not_analysed`,
   `prebuilt_library`, `resolve_libraries`, `none`. A file from the system's
   library directories (found by `default` or `ld.so.conf`, or the
   interpreter) gets no `rebuild_*` and no `needs_exception`: Koval neither
@@ -359,5 +445,6 @@ Field contract:
   "message": "..."}` (usage, local I/O), as in the `koval` CLI.
 
 Exit codes: 0 nothing to do (no instruction outside the target, or all
-guarded); 1 findings (`unknown` or `unguarded` sites), an unresolved library
-or an unreadable file; 2 usage or local I/O error.
+guarded); 1 findings (`unknown` or `unguarded` sites) or an unresolved
+library; 2 usage or local I/O error; 3 a file was not analysed, or only in
+part (this wins over 1: the result is incomplete).

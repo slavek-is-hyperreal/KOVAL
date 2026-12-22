@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roadmapa - KOVAL</title>
+<meta name="description" content="Co w KOVAL i SWARogu działa, co powstaje i co jest zaplanowane.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/roadmap/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/roadmap/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/" aria-current="page">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/roadmap/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+
+<h1>Roadmapa</h1>
+<p class="lead">Co w KOVAL i SWARogu działa, co powstaje i co jest zaplanowane.</p>
+<p class="dim">Stan na <time datetime="2026-12-22">22 grudnia 2026</time>. Kolejność może się zmienić, terminów nie podajemy.</p>
+
+<section class="stage stage-done">
+<h2>Działa dziś</h2>
+<p>W gałęzi <code>main</code>, działa na serwerze autora.</p>
+<ul class="steps">
+  <li><b>Budowanie pod konkretną maszynę</b> <span class="pill pill-done">gotowe</span><br><span>Programy w Ruście, C i C++, każdy build w osobnej maszynie wirtualnej bez sieci.</span></li>
+  <li><b>SWARog dla SSE4, AVX2, FMA, AES i SHA</b> <span class="pill pill-done">gotowe</span><br><span>Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. AVX-512 jest pokryte częściowo.</span></li>
+  <li><b>Próba na sucho, podróż w czasie, rozmiary cache</b> <span class="pill pill-done">gotowe</span><br><span><code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-now">
+<h2>Przed pierwszym wydaniem, v0.1.0</h2>
+<p>Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS.</p>
+<ul class="steps">
+  <li><b>Instalator jednym poleceniem</b> <span class="pill pill-now">w toku</span><br><span><code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje. Przeszedł testy i jest w <code>main</code>, czeka na wdrożenie.</span></li>
+  <li><b>Doctor z mniejszą liczbą białych plam</b> <span class="pill pill-now">w toku</span><br><span>Skan gotowego programu udowadnia więcej rodzajów sprawdzeń procesora.</span></li>
+  <li><b>Popularne projekty budują się bez zmian</b> <span class="pill pill-now">w toku</span><br><span>Biblioteki jako wynik, opcje budowania w zleceniu, sprawdzone przepisy.</span></li>
+  <li><b>Obrazy do budowania z klocków</b> <span class="pill pill-next">następne</span><br><span>Brakujące narzędzia dokłada się jako klocki. Pierwszy to Meson, sprawdzian na dav1d.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
+<h2>KOVAL Guard: znane podatności</h2>
+<p>Priorytet. KOVAL wie dokładnie, które wersje trafiły do programu, więc może je porównać z publicznymi bazami podatności. Lista Twoich zależności zostaje na serwerze. To wykrywa opublikowane problemy w rozpoznanych częściach. Nie jest obietnicą, że program jest bezpieczny.</p>
+<ul class="steps">
+  <li><b>G1: przed budowaniem</b> <span class="pill pill-next">następne</span><br><span>Podatna zależność daje ostrzeżenie albo, na Twoje żądanie, zatrzymuje budowanie, a KOVAL podaje bezpieczną wersję.</span></li>
+  <li><b>G2: po budowaniu</b> <span class="pill pill-next">następne</span><br><span>Gdy pojawi się nowa podatność, dowiesz się, które wcześniejsze buildy ją zawierają, i zbudujesz je ponownie.</span></li>
+  <li><b>G3: gotowe programy</b> <span class="pill pill-later">później</span><br><span>To samo sprawdzenie dla istniejących plików, w <code>swarog doctor</code>.</span></li>
+  <li><b>G4: pomoc w naprawie</b> <span class="pill pill-later">później</span><br><span>Build z poprawioną wersją, gdy obejrzysz różnicę.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
+<h2>Panel i wiersz poleceń</h2>
+<p>Zasada od teraz: nowa funkcja jest skończona dopiero wtedy, gdy jest w trzech miejscach: w panelu, w wierszu poleceń dla ludzi i w wierszu poleceń dla agentów i skryptów (<code>--json</code>). Każdą zaczyna pytanie, kto jej potrzebuje i co zrobi dalej.</p>
+<ul class="steps">
+  <li><b>Guard w panelu i w wierszu poleceń</b> <span class="pill pill-next">następne</span><br><span>Znalezione podatności, wyjątki z datą końca i alarmy, razem z G1 i G2.</span></li>
+  <li><b>Zlecanie budowania</b> <span class="pill pill-next">następne</span><br><span>Z panelu i jednym poleceniem, najpierw jako próba na sucho.</span></li>
+  <li><b>Wyniki i podpisy</b> <span class="pill pill-later">później</span><br><span>Pliki z buildu, jego podpisy i to, co zamienił SWARog.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-now">
+<h2>SWARog Runtime i asembler</h2>
+<p>Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.</p>
+<ul class="steps">
+  <li><b>R2: system zamiast sprzętu</b> <span class="pill pill-done">gotowe</span><br><span>Losowość i numer rdzenia pochodzą z Linuksa, gdy brakuje instrukcji.</span></li>
+  <li><b>R3: porządek w pamięci i czyszczenie cache</b> <span class="pill pill-next">następne</span><br><span>Nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.</span></li>
+  <li><b>A1: wstawki asemblera</b> <span class="pill pill-next">następne</span><br><span>Proste wstawki w C, C++ i Ruście zamieniane automatycznie.</span></li>
+  <li><b>R1: tryby zaokrąglania</b> <span class="pill pill-later">później</span><br><span>Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.</span></li>
+  <li><b>A2: pliki asemblera</b> <span class="pill pill-later">później</span><br><span>Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.</span></li>
+  <li><b>R4: brakujące operacje atomowe</b> <span class="pill pill-later">później</span><br><span>Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-now">
+<h2>CACHEPARAMS: sonda mierzy, biblioteka liczy, program się dostraja</h2>
+<p>Bez tablic procesorów i dysków w kodzie. Plan obejmuje całą drogę danych, od dysku do najszybszej pamięci procesora. Te etapy idą obok wydania i go nie wstrzymują.</p>
+<ul class="steps">
+  <li><b>CP1: szkic 2 specyfikacji</b> <span class="pill pill-done">gotowe</span><br><span>Wartości, pętle i pomiar jako <a href="/pl/cacheparams/">jedno rozwiązanie</a>.</span></li>
+  <li><b>CP2: gotowe pętle</b> <span class="pill pill-next">następne</span><br><span>Mówisz, co zrobić z jedną porcją, a biblioteka dzieli pracę. C, C++ i Rust.</span></li>
+  <li><b>CP3: strojenie podczas pracy</b> <span class="pill pill-next">następne</span><br><span>Program sam znajduje najlepszy rozmiar porcji.</span></li>
+  <li><b>CP4: start z pomiaru</b> <span class="pill pill-later">później</span><br><span>KOVAL mierzy dysk, RAM i każdą pamięć podręczną docelowego komputera, a program zaczyna od dobrego planu. Ty albo autor instalatora wybieracie, jak długo trwa pomiar: kilka sekund, około 30 sekund albo najwyżej 5 minut.</span></li>
+  <li><b>CP5: macierze, obrazy i siatki</b> <span class="pill pill-later">później</span><br><span>Pętle dla prostokątów i dla wielu przejść po tych samych danych.</span></li>
+  <li><b>CP6: dane większe niż RAM</b> <span class="pill pill-later">później</span><br><span>Następna część się czyta, gdy poprzednia się liczy.</span></li>
+  <li><b>CP7: dane spakowane</b> <span class="pill pill-later">później</span><br><span>Eksperyment: więcej liczb w tej samej pamięci podręcznej.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-later">
+<h2>Po v0.1.0</h2>
+<ul class="steps">
+  <li><b>Mapa wszystkich instrukcji x86</b> <span class="pill pill-now">w toku</span><br><span>Z wygenerowanymi testami dla każdej z nich.</span></li>
+  <li><b>AVX-512, rodzina po rodzinie</b> <span class="pill pill-later">później</span><br><span>Duża część, której SWARog dziś jeszcze odmawia.</span></li>
+  <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-later">później</span><br><span>Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.</span></li>
+  <li><b>Katalog klocków</b> <span class="pill pill-later">później</span><br><span>Składanie obrazu do budowania w panelu.</span></li>
+</ul>
+</section>
+
+<p>Pełna lista ze szczegółami technicznymi, po angielsku: <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/roadmap.md">docs/roadmap.md</a>.</p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

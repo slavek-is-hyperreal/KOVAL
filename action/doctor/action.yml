@@ -12,7 +12,7 @@ inputs:
     description: The lowest CPU you promise to support. x86-64, x86-64-v2, x86-64-v3, x86-64-v4 or a CPU name the doctor accepts (nehalem, ivybridge, haswell, ...).
     default: x86-64-v2
   fail-on:
-    description: "unguarded: fail on sites with no guard mechanism in the file. unknown: also fail on sites whose guard is not proven. never: only report."
+    description: "unguarded: fail on sites with no guard mechanism in the file, and behind a test of the wrong CPU feature that min-cpu passes. unknown: also fail on sites whose guard is not proven. never: only report."
     default: unguarded
   closure:
     description: "Also check the shared libraries the binaries need (true or false). Off by default: system libraries are not yours to fix."
@@ -25,8 +25,11 @@ inputs:
     default: ""
 outputs:
   result:
-    description: pass, warn or fail
+    description: pass, warn, fail or incomplete (a file was not fully analysed; exit status 3 whatever fail-on says)
     value: ${{ steps.run.outputs.result }}
+  not-analysed:
+    description: Files that could not be analysed, or only in part
+    value: ${{ steps.run.outputs.not-analysed }}
   checked:
     description: Number of files checked
     value: ${{ steps.run.outputs.checked }}
@@ -36,6 +39,9 @@ outputs:
   unknown:
     description: Sites whose guard is not proven
     value: ${{ steps.run.outputs.unknown }}
+  wrong-test:
+    description: Sites behind a test of another CPU feature than they use, which min-cpu passes
+    value: ${{ steps.run.outputs.wrong-test }}
   guarded:
     description: Sites proven guarded
     value: ${{ steps.run.outputs.guarded }}

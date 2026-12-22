@@ -64,7 +64,7 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 [swarog]
 enable = "auto"            # or "scan", true, false; default without a table: C/C++ "auto", Rust "scan"
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
-allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, fma-unfused
+allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, rdseed-getrandom, aes-table, fma-unfused
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
@@ -146,7 +146,7 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
     Each is added only when its prerequisites are present.
   - Why the superset: the pass must know everything the CPU can execute, so that
     for example `_rdrand32_step` on an Ivy Bridge stays native instead of hitting
-    the RDRAND hard error. The `-m` set, which is what the compiler is asked to use,
+    the system call of [SWARog Runtime](runtime.md). The `-m` set, which is what the compiler is asked to use,
     does not change.
 - **Pass position.** The pass runs at pipeline start (`registerPipelineStartEPCallback`),
   at -O0 and at -O2. Both levels are covered by SWARog's own tests and by the image

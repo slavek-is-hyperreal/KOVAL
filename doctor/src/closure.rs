@@ -437,7 +437,7 @@ pub fn resolve(root: &Path, opts: &Options) -> Result<Closure, String> {
                 c.unresolved.push(Unresolved {
                     name: name.clone(),
                     needed_by: obj_name.clone(),
-                    searched: vec![format!("{} (unreadable)", path.display())],
+                    searched: vec![format!("{} (unreadable or too large)", path.display())],
                 });
                 continue;
             };

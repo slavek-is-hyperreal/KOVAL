@@ -8,7 +8,8 @@
 #  ...
 #  36-41. rounding and half conversions
 #  50-53. f32 FMA fast path, permd/permps on AVX
-#  70-72. vpternlog and the AVX-512 shifts by an immediate
+#  70, 71. pshufb and vpermd without a data-dependent address
+#  90-92. vpternlog and the AVX-512 shifts by an immediate
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 #  60-62. the loop-free clmul helper (hole mask, high-half reversal, Karatsuba)
@@ -51,10 +52,10 @@ for f in popcnt sse4.1; do
   else echo "detected ($f kept): $(head -1 m1.txt)"; fi
 done
 
-echo "== mutation 2: remove the RDRAND hard-error rule"
-$CLANG -O2 -mrdrnd -mrdseed -S -emit-llvm "$HERE/neg_rdrand_only.c" -o rd.ll 2>/dev/null || {
+echo "== mutation 2: remove the RDRAND rule (freestanding code must get its error)"
+$CLANG -O2 -ffreestanding -mrdrnd -mrdseed -S -emit-llvm "$HERE/neg_rdrand_only.c" -o rd.ll 2>/dev/null || {
   printf '#include <immintrin.h>\nunsigned f(unsigned *o){return _rdrand32_step(o);}\n' > neg_rdrand_only.c
-  $CLANG -O2 -mrdrnd -S -emit-llvm neg_rdrand_only.c -o rd.ll; }
+  $CLANG -O2 -ffreestanding -mrdrnd -S -emit-llvm neg_rdrand_only.c -o rd.ll; }
 RX='cannot lower llvm.x86.rdrand.32 in function .*hardware entropy'
 SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower rd.ll -disable-output 2> rd.err
 grep -q -E "$RX" rd.err && echo "control: message present (ok)" || { echo "control FAILED"; fail=1; }
@@ -337,9 +338,9 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   prlimit --core=0 "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
   $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P -S -emit-llvm "$HERE/swarog_equiv.c" -o pvm.ll
   mutate_ivb() {
-    SWAROG_TARGET_CPU=ivybridge $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
+    SWAROG_TARGET_CPU=${PM_CPU:-ivybridge} $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
     $CLANG -O2 pvm.bc -o pvm.bin -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -ivb -- ./pvm.bin > pvm.out 2>/dev/null
+    prlimit --core=0 "$SDE" ${PM_SDE:--ivb} -- ./pvm.bin > pvm.out 2>/dev/null
     DIFFS=$(diff pvm.oracle.out pvm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s pvm.out ] && [ -z "$DIFFS" ] && cmp -s pvm.oracle.out pvm.out
   }
@@ -348,6 +349,15 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     set -- $pm; echo "== mutation $1: permd/permps on AVX: ${pm#* * }"
     if mutate_ivb -swarog-debug-perm-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
     elif [ "$DIFFS" = "permd permps " ]; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  done
+  # the same program for a CPU without SSSE3, run on SDE -p4p
+  mutate_sse2() { PM_CPU=x86-64 PM_SDE=-p4p mutate_ivb "$@"; }
+  if mutate_sse2; then echo "shuffle control: x86-64 lowering equals the oracle (ok)"; else echo "shuffle control FAILED: $DIFFS"; fail=1; fi
+  for pm in "70 1 pshufb ignores index bit 7|pshuf_b pshuf_b_128 " "71 2 vpermd also compares index bit 3|permd permps "; do
+    set -- ${pm%%|*}; echo "== mutation $1: variable shuffles without SSSE3/AVX: ${pm%%|*}"
+    if mutate_sse2 -swarog-debug-shuffle-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
+    elif [ "$DIFFS" = "${pm#*|}" ]; then echo "detected: differing tests: $DIFFS"
     else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
   done
   echo "== mutation 40: the rules for floor & co. / half removed: library calls appear"
@@ -380,15 +390,15 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
   }
   if mutate_logic "$PLUGIN"; then echo "avx512 logic control: core2 lowering equals the oracle (ok)"; else echo "avx512 logic control FAILED: $DIFFS"; fail=1; fi
-  expect_logic 70 "pternlog with operands b and c exchanged" \
+  expect_logic 90 "pternlog with operands b and c exchanged" \
     "ternlog_d128 ternlog_d256 ternlog_d512 ternlog_q128 ternlog_q256 ternlog_q512 " "$PLUGIN" -swarog-debug-logic-mutation=1
-  if build_mutant rules71 rules/avx512.automagicon '/"id": "avx512.psrli"/,/"oracle"/s/"shift": "lshr"/"shift": "ashr"/'; then
-    expect_logic 71 "psrli of dwords and qwords shifts in the sign (rule argument)" "psrli_d512 psrli_q512 " "$MUTANT"
+  if build_mutant rules91 rules/avx512.automagicon '/"id": "avx512.psrli"/,/"oracle"/s/"shift": "lshr"/"shift": "ashr"/'; then
+    expect_logic 91 "psrli of dwords and qwords shifts in the sign (rule argument)" "psrli_d512 psrli_q512 " "$MUTANT"
   fi
-  if build_mutant rules72 rules/avx512.automagicon '/"id": "avx512vl.psrai.q"/,/"oracle"/s/"shift": "ashr"/"shift": "lshr"/'; then
-    expect_logic 72 "128 and 256-bit psraiq shifts in zeros (rule argument)" "psrai_q256 psrai_q128 " "$MUTANT"
+  if build_mutant rules92 rules/avx512.automagicon '/"id": "avx512vl.psrai.q"/,/"oracle"/s/"shift": "ashr"/"shift": "lshr"/'; then
+    expect_logic 92 "128 and 256-bit psraiq shifts in zeros (rule argument)" "psrai_q256 psrai_q128 " "$MUTANT"
   fi
-else echo "== mutations 19-30, 36-41, 50-53, 70-72 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+else echo "== mutations 19-30, 36-41, 50-53, 70, 71, 90-92 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
@@ -436,6 +446,19 @@ fi
 if build_mutant rules35 rules/fma.automagicon 's/"fma_f32", "fma_f64"/"fma_f32"/'; then
   if refused 'swarog: helper fma_f64: not named by rule generic.fma'; then echo "detected: $(grep -m1 'swarog: helper' hm.err)"; else echo "MUTATION NOT DETECTED (rule)"; fail=1; fi
 fi
+
+echo "== mutations 80-82: the system calls of SWARog Runtime"
+rt_build() { $CLANG -O2 -mrdrnd -mrdseed -mrdpid -Xclang -disable-llvm-passes -S -emit-llvm "$HERE/runtime_run.c" -o rtm.ll &&
+  SWAROG_TARGET_CPU=core2 SWAROG_ALLOW=rdseed-getrandom $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>' "$@" rtm.ll -S -o rtm.low.ll 2> rtm.err &&
+  $CLANG -O2 rtm.low.ll -o rtm.bin; }
+if rt_build && ./rtm.bin > /dev/null && ./rtm.bin blocked > /dev/null && grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "control: the runtime test passes (ok)"
+else echo "control FAILED"; fail=1; fi
+# In runtime_run.c the function is inlined before LLVM can merge calls, so this one is checked in IR.
+two_calls() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,function(early-cse)' "$@" "$HERE/runtime_two.ll" -S -o two.ll && grep -c 'call .*@swarog.rt.random.64' two.ll; }
+n=$(two_calls); if [ "$n" = 2 ]; then echo "control: two rdrand are two calls (ok)"; else echo "control FAILED: $n calls"; fail=1; fi
+n=$(two_calls -swarog-debug-runtime-mutation=1); if [ "$n" = 1 ]; then echo "detected (80, calls merged)"; else echo "MUTATION NOT DETECTED (80): $n calls"; fail=1; fi
+if rt_build -swarog-debug-runtime-mutation=2 && ! ./rtm.bin blocked > rtm.out; then echo "detected (81, failure reported as success): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (81)"; fail=1; fi
+if rt_build -swarog-debug-runtime-mutation=3 && ! grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "detected (82, node number at bit 8)"; else echo "MUTATION NOT DETECTED (82)"; fail=1; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

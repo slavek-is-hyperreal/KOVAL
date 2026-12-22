@@ -202,10 +202,13 @@ pub fn is_tzcnt_on_non_bmi(ins: &Instruction, missing: &[Missing], flags: &[Stri
 ///   it for this instruction by name, and it was not tested on the earliest
 ///   Intel 64 processors.
 ///
-/// Only 64-bit code: a 32-bit AMD processor without 3DNow! raises `#UD`, and
-/// old 32-bit processors are not covered by the text above.
-pub fn is_prefetchw_hint(ins: &Instruction, missing: &[Missing]) -> bool {
+/// So it is accepted only in 64-bit code, and only for a target that has SSSE3
+/// (Core 2 or newer) or AMD's 3DNow! or 3DNowPrefetch. For a plain x86-64
+/// target it stays a violation: nothing proves it for the first Intel 64
+/// processors. In 32-bit code an AMD processor without 3DNow! raises `#UD`.
+pub fn is_prefetchw_hint(ins: &Instruction, missing: &[Missing], flags: &[String]) -> bool {
     ins.mnemonic() == Mnemonic::Prefetchw
+        && flags.iter().any(|f| ["ssse3", "3dnow", "3dnowprefetch"].contains(&f.as_str()))
         && ins.code_size() == CodeSize::Code64
         && ins.op0_kind() == OpKind::Memory
         && missing.len() == 1

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zgodność - KOVAL</title>
+<meta name="description" content="Co KOVAL i SWARog obsługują w językach Rust, C i C++: systemy budowania, procesory, zestawy instrukcji i sprawdzone projekty.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/" aria-current="page">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/compat/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+
+<h1>Zgodność</h1>
+<p class="lead">Co KOVAL i SWARog obsługują w językach Rust, C i C++: systemy budowania, procesory, zestawy instrukcji i sprawdzone projekty.</p>
+<p class="dim">Stan na 22 grudnia 2026. Wydania jeszcze nie ma.</p>
+<h2>Języki</h2>
+<div class="table-scroll"><table class="compat">
+<tr><th></th><th>Rust</th><th>C</th><th>C++</th></tr>
+<tr><th>System budowania</th><td><b class="mark mark-ok">tak</b><br><span class="dim">Cargo</span></td><td colspan="2"><b class="mark mark-part">częściowo</b><br><span class="dim">CMake, autotools, Makefile; jeszcze bez Mesona</span></td></tr>
+<tr><th>Zależności</th><td><b class="mark mark-part">częściowo</b><br><span class="dim">crates.io, z plikiem Cargo.lock</span></td><td colspan="2"><b class="mark mark-part">częściowo</b><br><span class="dim">muszą być w źródłach albo w submodułach git wpisanych w koval.toml</span></td></tr>
+<tr><th>Programy jako wynik</th><td><b class="mark mark-ok">tak</b></td><td colspan="2"><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>Biblioteki jako wynik</th><td><b class="mark mark-no">jeszcze nie</b></td><td colspan="2"><b class="mark mark-no">jeszcze nie</b></td></tr>
+<tr><th>Budowanie na x86-64</th><td><b class="mark mark-ok">tak</b></td><td colspan="2"><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>Budowanie na inne procesory</th><td><b class="mark mark-ok">tak</b><br><span class="dim">ARM 64-bit, ARMv7, ARMv6, 32-bitowe x86, WebAssembly</span></td><td colspan="2"><b class="mark mark-no">jeszcze nie</b></td></tr>
+<tr><th>Strojenie na podstawie profilu (PGO)</th><td><b class="mark mark-ok">tak</b></td><td colspan="2"><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>SWARog zamienia brakujące instrukcje x86</th><td><b class="mark mark-ok">tak</b></td><td colspan="2"><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>SWARog we wstawkach asemblera i plikach .S</th><td><b class="mark mark-no">jeszcze nie</b></td><td colspan="2"><b class="mark mark-no">jeszcze nie</b></td></tr>
+</table></div>
+<h2>Instrukcje x86, wspólnie dla trzech języków</h2>
+<p>Wiersze to instrukcje, których używa program, kolumny to procesor, na którym ma działać. <b>Ma sam</b>: procesor zna te instrukcje. <b>Tak</b>: SWARog je zamienia, a testy porównują wynik z prawdziwą instrukcją. <b>Na życzenie</b>: jest tylko słabszy zamiennik i trzeba go włączyć. <b>Jeszcze nie</b>: budowanie zatrzymuje się z błędem, który podaje nazwę instrukcji.</p>
+<div class="table-scroll"><table class="compat">
+<tr><th></th><th>Pentium M</th><th>każdy x86-64</th><th>Core 2</th><th>Ivy Bridge</th><th>Haswell</th></tr>
+<tr><th>SSE3</th><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>SSSE3</th><td><b class="mark mark-part">częściowo</b><br><span class="dim">12 / 27</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">12 / 27</span></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>SSE4.1, SSE4.2, CRC32</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>AVX</th><td><b class="mark mark-part">częściowo</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>AVX2</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>FMA</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>F16C</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>BMI1, BMI2</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>AES</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>PCLMULQDQ</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>SHA-1, SHA-256</th><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>VAES, VPCLMULQDQ (256 bit)</th><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td><td><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>RDTSCP</th><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>CLWB, CLFLUSHOPT</th><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td></tr>
+<tr><th>RDRAND</th><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-part">bez testu</b></td><td><b class="mark mark-own">ma sam</b></td><td><b class="mark mark-own">ma sam</b></td></tr>
+<tr><th>RDSEED</th><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td><td><b class="mark mark-part">na życzenie</b></td></tr>
+<tr><th>GFNI</th><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-no">jeszcze nie</b></td></tr>
+<tr><th>AVX-512</th><td><b class="mark mark-no">jeszcze nie</b></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">częściowo</b><br><span class="dim">6 / 747</span></td></tr>
+</table></div>
+<p class="dim">Tabela liczy operacje specjalne, które SWARog musi zamienić sam. Zwykłe działania, na przykład dodawanie dwóch wektorów, rozkłada kompilator i działają one na każdym z tych procesorów, dlatego mimo ostatniego wiersza działa około połowy podstawowych funkcji AVX-512. Testy używają próbek danych, nie są dowodem.</p>
+<h2>Sprawdzone projekty</h2>
+<p>Budowane bez zmian w źródłach, głównie 21 i 22 grudnia 2026, częściowo na wcześniejszej wersji serwera.</p>
+<div class="table-scroll"><table class="compat">
+<tr><th>Projekt</th><th>Język</th><th>Wynik</th></tr>
+<tr><th>hexyl 0.17.0</th><td>Rust</td><td><b class="mark mark-ok">tak</b><br><span class="dim">zbudowany i zainstalowany jednym poleceniem, w teście</span></td></tr>
+<tr><th>regex, memchr, sha2, crc32fast</th><td>Rust</td><td><b class="mark mark-ok">tak</b><br><span class="dim">biblioteki zbudowane ze SWARogiem w programie testowym</span></td></tr>
+<tr><th>lz4 1.10.0</th><td>C</td><td><b class="mark mark-ok">tak</b></td></tr>
+<tr><th>llama.cpp b13418</th><td>C++</td><td><b class="mark mark-part">częściowo</b><br><span class="dim"><code>llama-bench</code> i <code>llama-completion</code>; pełny zestaw narzędzi nie przeszedł skanu</span></td></tr>
+<tr><th>whisper.cpp 1.9.6</th><td>C++</td><td><b class="mark mark-ok">tak</b><br><span class="dim"><code>whisper-cli</code> i <code>whisper-bench</code></span></td></tr>
+<tr><th>BitNet</th><td>C++</td><td><b class="mark mark-part">częściowo</b><br><span class="dim">działa ze SWARogiem po ręcznym zbudowaniu; jeszcze nie przez serwer</span></td></tr>
+<tr><th>zstd 1.5.7</th><td>C</td><td><b class="mark mark-no">nie buduje się</b><br><span class="dim">skan nie potrafi udowodnić, że kod BMI2 jest chroniony</span></td></tr>
+<tr><th>xxHash 0.8.3</th><td>C</td><td><b class="mark mark-no">nie buduje się</b><br><span class="dim">SWARogowi brakuje trzech zamienników AVX-512</span></td></tr>
+<tr><th>OpenBLAS 0.3.34</th><td>C</td><td><b class="mark mark-no">nie buduje się</b><br><span class="dim">to biblioteka, a jej log jest za długi</span></td></tr>
+<tr><th>BLIS 2.0, FFTW</th><td>C</td><td><b class="mark mark-no">nie buduje się</b><br><span class="dim">wymagają opcji, których nie da się podać w zleceniu, albo wygenerowanych plików</span></td></tr>
+<tr><th>dav1d 1.5.5</th><td>C</td><td><b class="mark mark-no">nie buduje się</b><br><span class="dim">wymaga Mesona</span></td></tr>
+</table></div>
+<p>Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.</p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

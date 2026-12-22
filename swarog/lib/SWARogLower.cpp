@@ -30,6 +30,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -56,6 +57,7 @@
 #include "llvm/TargetParser/Triple.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -602,25 +604,82 @@ Value *lowerPsign(Ctx &X) {
   return B.CreateSelect(IsZero, Z, R);
 }
 
-// 128-bit pshufb of <16 x i8>.
+// Mutations of the variable shuffles (tests only).
+static cl::opt<int> OptDbgShufMut(
+    "swarog-debug-shuffle-mutation", cl::init(0), cl::Hidden,
+    cl::desc("1: pshufb ignores index bit 7; 2: vpermd compares index bit 3 too; 3: element extracts with a variable index"));
+
+// All index elements known at compile time: the plain shuffle mask, else an empty vector.
+// Element I is Low bits of the index, or N (the zero vector) when bit ZeroBit is set.
+SmallVector<int, 16> constantIndex(Value *Idx, unsigned N, unsigned ZeroBit) {
+  auto *C = dyn_cast<Constant>(Idx);
+  SmallVector<int, 16> M;
+  for (unsigned I = 0; C && I < N; ++I) {
+    auto *E = dyn_cast_or_null<ConstantInt>(C->getAggregateElement(I));
+    if (!E)
+      return {};
+    uint64_t V = E->getZExtValue();
+    M.push_back(ZeroBit && (V & ZeroBit) ? (int)N : (int)(V & (N - 1)));
+  }
+  return M;
+}
+
+// OR over K of P[K] where D == K, with D = index ^ position. No address and no branch depends
+// on the index: the native instructions are constant time, and code relies on that.
+Value *selectXorPerm(IRBuilder<> &B, ArrayRef<Value *> P, Value *D) {
+  Type *VT = D->getType();
+  Value *R = nullptr;
+  for (unsigned K = 0; K < P.size(); ++K) {
+    Value *Eq = B.CreateSExt(B.CreateICmpEQ(D, ConstantInt::get(VT, K)), VT);
+    Value *T = B.CreateAnd(Eq, B.CreateBitCast(P[K], VT));
+    R = R ? B.CreateOr(R, T) : T;
+  }
+  return R;
+}
+Constant *iotaVec(Type *VT) {
+  SmallVector<Constant *, 16> V;
+  for (unsigned I = 0; I < cast<FixedVectorType>(VT)->getNumElements(); ++I)
+    V.push_back(ConstantInt::get(cast<FixedVectorType>(VT)->getElementType(), I));
+  return ConstantVector::get(V);
+}
+
+// 128-bit pshufb of <16 x i8>. Without SSSE3: the 16 permutations P[K][J] = A[J ^ K] (one byte
+// swap, the others are word and dword shuffles of it); byte J takes P[K] where K == J ^ index.
+// Index bit 7 stays in the comparison and matches no K, so those bytes are zero.
 Value *pshufb128(Ctx &X, Value *A, Value *S) {
   IRBuilder<> &B = X.B;
   if (X.T.has("ssse3")) {
     Function *F = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_ssse3_pshuf_b_128);
     return B.CreateCall(F, {A, S});
   }
-  Type *I8 = B.getInt8Ty();
-  Value *R = Constant::getNullValue(A->getType());
-  Value *Z8 = ConstantInt::get(I8, 0);
-  for (unsigned I = 0; I < 16; ++I) {
-    Value *Idx = B.CreateExtractElement(S, B.getInt32(I));
-    Value *Sel = B.CreateAnd(Idx, ConstantInt::get(I8, 15));
-    Value *V = B.CreateExtractElement(A, Sel);
-    Value *Neg = B.CreateICmpSLT(Idx, Z8);
-    V = B.CreateSelect(Neg, Z8, V);
-    R = B.CreateInsertElement(R, V, B.getInt32(I));
+  Type *VT = A->getType();
+  if (OptDbgShufMut == 3) {
+    Value *R = Constant::getNullValue(VT), *Z8 = B.getInt8(0);
+    for (unsigned I = 0; I < 16; ++I) {
+      Value *Ix = B.CreateExtractElement(S, B.getInt32(I));
+      Value *V = B.CreateExtractElement(A, B.CreateAnd(Ix, B.getInt8(15)));
+      R = B.CreateInsertElement(R, B.CreateSelect(B.CreateICmpSLT(Ix, Z8), Z8, V), B.getInt32(I));
+    }
+    return R;
   }
-  return R;
+  if (auto M = constantIndex(S, 16, 0x80); !M.empty())
+    return shuf(B, A, Constant::getNullValue(VT), M);
+  Type *W = vty(B.getInt16Ty(), 8), *Dw = vty(B.getInt32Ty(), 4);
+  auto Words = [&](Value *V) { V = B.CreateBitCast(V, W); return shuf(B, V, V, {1, 0, 3, 2, 5, 4, 7, 6}); };
+  auto Dwords = [&](Value *V, ArrayRef<int> M) { V = B.CreateBitCast(V, Dw); return shuf(B, V, V, M); };
+  Value *P[16];
+  P[0] = A;
+  Value *Aw = B.CreateBitCast(A, W);
+  P[1] = B.CreateOr(B.CreateShl(Aw, ConstantInt::get(W, 8)), B.CreateLShr(Aw, ConstantInt::get(W, 8)));
+  P[2] = Words(P[0]);
+  P[3] = Words(P[1]);
+  for (unsigned K = 0; K < 4; ++K) {
+    P[4 + K] = Dwords(P[K], {1, 0, 3, 2});
+    P[8 + K] = Dwords(P[K], {2, 3, 0, 1});
+    P[12 + K] = Dwords(P[K], {3, 2, 1, 0});
+  }
+  Value *D = B.CreateXor(B.CreateAnd(S, ConstantInt::get(VT, OptDbgShufMut == 1 ? 0x0f : 0x8f)), iotaVec(VT));
+  return selectXorPerm(B, P, D);
 }
 
 Value *lowerPshufb128(Ctx &X) { return pshufb128(X, X.arg(0), X.arg(1)); }
@@ -729,6 +788,13 @@ static cl::opt<int> OptDbgLogicMut(
     cl::desc("MUTATION TEST ONLY: 1 pternlog takes operand b for c and c for b"),
     cl::init(0));
 
+static cl::opt<int> OptDbgRtMut(
+    "swarog-debug-runtime-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 the system call is marked free of side effects (two RDRAND "
+             "may become one), 2 a failed getrandom reports success, 3 the node number is "
+             "placed at bit 8 of TSC_AUX"),
+    cl::init(0));
+
 static cl::opt<int> OptDbgPermMut(
     "swarog-debug-perm-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 permd/permps on AVX picks the 128-bit half by index bit 3 "
@@ -755,13 +821,28 @@ Value *lowerPermVar(Ctx &X) {
     Function *Bl = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_blendv_ps_256);
     return B.CreateBitCast(B.CreateCall(Bl, {PL, PH, B.CreateBitCast(Sel, FT)}), A->getType());
   }
-  Value *R = PoisonValue::get(A->getType());
-  for (unsigned I = 0; I < N; ++I) {
-    Value *Ix = B.CreateExtractElement(Idx, B.getInt32(I));
-    Ix = B.CreateAnd(Ix, B.getInt32(N - 1));
-    R = B.CreateInsertElement(R, B.CreateExtractElement(A, Ix), B.getInt32(I));
+  if (OptDbgShufMut == 3) {
+    Value *R = PoisonValue::get(A->getType());
+    for (unsigned I = 0; I < N; ++I) {
+      Value *Ix = B.CreateAnd(B.CreateExtractElement(Idx, B.getInt32(I)), B.getInt32(N - 1));
+      R = B.CreateInsertElement(R, B.CreateExtractElement(A, Ix), B.getInt32(I));
+    }
+    return R;
   }
-  return R;
+  if (auto M = constantIndex(Idx, N, 0); !M.empty())
+    return shuf(B, A, A, M);
+  // As pshufb128: permutation K holds A[J ^ K] in element J.
+  Type *IT = Idx->getType();
+  Value *Ai = B.CreateBitCast(A, IT);
+  SmallVector<Value *, 16> P;
+  for (unsigned K = 0; K < N; ++K) {
+    SmallVector<int, 16> M;
+    for (unsigned J = 0; J < N; ++J)
+      M.push_back(J ^ K);
+    P.push_back(K ? shuf(B, Ai, Ai, M) : Ai);
+  }
+  Value *D = B.CreateXor(B.CreateAnd(Idx, ConstantInt::get(IT, OptDbgShufMut == 2 ? 2 * N - 1 : N - 1)), iotaVec(IT));
+  return B.CreateBitCast(selectXorPerm(B, P, D), A->getType());
 }
 
 Value *lowerMovmsk(Ctx &X) {
@@ -2208,13 +2289,142 @@ Value *lowerPcmpstr(Ctx &X, bool Explicit, char Out) {
   llvm_unreachable("bad pcmpstr output kind");
 }
 
-// rdtscp (opt-in "rdtscp-lfence"): lfence; rdtsc, processor id (aux) = 0.
+// ---- SWARog Runtime, stage R2: the operating system instead of the hardware ------
+// (docs/runtime.md). The calls go to the kernel directly, without libc, so the result
+// links in every Linux program. The functions are built here and not in the Rust
+// helpers: those are pure functions in x86-64 bitcode that also serves 32-bit programs.
+
+// Can this function call the Linux kernel? Otherwise sets X.Err to Why + the reason.
+bool runtimeUsable(Ctx &X, StringRef Why) {
+  Triple TT(X.M.getTargetTriple());
+  const Function &F = *X.CI.getFunction();
+  const char *No = nullptr;
+  if (!TT.isOSLinux() || TT.isX32())
+    No = "the target is not x86-64 or i386 Linux";
+  else if (F.hasFnAttribute("no-builtins"))
+    No = "the code is built freestanding (-ffreestanding or -fno-builtin)";
+  else if (F.hasFnAttribute(Attribute::NoRedZone) || X.M.getCodeModel() == CodeModel::Kernel)
+    No = "the code looks like a kernel (no red zone or the kernel code model)";
+  if (No)
+    X.Err = (Why + "; the replacement asks the Linux kernel, and " + No).str();
+  return !No;
+}
+
+// An empty internal function of the runtime. It has no memory attribute on purpose: with
+// one, LLVM could merge two calls, and two random numbers would be the same number.
+Function *runtimeFunction(Module &M, StringRef Name, Type *Ret) {
+  Function *F = Function::Create(FunctionType::get(Ret, false), GlobalValue::InternalLinkage, Name, &M);
+  F->addFnAttr(Attribute::NoUnwind);
+  if (OptDbgRtMut == 1) { // MUTATION TEST ONLY
+    F->addFnAttr(Attribute::WillReturn);
+    F->setDoesNotAccessMemory();
+  }
+  BasicBlock::Create(M.getContext(), "entry", F);
+  return F;
+}
+
+// A system call with three arguments; the result is the kernel's (negative errno on failure).
+Value *systemCall(IRBuilder<> &B, Module &M, unsigned Nr64, unsigned Nr32, std::array<Value *, 3> A) {
+  bool Is64 = Triple(M.getTargetTriple()).isArch64Bit();
+  Type *W = Is64 ? B.getInt64Ty() : B.getInt32Ty();
+  SmallVector<Value *, 4> Args{ConstantInt::get(W, Is64 ? Nr64 : Nr32)};
+  for (Value *V : A)
+    Args.push_back(V->getType()->isPointerTy() ? B.CreatePtrToInt(V, W) : B.CreateZExtOrTrunc(V, W));
+  InlineAsm *Asm = InlineAsm::get(
+      FunctionType::get(W, {W, W, W, W}, false), Is64 ? "syscall" : "int $$0x80",
+      Is64 ? "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory},~{dirflag},~{fpsr},~{flags}"
+           : "={eax},{eax},{ebx},{ecx},{edx},~{memory},~{dirflag},~{fpsr},~{flags}",
+      /*hasSideEffects=*/true);
+  return B.CreateCall(Asm, Args);
+}
+
+// rdrand/rdseed -> getrandom(&v, size, GRND_NONBLOCK). The contract of the instruction is
+// "a random value and CF = 1, or 0 and CF = 0". Everything but a full read (the generator is
+// not seeded yet, a kernel before 3.17, a seccomp filter) is the failure; there is no weaker
+// fallback.
+Value *lowerRandom(Ctx &X) {
+  if (!runtimeUsable(X, "hardware entropy source"))
+    return nullptr;
+  auto *Ret = cast<StructType>(X.CI.getType());
+  auto *Ty = cast<IntegerType>(Ret->getElementType(0));
+  std::string Name = "swarog.rt.random." + utostr(Ty->getBitWidth());
+  Function *F = X.M.getFunction(Name);
+  if (!F) {
+    F = runtimeFunction(X.M, Name, Ret);
+    IRBuilder<> B(&F->getEntryBlock());
+    uint64_t Size = Ty->getBitWidth() / 8;
+    Value *Buf = B.CreateAlloca(Ty);
+    B.CreateStore(ConstantInt::get(Ty, 0), Buf);
+    Value *N = systemCall(B, X.M, /*getrandom*/ 318, 355, {Buf, B.getInt32(Size), B.getInt32(1)});
+    Value *Ok = OptDbgRtMut == 2 ? B.getTrue() : B.CreateICmpEQ(N, ConstantInt::get(N->getType(), Size));
+    Value *V = B.CreateSelect(Ok, B.CreateLoad(Ty, Buf), ConstantInt::get(Ty, 0));
+    Value *R = B.CreateInsertValue(PoisonValue::get(Ret), V, 0);
+    B.CreateRet(B.CreateInsertValue(R, B.CreateZExt(Ok, Ret->getElementType(1)), 1));
+  }
+  return X.B.CreateCall(F);
+}
+
+// What Linux keeps in IA32_TSC_AUX: node << 12 | cpu (vdso_encode_cpunode in
+// arch/x86/include/asm/segment.h), here from getcpu().
+Function *cpuNodeFunction(Module &M) {
+  if (Function *F = M.getFunction("swarog.rt.cpunode"))
+    return F;
+  Function *F = runtimeFunction(M, "swarog.rt.cpunode", Type::getInt32Ty(M.getContext()));
+  IRBuilder<> B(&F->getEntryBlock());
+  Type *I32 = B.getInt32Ty();
+  Value *Cpu = B.CreateAlloca(I32), *Node = B.CreateAlloca(I32);
+  B.CreateStore(B.getInt32(0), Cpu);
+  B.CreateStore(B.getInt32(0), Node);
+  systemCall(B, M, /*getcpu*/ 309, 318, {Cpu, Node, B.getInt32(0)});
+  Value *High = B.CreateShl(B.CreateLoad(I32, Node), OptDbgRtMut == 3 ? 8 : 12);
+  B.CreateRet(B.CreateOr(High, B.CreateLoad(I32, Cpu)));
+  return F;
+}
+
+// rdpid: the same value as the aux of rdtscp. A CPU with RDTSCP needs no system call.
+Value *lowerRdpid(Ctx &X) {
+  if (X.T.has("rdtscp"))
+    return X.B.CreateExtractValue(X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_rdtscp)), 1);
+  if (!runtimeUsable(X, "RDPID reads the processor number"))
+    return nullptr;
+  return X.B.CreateCall(cpuNodeFunction(X.M));
+}
+
+// rdtscp: lfence; rdtsc between two readings of the processor number, repeated until both
+// are the same, so that the time and the number belong to one processor.
+Value *rdtscpFromSystem(Ctx &X) {
+  if (!runtimeUsable(X, "RDTSCP reads the processor number"))
+    return nullptr;
+  Function *F = X.M.getFunction("swarog.rt.rdtscp");
+  if (!F) {
+    Function *Id = cpuNodeFunction(X.M);
+    F = runtimeFunction(X.M, "swarog.rt.rdtscp", X.CI.getType());
+    BasicBlock *Loop = BasicBlock::Create(X.C(), "again", F), *Done = BasicBlock::Create(X.C(), "done", F);
+    IRBuilder<> B(&F->getEntryBlock());
+    B.CreateBr(Loop);
+    B.SetInsertPoint(Loop);
+    Value *Before = B.CreateCall(Id);
+    B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_lfence));
+    Value *Tsc = B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_rdtsc));
+    Value *After = B.CreateCall(Id);
+    B.CreateCondBr(B.CreateICmpEQ(Before, After), Done, Loop);
+    B.SetInsertPoint(Done);
+    Value *S = B.CreateInsertValue(PoisonValue::get(X.CI.getType()), Tsc, 0);
+    B.CreateRet(B.CreateInsertValue(S, After, 1));
+  }
+  return X.B.CreateCall(F);
+}
+
+// rdtscp. With the opt-in "rdtscp-lfence": lfence; rdtsc, processor id (aux) = 0, which
+// needs no operating system and no system call.
 Value *lowerRdtscp(Ctx &X) {
   IRBuilder<> &B = X.B;
   if (!X.T.has("sse2")) {
     X.Err = "rdtscp-lfence needs LFENCE (SSE2)";
     return nullptr;
   }
+  if (!X.variant())
+    return rdtscpFromSystem(X);
   B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_sse2_lfence));
   Value *Tsc = B.CreateCall(swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_rdtsc));
   Value *S = PoisonValue::get(X.CI.getType());
@@ -2947,6 +3157,8 @@ Value *lowerSha256Msg2(Ctx &X) {
 bool isCryptoHelperName(StringRef N) {
   return N.starts_with("swarog.aes.") || N.starts_with("swarog.clmul") || N.starts_with("swarog.sha");
 }
+// Functions of a test (ct_shuffle.c) that the checker analyses like a helper.
+bool isCtProbeName(StringRef N) { return N.starts_with("swarog_ct_probe_"); }
 
 unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
   DenseSet<const Value *> Taint;
@@ -2994,8 +3206,14 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
       } else if (isa<IndirectBrInst>(&I)) {
         Report("indirect branch", I);
       } else if (auto *Se = dyn_cast<SelectInst>(&I)) {
-        if (T(Se->getCondition()))
+        // A vector select is a blend; InstCombine makes one of a compare and an AND. The
+        // probes are also checked as machine code.
+        if (T(Se->getCondition()) && !(isCtProbeName(F.getName()) && Se->getCondition()->getType()->isVectorTy()))
           Report("select on secret condition", I);
+      } else if (isa<ExtractElementInst>(&I) || isa<InsertElementInst>(&I)) {
+        // The backend goes through the stack with a computed address.
+        if (T(I.getOperand(I.getNumOperands() - 1)))
+          Report("vector element selected by a secret index", I);
       } else if (auto *G = dyn_cast<GetElementPtrInst>(&I)) {
         for (Value *Ix : G->indices())
           if (T(Ix)) { Report("secret-dependent address (GEP index)", I); break; }
@@ -3038,7 +3256,7 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
 unsigned swarogCtCheck(Module &M, raw_ostream &OS) {
   unsigned Bad = 0, N = 0;
   for (Function &F : M)
-    if (!F.isDeclaration() && isCryptoHelperName(F.getName())) {
+    if (!F.isDeclaration() && (isCryptoHelperName(F.getName()) || isCtProbeName(F.getName()))) {
       Bad += ctCheckFunction(F, OS);
       ++N;
     }

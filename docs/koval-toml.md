@@ -337,7 +337,9 @@ settings from the request body of `POST /build` (`api.md`):
 
 One instruction outside the profile is accepted: `prefetchw` in 64-bit code. It
 is only a hint (sources: `swarog-doctor.md`). The job's warnings name the file
-and the count. In 32-bit code it is a violation like any other.
+and the count. It is accepted only for a target with SSSE3 (Core 2 or newer) or
+AMD's `3dnow`/`3dnowprefetch`; for a plain x86-64 target and in 32-bit code it is
+a violation like any other.
 
 Only `koval.toml` can turn the ISA check off, set `on_violation = "warn"` or add
 exceptions. `swarog.allow` of a request is not about checking: it selects
@@ -387,7 +389,7 @@ has, and returns that build if it is clean.
 [swarog]
 enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
-allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
+allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"
 ```
 
 - **Default.** A `[swarog]` table without `enable` means `"auto"`. Without any
@@ -409,7 +411,7 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
 - SWARog cannot be applied when a C/C++ project sets `CC`/`CXX` itself, for PGO
   jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
   `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when
-  the pass refuses an intrinsic (no lowering, `RDRAND`, an opt-in not given).
+  the pass refuses an intrinsic (no lowering, `RDSEED` or another opt-in not given).
 - A Rust project cannot replace the compiler in a SWARog build: `build.rustc`,
   `build.rustc-wrapper` and `build.rustc-workspace-wrapper` in
   `.cargo/config.toml` have no effect. `-Z` options in
@@ -428,14 +430,16 @@ Design and details: `swarog/docs/koval-integration.md`.
 
 Code that runs only after a CPUID check never runs on a CPU that lacks the
 feature. The server proves this from the machine code (`swarog doctor` guard
-level 2, [swarog-doctor.md](swarog-doctor.md)) and accepts the proven
+detection, [swarog-doctor.md](swarog-doctor.md)) and accepts the proven
 instructions without any configuration; they are recorded in
 `build_metadata.swarog.guarded`. The proof must cover the feature the
 instruction needs (a test of SSE4.2 does not cover AVX2). What cannot be
 proven fails the build as `unguarded` or `unknown`, with the reason:
-dispatch through `ifunc` or `target_clones` (the resolver's condition is not
-checked yet), dispatch tables, flags kept in heap objects or exported
-variables, 32-bit code, and code without any CPUID test.
+dispatch tables, flags kept in heap objects or exported variables, 32-bit
+code, and code without any CPUID test. `ifunc` and `target_clones` are
+accepted when the resolver tests the features on the path that returns the
+code. An output the scan cannot read in full (no section headers, a truncated
+file) fails the scan and says why.
 
 #### Exceptions for what cannot be proven: `[[swarog.exception]]` (deprecated)
 
@@ -451,8 +455,8 @@ enable = true            # on_violation stays "error"
 [[swarog.exception]]
 file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
 features = ["avx2"]        # the ISA features allowed there, as the scan names them
-reason   = "chosen by an ifunc resolver after a CPUID check"
-until    = "guard proofs for ifunc resolvers - roadmap Binary insight item 1"
+reason   = "chosen from a table filled after a CPUID check"
+until    = "guard proofs for function tables - roadmap Binary insight item 1"
 ```
 
 - `file`, `features`, `reason` and `until` are all required; the server

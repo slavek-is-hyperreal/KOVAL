@@ -1,5 +1,10 @@
 # Koval
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+  <img alt="KOVAL: a hammer strikes an anvil and sparks fly" src="docs/img/logo-light.svg" width="360">
+</picture>
+
 > *Kowal* (Polish): a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
 
 **Koval is a hardware-aware build server.** A small probe (the `probe` crate; the install script names the binary `koval-probe`) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
@@ -173,7 +178,7 @@ koval job wait <job-id>
 | Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
 | Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
 | SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
-| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; `ifunc` resolvers, dispatch tables and some flags cannot be proven. Deployed |
+| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven. Deployed without proofs through `ifunc` resolvers, which are not deployed yet |
 | Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`). Deployed |
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
@@ -204,8 +209,8 @@ Trials of 2026-12-21/22 (some on an earlier server commit, so individual results
 
 | Result | Projects |
 |---|---|
-| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`), lz4 1.10.0 |
-| Failed, ISA scan | llama.cpp with all tools, whisper.cpp `whisper-cli`, zstd 1.5.7, xxHash 0.8.3 |
+| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`, `whisper-cli`), lz4 1.10.0 |
+| Failed, ISA scan | llama.cpp with all tools, zstd 1.5.7, xxHash 0.8.3 |
 | Failed, other | OpenBLAS 0.3.34 (libraries; log too large), BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---
@@ -223,7 +228,7 @@ koval/
 ├── panel/        koval-panel, the App Server of the OxiUI panel
 ├── doctor/       swarog doctor
 ├── swarog/       SIMD laddering LLVM pass, its rules and tests
-├── cacheparams/  cache-parameters convention (CPC-1) and reference code
+├── cacheparams/  cache-parameters convention (CPC-1, Draft 2) and reference code
 ├── action/       GitHub Action built on swarog doctor
 ├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
 ├── scripts/      repository checks used by CI

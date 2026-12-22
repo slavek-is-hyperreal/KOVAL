@@ -3,26 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 1)</title>
+<title>CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 2)</title>
 <meta name="description" content="Mała konwencja: ten sam kod buduje się wszędzie z rozsądnymi wartościami domyślnymi, a ze zmierzonymi rozmiarami pamięci podręcznej docelowej maszyny, gdy poda je narzędzie budujące.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/cacheparams/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/cacheparams/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
 <header>
-  <a class="brand" href="/pl/">KOVAL</a>
-  <nav><a href="/pl/blog/">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/cacheparams/" hreflang="en" lang="en">English</a></nav>
+  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/cacheparams/" hreflang="en" lang="en">English</a></nav>
 </header>
 <main>
-<p class="draft">Szkic 1, 2026-12-21. Tłumaczenie robocze. Uwagi mile widziane na GitHubie.</p>
+<p class="draft">Szkic 2, 22 grudnia 2026. Uwagi mile widziane na GitHubie.</p>
 <h1>CACHEPARAMS: napisz raz, zbuduj pod każdą pamięć podręczną</h1>
 <p class="lead">Kod, który dzieli mnożenie macierzy na bloki, dobiera wielkość bufora albo wyrównuje dane przeciw false sharing, potrzebuje rozmiarów pamięci podręcznej maszyny, na której działa. Dziś każdy projekt wpisuje własne przypuszczenia albo wykrywa je w czasie działania, czasem błędnie. Nie ma wspólnego sposobu, żeby narzędzie budujące przekazało projektowi, co ma docelowa maszyna.</p>
 <p class="lead">CACHEPARAMS to mała konwencja właśnie do tego. Zwykły build, bez żadnego narzędzia, kompiluje się i działa z rozsądnymi wartościami domyślnymi. Narzędzie, które zna docelową maszynę, na przykład KOVAL, ustawia kilka zmiennych i ten sam kod dostaje zmierzone wartości przy kompilacji. Polecenia budowania projektu się nie zmieniają.</p>
 
-<h2>Wartości</h2>
+<h2>Szkic 2: jedno rozwiązanie, trzy części</h2>
+<p>Nie musisz dopasowywać programu do setek procesorów i dysków. Sonda zmierzy docelowy komputer, biblioteka obliczy dobry plan przy budowaniu, a program sam się dostroi podczas pracy. Bez tablic ze sprzętem w Twoim kodzie. Plan obejmie całą drogę danych: dysk, RAM, L3, L2, L1. Długość pomiaru będzie do wyboru: kilka sekund, około 30 sekund albo najwyżej 5 minut.</p>
+<div class="table-scroll"><table>
+  <tr><th>Część</th><th>Co robi</th><th>Stan</th></tr>
+  <tr><td><b>A. Wartości</b></td><td>Przy budowaniu program dowiaduje się, jaką pamięć podręczną ma docelowa maszyna. Są bezpieczne wartości domyślne.</td><td>działa w C, C++ i Ruście</td></tr>
+  <tr><td><b>B. Pętle</b></td><td>Piszesz, co zrobić z jedną porcją danych, a biblioteka dzieli pracę na porcje.</td><td>zaprojektowane</td></tr>
+  <tr><td><b>C. Pomiar</b></td><td>Najlepszy rozmiar porcji jest mierzony na docelowej maszynie. Program od niego zaczyna i sprawdza go podczas pracy.</td><td>zaprojektowany</td></tr>
+</table></div>
+
+<h2>Co zmierzyliśmy</h2>
+<p>Ile razy szybszy jest program, gdy pracuje porcjami po 32 KB, a nie za jednym zamachem. Mediany z 3 do 5 przebiegów, 22 grudnia 2026; wyniki programów były identyczne. EPYC to współdzielony serwer wirtualny, więc jego liczby są mniej dokładne.</p>
+<div class="table-scroll"><table>
+  <tr><th>Zadanie</th><th>Celeron M (Eee PC)</th><th>i5-3450</th><th>i5-3450, cztery programy naraz</th><th>AMD EPYC (Genoa)</th></tr>
+  <tr><td>Liczby pierwsze do 100 milionów (na Celeronie do 40 milionów)</td><td>12,2&times;</td><td>11,2&times;</td><td>33,6&times;</td><td>4,0&times;</td></tr>
+  <tr><td>Łączenie dwóch tabel</td><td>1,8&times;</td><td>2,0&times;</td><td>2,8&times;</td><td>1,5&times;</td></tr>
+  <tr><td>Wielokrotne wygładzanie sygnału</td><td>1,1&times;</td><td>2,8&times;</td><td>7,7&times;</td><td>1,9&times;</td></tr>
+</table></div>
+<ul>
+  <li>Zysk daje praca porcjami, a nie znajomość dokładnego rozmiaru. Wszystkie trzy procesory mają 32 KB pamięci L1, więc zwykłe zgadnięcie „32 KB” było tak samo dobre jak nasza reguła albo lepsze.</li>
+  <li>Za duże porcje szkodzą: 48 KB zamiast 32 KB zabrało w teście liczb pierwszych od 40 do 50% szybkości na Celeronie i i5.</li>
+  <li>W mnożeniu macierzy z dobrymi wartościami domyślnymi dopasowanie nic nie dało na Celeronie, a wartości z dużo większego procesora spowolniły je o 6 do 12%.</li>
+  <li>Nadal brakuje procesora, którego pamięć L1 ma inny rozmiar niż 32 KB. Masz taki? Napisz na GitHubie.</li>
+</ul>
+
+<h2>Część A: wartości</h2>
 <p>Liczby całkowite, w bajtach albo sztukach, dla jednego rdzenia. Podawane jako zmienne środowiskowe i jako makra <code>-D</code> o dokładnie tych nazwach.</p>
 <table>
   <tr><th>Nazwa</th><th>Znaczenie</th><th>Domyślnie</th></tr>
@@ -63,7 +92,8 @@ type P = Panel&lt;KC&gt;;</pre>
 </ol>
 
 <h2>Stan</h2>
-<p>Szkic 1. Nagłówek i biblioteka Rusta, razem z testem zgodności, powstają w repozytorium KOVAL na licencji MIT lub Apache-2.0, żeby każdy mógł je skopiować. Zanim nazwiemy konwencję stabilną, chcemy jednego uczciwego pomiaru: mnożenie macierzy z dopasowanymi wartościami, z domyślnymi i z wartościami innej maszyny, na dwóch procesorach. Przepustowość i opóźnienia pamięci zostały poza wersją 1: nic z nich jeszcze nie korzysta, a pomiary są zaszumione.</p>
+<p>Szkic 2. Część A jest gotowa w <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">repozytorium KOVAL</a> na licencji MIT lub Apache-2.0, razem z testem zgodności, a KOVAL podaje te wartości przy budowaniu, gdy projekt o nie poprosi. Wszystko napisane dla szkicu 1 pozostaje ważne. Części B i C powstają teraz krok po kroku; kroki są w <a href="/pl/roadmap/">roadmapie</a>, a pełny tekst w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/cacheparams/SPEC.md">specyfikacji</a>, po angielsku.</p>
+<p>Konwencja zostanie nazwana stabilną, gdy strojone pętle będą najwyżej o 5% wolniejsze od najlepszego możliwego rozmiaru na co najmniej trzech procesorach, w tym na jednym z pamięcią L1 inną niż 32 KB. Jeśli okaże się, że stałe 32 KB wszędzie wystarcza, napiszemy to i ograniczymy konwencję do tej rady.</p>
 </main>
 <footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
 </body>
