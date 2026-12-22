@@ -25,7 +25,7 @@
 <main>
 <h1>Programy budowane pod komputer, który masz, a nie pod ten, dla którego zrobiono wydanie.</h1>
 <p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i może podpisać wynik.</p>
-<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona, i sprawdza, że każda zamiana daje te same bity co prawdziwa instrukcja.</p>
+<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona. Testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie, a nieliczne znane różnice są wypisane na stronie <a href="/pl/compat/">Zgodność</a>.</p>
 
 <div class="cards">
   <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie. 11,3 tokenu na sekundę osiąga w szybszym, włączanym ręcznie trybie z podwójnym zaokrąglaniem (<code>fma-unfused</code>), a około 2 przy dokładnych obliczeniach.</span></div>
@@ -50,14 +50,14 @@
   <li>Każdy build w osobnej mikromaszynie Firecracker: bez sieci, z własnym użytkownikiem i limitami.</li>
   <li>Test podróży w czasie: program działa z zegarem ustawionym na 2038 i 2106, więc błąd roku 2038 widać już dziś.</li>
   <li><code>swarog doctor</code>: których instrukcji programu Twój procesor nie wykona i gdzie są.</li>
-  <li>Wiersz poleceń dla ludzi i dla agentów oraz panel terminalowy na OxiUI.</li>
+  <li>Wiersz poleceń dla ludzi i dla agentów oraz jeden panel na OxiUI, w terminalu i w przeglądarce.</li>
 </ul>
 
 <h2>CACHEPARAMS</h2>
 <p>Programy pracujące porcjami dopasowanymi do pamięci podręcznej, bez znajomości architektur procesorów: wartości, gotowe pętle i pomiar. Wartości działają dziś, reszta powstaje: <a href="/pl/cacheparams/">CACHEPARAMS, szkic 2</a>.</p>
 
 <h2>Stan</h2>
-<p>Działa i jest przetestowany na maszynach autora. Wydania jeszcze nie ma: najpierw instalator jednym poleceniem, który przeszedł już testy, i zestaw popularnych projektów. Co działa dziś, pokazuje strona <a href="/pl/compat/">Zgodność</a>, a co dalej, <a href="/pl/roadmap/">roadmapa</a>. KOVAL nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
+<p>Działa i jest przetestowany na maszynach autora. Wydania jeszcze nie ma: najpierw próby instalatora jednym poleceniem na innych komputerach i zestaw popularnych projektów. Co działa dziś, pokazuje strona <a href="/pl/compat/">Zgodność</a>, a co dalej, <a href="/pl/roadmap/">roadmapa</a>. KOVAL nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
 <pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
 </main>
 <footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
