@@ -273,6 +273,14 @@ impl ApiClient {
         self.post("/build", req)
     }
 
+    /// `POST /plan`: what a build request would do. Waits longer than other
+    /// requests: the server fetches the source first and gives up by itself
+    /// (at most after 600 s).
+    pub fn plan(&self, req: &schema::JobRequest) -> Result<schema::plan::BuildPlan, KovalError> {
+        let resp = self.client.post(self.url("/plan")).timeout(Duration::from_secs(630)).json(req).send().map_err(net_err)?;
+        parse(check(resp)?)
+    }
+
     pub fn upload_pgo_profiles(&self, instrument_job_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<PgoUploadResponse, KovalError> {
         let mut form = reqwest::blocking::multipart::Form::new();
         for (filename, content) in files {

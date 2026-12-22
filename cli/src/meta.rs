@@ -32,6 +32,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("logged_in", "login", &["source", "issuer"]),
     ("logged_out", "logout", &["had_session"]),
     ("version", "version", &["cli"]),
+    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
     ("verified", "verify", &["verified", "artifact", "bundle", "keys", "checks", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
@@ -39,7 +40,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Commands that are designed but not implemented; they fail with KV-U0003.
-pub const NOT_YET: &[&str] = &["plan"];
+pub const NOT_YET: &[&str] = &[];
 
 fn command_json(c: &Command) -> Value {
     let args: Vec<Value> = c
@@ -157,7 +158,15 @@ mod tests {
             assert!(names.contains(&n), "missing {n}");
         }
         let plan = v["commands"].as_array().unwrap().iter().find(|c| c["name"] == "plan").unwrap();
-        assert_eq!(plan["implemented"], false);
+        assert_eq!(plan["implemented"], true);
+        let fields = OUTPUT_TYPES.iter().find(|(t, _, _)| *t == "build_plan").unwrap().2;
+        // the contract lists every field of the document
+        let doc = serde_json::to_value(schema::plan::BuildPlan::default()).unwrap();
+        let mut have: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).filter(|k| !["schema", "type"].contains(k)).collect();
+        let mut want = fields.to_vec();
+        have.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(have, want);
         assert!(v["errors"].as_array().unwrap().len() >= 10);
         assert!(schema(&root, Section::All, Some("jobs")).is_ok());
         assert!(schema(&root, Section::All, Some("nope")).is_err());

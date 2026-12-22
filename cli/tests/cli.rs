@@ -60,13 +60,6 @@ fn unreachable_server_is_infra_exit_10() {
 }
 
 #[test]
-fn plan_is_not_yet_implemented() {
-    let o = koval(&["plan", "https://example.invalid/p.git", "--json"], &[]);
-    assert_eq!(o.status.code(), Some(2));
-    assert_eq!(json(&o)["code"], "KV-U0003");
-}
-
-#[test]
 fn bad_flag_in_json_mode_is_json_error_exit_2() {
     let o = koval(&["--json", "job", "bogus"], &[]);
     assert_eq!(o.status.code(), Some(2));
@@ -460,4 +453,65 @@ fn job_wait_exits_14_for_a_cancelled_job() {
     let o = koval(&["job", "wait", "j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
     assert_eq!(o.status.code(), Some(14));
     assert!(String::from_utf8_lossy(&o.stdout).contains("KV-C0001"));
+}
+
+// ---- koval plan ----
+
+const PLAN: Reply = ("200 OK", "", r#"{"schema":1,"type":"build_plan","project":"https://example.invalid/p","git_ref":"main","commit":"0123456789012345678901234567890123456789","submodules":[],"backend":"rust","build_system":"cargo, all binaries","job_type":"standard","target":null,"sandbox":"firecracker","image":{"kernel":"aa","rootfs":"bb"},"toolchain":null,"source_date_epoch":"1","flags":[{"kind":"rustflags","value":"-C opt-level=3","source":"koval.toml [[rules]] #1 (no conditions)"},{"kind":"env","value":"X=\u001b[31m","source":"s"}],"cache_defines":false,"swarog":{"mode":"auto","applied":"unknown","reason":"only a build can tell","isa_scan":"after_build","target_features":[],"allow":[],"plugin":null},"link_rules":[],"time_travel":null,"cache":{"status":"hit","key":"abc","reason":"stored"},"warnings":["w1"]}"#);
+
+fn env_for(srv: &str) -> [(&str, &str); 2] {
+    [("KOVAL_SERVER", srv), ("KOVAL_TOKEN", "t")]
+}
+
+#[test]
+fn plan_prints_for_people_and_as_json() {
+    let (srv, seen) = scripted_server(vec![PLAN]);
+    let o = koval(&["plan", "https://example.invalid/p", "--json"], &env_for(&srv));
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let v = json(&o);
+    assert_eq!((v["schema"].as_i64(), v["type"].as_str()), (Some(1), Some("build_plan")));
+    assert_eq!(v["cache"]["status"], "hit");
+    assert!(v["warnings"][0].as_str().unwrap().contains("--profile"), "{v}");
+    assert_eq!(v["warnings"][1], "w1");
+    assert!(seen.lock().unwrap()[0].starts_with("POST /plan "));
+
+    let o = koval(&["plan", "https://example.invalid/p", "--color", "never"], &env_for(&srv));
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    for want in ["0123456789012345678901234567890123456789", "-C opt-level=3", "#1 (no conditions)", "applied: unknown", "result is unknown", "Cache:      hit", "abc", "warning: w1"] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}");
+    }
+    // text of the project cannot drive the terminal
+    assert!(!o.stdout.contains(&0x1b));
+}
+
+#[test]
+fn plan_errors_keep_their_codes_and_exit_classes() {
+    let cases: [(Reply, i32, &str); 4] = [
+        (("422 Unprocessable Entity", "", r#"{"schema":1,"code":"KV-B0004","message":"expired"}"#), 1, "KV-B0004"),
+        (("404 Not Found", "", r#"{"schema":1,"code":"KV-N0001","message":"Not found"}"#), 7, "KV-N0001"),
+        (("504 Gateway Timeout", "", r#"{"schema":1,"code":"KV-I0004","message":"too long"}"#), 12, "KV-I0004"),
+        (RATE_LIMITED, 11, "KV-R0001"),
+    ];
+    for (reply, exit, code) in cases {
+        let (srv, _) = scripted_server(vec![reply]);
+        let o = koval(&["plan", "https://example.invalid/p", "--json"], &env_for(&srv));
+        assert_eq!(o.status.code(), Some(exit), "{code}");
+        assert_eq!(json(&o)["code"], code);
+    }
+}
+
+#[test]
+fn plan_reads_the_profile_and_sends_the_request() {
+    let bad = temp_config("plan-bad-profile", Some("{}"));
+    let o = koval(&["plan", "https://example.invalid/p", "--profile", &bad, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(json(&o)["code"], "KV-U0001");
+    let o = koval(&["plan", "https://example.invalid/p", "--profile", "/no/such/file", "--json"], &[]);
+    assert_eq!(json(&o)["code"], "KV-U0005");
+
+    let good = temp_config("plan-profile", Some(&serde_json::to_string(&schema::HardwareProfile::default()).unwrap()));
+    let (srv, _) = scripted_server(vec![PLAN]);
+    let o = koval(&["plan", "https://example.invalid/p", "--profile", &good, "--cmake-arg", "-DA=1", "--json"], &env_for(&srv));
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(json(&o)["warnings"], serde_json::json!(["w1"]));
 }

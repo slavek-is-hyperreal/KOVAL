@@ -37,6 +37,7 @@ pub enum Output {
     LoggedIn { source: &'static str, issuer: String },
     LoggedOut { had_session: bool },
     Verified(koval_core::verify::Verified),
+    Plan(Box<schema::plan::BuildPlan>),
     Document(Value),
 }
 
@@ -91,6 +92,66 @@ fn status_json(job: &str, s: &JobStatusView) -> Value {
     v
 }
 
+/// Text from the project (flags, names, messages) without control characters,
+/// so that it cannot drive the terminal.
+fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
+}
+
+fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
+    let mut out = String::new();
+    let mut line = |label: &str, value: String| out.push_str(&format!("{label:<12}{}\n", printable(&value)));
+    line("Project:", format!("{} @ {}", plan.project, plan.git_ref));
+    line("Commit:", plan.commit.clone());
+    for s in &plan.submodules {
+        line("Submodule:", format!("{} {} {}", s.path, s.commit, s.url));
+    }
+    line("Build:", format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
+    line("Target:", plan.target.clone().unwrap_or_else(|| "the build host's architecture".to_string()));
+    match (&plan.image, &plan.toolchain) {
+        (Some(i), _) => line("Image:", format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
+        (None, t) => line("Sandbox:", format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
+    }
+    line("Epoch:", format!("SOURCE_DATE_EPOCH={}", plan.source_date_epoch));
+    let sw = &plan.swarog;
+    line("SWARog:", format!("mode {}, applied: {} - {}", sw.mode, sw.applied, sw.reason));
+    if sw.isa_scan == "after_build" {
+        line("ISA scan:", "runs after the build; its result is unknown until then".to_string());
+    }
+    if let Some(plugin) = &sw.plugin {
+        line("Plugin:", plugin.clone());
+    }
+    if !sw.target_features.is_empty() {
+        line("Features:", sw.target_features.join(" "));
+    }
+    if !sw.allow.is_empty() {
+        line("Allowed:", sw.allow.join(" "));
+    }
+    line("Defines:", if plan.cache_defines { "[cache] defines = true" } else { "off" }.to_string());
+    if !plan.link_rules.is_empty() {
+        line("Link rules:", plan.link_rules.join(", "));
+    }
+    match &plan.time_travel {
+        Some(t) => line("Time travel:", format!("{} at {} (on failure: {}, limit {} s)", t.run.join(" "), t.at.join(", "), t.on_failure, t.timeout_secs)),
+        None => line("Time travel:", "off".to_string()),
+    }
+    line("Cache:", format!("{} - {}", plan.cache.status, plan.cache.reason));
+    if let Some(key) = &plan.cache.key {
+        line("Cache key:", key.clone());
+    }
+    out.push_str(&format!("{}\n", p.bold("Flags, environment and arguments:")));
+    if plan.flags.is_empty() {
+        out.push_str("  none\n");
+    }
+    for f in &plan.flags {
+        out.push_str(&format!("  {:<10}{}\n            {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
+    }
+    for w in &plan.warnings {
+        out.push_str(&format!("{} {}\n", p.yellow("warning:"), printable(w)));
+    }
+    out
+}
+
 impl Output {
     /// Value of the `"type"` field of the JSON document.
     pub fn kind(&self) -> &str {
@@ -119,6 +180,7 @@ impl Output {
             Output::Version { .. } => "version",
             Output::LoggedIn { .. } => "logged_in",
             Output::LoggedOut { .. } => "logged_out",
+            Output::Plan(_) => "build_plan",
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
@@ -159,6 +221,7 @@ impl Output {
                 "checks": v.report.checks,
                 "statement": v.report.statement,
             }),
+            Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -239,6 +302,7 @@ impl Output {
                 table(&["ID", "TARGET URL", "CREATED AT"], rows, &[0, 60, 0], p, |_, c| c.to_string())
             }
             Output::WebhookDeleted { .. } => "Webhook successfully deleted/deactivated.\n".to_string(),
+            Output::Plan(plan) => plan_human(plan, p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
                 format!("{bar}\n  {}\n  Job ID: {job}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"))
