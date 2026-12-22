@@ -129,8 +129,8 @@ define <16 x float> @f(<16 x i16> %a) #0 {
 attributes #0 = { "target-features"="+avx512f" }
 ```
 
-R3, `-mf16c`, lowered for core2. Native prints `8000 8000` for both lines' first element; lowered prints
-`8001` (round down) and, for the positive denormal, `0001` (round up):
+R3, `-mf16c`, lowered for core2. Native prints `round down 8000 0000   round up 8000 0000`, lowered
+`round down 8001 0000   round up 8000 0001`:
 
 ```c
 #include <immintrin.h>
