@@ -147,8 +147,9 @@ BW_SOURCES=("deb $BW_MIRROR bookworm main" "deb $SECURITY_MIRROR bookworm-securi
 [ -n "${SNAPSHOT:-}" ] || BW_SOURCES+=("deb $BW_MIRROR bookworm-updates main")
 perl "$MMDEBSTRAP" --mode=unshare --variant=extract --architectures=i386 --keyring="$BW_KEYS_OUT" \
   --include="$SYSROOT_PKGS" --aptopt='Acquire::Languages "none"' \
-  --customize-hook='ls "$1/var/cache/apt/archives" > "$1/tmp/debs.txt"' \
-  --customize-hook="download /tmp/debs.txt $OUT.sysroot-packages" \
+  --extract-hook='ls "$1/var/cache/apt/archives" | grep "[.]deb$" > "$1/debs.txt"' \
+  --extract-hook="download /debs.txt $OUT.sysroot-packages" \
+  --extract-hook='rm "$1/debs.txt"' \
   bookworm "$STAGE/sysroot.tar" "${BW_SOURCES[@]}"
 grep -q '^libc6-dev_.*_i386\.deb$' "$OUT.sysroot-packages" || { echo "the sysroot's package list is empty" >&2; exit 1; }
 PKGS=bash,coreutils,tar,gzip,xz-utils,ca-certificates,git,build-essential,pkg-config,clang,lld,llvm,cmake

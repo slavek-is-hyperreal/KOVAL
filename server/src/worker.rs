@@ -2509,6 +2509,174 @@ fn main() {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// 32-bit x86 in real microVMs (direct-dev launcher) with the Celeron M
+    /// profile of an Eee PC, one tiny C and C++ project per build system: the
+    /// target is chosen by the profile, the programs run here and on a chip
+    /// without anything above SSE2 (`KOVAL_TEST_SDE`, `-p4`), and compute the
+    /// same result as the x86-64 build. Also: x86-64 assembly fails with a
+    /// clear message, run-time dispatch is lowered by SWARog or refused, and
+    /// the time-travel test runs a 32-bit program.
+    ///
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image>
+    /// KOVAL_FC_BIN=<firecracker>; this host needs the 32-bit runtime libraries.
+    /// KOVAL_TEST_KEEP_I686=<dir> keeps the built programs.
+    #[test]
+    fn test_build_c_i686_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use crate::swarog;
+        use uuid::Uuid;
+        let lookup = |k: &str| {
+            if k == "KOVAL_SANDBOX" {
+                Some("direct-dev".to_string())
+            } else if k == "KOVAL_FC_ROOTFS" {
+                std::env::var(k).ok().or_else(|| std::env::var("KOVAL_FC_ROOTFS_C").ok())
+            } else {
+                std::env::var(k).ok()
+            }
+        };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
+        let root = std::env::temp_dir().join(format!("koval_i686_e2e_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let mut celeron = schema::HardwareProfile::default();
+        celeron.cpu.flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov clflush dts acpi mmx fxsr sse sse2 ss tm pbe nx bts cpuid"
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let mut ivy = schema::HardwareProfile::default();
+        ivy.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c");
+
+        // One job as the worker would run it, with the default SWARog policy.
+        let build = |name: &str, fixture: &str, hardware: &schema::HardwareProfile, target: Option<&str>, make: &[&str], toml_text: &str| {
+            let src = fixtures.join(fixture);
+            let (_, detection) = crate::backend::select(&src, None, None).unwrap();
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/i686".to_string(),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: None,
+                package: None,
+                target: crate::ctarget::effective(target, hardware),
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+                options: Default::default(),
+            };
+            let config: KovalToml = toml::from_str(toml_text).unwrap();
+            let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+            let mut flags = crate::backend::c::rule_flags(hardware, &config, toml_text).unwrap();
+            flags.cflags.splice(0..0, c_default_flags(hardware, &config, job.target.as_deref()));
+            flags.finalize();
+            let plan = swarog_plan(toml_text, &job, &build_config.env, true, true, &cfg.rootfs).unwrap().unwrap();
+            let policy = crate::timetravel::parse_policy(toml_text).unwrap();
+            let arguments = crate::options::Arguments { make: make.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+            let meta_dir = root.join(format!("meta-{}", name));
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &meta_dir,
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: "",
+                c_flags: &flags,
+                swarog: Some(&plan),
+                cmake_args: &[],
+                arguments: &arguments,
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: root.join(format!("{}.tar.gz", name)),
+                timeout_secs: 900,
+                time_travel: policy.as_ref(),
+                ext_link: None,
+            };
+            let res = build_in_vm(&cfg, &v);
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            (res, log, job.target)
+        };
+        let unpack = |name: &str, archive: &Path| {
+            let x = root.join(format!("x-{}", name));
+            std::fs::create_dir_all(&x).unwrap();
+            assert!(Command::new("tar").args(["-xzf"]).arg(archive).arg("-C").arg(&x).status().unwrap().success());
+            if let Ok(keep) = std::env::var("KOVAL_TEST_KEEP_I686") {
+                let to = Path::new(&keep).join(name);
+                std::fs::create_dir_all(&to).unwrap();
+                assert!(Command::new("tar").args(["-xzf"]).arg(archive).arg("-C").arg(&to).status().unwrap().success());
+            }
+            x
+        };
+        // Natively, and on a Pentium 4: nothing above SSE2 may run.
+        let run = |program: &Path| {
+            let native = Command::new(program).output().unwrap();
+            assert!(native.status.success(), "{}: {:?}", program.display(), native);
+            if let Ok(sde) = std::env::var("KOVAL_TEST_SDE") {
+                let emulated = Command::new(sde).args(["-p4", "--"]).arg(program).output().unwrap();
+                assert!(emulated.status.success(), "{} under SDE -p4: {:?}", program.display(), emulated);
+                assert_eq!(emulated.stdout, native.stdout, "{}", program.display());
+            }
+            String::from_utf8_lossy(&native.stdout).to_string()
+        };
+        let sum_line = |text: &str| text.lines().find(|l| l.starts_with("sum=")).expect("sum line").to_string();
+
+        let mut sums = Vec::new();
+        for fixture in ["i686-make", "i686-cmake", "i686-autotools"] {
+            let (res, log, target) = build(fixture, fixture, &celeron, None, &[], "");
+            assert_eq!(target.as_deref(), Some(crate::ctarget::I686), "{}", fixture);
+            let (archive, meta, _, _, needs) = res.unwrap_or_else(|e| panic!("{}: {}\n{}", fixture, e, log));
+            let needs = needs.expect("requirements of a 32-bit build");
+            let meta = meta.expect("metadata");
+            eprintln!("[{}] needs {:?}; {}", fixture, needs, meta.decision);
+            assert_eq!(meta.target_cpu, "pentium-m");
+            let x = unpack(fixture, &archive);
+            let numbers = run(&x.join("numbers"));
+            assert!(numbers.starts_with("ptr=4 off_t=8 time_t=4 sse2_math=1 answer=42 table=5050\n"), "{}: {}", fixture, numbers);
+            assert_eq!(run(&x.join("words")), "caught sum=12 ptr=4\n", "{}", fixture);
+            eprintln!("[{}] {}", fixture, numbers.trim().replace('\n', "; "));
+            sums.push(sum_line(&numbers));
+        }
+        // The same source for x86-64 gives the same floating-point result.
+        let (res, log, target) = build("x86-64", "i686-make", &ivy, None, &[], "");
+        assert_eq!(target, None);
+        let (archive, _, _, _, needs) = res.unwrap_or_else(|e| panic!("x86-64: {}\n{}", e, log));
+        assert!(needs.is_none());
+        let x = unpack("x86-64", &archive);
+        let out = Command::new(x.join("numbers")).output().unwrap();
+        sums.push(sum_line(&String::from_utf8_lossy(&out.stdout)));
+        assert!(sums.windows(2).all(|w| w[0] == w[1]), "{:?}", sums);
+
+        let (res, log, _) = build("asm64", "i686-asm64", &celeron, None, &[], "");
+        let e = res.expect_err("x86-64 assembly cannot be built for i686");
+        eprintln!("[asm64] {}", e.lines().take(6).collect::<Vec<_>>().join(" | "));
+        assert!(log.contains("this was a 32-bit (i686) build"), "{}", log);
+
+        let (res, log, _) = build("dispatch", "i686-dispatch", &celeron, None, &[], "");
+        let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("dispatch: {}\n{}", e, log));
+        let meta = meta.expect("metadata");
+        eprintln!("[dispatch] {}", meta.decision);
+        assert!(meta.applied, "{}", meta.decision);
+        let x = unpack("dispatch", &archive);
+        assert_eq!(run(&x.join("dispatch")), "sum=72\n");
+
+        let (res, _, _) = build("dispatch-asm", "i686-dispatch", &celeron, None, &["EXTRA=-DASM_AVX"], "");
+        let e = res.expect_err("unproven AVX in a 32-bit binary is never accepted");
+        eprintln!("[dispatch-asm] {}", e);
+        assert!(e.starts_with(swarog::CODE_ISA) && e.contains("This is a 32-bit (i686) build"), "{}", e);
+
+        // The time-travel test runs the 32-bit program: its time_t wraps in 2038.
+        let toml_text = std::fs::read_to_string(fixtures.join("make-y2038/koval.toml")).unwrap();
+        let (res, log, _) = build("y2038", "make-y2038", &celeron, None, &[], &toml_text);
+        let e = res.expect_err("a 32-bit time_t overflows in 2038");
+        eprintln!("[y2038] {}", e);
+        assert!(e.starts_with("KV-B0007") && log.contains("time does not fit"), "{}\n{}", e, log);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// `[cache] defines = true` in a microVM: a tiny C program prints the
     /// CACHEPARAMS_L1D_BYTES the build passed (gcc, with the --param flags too).
     /// Same environment as `test_build_c_fixtures_in_vm`.

@@ -271,11 +271,19 @@ not store the backend yet), a server that builds only C should set
 (`-fprofile-generate` / `-fprofile-use`, `.gcda` files) is a different
 format and is out of scope for phase 1.
 
-**Targets.** Only the native `x86_64-unknown-linux-gnu`; any other `target`
-fails the job. `i686` (Eee PC) would need `gcc-multilib`/`libc6-dev-i386`
-(or a dedicated i686 image) in the C image, `-m32` in the flags and, for
-cmake, a toolchain file; the test binary must then run on a 32-bit userland.
-Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
+**Targets.** `x86_64-unknown-linux-gnu` and `i686-unknown-linux-gnu`; any
+other `target` fails the job. What a C target is, is written in one place,
+`server/src/ctarget.rs` (the planner, the worker and the SWARog plan ask it).
+The 32-bit toolchain is part of the C image (`/usr/lib/koval/i686`, from
+`deploy/images/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
+Debian 12 i386 sysroot, wrappers under the usual compiler names, a CMake
+toolchain file and SWARog wrappers. The sysroot exists because plain `gcc -m32`
+of Debian 13 makes programs that need `GLIBC_2.38` and, for C++,
+`GLIBCXX_3.4.32`, which Debian 12 does not have. After the build every returned
+file must be 32-bit and within Debian 12's symbol versions. Flags and limits:
+[koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu). Rust jobs use
+`i686-unknown-linux-musl`. Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are
+refused for C.
 
 **SWARog mode.** After an x86 build the host scans the returned binaries
 against the profile. With `[swarog] enable = "auto"` (default) an

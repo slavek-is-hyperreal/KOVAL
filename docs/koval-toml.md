@@ -252,6 +252,61 @@ ldflags = ["-Wl,-O1"]
 files (layout: `api.md`, section 3). CMake builds are configured with
 `CMAKE_INSTALL_LIBDIR=lib`.
 
+### 32-bit x86 (`i686-unknown-linux-gnu`)
+
+C and C++ projects (CMake, autotools, plain Makefiles) also build for 32-bit
+x86, for Debian 12 and newer.
+
+**When.** A request that names `target` wins. Without one the server chooses
+`i686-unknown-linux-gnu` when the profile's CPU flags are a real x86 list
+(`fpu`) without long mode (`lm`), for example a Celeron M or Pentium M. A
+64-bit CPU with a 32-bit userland cannot be seen in the flags: the installer
+looks at the userland itself (`getconf LONG_BIT`) and names the target. `POST
+/plan` shows the chosen target.
+
+**Libraries.** The programs are compiled and linked against a Debian 12
+(bookworm) i386 sysroot in the build image, so they need no newer glibc
+(2.36), libstdc++ (`GLIBCXX_3.4.30`) or libgcc than Debian 12 has; the server
+refuses a result that does. The newest glibc version a result needs is in
+`build_metadata.c_target.glibc_required`, and the installer refuses a system
+with an older one. C++ uses the headers of GCC 12's library: newer library
+features (`<format>`, `<print>`, ...) are not there, although the compiler is
+gcc 14.
+
+**Compiler flags.** The image's wrappers put these in front of every compiler
+call, so they hold also when a Makefile assigns `CFLAGS`; the project's own
+flags come later and win.
+
+| Flag | When | Why |
+|---|---|---|
+| `-march=i686` | always | Debian's i386 baseline. |
+| `-msse2 -mfpmath=sse` | the CPU has SSE2 | Floating-point results equal to 64-bit ones. The x87 unit keeps 80-bit intermediates and rounds differently. Without SSE2 the x87 is used and results can differ. |
+| `-D_FILE_OFFSET_BITS=64` | always | Files over 2 GiB and 64-bit inode numbers. A library built this way has 64-bit `off_t` in its interface: compile programs that use it the same way. |
+
+`_TIME_BITS=64` is **not** set: Debian left i386 out of its 64-bit `time_t`
+transition, so the system libraries there use a 32-bit `time_t`, and it
+overflows in 2038. A `[time_travel]` test shows that.
+
+`-march`/`-mtune` of the profile's CPU features are added to `CFLAGS` as for
+x86-64 (`-mtune=generic`). The stack is aligned to 16 bytes, gcc's and clang's
+default on Linux i386; no flag is needed.
+
+**The build itself** runs on the 64-bit build VM under `setarch i686`, so
+`uname -m` says `i686`. It is not a cross build: configure tests and tools
+built during the build run. `gcc`, `g++`, `cc`, `c++`, `clang`, `as`, `ld` on
+`PATH` are 32-bit, so a hard-coded `CC = gcc` is fine. CMake looks for
+libraries and packages in the sysroot and in the project only, and
+`pkg-config` in the sysroot. Only the C and C++ libraries are in the sysroot
+(no zlib or other system libraries: vendor them).
+
+**What fails.** x86-64 assembly (the assembler refuses it, and the log says
+that this was a 32-bit build), `-m64`, a compiler named by a full path outside
+the toolchain (every returned ELF file must be 32-bit), and instructions the
+CPU lacks that cannot be proven guarded: the CPUID proofs exist for x86-64
+code only. With `[swarog] enable = "auto"` (the default) SWARog lowers
+intrinsics, also those chosen at run time; hand-written AVX assembly needs the
+project's own switch to leave it out.
+
 ### CMake options: `[c] cmake_args`
 
 The guest runs a fixed `cmake` command. To pass project options (the
