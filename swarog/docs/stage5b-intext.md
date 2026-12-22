@@ -66,6 +66,18 @@ and register moves included, so a loop with hoisted constants needs fewer).
 | `vpermi2b` 128 | 192 | 9 | 8 | 8 |
 | `vpmultishiftqb` 128 | 171 | 32 | 27 | 27 |
 
+The 256 and 512-bit forms of the other operations work in pieces of the widest integer vector of
+the target (128 bits, or 256 with AVX2). `vsm4rnds4` / `vsm4key4` are expensive: about 1250 to
+1700 instructions per 128-bit lane, about 530 to 590 where the function has AES-NI (Ivy Bridge,
+Haswell). LLVM 23 did not form `vpdpbusd` from a plain C dot-product loop after the pass.
+
+## Limits
+
+- The matrix files are not regenerated on this branch (`swarog-matrix`, the matrix test of
+  `swarog-rules` and the control of mutation 33 fail until then).
+- VP2INTERSECT, VNNI-INT8, VNNI-INT16, SHA-512, SM3, SM4 and the AVX10.2 forms are compared with
+  SDE only: no real processor was available.
+
 ## Tests
 
 Every rule's intrinsics are called by one equivalence program, compared with the instructions on

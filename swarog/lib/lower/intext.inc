@@ -9,9 +9,9 @@
 static cl::opt<int> OptDbgIntMut(
     "swarog-debug-intext-mutation", cl::init(0), cl::Hidden,
     cl::desc("120: vpdpbusd by one pmaddubsw; 121: vpdpwssds without the 0x80000000 case; 122: two saturating adds "
-             "for signed x unsigned words; 123: arithmetic of IFMA/SHA-512/SM3/SM4 wrong; 124: GF(2^8) polynomial; "
+             "for signed x unsigned words, and no sign of the odd signed bytes; 123: arithmetic of IFMA/SHA-512/SM3/SM4 wrong; 124: GF(2^8) polynomial; "
              "125: affine matrix row order; 126: byte permutes ignore the top index bit; 127: multishift does not "
-             "take the next byte; 128: vp2intersect skips one rotation; 129: GFNI/IFMA read an element chosen by data"));
+             "take the next byte (vpshufbitqmb: takes it); 128: vp2intersect skips one rotation; 129: GFNI/IFMA read an element chosen by data"));
 
 // ---- chunking ----------------------------------------------------------------
 // The widest integer vector the target has (SSE2 width without AVX2).
@@ -90,7 +90,8 @@ Value *byteDot(Ctx &X, Value *A, Value *Bv, bool ASigned, bool BSigned) {
   auto Halves = [&](Value *V, bool Signed) -> std::pair<Value *, Value *> {
     Value *W = bitsAs(B, V, 16);
     if (Signed)
-      return {B.CreateAShr(B.CreateShl(W, splatOf(W, 8)), splatOf(W, 8)), B.CreateAShr(W, splatOf(W, 8))};
+      return {B.CreateAShr(B.CreateShl(W, splatOf(W, 8)), splatOf(W, 8)),
+              OptDbgIntMut == 122 ? B.CreateLShr(W, splatOf(W, 8)) : B.CreateAShr(W, splatOf(W, 8))};
     return {B.CreateAnd(W, splatOf(W, 0xff)), B.CreateLShr(W, splatOf(W, 8))};
   };
   auto [AE, AO] = Halves(A, ASigned);
@@ -399,6 +400,8 @@ Value *lowerShufBitQMB(Ctx &X) {
     Value *Bytes;
     if (X.T.has("ssse3") && !genericOnly()) {
       Value *Sh = bitsAs(B, B.CreateLShr(bitsAs(B, Ctl, 16), splatOf(bitsAs(B, Ctl, 16), 3)), 8);
+      if (OptDbgIntMut == 127)
+        Sh = B.CreateAdd(Sh, splatOf(Sh, 1));
       Value *Byte = pshufb128(X, P[0], laneByteIndex(B, Sh));
       SmallVector<Constant *, 16> Pow;
       for (unsigned I = 0; I < 16; ++I)
@@ -515,7 +518,7 @@ Value *lowerSm3Msg1(Ctx &X) {
   Value *A = bitsAs(B, X.arg(0), 32), *Bv = bitsAs(B, X.arg(1), 32), *C = bitsAs(B, X.arg(2), 32);
   Value *Hi = B.CreateShuffleVector(Bv, Constant::getNullValue(Bv->getType()), {0, 1, 2, 4});
   Value *T = B.CreateXor(B.CreateXor(A, C), rotlV(B, Hi, 15));
-  return B.CreateBitCast(sm3P(B, T, 15, 23), X.CI.getType());
+  return B.CreateBitCast(sm3P(B, T, OptDbgIntMut == 123 ? 14 : 15, 23), X.CI.getType());
 }
 
 // (the result of msg1, w3..w6, w10..w13) -> w16..w19
@@ -548,7 +551,7 @@ Value *lowerSm3Rnds2(Ctx &X) {
   for (unsigned I = 0; I < 2; ++I) {
     Value *T = B.getInt32(R32(Base, Round % 32 + I));
     Value *A12 = Rol(A, 12);
-    Value *S1 = Rol(B.CreateAdd(B.CreateAdd(A12, E), T), 7);
+    Value *S1 = Rol(B.CreateAdd(B.CreateAdd(A12, E), T), OptDbgIntMut == 123 ? 8 : 7);
     Value *S2 = B.CreateXor(S1, A12);
     Value *FF, *GG;
     if (Round < 16) {
