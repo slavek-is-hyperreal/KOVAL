@@ -1,0 +1,436 @@
+//! Which bytes of an x86 ELF file the processor can execute, what could not
+//! be read, the known functions, and the one instruction sweep that the
+//! server's scan and the doctor share (so both count the same instructions).
+//!
+//! The program headers are what the loader follows; the section headers are
+//! only a description of the file. Where the two disagree, or a part is
+//! missing, the file is listed as not fully analysed (`problems`) and no
+//! instruction of it is proven guarded.
+
+use crate::elf::{self, Elf, PF_X, PT_LOAD};
+use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind};
+use std::collections::BTreeMap;
+
+/// Executable bytes: `size` bytes at file offset `off`, mapped at `addr`.
+/// A relocatable file has no addresses: `addr` is the file offset there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Range {
+    pub addr: u64,
+    pub off: usize,
+    pub size: usize,
+}
+
+impl Range {
+    pub fn bounds(&self) -> (u64, u64) {
+        (self.addr, self.addr.saturating_add(self.size as u64))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CodeView {
+    /// Sorted by address, not overlapping.
+    pub ranges: Vec<Range>,
+    /// Why the file is not fully analysed; empty when it is.
+    pub problems: Vec<String>,
+    /// An object file: branches are not relocated, nothing can be proven.
+    pub relocatable: bool,
+}
+
+impl CodeView {
+    fn problem(&mut self, what: String) {
+        if self.problems.len() < 16 && !self.problems.contains(&what) {
+            self.problems.push(what);
+        }
+    }
+
+    pub fn contains(&self, a: u64) -> bool {
+        let i = self.ranges.partition_point(|r| r.addr <= a);
+        i > 0 && a < self.ranges[i - 1].bounds().1
+    }
+}
+
+/// Zero bytes, `int3` and `nop`s: what linkers pad with.
+fn filler(d: &[u8]) -> bool {
+    let start = d.iter().position(|c| *c != 0).unwrap_or(d.len());
+    let end = d.iter().rposition(|c| *c != 0).map_or(start, |e| e + 1);
+    Decoder::new(64, &d[start..end], DecoderOptions::NONE)
+        .iter()
+        .all(|x| {
+            matches!(
+                x.mnemonic(),
+                iced_x86::Mnemonic::Nop | iced_x86::Mnemonic::Int3
+            )
+        })
+}
+
+/// The executable bytes of a parsed file.
+pub fn view(e: &Elf, b: &[u8]) -> CodeView {
+    let mut v = CodeView {
+        problems: e.problems.clone(),
+        relocatable: e.etype == elf::ET_REL,
+        ..Default::default()
+    };
+    let len = b.len() as u64;
+    let loads: Vec<_> = e
+        .segments
+        .iter()
+        .filter(|s| s.typ == PT_LOAD && !v.relocatable)
+        .copied()
+        .collect();
+    if !v.relocatable && loads.is_empty() {
+        v.problem("no loadable segment".into());
+    }
+    let mut ranges: Vec<Range> = Vec::new();
+    for s in &e.sections {
+        if s.flags & elf::SHF_EXECINSTR == 0 || s.size == 0 || s.typ == 0 {
+            continue;
+        }
+        let name: String = s.name.chars().filter(|c| !c.is_control()).take(40).collect();
+        if s.typ == elf::SHT_NOBITS {
+            v.problem(format!("executable section {name} has no contents in the file"));
+            continue;
+        }
+        let (off, mut size) = (s.off as u64, s.size as u64);
+        if off.saturating_add(size) > len {
+            v.problem(format!("executable section {name} extends past the end of the file"));
+            size = len.saturating_sub(off);
+        }
+        if s.flags & elf::SHF_ALLOC != 0 && !loads.is_empty() {
+            let agrees = loads.iter().any(|p| {
+                s.addr >= p.vaddr
+                    && s.addr - p.vaddr < p.filesz
+                    && size <= p.filesz - (s.addr - p.vaddr)
+                    && p.off.checked_add(s.addr - p.vaddr) == Some(off)
+            });
+            if !agrees {
+                v.problem(format!("section {name} is not where the program headers load it"));
+            }
+        }
+        if size > 0 {
+            let addr = if v.relocatable { off } else { s.addr };
+            ranges.push(Range {
+                addr,
+                off: s.off,
+                size: size as usize,
+            });
+        }
+    }
+    // Executable segments: every byte belongs to a section, or is padding.
+    let described: Vec<(u64, u64)> = {
+        let mut d: Vec<(u64, u64)> = e
+            .sections
+            .iter()
+            .filter(|s| s.flags & elf::SHF_ALLOC != 0 && s.typ != elf::SHT_NOBITS && s.size > 0)
+            .filter(|s| {
+                loads.iter().any(|p| {
+                    s.addr >= p.vaddr
+                        && s.addr - p.vaddr < p.filesz
+                        && p.off.checked_add(s.addr - p.vaddr) == Some(s.off as u64)
+                })
+            })
+            .map(|s| (s.off as u64, (s.off as u64).saturating_add(s.size as u64)))
+            .chain(e.headers)
+            .collect();
+        d.sort_unstable();
+        d
+    };
+    let mut uncovered = 0usize;
+    for p in loads.iter().filter(|p| p.flags & PF_X != 0) {
+        let mut end = p.off.saturating_add(p.filesz);
+        if end > len {
+            v.problem("an executable segment extends past the end of the file".into());
+            end = len;
+        }
+        let mut at = p.off;
+        let mut gap = |from: u64, to: u64, v: &mut CodeView| {
+            if from >= to || filler(&b[from as usize..to as usize]) {
+                return;
+            }
+            uncovered += 1;
+            if uncovered > 4096 {
+                v.problem("too many executable areas without a section".into());
+                return;
+            }
+            ranges.push(Range {
+                addr: p.vaddr.saturating_add(from - p.off),
+                off: from as usize,
+                size: (to - from) as usize,
+            });
+            if !e.sections.is_empty() {
+                v.problem("executable bytes that belong to no section".into());
+            }
+        };
+        // Sorted by start: one walk.
+        for (lo, hi) in &described {
+            if *hi <= at || *lo >= end {
+                continue;
+            }
+            gap(at, (*lo).min(end), &mut v);
+            at = at.max(*hi);
+        }
+        gap(at, end, &mut v);
+    }
+    // One decoding per address, and no more work than the file is large.
+    ranges.sort_by_key(|r| (r.addr, r.off, r.size));
+    let mut total = 0u64;
+    for mut r in ranges {
+        if let Some(last) = v.ranges.last() {
+            let (_, end) = last.bounds();
+            if r.addr < end {
+                let same = r.addr - last.addr == (r.off as u64).wrapping_sub(last.off as u64);
+                if !same {
+                    v.problem("executable areas overlap".into());
+                }
+                let cut = (end - r.addr).min(r.size as u64);
+                r = Range {
+                    addr: r.addr.saturating_add(cut),
+                    off: r.off.saturating_add(cut as usize),
+                    size: r.size - cut as usize,
+                };
+            }
+        }
+        if r.size == 0 {
+            continue;
+        }
+        total = total.saturating_add(r.size as u64);
+        if total > len {
+            v.problem("the executable areas are larger than the file".into());
+            break;
+        }
+        v.ranges.push(r);
+    }
+    // Code expected where the headers show data.
+    if !v.relocatable {
+        let exec_load = |a: u64| {
+            loads
+                .iter()
+                .any(|p| p.flags & PF_X != 0 && a >= p.vaddr && a - p.vaddr < p.filesz)
+        };
+        let starts = e
+            .symtab
+            .iter()
+            .chain(&e.dynsym)
+            .filter(|s| s.defined && matches!(s.typ, elf::STT_FUNC | elf::STT_GNU_IFUNC))
+            .map(|s| s.value)
+            .chain(e.init_fini.iter().copied())
+            .chain((e.entry != 0).then_some(e.entry))
+            .chain(fde_ranges(e, b).into_iter().map(|x| x.0));
+        for a in starts {
+            // Address 0 is "no address", not the ELF header.
+            if a != 0 && exec_load(a) && !v.contains(a) {
+                v.problem(format!(
+                    "code is expected at {a:#x}, in an area not marked executable"
+                ));
+                break;
+            }
+        }
+    }
+    v
+}
+
+/// Calls `f` with every instruction of the executable bytes. The decoding is
+/// linear and starts again at every address in `starts` (known functions, in
+/// order), so data in code cannot hide the function after it. A branch into
+/// the middle of a decoded instruction is decoded from there too: those
+/// instructions are passed with `false`.
+pub fn sweep(
+    bitness: u32,
+    b: &[u8],
+    ranges: &[Range],
+    starts: &[u64],
+    mut f: impl FnMut(&Instruction, bool),
+) {
+    let mut seen: Vec<Vec<u64>> = ranges.iter().map(|r| vec![0; r.size / 64 + 1]).collect();
+    let mut targets: Vec<u64> = Vec::new();
+    let mut ins = Instruction::default();
+    let code = |r: &Range| b.get(r.off..r.off.saturating_add(r.size)).unwrap_or(&[]);
+    for (r, seen) in ranges.iter().zip(&mut seen) {
+        let mut d = Decoder::with_ip(bitness, code(r), r.addr, DecoderOptions::NONE);
+        let mut next_start = starts.partition_point(|s| *s <= r.addr);
+        while d.can_decode() {
+            let at = d.position();
+            d.decode_out(&mut ins);
+            seen[at / 64] |= 1 << (at % 64);
+            if !ins.is_invalid() && near(&ins) {
+                targets.push(ins.near_branch_target());
+            }
+            f(&ins, true);
+            let end = at as u64 + ins.len() as u64;
+            while starts.get(next_start).is_some_and(|s| *s - r.addr <= at as u64) {
+                next_start += 1;
+            }
+            if let Some(s) = starts.get(next_start) {
+                let s = *s - r.addr;
+                if s < end && d.set_position(s as usize).is_ok() {
+                    d.set_ip(r.addr + s);
+                }
+            }
+        }
+    }
+    for t in targets {
+        let i = ranges.partition_point(|r| r.addr <= t);
+        let Some(i) = i.checked_sub(1).filter(|i| t < ranges[*i].bounds().1) else {
+            continue;
+        };
+        let r = &ranges[i];
+        let mut d = Decoder::with_ip(bitness, code(r), r.addr, DecoderOptions::NONE);
+        let from = (t - r.addr) as usize;
+        if d.set_position(from).is_err() {
+            continue;
+        }
+        d.set_ip(t);
+        while d.can_decode() {
+            let at = d.position();
+            if seen[i][at / 64] >> (at % 64) & 1 == 1 {
+                break;
+            }
+            d.decode_out(&mut ins);
+            seen[i][at / 64] |= 1 << (at % 64);
+            if ins.is_invalid() {
+                break;
+            }
+            f(&ins, false);
+        }
+    }
+}
+
+fn near(x: &Instruction) -> bool {
+    matches!(
+        x.op0_kind(),
+        OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64
+    )
+}
+
+/// A member of a static library: name and contents.
+pub type Member<'a> = (String, &'a [u8]);
+
+/// The members of an `ar` archive; `None` when `b` is not one.
+pub fn archive(b: &[u8]) -> Option<Result<Vec<Member<'_>>, &'static str>> {
+    if b.starts_with(b"!<thin>\n") {
+        return Some(Err("a thin archive holds no contents"));
+    }
+    let mut rest = b.strip_prefix(b"!<arch>\n")?;
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let member = (|| {
+            let h = rest.get(..60)?;
+            if &h[58..] != b"`\n" || out.len() >= 100_000 {
+                return None;
+            }
+            let size: usize = std::str::from_utf8(&h[48..58]).ok()?.trim().parse().ok()?;
+            let data = rest.get(60..60usize.checked_add(size)?)?;
+            let name = String::from_utf8_lossy(&h[..16]).trim_end().to_string();
+            Some((name, data, size))
+        })();
+        let Some((name, data, size)) = member else {
+            return Some(Err("a malformed archive"));
+        };
+        out.push((name, data));
+        rest = rest.get(60 + size + (size & 1)..).unwrap_or(&[]);
+    }
+    Some(Ok(out))
+}
+
+#[derive(Debug, Clone)]
+pub struct Func {
+    pub start: u64,
+    pub end: u64,
+    /// Raw names (all symbols at `start`), global first.
+    pub names: Vec<String>,
+}
+
+/// End (when known) and (is global, name) of the symbols at one start address.
+type StartInfo = (Option<u64>, Vec<(bool, String)>);
+/// FDE ranges from `.eh_frame` (function extents in stripped files).
+fn fde_ranges(e: &Elf, b: &[u8]) -> Vec<(u64, u64)> {
+    use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, UnwindSection};
+    let Some(s) = e.section(".eh_frame") else {
+        return Vec::new();
+    };
+    let data = e.data(b, s);
+    let mut eh = EhFrame::new(data, LittleEndian);
+    eh.set_address_size(if e.bitness == 64 { 8 } else { 4 });
+    let mut bases = BaseAddresses::default().set_eh_frame(s.addr);
+    if let Some(t) = e.section(".text") {
+        bases = bases.set_text(t.addr);
+    }
+    if let Some(g) = e.section(".got") {
+        bases = bases.set_got(g.addr);
+    }
+    let mut out = Vec::new();
+    let mut entries = eh.entries(&bases);
+    let mut n = 0usize;
+    while let Ok(Some(entry)) = entries.next() {
+        n += 1;
+        if n > 2_000_000 {
+            break;
+        }
+        if let CieOrFde::Fde(p) = entry {
+            if let Ok(fde) = p.parse(|sec, b, o| sec.cie_from_offset(b, o)) {
+                if fde.len() > 0 {
+                    out.push((
+                        fde.initial_address(),
+                        fde.initial_address().saturating_add(fde.len()),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Function extents from `.symtab`, `.dynsym` and `.eh_frame`.
+pub fn functions(e: &Elf, b: &[u8], ranges: &[Range]) -> Vec<Func> {
+    // Symbol values of a relocatable file are section offsets, not addresses.
+    if e.etype == elf::ET_REL {
+        return Vec::new();
+    }
+    let exec: Vec<(u64, u64)> = ranges.iter().map(Range::bounds).collect();
+    let in_exec = |a: u64| exec.iter().any(|(s, t)| a >= *s && a < *t);
+    let mut starts: BTreeMap<u64, StartInfo> = BTreeMap::new();
+    for s in e.symtab.iter().chain(e.dynsym.iter()) {
+        if !(s.typ == elf::STT_FUNC || s.typ == elf::STT_GNU_IFUNC)
+            || !s.defined
+            || s.value == 0
+            || !in_exec(s.value)
+        {
+            continue;
+        }
+        let ent = starts.entry(s.value).or_insert((None, Vec::new()));
+        if s.size > 0 {
+            ent.0 = Some(ent.0.unwrap_or(0).max(s.value.saturating_add(s.size)));
+        }
+        if !s.name.is_empty() && !ent.1.iter().any(|(_, n)| *n == s.name) {
+            ent.1.push((s.bind != 0, s.name.clone()));
+        }
+    }
+    for (a, z) in fde_ranges(e, b) {
+        if !in_exec(a) {
+            continue;
+        }
+        let ent = starts.entry(a).or_insert((None, Vec::new()));
+        if ent.0.is_none() {
+            ent.0 = Some(z);
+        }
+    }
+    let keys: Vec<u64> = starts.keys().copied().collect();
+    let mut out = Vec::with_capacity(keys.len());
+    for (i, a) in keys.iter().enumerate() {
+        let (end, names) = &starts[a];
+        let sec_end = exec
+            .iter()
+            .find(|(s, t)| a >= s && a < t)
+            .map(|(_, t)| *t)
+            .unwrap_or(a.saturating_add(1));
+        let next = keys.get(i + 1).copied().unwrap_or(u64::MAX);
+        let end = end.unwrap_or(next).min(next).min(sec_end).max(a.saturating_add(1));
+        let mut names = names.clone();
+        names.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+        out.push(Func {
+            start: *a,
+            end,
+            names: names.into_iter().map(|(_, n)| n).collect(),
+        });
+    }
+    out
+}

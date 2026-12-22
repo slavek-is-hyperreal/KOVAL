@@ -126,17 +126,18 @@ impl<'a> Collector<'a> {
         }
     }
 
-    pub fn visit(&mut self, x: &Instruction, f: Option<usize>, fs: &[Func]) {
+    pub fn visit(&mut self, x: &Instruction, f: Option<usize>, fs: &[Func], aligned: bool) {
         let ip = x.ip();
         let flow = x.flow_control();
-        if let Some((next, from, g)) = self.falls.take() {
+        let falls = if aligned { self.falls.take() } else { None };
+        if let Some((next, from, g)) = falls {
             // One function runs into the next.
             if next == ip && g != f && f.is_some_and(|f| fs[f].start == ip) {
                 self.add(ip, from, g, Use::Jump);
             }
         }
         let continues = matches!(flow, FlowControl::Next | FlowControl::ConditionalBranch);
-        if continues && !matches!(x.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) {
+        if aligned && continues && !matches!(x.mnemonic(), Mnemonic::Nop | Mnemonic::Int3) {
             self.falls = Some((x.next_ip(), ip, f));
         }
         if let Some(i) = f {
@@ -248,6 +249,8 @@ pub struct Need {
     pub facts: Option<Facts>,
     /// Operating-system state it needs.
     pub os: Facts,
+    /// Decoded from the middle of another instruction.
+    pub overlap: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -267,6 +270,9 @@ pub enum Verdict {
         callers: Vec<String>,
         /// `None`: the instruction needs no operating-system support.
         os_checked: Option<bool>,
+        /// The proof goes through the implementation an ifunc resolver
+        /// returns: (resolver, implementation), function indices.
+        ifunc: Option<(usize, usize)>,
     },
     Unproven {
         /// CPU features proven on every path, not enough for the site.
@@ -318,6 +324,9 @@ struct File<'a> {
     broken: RefCell<HashMap<u64, u16>>,
     /// The `lea`s of `(de)register_tm_clones`.
     tm_ips: BTreeSet<u64>,
+    /// Units of the ifunc resolvers, and those also called directly.
+    resolvers: BTreeSet<usize>,
+    resolvers_called: BTreeSet<usize>,
 }
 
 impl File<'_> {
@@ -382,6 +391,13 @@ fn func_at(fs: &[Func], a: u64) -> Option<usize> {
 impl World for File<'_> {
     fn region(&self, a: u64) -> Region {
         self.image.region(a)
+    }
+    fn resolver(&self, u: &Unit) -> Option<bool> {
+        let f = self.func_at(u.ranges.first()?.0)?;
+        let id = self.unit_of[f];
+        self.resolvers
+            .contains(&id)
+            .then(|| self.resolvers_called.contains(&id))
     }
     fn constant(&self, a: u64, size: u32) -> V {
         self.image.value(a, size)
@@ -636,9 +652,17 @@ fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
     &v[a..b]
 }
 
-/// Proves guards for `needs`. Level 1 (ifunc) results are separate evidence
-/// and not used here.
-pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Result2 {
+/// Proves guards for `needs`. `resolvers`: the functions that are ifunc
+/// resolvers (their returned pointers are calls made with what is proven on
+/// the path that returns each).
+pub fn solve(
+    c: Collector,
+    e: &Elf,
+    b: &[u8],
+    fs: &[Func],
+    needs: &[Need],
+    resolvers: &BTreeSet<usize>,
+) -> Result2 {
     let mut none = Result2 {
         verdicts: needs.iter().map(|_| None).collect(),
         ..Default::default()
@@ -661,11 +685,15 @@ pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Re
     if !c.ends.iter().any(|x| x.cpuid) {
         none.refuse(
             "no_feature_test",
-            "no known function of this file runs cpuid",
+            if resolvers.is_empty() {
+                "no known function of this file runs cpuid"
+            } else {
+                "no known function of this file runs cpuid: its ifunc resolvers test nothing, or take the CPU features from another module (as glibc's do)"
+            },
         );
         return none;
     }
-    let mut s = Solver::new(c, e, b, fs);
+    let mut s = Solver::new(c, e, b, fs, resolvers);
     let tm: BTreeSet<u64> = s
         .data
         .iter()
@@ -684,7 +712,13 @@ pub fn solve(c: Collector, e: &Elf, b: &[u8], fs: &[Func], needs: &[Need]) -> Re
 }
 
 impl<'a> Solver<'a> {
-    fn new(c: Collector<'a>, e: &'a Elf, b: &'a [u8], fs: &'a [Func]) -> Solver<'a> {
+    fn new(
+        c: Collector<'a>,
+        e: &'a Elf,
+        b: &'a [u8],
+        fs: &'a [Func],
+        resolvers: &BTreeSet<usize>,
+    ) -> Solver<'a> {
         let (mut code, mut data, mut consts, image, ends) =
             (c.code, c.data, c.consts, c.image, c.ends);
         consts.sort_unstable();
@@ -724,11 +758,19 @@ impl<'a> Solver<'a> {
             .filter(|s| s.exported())
             .map(|s| s.value)
             .collect();
+        // Entered by the loader or through a pointer the loader writes.
+        let loader: BTreeSet<u64> = resolvers
+            .iter()
+            .map(|i| fs[*i].start)
+            .chain(e.init_fini.iter().copied())
+            .chain([e.entry])
+            .collect();
         let entered = (0..fs.len())
             .map(|i| {
                 let a = fs[i].start;
-                let refs = range(&code, a, a + 1);
+                let refs = range(&code, a, a.saturating_add(1));
                 members[unit_of[i]].len() == 1
+                    || loader.contains(&a)
                     || refs.is_empty()
                     || pointed.contains(&a)
                     || exported.contains(&a)
@@ -780,11 +822,22 @@ impl<'a> Solver<'a> {
         symbols.extend(sized(&e.dynsym, false));
         symbols.sort();
         symbols.dedup();
+        let resolver_units: BTreeSet<usize> = resolvers.iter().map(|i| unit_of[*i]).collect();
+        let resolvers_called = code
+            .iter()
+            .filter(|r| matches!(r.kind, Use::Call | Use::Jump))
+            .filter_map(|r| {
+                let t = unit_of[func_at(fs, r.to)?];
+                let from = (r.from != NO_FN).then(|| unit_of[r.from as usize]);
+                (from != Some(t) && resolver_units.contains(&t)).then_some(t)
+            })
+            .collect();
         let interesting = ends
             .iter()
             .enumerate()
             .filter(|(_, x)| x.cpuid)
             .map(|(i, _)| unit_of[i])
+            .chain(resolver_units.iter().copied())
             .collect();
         Solver {
             file: File {
@@ -803,6 +856,8 @@ impl<'a> Solver<'a> {
                 reads: RefCell::new(HashMap::new()),
                 broken: RefCell::new(HashMap::new()),
                 tm_ips: BTreeSet::new(),
+                resolvers: resolver_units,
+                resolvers_called,
             },
             code,
             data,
@@ -1375,7 +1430,7 @@ impl<'a> Solver<'a> {
 
     /// Why a unit can be entered with nothing proven; `None`: only by the
     /// calls and jumps in `incoming`.
-    fn open(&self, u: usize, taken: &BTreeSet<u64>) -> Option<Reason> {
+    fn open(&self, u: usize, taken: &Taken) -> Option<Reason> {
         for &m in &self.file.members[u] {
             let f = &self.file.fs[m];
             if self.open_to_all.contains(&m) {
@@ -1384,7 +1439,17 @@ impl<'a> Solver<'a> {
                     text: format!("{} is exported: any module can call it", self.file.name(m)),
                 });
             }
-            if taken.contains(&f.start) {
+            if let Some(r) = taken.unfollowed.get(&f.start) {
+                return Some(Reason {
+                    code: "ifunc_not_followed",
+                    text: format!(
+                        "the ifunc resolver {} takes the address of {}, but what it returns cannot be followed",
+                        self.file.name(*r),
+                        self.file.name(m)
+                    ),
+                });
+            }
+            if taken.starts.contains(&f.start) {
                 return Some(Reason {
                     code: "address_taken",
                     text: format!(
@@ -1397,11 +1462,26 @@ impl<'a> Solver<'a> {
         None
     }
 
+    /// What each resolver returns: (implementation address, facts proven on
+    /// the paths that return it).
+    fn selections(&self) -> BTreeMap<usize, &Vec<(u64, Facts)>> {
+        self.file
+            .resolvers
+            .iter()
+            .filter_map(|u| {
+                let o = self.results.get(u).filter(|o| o.fail.is_none())?;
+                Some((*u, o.returns.as_ref()?))
+            })
+            .collect()
+    }
+
     /// Function starts (or any address in a function, when something other
     /// than a jump inside its unit leads to its middle) that can be reached
     /// by something other than visible direct calls.
-    fn taken(&self) -> BTreeSet<u64> {
+    fn taken(&self) -> Taken {
         let f = &self.file;
+        let selections = self.selections();
+        let mut unfollowed = BTreeMap::new();
         let mut t = BTreeSet::new();
         let mut add = |a: u64| {
             if let Some(i) = f.func_at(a) {
@@ -1438,7 +1518,21 @@ impl<'a> Solver<'a> {
                 .unit_of_ref(r)
                 .and_then(|u| self.results.get(&u))
                 .is_some_and(|o| o.fail.is_none() && o.at(r.ip).is_some());
+            let resolver = self.unit_of_ref(r).filter(|u| f.resolvers.contains(u));
             match r.kind {
+                // A resolver: only what it is seen to return is a selection;
+                // anything else it names may go anywhere.
+                Use::Take if start && resolver.is_some() => {
+                    let u = resolver.expect("checked");
+                    let selected = seen
+                        && selections.get(&u).is_some_and(|l| {
+                            f.unit_of[i] != u && l.iter().any(|x| x.0 == r.to)
+                        });
+                    if !selected {
+                        add(r.to);
+                        unfollowed.insert(r.to, r.from as usize);
+                    }
+                }
                 // Followed by the flow analysis: an escape would be listed.
                 Use::Take if start && seen => {}
                 Use::Take => add(r.to),
@@ -1447,7 +1541,16 @@ impl<'a> Solver<'a> {
                 _ => {}
             }
         }
-        t
+        // A returned address inside a function: it can be entered there.
+        for (a, _) in selections.values().flat_map(|l| l.iter()) {
+            if let Some(i) = f.func_at(*a).filter(|i| f.fs[*i].start != *a) {
+                t.insert(f.fs[i].start);
+            }
+        }
+        Taken {
+            starts: t,
+            unfollowed,
+        }
     }
 
     fn verdicts(&self, needs: &[Need]) -> Result2 {
@@ -1487,6 +1590,29 @@ impl<'a> Solver<'a> {
                             .push((*u, *ip, Some(*p)));
                     }
                 }
+            }
+        }
+        // Through the pointers ifunc resolvers return: a call made with what
+        // is proven where each is chosen.
+        let mut selected: Selected = HashMap::new();
+        for (u, list) in self.selections() {
+            for (t, p) in list {
+                let Some(x) = f.func_at(*t).filter(|x| f.fs[*x].start == *t) else {
+                    continue;
+                };
+                if f.unit_of[x] == u {
+                    continue;
+                }
+                let lea = range(&self.code, *t, t.saturating_add(1))
+                    .iter()
+                    .find(|r| r.kind == Use::Take && self.unit_of_ref(r) == Some(u));
+                // The address was never named by the resolver: no proof.
+                let Some(lea) = lea else { continue };
+                incoming
+                    .entry(f.unit_of[x])
+                    .or_default()
+                    .push((u, lea.ip, Some(*p)));
+                selected.insert((f.unit_of[x], lea.ip), (lea.from as usize, x));
             }
         }
         // Entry facts: start from "everything" and weaken.
@@ -1542,6 +1668,7 @@ impl<'a> Solver<'a> {
         let ctx = Context {
             s: self,
             incoming: &incoming,
+            selected: &selected,
             open: &open,
             entry: &entry,
         };
@@ -1553,6 +1680,12 @@ impl<'a> Solver<'a> {
             .iter()
             .map(|n| {
                 let at = n.function.and_then(|i| ctx.local(f.unit_of[i], n.ip));
+                let odd = n.overlap
+                    || n.function
+                        .is_some_and(|i| f.unit(f.unit_of[i]).index(n.ip).is_none());
+                if odd {
+                    return Some(Rc::new(ctx.verdict(n)));
+                }
                 let v = known
                     .entry((n.function, at, n.facts, n.os))
                     .or_insert_with(|| Rc::new(ctx.verdict(n)));
@@ -1607,6 +1740,25 @@ impl<'a> Solver<'a> {
     }
 }
 
+/// Function starts that can be reached through a pointer the analysis does
+/// not follow; `unfollowed`: those an ifunc resolver names (with it).
+struct Taken {
+    starts: BTreeSet<u64>,
+    unfollowed: BTreeMap<u64, usize>,
+}
+
+/// (unit, address in the resolver) of an entry that is an ifunc selection:
+/// (resolver, implementation).
+type Selected = HashMap<(usize, u64), (usize, usize)>;
+
+/// What the backward walk over a proof finds.
+#[derive(Default)]
+struct Trace {
+    branches: Vec<u64>,
+    callers: Vec<u64>,
+    ifunc: Option<(usize, usize)>,
+}
+
 /// Calls into each unit: (calling unit, call address, facts there; `None`:
 /// the analysis did not reach the call).
 type Incoming = HashMap<usize, Vec<(usize, u64, Option<Facts>)>>;
@@ -1614,6 +1766,7 @@ type Incoming = HashMap<usize, Vec<(usize, u64, Option<Facts>)>>;
 struct Context<'a, 'b> {
     s: &'a Solver<'b>,
     incoming: &'a Incoming,
+    selected: &'a Selected,
     open: &'a HashMap<usize, Option<Reason>>,
     entry: &'a HashMap<usize, Facts>,
 }
@@ -1639,6 +1792,14 @@ impl Context<'_, '_> {
         let f = &self.s.file;
         let u = f.unit_of[i];
         let entry = self.entry.get(&u).copied().unwrap_or(0);
+        // What the flow analysis followed has other instructions there.
+        if n.overlap || f.unit(u).index(n.ip).is_none() {
+            return unproven(
+                0,
+                "overlapping_instructions",
+                "this instruction starts inside another one: a branch leads into the middle of an instruction, or data is decoded as code".into(),
+            );
+        }
         let Some(local) = self.local(u, n.ip) else {
             return unproven(
                 entry,
@@ -1663,8 +1824,13 @@ impl Context<'_, '_> {
             );
         };
         if all & need == need {
-            let (mut branches, mut callers) = (Vec::new(), Vec::new());
-            self.trace(u, Some(n.ip), need, &mut branches, &mut callers, 0);
+            let mut t = Trace::default();
+            self.trace(u, Some(n.ip), need, &mut t, 0);
+            let Trace {
+                mut branches,
+                callers,
+                ifunc,
+            } = t;
             branches.sort();
             branches.dedup();
             branches.truncate(4);
@@ -1673,6 +1839,7 @@ impl Context<'_, '_> {
                 branches: branches.iter().map(|a| f.place(*a)).collect(),
                 callers: callers.iter().take(4).map(|a| f.place(*a)).collect(),
                 os_checked: (n.os != 0).then_some(p & n.os == n.os),
+                ifunc,
             };
         }
         let missing = cpu::names(need & !all).join(", ");
@@ -1710,11 +1877,14 @@ impl Context<'_, '_> {
             Some((_, ip, _)) => unproven(
                 0,
                 "unguarded_call",
-                format!(
-                    "reached from {} without a test of {}",
-                    f.place(*ip),
-                    missing
-                ),
+                match self.selected.get(&(u, *ip)) {
+                    Some((r, _)) => format!(
+                        "the ifunc resolver {} returns it without a test of {}",
+                        f.name(*r),
+                        missing
+                    ),
+                    None => format!("reached from {} without a test of {}", f.place(*ip), missing),
+                },
             ),
             None => unproven(0, "no_caller", "no call to this function was found".into()),
         }
@@ -1727,8 +1897,7 @@ impl Context<'_, '_> {
         u: usize,
         ip: Option<u64>,
         need: Facts,
-        branches: &mut Vec<u64>,
-        callers: &mut Vec<u64>,
+        t: &mut Trace,
         depth: u32,
     ) {
         let entry = self.entry.get(&u).copied().unwrap_or(0);
@@ -1737,10 +1906,28 @@ impl Context<'_, '_> {
                 return;
             };
             if depth < 4 {
-                for (g, at, _) in calls.iter().take(4) {
-                    if *g != u {
-                        callers.push(*at);
-                        self.trace(*g, Some(*at), need, branches, callers, depth + 1);
+                // Selections first: they are the evidence of an ifunc.
+                let selection = |c: &&(usize, u64, Option<Facts>)| self.selected.contains_key(&(u, c.1));
+                let ordered = calls
+                    .iter()
+                    .filter(selection)
+                    .chain(calls.iter().filter(|c| !selection(c)));
+                for (g, at, _) in ordered.take(4) {
+                    if *g == u {
+                        continue;
+                    }
+                    match self.selected.get(&(u, *at)) {
+                        Some(s) => {
+                            t.ifunc.get_or_insert(*s);
+                            let local = self.s.results.get(g).and_then(|o| o.at(*at));
+                            if local.is_some_and(|p| cpu::closure(p) & need == need) {
+                                self.trace(*g, Some(*at), need, t, depth + 1);
+                            }
+                        }
+                        None => {
+                            t.callers.push(*at);
+                            self.trace(*g, Some(*at), need, t, depth + 1);
+                        }
                     }
                 }
             }
@@ -1753,7 +1940,7 @@ impl Context<'_, '_> {
         // Conditional call (tail jump): the branch itself is the guard.
         let Some(here) = o.at(ip) else { return };
         if !holds(here) {
-            branches.push(ip);
+            t.branches.push(ip);
             return;
         }
         let mut blocks: BTreeSet<u64> = BTreeSet::new();
@@ -1773,7 +1960,7 @@ impl Context<'_, '_> {
                 if o.at(*branch).is_some_and(holds) {
                     work.push(*from);
                 } else {
-                    branches.push(*branch);
+                    t.branches.push(*branch);
                 }
             }
         }

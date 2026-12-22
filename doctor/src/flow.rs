@@ -50,6 +50,9 @@ pub enum Region {
 /// What the analysis needs to know about the file.
 pub trait World {
     fn region(&self, a: u64) -> Region;
+    /// For the unit of an ifunc resolver: whether the file also calls it
+    /// directly.
+    fn resolver(&self, u: &Unit) -> Option<bool>;
     /// Value in constant memory, `size` bytes (<= 8).
     fn constant(&self, a: u64, size: u32) -> V;
     /// The unit starting at this address, when calls to it are to be
@@ -86,7 +89,7 @@ impl Unit {
     pub fn contains(&self, a: u64) -> bool {
         self.ranges.iter().any(|(s, e)| a >= *s && a < *e)
     }
-    fn index(&self, a: u64) -> Option<usize> {
+    pub(crate) fn index(&self, a: u64) -> Option<usize> {
         self.code.binary_search_by_key(&a, |i| i.ip()).ok()
     }
 }
@@ -274,6 +277,9 @@ pub struct Outcome {
     pub opaque: BTreeSet<u64>,
     /// Calls one of several known functions through a pointer.
     pub dispatches: bool,
+    /// An ifunc resolver: every value it can return, with the facts proven
+    /// on the paths that return it; `None` when not known.
+    pub returns: Option<Vec<(u64, Facts)>>,
 }
 
 impl Outcome {
@@ -366,8 +372,21 @@ impl<'a, W: World> Flow<'a, W> {
         let r = self.run(u, starts);
         let mut o = r.out;
         if let Some(x) = &r.exit {
-            self.escape(&x.rax);
-            self.escape(&x.rdx);
+            let resolver = self.world.resolver(u);
+            o.returns = resolver.and_then(|_| x.rax.alts()).map(|l| {
+                l.into_iter()
+                    .map(|(a, f)| (a, f | x.p))
+                    .filter(|(_, f)| !cpu::impossible(*f))
+                    .collect()
+            });
+            // What a resolver returns is followed as a selection; the loader
+            // reads nothing else.
+            if o.returns.is_none() {
+                self.escape(&x.rax);
+            }
+            if o.returns.is_none() || resolver == Some(true) {
+                self.escape(&x.rdx);
+            }
             o.informs_caller = x.rax.informative() || x.rdx.informative() || cpu::informative(x.p);
         }
         o.informs_caller |= self.param_store;

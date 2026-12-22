@@ -113,6 +113,9 @@ impl<'a> Image<'a> {
                 Word::Address(r.addend as u64)
             } else if elf.is_symbol_address(r.typ) {
                 match elf.reloc_symbol(r) {
+                    // The slot holds what the resolver returns, not the
+                    // symbol's value.
+                    Some(s) if s.typ == elf::STT_GNU_IFUNC => Word::Other,
                     Some(s) if s.defined && s.value != 0 && (executable || !s.exported()) => {
                         Word::Address(s.value.wrapping_add(r.addend as u64))
                     }
@@ -122,7 +125,7 @@ impl<'a> Image<'a> {
             } else {
                 if elf.bitness == 64 && r.typ == R_X86_64_COPY {
                     let n = elf.reloc_symbol(r).map_or(0, |s| s.size).max(8);
-                    copies.push((r.offset, r.offset + n));
+                    copies.push((r.offset, r.offset.saturating_add(n)));
                 }
                 Word::Other
             };
