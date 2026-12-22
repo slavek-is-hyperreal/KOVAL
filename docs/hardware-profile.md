@@ -320,3 +320,26 @@ These are properties of the current implementation that this document describes 
 | 2026-12-21 | (this revision) | Additive: optional structured `cpu.caches` (6.1.1), no version change. |
 | 2026-12-22 | (this revision) | Consumers accept GPU devices of older probes: only `name` is required (6.4), no version change. |
 | 2026-12-22 | (this revision) | Additive: optional `probe` object (6.7), no version change. Corrections of wrong values (same names, types and units): `io_uring`, `o_direct` and speeds, `kernel_version`, `cpu_base_freq_mhz`, `bandwidth_mbs` buffer, DRM fallback ids, caches of old x86 CPUs, memory limits of containers (6.1 to 6.4, B). |
+
+## Annex D (informative): value, source, how it was checked
+
+State of 2026-12-22. "i5": Core i5-3450, x86_64, Linux 7.0, compared with `lscpu` and `getconf`. "Celeron": Celeron M 900 MHz, 32 bit, 1 GB, no cache data in sysfs, static i686 binary. "ARM emulated": the static aarch64 and ARMv6 binaries under `qemu-user` on the i5: they show that the program runs and writes a profile, not that its numbers are right for ARM. "Container": 96 MiB memory limit, one CPU, `/tmp` in memory, no home directory on a disk. No value was checked on real ARM hardware, an AMD processor, a hybrid CPU, a virtual machine or a machine with several NUMA nodes.
+
+| Value | Source | Checked how |
+|---|---|---|
+| `cpu.flags` | `/proc/cpuinfo` | i5, Celeron: same as the kernel's |
+| `cpu.core_count` | CPU set and quota of the process | i5: 4; Celeron: 1; container with one CPU: 1 |
+| `cpu.caches`, `cache_line_size` | sysfs, else CPUID | i5 (sysfs): as `lscpu`. Celeron (CPUID leaf 2 and `0x80000006`): L1d 32 KiB, L2 512 KiB, 64 B as `getconf`. CPUID decoding for AMD: unit tests only |
+| `cpu.cpu_base_freq_mhz` | sysfs, CPUID 0x16, brand string | i5: 3100; Celeron: 900, as the model names |
+| `cpu.cpu_max_freq_mhz` | cpufreq | i5: 3500; Celeron: absent (no cpufreq) |
+| `cpu.kernel_version` | `/proc/version` | i5, Celeron |
+| `memory.total_bytes`, `available_bytes` | `/proc/meminfo`, control group | i5, Celeron; container: capped at the limit |
+| `memory.bandwidth_mbs` | own copy | Celeron: 975, the older probe 927 |
+| `memory.latency_ns_*` | pointer chase | Celeron: L1 3.35 ns (3 clock cycles), L2 11.4 ns (10 cycles), RAM 160 ns, no L3. i5: L1 1.5 ns (5 cycles at 3.3 GHz), L2 3.6 ns (12 cycles), RAM 84 ns; L3 11 to 17 ns, higher while other programs ran |
+| `storage.io_uring` | `io_uring_setup` | i5 true (the sysfs test used before said false), Celeron true, container and emulation false |
+| `storage.o_direct`, speeds | temporary file | Celeron (5400 rpm disk, ext4): 50 to 55 MiB/s read, 41 to 47 written; container: not measured |
+| `gpu.devices` | Vulkan, else sysfs | i5: Vulkan in a build from source, PCI ids and driver in the static binary; Celeron: 8086:2592, `i915` |
+| `numa` | sysfs | i5 (one node), Celeron (no data) |
+| `probe.bandwidth` | own loops | Celeron: L1 3.6, L2 2.5, RAM 1.5 GiB/s read, the same within 5 % between runs; i5 L1 read about 80 GiB/s (two 16-byte loads per cycle allow about 100) |
+| `probe.piece_sizes` | synthetic jobs | repeated on the Celeron: `seq` 4 KiB (the smallest size tried), `random` 8 to 16 KiB. No program uses them yet; whether they help is to be shown (roadmap CP3) |
+| `probe.disk_reads` | temporary file, `O_DIRECT` | Celeron: 23 MiB/s in 4 KiB requests, 57 MiB/s from 64 KiB on |
