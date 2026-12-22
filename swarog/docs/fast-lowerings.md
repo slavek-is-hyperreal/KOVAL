@@ -141,6 +141,30 @@ New test data in `fp_equiv.c`: ties on the denormal grid (`a*b = 2^-150 - 2^-182
 multiple of 2^-149: in double the sum rounds to a midpoint of two denormal floats while the exact
 value is not one). Mutations 50 (no midpoint test) and 51 (denormal results on the fast path).
 
+## 6. pshufb without SSSE3, vpermd / vpermps without AVX: no address from the index
+
+Native shuffles take the same time for every index, and code for cryptography relies on that.
+The earlier lowering for these CPUs extracted elements by a variable index, which the backend
+turns into a load from a computed stack address. Now every byte (or dword) is compared with
+`index XOR position` against each fixed permutation `P[K][J] = A[J XOR K]` and the results are
+combined with AND and OR: no branch and no address depends on the index.
+
+The constant-time checker rejects a vector element access by a secret index. `test/ct_shuffle.c`
+is checked in IR before and after `-O2` and as machine code for core2, x86-64 and pentium-m (no
+conditional jump, no indexed memory operand). Mutations 70 (index bit 7 ignored) and 71 (index bit
+3 compared by `vpermd`) must be found by the equivalence test.
+
+Measured on the i5-3450, LLVM 19, built for plain x86-64 and run on the i5; five interleaved
+rounds, three timings per process, so the range covers all of them:
+
+| kernel | before, ns | after, ns |
+|---|---|---|
+| `pshufb`, 128 bit | 13.1 to 14.6 | 7.3 to 9.4 |
+| `vpermd`, 256 bit | 5.0 to 5.6 | 6.9 to 8.2 |
+
+So `pshufb` became faster and `vpermd` slower. The slower `vpermd` is kept: the property matters more
+than the time on CPUs without AVX.
+
 ## Measurements (2026-12-21, steps 2, 3 and 5)
 
 i5-3450 (Ivy Bridge), LLVM 19, `kq --class measure --allow-noise`, base = the plugin of dev with

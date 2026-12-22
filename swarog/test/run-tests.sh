@@ -921,6 +921,22 @@ run_ct() {
     check "ct/$cpu machine code swarog.clmul64: $(grep -c -E '\s(i?mul|pmuludq)\s' "$B/f.$cpu.swarog.clmul64.s") multiplies, no library call" bash -c "! nm -u $B/m.$cpu.o | grep -q -E 'muldi|multi' && ! grep -E '\scall\s' $B/f.$cpu.swarog.clmul64.s | grep -q -v -E 'swarog\.clmul64\+'"
     [ "$idx" = 0 ] && ok_ "ct/$cpu machine code: no indexed memory operand in the AES/SHA/clmul helpers" || bad "ct/$cpu indexed memory operands" "$idx"
   done
+  # (d) variable shuffles (ct_shuffle.c): the native pshufb / vpermd / vpermps are constant time
+  local SF="-O2 -mssse3 -mavx2" want
+  $CLANG $SF $W -S -emit-llvm "$HERE/ct_shuffle.c" -o "$B/sh.ll"
+  for cpu in core2 x86-64 ivybridge; do
+    for o in "swarog-lower,swarog-ct-check" "swarog-lower,default<O2>,swarog-ct-check"; do
+      check "ct/shuffle $cpu ($o): 5 functions, 0 violations" bash -c "SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin=$PLUGIN -passes='$o' $B/sh.ll -disable-output 2> $B/sh.$cpu.txt; [ \$(grep -c 'swarog_ct_probe_.*: ok (' $B/sh.$cpu.txt) = 5 ] && ! grep -q VIOLATION $B/sh.$cpu.txt"
+    done
+  done
+  check "ct/control: shuffles by variable element extracts are rejected (pshufb, vpermd)" bash -c "! SWAROG_TARGET_CPU=x86-64 $OPT -load-pass-plugin=$PLUGIN -passes='swarog-lower,swarog-ct-check' -swarog-debug-shuffle-mutation=3 $B/sh.ll -disable-output 2> $B/shneg.txt; grep -q 'probe_pshufb: VIOLATION vector element selected by a secret index' $B/shneg.txt && grep -q 'probe_permd: VIOLATION' $B/shneg.txt"
+  # machine code: no conditional jump, no indexed memory operand
+  for tgt in "core2:" "x86-64:" "pentium-m:-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"; do
+    cpu=${tgt%%:*}; extra=${tgt#*:}
+    if ! swarog_cc $cpu "" $SF $extra $W -c "$HERE/ct_shuffle.c" -o "$B/sh.$cpu.o" 2> "$B/sh.$cpu.err"; then bad "ct/shuffle $cpu machine build" "$(head -c 200 "$B/sh.$cpu.err")"; continue; fi
+    objdump -d --no-show-raw-insn -M intel "$B/sh.$cpu.o" > "$B/sh.$cpu.s"
+    check "ct/shuffle $cpu machine code: 5 functions, no conditional jump, no indexed memory operand" bash -c "[ \$(grep -c '^[0-9a-f]* <swarog_ct_probe_' $B/sh.$cpu.s) = 5 ] && ! grep -v -w -E 'lea|nop[wl]?|jmp' $B/sh.$cpu.s | grep -E '\\sj[a-z]+\\s|\\[[a-z0-9]+\\+[a-z0-9]+\\*[1248]'"
+  done
 }
 
 # ---------------------------------------------------------------- fp group
