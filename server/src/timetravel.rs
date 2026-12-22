@@ -120,9 +120,7 @@ pub fn parse_instant(s: &str) -> Result<Instant, String> {
             names.join(", ")
         )));
     }
-    let dt = chrono::NaiveDateTime::parse_from_str(&text[..19], "%Y-%m-%dT%H:%M:%S")
-        .map_err(|e| err(format!("at: {:?}: {}", truncate(s), e)))?;
-    let epoch = dt.and_utc().timestamp();
+    let epoch = crate::clock::utc_seconds(&text[..19]).map_err(|e| err(format!("at: {:?}: {}", truncate(s), e)))?;
     if !(MIN_EPOCH..MAX_EPOCH_EXCLUSIVE).contains(&epoch) {
         return Err(err(format!(
             "at: {} is outside the supported range 2000-01-01T00:00:00Z .. 2199-12-31T23:59:59Z",

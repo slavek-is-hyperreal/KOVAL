@@ -22,7 +22,7 @@ pub async fn whoami_handler(State(state): State<AppState>, headers: HeaderMap) -
     };
 
     let conn = state.conn.lock().unwrap();
-    let token = match auth::authenticate_request(&state.auth, &conn, token_str, chrono::Utc::now(), state.rate_limit_limit, auth::Need::Read) {
+    let token = match auth::authenticate_request(&state.auth, &conn, token_str, crate::clock::now(), state.rate_limit_limit, auth::Need::Read) {
         Ok(t) => t,
         Err(e) => return auth::error_response(&e),
     };

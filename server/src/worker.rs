@@ -1,4 +1,3 @@
-use chrono::Utc;
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -95,7 +94,7 @@ pub fn process_job(
         // An internal error must not leave the job `building` for ever.
         let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", CANCELLED_MSG) };
         let conn = conn_mutex.lock().unwrap_or_else(|e| e.into_inner());
-        db::finish_job(&conn, &job_id, status, &Utc::now().to_rfc3339(), Some(msg))?;
+        db::finish_job(&conn, &job_id, status, &crate::clock::now_stored(), Some(msg))?;
     }
     // Tell readers whether the live lines are the start of the stored log.
     live.compare_with_stored(&job_log_path(artifacts_dir, &job_id));
@@ -108,7 +107,7 @@ fn run_job(
     artifacts_dir: &Path,
     live: &Arc<crate::live::JobLive>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = crate::clock::now_stored();
 
     // 1. Transition state in DB: building. Only a job that is still queued
     //    starts (it may have been cancelled).
@@ -130,7 +129,7 @@ fn run_job(
     // Helper closure to fail the job and update DB. A job whose cancel was
     // requested ends `cancelled` instead, whatever error stopped it.
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
-        let finished_str = Utc::now().to_rfc3339();
+        let finished_str = crate::clock::now_stored();
         let webhooks = {
             let conn = conn_mutex.lock().unwrap();
             db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
@@ -476,7 +475,7 @@ fn run_job(
         facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
         facts.cache_status = cache_status.to_string();
         facts.build_metadata = meta.and_then(|m| serde_json::from_str(m).ok());
-        facts.finished_on = Some(Utc::now().to_rfc3339());
+        facts.finished_on = Some(crate::clock::now_stored());
         let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
         match outcome {
             Ok(Some(_)) => Ok(()),
@@ -676,7 +675,7 @@ fn swarog_plan(
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
-    swarog::check_exceptions_current(&policy, chrono::Utc::now().date_naive())?;
+    swarog::check_exceptions_current(&policy, crate::clock::today())?;
     if !in_vm {
         if policy.enable == Enable::On {
             return Err(format!("{}: SWARog cannot be applied: builds without the Firecracker sandbox have no plugin", swarog::CODE_FAILED));
@@ -1316,7 +1315,7 @@ fn finish_job_done(
     cache_key: Option<&str>,
     build_metadata: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let finished_str = Utc::now().to_rfc3339();
+    let finished_str = crate::clock::now_stored();
     let webhooks = {
         let conn = conn_mutex.lock().unwrap();
         db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()

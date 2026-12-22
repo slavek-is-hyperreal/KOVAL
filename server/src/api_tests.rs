@@ -17,7 +17,7 @@ use tower::util::ServiceExt;
 
 fn app(rate: usize) -> Router {
     let conn = db::init_db(":memory:").unwrap();
-    let ts = chrono::Utc::now().to_rfc3339();
+    let ts = crate::clock::now_stored();
     let alice = db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
     let bob = db::insert_token(&conn, &auth::hash_token("bob_bearer").unwrap(), "Bob", &ts).unwrap();
     db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
@@ -170,7 +170,7 @@ async fn jobs_all_is_admin_only() {
 #[tokio::test]
 async fn forced_db_error_does_not_leak_internal_text() {
     let conn = db::init_db(":memory:").unwrap();
-    let ts = chrono::Utc::now().to_rfc3339();
+    let ts = crate::clock::now_stored();
     db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
     conn.execute("DROP TABLE jobs", []).unwrap();
     let (queue, _rx) = JobQueue::new(5);

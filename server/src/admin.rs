@@ -3,8 +3,8 @@
 //! These run on the server host and open the database file directly; there is
 //! no HTTP route for them, so they need local filesystem access.
 
+use crate::clock::{self, secs, Duration, Timestamp};
 use crate::{auth, db};
-use chrono::{DateTime, Duration, Utc};
 use std::path::{Path, PathBuf};
 
 /// Name of the file (in the data directory) that receives a break-glass token.
@@ -15,24 +15,25 @@ pub const MAX_TTL_HOURS: i64 = 24;
 /// Parses `90s`, `30m`, `1h`, `2d`-style durations (s, m, h only; capped at 24 h).
 pub fn parse_ttl(s: &str) -> Result<Duration, String> {
     let s = s.trim();
-    let (num, unit) = s.split_at(s.len().saturating_sub(1));
-    let n: i64 = num.parse().map_err(|_| format!("bad --ttl '{s}' (examples: 30m, 1h)"))?;
-    let d = match unit {
-        "s" => Duration::seconds(n),
-        "m" => Duration::minutes(n),
-        "h" => Duration::hours(n),
-        _ => return Err(format!("bad --ttl '{s}' (examples: 30m, 1h)")),
+    let bad = || format!("bad --ttl '{s}' (examples: 30m, 1h)");
+    let unit = match s.chars().last() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        _ => return Err(bad()),
     };
-    if d <= Duration::zero() || d > Duration::hours(MAX_TTL_HOURS) {
-        return Err(format!("--ttl must be between 1 second and {MAX_TTL_HOURS} hours"));
+    let n: i64 = s[..s.len() - 1].parse().map_err(|_| bad())?;
+    // Range-checked as a number, so that no input can overflow a duration.
+    match n.checked_mul(unit) {
+        Some(v) if v >= 1 && v <= MAX_TTL_HOURS * 3600 => Ok(secs(v)),
+        _ => Err(format!("--ttl must be between 1 second and {MAX_TTL_HOURS} hours")),
     }
-    Ok(d)
 }
 
 /// Creates an expiring admin token that also works in `oidc` mode, revoking any
 /// earlier break-glass token. The plaintext goes to `<secret_dir>/break_glass_token`
 /// with mode 0600; it is returned only so the caller may print it on request.
-pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration, now: DateTime<Utc>) -> Result<(PathBuf, String, DateTime<Utc>), Box<dyn std::error::Error>> {
+pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration, now: Timestamp) -> Result<(PathBuf, String, Timestamp), Box<dyn std::error::Error>> {
     let plaintext = auth::generate_token();
     let path = secret_dir.join(BREAK_GLASS_FILE);
     crate::write_secret_file(&path, &plaintext)?;
@@ -41,8 +42,8 @@ pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration
         conn,
         &auth::hash_token_fast(&plaintext),
         &auth::lookup_prefix(&plaintext),
-        &now.to_rfc3339(),
-        &expires.to_rfc3339(),
+        &clock::stored(now),
+        &clock::stored(expires),
     )?;
     Ok((path, plaintext, expires))
 }
@@ -51,7 +52,7 @@ pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(|s| s.as_str()) {
         Some("break-glass") => {
-            let mut ttl = Duration::hours(1);
+            let mut ttl = secs(3600);
             let mut print = false;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
@@ -76,10 +77,10 @@ pub fn run(args: &[String]) -> i32 {
             }
             let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
             let secret_dir = Path::new(&db_path).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-            let result = db::init_db(&db_path).map_err(|e| e.into()).and_then(|conn| break_glass(&conn, &secret_dir, ttl, Utc::now()));
+            let result = db::init_db(&db_path).map_err(|e| e.into()).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
             match result {
                 Ok((path, token, expires)) => {
-                    println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), expires.to_rfc3339());
+                    println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), clock::stored(expires));
                     if print {
                         println!("{token}");
                     }
@@ -108,13 +109,19 @@ mod tests {
 
     #[test]
     fn ttl_parsing() {
-        assert_eq!(parse_ttl("1h").unwrap(), Duration::hours(1));
-        assert_eq!(parse_ttl("30m").unwrap(), Duration::minutes(30));
+        assert_eq!(parse_ttl("1h").unwrap(), secs(3600));
+        assert_eq!(parse_ttl("30m").unwrap(), secs(1800));
         assert!(parse_ttl("25h").is_err());
         assert!(parse_ttl("0m").is_err());
         assert!(parse_ttl("-5m").is_err());
         assert!(parse_ttl("abc").is_err());
         assert!(parse_ttl("1d").is_err());
+        // extreme and non-ASCII input is refused, not a panic
+        for s in ["9223372036854775807h", "-9223372036854775808m", "99999999999999999999s", "", "h", "1ż", "ż"] {
+            assert!(parse_ttl(s).is_err(), "{s:?}");
+        }
+        assert_eq!(parse_ttl("86400s").unwrap(), secs(86400));
+        assert!(parse_ttl("86401s").is_err());
     }
 
     fn settings(mode: AuthMode) -> AuthSettings {
@@ -126,9 +133,9 @@ mod tests {
         let conn = db::init_db(":memory:").unwrap();
         let dir = std::env::temp_dir().join(format!("koval-bg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let now = Utc::now();
-        let (path, token, expires) = break_glass(&conn, &dir, Duration::hours(1), now).unwrap();
-        assert_eq!(expires, now + Duration::hours(1));
+        let now = clock::now();
+        let (path, token, expires) = break_glass(&conn, &dir, secs(3600), now).unwrap();
+        assert_eq!(expires, now + secs(3600));
         // the secret is in a 0600 file, matching the returned token
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), token);
         #[cfg(unix)]
@@ -142,10 +149,10 @@ mod tests {
         assert!(db::is_token_admin(&conn, t.id).unwrap());
         assert!(!db::has_active_admin(&conn).unwrap());
         // expired
-        let later = now + Duration::hours(1) + Duration::seconds(1);
+        let later = now + secs(3600) + secs(1);
         assert_eq!(auth::authenticate_request(&oidc, &conn, &token, later, 100, Need::Build), Err(AuthError::InvalidToken));
         // a new break-glass revokes the previous one
-        let (_, token2, _) = break_glass(&conn, &dir, Duration::hours(1), now).unwrap();
+        let (_, token2, _) = break_glass(&conn, &dir, secs(3600), now).unwrap();
         assert_eq!(auth::authenticate_request(&oidc, &conn, &token, now, 100, Need::Build), Err(AuthError::InvalidToken));
         assert!(auth::authenticate_request(&oidc, &conn, &token2, now, 100, Need::Build).is_ok());
         let _ = std::fs::remove_file(&path);
@@ -154,9 +161,9 @@ mod tests {
     #[test]
     fn ordinary_legacy_tokens_stay_rejected_in_oidc_mode() {
         let conn = db::init_db(":memory:").unwrap();
-        let (_, legacy) = auth::create_token(&conn, "old", &Utc::now().to_rfc3339(), true).unwrap();
-        assert_eq!(auth::authenticate_request(&settings(AuthMode::Oidc), &conn, &legacy, Utc::now(), 100, Need::Read), Err(AuthError::InvalidToken));
-        assert!(auth::authenticate_request(&settings(AuthMode::Both), &conn, &legacy, Utc::now(), 100, Need::Read).is_ok());
+        let (_, legacy) = auth::create_token(&conn, "old", &clock::now_stored(), true).unwrap();
+        assert_eq!(auth::authenticate_request(&settings(AuthMode::Oidc), &conn, &legacy, clock::now(), 100, Need::Read), Err(AuthError::InvalidToken));
+        assert!(auth::authenticate_request(&settings(AuthMode::Both), &conn, &legacy, clock::now(), 100, Need::Read).is_ok());
     }
 
     #[test]

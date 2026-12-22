@@ -28,7 +28,7 @@ pub async fn upload_profiles_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
@@ -70,7 +70,7 @@ pub async fn upload_profiles_handler(
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e));
                 }
-                if let Err(e) = db::insert_pgo_profile(&conn, &instrument_job_id, &dir.to_string_lossy(), &now.to_rfc3339()) {
+                if let Err(e) = db::insert_pgo_profile(&conn, &instrument_job_id, &dir.to_string_lossy(), &crate::clock::stored(now)) {
                     return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert profile record: {}", e));
                 }
                 dir
@@ -174,7 +174,7 @@ pub async fn upload_profiles_handler(
             &opt_job.project,
             &opt_job.git_ref,
             &opt_job.hardware,
-            &chrono::Utc::now().to_rfc3339(),
+            &crate::clock::now_stored(),
             &opt_job.job_type,
             opt_job.pgo_source_job_id.as_deref(),
         ) {
@@ -196,7 +196,7 @@ pub async fn upload_profiles_handler(
         Err(QueueError::QueueFull) => {
             {
                 let conn = state.conn.lock().unwrap();
-                let finished_now = chrono::Utc::now().to_rfc3339();
+                let finished_now = crate::clock::now_stored();
                 db::update_job_status(
                     &conn,
                     &opt_job_id,
@@ -229,7 +229,7 @@ pub async fn get_merged_profile_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {

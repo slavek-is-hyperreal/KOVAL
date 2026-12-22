@@ -26,7 +26,7 @@ pub async fn list_jobs_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {

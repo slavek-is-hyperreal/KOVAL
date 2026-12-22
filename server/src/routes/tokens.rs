@@ -11,7 +11,7 @@ use crate::routes::AppState;
 
 /// Authenticates the caller and requires the admin flag on the token record.
 #[allow(clippy::result_large_err)]
-fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(chrono::DateTime<chrono::Utc>, i64), Response> {
+fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(crate::clock::Timestamp, i64), Response> {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
@@ -22,7 +22,7 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<(chrono::DateT
         None => return Err(crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header")),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let conn = state.conn.lock().unwrap();
     let token = match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
         Ok(t) => t,
@@ -50,7 +50,7 @@ pub async fn create_token_handler(
         Err(r) => return r,
     };
 
-    let created_at = now.to_rfc3339();
+    let created_at = crate::clock::stored(now);
     let conn = state.conn.lock().unwrap();
     match auth::create_token(&conn, &payload.name, &created_at, false) {
         Ok((id, plaintext_token)) => {
@@ -119,7 +119,7 @@ pub async fn restore_token_handler(
     };
     let conn = state.conn.lock().unwrap();
     let by = db::principal_subject(&conn, admin_id).unwrap_or_else(|_| format!("legacy:{admin_id}"));
-    match db::restore_principal(&conn, id, &by, &now.to_rfc3339()) {
+    match db::restore_principal(&conn, id, &by, &crate::clock::stored(now)) {
         Ok(db::RestoreOutcome::Restored) | Ok(db::RestoreOutcome::AlreadyActive) => StatusCode::NO_CONTENT.into_response(),
         Ok(db::RestoreOutcome::NotAPrincipal) => crate::apierr::err(StatusCode::BAD_REQUEST, "KV-U0004 bad_request: only Keycloak principal rows can be restored; a revoked legacy token stays revoked, create a new one"),
         Ok(db::RestoreOutcome::NotFound) => crate::apierr::err(StatusCode::NOT_FOUND, "KV-N0001 not_found: no such token"),

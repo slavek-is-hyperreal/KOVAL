@@ -1,5 +1,5 @@
 use bcrypt::{hash, verify, BcryptError};
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use rusqlite::Connection;
 use schema::Token;
 use crate::db;
@@ -173,7 +173,7 @@ pub fn create_token(
 pub fn authenticate_and_rate_limit(
     conn: &Connection,
     raw_token: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     limit: usize,
 ) -> Result<Token, AuthError> {
     let token = authenticate_legacy(conn, raw_token, now)?;
@@ -182,7 +182,7 @@ pub fn authenticate_and_rate_limit(
 }
 
 /// Verifies a legacy token (active, not expired) without touching the rate limit.
-fn authenticate_legacy(conn: &Connection, raw_token: &str, now: DateTime<Utc>) -> Result<Token, AuthError> {
+fn authenticate_legacy(conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
     // 1. Look up the candidate row by key and verify it (one comparison).
     let prefix = lookup_prefix(raw_token);
     let mut matched_token: Option<Token> = None;
@@ -217,7 +217,7 @@ fn authenticate_legacy(conn: &Connection, raw_token: &str, now: DateTime<Utc>) -
         return Err(AuthError::InactiveToken);
     }
     if let Some(exp) = db::token_expiry(conn, token.id)? {
-        let expired = DateTime::parse_from_rfc3339(&exp).map(|e| now >= e.with_timezone(&Utc)).unwrap_or(true);
+        let expired = crate::clock::parse_stored(&exp).map(|e| now >= e).unwrap_or(true);
         if expired {
             return Err(AuthError::InvalidToken);
         }
@@ -233,11 +233,11 @@ pub const POLL_LIMIT_FACTOR: usize = 6;
 
 /// Sliding window rate limit (last 60 seconds) per principal row. `poll`
 /// selects the separate bucket of cheap status polls.
-fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit: usize, poll: bool) -> Result<(), AuthError> {
+fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
-    let window_duration = chrono::Duration::seconds(60);
+    let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
-    let since_str = since_time.to_rfc3339();
+    let since_str = crate::clock::stored(since_time);
 
     // Prune old rate limit entries to keep table clean
     db::prune_rate_limits(conn, &since_str)?;
@@ -250,7 +250,7 @@ fn rate_limit_check(conn: &Connection, token_id: i64, now: DateTime<Utc>, limit:
     }
 
     // Increment count for current window (store with millisecond precision)
-    let mut now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut now_str = crate::clock::millis_z(now);
     if poll {
         now_str.push_str(db::POLL_BUCKET_SUFFIX);
     }
@@ -311,7 +311,7 @@ pub fn authenticate_request(
     settings: &AuthSettings,
     conn: &Connection,
     raw_token: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     limit: usize,
     need: Need,
 ) -> Result<Token, AuthError> {
@@ -341,7 +341,7 @@ pub fn authenticate_request(
     }
     let hash = format!("oidc${}", sha256_hex(&id.sub));
     let name = format!("oidc:{}", id.preferred_username.as_deref().unwrap_or(&id.sub));
-    let token = db::upsert_oidc_principal(conn, &id.sub, &hash, &name, &now.to_rfc3339(), id.roles.admin)?;
+    let token = db::upsert_oidc_principal(conn, &id.sub, &hash, &name, &crate::clock::stored(now), id.roles.admin)?;
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
@@ -363,12 +363,12 @@ mod tests {
         let conn = setup_test_db();
         let raw_token = "koval_test_token_123";
         let hashed = hash_token(raw_token).unwrap();
-        let created_at = Utc::now().to_rfc3339();
+        let created_at = crate::clock::now_stored();
 
         let token_id = db::insert_token(&conn, &hashed, "Dev Token", &created_at).unwrap();
         assert!(token_id > 0);
 
-        let now = Utc::now();
+        let now = crate::clock::now();
 
         // 1. Valid token verifies
         let auth_res = authenticate_and_rate_limit(&conn, raw_token, now, 3);
@@ -383,17 +383,17 @@ mod tests {
 
         // 3. Rate limit triggers at threshold
         // We already made 1 request. Let's make 2 more (total 3, limit is 3)
-        let res2 = authenticate_and_rate_limit(&conn, raw_token, now + chrono::Duration::milliseconds(10), 3);
+        let res2 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(10), 3);
         assert!(res2.is_ok());
-        let res3 = authenticate_and_rate_limit(&conn, raw_token, now + chrono::Duration::milliseconds(20), 3);
+        let res3 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(20), 3);
         assert!(res3.is_ok());
 
         // 4th request should exceed rate limit
-        let res4 = authenticate_and_rate_limit(&conn, raw_token, now + chrono::Duration::milliseconds(30), 3);
+        let res4 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(30), 3);
         assert_eq!(res4, Err(AuthError::RateLimitExceeded));
 
         // 4. Rate limit resets after window (60 seconds later)
-        let later = now + chrono::Duration::seconds(61);
+        let later = now + crate::clock::secs(61);
         let res_reset = authenticate_and_rate_limit(&conn, raw_token, later, 3);
         assert!(res_reset.is_ok());
     }
@@ -426,9 +426,9 @@ mod tests {
     #[test]
     fn issued_token_has_lookup_prefix_and_authenticates() {
         let conn = setup_test_db();
-        let (id, plaintext) = create_token(&conn, "Dev", &Utc::now().to_rfc3339(), false).unwrap();
+        let (id, plaintext) = create_token(&conn, "Dev", &crate::clock::now_stored(), false).unwrap();
         assert!(plaintext.starts_with("koval_"));
-        let t = authenticate_and_rate_limit(&conn, &plaintext, Utc::now(), 100).unwrap();
+        let t = authenticate_and_rate_limit(&conn, &plaintext, crate::clock::now(), 100).unwrap();
         assert_eq!(t.id, id);
 
         // Same prefix, wrong secret must not authenticate.
@@ -436,14 +436,14 @@ mod tests {
         forged.pop();
         forged.push(if plaintext.ends_with('0') { '1' } else { '0' });
         assert_eq!(
-            authenticate_and_rate_limit(&conn, &forged, Utc::now(), 100),
+            authenticate_and_rate_limit(&conn, &forged, crate::clock::now(), 100),
             Err(AuthError::InvalidToken)
         );
 
         // Revoked tokens fail.
         db::revoke_token(&conn, id).unwrap();
         assert_eq!(
-            authenticate_and_rate_limit(&conn, &plaintext, Utc::now(), 100),
+            authenticate_and_rate_limit(&conn, &plaintext, crate::clock::now(), 100),
             Err(AuthError::InvalidToken)
         );
     }
@@ -452,13 +452,13 @@ mod tests {
     fn auth_invalid_token_cost_bounded() {
         let conn = setup_test_db();
         for i in 0..20 {
-            create_token(&conn, &format!("t{}", i), &Utc::now().to_rfc3339(), false).unwrap();
+            create_token(&conn, &format!("t{}", i), &crate::clock::now_stored(), false).unwrap();
         }
         // Even with a high bcrypt cost configured, invalid tokens must not trigger bcrypt.
         std::env::set_var("KOVAL_BCRYPT_COST", "12");
         let start = std::time::Instant::now();
         for i in 0..50 {
-            let r = authenticate_and_rate_limit(&conn, &format!("koval_nope_{}", i), Utc::now(), 1000);
+            let r = authenticate_and_rate_limit(&conn, &format!("koval_nope_{}", i), crate::clock::now(), 1000);
             assert_eq!(r, Err(AuthError::InvalidToken));
         }
         std::env::remove_var("KOVAL_BCRYPT_COST");
@@ -469,11 +469,11 @@ mod tests {
     fn legacy_bcrypt_token_still_authenticates_and_is_migrated() {
         let conn = setup_test_db();
         let raw = "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab";
-        let id = db::insert_token(&conn, &hash_token(raw).unwrap(), "Old", &Utc::now().to_rfc3339()).unwrap();
-        let t1 = authenticate_and_rate_limit(&conn, raw, Utc::now(), 100).unwrap();
+        let id = db::insert_token(&conn, &hash_token(raw).unwrap(), "Old", &crate::clock::now_stored()).unwrap();
+        let t1 = authenticate_and_rate_limit(&conn, raw, crate::clock::now(), 100).unwrap();
         assert_eq!(t1.id, id);
         // Second call goes through the prefix lookup path.
-        let t2 = authenticate_and_rate_limit(&conn, raw, Utc::now(), 100).unwrap();
+        let t2 = authenticate_and_rate_limit(&conn, raw, crate::clock::now(), 100).unwrap();
         assert_eq!(t2.id, id);
         assert!(db::get_active_legacy_tokens(&conn).unwrap().is_empty());
     }

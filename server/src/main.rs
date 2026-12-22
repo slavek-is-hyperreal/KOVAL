@@ -32,6 +32,7 @@ pub mod admin;
 pub mod provenance;
 pub mod live;
 pub mod apierr;
+pub mod clock;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
@@ -102,7 +103,7 @@ pub fn bootstrap_admin_token_with(
         conn,
         &admin_token,
         "Default Admin Token",
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::clock::now_stored(),
         true,
     )?;
 
@@ -294,7 +295,7 @@ mod tests {
         
         // Setup a test token
         let token_hash = auth::hash_token("test_bearer").unwrap();
-        db::insert_token(&conn, &token_hash, "Test Client", &chrono::Utc::now().to_rfc3339()).unwrap();
+        db::insert_token(&conn, &token_hash, "Test Client", &crate::clock::now_stored()).unwrap();
 
         let shared_conn = Arc::new(Mutex::new(conn));
         let (queue, rx) = JobQueue::new(5);
@@ -1350,7 +1351,7 @@ mod tests {
         let authenticated_token = auth::authenticate_and_rate_limit(
             &conn,
             "test-env-token-123",
-            chrono::Utc::now(),
+            crate::clock::now(),
             100,
         ).unwrap();
         assert_eq!(authenticated_token.name, "Default Admin Token");
@@ -1364,7 +1365,7 @@ mod tests {
         let authenticated_token2 = auth::authenticate_and_rate_limit(
             &conn2,
             &generated_token,
-            chrono::Utc::now(),
+            crate::clock::now(),
             100,
         ).unwrap();
         assert_eq!(authenticated_token2.name, "Default Admin Token");
@@ -1460,7 +1461,7 @@ mod tests {
     #[tokio::test]
     async fn whoami_reports_admin_flag_from_database() {
         let conn = db::init_db(":memory:").unwrap();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::clock::now_stored();
         let (_, admin) = auth::create_token(&conn, "admin", &now, true).unwrap();
         let (_, user) = auth::create_token(&conn, "user", &now, false).unwrap();
         let app = tokens_test_app(conn);
@@ -1484,7 +1485,7 @@ mod tests {
     async fn non_admin_token_cannot_manage_tokens() {
         let conn = db::init_db(":memory:").unwrap();
         let (_, user_token) =
-            auth::create_token(&conn, "regular user", &chrono::Utc::now().to_rfc3339(), false).unwrap();
+            auth::create_token(&conn, "regular user", &crate::clock::now_stored(), false).unwrap();
         let app = tokens_test_app(conn);
         let bearer = format!("Bearer {}", user_token);
         for (method, uri, body) in [
@@ -1530,7 +1531,7 @@ mod tests {
     async fn token_equal_to_old_literal_is_not_admin() {
         let conn = db::init_db(":memory:").unwrap();
         let h = auth::hash_token("koval_tkn_default_admin").unwrap();
-        db::insert_token(&conn, &h, "Plain", &chrono::Utc::now().to_rfc3339()).unwrap();
+        db::insert_token(&conn, &h, "Plain", &crate::clock::now_stored()).unwrap();
         let app = tokens_test_app(conn);
         let req = Request::builder()
             .method("GET")
@@ -1603,7 +1604,7 @@ mod tests {
     #[tokio::test]
     async fn status_and_binary_denied_for_other_token() {
         let conn = db::init_db(":memory:").unwrap();
-        let ts = chrono::Utc::now().to_rfc3339();
+        let ts = crate::clock::now_stored();
         let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
         db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
         db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
@@ -1643,7 +1644,7 @@ mod tests {
     async fn provenance_bundle_denied_for_other_token() {
         const JOB: &str = "5361e122-9288-48fb-882c-a99b9aff6e5b";
         let conn = db::init_db(":memory:").unwrap();
-        let ts = chrono::Utc::now().to_rfc3339();
+        let ts = crate::clock::now_stored();
         let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
         db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
         db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();

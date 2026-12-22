@@ -108,16 +108,9 @@ pub struct Exception {
 
 impl Exception {
     /// The date of `until`, when it is a date.
-    pub fn until_date(&self) -> Option<chrono::NaiveDate> {
-        parse_date(&self.until)
+    pub fn until_date(&self) -> Option<crate::clock::Date> {
+        crate::clock::parse_date(&self.until)
     }
-}
-
-fn parse_date(s: &str) -> Option<chrono::NaiveDate> {
-    if s.len() != 10 {
-        return None;
-    }
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
 }
 
 /// A date `until` may be at most this many days ahead.
@@ -130,7 +123,7 @@ fn exc_err(msg: String) -> String {
 
 /// Refuses an expired date (`until` before `today`). Called by the worker on
 /// every job, so an exception stops working on the day after its date.
-pub fn check_exceptions_current(policy: &Policy, today: chrono::NaiveDate) -> Result<(), String> {
+pub fn check_exceptions_current(policy: &Policy, today: crate::clock::Date) -> Result<(), String> {
     for e in &policy.exceptions {
         if let Some(d) = e.until_date() {
             if d < today {
@@ -250,11 +243,11 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
     if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some() || !raw_ex.is_empty()) {
         return Err("koval.toml [swarog]: allow, on_violation and exception need SWARog enabled (enable = false)".to_string());
     }
-    let exceptions = parse_exceptions(raw_ex, chrono::Utc::now().date_naive())?;
+    let exceptions = parse_exceptions(raw_ex, crate::clock::today())?;
     Ok(Policy { enable, allow, on_violation, exceptions })
 }
 
-fn parse_exceptions(raw: Vec<RawException>, today: chrono::NaiveDate) -> Result<Vec<Exception>, String> {
+fn parse_exceptions(raw: Vec<RawException>, today: crate::clock::Date) -> Result<Vec<Exception>, String> {
     if raw.len() > EXCEPTION_MAX_COUNT {
         return Err(exc_err(format!("at most {} entries", EXCEPTION_MAX_COUNT)));
     }
@@ -293,9 +286,9 @@ fn parse_exceptions(raw: Vec<RawException>, today: chrono::NaiveDate) -> Result<
         if until.len() > 300 || until.chars().any(|c| c.is_control()) {
             return Err(at("until is longer than 300 characters or has control characters"));
         }
-        match parse_date(&until) {
+        match crate::clock::parse_date(&until) {
             Some(d) => {
-                if (d - today).num_days() > EXCEPTION_MAX_DAYS {
+                if crate::clock::days_between(today, d) > EXCEPTION_MAX_DAYS {
                     return Err(at(&format!("until {} is more than {} days ahead; use a nearer date or a roadmap item", until, EXCEPTION_MAX_DAYS)));
                 }
             }
@@ -1425,7 +1418,7 @@ mod tests {
         assert_eq!(p.exceptions.len(), 1);
         assert_eq!(p.exceptions[0].features, ["lzcnt"]);
         assert!(p.exceptions[0].until_date().is_none());
-        let soon = (chrono::Utc::now().date_naive() + chrono::Duration::days(30)).to_string();
+        let soon = crate::clock::add_days(crate::clock::today(), 30).to_string();
         let p = parse_policy(&ex(&format!("file = \"a\"\nfeatures = [\"AVX2\", \"avx2\"]\nreason = \"r\"\nuntil = \"{}\"\n", soon))).unwrap();
         assert_eq!(p.exceptions[0].features, ["avx2"]);
         assert!(p.exceptions[0].until_date().is_some());
@@ -1483,7 +1476,7 @@ mod tests {
 
     #[test]
     fn exception_expiry_is_an_error_with_a_code() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let today = crate::clock::parse_date("2026-12-18").unwrap();
         let mk = |until: &str| Policy {
             exceptions: vec![Exception { file: "a".into(), features: vec!["lzcnt".into()], reason: "r".into(), until: until.into() }],
             ..Policy::default()

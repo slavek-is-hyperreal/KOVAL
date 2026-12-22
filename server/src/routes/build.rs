@@ -28,7 +28,7 @@ pub async fn build_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     
     // Scoped lock for DB operations
     let token = {
@@ -114,7 +114,7 @@ pub async fn build_handler(
             &job.project,
             &job.git_ref,
             &job.hardware,
-            &now.to_rfc3339(),
+            &crate::clock::stored(now),
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
@@ -137,7 +137,7 @@ pub async fn build_handler(
             // Revert job record in DB or mark failed
             {
                 let conn = state.conn.lock().unwrap();
-                let finished_now = chrono::Utc::now().to_rfc3339();
+                let finished_now = crate::clock::now_stored();
                 db::update_job_status(
                     &conn,
                     &job_id,

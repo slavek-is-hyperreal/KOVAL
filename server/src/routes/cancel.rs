@@ -34,7 +34,7 @@ pub async fn cancel_handler(State(state): State<AppState>, headers: HeaderMap, P
     if let Err(r) = crate::routes::log::authorize_job(&state, &headers, &job_id, auth::Need::Build, "Job not found") {
         return r;
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::now_stored();
     let mut webhook: Option<(i64, String)> = None;
     let resp = loop {
         let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
