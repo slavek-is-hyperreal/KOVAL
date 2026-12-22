@@ -3913,7 +3913,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       }
       const TargetInfo &TF = *TFp;
       auto Had = [&](StringRef Fe) { return CompiledFor(F, FF).has(Fe); };
-      if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
+      // only the intrinsics' own wrappers (clang's headers, Rust's core::arch): the fix costs
+      // vectorization, and casts in user code keep LLVM's usual floating point assumptions
+      bool Wrapper = (F.hasFnAttribute(Attribute::AlwaysInline) &&
+                      (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage())) ||
+                     F.getName().contains("core_arch");
+      if (Wrapper && TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
         f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit());
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
           llvm::any_of(instructions(F), [](const Instruction &I) {
