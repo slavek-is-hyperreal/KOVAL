@@ -5,8 +5,39 @@
 <subtitle>Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.</subtitle>
 <link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/pl/blog/feed.xml"/>
 <link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/"/>
-<updated>2026-12-22T08:08:00+01:00</updated>
+<updated>2026-12-22T23:40:00+01:00</updated>
 <author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-what-works-and-what-is-next</id>
+<title>Co już działa, co jest w toku i co dalej</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-22-what-works-and-what-is-next/"/>
+<published>2026-12-22T23:40:00+01:00</published>
+<updated>2026-12-22T23:40:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<category term="status"/>
+<summary>Stan KOVAL i SWARoga pod koniec grudnia: cztery znane projekty, cichy błąd w obliczeniach, zgłoszenie do LLVM i praca nad 32-bitowymi komputerami.</summary>
+<content type="html">&lt;p&gt;To krótki przegląd stanu prac. Wydania jeszcze nie ma. To, co jest w części „Co już działa”, znajduje się w gałęzi &lt;code&gt;main&lt;/code&gt;. Reszta jest w budowie i może się zmienić.&lt;/p&gt;
+&lt;h2&gt;Co już działa&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Większe projekty.&lt;/strong&gt; Serwer buduje llama.cpp, whisper.cpp, zstd i OpenBLAS bez zmian w ich źródłach. Dwa ostatnie wymagają opcji w ustawieniach budowania. Wynikiem może być też biblioteka C albo C++, a nie tylko program.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Tabele instrukcji.&lt;/strong&gt; Strona &lt;a href=&quot;https://koval.slavekm.pl/pl/compat/&quot;&gt;Zgodność&lt;/a&gt; pokazuje funkcje x86 dla Rusta, C i C++ oraz ich stan na pięciu procesorach. Przy C jest ich 6775. Zależnie od procesora można użyć od 62% do 65%.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Pomiar pamięci podręcznej.&lt;/strong&gt; Program pomiarowy potrafi sprawdzić na docelowej maszynie, jak szybkie są kolejne poziomy pamięci.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;Błąd, który niczego nie zgłaszał&lt;/h2&gt;
+&lt;p&gt;SWARog dzieli szerokie wektory na kawałki, liczy każdy osobno i skleja wynik. Przy czterech lub więcej kawałkach sklejanie brało złą długość. Program się budował i działał, ale część liczb była zła. Tak było na przykład przy dodawaniu 32 liczb połówkowej precyzji na procesorze Core 2.&lt;/p&gt;
+&lt;p&gt;Błąd jest naprawiony. Doszedł test, który go wykrywa, i sprawdzanie poprawności kodu po każdej zamianie. Taki błąd jest gorszy od awarii, bo sam się nie pokazuje. Dlatego zamienniki są porównywane z prawdziwą instrukcją, a testy próbuje się oszukać celowo zepsutym kodem.&lt;/p&gt;
+&lt;h2&gt;Zgłoszenie do LLVM&lt;/h2&gt;
+&lt;p&gt;Przy testach wyszło, że narzędzie &lt;code&gt;llc&lt;/code&gt; z LLVM wywala się albo zużywa całą pamięć, gdy w programie dla 32-bitowego x86 pojawi się funkcja istniejąca tylko w trybie 64-bitowym. Zgłoszenie jest publiczne: &lt;a href=&quot;https://github.com/llvm/llvm-project/issues/255421&quot;&gt;llvm-project#255421&lt;/a&gt;. Ma etykietę &lt;code&gt;confirmed&lt;/code&gt;, czyli błąd został potwierdzony. Na poprawkę jeszcze czeka.&lt;/p&gt;
+&lt;h2&gt;Co jest w toku&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Więcej zamienników.&lt;/strong&gt; Powstają cztery paczki: SSE3, SSSE3 i AVX, 512-bitowe operacje na liczbach całkowitych, 512-bitowe na ułamkach oraz instrukcje do sieci neuronowych i szyfrów. Pierwsza i ostatnia są napisane i przechodzą testy osobno. Teraz są sprawdzane razem.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;C i C++ na 32-bitowe x86.&lt;/strong&gt; Pierwszy mały program zbudował się w maszynie wirtualnej. Większe projekty dopiero czekają na próbę.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;BitNet na Eee PC.&lt;/strong&gt; To próba uruchomienia modelu językowego na netbooku z procesorem Celeron M 900 MHz i 1 GB pamięci. Nie wiadomo jeszcze, czy się uda ani jak wolno będzie działał.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;Co dalej&lt;/h2&gt;
+&lt;p&gt;Po tych pracach przychodzi kolej na KOVAL Guard. Ma on porównywać dokładne wersje zależności z publicznymi bazami znanych luk. Ostrzeże przed budowaniem, a także później, gdy nowa luka dotyczy czegoś, co już zostało zbudowane. Nie będzie to obietnica, że program jest bezpieczny. Potem zostają kolejne projekty do sprawdzenia i pierwsze wydanie, &lt;code&gt;v0.1.0&lt;/code&gt;. Daty nie ma. Pełna lista jest na &lt;a href=&quot;https://koval.slavekm.pl/pl/roadmap/&quot;&gt;roadmapie&lt;/a&gt;, a kod w &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;repozytorium&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
 <entry>
 <id>tag:koval.slavekm.pl,2026-12-22:pl/2026-12-22-koval-and-swarog</id>
 <title>Czym są KOVAL i SWARog i po co powstały</title>
