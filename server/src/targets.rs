@@ -3,7 +3,7 @@ pub const SUPPORTED_TARGETS: &[&str] = &[
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
     "i686-unknown-linux-musl",
-    // C/C++ only (see `ctarget`); Rust jobs for it are refused by the planner.
+    // C/C++ (see `ctarget`); a Rust job asked for it is built for the musl target.
     "i686-unknown-linux-gnu",
     "arm-unknown-linux-gnueabihf",
     "wasm32-unknown-unknown",

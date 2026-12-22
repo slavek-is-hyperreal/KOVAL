@@ -1021,7 +1021,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and enqueues a standard build job (no cross target, no PGO). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
+Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)

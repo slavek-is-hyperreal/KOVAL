@@ -594,10 +594,12 @@ pub fn plan(
 ) -> Plan {
     let features = target_features(profile, target);
     let compiler_overridden = ["CC", "CXX"].iter().find(|k| env.contains_key(**k)).map(|k| k.to_string());
-    // A target the C table does not know (another Rust target) keeps the baseline.
-    let ct = crate::ctarget::get(target).unwrap_or(&crate::ctarget::C_TARGETS[0]);
+    // Every 32-bit x86 triple, also the Rust musl one: the C table only says which CPU name and wrappers go
+    // with 32 bits.
+    let is_32_bit = target.is_some_and(|t| t.starts_with("i686-") || t.starts_with("i586-"));
+    let ct = &crate::ctarget::C_TARGETS[usize::from(is_32_bit)];
     // A 32-bit build is scanned also when the profile names nothing above its baseline.
-    let x86 = !features.is_empty() || ct.is_32_bit();
+    let x86 = !features.is_empty() || (is_32_bit && hwdefaults::profile_family(profile) == Some(Family::X86));
     Plan {
         target_cpu: ct.swarog_cpu(profile),
         compilers: ct.swarog_compilers(),
@@ -1334,6 +1336,19 @@ mod tests {
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         assert!(plan(Policy::default(), &profile(IVY), None, &cc, Some(plugin)).can_apply().unwrap_err().contains("CC"));
         assert!(plan(Policy::default(), &profile(IVY), None, &env, None).can_apply().unwrap_err().contains("plugin"));
+    }
+
+    /// A CPU with nothing above SSE2: a 32-bit build is still scanned, also for Rust's musl target.
+    #[test]
+    fn a_32_bit_build_for_a_baseline_cpu_is_scanned_in_both_languages() {
+        let celeron = profile(&["fpu", "mmx", "sse", "sse2", "cmov"]);
+        for target in ["i686-unknown-linux-gnu", "i686-unknown-linux-musl"] {
+            let p = plan(parse_policy("").unwrap(), &celeron, Some(target), &Default::default(), None);
+            assert!(p.scan, "{}", target);
+            assert_eq!(p.target_cpu, "pentium-m", "{}", target);
+        }
+        let p = plan(parse_policy("").unwrap(), &celeron, Some("x86_64-unknown-linux-gnu"), &Default::default(), None);
+        assert_eq!(p.target_cpu, "x86-64");
     }
 
     /// Minimal ELF64 x86-64 file with one executable section and one symbol.

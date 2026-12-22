@@ -302,7 +302,10 @@ built during the build run. `gcc`, `g++`, `cc`, `c++`, `clang`, `as`, `ld` on
 `PATH` are 32-bit, so a hard-coded `CC = gcc` is fine. CMake looks for
 libraries and packages in the sysroot and in the project only, and
 `pkg-config` in the sysroot. Only the C and C++ libraries are in the sysroot
-(no zlib or other system libraries: vendor them).
+(no zlib or other system libraries: vendor them). `gcc
+-dumpmachine` still prints `x86_64-linux-gnu` (it is the 64-bit compiler with
+`-m32`): a Makefile that chooses code by it chooses the 64-bit one, and the
+build fails; set its architecture variable in `make_args`.
 
 **What fails.** x86-64 assembly (the assembler refuses it, and the log says
 that this was a 32-bit build), `-m64`, a compiler named by a full path outside
