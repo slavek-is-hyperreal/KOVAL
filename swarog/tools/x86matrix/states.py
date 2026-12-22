@@ -17,6 +17,7 @@ removed), and compiled by llc for the rung's CPU. The states:
   refused      a rule forbids lowering
   not-covered  no lowering exists (or llc cannot compile the result)
   n/a          clang cannot compile the call for this rung (64-bit forms on a 32-bit CPU)
+  crash        the pass itself crashes on the call (a bug: the build fails without a diagnostic)
 
 "Accepted by the pass and by llc" is not a proof of equal results: see the test generator.
 """
@@ -61,9 +62,9 @@ RUNGS = {
     "znver4": ("znver4", 64, "AMD_ZEN4"),
 }
 # worst first: the state of an intrinsic whose immediates differ
-ORDER = ("not-covered", "refused", "opt-in", "n/a", "lowered", "helper", "generic", "native")
+ORDER = ("crash", "not-covered", "refused", "opt-in", "n/a", "lowered", "helper", "generic", "native")
 CODE = {"native": "N", "lowered": "L", "helper": "H", "generic": "G", "opt-in": "O", "refused": "R",
-        "not-covered": "-", "n/a": "."}
+        "not-covered": "-", "n/a": ".", "crash": "X"}
 CHUNK = 1500
 
 
@@ -100,7 +101,7 @@ def front_end(clang, work, cat, units, bits):
             bad = {line - head for line in errs}
             missing |= {todo[k][0] for k in bad}
             todo = [u for k, u in enumerate(todo) if k not in bad]
-        files.append(bc)
+        files.append((bc, [u[0] for u in todo]))
     return files, missing
 
 
@@ -115,12 +116,40 @@ def refusal(why):
     return "refused"
 
 
-def lower_rung(tools, plugin, rung, bc, work, state, detail):
+def crashing(tools, plugin, cpu, bc, work, syms):
+    """The functions of `syms` on which the pass dies without a diagnostic, by halving."""
+    part = os.path.join(work, "part.bc")
+    extract(tools, bc, part, syms, work)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
+    r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=always-inline,swarog-lower",
+                    "-swarog-target-cpu=" + cpu, "-disable-output", part], env=env)
+    if not r.returncode or any(DIAG.match(line) for line in r.stderr.splitlines()):
+        return {}
+    if len(syms) == 1:
+        m = re.search(r"\(anonymous namespace\)::(lower\w+)", r.stderr)
+        return {syms[0]: "the pass crashes (%s)" % (m.group(1) if m else "no function named")}
+    half = len(syms) // 2
+    out = crashing(tools, plugin, cpu, bc, work, syms[:half])
+    out.update(crashing(tools, plugin, cpu, bc, work, syms[half:]))
+    return out
+
+
+def extract(tools, src, dst, symbols, work):
+    """The named functions and whatever they call."""
+    lst = os.path.join(work, "extract.rsp")
+    with open(lst, "w") as f:
+        f.write("".join("--func=%s\n" % s for s in symbols))
+    r = common.run([tools["extract"], "--recursive", "@" + lst, src, "-o", dst])
+    if r.returncode:
+        sys.exit("llvm-extract: %s" % r.stderr[:500])
+
+
+def lower_rung(tools, plugin, rung, bc, work, state, detail, syms):
     cpu, bits, _ = RUNGS[rung]
     out = os.path.join(work, "low.bc")
     report = os.path.join(work, "report")
     cur = bc
-    for attempt in range(3):
+    for attempt in range(6):
         shutil.rmtree(report, ignore_errors=True)
         os.makedirs(report)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
@@ -136,10 +165,13 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail):
                 if m.group(2) not in bad or ORDER.index(s) < ORDER.index(bad[m.group(2)][0]):
                     bad[m.group(2)] = (s, m.group(1), m.group(3))
         if not bad:
+            bad = {s: ("crash", "", why) for s, why in
+                   crashing(tools, plugin, cpu, cur, work, [s for s in syms if s not in state]).items()}
+        if not bad:
             sys.exit("%s: the pass failed without naming a function: %s" % (rung, r.stderr[-2000:]))
         for sym, (s, intr, why) in bad.items():
             state[sym] = s
-            detail[sym] = "%s: %s" % (intr, why)
+            detail[sym] = "%s: %s" % (intr, why) if intr else why
         nxt = os.path.join(work, "cut.bc")
         remove(tools, cur, nxt, bad, work)
         cur = nxt
@@ -156,7 +188,7 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail):
         r = common.run([tools["llc"], "-mcpu=" + cpu, "-mtriple=" + triple, "-filetype=null", cur])
         if not r.returncode:
             break
-        m = re.search(r"[Ii]n function:? '?@?(t\w+)", r.stderr)
+        m = re.search(r"(?:[Ii]|o)n function:? '?@?(t\w+)", r.stderr)
         if not m:
             sys.exit("%s: llc failed without naming a function: %s" % (rung, r.stderr[:2000]))
         sym = m.group(1)
@@ -210,8 +242,8 @@ def compute(tools, plugin, major, cat, rungs, work, names=None):
         features[rung] = feats
         state = {s: "n/a" for s in missing}
         detail, actions = {}, {}
-        for bc in files:
-            actions.update(lower_rung(tools, plugin, rung, bc, work, state, detail))
+        for bc, syms_of in files:
+            actions.update(lower_rung(tools, plugin, rung, bc, work, state, detail, syms_of))
         for sym, n, _ in flat:
             if sym in state:
                 continue
@@ -285,7 +317,7 @@ def main():
         for r in known:
             s, d = result[n][r]
             codes += CODE[s]
-            if d and s in ("refused", "not-covered", "opt-in"):
+            if d and s in ("refused", "not-covered", "opt-in", "crash"):
                 d = re.sub(r" in function \w+", "", d)
                 if d not in index:
                     index[d] = len(reasons)

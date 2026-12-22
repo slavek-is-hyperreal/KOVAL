@@ -74,7 +74,7 @@ def agreement(major, cat, states):
             if rung["name"] not in rungs:
                 continue
             mine = state_of(states, name, rungs.index(rung["name"]))
-            if mine == "n/a":
+            if mine in ("n/a", "crash"):
                 continue
             cells = [sup["intrinsics"][r]["states"][j] for r in rows]
             worst = min(cells, key=RANK.index)
@@ -144,7 +144,7 @@ def instruction_rows(inv, cat, states):
     maps, unknown = mapping(inv, cat)
     rungs = states["rungs"]
     chips = [set(c for c, v in inv["isa_sets"].items() if r["xed_chip"] in v["chips"]) for r in rungs]
-    order = ("not-covered", "refused", "opt-in", "lowered", "helper", "generic", "native")
+    order = ("crash", "not-covered", "refused", "opt-in", "lowered", "helper", "generic", "native")
     rows, reasons = {}, collections.Counter()
     for s, v in inv["isa_sets"].items():
         for c in v["iclasses"]:
@@ -205,7 +205,8 @@ def render_doc(inv, data):
         "| opt-in | Only with an opt-in key; not bit-exact. |",
         "| refused | A rule forbids it: the build fails. |",
         "| not covered | No lowering: the build fails. |",
-        "| n/a | Cannot be written for this rung (64-bit forms on a 32-bit CPU). |", "",
+        "| n/a | Cannot be written for this rung (64-bit forms on a 32-bit CPU). |",
+        "| crash | The pass itself crashes: a bug, the build fails without a diagnostic. |", "",
         "**Accepted is not the same as correct.** The tables of states say what the build does. Equality of",
         "results is in the section \"Tested\", and only there.", "",
     ]
@@ -238,9 +239,9 @@ def render_doc(inv, data):
             c = collections.Counter(state_of(states, n, i) for n in names)
             callable_ = len(names) - c["n/a"]
             cov = sum(c[s] for s in COVERED)
-            rows.append([r, c["native"], c["lowered"], c["helper"], c["generic"], c["opt-in"], c["refused"],
+            rows.append([r, c["native"], c["lowered"], c["helper"], c["generic"], c["opt-in"], c["refused"], c["crash"],
                          c["not-covered"], c["n/a"], "%.1f%%" % (100.0 * cov / max(1, callable_))])
-        out += table(["rung", "native", "lowered", "helper", "generic", "opt-in", "refused", "not covered", "n/a",
+        out += table(["rung", "native", "lowered", "helper", "generic", "opt-in", "refused", "crash", "not covered", "n/a",
                       "builds"], rows)
         out += ["\"builds\": share of the callable intrinsics that a program for the rung can use (native, lowered,",
                 "helper or generic). It says nothing about results.", "",
