@@ -77,7 +77,7 @@ One name everywhere: panel, CLI, JSON, webhook, log.
 | JSON value | Panel column (EN / PL) | Meaning |
 |---|---|---|
 | `refused` | refused / odmowa | the policy stopped the build |
-| `found` | found N / znalezione N | N open advisories |
+| `found` | found N / 1 luka, 2 luki, 5 luk | N open advisories |
 | `allowed` | allowed N / dopuszcz. N | only allowed ones are left |
 | `none_known` | none known / brak znanych | all parts identified, nothing known |
 | `none_known_partial` | N unknown / N nieznane | nothing known, but N parts not identified |
@@ -106,11 +106,13 @@ by keyboard alone and completely by mouse or touch alone; nothing may need hover
 
 - **Keyboard:** Tab / Shift-Tab / arrows move, Enter acts, Space and `b` scroll when no input has the focus,
   `q` leaves an SSH session. There are no page shortcuts and no Esc, so every action is a focusable control.
-  PgUp / PgDn scroll in a browser; over SSH they are not read (see gaps).
+  PgUp / PgDn scroll in a browser (tried); over SSH they are not read (see gaps).
 - **Mouse:** click acts, the wheel scrolls, hover only highlights. **A click target is a whole row or a whole
   button** (border and padding included), never just its words.
-- **Focus** is the `>[ x ]<` ring OxiTerm draws; **hover** changes the border or background. Focus starts on
-  the first focusable control in document order, so that order is chosen: the safest useful thing first.
+- **Focus** is the `>[ x ]<` ring OxiTerm draws; **hover** changes the border or background. Focus should start
+  on the first control in document order, so that order is chosen: the safest useful thing first. **Today
+  OxiUI does this only on the first load**: after a page change the focus stays on the element with the same
+  internal number, if the new page has one, and can land anywhere (12.6).
 - **A terminal without a mouse** (old terminals, archaic levels A3 to A5, or mouse reporting switched off in
   tmux and the like [A]): nothing is lost, the keyboard does everything.
 - **Selecting text:** while the panel asks for mouse events, dragging selects nothing in most terminals;
@@ -718,10 +720,11 @@ blue `#79c0ff`, red `#ff7b72`, grey `#8492a3`.
 
 ### 12.2 Layout and sizes
 
-The unit is the cell, 9.6 x 20 px. Desktop page: 80 x 24 cells (the smallest terminal), 768 x 480 px,
-centred. Side navigation of 18 cells (logo, Builds, Guard with its count, New build; user and database date
+The unit is the cell, about 10 x 20 px. Desktop page: 80 x 24 cells in a terminal; graphical 98 x 28 cells
+(980 x 560 px, all the stock web client shows at 1280 x 800), with padded cards and space between blocks.
+Side navigation of 18 cells (logo, Builds, Guard with its count, New build; user and database date
 under them), content beside it. Buttons and navigation entries are 3 rows (60 px) high, rows of the build
-list the same: large targets for mouse and finger. Line heights are whole rows (20 or 40 px), otherwise
+list 3 rows too: large targets for mouse and finger. Line heights are whole rows (20 or 40 px), otherwise
 images, placed in whole cells, drift away from their text.
 
 One main action per screen: see what to do; open the alert; check the newest commit; check again; allow
@@ -732,7 +735,7 @@ until; older builds; files.
 OxiTerm treats a browser narrower than 800 px as a phone and loads `name_mobile.thtml` if it exists. Ours is
 40 cells wide: the navigation becomes three tabs under the logo, cards stack, main buttons take the whole
 width, the list row shows the time under the name. At 390x844 every prototype screen fits or scrolls by
-swipe. SSH clients always get the desktop file.
+swipe (swipe tried on a window shortened to 500 px). SSH clients always get the desktop file.
 
 ### 12.4 States
 
@@ -747,8 +750,8 @@ The path alert, check, exception:
 
 | | Result |
 |---|---|
-| graphical, mouse | worked; a click at the right edge of a row opens it; hover highlights |
-| graphical, keyboard | worked with Tab and Enter; typing into the reason field worked |
+| graphical, mouse | worked; a click at the right edge of a row opens it; hover highlights; the wheel scrolls |
+| graphical, keyboard | worked with Tab and Enter; typing into the reason field worked; PgUp / PgDn scroll |
 | graphical, touch (emulated phone) | taps worked; swipe scrolled a page longer than the screen |
 | SSH, mouse (SGR) | worked; clicks on a button's border and at a row's end count; hover and wheel work |
 | SSH, keyboard | worked with Tab and Enter; Space and `b` scroll; **PgUp / PgDn did not** |
@@ -756,21 +759,23 @@ The path alert, check, exception:
 Not tried: the native window (`oxiterm-gui` was not built), a real phone and its on-screen keyboard, a real
 terminal emulator (SSH was driven by a script that speaks its mouse codes), Shift+drag, a screen reader.
 The prototype only navigates: the 7 / 30 / 90 day buttons do not move the selection, the reason is not
-checked, and nothing is sent to a server.
+checked, nothing is sent to a server, and some rows and buttons open the screen of another example program
+or their own.
 
 ### 12.6 What OxiUI cannot do yet
 
-| Need | What happens today |
-|---|---|
-| A web page without the client's own window: no "OxiTerm Console" title bar with its dead buttons, full viewport | the canvas is capped at 1000 x 700 px in a frame; on a phone the bar takes 48 px |
-| A page that knows the window size (width conditions in `@media`, or a root that fills the viewport) | fixed cell widths; two files for phone and desktop; a wide window stays 80 cells of content |
-| Spacing and sizes finer than a cell, for graphical mode | gaps are 9.6 or 20 px steps |
-| Show or hide by render mode (cells or graphical) | only `_is_web`, which is wrong for a browser in cell mode |
-| `:focus` styling | the focus is two characters, `>` and `<`, in both appearances |
-| An input field with a placeholder, the page font, no underline filling | monospace underscores, the placeholder is not drawn |
-| `ESC [ n ~` keys over SSH (PgUp, PgDn, Home, End) | ignored |
-| Images placed at fractional positions | icons drift when a row height is fractional |
-| Text never clipped when the font is larger than the row | descenders are cut unless `line-height` is set |
-| A choice control (radio) with its selected state | buttons and a `*` |
-| The scroll bar line `PgDn line 1/3` switched off or replaced on a phone | shown over the content |
+In the order they should be asked for.
 
+| # | Need | What happens today |
+|---|---|---|
+| 1 | A web page without the client's own window: no "OxiTerm Console" bar with its dead buttons, the whole viewport | a frame capped at 1000 x 700 px; on a phone the bar takes 48 px |
+| 2 | Focus reset to the first control on every page load, or a way to name it; `:focus` styling | the focus is kept by internal node number across pages and can land on any control (seen: the second button of "nothing known"; it could be "Build it anyway"); it is two characters, `>` `<` |
+| 3 | An input with its placeholder, the page font and no underline filling | monospace underscores, no placeholder |
+| 4 | Width conditions in `@media`, or a root that fills the viewport | fixed cell sizes; a second file for phones |
+| 5 | `ESC [ n ~` keys over SSH (PgUp, PgDn, Home, End) | ignored |
+| 6 | Show or hide by render mode (cells or graphical) | only `_is_web`, wrong for a browser in cell mode |
+| 7 | Spacing and sizes finer than a cell, in graphical mode | gaps are 10 or 20 px steps |
+| 8 | Images at fractional positions | icons drift when a row or column is fractional |
+| 9 | Larger text never clipped | descenders are cut unless `line-height` is a whole row |
+| 10 | A choice control with its selected state | buttons and a `*` |
+| 11 | The scroll line `PgDn line 1/3` off or replaced on a phone | drawn over the content |
