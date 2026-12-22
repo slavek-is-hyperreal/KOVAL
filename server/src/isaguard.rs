@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Part of the cache key: bump when what is accepted changes.
-pub const POLICY_VERSION: u32 = 2;
+pub const POLICY_VERSION: u32 = 3;
 /// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
 const PROOFS: &[&str] = &["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.
@@ -336,18 +336,18 @@ fn consistent(r: &ScanResult, p: &Proof) -> bool {
     p.outside == r.outside && sum == r.by_needs
 }
 
-/// Everything in `r` is unproven because the analysis failed.
-fn failed(r: &ScanResult, why: &str) -> (ScanResult, UnprovenFile) {
+/// Everything in `r` is unproven, for one reason.
+fn not_proven(r: &ScanResult, code: &str, why: &str) -> (ScanResult, UnprovenFile) {
     let mut out = r.clone();
     for v in &mut out.violations {
         v.guard = Some("unknown".to_string());
-        v.reason = Some(clean(&format!("analysis_failed: {}", why)));
+        v.reason = Some(clean(&format!("{}: {}", code, why)));
     }
     let u = UnprovenFile {
         file: r.file.clone(),
         unguarded: Counts::new(),
         unknown: r.by_needs.clone(),
-        reasons: [("analysis_failed".to_string(), r.outside)].into(),
+        reasons: [(code.to_string(), r.outside)].into(),
     };
     (out, u)
 }
@@ -378,7 +378,7 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
             Ok(p) => p,
             Err(e) => {
                 eprintln!("ISA guard analysis of {}: {}", r.file, e);
-                let (out, u) = failed(r, &e);
+                let (out, u) = not_proven(r, "analysis_failed", &e);
                 j.remaining.push(out);
                 j.unproven.push(u);
                 continue;
@@ -535,6 +535,81 @@ mod tests {
         assert_eq!(j.remaining[0].outside, 0, "{:?}", p);
         assert_eq!(j.guarded[0].instructions, scans[0].outside);
         assert!(j.guarded[0].tests.iter().any(|t| t == "avx2"));
+    }
+
+    /// The fixture's AVX2 function behind a test, as a library. `linkage`
+    /// says whether the function itself is exported.
+    fn library_source(linkage: &str) -> String {
+        format!(
+            "#include <immintrin.h>\n\
+             __attribute__((noinline, target(\"avx2\"))) {linkage} void add_avx2(int *a) {{\n\
+             __m256i v = _mm256_loadu_si256((const __m256i *)a);\n\
+             _mm256_storeu_si256((__m256i *)a, _mm256_add_epi32(v, v));\n}}\n\
+             void add(int *a) {{ if (__builtin_cpu_supports(\"avx2\")) add_avx2(a); else a[0]++; }}\n"
+        )
+    }
+
+    fn tool(d: &Path, program: &str, args: &[&str]) {
+        let st = std::process::Command::new(program).args(args).current_dir(d).status().expect(program);
+        assert!(st.success(), "{} {:?}", program, args);
+    }
+
+    #[test]
+    fn a_shared_library_is_proven_only_where_no_caller_can_skip_the_test() {
+        for (linkage, proven) in [("static", true), ("", false)] {
+            let d = dir("shared");
+            std::fs::create_dir_all(d.join("lib")).unwrap();
+            std::fs::write(d.join("a.c"), library_source(linkage)).unwrap();
+            tool(&d, "cc", &["-O2", "-fPIC", "-shared", "-o", "lib/liba.so", "a.c"]);
+            std::fs::remove_file(d.join("a.c")).unwrap();
+            let scans = scan_dir(&d, &ivy()).unwrap();
+            assert_eq!(scans[0].file, "lib/liba.so");
+            assert!(scans[0].outside > 0, "{:?}", scans);
+            let j = judge(&scans, &d, &ivy(), &prove);
+            assert_eq!(j.remaining[0].outside == 0, proven, "{:?} {:?}", linkage, j.unproven);
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    #[test]
+    fn a_static_library_is_scanned_and_never_proven() {
+        let d = dir("static");
+        std::fs::create_dir_all(d.join("lib")).unwrap();
+        std::fs::write(d.join("a_member_with_a_long_name.c"), library_source("static")).unwrap();
+        tool(&d, "cc", &["-O2", "-c", "a_member_with_a_long_name.c"]);
+        tool(&d, "ar", &["crs", "lib/liba.a", "a_member_with_a_long_name.o"]);
+        std::fs::remove_file(d.join("a_member_with_a_long_name.c")).unwrap();
+        std::fs::remove_file(d.join("a_member_with_a_long_name.o")).unwrap();
+        let scans = scan_dir(&d, &ivy()).unwrap();
+        assert!(scans[0].outside > 0, "{:?}", scans);
+        assert_eq!(scans[0].violations[0].function.as_deref(), Some("a_member_with_a_long_name.o"));
+        let j = judge(&scans, &d, &ivy(), &prove);
+        assert_eq!(j.remaining[0].outside, scans[0].outside);
+        assert!(j.guarded.is_empty() && j.unproven[0].reasons.contains_key("relocatable_object"), "{:?}", j.unproven);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn an_archive_that_cannot_be_scanned_is_an_error() {
+        let d = dir("badar");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.c"), "int f(void) { return 1; }\n").unwrap();
+        std::fs::write(d.join("t.txt"), "text\n").unwrap();
+        tool(&d, "cc", &["-O2", "-c", "a.c"]);
+        tool(&d, "cc", &["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o", "lto.o", "a.c"]);
+        tool(&d, "ar", &["crs", "good.a", "a.o"]);
+        tool(&d, "ar", &["crsT", "thin.a", "a.o"]);
+        tool(&d, "ar", &["crs", "text.a", "t.txt"]);
+        tool(&d, "ar", &["crs", "lto.a", "lto.o"]);
+        let mut cut = std::fs::read(d.join("good.a")).unwrap();
+        cut.truncate(cut.len() - 10);
+        std::fs::write(d.join("cut.a"), cut).unwrap();
+        assert!(crate::swarog::scan_elf(&d.join("good.a"), &ivy()).unwrap().unwrap().instructions > 0);
+        for bad in ["thin.a", "text.a", "lto.a", "cut.a"] {
+            let r = crate::swarog::scan_elf(&d.join(bad), &ivy());
+            assert!(r.is_err(), "{}: {:?}", bad, r);
+        }
+        std::fs::remove_dir_all(d).ok();
     }
 
     #[test]

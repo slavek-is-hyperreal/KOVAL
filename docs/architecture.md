@@ -78,7 +78,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   2. rate limit (per principal), validate request
                                   3. save job "queued" in SQLite, push to bounded queue
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
-                                  5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits
+                                  5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
                                   6. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
                                   7. evaluate koval.toml rules, or the default hardware rules
                                   8. vendor dependencies (Rust: bwrap on the host, crates.io only; interim, to move into a VM)
@@ -130,7 +130,7 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 An embedded SQLite database (`KOVAL_DB`):
 
 1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
-2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), selection, `cmake_args`, error text, artifact path.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), selection, `cmake_args`, the other build options of the request, error text, artifact path.
 3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
@@ -146,7 +146,7 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the fetched submodules (path, URL, commit), the `[time_travel]` test and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
 
 ---
 
@@ -171,7 +171,7 @@ Rust builds go through the same policy and scan; there a `RUSTC_WRAPPER` in the 
 
 ### Submodules
 
-`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before.
+`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
 
 ### Dry run
 

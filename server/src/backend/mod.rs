@@ -48,6 +48,17 @@ pub fn select(
     Err("No supported project found in project repository root (looked for Cargo.toml, CMakeLists.txt, meson.build, configure, Makefile)".to_string())
 }
 
+impl Detection {
+    /// Narrows the build to several named programs (`binaries` of a request).
+    pub fn select_binaries(&mut self, names: &[String], package: Option<&str>) {
+        match self {
+            // The C guest splits the list on commas; no name can hold one.
+            Detection::C(c) => c.binary = Some(names.join(",")),
+            Detection::Rust(mode) => *mode = rust::BuildMode::Binaries(names.to_vec(), package.map(str::to_string)),
+        }
+    }
+}
+
 /// Everything a backend needs to build one job.
 pub struct BuildRequest<'a> {
     /// Checked-out source tree.

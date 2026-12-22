@@ -247,6 +247,35 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
     Ok(Policy { enable, allow, on_violation, exceptions })
 }
 
+/// The `swarog` keys of a build request (validated by `options::validate`)
+/// over the project's policy. `enable` only ever adds checking.
+pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Result<(), String> {
+    let enable = match &request.enable {
+        None => None,
+        Some(schema::SwarogEnable::Bool(true)) => Some(Enable::On),
+        // `auto` does not weaken a project's `enable = true`.
+        Some(_) if policy.enable == Enable::On => Some(Enable::On),
+        Some(_) => Some(Enable::Auto),
+    };
+    if let Some(e) = enable {
+        // Without a check the project had no verdict to give: now there is one.
+        if matches!(policy.enable, Enable::Off | Enable::Scan) {
+            policy.on_violation = OnViolation::Error;
+        }
+        policy.enable = e;
+    }
+    if let Some(allow) = &request.allow {
+        if !allow.is_empty() && matches!(policy.enable, Enable::Off | Enable::Scan) {
+            return Err("swarog.allow of the request needs SWARog: add swarog.enable = \"auto\" or true".to_string());
+        }
+        let mut allow = allow.clone();
+        allow.sort();
+        allow.dedup();
+        policy.allow = allow;
+    }
+    Ok(())
+}
+
 fn parse_exceptions(raw: Vec<RawException>, today: crate::clock::Date) -> Result<Vec<Exception>, String> {
     if raw.len() > EXCEPTION_MAX_COUNT {
         return Err(exc_err(format!("at most {} entries", EXCEPTION_MAX_COUNT)));
@@ -615,6 +644,10 @@ pub struct ScanResult {
     /// `rep bsf` this way for a nonzero input, where both agree. Reported,
     /// not counted as violations (as `swarog/tools/check-isa.sh` does).
     pub tzcnt_on_non_bmi: u64,
+    /// `prefetchw` instructions of 64-bit code on a target without them:
+    /// accepted as a hint (`swarog_doctor::isa::is_prefetchw_hint` cites the
+    /// manuals), not counted as violations.
+    pub prefetchw_as_hint: u64,
     /// Bytes in executable sections that do not decode (data in code).
     pub undecodable: u64,
 }
@@ -635,7 +668,7 @@ fn is_x86_elf(b: &[u8]) -> bool {
 /// and the decoding are `swarog_doctor::code`'s, as in the doctor, so both
 /// count the same instructions. A file that cannot be read in full is an
 /// error: what was not decoded must not pass as clean.
-fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> Result<bool, String> {
+fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r: &mut ScanResult) -> Result<bool, String> {
     use iced_x86::Mnemonic;
     use swarog_doctor::{code, elf};
     let Some(e) = elf::Elf::parse(bytes) else {
@@ -692,6 +725,13 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
             r.tzcnt_on_non_bmi += 1;
             return;
         }
+        if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] {
+            use swarog_doctor::isa;
+            if isa::is_prefetchw_hint(ins, &isa::missing(ins, profile_flags), profile_flags) {
+                r.prefetchw_as_hint += 1;
+                return;
+            }
+        }
         r.outside += 1;
         text.clear();
         fmt.format(ins, &mut text);
@@ -703,8 +743,12 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
         *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
         if r.violations.len() < SCAN_LIST_MAX {
             let ip = ins.ip();
-            let idx = names.partition_point(|(a, _)| *a <= ip);
-            let function = (idx > 0).then(|| names[idx - 1].1.to_string());
+            // In a relocatable object every section starts at 0, so an
+            // address names no function: the member is named instead.
+            let function = member.map(str::to_string).or_else(|| {
+                let idx = names.partition_point(|(a, _)| *a <= ip);
+                (idx > 0).then(|| names[idx - 1].1.to_string())
+            });
             r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
         }
     });
@@ -712,6 +756,22 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
         Some(t) => Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable")),
         None => Ok(true),
     }
+}
+
+/// The name of an archive member from its header field `raw`; `long` is the
+/// name table. A BSD long name stands before the contents and is cut off them.
+fn member_name(raw: &str, long: &[u8], data: &mut &[u8]) -> String {
+    let name = if let Some(n) = raw.strip_prefix("#1/").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n <= data.len()) {
+        let (name, rest) = data.split_at(n);
+        *data = rest;
+        String::from_utf8_lossy(name).trim_end_matches('\0').to_string()
+    } else if let Some(rest) = raw.strip_prefix('/').and_then(|o| long.get(o.parse::<usize>().ok()?..)) {
+        let len = rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
+        String::from_utf8_lossy(&rest[..len]).to_string()
+    } else {
+        raw.to_string()
+    };
+    name.trim_end_matches('/').chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
 /// Scans one file against the target's probe flags. `Ok(None)` when it is
@@ -742,31 +802,77 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
     let mut x86 = false;
     match code::archive(&bytes) {
         Some(members) => {
-            for (name, data) in members.map_err(|e| format!("{}: {}", show, e))? {
-                x86 |= scan_bytes_of(data, profile_flags, &mut r).map_err(|e| format!("{}({}): {}", show, name, e))?;
+            // The table of long member names, as GNU ar writes it.
+            let mut long: &[u8] = &[];
+            for (raw, mut data) in members.map_err(|e| format!("{}: {}", show, e))? {
+                if raw == "//" {
+                    long = data;
+                }
+                if matches!(raw.as_str(), "/" | "//" | "/SYM64/" | "__.SYMDEF") {
+                    continue;
+                }
+                let name = member_name(&raw, long, &mut data);
+                if data.is_empty() {
+                    continue;
+                }
+                // A member that is not scanned is not clean: an object of
+                // another kind, or code that does not exist yet (bitcode and
+                // slim link-time-optimisation objects).
+                let lto = || format!("{}: member {} holds link-time-optimisation code, which cannot be scanned (build without LTO)", show, name);
+                if data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
+                    return Err(lto());
+                }
+                let before = r.instructions;
+                if !scan_bytes_of(data, profile_flags, Some(&name), &mut r).map_err(|e| format!("{}({}): {}", show, name, e))? {
+                    return Err(format!("{}: member {} is not an x86 object file that can be scanned", show, name));
+                }
+                if r.instructions == before && data.windows(9).any(|w| w == b".gnu.lto_") {
+                    return Err(lto());
+                }
+                x86 = true;
             }
         }
-        None => x86 = scan_bytes_of(&bytes, profile_flags, &mut r).map_err(|e| format!("{}: {}", show, e))?,
+        None => x86 = scan_bytes_of(&bytes, profile_flags, None, &mut r).map_err(|e| format!("{}: {}", show, e))?,
     }
     Ok(x86.then_some(r))
 }
 
-/// Scans every regular top-level file of the output directory.
+/// Scans every file of the output directory that the artifact may hold (see
+/// `outputs::files`); `file` is the path relative to `dir`.
 pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>, String> {
-    let mut names: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {}", dir.display(), e))?
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .map(|e| e.path())
-        .collect();
-    names.sort();
-    let mut out = Vec::new();
-    for p in names {
-        if let Some(r) = scan_elf(&p, profile_flags)? {
-            out.push(r);
+    let (out, unreadable) = scan_outputs(dir, profile_flags)?;
+    match unreadable.into_iter().next() {
+        Some((_, e)) => Err(e),
+        None => Ok(out),
+    }
+}
+
+/// The scan results and, apart from them, the static libraries that could not
+/// be scanned (file, reason): a build may go on without those (`leftout`).
+pub type Scanned = (Vec<ScanResult>, Vec<(String, String)>);
+
+/// [`scan_dir`] for a build: any other file that cannot be scanned is an error.
+pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, String> {
+    let (mut out, mut unreadable) = (Vec::new(), Vec::new());
+    for name in crate::outputs::files(dir)? {
+        match scan_elf(&dir.join(&name), profile_flags) {
+            Ok(Some(mut r)) => {
+                r.file = name;
+                out.push(r);
+            }
+            Ok(None) => {}
+            // The message names the file by its host path.
+            Err(e) if name.ends_with(".a") => unreadable.push((name, e.replace(&format!("{}/", dir.display()), ""))),
+            Err(e) => return Err(e),
         }
     }
-    Ok(out)
+    Ok((out, unreadable))
+}
+
+/// Whether an exception's glob names this scanned file: by its path in the
+/// artifact or by its file name.
+pub(crate) fn exception_names(pattern: &str, file: &str) -> bool {
+    glob_match(pattern, file) || glob_match(pattern, file.rsplit('/').next().unwrap_or(file))
 }
 
 /// A finding accepted by an exception (recorded in the job metadata).
@@ -802,7 +908,7 @@ pub fn uncovered(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<ScanResu
             }
             let allowed: BTreeSet<&str> = exceptions
                 .iter()
-                .filter(|e| glob_match(&e.file, &r.file))
+                .filter(|e| exception_names(&e.file, &r.file))
                 .flat_map(|e| e.features.iter().map(|f| f.as_str()))
                 .collect();
             if allowed.is_empty() {
@@ -827,7 +933,7 @@ pub fn uncovered(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<ScanResu
 pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<AppliedException> {
     let mut out: Vec<AppliedException> = Vec::new();
     for r in scans.iter().filter(|r| r.outside > 0) {
-        let matching: Vec<&Exception> = exceptions.iter().filter(|e| glob_match(&e.file, &r.file)).collect();
+        let matching: Vec<&Exception> = exceptions.iter().filter(|e| exception_names(&e.file, &r.file)).collect();
         let allowed: BTreeSet<&str> = matching.iter().flat_map(|e| e.features.iter().map(|f| f.as_str())).collect();
         for (key, n) in &r.by_needs {
             if !needs_covered(key, &allowed) {
@@ -855,10 +961,10 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
 /// features. (Not read from `applied_exceptions`, which credits each finding to
 /// one entry only.)
 fn exception_used(e: &Exception, exceptions: &[Exception], scans: &[ScanResult]) -> bool {
-    scans.iter().filter(|r| glob_match(&e.file, &r.file)).any(|r| {
+    scans.iter().filter(|r| exception_names(&e.file, &r.file)).any(|r| {
         let allowed: BTreeSet<&str> = exceptions
             .iter()
-            .filter(|x| glob_match(&x.file, &r.file))
+            .filter(|x| exception_names(&x.file, &r.file))
             .flat_map(|x| x.features.iter().map(|f| f.as_str()))
             .collect();
         r.by_needs.keys().any(|k| needs_covered(k, &allowed) && k.split('+').any(|f| e.features.iter().any(|x| x == f)))
@@ -1058,6 +1164,9 @@ pub struct Metadata {
     pub guarded: Vec<crate::isaguard::GuardedFile>,
     /// Instructions not proven guarded, per file (before exceptions).
     pub unproven: Vec<crate::isaguard::UnprovenFile>,
+    /// Static libraries that are not in the result (`leftout`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::leftout::LeftOut>,
     pub warnings: Vec<String>,
 }
 
@@ -1087,6 +1196,29 @@ mod tests {
         for k in keys {
             assert!(doc.contains(&format!("\"{k}\"")), "docs/koval-toml.md does not list {k}");
         }
+    }
+
+    #[test]
+    fn a_request_only_adds_checking() {
+        let request = |enable: Option<schema::SwarogEnable>, allow: &[&str]| schema::SwarogRequest {
+            enable,
+            allow: (!allow.is_empty()).then(|| allow.iter().map(|s| s.to_string()).collect()),
+        };
+        let auto = || Some(schema::SwarogEnable::Mode("auto".to_string()));
+        for toml in ["[swarog]\nenable = false\n", "[swarog]\nenable = \"scan\"\n"] {
+            let mut p = parse_policy(toml).unwrap();
+            apply_request(&mut p, &request(auto(), &[])).unwrap();
+            assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error), "{}", toml);
+            let mut p = parse_policy(toml).unwrap();
+            assert!(apply_request(&mut p, &request(None, &["fma-unfused"])).unwrap_err().contains("needs SWARog"));
+        }
+        let mut p = parse_policy("[swarog]\nenable = true\n").unwrap();
+        apply_request(&mut p, &request(auto(), &["fma-unfused", "fma-unfused"])).unwrap();
+        assert_eq!((p.enable, p.allow), (Enable::On, vec!["fma-unfused".to_string()]));
+        // The project's own `warn` stays.
+        let mut p = parse_policy("[swarog]\non_violation = \"warn\"\n").unwrap();
+        apply_request(&mut p, &request(Some(schema::SwarogEnable::Bool(true)), &[])).unwrap();
+        assert_eq!((p.enable, p.on_violation), (Enable::On, OnViolation::Warn));
     }
 
     #[test]
@@ -1286,6 +1418,66 @@ mod tests {
     }
 
     #[test]
+    fn scan_prefetchw_is_a_hint_only_on_targets_known_to_run_it() {
+        // prefetchw [rax]; the same bytes are prefetchw [eax] in 32-bit code.
+        const PREFETCHW: &[u8] = &[0x0f, 0x0d, 0x08];
+        const CORE2: &[&str] = &["sse", "sse2", "pni", "ssse3", "lm"];
+        const K8: &[&str] = &["sse", "sse2", "3dnow", "3dnowext", "lm"];
+        const BASELINE: &[&str] = &["sse", "sse2", "lm"];
+        // Core 2 or newer, and AMD's processors before it.
+        for target in [CORE2, K8, IVY] {
+            let r = scan_bytes(PREFETCHW, target);
+            assert_eq!((r.prefetchw_as_hint, r.outside), (1, 0), "{:?} {:?}", target, r);
+        }
+        // A plain x86-64 target: nothing proves it for the first Intel 64.
+        let r = scan_bytes(PREFETCHW, BASELINE);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (0, 1), "{:?}", r);
+        // Nothing else is let through with it.
+        let r = scan_bytes(&[PREFETCHW, LZCNT].concat(), IVY);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (1, 1), "{:?}", r);
+        // prefetchwt1 [rax] stays a violation.
+        let r = scan_bytes(&[0x0f, 0x0d, 0x10], IVY);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (0, 1), "{:?}", r);
+        // 32-bit code: a violation.
+        let d = std::env::temp_dir().join(format!("koval_scan32_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&d, elf32_with_code(PREFETCHW)).unwrap();
+        let flags: Vec<String> = IVY.iter().map(|s| s.to_string()).collect();
+        let r = scan_elf(&d, &flags).unwrap().unwrap();
+        std::fs::remove_file(&d).ok();
+        assert_eq!((r.instructions, r.prefetchw_as_hint, r.outside), (1, 0, 1), "{:?}", r);
+    }
+
+    /// Minimal ELF32 i386 file: one executable section, loaded by one segment.
+    fn elf32_with_code(code: &[u8]) -> Vec<u8> {
+        let mut b = vec![0u8; 52];
+        b[..4].copy_from_slice(b"\x7fELF");
+        (b[4], b[5], b[6]) = (1, 1, 1);
+        b[16] = 2; // ET_EXEC
+        b[18] = 3; // EM_386
+        b.extend_from_slice(code);
+        let phoff = b.len() as u32;
+        let size = code.len() as u32;
+        // PT_LOAD, offset, vaddr, paddr, filesz, memsz, R+X, align
+        for word in [1u32, 52, 0x1000, 0x1000, size, size, 5, 1] {
+            b.extend_from_slice(&word.to_le_bytes());
+        }
+        let shoff = b.len() as u32;
+        let mut sh = [0u8; 80];
+        // The null section, then .text: PROGBITS, ALLOC|EXECINSTR, address.
+        for (at, word) in [(44, 1u32), (48, 6), (52, 0x1000), (56, 52), (60, size)] {
+            sh[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        b.extend_from_slice(&sh);
+        b[28..32].copy_from_slice(&phoff.to_le_bytes());
+        b[32..36].copy_from_slice(&shoff.to_le_bytes());
+        b[42] = 32; // e_phentsize
+        b[44] = 1; // e_phnum
+        b[46] = 40; // e_shentsize
+        b[48] = 2; // e_shnum
+        b
+    }
+
+    #[test]
     fn scan_tzcnt_is_noted_lzcnt_is_a_violation() {
         let r = scan_bytes(&[TZCNT, LZCNT].concat(), IVY);
         assert_eq!((r.tzcnt_on_non_bmi, r.outside), (1, 1), "{:?}", r);
@@ -1313,6 +1505,11 @@ mod tests {
         e[40..48].fill(0);
         std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap_err().contains("no section headers"));
+        let mut e = elf_with_code(VPADDD_YMM);
+        e[60] = 0; // no section table (e_shnum)
+        e[61] = 0;
+        std::fs::write(&d, &e).unwrap();
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("cannot be scanned"));
         let mut e = elf_with_code(VPADDD_YMM);
         e[18] = 183; // aarch64
         std::fs::write(&d, &e).unwrap();

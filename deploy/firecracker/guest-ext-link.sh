@@ -88,17 +88,17 @@ prepare)
 libs)
     mapfile -d '' SYMS < /run/ctl/xl-symbols
     : > "$R/libs"
-    for f in "$OUT"/*; do
-        [ -f "$f" ] && [ ! -L "$f" ] || continue
+    # Programs and returned shared libraries.
+    while IFS= read -r -d '' f; do
         while IFS= read -r lib; do
             [ -f "$lib" ] || continue
             undef=$(nm -D --undefined-only -j "$lib" 2> /dev/null | sed 's/@.*//')
             for s in "${SYMS[@]}"; do
                 sym_ok "$s" || continue
-                grep -qx -- "$s" <<< "$undef" && printf '%s\t%s\t%s\n' "${f##*/}" "${lib##*/}" "$s" >> "$R/libs"
+                grep -qx -- "$s" <<< "$undef" && printf '%s\t%s\t%s\n' "${f#"$OUT"/}" "${lib##*/}" "$s" >> "$R/libs"
             done
         done < <(ldd "$f" 2> /dev/null | awk '$2 == "=>" && substr($3, 1, 1) == "/" { print $3 }')
-    done
+    done < <(find "$OUT" -name '.koval*' -prune -o -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) -print0)
     log "$(wc -l < "$R/libs") library use(s) of the rules' symbols"
     ;;
 *)

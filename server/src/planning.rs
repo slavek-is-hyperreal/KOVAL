@@ -71,7 +71,9 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
     // network. Recorded in the job metadata and in the cache key.
     let submodules = {
         let raw = read_toml(build_dir)?;
-        let cfg = crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()).map_err(Project)?;
+        let mut cfg = crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()).map_err(Project)?;
+        // The request's choice wins over `koval.toml`; the depth stays the file's.
+        cfg.submodules = job.options.submodules.unwrap_or(cfg.submodules);
         crate::submodules::fetch_submodules(build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production())
             .map_err(Project)?
     };
@@ -123,6 +125,8 @@ pub struct Plan {
     pub swarog: Option<crate::swarog::Plan>,
     pub ext_link: Option<crate::extlink::Plan>,
     pub cmake_args: Vec<String>,
+    /// Effective `configure` and `make` arguments (C/C++ only).
+    pub arguments: crate::options::Arguments,
     /// Rust flags including the PGO ones.
     pub rustflags: String,
     pub pgo_profile_sha256: Option<String>,
@@ -176,8 +180,11 @@ pub fn plan(
     let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
 
     // Detect the project and determine build mode.
-    let (backend, detection) =
+    let (backend, mut detection) =
         crate::backend::select(build_dir, job.binary.as_deref(), job.package.as_deref()).map_err(Project)?;
+    if !job.options.binaries.is_empty() {
+        detection.select_binaries(&job.options.binaries, job.package.as_deref());
+    }
     // Each backend boots its own root filesystem; the cache key below must
     // name the same image, so both use this configuration.
     let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
@@ -228,6 +235,19 @@ pub fn plan(
     // Refused host-side, before any VM starts, when the project is not built
     // with CMake (Rust, autotools, make).
     let cmake_args = resolve_cmake_args(&detection, build_dir, job.cmake_args.as_deref().unwrap_or_default()).map_err(Project)?;
+
+    // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
+    let system = match &detection {
+        Detection::C(c) => Some(c.system),
+        Detection::Rust(_) => None,
+    };
+    let arguments = crate::options::arguments(system, &raw, &job.options).map_err(Project)?;
+    // Only what changes the build and is not in another field of the key.
+    let options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() {
+        String::new()
+    } else {
+        serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries }).to_string()
+    };
 
     // Compiler flags of PGO jobs.
     let mut rustflags = build_config.rustflags.clone();
@@ -316,6 +336,7 @@ pub fn plan(
             submodules: submodules_cache.as_str(),
             time_travel: time_travel_cache.as_str(),
             swarog_ext: ext_link_cache.as_str(),
+            options: options_cache.as_str(),
         };
         crate::cache::compute_cache_key(&input)
     });
@@ -338,6 +359,7 @@ pub fn plan(
         swarog,
         ext_link,
         cmake_args,
+        arguments,
         rustflags,
         pgo_profile_sha256,
         pgo_merged,

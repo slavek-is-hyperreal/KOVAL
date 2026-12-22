@@ -247,6 +247,13 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     }
     migrate_jobs_status_check(&conn)?;
 
+    // Build options of the request (`schema::BuildOptions`), as a JSON object
+    // (NULL: none). Added after the rebuild above, which copies named columns.
+    let has_options: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs') WHERE name = 'options_json'", [], |r| r.get(0))?;
+    if has_options == 0 {
+        conn.execute("ALTER TABLE jobs ADD COLUMN options_json TEXT;", [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -617,6 +624,28 @@ pub fn get_job_cmake_args(conn: &Connection, id: &str) -> Result<Option<Vec<Stri
         .optional()?
         .flatten();
     Ok(json.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter(|v| !v.is_empty()))
+}
+
+/// Stores the build options of a job (call after `insert_job`).
+pub fn set_job_options(conn: &Connection, id: &str, options: &schema::BuildOptions) -> Result<(), rusqlite::Error> {
+    if options.is_empty() {
+        return Ok(());
+    }
+    let json = serde_json::to_string(options).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    conn.execute("UPDATE jobs SET options_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+/// The build options stored for a job; the default when it has none.
+pub fn get_job_options(conn: &Connection, id: &str) -> Result<schema::BuildOptions, rusqlite::Error> {
+    let json: Option<String> = conn
+        .query_row("SELECT options_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    match json {
+        None => Ok(Default::default()),
+        Some(j) => serde_json::from_str(&j).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))),
+    }
 }
 
 pub fn get_job_status(conn: &Connection, id: &str) -> Result<Option<JobStatus>, rusqlite::Error> {
@@ -1342,6 +1371,17 @@ mod tests {
     }
 
     #[test]
+    fn test_job_options_roundtrip() {
+        let conn = setup_mem_db();
+        let t = insert_token(&conn, "$2b$12$op", "OP", "2026-05-17T16:53:00Z").unwrap();
+        insert_job(&conn, "j1", t, "p", "r", &HardwareProfile::default(), "2026-05-17T16:53:00Z", "standard", None).unwrap();
+        assert!(get_job_options(&conn, "j1").unwrap().is_empty());
+        let options = schema::BuildOptions { make_args: vec!["A=1".into()], submodules: Some(false), ..Default::default() };
+        set_job_options(&conn, "j1", &options).unwrap();
+        assert_eq!(get_job_options(&conn, "j1").unwrap(), options);
+    }
+
+    #[test]
     fn test_job_cmake_args_roundtrip_and_migration() {
         let conn = setup_mem_db();
         let t = insert_token(&conn, "$2b$12$cm", "CM", "2026-05-17T16:53:00Z").unwrap();
@@ -1364,6 +1404,7 @@ mod tests {
         }
         let migrated = init_db(&path).unwrap();
         assert_eq!(get_job_cmake_args(&migrated, "none").unwrap(), None);
+        assert!(get_job_options(&migrated, "none").unwrap().is_empty());
         drop(migrated);
         std::fs::remove_dir_all(&dir).ok();
     }

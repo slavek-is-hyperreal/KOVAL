@@ -249,6 +249,39 @@ for f in "$EXTRACT_DIR"/*; do
     fi
 done
 
+# Libraries, headers and pkg-config files, when the project installs any: they
+# go next to the programs, into lib/, include/ and share/ of the same prefix.
+PREFIX_DIR=$(dirname "$INSTALL_DIR")
+as_user() {
+    if [ "$USE_SUDO" = "true" ]; then sudo "$@"; else "$@"; fi
+}
+HAS_LIBS=""
+for d in lib lib64 include share; do
+    [ -d "$EXTRACT_DIR/$d" ] || continue
+    HAS_LIBS="yes"
+    echo "--> Installing ${d}/ to ${PREFIX_DIR}/${d}..."
+    # pkg-config files name the build prefix /usr: point them at this one.
+    repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
+    find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
+        sed "s|=/usr/|=${repl}/|; s|=/usr\$|=${repl}|" "$pc" > "$pc.new" && mv "$pc.new" "$pc"
+    done
+    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) | while IFS= read -r f; do
+        as_user mkdir -p "$PREFIX_DIR/$(dirname "$f")"
+        # Remove first: never write through a link that is already there.
+        as_user rm -f "$PREFIX_DIR/$f"
+        as_user cp -P "$EXTRACT_DIR/$f" "$PREFIX_DIR/$f"
+    done
+done
+if [ -n "$HAS_LIBS" ]; then
+    if [ "$USE_SUDO" = "true" ]; then
+        if command -v ldconfig >/dev/null 2>&1; then sudo ldconfig || true; fi
+    else
+        echo "--> Libraries are in ${PREFIX_DIR}/lib. A program that does not find them needs:"
+        echo "  export LD_LIBRARY_PATH=\"${PREFIX_DIR}/lib\""
+        echo "  export PKG_CONFIG_PATH=\"${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/share/pkgconfig\""
+    fi
+fi
+
 # Check if INSTALL_DIR is in PATH
 if [ "$USE_SUDO" = "false" ]; then
     case ":${PATH}:" in

@@ -192,6 +192,10 @@ run_equiv() {
     "x86-64-O0|x86-64|-O0|-p4p" \
     "pentium-m-m32|pentium-m|-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H|-p4" \
     "pentium-m-m32-nat|pentium-m|-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H|native"
+  # vpternlog (all immediates, all widths) and the AVX-512 shifts by an immediate
+  group_equiv avx512logic "$HERE/avx512logic_equiv.c" "-mavx512f -mavx512bw -mavx512vl -Wall -Wno-unused-function" -skx \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|native" \
+    "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
   # Stages 2-5 add groups here, e.g.:
   #   group_equiv crc32 $HERE/crc32_equiv.c "-msse4.2" -nhm "core2|core2|-O2|-mrm" ...
 }
@@ -1002,6 +1006,13 @@ run_fp() {
   # the forms with an AVX-512 rounding operand (Rust and hand-written IR call them)
   ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fma512 "$HERE/fma512_equiv.c" "-mavx512f -Wall -Wno-unused-function" -skx \
     "core2-O2|core2|-O2|-mrm" "x86-64-O0|x86-64|-O0|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
+  # vectors of four and more pieces: every lane against a scalar computation, no oracle needed
+  local o
+  for o in O0 O2; do
+    if $CLANG -$o -c "$HERE/wide_chunks_main.c" -o "$B/wm.$o.o" && swarog_cc core2 "" -$o -Wno-override-module -c "$HERE/wide_chunks.ll" -o "$B/wc.$o.o" 2> "$B/wc.err" &&
+       $CLANG "$B/wm.$o.o" "$B/wc.$o.o" -lm -o "$B/wc.$o"; then check "fp/wide vectors in pieces core2-$o" "$B/wc.$o"
+    else bad "fp/wide vectors in pieces core2-$o" "$(head -c 300 "$B/wc.err")"; fi
+  done
   # rounding to an integer and half <-> float under 8 MXCSR settings (RC, DAZ, FTZ)
   group_equiv round "$HERE/round_equiv.c" "-mavx -mf16c -Wall -Wno-unused-function" -hsw \
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "core2-native|core2|-O2|native" \

@@ -9,6 +9,7 @@
 #  36-41. rounding and half conversions
 #  50-53. f32 FMA fast path, permd/permps on AVX
 #  70, 71. pshufb and vpermd without a data-dependent address
+#  90-92. vpternlog and the AVX-512 shifts by an immediate
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 #  60-62. the loop-free clmul helper (hole mask, high-half reversal, Karatsuba)
@@ -368,7 +369,36 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
     else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
   done
-else echo "== mutations 19-30, 36-41, 50-53, 70, 71 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+  # AVX-512 logic and shifts, lowered for core2 and run natively against SDE Skylake-X
+  AFE="-mavx512f -mavx512bw -mavx512vl -w"
+  $CLANG -O2 $AFE "$HERE/avx512logic_equiv.c" -o lg.oracle &&
+  prlimit --core=0 "$SDE" -skx -- ./lg.oracle > lg.oracle.out 2>/dev/null
+  $CLANG -O2 $AFE -S -emit-llvm "$HERE/avx512logic_equiv.c" -o lg.ll
+  mutate_logic() { # <plugin> [opt flags...]
+    local p=$1; shift
+    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$p" -passes=swarog-lower "$@" lg.ll -o lg.bc 2> lg.err &&
+    $CLANG -O2 -march=core2 lg.bc -o lg.bin 2>> lg.err || return 2
+    prlimit --core=0 ./lg.bin > lg.out 2>/dev/null
+    DIFFS=$(diff lg.oracle.out lg.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s lg.out ] && [ -z "$DIFFS" ] && cmp -s lg.oracle.out lg.out
+  }
+  expect_logic() { # <number> <text> <exact differing tests> <plugin> [opt flags...]
+    local n=$1 text=$2 want=$3; shift 3
+    echo "== mutation $n: $text"
+    if mutate_logic "$@"; then echo "MUTATION NOT DETECTED"; fail=1
+    elif [ "$DIFFS" = "$want" ]; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  }
+  if mutate_logic "$PLUGIN"; then echo "avx512 logic control: core2 lowering equals the oracle (ok)"; else echo "avx512 logic control FAILED: $DIFFS"; fail=1; fi
+  expect_logic 90 "pternlog with operands b and c exchanged" \
+    "ternlog_d128 ternlog_d256 ternlog_d512 ternlog_q128 ternlog_q256 ternlog_q512 " "$PLUGIN" -swarog-debug-logic-mutation=1
+  if build_mutant rules91 rules/avx512.automagicon '/"id": "avx512.psrli"/,/"oracle"/s/"shift": "lshr"/"shift": "ashr"/'; then
+    expect_logic 91 "psrli of dwords and qwords shifts in the sign (rule argument)" "psrli_d512 psrli_q512 " "$MUTANT"
+  fi
+  if build_mutant rules92 rules/avx512.automagicon '/"id": "avx512vl.psrai.q"/,/"oracle"/s/"shift": "ashr"/"shift": "lshr"/'; then
+    expect_logic 92 "128 and 256-bit psraiq shifts in zeros (rule argument)" "psrai_q256 psrai_q128 " "$MUTANT"
+  fi
+else echo "== mutations 19-30, 36-41, 50-53, 70, 71, 90-92 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }
@@ -429,6 +459,12 @@ n=$(two_calls); if [ "$n" = 2 ]; then echo "control: two rdrand are two calls (o
 n=$(two_calls -swarog-debug-runtime-mutation=1); if [ "$n" = 1 ]; then echo "detected (80, calls merged)"; else echo "MUTATION NOT DETECTED (80): $n calls"; fail=1; fi
 if rt_build -swarog-debug-runtime-mutation=2 && ! ./rtm.bin blocked > rtm.out; then echo "detected (81, failure reported as success): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (81)"; fail=1; fi
 if rt_build -swarog-debug-runtime-mutation=3 && ! grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "detected (82, node number at bit 8)"; else echo "MUTATION NOT DETECTED (82)"; fail=1; fi
+
+echo "== mutation 83: a lowering that makes invalid IR must stop clang, which does not verify"
+wide() { SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin="$PLUGIN" -O2 -Wno-override-module "$@" -c "$HERE/wide_chunks.ll" -o wide.o 2> wide.err; }
+if wide; then echo "control: wide vectors build (ok)"; else echo "control FAILED: $(head -1 wide.err)"; fail=1; fi
+if ! wide -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-join-mask && grep -q 'the lowered module is not valid IR' wide.err; then echo "detected (83): $(head -1 wide.err)"
+else echo "MUTATION NOT DETECTED (83)"; fail=1; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

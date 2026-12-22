@@ -24,6 +24,52 @@ pub struct JobRequest {
     /// projects, after those of `koval.toml` `[c] cmake_args`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmake_args: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub options: BuildOptions,
+}
+
+/// What an upstream project without a `koval.toml` may need, sent with the
+/// request. The fields are top-level members of the request body.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct BuildOptions {
+    /// Arguments of `./configure`, after `koval.toml` `[c] configure_args`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub configure_args: Vec<String>,
+    /// Variables and goals of `make`, after `koval.toml` `[c] make_args`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub make_args: Vec<String>,
+    /// Fetch git submodules (or not), whatever `koval.toml` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodules: Option<bool>,
+    /// The programs to return (instead of the single `binary`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub binaries: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarog: Option<SwarogRequest>,
+}
+
+impl BuildOptions {
+    pub fn is_empty(&self) -> bool {
+        *self == BuildOptions::default()
+    }
+}
+
+/// The `[swarog]` keys a request may set.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SwarogRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable: Option<SwarogEnable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
+}
+
+/// `true`, `false` or a mode name, as in `koval.toml`.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum SwarogEnable {
+    Bool(bool),
+    Mode(String),
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -314,6 +360,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
 
         let serialized = serde_json::to_string(&request).expect("Failed to serialize JobRequest");
@@ -357,6 +404,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"binary\""));
@@ -371,6 +419,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"binary\":\"server\""));
@@ -427,6 +476,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"package\""));
@@ -441,6 +491,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"package\":\"server\""));
@@ -470,6 +521,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_both_none = serde_json::to_string(&req_both_none).unwrap();
         assert!(!serialized_both_none.contains("\"binary\""));
@@ -511,6 +563,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"target\""));
@@ -525,6 +578,7 @@ mod tests {
             target: Some("aarch64-unknown-linux-gnu".to_string()),
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"target\":\"aarch64-unknown-linux-gnu\""));
@@ -698,6 +752,7 @@ mod tests {
             target: None,
             pgo_phase: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_none = serde_json::to_string(&req_none).unwrap();
         assert!(!serialized_none.contains("\"pgo_phase\""));
@@ -712,6 +767,7 @@ mod tests {
             target: None,
             pgo_phase: Some("instrument".to_string()),
             cmake_args: None,
+            options: Default::default(),
         };
         let serialized_some = serde_json::to_string(&req_some).unwrap();
         assert!(serialized_some.contains("\"pgo_phase\":\"instrument\""));
@@ -754,6 +810,20 @@ mod tests {
         }"#;
         let deserialized: JobStatus = serde_json::from_str(old_status_json).unwrap();
         assert_eq!(deserialized.job_type, "standard");
+    }
+
+    #[test]
+    fn test_build_options_are_top_level_members_of_the_request() {
+        let options = BuildOptions {
+            make_args: vec!["TARGET=X".to_string()],
+            submodules: Some(false),
+            swarog: Some(SwarogRequest { enable: Some(SwarogEnable::Bool(true)), allow: None }),
+            ..Default::default()
+        };
+        let body = serde_json::to_value(&options).unwrap();
+        assert_eq!(body, serde_json::json!({ "make_args": ["TARGET=X"], "submodules": false, "swarog": { "enable": true } }));
+        assert_eq!(serde_json::from_value::<BuildOptions>(body).unwrap(), options);
+        assert_eq!(serde_json::to_string(&BuildOptions::default()).unwrap(), "{}");
     }
 
     #[test]
