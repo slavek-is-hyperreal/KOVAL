@@ -29,3 +29,11 @@ swarog/helpers/src/clmul.rs from src/hash/ghash_ctmul64.c and ghash_ctmul.c
   ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+Intel X86 Encoder Decoder (XED): derived data in swarog/matrix/x86/inventory.json (instruction
+class, ISA set, extension, category, CPUID bit and chip names, read from the data files by
+swarog/tools/x86matrix/xed_inventory.py). No XED source code is in this repository.
+  Licence: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+  Source: https://github.com/intelxed/xed, tag v2026.11.29,
+  commit 65b44abb914477fa25fbe78f0dcc6abd4d6586f1
+  Copyright (c) Intel Corporation
