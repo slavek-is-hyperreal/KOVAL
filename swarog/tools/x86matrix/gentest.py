@@ -625,11 +625,13 @@ NOT_CPUID = {"64bit", "cmov", "cx8", "fxsr", "idivq-to-divl", "macrofusion", "mm
              "fast-shld-rotate", "no-bypass-delay-mov", "crc32", "rdtscp", "fsgsbase"}
 
 
-def known_entry(known, rung, name, result):
+def known_entry(known, rung, name, result, case=None):
     """The entry of the known list (by "name" or by a "match" expression) that covers a difference."""
     for e in known:
         if rung in e["rungs"] and result in e["results"] and (
                 e.get("name") == name or ("match" in e and re.search(e["match"], name))):
+            if e.get("nan_only") and not (case or {}).get("nan_only"):
+                continue  # listed for NaN payloads only: a wrong value is not excused
             return e
     return None
 
@@ -716,7 +718,7 @@ def main():
         # LLVM legalises generic IR for the default FP environment: listed, but not a failure
         fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "generic"}
         for n in sorted(bad):
-            entry = known_entry(known, rung, n, rows[n]["r"])
+            entry = known_entry(known, rung, n, rows[n]["r"], rows[n].get("case"))
             tag = "KNOWN-MISMATCH" if entry else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
             failed |= not entry and n not in fpenv
             row = rows[n]

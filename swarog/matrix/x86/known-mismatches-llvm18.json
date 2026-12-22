@@ -2,13 +2,13 @@
  "format": "swarog-x86-known", "version": 0,
  "mismatches": [
   {"match": "_f(n)?m(add|sub|addsub|subadd)(_round)?_(pd|sd)$", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: the f64 FMA lowering rounds to nearest even and does not model MXCSR (docs/fixes-2026-12.md)"},
-  {"match": "^_mm(256)?_dp_p[sd]$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: NaN payloads are outside the exactness claim of the dpps/dppd lowering (README.md)"},
-  {"match": "^_mm(_mask|_maskz)?_(add|mul)_ph$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): FP16 arithmetic through float picks another NaN payload than the native instruction"},
+  {"match": "^_mm(256)?_dp_p[sd]$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: NaN payloads are outside the exactness claim of the dpps/dppd lowering (README.md)", "nan_only": true},
+  {"match": "^_mm(_mask|_maskz)?_(add|mul)_ph$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): FP16 arithmetic through float picks another NaN payload than the native instruction", "nan_only": true},
   {"name": "_mm_cvtps_ph", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): vcvtps2ph with a directed rounding immediate ignores MXCSR.DAZ"},
   {"name": "_mm256_cvtps_ph", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): vcvtps2ph with a directed rounding immediate ignores MXCSR.DAZ"},
   {"match": "^_mm(256)?(_mask|_maskz)?_cvt(epu32_ph|u32_sh)$", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): unsigned 32-bit to half gives -0 for 0 under round-down"},
-  {"match": "^_mm(256|512)?(_mask|_maskz)?_(add|mul)_(ps|pd|ss|sd)$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "generic IR, not a SWARog rule: LLVM's legalisation gives another NaN payload than the native instruction"},
-  {"match": "^_mm(256|512)?(_mask)?_reduce_(add|mul)_(ps|pd|ph)$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "generic IR: unordered reduction, the order of operations decides the NaN payload"},
+  {"match": "^_mm(256|512)?(_mask|_maskz)?_(add|mul)_(ps|pd|ss|sd)$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "generic IR, not a SWARog rule: LLVM's legalisation gives another NaN payload than the native instruction", "nan_only": true},
+  {"match": "^_mm(256|512)?(_mask)?_reduce_(add|mul)_(ps|pd|ph)$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "generic IR: unordered reduction, the order of operations decides the NaN payload", "nan_only": true},
   {"match": "^_mm(256|512)?(_mask)?_reduce_min_ph$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "generic IR: the reduction gives -infinity where the native sequence gives a NaN, for inputs with NaNs"}
  ]
 }

@@ -16,7 +16,7 @@ set; its state comes from the intrinsics for which LLVM selects it.
 | refused | A rule forbids it: the build fails. |
 | not covered | No lowering: the build fails. |
 | n/a | Cannot be written for this rung (64-bit forms on a 32-bit CPU). |
-| crash | The pass itself crashes: a bug, the build fails without a diagnostic. |
+| crash | The pass is broken on the call: `opt`, which verifies, aborts on its output. A bug. Under `clang -fpass-plugin`, which does not verify, the build may still succeed, **with wrong results** ([stage5-generator.md](stage5-generator.md), findings). |
 
 **Accepted is not the same as correct.** The tables of states say what the build does. Equality of
 results is in the section "Tested", and only there.
@@ -890,6 +890,7 @@ Intrinsics that the pass rewrites (`lowered`, `helper`) or LLVM legalises (`gene
 generated inputs (samples), not for all inputs. `mismatch-mxcsr`: equal under the default MXCSR, different
 under another rounding or denormal mode; for `generic` rows LLVM assumes the default mode, so such a
 difference is not a SWARog rule. `not run` is what is claimed and was not tested.
+Intrinsics in the state `crash` are not claimed and are not in these counts.
 
 LLVM 18 (lowered and helper intrinsics on core2, pentium-m-m32 and ivybridge, and those LLVM legalises from generic IR (generic) on core2 only; references on the host or SDE -dmr at -O2 and -O0):
 

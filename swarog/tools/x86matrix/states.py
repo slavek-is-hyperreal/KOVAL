@@ -17,7 +17,8 @@ removed), and compiled by llc for the rung's CPU. The states:
   refused      a rule forbids lowering
   not-covered  no lowering exists (or llc cannot compile the result)
   n/a          clang cannot compile the call for this rung (64-bit forms on a 32-bit CPU)
-  crash        the pass itself crashes on the call (a bug: the build fails without a diagnostic)
+  crash        opt aborts in or after the pass (assertion, or its verifier on invalid IR): a bug. This is
+               opt's view; clang -fpass-plugin does not verify and may build a wrong program
 
 "Accepted by the pass and by llc" is not a proof of equal results: see the test generator.
 """

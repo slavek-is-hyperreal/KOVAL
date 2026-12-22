@@ -94,16 +94,44 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 
 | What | Where | Reproducer |
 |---|---|---|
-| The pass crashes: `llvm.fma` on FP16 (`_mm_fmadd_ph` and the family) | targets without FMA (core2, x86-64, Ivy Bridge, Pentium M) | R1 |
-| The pass emits invalid IR for a 16-wide `fpext` from half (`_mm512_mask_cvtph_ps` family) | targets below AVX-512 without F16C | R2 |
+| **Silent wrong results: `inChunks` builds invalid shuffles with four or more chunks** (LLVM 18, 19, 23) | 16-wide or wider half and float, 8-wide double: half conversions and arithmetic, rounding. Targets where these are lowered (wrong values seen on core2 without F16C) | R5 |
+| `llvm.fma` on FP16 (`_mm_fmadd_ph` and the family): the pass emits a call with `half` arguments to a `double` helper; `clang` then stops with "Cannot select" (hand programs with a runtime mask and without one, LLVM 18, 19, 23) | targets without FMA or AVX512-FP16 (core2, Ivy Bridge seen) | R1 |
+| Invalid IR for a 16-wide `fpext` from half (`_mm512_mask_cvtph_ps` family): the same bug as the first row | targets without F16C | R2 |
 | `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23) | targets without F16C | R3 |
 | Unsigned 32-bit to half gives -0 for 0 under round-down | targets without AVX512-FP16 | R4 |
 | FP16 add and multiply: another NaN payload than native | targets without AVX512-FP16 | the `case` of `_mm_mul_ph` in `tested-llvm18.json` |
 | FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |
 | `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
 
-The two crashes also happen with a Release build of the plugin (checked for R1: invalid IR, the
-backend stops with "Cannot select"; for R2: the backend crashes). Neither produced a program.
+**The invalid-IR bug does not stop a build.** `opt` verifies the module and aborts, which is why the states say
+`crash`; `clang -fpass-plugin` does not verify here and compiles the invalid IR. In R5 the program builds without a
+message and lanes 24 to 31 are wrong, with a Release build of the plugin (as the C guest image builds it) on LLVM 18,
+19 and 23. `llvm.floor.v16f32` and `llvm.floor.v8f64` give the same invalid IR; in the one sample run their values
+were right, which is luck. Intrinsics in the state `crash` were left out of the result runs.
+
+The cause is in `inChunks` (`lib/SWARogLower.cpp`): the loop that joins the chunks reads `nelts(Parts[0])` for the
+mask length after it has replaced `Parts[0]` with a joined vector. With `nelts(Parts[2 * I])` instead (tried on a copy,
+not on this branch) R2 and R5 and the two `floor` calls are correct. R1 is a different bug and stays.
+
+R5, `-mavx512fp16 -mavx512vl`, lowered for core2; native lanes 24..31 are `4400 4420 ... 44e0`, lowered prints
+`4300 4340 4380 43c0` twice:
+
+```c
+#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+__attribute__((noinline, target("avx512fp16,avx512vl"))) void f(const unsigned char *a, const unsigned char *b,
+                                                                unsigned char *o) {
+  __m512h x, y; memcpy(&x, a, 64); memcpy(&y, b, 64);
+  __m512h r = _mm512_add_ph(x, y); memcpy(o, &r, 64);
+}
+int main(void) {
+  unsigned short a[32], b[32], o[32];
+  for (int i = 0; i < 32; i++) { a[i] = 0x3c00 + i * 0x40; b[i] = 0x3c00; }
+  f((const unsigned char *)a, (const unsigned char *)b, (unsigned char *)o);
+  for (int i = 0; i < 32; i++) printf("%04x%c", o[i], i % 16 == 15 ? '\n' : ' ');
+}
+```
 
 The f64 FMA family differs under every non-default MXCSR mode (the documented limit of the exact
 lowering); f32 FMA does not. `dpps`/`dppd` differ in NaN payloads (documented).
@@ -218,6 +246,13 @@ result of a correct program; an output comparison cannot see them and they are n
 
 ## Not verified
 
+- **Masked macro intrinsics.** 848 `_mask`/`_maskz`/`_mask3` intrinsics that are macros have their mask in the
+  catalogue as an immediate: the generator only ever passes constant masks, and for masks of 16 lanes and more only
+  values up to 255, so the upper lanes are never selected. Their results and states are weaker than the rest.
+  A constant mask of 0 also lets the compiler drop the operation, which is why some of the `crash` calls build.
+- The values of the other programs that build although their state is `crash` were not compared (R1 and R5 are the
+  hand checks).
+- The `swarog-mutation` ctest was not run on this branch.
 - Results exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states; their generated tests run only as
   the fast subset of `swarog-x86`, against the LLVM 18 known list.
 - Generic-IR intrinsics were compared on core2 only, not on Pentium M or Ivy Bridge.
