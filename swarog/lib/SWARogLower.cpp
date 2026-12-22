@@ -3335,7 +3335,9 @@ const Rule *genericRule(const Instruction &I, const TargetInfo &T, bool HadFMA, 
     return R && T.has("sse2") && Had(R->Feature) && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
   }
   auto *CI = dyn_cast<CallInst>(&I);
-  if (!CI || !CI->getCalledFunction())
+  // x86 names are decided by their full name (an overloaded one, such as
+  // mask.compress.v4f32, must not be judged by the rule of its base name)
+  if (!CI || !CI->getCalledFunction() || CI->getCalledFunction()->getName().starts_with("llvm.x86."))
     return nullptr;
   Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
   const Rule *R = ID == Intrinsic::not_intrinsic ? nullptr : classify(Intrinsic::getBaseName(ID));
@@ -3767,7 +3769,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return false;
     };
     for (const Rule &R : ExactRules)
-      if (!Used.count(&R) && !Generic.count(R.Match) && !StringRef(R.Match).ends_with(".half"))
+      if (!Used.count(&R) && !Generic.count(R.Match) && !Overload(R.Match) && !StringRef(R.Match).ends_with(".half"))
         errs() << "swarog-classes: table key matches no LLVM intrinsic: " << R.Match << "\n";
     for (const Rule &R : PrefixRules)
       if (!Used.count(&R) && !Overload(R.Match))

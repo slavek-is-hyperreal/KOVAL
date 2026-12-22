@@ -81,6 +81,20 @@ FUNCTIONS.update({
 })
 FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
                   lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
+# stage 5B, package wide512 (lib/lower/wide512.inc)
+FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
+  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
+_W5SAT = {"trunc": "W5Sat::Trunc", "signed": "W5Sat::Signed", "unsigned": "W5Sat::Unsigned"}
+FUNCTIONS.update({
+    "lowerW5Pack": {"saturation": UNSIGNED},
+    "lowerW5Madd": {"op": {"ubsw": "W5Madd::UbSw", "wd": "W5Madd::Wd"}},
+    "lowerW5Mulh": {"op": {"hrs": "W5Mulh::Hrs", "h": "W5Mulh::H", "hu": "W5Mulh::Hu"}},
+    "lowerW5Vshift": {"shift": SHIFT},
+    "lowerW5Xshift": {"shift": SHIFT},
+    "lowerW5Pmov": {"saturation": _W5SAT},
+    "lowerW5PmovMem": {"saturation": _W5SAT},
+    "lowerW5Ktest": {"flag": {"z": "false", "c": "true"}},
+})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
