@@ -316,6 +316,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
    and `.S` files are out of reach (see Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
+   **5A (matrix and test generator, no new lowering) is on the branch `swarog-stage5a`**
+   (2026-12-22), not merged and not deployed: `swarog/docs/stage5-matrix.md` (generated) and
+   `swarog/docs/stage5-generator.md`. Stage 5B (lowerings) starts from the bugs it found.
 
 
 Verification additions (2026-12-18):
