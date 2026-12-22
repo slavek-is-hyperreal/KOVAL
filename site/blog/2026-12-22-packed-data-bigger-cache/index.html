@@ -26,7 +26,7 @@
 <main>
 <p class="crumbs"><a href="/blog/">Dev blog</a></p>
 <h1>Packed data as a bigger cache: what the measurement said</h1>
-<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22T08:06:00+01:00">22 December 2026, 08:06</time></p>
 <article class="post-body">
 <p>Many programs keep small numbers in 32-bit integers. Stored in 8, 10 or 16 bits, plus a common base for each block of 1024 values, two to four times as many of them fit in the same cache. The question was whether this makes computation faster. This is an experiment: KOVAL and SWARog contain no code for it. The idea itself is old; database research described it in 2006, and projects such as FastLanes have measured it since.</p>
 <h2>Setup</h2>
