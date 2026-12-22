@@ -454,6 +454,7 @@ def main():
     ap.add_argument("--all-states", action="store_true", help="also intrinsics that are native on the rung")
     ap.add_argument("--states")
     ap.add_argument("--catalog")
+    ap.add_argument("--shard", help="I/N: every Nth intrinsic from the Ith (to split a long run)")
     ap.add_argument("--opt", type=int, default=2)
     ap.add_argument("--jobs", type=int, default=common.jobs())
     ap.add_argument("--result")
@@ -478,6 +479,11 @@ def main():
             continue
         a.rung_features[rung] = support.list_cells(tools["opt"], a.plugin, cpu, bits)[0]
         names, skipped = select(cat, states, rung, a.only)
+        if a.shard:
+            i, n = map(int, a.shard.split("/"))
+            names = names[i::n]
+            if i:
+                skipped = {}
         rows = run_rung(a, tools, cat, rung, names, a.work)
         for n, why in skipped.items():
             rows[n] = {"r": "unsupported", "why": why}

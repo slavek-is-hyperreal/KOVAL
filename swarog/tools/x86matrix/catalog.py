@@ -82,6 +82,29 @@ def cast_before(text, pos):
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else None
 
 
+def forwarded_type(exp, pos, functions):
+    """The parameter type of the function call that the token at pos is a direct argument of."""
+    depth, arg = 0, 0
+    for k in range(pos - 1, -1, -1):
+        c = exp[k]
+        if c in ")]":
+            depth += 1
+        elif c in "([":
+            if depth:
+                depth -= 1
+                continue
+            m = re.search(r"(_\w+)\s*$", exp[:k])
+            if m and m.group(1) in functions:
+                params = functions[m.group(1)]["params"]
+                return params[arg]["type"] if arg < len(params) else None
+            if m or exp[k + 1:pos].strip(" ("):
+                return None
+            arg = 0  # a plain parenthesis around the argument
+        elif c == "," and not depth:
+            arg += 1
+    return None
+
+
 def macro_entries(clang, work, functions):
     macros = macros_of(clang, work)
     src = os.path.join(work, "exp.c")
@@ -103,6 +126,9 @@ def macro_entries(clang, work, functions):
         for i in range(len(macros[name][0])):
             types = [cast_before(exp, m.start()) for m in re.finditer(r"__P%d\b" % i, exp)]
             types = [t for t in types if t]
+            if not types:
+                types = [t for t in (forwarded_type(exp, m.start(), functions)
+                                     for m in re.finditer(r"__P%d\b" % i, exp)) if t]
             params.append({"type": types[0] if types else None})
         out[name] = {"name": name, "macro": True, "ret": None, "params": params}
     return out
@@ -122,14 +148,14 @@ def compile_lines(clang, work, lines, args=("-fsyntax-only",), name="probe.c"):
     return {line - base: msgs for line, msgs in errs.items()}
 
 
-def probe_line(k, e, imms, features):
+def probe_line(k, e, imms, features, fill=0):
     n = sum(p["kind"] == "imm" for p in e["params"])
-    imms = list(imms) + [0] * (n - len(imms))
+    imms = list(imms) + [fill] * (n - len(imms))
     return common.wrapper("p%d" % k, e, imms, features, qualifier="")
 
 
 # complaints about the value of an immediate, not about the call
-IMM_VALUE = re.compile(r"outside the valid range|invalid rounding|must be a multiple|invalid scale|must be (a )?power")
+IMM_VALUE = re.compile(r"outside the valid range|invalid rounding|must be a multiple|invalid scale|scale argument must|must be (a )?power")
 
 
 def precompiled(clang, work, m32=False):
@@ -193,11 +219,17 @@ def adjust(e, msgs):
 
 def classify_one(clang, pch, e):
     """None, or why the intrinsic cannot be called."""
+    fills = [0, 4, 1, 8]
     for _ in range(20):
-        msgs = compile_one(clang, pch, probe_line(0, e, [], e["features"]))
+        msgs = compile_one(clang, pch, probe_line(0, e, [], e["features"], fills[0]))
         real = [m for m in msgs if not IMM_VALUE.search(m)]
         if not real:
-            return None  # clean, or only the placeholder value of an immediate is wrong
+            # only the placeholder value of an immediate is wrong: another one lets the other
+            # errors (a void result) show
+            if msgs and len(fills) > 1:
+                fills.pop(0)
+                continue
+            return None
         if not adjust(e, real):
             return real[0]
     return "classification did not converge: %s" % real[0]
@@ -228,15 +260,20 @@ def immediates(clang, work, entries):
     imm_names = sorted(n for n, e in entries.items() if any(p["kind"] == "imm" for p in e["params"]))
     jobs = [(n, i) for n in imm_names for i in range(sum(p["kind"] == "imm" for p in entries[n]["params"]))]
     base = {n: [0] * sum(p["kind"] == "imm" for p in entries[n]["params"]) for n in imm_names}
-    # candidates for the value of the other immediates while one is probed: clang rejects 0 for
-    # some (scale, rounding)
-    for fallback in (4, 8, 1):
-        lines = [probe_line(k, entries[n], base[n], entries[n]["features"]) for k, n in enumerate(imm_names)]
-        bad = compile_lines(clang, work, lines)
-        if not bad:
+    # the values of the other immediates while one is probed: clang rejects 0 for some (rounding,
+    # scale, two tile numbers), so a few combinations are tried
+    tries = {n: list(itertools.product((0, 4, 8, 1, 2), repeat=len(base[n]))) for n in imm_names}
+    left = list(imm_names)
+    for round_ in range(125):
+        left = [n for n in left if round_ < len(tries[n])]
+        if not left:
             break
-        for k in bad:
-            base[imm_names[k]] = [fallback] * len(base[imm_names[k]])
+        lines = [probe_line(k, entries[n], tries[n][round_], entries[n]["features"]) for k, n in enumerate(left)]
+        bad = compile_lines(clang, work, lines)
+        for k, n in enumerate(left):
+            if k not in bad:
+                base[n] = list(tries[n][round_])
+        left = [n for k, n in enumerate(left) if k in bad]
     values = {}
     lines, keys = [], []
     for n, i in jobs:
@@ -245,11 +282,15 @@ def immediates(clang, work, entries):
             imms[i] = v
             keys.append((n, i, v))
             lines.append(probe_line(len(lines), entries[n], imms, entries[n]["features"]))
-    for start in range(0, len(lines), 20000):
-        errs = compile_lines(clang, work, lines[start:start + 20000])
-        for k, key in enumerate(keys[start:start + 20000]):
-            if k not in errs:
-                values.setdefault(key[:2], []).append(key[2])
+    def accepted(start):
+        errs = compile_lines(clang, work, lines[start:start + 5000], name="probe%d.c" % start)
+        return [(key, k not in errs) for k, key in enumerate(keys[start:start + 5000])]
+
+    with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
+        for part in pool.map(accepted, range(0, len(lines), 5000)):
+            for key, ok in part:
+                if ok:
+                    values.setdefault(key[:2], []).append(key[2])
     failed = {}
     for n in imm_names:
         lists = [values.get((n, i), []) for i in range(len(base[n]))]
