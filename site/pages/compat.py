@@ -60,13 +60,13 @@ LEGEND = [
     ("<b>Built in</b>: the CPU has the instruction.", "<b>Ma sam</b>: procesor zna tę instrukcję."),
     ("<b>Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.",
      "<b>Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
-    ("<b>Differs in rare cases</b>: the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
-     "<b>W rzadkich przypadkach inny wynik</b>: może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
-    ("<b>Result not compared</b>: the program builds, but there was nothing reliable to compare with.",
-     "<b>Wyniku nie porównano</b>: program się buduje, ale nie było z czym pewnie porównać."),
+    ("<b>Almost</b>: it works, but the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
+     "<b>Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
+    ("<b>Builds</b>: the program builds, but the result has not been compared reliably yet.",
+     "<b>Buduje się</b>: program się buduje, ale wyniku jeszcze pewnie nie porównano."),
     ("<b>On request</b>: only when the project asks for it.", "<b>Na życzenie</b>: tylko gdy projekt o to poprosi."),
-    ("<b>Not yet</b> and <b>refused</b>: the build stops with a message that names the function.",
-     "<b>Jeszcze nie</b> i <b>odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji."),
+    ("<b>Not yet</b> and <b>refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
+     "<b>Jeszcze nie</b> i <b>odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
 ]
 
 
@@ -108,8 +108,8 @@ def main():
             "<h2>%s</h2>" % t("Languages", "Języki"), table(["", "Rust", "C", "C++"], lang),
             "<h2>%s</h2>" % t("x86 instructions, for all three languages", "Instrukcje x86, wspólnie dla trzech języków"),
             "<p>%s</p>" % t(
-                "Every x86 function a C or C++ program can call from the compiler's headers, sorted by the instructions it needs; Rust has most of them under the same names. Open a group, then a feature, to see the full list. The columns are the CPU the program should run on, and the percentage says how many of the functions a program can use there.",
-                "Każda funkcja x86, którą program w C lub C++ może wywołać z nagłówków kompilatora, ułożona według potrzebnych instrukcji. Rust ma większość z nich pod tymi samymi nazwami. Rozwiń grupę, a potem rozszerzenie, żeby zobaczyć pełną listę. Kolumny to procesor, na którym program ma działać, a procent mówi, ilu z tych funkcji można tam użyć."),
+                "Every x86 function a C or C++ program can call from the compiler's headers, sorted by the instructions it needs; Rust has most of them under the same names. Open a group, then a feature, to see every function with its state on each CPU. The columns are the CPU the program should run on, and the percentage says how many of the functions a program can use there.",
+                "Każda funkcja x86, którą program w C lub C++ może wywołać z nagłówków kompilatora, ułożona według potrzebnych instrukcji. Rust ma większość z nich pod tymi samymi nazwami. Rozwiń grupę, a potem rozszerzenie, żeby zobaczyć każdą funkcję i jej stan na każdym procesorze. Kolumny to procesor, na którym program ma działać, a procent mówi, ilu z tych funkcji można tam użyć."),
             "<ul>%s</ul>" % "".join("<li>%s</li>" % t(*x) for x in LEGEND),
             x86map.render(DATA, l),
             '<p class="dim">%s</p>' % t(

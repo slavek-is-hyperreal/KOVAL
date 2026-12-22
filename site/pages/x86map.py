@@ -54,12 +54,12 @@ def feature_of(feats):
 STATES = {
     "own": ("own", "built in", "ma sam"),
     "ok": ("ok", "works", "działa"),
-    "diff": ("part", "works, differs in rare cases", "działa, w rzadkich przypadkach inny wynik"),
-    "unt": ("part", "builds, result not compared", "buduje się, wyniku nie porównano"),
+    "diff": ("part", "almost", "prawie"),
+    "unt": ("part", "builds", "buduje się"),
     "opt": ("part", "on request", "na życzenie"),
     "no": ("no", "not yet", "jeszcze nie"),
     "never": ("no", "refused", "odmowa"),
-    "na": ("own", "does not exist here", "tu nie istnieje"),
+    "na": ("own", "–", "–"),
 }
 WORKS = ("own", "ok", "diff", "unt")
 
@@ -120,12 +120,11 @@ def render(data, l):
         for sub, vectors in parts:
             if len(parts) > 1:
                 out += ['<details class="sub">', row(sub, vectors, l)]
-            for v, names in vectors:
-                same = len(set(v)) == 1
-                out.append('<div class="same"><p>%s</p>' % (
-                    '<b class="mark mark-%s">%s</b>' % (STATES[v[0]][0], (("on all five: ", "na wszystkich pięciu: ")[l]) + STATES[v[0]][1 + l]) if same else
-                    " · ".join('%s: <b class="mark mark-%s">%s</b>' % (RUNGS[i][1][l], STATES[s][0], STATES[s][1 + l]) for i, s in enumerate(v))))
-                out.append('<p class="names">%s</p></div>' % " ".join("<code>%s</code>" % html.escape(n) for n in sorted(names)))
+            # one row per function, one column per processor
+            rows = sorted((n, v) for v, names in vectors for n in names)
+            out.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % r[1][l] for r in RUNGS))
+            out += ["<p><code>%s</code>%s</p>" % (html.escape(n), "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], STATES[x][1 + l]) for x in v)) for n, v in rows]
+            out.append("</div>")
             if len(parts) > 1:
                 out.append("</details>")
         out.append("</details>")
