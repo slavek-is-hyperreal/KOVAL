@@ -81,8 +81,85 @@ rule, or LLVM's legalisation of generic IR) and whether every differing element 
 sides (`nan_only`).
 
 A mismatch prints the first differing case (operands, lowered and native result). Known ones are listed
-with their reason in `matrix/x86/known-mismatches-llvm<N>.json`; a run fails on any other, and on a
-listed one that no longer mismatches.
+with their reason in `matrix/x86/known-mismatches-llvm<N>.json`, by name or by pattern; a run fails on
+any other, and on a name listed there that no longer mismatches. A difference only under a non-default
+MXCSR in generic IR is listed but does not fail: LLVM assumes the default floating point environment.
+
+Run time: the MXCSR modes are round down, up, toward zero, FTZ+DAZ, FTZ and DAZ. Not combined: DAZ
+with a directed rounding mode.
+
+## Findings of stage 5A (LLVM 18; not fixed here)
+
+| What | Where | Reproducer |
+|---|---|---|
+| The pass crashes: `llvm.fma` on FP16 (`_mm_fmadd_ph` and the family) | targets without FMA (core2, x86-64, Ivy Bridge, Pentium M) | R1 |
+| The pass emits invalid IR for a 16-wide `fpext` from half (`_mm512_mask_cvtph_ps` family) | targets below AVX-512 without F16C | R2 |
+| `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23) | targets without F16C | R3 |
+| Unsigned 32-bit to half gives -0 for 0 under round-down | targets without AVX512-FP16 | R4 |
+| FP16 add and multiply: another NaN payload than native | targets without AVX512-FP16 | the `case` of `_mm_mul_ph` in `tested-llvm18.json` |
+| `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
+
+The two crashes also happen with a Release build of the plugin (checked for R1: invalid IR, the
+backend stops with "Cannot select"; for R2: the backend crashes). Neither produced a program.
+
+The f64 FMA family differs under every non-default MXCSR mode (the documented limit of the exact
+lowering); f32 FMA does not. `dpps`/`dppd` differ in NaN payloads (documented).
+
+R1, `opt -passes=swarog-lower -swarog-target-cpu=ivybridge`:
+
+```llvm
+target triple = "x86_64-unknown-linux-gnu"
+define half @g(half %a, half %b, half %c) #0 {
+  %r = call half @llvm.fma.f16(half %a, half %b, half %c)
+  ret half %r
+}
+declare half @llvm.fma.f16(half, half, half)
+attributes #0 = { "target-features"="+avx2,+fma,+f16c" }
+```
+
+R2, `opt -passes=swarog-lower -swarog-target-cpu=core2`:
+
+```llvm
+target triple = "x86_64-unknown-linux-gnu"
+define <16 x float> @f(<16 x i16> %a) #0 {
+  %h = bitcast <16 x i16> %a to <16 x half>
+  %e = fpext <16 x half> %h to <16 x float>
+  ret <16 x float> %e
+}
+attributes #0 = { "target-features"="+avx512f" }
+```
+
+R3, `-mf16c`, lowered for core2. Native prints `8000 8000` for both lines' first element; lowered prints
+`8001` (round down) and, for the positive denormal, `0001` (round up):
+
+```c
+#include <immintrin.h>
+#include <stdio.h>
+int main(void) {
+  volatile float in[4] = {-0x1p-149f, 0x1p-149f, 0, 0};
+  _mm_setcsr(_mm_getcsr() | 0x40); /* DAZ */
+  __m128i d = _mm_cvtps_ph(_mm_loadu_ps((const float *)in), _MM_FROUND_TO_NEG_INF);
+  __m128i u = _mm_cvtps_ph(_mm_loadu_ps((const float *)in), _MM_FROUND_TO_POS_INF);
+  printf("round down %04x %04x   round up %04x %04x\n", _mm_extract_epi16(d, 0), _mm_extract_epi16(d, 1),
+         _mm_extract_epi16(u, 0), _mm_extract_epi16(u, 1));
+}
+```
+
+R4, `-mavx512fp16 -mavx512vl`, lowered for core2. Native prints `0000 3c00`, lowered `8000 3c00`:
+
+```c
+#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+  volatile unsigned in[8] = {0, 1, 2, 3};
+  unsigned short out[8];
+  _mm_setcsr((_mm_getcsr() & ~0x6000) | 0x2000); /* round down */
+  __m256i a; memcpy(&a, (const void *)in, 32);
+  __m128h r = _mm256_cvtepu32_ph(a); memcpy(out, &r, 16);
+  printf("%04x %04x\n", out[0], out[1]);
+}
+```
 
 ## Regenerating
 
