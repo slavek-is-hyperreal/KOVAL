@@ -64,13 +64,14 @@ FUNCTIONS.update({
 })
 # stage 5B, package wide512 (lib/lower/wide512.inc)
 FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
-  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict lowerW5Broadcastm""".split()})
+  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
 _W5SAT = {"trunc": "W5Sat::Trunc", "signed": "W5Sat::Signed", "unsigned": "W5Sat::Unsigned"}
 FUNCTIONS.update({
     "lowerW5Pack": {"saturation": UNSIGNED},
     "lowerW5Madd": {"op": {"ubsw": "W5Madd::UbSw", "wd": "W5Madd::Wd"}},
     "lowerW5Mulh": {"op": {"hrs": "W5Mulh::Hrs", "h": "W5Mulh::H", "hu": "W5Mulh::Hu"}},
     "lowerW5Vshift": {"shift": SHIFT},
+    "lowerW5Xshift": {"shift": SHIFT},
     "lowerW5Pmov": {"saturation": _W5SAT},
     "lowerW5PmovMem": {"saturation": _W5SAT},
     "lowerW5Ktest": {"flag": {"z": "false", "c": "true"}},

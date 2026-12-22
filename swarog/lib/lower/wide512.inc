@@ -189,6 +189,30 @@ Value *lowerW5Vshift(Ctx &X, ShKind K) {
   return varShift(B, K, A, C);
 }
 
+// Shifts by the count in the low 64 bits of an xmm register. SSE2 and AVX2 have them
+// with the same out-of-range results, except the arithmetic shift of qwords.
+Value *lowerW5Xshift(Ctx &X, ShKind K) {
+  IRBuilder<> &B = X.B;
+  Value *A = X.arg(0), *C = X.arg(1);
+  unsigned W = eltBits(A);
+  if (genericOnly() || !X.T.has("sse2") || (K == ShKind::AShr && W == 64))
+    return lowerPsxx(X, K, true);
+  bool Ymm = X.T.has("avx2") && W * nelts(A) >= 256;
+  using namespace Intrinsic;
+  unsigned S = W == 16 ? 0 : W == 32 ? 1 : 2, Op = K == ShKind::Shl ? 0 : K == ShKind::LShr ? 1 : 2;
+  static const ID Sse[3][3] = {{x86_sse2_psll_w, x86_sse2_psll_d, x86_sse2_psll_q},
+                               {x86_sse2_psrl_w, x86_sse2_psrl_d, x86_sse2_psrl_q},
+                               {x86_sse2_psra_w, x86_sse2_psra_d, not_intrinsic}};
+  static const ID Avx[3][3] = {{x86_avx2_psll_w, x86_avx2_psll_d, x86_avx2_psll_q},
+                               {x86_avx2_psrl_w, x86_avx2_psrl_d, x86_avx2_psrl_q},
+                               {x86_avx2_psra_w, x86_avx2_psra_d, not_intrinsic}};
+  Function *F = swarog_compat::intrinsicDecl(&X.M, Ymm ? Avx[Op][S] : Sse[Op][S]);
+  SmallVector<Value *, 4> R;
+  for (Value *P : w5Split(B, A, (Ymm ? 256 : 128) / W))
+    R.push_back(B.CreateCall(F, {P, C}));
+  return concat128(B, R);
+}
+
 // ---- constant-time table lookup (permvar, vpermi2var, expand) ------------------
 
 // Element j of the result is element (Idx[j] mod T) of the table Srcs, T elements in
@@ -510,11 +534,4 @@ Value *lowerW5Conflict(Ctx &X) {
     R = B.CreateOr(R, B.CreateAnd(B.CreateSExt(Eq, VT), ConstantVector::get(Bit)));
   }
   return R;
-}
-
-// vpbroadcastmb2q / vpbroadcastmw2d: the mask, zero-extended, in every element.
-Value *lowerW5Broadcastm(Ctx &X) {
-  IRBuilder<> &B = X.B;
-  auto *VT = asVec(X.CI.getType());
-  return B.CreateVectorSplat(VT->getNumElements(), B.CreateZExt(X.arg(0), VT->getElementType()));
 }

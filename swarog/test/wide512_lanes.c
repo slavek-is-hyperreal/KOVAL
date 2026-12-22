@@ -46,18 +46,6 @@ CONFLICT(conflict_q128, __m128i, _mm_conflict_epi64)
 CONFLICT(conflict_q256, __m256i, _mm256_conflict_epi64)
 CONFLICT(conflict_q512, __m512i, _mm512_conflict_epi64)
 
-#define BCASTM(name, T, M, F)                                                            \
-  OP(name) {                                                                            \
-    (void)pa; (void)pb; (void)pc;                                                       \
-    T r = F((M)k); STORE(r);                                                            \
-  }
-BCASTM(bcastmb128, __m128i, __mmask8, _mm_broadcastmb_epi64)
-BCASTM(bcastmb256, __m256i, __mmask8, _mm256_broadcastmb_epi64)
-BCASTM(bcastmb512, __m512i, __mmask8, _mm512_broadcastmb_epi64)
-BCASTM(bcastmw128, __m128i, __mmask16, _mm_broadcastmw_epi32)
-BCASTM(bcastmw256, __m256i, __mmask16, _mm256_broadcastmw_epi32)
-BCASTM(bcastmw512, __m512i, __mmask16, _mm512_broadcastmw_epi32)
-
 #define KADD(name, T, F)                                                                \
   OP(name) {                                                                            \
     LOAD(T, a, pa); LOAD(T, b, pb); (void)pc; (void)k;                                  \
@@ -111,8 +99,7 @@ static const struct op BINOPS[] = {
     E(packsswb), E(packssdw), E(packuswb), E(packusdw), E(pavgb), E(pavgw), E(pmaddubsw), E(pmaddwd),
     E(pmulhrsw), E(pmulhw), E(pmulhuw), E(psadbw), E(pshufb), E(pshufb_const),
     E(kadd8), E(kadd16), E(kadd32), E(kadd64), E(ktestz8), E(ktestc8), E(ktestz16), E(ktestc16),
-    E(ktestz32), E(ktestc32), E(ktestz64), E(ktestc64),
-    E(bcastmb128), E(bcastmb256), E(bcastmb512), E(bcastmw128), E(bcastmw256), E(bcastmw512)};
+    E(ktestz32), E(ktestc32), E(ktestz64), E(ktestc64)};
 static const struct op CONF[] = {E(conflict_d128), E(conflict_d256), E(conflict_d512),
                                  E(conflict_q128), E(conflict_q256), E(conflict_q512)};
 static const struct op SAD[] = {E(dbsad128), E(dbsad256), E(dbsad512)};

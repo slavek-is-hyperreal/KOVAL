@@ -612,16 +612,6 @@
       "match": { "exact": ["llvm.x86.avx512.vpermilvar.pd.512", "llvm.x86.avx512.vpermilvar.ps.512"] },
       "requires": "avx512f", "action": "lower",
       "replace": { "function": "lowerW5Permil" },
-      "oracle": ["wide512/perm"] },
-    { "id": "w5.broadcastm", "layer": "ir",
-      "match": { "exact": ["llvm.x86.avx512.broadcastmb.512", "llvm.x86.avx512.broadcastmw.512"] },
-      "requires": "avx512cd", "action": "lower",
-      "replace": { "function": "lowerW5Broadcastm" },
-      "oracle": ["wide512/lanes"] },
-    { "id": "w5.broadcastm.vl", "layer": "ir",
-      "match": { "exact": ["llvm.x86.avx512.broadcastmb.128", "llvm.x86.avx512.broadcastmb.256", "llvm.x86.avx512.broadcastmw.128", "llvm.x86.avx512.broadcastmw.256"] },
-      "requires": "avx512cd+avx512vl", "action": "lower",
-      "replace": { "function": "lowerW5Broadcastm" },
-      "oracle": ["wide512/lanes"] }
+      "oracle": ["wide512/perm"] }
   ]
 }

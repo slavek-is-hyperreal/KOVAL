@@ -6,7 +6,7 @@ Code: [lib/lower/wide512.inc](../lib/lower/wide512.inc), rules:
 
 ## What is lowered
 
-228 `llvm.x86.avx512.*` names (504 C functions on LLVM 19, 510 on LLVM 23, that were
+216 `llvm.x86.avx512.*` names (504 C functions on LLVM 19, 510 on LLVM 23, that were
 refused below AVX-512), for targets without the feature:
 
 | Operations | Widths | Feature |
@@ -20,10 +20,11 @@ refused below AVX-512), for targets without the feature:
 | vpmov, vpmovs, vpmovus, all six size pairs, register and masked store | 128, 256, 512 | F, BW (words to bytes), VL |
 | compress and expand of 32 and 64-bit elements, float, double (register forms) | 128, 256, 512 | F (+VL) |
 | kadd, ktestz, ktestc | 8 to 64 bits | DQ (8, 16), BW (32, 64) |
-| conflict (vpconflictd/q), broadcastmb2q, broadcastmw2d | 128, 256, 512 | CD (+VL) |
+| conflict (vpconflictd/q) | 128, 256, 512 | CD (+VL) |
 
 Not here: byte permutes and `vpmultishiftqb` (VBMI), compress and expand of bytes and
-words (VBMI2). Compress stores and expand loads do not reach the pass as `llvm.x86.*`.
+words (VBMI2). `llvm.x86.avx512.broadcastm*` stays native-only: clang does not emit it
+(the C functions are generic IR). Compress stores and expand loads do not reach the pass as `llvm.x86.*`.
 
 ## How
 
@@ -31,6 +32,8 @@ words (VBMI2). Compress stores and expand loads do not reach the pass as `llvm.x
   SSSE3 or SSE4.1; without them the generic 128/256-bit lowerings are reused
   (`lowerPack`, `lowerPmaddWd`, ...). `pshufb` without SSSE3 is the constant-time
   `pshufb128`.
+- **Shifts by an xmm count**: SSE2 or AVX2 `psll/psrl/psra` on each piece with the count
+  passed whole; `psraq` is generic.
 - **Variable shifts**: `vpsllvd` and relatives on AVX2 (words are widened to dwords,
   which keeps the out-of-range results), else generic shifts with the out-of-range
   cases selected.
