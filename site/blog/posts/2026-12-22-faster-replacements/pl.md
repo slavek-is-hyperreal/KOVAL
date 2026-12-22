@@ -43,6 +43,8 @@ Testem był model Microsoftu BitNet b1.58 2B-4T, generowanie 32 tokenów, pięć
 | dokładne FMA | 1,92 (od 1,85 do 1,93) | 1,88 (od 1,86 do 1,90) |
 | opcja `fma-unfused` | 10,62 (od 10,32 do 11,71) | 12,39 (od 11,43 do 12,52) |
 
+Zysk w drugim wierszu nie pochodzi ze zmian w FMA. Daje go zmiana 256-bitowej instrukcji `pmaddwd` z kroku 2.
+
 Opcja `fma-unfused` zaokrągla dwa razy zamiast raz, więc jej wyniki różnią się od wyników procesora z FMA. Trzeba ją włączyć ręcznie. Przy dokładnych obliczeniach model nie przyspieszył, choć zmienione funkcje mierzone osobno są od 1,6 do 1,7 raza szybsze. Przyczyna nie jest jeszcze znana.
 
 Pełne tabele są w pliku [fast-lowerings.md](https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md).

@@ -1,4 +1,5 @@
-# Sources that live next to the served files; wrangler does not upload them.
+deploy
+.assetsignore
+# Sources of the blog live next to the served files.
 blog/posts
 blog/*.mjs
-deploy

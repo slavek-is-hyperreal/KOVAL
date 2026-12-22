@@ -17,11 +17,11 @@ Jeden procesor Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3). Liczono sumy i iloc
 
 Liczenie bezpośrednio na wąskich wartościach, w jednym przejściu po danych w L3 albo w RAM, było od 1,55 do 4,3 raza szybsze od szybszej wersji bez pakowania. Wyniki wielowątkowe w RAM wyglądają lepiej, niż powinny, bo kod bez pakowania zwalnia przy czterech wątkach.
 
-Drugi wariant, czyli rozpakowanie do 32 bitów i te same działania co wcześniej, byłby wygodniejszy w użyciu. W L3 okazał się wolniejszy niż dane nieupakowane.
+Drugi wariant, czyli rozpakowanie do 32 bitów i te same działania co wcześniej, byłby wygodniejszy w użyciu. W L3 był na ogół wolniejszy od szybszej wersji bez pakowania: osiągał od 0,3 do 0,84 jej szybkości. Wobec tych samych 32-bitowych działań na danych nieupakowanych doszedł najwyżej do 1,07. W RAM przy czterech wątkach był od 1,88 do 3,4 raza szybszy, a przy jednym różnie: od 0,76 do 1,86.
 
 ## Kafelkowanie pętli
 
-Kafelkowanie polega na tym, że program bierze porcję mieszczącą się w pamięci podręcznej, wykonuje na niej kilka przejść i dopiero potem idzie dalej. Nie wymaga pakowania. Tabela pokazuje 12 MB danych przed pakowaniem, 16 przejść, 3 wątki, AVX.
+Kafelkowanie polega na tym, że program bierze porcję mieszczącą się w pamięci podręcznej, wykonuje na niej kilka przejść i dopiero potem idzie dalej. Nie wymaga pakowania. Tabela pokazuje pierwszy wariant, czyli liczenie na wąskich wartościach, dla 12 MB danych przed pakowaniem, 16 przejść, 3 wątki, AVX.
 
 | Szerokość | Pętli nie da się kafelkować | Wobec kafelkowanych danych bez pakowania |
 |---|---|---|

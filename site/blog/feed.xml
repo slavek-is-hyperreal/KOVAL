@@ -65,6 +65,7 @@
 &lt;tr&gt;&lt;td&gt;exact fused multiply-add&lt;/td&gt;&lt;td&gt;1.92 (1.85 to 1.93)&lt;/td&gt;&lt;td&gt;1.88 (1.86 to 1.90)&lt;/td&gt;&lt;/tr&gt;
 &lt;tr&gt;&lt;td&gt;&lt;code&gt;fma-unfused&lt;/code&gt; option&lt;/td&gt;&lt;td&gt;10.62 (10.32 to 11.71)&lt;/td&gt;&lt;td&gt;12.39 (11.43 to 12.52)&lt;/td&gt;&lt;/tr&gt;
 &lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;The gain in the second row does not come from the multiply-add work. It comes from the 256-bit &lt;code&gt;pmaddwd&lt;/code&gt; change in step 2.&lt;/p&gt;
 &lt;p&gt;The &lt;code&gt;fma-unfused&lt;/code&gt; option rounds twice instead of once, so its results are not the same as on a CPU with that instruction. It has to be switched on by hand. With exact arithmetic the model did not get faster, although the changed functions are 1.6 to 1.7 times faster when measured alone. The reason is not known yet.&lt;/p&gt;
 &lt;p&gt;Full tables are in &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md&quot;&gt;fast-lowerings.md&lt;/a&gt;.&lt;/p&gt;</content>
 </entry>
@@ -83,9 +84,9 @@
 &lt;p&gt;One Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3), sums and dot products on generated data that always fits its width. Every result was compared with the result on unpacked data, and none differed.&lt;/p&gt;
 &lt;h2&gt;What helped&lt;/h2&gt;
 &lt;p&gt;Computing directly on the narrow values, in one pass over data in L3 or in RAM, was 1.55 to 4.3 times faster than the faster unpacked version. The multi-thread figures in RAM look better than they are, because the unpacked code slows down with four threads.&lt;/p&gt;
-&lt;p&gt;The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was slower than unpacked data.&lt;/p&gt;
+&lt;p&gt;The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was mostly slower than the faster unpacked version: 0.3 to 0.84 times its speed. Against the same 32-bit arithmetic on unpacked data it reached 1.07 at best. In RAM it was 1.88 to 3.4 times faster with four threads, and mixed with one thread: 0.76 to 1.86.&lt;/p&gt;
 &lt;h2&gt;Loop tiling&lt;/h2&gt;
-&lt;p&gt;Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows 12 MB of raw data, 16 passes, 3 threads, AVX.&lt;/p&gt;
+&lt;p&gt;Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows the first variant, computing directly on narrow values, with 12 MB of raw data, 16 passes, 3 threads, AVX.&lt;/p&gt;
 &lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
 &lt;tr&gt;&lt;th&gt;Width&lt;/th&gt;&lt;th&gt;Loop cannot be tiled&lt;/th&gt;&lt;th&gt;Against tiled unpacked data&lt;/th&gt;&lt;/tr&gt;
 &lt;tr&gt;&lt;td&gt;8 bit&lt;/td&gt;&lt;td&gt;8.9 times faster&lt;/td&gt;&lt;td&gt;3.3 times faster&lt;/td&gt;&lt;/tr&gt;

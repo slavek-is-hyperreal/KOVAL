@@ -6,10 +6,7 @@
 // Adapted from sites/blog/blog.mjs and sites/course/md.mjs of OxiTerm
 // (https://github.com/slavek-is-hyperreal/oxiterm), MIT licence,
 // Copyright (c) 2026 Sławek Majcher and OxiTerm contributors.
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files, to deal in the Software without restriction, subject to the condition
-// that the above copyright notice and this permission notice are included in all copies or substantial
-// portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+// The full licence text is in THIRD_PARTY_NOTICES.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -29,7 +26,7 @@ const T = {
     months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   },
   pl: {
-    prefix: '/pl', title: 'Blog o budowie', feedTitle: 'KOVAL: blog o budowie', feed: 'Kanał Atom', other: 'English', nav: 'Projekty',
+    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', other: 'English', nav: 'Projekty',
     desc: 'Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.',
     back: 'Wszystkie wpisy', home: '/pl/', slavekm: 'https://slavekm.pl/pl/', oxiui: 'https://oxiui.slavekm.pl/pl/', oxiscript: 'https://oxiscript.slavekm.pl/pl/',
     footer: 'KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.',

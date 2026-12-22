@@ -43,6 +43,8 @@ The test case was Microsoft's BitNet b1.58 2B-4T model, generating 32 tokens, fi
 | exact fused multiply-add | 1.92 (1.85 to 1.93) | 1.88 (1.86 to 1.90) |
 | `fma-unfused` option | 10.62 (10.32 to 11.71) | 12.39 (11.43 to 12.52) |
 
+The gain in the second row does not come from the multiply-add work. It comes from the 256-bit `pmaddwd` change in step 2.
+
 The `fma-unfused` option rounds twice instead of once, so its results are not the same as on a CPU with that instruction. It has to be switched on by hand. With exact arithmetic the model did not get faster, although the changed functions are 1.6 to 1.7 times faster when measured alone. The reason is not known yet.
 
 Full tables are in [fast-lowerings.md](https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md).

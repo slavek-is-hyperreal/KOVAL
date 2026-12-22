@@ -8,7 +8,7 @@
 <link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-faster-replacements/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
-<link rel="alternate" type="application/atom+xml" title="KOVAL: blog o budowie" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -18,7 +18,7 @@
   <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-22-faster-replacements/" hreflang="en" lang="en">English</a></nav>
 </header>
 <main>
-<p class="crumbs"><a href="/pl/blog/">Blog o budowie</a></p>
+<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
 <h1>Pięć szybszych zamienników brakujących instrukcji</h1>
 <p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 grudnia 2026</time></p>
 <article class="post-body">
@@ -50,6 +50,7 @@
 <tr><td>dokładne FMA</td><td>1,92 (od 1,85 do 1,93)</td><td>1,88 (od 1,86 do 1,90)</td></tr>
 <tr><td>opcja <code>fma-unfused</code></td><td>10,62 (od 10,32 do 11,71)</td><td>12,39 (od 11,43 do 12,52)</td></tr>
 </table></div>
+<p>Zysk w drugim wierszu nie pochodzi ze zmian w FMA. Daje go zmiana 256-bitowej instrukcji <code>pmaddwd</code> z kroku 2.</p>
 <p>Opcja <code>fma-unfused</code> zaokrągla dwa razy zamiast raz, więc jej wyniki różnią się od wyników procesora z FMA. Trzeba ją włączyć ręcznie. Przy dokładnych obliczeniach model nie przyspieszył, choć zmienione funkcje mierzone osobno są od 1,6 do 1,7 raza szybsze. Przyczyna nie jest jeszcze znana.</p>
 <p>Pełne tabele są w pliku <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md">fast-lowerings.md</a>.</p>
 </article>

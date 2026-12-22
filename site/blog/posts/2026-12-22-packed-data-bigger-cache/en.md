@@ -17,11 +17,11 @@ One Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3), sums and dot products on gener
 
 Computing directly on the narrow values, in one pass over data in L3 or in RAM, was 1.55 to 4.3 times faster than the faster unpacked version. The multi-thread figures in RAM look better than they are, because the unpacked code slows down with four threads.
 
-The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was slower than unpacked data.
+The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was mostly slower than the faster unpacked version: 0.3 to 0.84 times its speed. Against the same 32-bit arithmetic on unpacked data it reached 1.07 at best. In RAM it was 1.88 to 3.4 times faster with four threads, and mixed with one thread: 0.76 to 1.86.
 
 ## Loop tiling
 
-Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows 12 MB of raw data, 16 passes, 3 threads, AVX.
+Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows the first variant, computing directly on narrow values, with 12 MB of raw data, 16 passes, 3 threads, AVX.
 
 | Width | Loop cannot be tiled | Against tiled unpacked data |
 |---|---|---|
