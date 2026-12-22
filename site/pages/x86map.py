@@ -10,6 +10,7 @@ import collections
 import html
 import json
 import os
+import re
 
 RUNGS = [("pentium-m-m32", ("Pentium M",) * 2), ("x86-64", ("any x86-64", "każdy x86-64")), ("core2", ("Core 2",) * 2),
          ("ivybridge", ("Ivy Bridge",) * 2), ("haswell", ("Haswell",) * 2)]
@@ -123,7 +124,7 @@ def render(data, l):
             # one row per function, one column per processor
             rows = sorted((n, v) for v, names in vectors for n in names)
             out.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % r[1][l] for r in RUNGS))
-            out += ["<p><code>%s</code>%s</p>" % (html.escape(n), "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], STATES[x][1 + l]) for x in v)) for n, v in rows]
+            out += ["<p><code>%s</code>%s</p>" % (html.escape(n), "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l])) for x in v)) for n, v in rows]
             out.append("</div>")
             if len(parts) > 1:
                 out.append("</details>")

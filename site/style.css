@@ -78,6 +78,7 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .x86map .list p:nth-child(even) { background: #ffffff08; }
 .x86map .list .cpus { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-size: .85rem; border-bottom: 1px solid var(--line); }
 .x86map .list b { font-size: .88rem; font-weight: 600; }
+.x86map .list i { font-style: normal; }
 .x86map code { font-size: .82rem; overflow-wrap: anywhere; }
 @media (max-width: 40rem) {
   .x86map .head { display: none; }
@@ -88,5 +89,8 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
   .x86map .list p { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .1rem .4rem; padding: .4rem .8rem; }
   .x86map .list code { grid-column: 1 / -1; }
   .x86map .list .cpus span:first-child { display: none; }
-  .x86map .list b, .x86map .list .cpus { font-size: .74rem; }
+  .x86map .list .cpus { font-size: .74rem; }
+  .x86map .list b { font-size: 1rem; }
+  .x86map .list i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .x86map .list { position: relative; }
 }
