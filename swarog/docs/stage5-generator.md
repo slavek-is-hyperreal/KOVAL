@@ -99,6 +99,7 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 | `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23) | targets without F16C | R3 |
 | Unsigned 32-bit to half gives -0 for 0 under round-down | targets without AVX512-FP16 | R4 |
 | FP16 add and multiply: another NaN payload than native | targets without AVX512-FP16 | the `case` of `_mm_mul_ph` in `tested-llvm18.json` |
+| FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |
 | `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
 
 The two crashes also happen with a Release build of the plugin (checked for R1: invalid IR, the
@@ -214,6 +215,25 @@ rounding boundary, which neither the random nor the directed operands reach (the
 
 Mutations of the feature rewrite, of diagnostics, of rule files and of the constant-time checker change no
 result of a correct program; an output comparison cannot see them and they are not in the sample.
+
+## Not verified
+
+- Results exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states; their generated tests run only as
+  the fast subset of `swarog-x86`, against the LLVM 18 known list.
+- Generic-IR intrinsics were compared on core2 only, not on Pentium M or Ivy Bridge.
+- `oracle-unstable` rows (the two native builds disagree) are not passes: 56 rule-lowered intrinsics per rung.
+- AMD forms (FMA4, XOP, TBM, SSE4a) have no reference here.
+- MXCSR exception flags; DAZ together with directed rounding; constant operands.
+- Rust: names only.
+- The results come from a plugin built from the branch point (3c55ea1). After a merge that changes a lowering
+  (for example the constant-time shuffles), rebuild, regenerate the states and rerun the shuffle and permute
+  intrinsics.
+
+## Immediates
+
+The `imms` of a catalogue are the values clang accepts with warnings off, which is not always the range of the
+instruction: `_mm_round_ps` has 16, `_mm_cmp_ps` has 256 although 0..31 are meaningful. The variant numbers in
+`tested-llvm<N>.json` index these lists.
 
 ## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64 (LLVM 18)
 
