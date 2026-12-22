@@ -623,6 +623,15 @@ NOT_CPUID = {"64bit", "cmov", "cx8", "fxsr", "idivq-to-divl", "macrofusion", "mm
              "fast-shld-rotate", "no-bypass-delay-mov", "crc32", "rdtscp", "fsgsbase"}
 
 
+def known_entry(known, rung, name, result):
+    """The entry of the known list (by "name" or by a "match" expression) that covers a difference."""
+    for e in known:
+        if rung in e["rungs"] and result in e["results"] and (
+                e.get("name") == name or ("match" in e and re.search(e["match"], name))):
+            return e
+    return None
+
+
 def select(cat, states, rung, only, codes=("lowered", "helper", "generic")):
     """The names to test on a rung: what the pass claims to lower there (states file)."""
     names, skipped = [], {}
@@ -700,22 +709,24 @@ def main():
         for row in rows.values():
             count[row["r"]] = count.get(row["r"], 0) + 1
         print("%s: %s" % (rung, " ".join("%s=%d" % kv for kv in sorted(count.items()))))
-        known = common.load(a.known)["mismatches"] if a.known and os.path.exists(a.known) else {}
+        known = common.load(a.known)["mismatches"] if a.known and os.path.exists(a.known) else []
         bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash", "build-failed")}
-        expected = {n for n, k in known.items() if rung in k["rungs"]}
         # LLVM legalises generic IR for the default FP environment: listed, but not a failure
         fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "generic"}
         for n in sorted(bad):
-            tag = "KNOWN-MISMATCH" if n in expected else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
-            failed |= n not in expected and n not in fpenv
+            entry = known_entry(known, rung, n, rows[n]["r"])
+            tag = "KNOWN-MISMATCH" if entry else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
+            failed |= not entry and n not in fpenv
             row = rows[n]
             print("  %s %s %s %s" % (tag, rung, n, row["why"][:200] if "variants" not in row else
                                    "%s: immediates %s (%d of %d), MXCSR modes %s" % (
                                        row["r"], row["variants"][:4], len(row["variants"]), row["of"], row["modes"])))
             if "case" in row:
                 print("      %s" % json.dumps(row["case"]))
-        for n in sorted(expected - bad):
-            if n in rows and rows[n]["r"] == "ok":
+        # an intrinsic listed by name that now matches must leave the list
+        for entry in known:
+            n = entry.get("name")
+            if n and rung in entry["rungs"] and rows.get(n, {}).get("r") == "ok":
                 print("  GONE %s %s no longer mismatches: remove it from the known list" % (rung, n))
                 failed = True
     if a.result:
