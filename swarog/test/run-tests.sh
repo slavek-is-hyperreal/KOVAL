@@ -773,6 +773,9 @@ run_crypto() {
     $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o"
     for r in "core2|-O2" "x86-64|-O0" "pentium-m|-O2 $M32" "pentium-m|-O0 $M32"; do
       cpu=${r%%|*}; flags=${r#*|}; n="$B/bulk.$cpu${flags%% *}"
+      # The 32-bit programs need the 32-bit C library (not in the C guest image).
+      if [[ $flags == *-m32* ]] && ! [ -e /lib32/ld-linux.so.2 -a -e /usr/lib32/libc.so.6 -a -e /usr/lib32/libgcc_s.so.1 ]; then
+        skip "crypto/clmul_bulk $cpu $flags" "no 32-bit C library"; continue; fi
       if ! swarog_cc $cpu "" $flags -mpclmul -DBULK_SW -c "$HERE/clmul_bulk.c" -o "$n.sw.o" 2> "$n.err" ||
          ! $CLANG -O2 ${flags#* } -mpclmul -c "$HERE/clmul_bulk.c" -o "$n.hw.o" 2>> "$n.err"; then bad "crypto/clmul_bulk $cpu $flags build" "$(head -c 200 "$n.err")"; continue; fi
       if [[ $flags == *-m32* ]]; then
