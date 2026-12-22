@@ -88,7 +88,9 @@ MXCSR in generic IR is listed but does not fail: LLVM assumes the default floati
 Run time: the MXCSR modes are round down, up, toward zero, FTZ+DAZ, FTZ and DAZ. Not combined: DAZ
 with a directed rounding mode.
 
-## Findings of stage 5A (LLVM 18; not fixed here)
+## Findings of stage 5A (tested with LLVM 18; not fixed here)
+
+Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states.
 
 | What | Where | Reproducer |
 |---|---|---|
@@ -212,6 +214,29 @@ rounding boundary, which neither the random nor the directed operands reach (the
 
 Mutations of the feature rewrite, of diagnostics, of rule files and of the constant-time checker change no
 result of a correct program; an output comparison cannot see them and they are not in the sample.
+
+## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64 (LLVM 18)
+
+The same lists on both rungs; each is "no lowering exists". By the feature an intrinsic requires:
+
+- **SSE3**, 9 of 12: `_mm_addsub_pd`, `_mm_addsub_ps`, `_mm_hadd_pd`, `_mm_hadd_ps`, `_mm_hsub_pd`, `_mm_hsub_ps`,
+  `_mm_lddqu_si128`, `_mm_monitor`, `_mm_mwait`.
+- **SSSE3**, 15 of 31, all on the 64-bit MMX registers: `_mm_abs_pi8/16/32`, `_mm_hadd_pi16/32`, `_mm_hadds_pi16`,
+  `_mm_hsub_pi16/32`, `_mm_hsubs_pi16`, `_mm_maddubs_pi16`, `_mm_mulhrs_pi16`, `_mm_shuffle_pi8`,
+  `_mm_sign_pi8/16/32`. Also `_mm_alignr_pi8` (MMX and SSSE3).
+- **AVX**, 47 of 191:
+  - `_mm256_addsub_pd/ps`, `_mm256_hadd_pd/ps`, `_mm256_hsub_pd/ps`;
+  - `_mm256_blendv_pd/ps`, `_mm256_dp_ps`, `_mm256_lddqu_si256`;
+  - `_mm256_cvtpd_epi32`, `_mm256_cvtpd_ps`, `_mm256_cvttpd_epi32`, `_mm256_cvttps_epi32`;
+  - `_mm_maskload_pd/ps`, `_mm256_maskload_pd/ps`, `_mm_maskstore_pd/ps`, `_mm256_maskstore_pd/ps`;
+  - `_mm256_movemask_pd/ps`, `_mm_permutevar_pd/ps`, `_mm256_permutevar_pd/ps`;
+  - `_mm256_rcp_ps`, `_mm256_rsqrt_ps`;
+  - `_mm_testc_pd/ps`, `_mm_testz_pd/ps`, `_mm_testnzc_pd/ps` and their `_mm256_` forms, and
+    `_mm256_testc_si256`, `_mm256_testz_si256`, `_mm256_testnzc_si256`;
+  - `_mm256_zeroall`, `_mm256_zeroupper`.
+
+"Requires" is the feature clang asks for. Intrinsics of these instruction sets that clang writes as generic IR need
+no rule and are not in the lists.
 
 ## Generic IR: differences that are not SWARog rules
 
