@@ -22,7 +22,7 @@
 <h1>Five faster replacements for missing instructions</h1>
 <p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
 <article class="post-body">
-<p>SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. Steps 1 and 2 are in the <code>main</code> branch. Steps 3 to 5 are in <code>dev</code>. None of this is in a release, because there is no release yet.</p>
+<p>SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. All of them are in the <code>main</code> branch. There is no release yet.</p>
 <h2>The five steps</h2>
 <ol>
 <li>Rounding and half-precision conversions no longer call library functions on CPUs without SSE4.1 or F16C. They are done inline with SSE2.</li>

@@ -22,7 +22,7 @@
 <h1>Pięć szybszych zamienników brakujących instrukcji</h1>
 <p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 grudnia 2026</time></p>
 <article class="post-body">
-<p>SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Kroki 1 i 2 są w gałęzi <code>main</code>. Kroki od 3 do 5 są w gałęzi <code>dev</code>. Żaden nie jest częścią wydania, bo wydania jeszcze nie ma.</p>
+<p>SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Wszystkie są w gałęzi <code>main</code>. Wydania jeszcze nie ma.</p>
 <h2>Pięć kroków</h2>
 <ol>
 <li>Zaokrąglanie i konwersje liczb połówkowej precyzji nie wywołują już funkcji bibliotecznych na procesorach bez SSE4.1 lub F16C. Kod SSE2 jest wstawiany w miejscu.</li>

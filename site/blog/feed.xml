@@ -37,7 +37,7 @@
 <category term="swarog"/>
 <category term="performance"/>
 <summary>SWARog's replacements were correct but some were slow. What got faster, how it was checked, and why exact BitNet did not speed up.</summary>
-<content type="html">&lt;p&gt;SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. Steps 1 and 2 are in the &lt;code&gt;main&lt;/code&gt; branch. Steps 3 to 5 are in &lt;code&gt;dev&lt;/code&gt;. None of this is in a release, because there is no release yet.&lt;/p&gt;
+<content type="html">&lt;p&gt;SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. All of them are in the &lt;code&gt;main&lt;/code&gt; branch. There is no release yet.&lt;/p&gt;
 &lt;h2&gt;The five steps&lt;/h2&gt;
 &lt;ol&gt;
 &lt;li&gt;Rounding and half-precision conversions no longer call library functions on CPUs without SSE4.1 or F16C. They are done inline with SSE2.&lt;/li&gt;
@@ -114,7 +114,7 @@
 <category term="cli"/>
 <category term="testing"/>
 <summary>See what a build would do before running it, pass the target's cache sizes to your code, and run your program with the clock set to 2038.</summary>
-<content type="html">&lt;p&gt;Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. Cache sizes and time travel are in the &lt;code&gt;main&lt;/code&gt; branch; &lt;code&gt;koval plan&lt;/code&gt; is so far only in &lt;code&gt;dev&lt;/code&gt;.&lt;/p&gt;
+<content type="html">&lt;p&gt;Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. All three are in the &lt;code&gt;main&lt;/code&gt; branch.&lt;/p&gt;
 &lt;h2&gt;koval plan&lt;/h2&gt;
 &lt;p&gt;&lt;code&gt;koval plan&lt;/code&gt; is a dry run of a build. It prints what would happen and builds nothing.&lt;/p&gt;
 &lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;koval plan https://github.com/you/project \

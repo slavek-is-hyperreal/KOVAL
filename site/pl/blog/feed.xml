@@ -37,7 +37,7 @@
 <category term="swarog"/>
 <category term="performance"/>
 <summary>Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.</summary>
-<content type="html">&lt;p&gt;SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Kroki 1 i 2 są w gałęzi &lt;code&gt;main&lt;/code&gt;. Kroki od 3 do 5 są w gałęzi &lt;code&gt;dev&lt;/code&gt;. Żaden nie jest częścią wydania, bo wydania jeszcze nie ma.&lt;/p&gt;
+<content type="html">&lt;p&gt;SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Wszystkie są w gałęzi &lt;code&gt;main&lt;/code&gt;. Wydania jeszcze nie ma.&lt;/p&gt;
 &lt;h2&gt;Pięć kroków&lt;/h2&gt;
 &lt;ol&gt;
 &lt;li&gt;Zaokrąglanie i konwersje liczb połówkowej precyzji nie wywołują już funkcji bibliotecznych na procesorach bez SSE4.1 lub F16C. Kod SSE2 jest wstawiany w miejscu.&lt;/li&gt;
@@ -114,7 +114,7 @@
 <category term="cli"/>
 <category term="testing"/>
 <summary>Zobacz, co zrobiłoby budowanie, zanim je uruchomisz, przekaż kodowi rozmiary pamięci podręcznej i sprawdź program z zegarem ustawionym na 2038 rok.</summary>
-<content type="html">&lt;p&gt;Trzy nowe funkcje KOVAL odpowiadają na trzy pytania: co zrobi serwer, jaką pamięć podręczną ma docelowa maszyna i czy program będzie działał za kilkanaście lat. Wydania jeszcze nie ma i potrzebny jest własny serwer KOVAL. Rozmiary pamięci podręcznej i test czasu są w gałęzi &lt;code&gt;main&lt;/code&gt;, a &lt;code&gt;koval plan&lt;/code&gt; na razie tylko w &lt;code&gt;dev&lt;/code&gt;.&lt;/p&gt;
+<content type="html">&lt;p&gt;Trzy nowe funkcje KOVAL odpowiadają na trzy pytania: co zrobi serwer, jaką pamięć podręczną ma docelowa maszyna i czy program będzie działał za kilkanaście lat. Wydania jeszcze nie ma i potrzebny jest własny serwer KOVAL. Wszystkie trzy są w gałęzi &lt;code&gt;main&lt;/code&gt;.&lt;/p&gt;
 &lt;h2&gt;koval plan&lt;/h2&gt;
 &lt;p&gt;&lt;code&gt;koval plan&lt;/code&gt; to próba na sucho. Pokazuje, co by się stało, i niczego nie buduje.&lt;/p&gt;
 &lt;pre tabindex=&quot;0&quot;&gt;&lt;code&gt;koval plan https://github.com/you/project \

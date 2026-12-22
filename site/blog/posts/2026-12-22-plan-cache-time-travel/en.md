@@ -7,7 +7,7 @@ summary: See what a build would do before running it, pass the target's cache si
 tags: koval, cli, testing
 ---
 
-Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. Cache sizes and time travel are in the `main` branch; `koval plan` is so far only in `dev`.
+Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. All three are in the `main` branch.
 
 ## koval plan
 

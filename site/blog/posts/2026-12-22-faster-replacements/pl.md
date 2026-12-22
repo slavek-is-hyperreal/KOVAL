@@ -7,7 +7,7 @@ summary: Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przy
 tags: swarog, performance
 ---
 
-SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Kroki 1 i 2 są w gałęzi `main`. Kroki od 3 do 5 są w gałęzi `dev`. Żaden nie jest częścią wydania, bo wydania jeszcze nie ma.
+SWARog zastępuje instrukcje, których procesor nie ma. Najpierw liczyło się to, żeby wynik miał te same bity co po prawdziwej instrukcji. Część zamienników była przez to wolna, więc pięć z nich przepisano. Wszystkie są w gałęzi `main`. Wydania jeszcze nie ma.
 
 ## Pięć kroków
 

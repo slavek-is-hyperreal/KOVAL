@@ -7,7 +7,7 @@ summary: Zobacz, co zrobiłoby budowanie, zanim je uruchomisz, przekaż kodowi r
 tags: koval, cli, testing
 ---
 
-Trzy nowe funkcje KOVAL odpowiadają na trzy pytania: co zrobi serwer, jaką pamięć podręczną ma docelowa maszyna i czy program będzie działał za kilkanaście lat. Wydania jeszcze nie ma i potrzebny jest własny serwer KOVAL. Rozmiary pamięci podręcznej i test czasu są w gałęzi `main`, a `koval plan` na razie tylko w `dev`.
+Trzy nowe funkcje KOVAL odpowiadają na trzy pytania: co zrobi serwer, jaką pamięć podręczną ma docelowa maszyna i czy program będzie działał za kilkanaście lat. Wydania jeszcze nie ma i potrzebny jest własny serwer KOVAL. Wszystkie trzy są w gałęzi `main`.
 
 ## koval plan
 

@@ -7,7 +7,7 @@ summary: SWARog's replacements were correct but some were slow. What got faster,
 tags: swarog, performance
 ---
 
-SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. Steps 1 and 2 are in the `main` branch. Steps 3 to 5 are in `dev`. None of this is in a release, because there is no release yet.
+SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. All of them are in the `main` branch. There is no release yet.
 
 ## The five steps
 
