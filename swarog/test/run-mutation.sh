@@ -460,5 +460,11 @@ n=$(two_calls -swarog-debug-runtime-mutation=1); if [ "$n" = 1 ]; then echo "det
 if rt_build -swarog-debug-runtime-mutation=2 && ! ./rtm.bin blocked > rtm.out; then echo "detected (81, failure reported as success): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (81)"; fail=1; fi
 if rt_build -swarog-debug-runtime-mutation=3 && ! grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "detected (82, node number at bit 8)"; else echo "MUTATION NOT DETECTED (82)"; fail=1; fi
 
+echo "== mutation 83: a lowering that makes invalid IR must stop clang, which does not verify"
+wide() { SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin="$PLUGIN" -O2 -Wno-override-module "$@" -c "$HERE/wide_chunks.ll" -o wide.o 2> wide.err; }
+if wide; then echo "control: wide vectors build (ok)"; else echo "control FAILED: $(head -1 wide.err)"; fail=1; fi
+if ! wide -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-join-mask && grep -q 'the lowered module is not valid IR' wide.err; then echo "detected (83): $(head -1 wide.err)"
+else echo "MUTATION NOT DETECTED (83)"; fail=1; fi
+
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail
