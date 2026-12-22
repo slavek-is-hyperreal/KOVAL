@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: 0BSD
+CC = @CC@
+CXX = @CXX@
+CFLAGS = @CFLAGS@
+CXXFLAGS = @CXXFLAGS@
+CPPFLAGS = @CPPFLAGS@
+LDFLAGS = @LDFLAGS@
+LIBS = @LIBS@
+srcdir = @srcdir@
+prefix = @prefix@
+VPATH = @srcdir@
+
+all: numbers words
+
+gen: gen.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+table.h: gen
+	./gen > $@
+
+numbers: main.c table.h answer.s
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I. $(LDFLAGS) -o $@ $(srcdir)/main.c $(srcdir)/answer.s $(LIBS) -lm
+
+words: words.cpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -pthread $(LDFLAGS) -o $@ $<
+
+install: all
+	mkdir -p $(DESTDIR)$(prefix)/bin
+	install -m 0755 numbers words $(DESTDIR)$(prefix)/bin/

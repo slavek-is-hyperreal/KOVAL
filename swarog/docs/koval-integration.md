@@ -417,7 +417,8 @@ projects that choose `"auto"` or `true`.
   SWARog, and `asm!` and `global_asm!` are never lowered. This includes the few
   `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
   scan covers all of them.
-- 32-bit targets (`i686-*`) take the same path but have not been tested with rustc.
+- 32-bit targets (`i686-*`) take the same path, with `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2); SWARog's
+  lowering has not been tested with rustc there. They are scanned also when the profile has nothing above SSE2.
 - PGO jobs are not rebuilt under an explicit `auto`, so one with CPUID-guarded AVX2 in a dependency
   fails with `KV-B0002` on a target without AVX2. `enable = true` uses the plugin in both
   builds. This has not been tested in a VM for Rust.

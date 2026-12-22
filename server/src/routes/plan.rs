@@ -145,6 +145,7 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::pla
         _ => false,
     };
     let cache = crate::plan_report::cache_answer(&job.job_type, plan.cache_key.as_deref(), stored);
+    let job = &crate::queue::Job { target: plan.target.clone(), ..job.clone() };
     crate::plan_report::describe(job, &plan, dir, cache).map_err(PlanError::Project)
 }
 

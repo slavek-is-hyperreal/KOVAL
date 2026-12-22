@@ -1,0 +1,3 @@
+#!/bin/sh
+# KOVAL i686 toolchain: the linker makes 32-bit files.
+exec /usr/bin/ld -m elf_i386 "$@"
