@@ -1,6 +1,7 @@
 #[cfg(not(target_env = "musl"))]
 use std::ffi::CStr;
 use std::fs;
+#[cfg(not(target_env = "musl"))]
 use std::path::Path;
 use schema::{GpuProfile, VulkanDeviceProfile};
 #[cfg(not(target_env = "musl"))]
