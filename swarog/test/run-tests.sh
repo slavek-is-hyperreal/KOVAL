@@ -10,7 +10,7 @@
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime matrix
 #   SWAROG_MATRIX_UPDATE=1  the group matrix writes the support matrix instead of checking it
 #
 # Test groups are data driven. To add a stage, add a group function and one
@@ -33,7 +33,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -232,8 +232,9 @@ run_strip() {
 run_neg() {
   echo "== neg: hard errors / opt-ins, all reported in one run"
   local F="-mrdrnd -mrdseed -mrtm -mclflushopt -mclwb -O2"
-  expect_error neg-default core2 "" "$F" "$HERE/neg_hard.c" \
-    "cannot lower llvm.x86.rdrand.32 in function .*hardware entropy.*\(target core2\)" \
+  # freestanding: no operating system to ask, so rdrand stays an error (hosted: group runtime)
+  expect_error neg-default core2 "" "$F -ffreestanding" "$HERE/neg_hard.c" \
+    "cannot lower llvm.x86.rdrand.32 in function .*hardware entropy.*freestanding.*\(target core2\)" \
     "cannot lower llvm.x86.rdseed.32 in function " \
     "in function use_rdrand \\(via _rdrand32_step\\)" \
     "in function use_rdrand_b \\(via _rdrand32_step\\)" \
@@ -241,7 +242,7 @@ run_neg() {
     "cannot lower llvm.x86.clflushopt in function .*-swarog-allow=clflush-nop" \
     "cannot lower llvm.x86.clwb in function "
   # opt-ins do not cover RDRAND/RDSEED: still fails, and says so
-  expect_error neg-allow-not-enough core2 "rtm-abort,clflush-nop" "$F" "$HERE/neg_hard.c" \
+  expect_error neg-allow-not-enough core2 "rtm-abort,clflush-nop" "$F -ffreestanding" "$HERE/neg_hard.c" \
     "cannot lower llvm.x86.rdrand.32" "cannot lower llvm.x86.rdseed.32"
   check "neg-allow-not-enough: opt-ins accepted (no xbegin/clflush/clwb errors)" bash -c "! grep -E 'cannot lower llvm.x86.(xbegin|xend|clflushopt|clwb)' neg-allow-not-enough.err"
   # a target that HAS the feature keeps the instruction native
@@ -266,8 +267,8 @@ unsigned f_crc(unsigned c, unsigned v) { return _mm_crc32_u32(c, v); }
 EOS
   check "neg/crc32 now lowered (core2 builds)" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -msse4.2 -O2 -c neg_crc.c -o neg_crc.o"
   # rdtscp: hard error unless the opt-in is given; never silently kept
-  expect_error neg-rdtscp-core2 core2 "" "-O2" "$HERE/neg_rdtscp.c" \
-    "cannot lower llvm.x86.rdtscp in function f_rdtscp.*opt-in 'rdtscp-lfence'.*(-swarog-allow=rdtscp-lfence).*\(target core2\)"
+  expect_error neg-rdtscp-core2 core2 "" "-O2 -ffreestanding" "$HERE/neg_rdtscp.c" \
+    "cannot lower llvm.x86.rdtscp in function f_rdtscp.*freestanding.*\(target core2\)"
   expect_error neg-rdtscp-pentium-m pentium-m "" "-O2 -m32 -ffreestanding" "$HERE/neg_rdtscp.c" \
     "cannot lower llvm.x86.rdtscp in function f_rdtscp.*\(target pentium-m\)"
   check "neg/rdtscp stays native on nehalem" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -c $HERE/neg_rdtscp.c -o neg_rdtscp_nhm.o && objdump -d neg_rdtscp_nhm.o | grep -q rdtscp"
@@ -650,6 +651,45 @@ run_tzcnt() {
   else bad "rdtscp pentium-m opt-in build" "$(head -c 200 $B/rd32.err)"; fi
   # an SSE2-less target has no lfence: error
   expect_error rdtscp-no-sse2 i586 "rdtscp-lfence" "-O2 -m32 -ffreestanding" "$HERE/neg_rdtscp.c" "rdtscp-lfence needs LFENCE"
+}
+
+# ---------------------------------------------------------------- runtime group
+# SWARog Runtime, stage R2 (docs/runtime.md): getrandom and getcpu instead of instructions
+run_runtime() {
+  echo "== runtime: rdrand, rdseed, rdtscp and rdpid answered by the Linux kernel"
+  local F="-mrdrnd -mrdseed -mrdpid" o c n
+  for o in O0 O2; do
+    if ! swarog_cc core2 rdseed-getrandom -$o $F "$HERE/runtime_run.c" -o rt.$o 2> rt.$o.err; then
+      bad "runtime build -$o" "$(head -c 300 rt.$o.err)"; continue; fi
+    check "runtime -$o: none of the instructions left" bash -c "! objdump -d rt.$o --no-show-raw-insn | grep -v '<main>' | grep -q -P '\\t(rdrand|rdseed|rdpid)'"
+    check "runtime -$o: values, flags, distribution" ./rt.$o
+    check "runtime -$o: a refused getrandom gives flag 0 and value 0" ./rt.$o blocked
+    # The processor number against the instruction, on every processor this process may use.
+    if grep -q -w rdtscp /proc/cpuinfo; then
+      for c in $(python3 -I -c 'import os; print(*sorted(os.sched_getaffinity(0)))'); do
+        check "runtime -$o: aux equals the RDTSCP instruction on cpu $c" taskset -c "$c" ./rt.$o aux
+      done
+    else skip "runtime -$o: aux against the instruction" "no RDTSCP on this host"; fi
+  done
+  swarog_cc core2 rdseed-getrandom -O2 $F -S -emit-llvm "$HERE/runtime_run.c" -o rt.ll 2> /dev/null
+  check "runtime: node << 12 | cpu, as Linux writes TSC_AUX" bash -c "sed -n '/^define internal.*@swarog.rt.cpunode/,/^}/p;/^define/,/^}/p' rt.ll | grep -q -E 'shl i32 %[^,]*, 12'"
+  # opt-in and refusals
+  expect_error runtime-rdseed core2 "" "-O2 -mrdseed -mrdrnd -mrtm -mclflushopt -mclwb" "$HERE/neg_hard.c" \
+    "cannot lower llvm.x86.rdseed.32 .*opt-in 'rdseed-getrandom'"
+  check "runtime: hosted rdrand is not refused" bash -c "! grep -q 'cannot lower llvm.x86.rdrand' runtime-rdseed.err"
+  printf '%s\n' '#include <immintrin.h>' 'unsigned f(unsigned *o) { return _rdrand32_step(o); }' > rtk.c
+  expect_error runtime-kernel core2 "" "-O2 -mrdrnd -mno-red-zone -mcmodel=kernel" rtk.c "cannot lower llvm.x86.rdrand.32 .*looks like a kernel"
+  expect_error runtime-not-linux core2 "" "-O2 -mrdrnd -ffreestanding --target=x86_64-unknown-freebsd" rtk.c "cannot lower llvm.x86.rdrand.32 .*not x86-64 or i386 Linux"
+  # rdpid where the CPU has rdtscp: the instruction, no system call
+  printf '%s\n' '#include <immintrin.h>' 'unsigned g(void) { return _rdpid_u32(); }' > rtp.c
+  check "runtime: rdpid becomes rdtscp on ivybridge" bash -c "SWAROG_TARGET_CPU=ivybridge $CLANG -fpass-plugin=$PLUGIN -O2 -mrdpid -c rtp.c -o rtp.o && objdump -d rtp.o | grep -q rdtscp && ! objdump -d rtp.o | grep -q syscall"
+  # 32-bit programs: int 0x80, position independent too
+  for n in "" "-fPIC"; do
+    if swarog_cc pentium-m "" -O2 -m32 $n -mrdrnd -nostdlib -static -fno-stack-protector "$HERE/runtime32.c" -o rt32 2> rt32.err; then
+      check "runtime pentium-m 32-bit $n" ./rt32
+      check "runtime pentium-m 32-bit $n check-isa" "$CHECKISA" rt32 pentium-m
+    else bad "runtime 32-bit build $n" "$(head -c 300 rt32.err)"; fi
+  done
 }
 
 # ---------------------------------------------------------------- table group
@@ -1134,7 +1174,7 @@ run_matrix() {
 for g in $GROUPS_RUN; do
   GROUP=$g   # group_equiv: the oracle name of a test is <group>/<name>
   case $g in
-    equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
+    runtime) run_runtime ;; equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
     *) echo "unknown group $g"; exit 2 ;;
