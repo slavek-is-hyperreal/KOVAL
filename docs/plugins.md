@@ -274,8 +274,8 @@ format and is out of scope for phase 1.
 **Targets.** `x86_64-unknown-linux-gnu` and `i686-unknown-linux-gnu`; any
 other `target` fails the job. What a C target is, is written in one place,
 `server/src/ctarget.rs` (the planner, the worker and the SWARog plan ask it).
-The 32-bit toolchain is part of the C image (`/usr/lib/koval/i686`, from
-`deploy/images/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
+The 32-bit toolchain is part of the C image (it adds about 70 MB to the
+squashfs, 342 to 412 MB; `/usr/lib/koval/i686`, from `deploy/images/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
 Debian 12 i386 sysroot, wrappers under the usual compiler names, a CMake
 toolchain file and SWARog wrappers. The sysroot exists because plain `gcc -m32`
 of Debian 13 makes programs that need `GLIBC_2.38` and, for C++,
