@@ -21,6 +21,37 @@ Facts found on the way, from Intel SDE (`-spr`):
 - in the scalar FP16 forms, which of two NaN factors comes out depends on the operand order the compiler
   chooses for the instruction, so two native builds do not agree; the test does not use two NaN factors there.
 
+## AVX-512 F, VL and DQ floating point below AVX-512
+
+201 `llvm.x86` names (683 C functions of the LLVM 18 catalogue); targets need SSE2.
+
+| What | How |
+|---|---|
+| add, sub, mul, div, sqrt, min, max with embedded rounding or "suppress all exceptions" | the SSE instructions, in one inline `asm` with the `ldmxcsr` around them: nothing orders a plain `fadd` against `ldmxcsr`, so the optimizer could move it out. Current direction: no switch. An embedded rounding also masks all exceptions (for the duration) |
+| double to float, float to double | `cvtpd2ps`, `cvtps2pd` and the scalar forms, the same way |
+| compares with a predicate (masked, scalar, `comi`, packed) | `fcmp`; predicates as `cmpps` |
+| float to and from signed and unsigned 32 and 64-bit integers | integer code (`f512ToInt`, `f512Round`); MXCSR.RC and DAZ are read at run time; out of range: the integer indefinite value (all ones for unsigned) |
+| rndscale, reduce, range, getexp, getmant, scalef, fixupimm, fpclass | integer code over the fields (`f512Decode`) |
+| rcp14, rsqrt14 | the algorithm and tables of Intel's reference implementation `recip14.c` (BSD-3-Clause, see `THIRD_PARTY_NOTICES`), in integers; DAZ and FTZ obeyed, rounding control not used |
+
+The oracle is real AVX-512 hardware where the test machine has it (AMD Zen 4), else Intel SDE Skylake-X.
+`rcp14` and `rsqrt14` always use SDE: AMD processors return other approximations than Intel's (both within the
+documented error).
+
+Behaviour found on the way (SDE): `range` with two quiet NaNs returns the first one with the sign control applied;
+the scalar `fixupimm` takes its upper elements from the second operand; `reduce` subtracts with the immediate's
+rounding mode, which decides the sign of a zero.
+
+Left refused: `rcp28`, `rsqrt28`, `exp2` (AVX512ER, another package); embedded rounding of the fused multiply-add
+forms (as before). LLVM 18 finding, not in SWARog: the native build of `_mm_mask_sqrt_round_ss` with the current
+direction emits `vsqrtss` with its two sources swapped (clang writes the call as generic `llvm.sqrt`); the lowered
+build follows the IR, so the test leaves that one form out.
+
+Cost, instructions in the object for one call, 16 lanes (Haswell target, static count, straight-line code):
+add with rounding 34, scalar 20, compare 9, `cvtpd_epi64` 285 (8 lanes), `cvtps_epi32` 536, `getmant` 319,
+`getexp` 531, `range` 397, `fixupimm` 458, `rndscale` 548, `rsqrt14` 950, `rcp14` 805, `reduce` 1333,
+`scalef` 1526, FP16 fused multiply-add 2835 (32 lanes). These are exact emulations, not fast paths.
+
 ## Mutations
 
 | Number | Mutation |
@@ -28,6 +59,12 @@ Facts found on the way, from Intel SDE (`-spr`):
 | 130 | `vcvtps2ph` ignores DAZ with a rounding immediate |
 | 131 | unsigned conversions keep -0 |
 | 132 | the half fused multiply-add ignores MXCSR.RC |
+| 131 (cvt) | int to float with embedded rounding uses nearest |
+| 133, 134 | embedded rounding not set; MXCSR not restored |
+| 135 | float to integer range off by one; compare predicate reduced to 3 bits |
+| 136, 137 | rndscale ignores the scale; scalef ignores FTZ |
+| 138 | range does not order -0 below +0; fpclass misses denormals; fixupimm has no +1 token |
+| 139 | getmant exponent parity, getexp of zero; rcp14/rsqrt14 use the neighbouring table entry |
 
 ## Limits
 
