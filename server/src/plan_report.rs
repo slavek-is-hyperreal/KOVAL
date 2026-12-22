@@ -153,6 +153,23 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
         out.add("env", format!("{k}={v}"), source);
     }
 
+    let a = &plan.arguments;
+    for (kind, list, from_toml) in [("configure_arg", &a.configure, a.configure_from_toml), ("make_arg", &a.make, a.make_from_toml)] {
+        for (n, v) in list.iter().enumerate() {
+            let source = if n < from_toml { format!("koval.toml [c] {kind}s") } else { format!("build request ({kind}s)") };
+            out.add(kind, v.clone(), source);
+        }
+    }
+    for b in &job.options.binaries {
+        out.add("binary", b.clone(), "build request (binaries)");
+    }
+    if let Some(s) = job.options.submodules {
+        out.add("request", format!("submodules={s}"), "build request (overrides koval.toml [source])");
+    }
+    if let Some(s) = &job.options.swarog {
+        out.add("request", format!("swarog={}", serde_json::json!(s)), "build request (overrides koval.toml [swarog])");
+    }
+
     // koval.toml's arguments come first, the request's last.
     let from_request = job.cmake_args.as_ref().map_or(0, Vec::len);
     let from_toml = plan.cmake_args.len().saturating_sub(from_request);
@@ -270,6 +287,7 @@ pub fn describe(
                 M::PackageInWorkspace(p) => format!("cargo, package {p} of the workspace"),
                 M::SpecificBinary(b) => format!("cargo, binary {b}"),
                 M::MultiBin => "cargo, all binaries".to_string(),
+                M::Binaries(names, _) => format!("cargo, binaries {}", names.join(", ")),
                 M::SinglePackage(p) => format!("cargo, package {p}"),
             }
         }

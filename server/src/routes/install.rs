@@ -272,6 +272,7 @@ pub async fn forge_install_handler(
         job_type: "standard".to_string(),
         pgo_source_job_id: None,
         cmake_args: None,
+        options: Default::default(),
     };
 
     // 4. Save job state in database

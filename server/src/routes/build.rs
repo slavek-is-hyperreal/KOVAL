@@ -54,6 +54,7 @@ pub async fn build_handler(
         job_type: job_type.to_string(),
         pgo_source_job_id: None,
         cmake_args: cmake_args.clone(),
+        options: payload.options.clone(),
     };
 
     // 5. Save job state in database
@@ -76,6 +77,9 @@ pub async fn build_handler(
             if let Err(e) = db::set_job_cmake_args(&conn, &job.id, args) {
                 return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
             }
+        }
+        if let Err(e) = db::set_job_options(&conn, &job.id, &job.options) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
     }
 
@@ -149,6 +153,9 @@ pub fn validate_request(payload: &JobRequest) -> Result<(&'static str, Option<Ve
             Err(e) => return bad(format!("Invalid cmake_args: {}", e)),
         },
     };
+    if let Err(e) = crate::options::validate(&payload.options, payload.binary.as_deref()) {
+        return bad(e);
+    }
     let job_type = match payload.pgo_phase.as_deref() {
         None => "standard",
         Some("instrument") => "pgo_instrument",

@@ -4,13 +4,19 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/run/in
 M=/run/meta; mkdir -p /run/in /run/meta
 mount -t tmpfs tmpfs /tmp; mount -t tmpfs -o size=64m tmpfs /run/meta
 mount -t sysfs sysfs /sys 2>/dev/null
+# devtmpfs has no /dev/fd: without it `<(command)` fails in bash scripts, ours
+# and a project's.
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
 W=/run/in
 mount -t ext4 -o rw,nosuid,nodev /dev/vdc "$W" || { echo 97 > $M/exit_code; echo "mount input failed" > $M/log; }
+# The build writes its log on the input disk: a long one must not fill the
+# 64 MiB of /run/meta and fail the build.
+L="$W/.koval-log"
 export OUT="$W/koval-out"; mkdir -p "$OUT"
 
-# Live log: a copy of $M/log goes to the serial port, which the host reads
-# while the VM runs. The build writes only to $M/log (the full log, returned
-# on the output disk); this loop copies new bytes every 0.25 s, at most
+# Live log: a copy of the log goes to the serial port, which the host reads
+# while the VM runs. The build writes only to $L (the log returned on the
+# output disk); this loop copies new bytes every 0.25 s, at most
 # 8 KiB each time (32 KiB/s). The port carries about 78 KiB/s and each byte
 # costs the guest a VM exit: at full speed it slowed CPU work 2.4 times with
 # one vCPU (none measurable with two). When the copy falls behind, it skips
@@ -19,14 +25,14 @@ mirror() {
     local pos=0 size stop=0
     while :; do
         [ -e /tmp/koval-mirror-stop ] && stop=1
-        size=$(stat -c %s "$M/log" 2>/dev/null || echo 0)
+        size=$(stat -c %s "$L" 2>/dev/null || echo 0)
         [ "$size" -lt "$pos" ] && pos=0
         if [ "$((size - pos))" -gt 8192 ]; then
             printf '\n[koval: %d bytes not shown in the live view; the full log follows when the job ends]\n' "$((size - 8192 - pos))"
             pos=$((size - 8192))
         fi
         if [ "$size" -gt "$pos" ]; then
-            tail -c +"$((pos + 1))" "$M/log" | head -c "$((size - pos))"
+            tail -c +"$((pos + 1))" "$L" | head -c "$((size - pos))"
             pos=$size
         fi
         [ "$stop" = 1 ] && break
@@ -40,7 +46,7 @@ if [ -c /dev/ttyS0 ] && stty -F /dev/ttyS0 raw -echo 2>/dev/null; then
 fi
 
 cd "$W"
-bash -c "$(cat /run/ctl/cmd)" > $M/log 2>&1 < /dev/null
+bash -c "$(cat /run/ctl/cmd)" > "$L" 2>&1 < /dev/null
 echo $? > $M/exit_code
 # A last copy (at most 8 KiB), then the mirror stops.
 if [ -n "$MIRROR" ]; then
@@ -49,6 +55,16 @@ if [ -n "$MIRROR" ]; then
     kill "$MIRROR" 2>/dev/null
 fi
 cd /
+# What goes back: the whole log, or of a long one the beginning and the end
+# (the same limits as in the host's extractor).
+size=$(stat -c %s "$L" 2>/dev/null || echo 0)
+if [ "$size" -le 4190208 ]; then
+    cat "$L" > $M/log 2>/dev/null
+else
+    { head -c 1048576 "$L"
+      printf '\n[koval: %d bytes cut from the middle of this log; it was %d bytes long]\n' "$((size - 4190208 + 256))" "$size"
+      tail -c 3141376 "$L"; } > $M/log
+fi
 tar --format=posix --numeric-owner -cf /dev/vdd -C "$W" koval-out -C $M exit_code log 2>>$M/log
 sync
 # Minimal images (Debian minbase) have no reboot binary; fall back to sysrq.

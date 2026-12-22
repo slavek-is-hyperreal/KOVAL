@@ -783,6 +783,11 @@ Value *lowerPack(Ctx &X, bool Unsigned) {
   return shuf(B, TA, TB, Mask);
 }
 
+static cl::opt<int> OptDbgLogicMut(
+    "swarog-debug-logic-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 pternlog takes operand b for c and c for b"),
+    cl::init(0));
+
 static cl::opt<int> OptDbgRtMut(
     "swarog-debug-runtime-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 the system call is marked free of side effects (two RDRAND "
@@ -894,6 +899,55 @@ Value *lowerPsxx(Ctx &X, ShKind K, bool FromXmm) {
     return B.CreateAShr(A, Splat);
   Value *R = K == ShKind::Shl ? B.CreateShl(A, Splat) : B.CreateLShr(A, Splat);
   return B.CreateSelect(InRange, R, Constant::getNullValue(A->getType()));
+}
+
+// vpternlogd/q (SDM Vol. 2C VPTERNLOGD): every result bit is bit
+// (a<<2 | b<<1 | c) of the immediate, taken from the bits of a, b and c at
+// that position. Split on a: each half is one of the 16 functions of b and c.
+Value *logicOfTwo(IRBuilder<> &B, unsigned Table, Value *Y, Value *Z) {
+  Value *Zero = Constant::getNullValue(Y->getType());
+  Value *Ones = Constant::getAllOnesValue(Y->getType());
+  switch (Table & 15) { // bit (y<<1 | z) is the result
+  case 0: return Zero;
+  case 1: return B.CreateNot(B.CreateOr(Y, Z));
+  case 2: return B.CreateAnd(B.CreateNot(Y), Z);
+  case 3: return B.CreateNot(Y);
+  case 4: return B.CreateAnd(Y, B.CreateNot(Z));
+  case 5: return B.CreateNot(Z);
+  case 6: return B.CreateXor(Y, Z);
+  case 7: return B.CreateNot(B.CreateAnd(Y, Z));
+  case 8: return B.CreateAnd(Y, Z);
+  case 9: return B.CreateNot(B.CreateXor(Y, Z));
+  case 10: return Z;
+  case 11: return B.CreateOr(B.CreateNot(Y), Z);
+  case 12: return Y;
+  case 13: return B.CreateOr(Y, B.CreateNot(Z));
+  case 14: return B.CreateOr(Y, Z);
+  default: return Ones;
+  }
+}
+
+Value *lowerPternlog(Ctx &X) {
+  auto *Imm = dyn_cast<ConstantInt>(X.arg(3));
+  if (!Imm) {
+    X.Err = "pternlog: the immediate operand must be a compile-time constant";
+    return nullptr;
+  }
+  IRBuilder<> &B = X.B;
+  Value *A = X.arg(0), *Y = X.arg(1), *Z = X.arg(2);
+  if (OptDbgLogicMut == 1)
+    std::swap(Y, Z);
+  unsigned T = Imm->getZExtValue() & 255, T0 = T & 15, T1 = T >> 4;
+  if (T0 == T1) // does not depend on a
+    return logicOfTwo(B, T0, Y, Z);
+  if (T1 == (T0 ^ 15))
+    return B.CreateXor(A, logicOfTwo(B, T0, Y, Z));
+  Value *IfSet = logicOfTwo(B, T1, Y, Z), *IfClear = logicOfTwo(B, T0, Y, Z);
+  if (T0 == 0)
+    return B.CreateAnd(A, IfSet);
+  if (T1 == 0)
+    return B.CreateAnd(B.CreateNot(A), IfClear);
+  return B.CreateOr(B.CreateAnd(A, IfSet), B.CreateAnd(B.CreateNot(A), IfClear));
 }
 
 enum class HK { Add, Sub, AddSat, SubSat };

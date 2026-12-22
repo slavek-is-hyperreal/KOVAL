@@ -51,5 +51,26 @@ r = subprocess.run([sys.executable, "-I", ex, p, o, m], capture_output=True, tex
 ok = r.returncode == 3; bad += not ok
 print(("PASS" if ok else "FAIL"), "size-cap", "rc=%d" % r.returncode, r.stderr.strip()[:90])
 os.rmdir(o); os.rmdir(m); os.unlink(p)
+# a log over the limit is cut (beginning and end kept), not rejected
+body = b"FIRST LINE\n" + b"x" * (6 << 20) + b"\nLAST LINE\n"
+p = mk([("exit_code", R, b"0\n", None), ("log", R, body, None)])
+o = tempfile.mkdtemp(dir=tmp); m = tempfile.mkdtemp(dir=tmp)
+r = subprocess.run([sys.executable, "-I", ex, p, o, m], capture_output=True, text=True)
+got = open(os.path.join(m, "log"), "rb").read() if r.returncode == 0 else b""
+note = b"bytes cut from the middle of this log; it was %d bytes long]" % len(body)
+ok = got.startswith(b"FIRST LINE\n") and got.endswith(b"\nLAST LINE\n") and note in got and len(got) <= 4 * 1024 * 1024 - 4096
+cut = int(got.split(b"[koval: ")[1].split()[0]) if ok else 0
+ok = ok and len(got) - len(got.split(b"\n[koval: ")[1].split(b"\n")[0]) - 10 + cut == len(body)
+bad += not ok
+print(("PASS" if ok else "FAIL"), "long-log", "rc=%d" % r.returncode, len(got), r.stderr.strip()[:90])
+for f in os.listdir(m): os.unlink(os.path.join(m, f))
+os.rmdir(o); os.rmdir(m); os.unlink(p)
+# exit_code keeps the strict limit
+p = mk([("exit_code", R, b"0" * (5 << 20), None)])
+o = tempfile.mkdtemp(dir=tmp); m = tempfile.mkdtemp(dir=tmp)
+r = subprocess.run([sys.executable, "-I", ex, p, o, m], capture_output=True, text=True)
+ok = r.returncode == 3; bad += not ok
+print(("PASS" if ok else "FAIL"), "long-exit-code", "rc=%d" % r.returncode)
+os.rmdir(o); os.rmdir(m); os.unlink(p)
 sys.exit(1 if bad else 0)
 PY

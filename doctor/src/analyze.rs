@@ -211,6 +211,9 @@ pub struct FileAnalysis {
     /// `tzcnt` encodings on a target without BMI1 (`rep bsf`): a note, not
     /// counted in `outside` (as in the server's scan).
     pub tzcnt_on_non_bmi: u64,
+    /// `prefetchw` in 64-bit code on a target without it: a hint that runs
+    /// there, not counted in `outside` (see `isa::is_prefetchw_hint`).
+    pub prefetchw_as_hint: u64,
     pub undecodable: u64,
     /// `symtab`, `dynsym` (stripped) or `none`.
     pub symbols: &'static str,
@@ -385,6 +388,10 @@ pub fn analyze(
         }
         if isa::is_tzcnt_on_non_bmi(ins, &miss, flags) {
             a.tzcnt_on_non_bmi += 1;
+            return;
+        }
+        if isa::is_prefetchw_hint(ins, &miss, flags) {
+            a.prefetchw_as_hint += 1;
             return;
         }
         a.outside += 1;
