@@ -180,11 +180,16 @@ The current version of each decision; the date is when it was last changed.
 **Order of work** (2026-12-22). The sections below describe the items; this list is the order.
 
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
+   C and C++ builds for 32-bit x86 (in progress, owner, 2026-12-22);
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
+   The four packages of SWARog stage 5B that are in progress (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
+   floating point) are finished first; after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
+   A small experiment beside it: one replacement proved equal for every input
+   ([building blocks](../ideas/swarog-building-blocks.md)).
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
    64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
