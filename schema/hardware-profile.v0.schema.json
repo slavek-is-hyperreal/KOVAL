@@ -460,6 +460,17 @@
             }
           }
         },
+        "spread": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "pct"],
+            "properties": {
+              "field": { "type": "string" },
+              "pct": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
         "bandwidth": {
           "type": "array",
           "items": {

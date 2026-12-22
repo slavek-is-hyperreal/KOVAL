@@ -113,6 +113,8 @@ pub struct Disk {
     pub read_mbs: f64,
     pub write_mbs: f64,
     pub reads: Vec<DiskRead>,
+    /// With `several`: how far three reads of 1 MiB requests were apart, percent.
+    pub read_spread: Option<f64>,
     pub filesystem: Option<String>,
     /// Why the speeds may be wrong.
     pub doubt: Option<String>,
@@ -189,6 +191,11 @@ pub fn measure(dir: Option<&Path>, max_bytes: u64, several: bool, stop: &dyn Fn(
     if !direct {
         out.doubt = Some("the file system refuses O_DIRECT: the page cache may have answered the reads".to_string());
     } else if several {
+        let times: Vec<f64> = (0..3)
+            .filter_map(|_| read_pass(&file, buf.slice(), CHUNK, written, 3.0, stop))
+            .map(|mbs| 1.0 / mbs)
+            .collect();
+        out.read_spread = (times.len() == 3).then(|| crate::parallel::fastest(&times).map(|f| f.1)).flatten();
         for request in [4 << 10, 64 << 10, CHUNK, 8 * CHUNK] {
             if let Some(mbs) = read_pass(&file, buf.slice(), request, written, 3.0, stop) {
                 out.reads.push(DiskRead { request_bytes: request as u64, read_mbs: (mbs * 10.0).round() / 10.0 });

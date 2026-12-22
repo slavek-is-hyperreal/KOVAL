@@ -104,9 +104,11 @@ impl Others {
         (wall > 0.2).then(|| if others > 0.05 { others / wall } else { 0.0 })
     }
 
-    /// A quarter of one CPU taken by others is enough to disturb a measurement.
+    /// A quarter of one CPU, or a twentieth of a large machine, taken by others disturbs a measurement.
     pub fn busy(&self) -> bool {
-        self.cpus().is_some_and(|c| c > 0.25)
+        // SAFETY: a plain query.
+        let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as f64;
+        self.cpus().is_some_and(|c| c > (online / 20.0).max(0.25))
     }
 }
 

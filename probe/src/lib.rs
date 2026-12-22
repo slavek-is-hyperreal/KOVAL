@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use schema::{HardwareProfile, MemoryProfile, ProbeReport, StorageProfile, Uncertain};
+use schema::{HardwareProfile, MemoryProfile, ProbeReport, Spread, StorageProfile, Uncertain};
 
 pub use saved::VERSION as MEASUREMENT_VERSION;
 
@@ -165,6 +165,12 @@ impl Probe {
         });
     }
 
+    fn spread(&self, field: &str, pct: Option<f64>) {
+        if let Some(pct) = pct {
+            self.report(|r| r.spread.push(Spread { field: field.to_string(), pct: (pct * 10.0).round() / 10.0 }));
+        }
+    }
+
     fn stage(&self, what: &str) {
         let left = self.options.level.expected_seconds().saturating_sub(self.started.elapsed().as_secs()).max(1);
         (self.say)(&format!("measuring {what} (about {left} s left)"));
@@ -221,15 +227,18 @@ impl Probe {
         let others = sys::Others::start();
         warm_up();
         let first = memory::latencies(&caches, available, line, 5, &quick_stop);
-        let bw = bandwidth::copy_mbs(cpu, bandwidth::last_level(&caches), available, 8, &quick_stop);
-        // Once more, later: a short disturbance can last through all five rounds of a small working set.
+        let (bw, bw_spread) = bandwidth::copy_mbs(cpu, bandwidth::last_level(&caches), available, 8, &quick_stop);
+        // Once more, later and on other buffers: disturbances only add time.
         sys::pin(&[cpu]);
         let lat = faster(first, memory::latencies(&caches, available, line, 5, &quick_stop));
+        if level == Level::Full {
+            self.spread("memory.bandwidth_mbs", bw_spread);
+        }
         self.update(|p| {
-            p.memory.latency_ns_l1 = lat[0].map(round2);
-            p.memory.latency_ns_l2 = lat[1].map(round2);
-            p.memory.latency_ns_l3 = lat[2].map(round2);
-            p.memory.latency_ns_ram = lat[3].map(round2);
+            p.memory.latency_ns_l1 = lat[0].map(|x| round2(x.0));
+            p.memory.latency_ns_l2 = lat[1].map(|x| round2(x.0));
+            p.memory.latency_ns_l3 = lat[2].map(|x| round2(x.0));
+            p.memory.latency_ns_ram = lat[3].map(|x| round2(x.0));
             p.memory.bandwidth_mbs = bw.round();
         });
         let memory_busy = others.busy();
@@ -291,6 +300,9 @@ impl Probe {
                 if others.busy() {
                     self.doubt(&["probe.piece_sizes"], BUSY);
                 }
+                if best.as_ref().is_some_and(|b| b.bytes == pieces::SMALLEST as u64) {
+                    self.doubt(&["probe.piece_sizes"], "a best size is the smallest one tried: a smaller one may be better");
+                }
                 self.report(|r| r.piece_sizes.extend(best));
             }
         }
@@ -302,10 +314,15 @@ impl Probe {
         let others = sys::Others::start();
         let lat = memory::latencies(caches, available, line, 25, &stop);
         let busy = others.busy();
+        for (name, value) in ["l1", "l2", "l3", "ram"].iter().zip(lat) {
+            self.spread(&format!("memory.latency_ns_{name}"), value.map(|x| x.1));
+        }
         self.update(|p| {
             let m = &mut p.memory;
-            let [l1, l2, l3, ram] = faster([m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram], lat.map(|x| x.map(round2)));
-            (m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram) = (l1, l2, l3, ram);
+            let old = [m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram];
+            let new: [Option<f64>; 4] = lat.map(|x| x.map(|x| round2(x.0)));
+            let best: [Option<f64>; 4] = std::array::from_fn(|i| min_of(old[i], new[i]));
+            [m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram] = best;
         });
         if busy {
             self.doubt(&["memory.latency_ns_l3", "memory.latency_ns_ram"], BUSY);
@@ -315,14 +332,22 @@ impl Probe {
         }
         self.stage("disk reads of several sizes");
         let disk = storage::measure(self.options.disk_dir.as_deref(), 256 << 20, true, &stop);
+        self.spread("storage.read_speed_mbs", disk.read_spread);
         self.report(|r| r.disk_reads = disk.reads);
     }
 }
 
-/// The faster of two measurements of each level: disturbances only add time.
-fn faster(a: [Option<f64>; 4], b: [Option<f64>; 4]) -> [Option<f64>; 4] {
-    std::array::from_fn(|i| match (a[i], b[i]) {
+fn min_of(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
         (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
+}
+
+/// The faster of two measurements of each level.
+fn faster(a: [memory::Latency; 4], b: [memory::Latency; 4]) -> [memory::Latency; 4] {
+    std::array::from_fn(|i| match (a[i], b[i]) {
+        (Some(x), Some(y)) => Some(if y.0 < x.0 { y } else { x }),
         (x, y) => x.or(y),
     })
 }
@@ -358,7 +383,9 @@ mod tests {
 
     #[test]
     fn the_faster_measurement_wins() {
-        assert_eq!(faster([Some(2.0), Some(1.0), None, None], [Some(1.0), Some(3.0), Some(4.0), None]), [Some(1.0), Some(1.0), Some(4.0), None]);
+        let l = |x| Some((x, 0.0));
+        assert_eq!(faster([l(2.0), l(1.0), None, None], [l(1.0), l(3.0), l(4.0), None]), [l(1.0), l(1.0), l(4.0), None]);
+        assert_eq!(min_of(Some(2.0), None), Some(2.0));
     }
 
     #[test]

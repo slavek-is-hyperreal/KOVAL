@@ -56,10 +56,18 @@ fn parse_meminfo(content: &str) -> (u64, u64) {
     (field("MemTotal").unwrap_or(0), available)
 }
 
+/// Buffers tried per level. L2 and L3 are indexed by physical address: a buffer whose pages happen to fall on
+/// the same sets measures them too slow for as long as it lives, so several buffers are tried.
+const PLACEMENTS: [usize; 4] = [1, 5, 3, 1];
+
+/// One latency in nanoseconds per load, and how far the median round was from the fastest, percent.
+pub type Latency = Option<(f64, f64)>;
+
 /// The four latencies, in the order L1, L2, L3, RAM.
-pub fn latencies(caches: &[CacheInfo], available_bytes: u64, line: usize, rounds: usize, stop: &dyn Fn() -> bool) -> [Option<f64>; 4] {
+pub fn latencies(caches: &[CacheInfo], available_bytes: u64, line: usize, rounds: usize, stop: &dyn Fn() -> bool) -> [Latency; 4] {
     let w = working_sets(caches, available_bytes);
-    [w.l1, w.l2, w.l3, w.ram].map(|set| set.filter(|_| !stop()).and_then(|b| measure_latency_ns(b, line, STEPS, rounds)))
+    let sets = [w.l1, w.l2, w.l3, w.ram];
+    std::array::from_fn(|i| sets[i].filter(|_| !stop()).and_then(|b| measure_latency_ns(b, line, STEPS, rounds, PLACEMENTS[i])))
 }
 
 pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
@@ -95,15 +103,8 @@ pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
     n
 }
 
-/// Time of one dependent load while walking `working_set_bytes` in random order, one load per cache line
-/// (mean of the fastest round). `None` when the buffer cannot be had.
-pub fn measure_latency_ns(working_set_bytes: usize, line: usize, steps: usize, rounds: usize) -> Option<f64> {
-    let line = if (16..=512).contains(&line) { line } else { 64 };
-    let nodes = working_set_bytes / line;
-    if nodes == 0 || steps == 0 || rounds == 0 {
-        return None;
-    }
-    // The chain of nodes, spread out to one per cache line. A large one may not fit: that is not a crash.
+/// The chain of nodes, spread out to one per cache line. `None` when there is no memory for it.
+fn chain(nodes: usize, line: usize) -> Option<Vec<usize>> {
     let stride = line / std::mem::size_of::<usize>();
     let mut buf: Vec<usize> = Vec::new();
     buf.try_reserve_exact(nodes * stride).ok()?;
@@ -115,23 +116,38 @@ pub fn measure_latency_ns(working_set_bytes: usize, line: usize, steps: usize, r
     for (node, next) in order.iter().enumerate() {
         buf[node * stride] = next * stride;
     }
-    drop(order);
+    Some(buf)
+}
 
-    // Warm up: one whole round, so that the timed loads find the data where it belongs.
-    let mut curr = 0;
-    for _ in 0..nodes {
-        curr = black_box(buf[curr]);
+/// Time of one dependent load while walking `working_set_bytes` in random order, one load per cache line:
+/// the fastest of `rounds` rounds over each of `placements` buffers.
+pub fn measure_latency_ns(working_set_bytes: usize, line: usize, steps: usize, rounds: usize, placements: usize) -> Latency {
+    let line = if (16..=512).contains(&line) { line } else { 64 };
+    let nodes = working_set_bytes / line;
+    if nodes == 0 || steps == 0 {
+        return None;
     }
-    let mut best = f64::INFINITY;
-    for _ in 0..rounds {
-        let start = Instant::now();
-        for _ in 0..steps {
-            curr = buf[curr]; // each load needs the one before; black_box here would add a store to memory
+    let mut times = Vec::new();
+    // Earlier buffers stay, so that each new one gets other pages.
+    let mut kept = Vec::new();
+    for _ in 0..placements {
+        let Some(buf) = chain(nodes, line) else { break };
+        // Warm up: one whole round, so that the timed loads find the data where it belongs.
+        let mut curr = 0;
+        for _ in 0..nodes {
+            curr = black_box(buf[curr]);
         }
-        black_box(curr);
-        best = best.min(start.elapsed().as_nanos() as f64);
+        for _ in 0..rounds {
+            let start = Instant::now();
+            for _ in 0..steps {
+                curr = buf[curr]; // each load needs the one before; black_box here would add a store to memory
+            }
+            black_box(curr);
+            times.push(start.elapsed().as_nanos() as f64);
+        }
+        kept.push(buf);
     }
-    (best > 0.0).then(|| best / steps as f64)
+    crate::parallel::fastest(&times).map(|(best, spread)| (best / steps as f64, spread))
 }
 
 #[cfg(test)]
@@ -173,17 +189,17 @@ mod tests {
 
     #[test]
     fn test_measure_latency_ns_sanity() {
-        let latency = measure_latency_ns(4096, 64, 10, 2);
+        let latency = measure_latency_ns(4096, 64, 10, 2, 3);
         assert!(latency.is_some());
         let val = latency.unwrap();
-        assert!(val > 0.0, "Latency must be positive");
-        assert!(val < 10000.0, "Latency is unreasonably high (>= 10us)");
+        assert!(val.0 > 0.0, "Latency must be positive");
+        assert!(val.0 < 10000.0, "Latency is unreasonably high (>= 10us)");
     }
 
     #[test]
     fn test_measure_latency_ns_edge_case() {
-        assert_eq!(measure_latency_ns(8, 64, 1, 1), None);
-        assert_eq!(measure_latency_ns(4096, 64, 0, 1), None);
+        assert_eq!(measure_latency_ns(8, 64, 1, 1, 1), None);
+        assert_eq!(measure_latency_ns(4096, 64, 0, 1, 1), None);
     }
 
     fn cache(level: u8, kind: &str, size_bytes: u64) -> CacheInfo {

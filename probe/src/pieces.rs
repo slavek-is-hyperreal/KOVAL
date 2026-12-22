@@ -5,6 +5,9 @@ use std::hint::black_box;
 use schema::PieceSize;
 use crate::parallel::{fastest, rounds};
 
+/// The smallest piece tried.
+pub const SMALLEST: usize = 4 << 10;
+
 /// Among sizes this close to the fastest, the smallest wins: a piece that is too small costs a few percent,
 /// one that is too large much more (SPEC section 10).
 const CLOSE: f64 = 1.03;
@@ -62,7 +65,7 @@ fn run(data: &mut [u32], words: usize, job: Job) {
 /// Powers of two from 4 KiB (with `half_steps` also the sizes half way between, for `seq`).
 fn sizes(data_bytes: usize, job: Job, half_steps: bool) -> Vec<usize> {
     let mut out = Vec::new();
-    let mut s = 4 << 10;
+    let mut s = SMALLEST;
     while s <= (4 << 20).min(data_bytes / 2) {
         out.push(s);
         // `random` needs a power of two.

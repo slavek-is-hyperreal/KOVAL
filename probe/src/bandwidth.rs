@@ -61,12 +61,12 @@ fn passes_for(bytes: usize, seconds: f64) -> usize {
     }
 }
 
-/// The copy measurement behind `memory.bandwidth_mbs`: MiB/s of one thread copying a buffer larger than the
+/// The copy measurement behind `memory.bandwidth_mbs` (with its spread): MiB/s of one thread copying a buffer larger than the
 /// last cache level, bytes read and written counted together. 0.0 when it cannot be measured.
-pub fn copy_mbs(cpu: usize, last_cache: u64, available: u64, count: usize, stop: &dyn Fn() -> bool) -> f64 {
-    let Some(bytes) = copy_buffer_bytes(last_cache, available) else { return 0.0 };
+pub fn copy_mbs(cpu: usize, last_cache: u64, available: u64, count: usize, stop: &dyn Fn() -> bool) -> (f64, Option<f64>) {
+    let Some(bytes) = copy_buffer_bytes(last_cache, available) else { return (0.0, None) };
     let t = rounds(&[cpu], count, || Some((buffer(bytes)?, buffer(bytes)?)), |(s, d)| copy(black_box(d), black_box(s)), stop);
-    fastest(&t).map_or(0.0, |(best, _)| 2.0 * mib(bytes) / best)
+    fastest(&t).map_or((0.0, None), |(best, spread)| (2.0 * mib(bytes) / best, Some(spread)))
 }
 
 /// Four times the last cache level, 32 to 256 MiB, and two of them never more than a quarter of the free
@@ -134,16 +134,27 @@ pub fn levels(caches: &[CacheInfo], available: u64, cpus: &[usize], count: usize
         }
         let bytes = bytes / 64 * 64;
         let passes = passes_for(bytes, 0.02);
-        let reads = rounds(cpus, count, || buffer(bytes), |b| {
-            for _ in 0..passes {
-                black_box(read(black_box(b)));
-            }
-        }, stop);
-        let writes = rounds(cpus, count, || buffer(bytes), |b| {
-            for i in 0..passes {
-                write(black_box(b), i as u64);
-            }
-        }, stop);
+        // L2 and L3 are indexed by physical address: several sets of pages are tried (see memory.rs).
+        let placements = if name == "l2" || name == "l3" { 3 } else { 1 };
+        let (mut reads, mut writes) = (Vec::new(), Vec::new());
+        for k in 0..placements {
+            // The buffers in front are kept only so that the one used gets other pages.
+            let make = || {
+                let front = (0..k).map(|_| buffer(bytes)).collect::<Option<Vec<_>>>()?;
+                Some((front, buffer(bytes)?))
+            };
+            let each = count.div_ceil(placements);
+            reads.extend(rounds(cpus, each, make, |(_, b)| {
+                for _ in 0..passes {
+                    black_box(read(black_box(b)));
+                }
+            }, stop));
+            writes.extend(rounds(cpus, each, make, |(_, b)| {
+                for i in 0..passes {
+                    write(black_box(b), i as u64);
+                }
+            }, stop));
+        }
         let (Some((r, spread)), Some((w, _))) = (fastest(&reads), fastest(&writes)) else { continue };
         let total = mib(bytes) * passes as f64 * threads as f64;
         out.push(LevelBandwidth {

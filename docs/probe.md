@@ -76,9 +76,9 @@ The server's `GET /install/{project}` endpoint returns a shell script that does 
 Only the JSON profile goes to standard output; progress goes to standard error. `--help` and `--version` work; an unknown argument is an error (exit 2).
 
 - **Ctrl+C** ends the longer measurements; the profile is still written, with the quick values complete and `probe.complete` false. A second Ctrl+C writes what there is at once. No level runs longer than five minutes.
-- `--cache FILE` keeps the result (mode 0600, no names of people or machines) and uses it again while the processor, the RAM and the probe version stay the same and no higher level is asked for. A result measured on a busy machine is not used again.
+- `--cache FILE` keeps the result (mode 0600, no names of people or machines) and uses it again while the processor, the number of CPUs, the RAM and the probe version stay the same and no higher level is asked for. Values measured while other programs ran stay marked in `probe.uncertain`; delete the file to measure again.
 - `--disk-dir DIR` chooses the disk to test (default: the file system of your cache directory).
-- `koval probe` does the same from the CLI, readable or with `--json` ([cli.md](cli.md)).
+- `koval probe` measures with the same code from the CLI and prints a readable summary or `--json` ([cli.md](cli.md)). There Ctrl+C ends the command without a profile.
 
 **The installer** (`/install/{project}`) chooses the level in this order: `KOVAL_PROBE_LEVEL` in your environment; `?probe=` set by the author; a question on the terminal, only if the server has `KOVAL_ASK_PROBE_LEVEL=1`; else `quick`. It keeps the result in `${XDG_CACHE_HOME:-~/.cache}/koval/probe.json`. Today no build uses the values of `standard` and `full`.
 

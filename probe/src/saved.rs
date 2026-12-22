@@ -20,8 +20,8 @@ pub fn rank(level: &str) -> u8 {
 }
 
 /// Puts the measurements of `old` into `now`, which holds the facts just read, when they are still good for
-/// the level asked for: same probe version, processor and RAM, a level at least as high, measured completely
-/// on a machine that was not busy.
+/// the level asked for: same probe version, processor, CPU count and RAM, a level at least as high, measured
+/// completely. What was marked uncertain stays marked.
 pub fn reuse(old: &HardwareProfile, now: &mut HardwareProfile, level: &str) -> bool {
     let (Some(o), Some(n)) = (old.probe.as_ref(), now.probe.as_ref()) else { return false };
     // A kernel update moves MemTotal by a little; new or removed memory moves it by much more.
@@ -32,8 +32,7 @@ pub fn reuse(old: &HardwareProfile, now: &mut HardwareProfile, level: &str) -> b
         && o.cpu_model == n.cpu_model
         && ram_same
         && old.cpu.core_count == now.cpu.core_count
-        && rank(&o.level) >= rank(level)
-        && !o.uncertain.iter().any(|u| u.reason == crate::BUSY);
+        && rank(&o.level) >= rank(level);
     if !good {
         return false;
     }
@@ -103,13 +102,12 @@ mod tests {
         assert!(reused(&old, "full").is_none(), "a higher level is measured");
 
         type Change = fn(&mut HardwareProfile);
-        let changes: [Change; 6] = [
+        let changes: [Change; 5] = [
             |p| p.probe.as_mut().unwrap().version += 1,
             |p| p.probe.as_mut().unwrap().cpu_model = Some("Y".into()),
             |p| p.probe.as_mut().unwrap().complete = false,
             |p| p.memory.total_bytes = 16 << 30,
             |p| p.cpu.core_count = 8,
-            |p| p.probe.as_mut().unwrap().uncertain = vec![Uncertain { field: "memory".into(), reason: crate::BUSY.into() }],
         ];
         for (i, change) in changes.iter().enumerate() {
             let mut other = old.clone();
@@ -117,6 +115,10 @@ mod tests {
             assert!(reused(&other, "quick").is_none(), "change {i}");
         }
         assert!(reused(&HardwareProfile::default(), "quick").is_none());
+        // A busy machine is not measured again each time; the doubt goes with the values.
+        let mut doubted = old.clone();
+        doubted.probe.as_mut().unwrap().uncertain = vec![Uncertain { field: "memory".into(), reason: crate::BUSY.into() }];
+        assert_eq!(reused(&doubted, "quick").unwrap().probe.unwrap().uncertain.len(), 1);
     }
 
     #[test]

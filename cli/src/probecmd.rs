@@ -96,6 +96,9 @@ pub fn human(p: &HardwareProfile) -> String {
             line("Disk reads:", format!("in {} requests: {} MiB/s", size(d.request_bytes), d.read_mbs));
         }
         line("Measured:", format!("level {}{}", r.level, if r.complete { "" } else { ", not complete" }));
+        for s in &r.spread {
+            line("Spread:", format!("{}: {} %", s.field, s.pct));
+        }
         for u in &r.uncertain {
             line("Uncertain:", format!("{}: {}", u.field, u.reason));
         }

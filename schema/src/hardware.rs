@@ -190,6 +190,9 @@ pub struct ProbeReport {
     /// `true`: a virtual machine (the CPU says so); `None`: not known.
     #[serde(default)]
     pub virtualized: Option<bool>,
+    /// `full`: how far the measurements of a value were apart.
+    #[serde(default)]
+    pub spread: Vec<Spread>,
     /// Values that are present but may be wrong, with the reason.
     #[serde(default)]
     pub uncertain: Vec<Uncertain>,
@@ -208,6 +211,14 @@ pub struct ProbeReport {
     /// Filled only when the logical CPUs are of more than one kind (hybrid CPUs).
     #[serde(default)]
     pub core_kinds: Vec<CoreKind>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct Spread {
+    /// Dotted path of the member.
+    pub field: String,
+    /// (median - fastest) / median of the rounds, percent.
+    pub pct: f64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]

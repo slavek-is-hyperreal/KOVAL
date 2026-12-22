@@ -231,6 +231,19 @@ mod tests {
     }
 
     #[test]
+    fn test_cache_key_ignores_what_the_probe_says_about_its_run() {
+        let mut p = hw(&[], 0.0);
+        p.probe = Some(schema::ProbeReport {
+            version: 2,
+            level: "full".into(),
+            piece_sizes: vec![schema::PieceSize { job: "seq".into(), threads: 1, bytes: 32768, worst_ratio: None }],
+            bandwidth: vec![schema::LevelBandwidth { level: "l1".into(), threads: 1, read_mbs: 1.0, ..Default::default() }],
+            ..Default::default()
+        });
+        assert_eq!(compute_cache_key(&base(hw(&[], 0.0))), compute_cache_key(&base(p)));
+    }
+
+    #[test]
     fn test_cache_key_covers_cache_sizes_only_with_the_option_on() {
         let mut with_caches = hw(&[], 0.0);
         with_caches.cpu.caches = Some(vec![schema::CacheInfo { level: 1, kind: "data".into(), size_bytes: 32768, ..Default::default() }]);
