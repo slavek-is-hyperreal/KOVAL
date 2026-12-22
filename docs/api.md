@@ -360,9 +360,10 @@ lib/cmake/...                 CMake package files (lib64/ likewise)
 - With `binary` set, the archive holds that program and only the shared
   libraries of the build that it loads (and the ones those load): no headers,
   no static libraries.
-- pkg-config files say `prefix=/usr`, as installed. Unpacked somewhere else,
-  change that (the install script does), or use
-  `pkg-config --define-prefix`.
+- pkg-config files name `/usr` paths, as installed. Unpacked somewhere else,
+  rewrite them (the install script does). `pkg-config --define-prefix` helps
+  only for files that write their directories as `${prefix}/...`; some (for
+  example OpenBLAS's) name `/usr/lib` directly.
 - CMake builds install libraries into `lib/` and give installed programs the
   run path `$ORIGIN/../lib:$ORIGIN/lib`, so they find their libraries both in
   an unpacked archive and under a prefix. Makefile and autotools programs may
