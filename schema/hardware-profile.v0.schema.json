@@ -63,14 +63,48 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["level", "kind", "size_bytes"],
+            "required": [
+              "level",
+              "kind",
+              "size_bytes"
+            ],
             "properties": {
-              "level": { "type": "integer", "minimum": 1 },
-              "kind": { "enum": ["data", "instruction", "unified"] },
-              "size_bytes": { "type": "integer", "minimum": 0 },
-              "line_size": { "type": ["integer", "null"], "minimum": 0 },
-              "associativity": { "type": ["integer", "null"], "minimum": 0 },
-              "shared_cpus": { "type": ["integer", "null"], "minimum": 0 }
+              "level": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "kind": {
+                "enum": [
+                  "data",
+                  "instruction",
+                  "unified"
+                ]
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "line_size": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "associativity": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "shared_cpus": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
             }
           }
         }
@@ -161,7 +195,9 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name"],
+            "required": [
+              "name"
+            ],
             "properties": {
               "name": {
                 "type": "string"
@@ -369,6 +405,205 @@
             "null"
           ],
           "minimum": 0
+        }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "required": [
+        "version",
+        "level"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "standard",
+            "full"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "cpu_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "virtualized": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "uncertain": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "reason"
+            ],
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "spread": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "pct"],
+            "properties": {
+              "field": { "type": "string" },
+              "pct": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "bandwidth": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "level",
+              "threads",
+              "bytes",
+              "read_mbs",
+              "write_mbs"
+            ],
+            "properties": {
+              "level": {
+                "type": "string"
+              },
+              "threads": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "read_mbs": {
+                "type": "number",
+                "minimum": 0
+              },
+              "write_mbs": {
+                "type": "number",
+                "minimum": 0
+              },
+              "spread_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "piece_sizes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "job",
+              "threads",
+              "bytes"
+            ],
+            "properties": {
+              "job": {
+                "type": "string"
+              },
+              "threads": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "worst_ratio": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "disk_reads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "request_bytes",
+              "read_mbs"
+            ],
+            "properties": {
+              "request_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "read_mbs": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "disk_filesystem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "core_kinds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "cpus"
+            ],
+            "properties": {
+              "cpus": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "l1d_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "l2_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "max_freq_mhz": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     }

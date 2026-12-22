@@ -20,7 +20,7 @@ By running on the target machine, it safely collects precise hardware measuremen
 
 The probe binary has very minimal dependencies:
 - **Operating System**: Linux. io_uring support is reported only when the kernel has it (5.1 or newer); on older kernels the probe still runs and reports `io_uring: false`.
-- **Architecture**: x86_64 or aarch64. The server also serves static builds for 32-bit `i686` and `armv6` (see section 3). Note that the `O_DIRECT` check is known to give a wrong result on ARM, see `hardware-profile.md` Annex B.1.
+- **Architecture**: x86_64, aarch64, 32-bit `i686` and ARMv6 or newer.
 - **Graphics (Optional)**: If you want the probe to detect device-local GPU configurations and VRAM sizes, ensure the Vulkan driver client library is installed (`libvulkan1` on Debian/Ubuntu systems).
 
 ---
@@ -59,7 +59,7 @@ curl -sSfL http://localhost:8080/probe/static/x86_64 -o koval-probe
 chmod +x koval-probe
 ```
 
-The prebuilt binaries are committed to the repository and older than the probe source: they report a GPU by name only and no structured caches. The server accepts their profiles (tested with the served x86 binaries). For the full profile, build the probe from source (option A).
+These are static musl builds, committed to the repository. `scripts/build-probes.sh` builds all four again (rustup only: no C cross compiler, no root), and `scripts/check-probes.py`, which CI runs, fails when the probe source has changed since. A static build cannot load Vulkan: it names graphics cards by their PCI ids and driver only. Build from source (option A) for the Vulkan limits.
 
 The server's `GET /install/{project}` endpoint returns a shell script that does this, runs the probe and requests a build in one step (`POST /forge/install`).
 
@@ -67,11 +67,30 @@ The server's `GET /install/{project}` endpoint returns a shell script that does 
 
 ## 4. Running the Probe
 
-To inspect the system and output the hardware profile, simply run the compiled executable in your terminal:
-
 ```bash
-/tmp/probe
+/tmp/probe                      # quick: a few seconds
+/tmp/probe --level standard     # about 30 seconds: bandwidth of every level, best piece sizes
+/tmp/probe --level full         # at most 5 minutes: more rounds and sizes, disk reads of several sizes
 ```
+
+Only the JSON profile goes to standard output; progress goes to standard error. `--help` and `--version` work; an unknown argument is an error (exit 2).
+
+- **Ctrl+C** ends the longer measurements; the profile is still written, with the quick values complete and `probe.complete` false. A second Ctrl+C writes what there is at once. No level runs longer than five minutes.
+- `--cache FILE` keeps the result (mode 0600, no names of people or machines) and uses it again while the processor, the number of CPUs, the RAM and the probe version stay the same and no higher level is asked for. Values measured while other programs ran stay marked in `probe.uncertain`; delete the file to measure again.
+- `--disk-dir DIR` chooses the disk to test (default: the file system of your cache directory).
+- `koval probe` measures with the same code from the CLI and prints a readable summary or `--json` ([cli.md](cli.md)). There Ctrl+C ends the command without a profile.
+
+**The installer** (`/install/{project}`) chooses the level in this order: `KOVAL_PROBE_LEVEL` in your environment; `?probe=` set by the author; a question on the terminal, only if the server has `KOVAL_ASK_PROBE_LEVEL=1`; else `quick`. It keeps the result in `${XDG_CACHE_HOME:-~/.cache}/koval/probe.json`. Today no build uses the values of `standard` and `full`.
+
+Measured times, in seconds:
+
+| Level | Core i5-3450 | Celeron M 900 MHz (hard disk) |
+|---|---|---|
+| `quick` | 1 | 3 |
+| `standard` | 8 | 16 |
+| `full` | 19 | 65 |
+
+A saved result is used again in under 0.1 s.
 
 ### Output Example
 The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout. The probe takes several seconds because it runs short benchmarks, so run it on an otherwise idle machine. The example below is illustrative; the `browser` member is always `null` for this probe (it is filled by the in-browser probe only, see `hardware-profile.md` 6.6).
@@ -89,7 +108,7 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
     "cache_topology": "L1d:32K, L1i:32K, L2:512K, L3:16M",
     "core_count": 8,
     "cache_line_size": 64,
-    "kernel_version": "6.8.0-31-generic",
+    "kernel_version": "Linux version 6.8.0-31-generic",
     "cpu_base_freq_mhz": 3600,
     "cpu_max_freq_mhz": 4200
   },
@@ -175,9 +194,9 @@ curl -X POST http://localhost:8080/build \
 
 If your target device does not have a graphics card or the Vulkan ICD drivers (`libvulkan.so.1`) installed, **the probe will not crash or panic**.
 
-- **Dynamic Loading Check**: The probe uses the standard dynamic library loading pattern (`ash::Entry::load()`). If the Vulkan runtime is missing, it catches the failure gracefully.
-- **DRM Sysfs Fallback**: Upon failing to load Vulkan (or the instance or device enumeration), the probe attempts to read the first graphics card registered in the Linux kernel under `/sys/class/drm/` (a `cardN` entry without a `-` in its name).
-- **Output Changes**: In that case the `gpu` object contains one placeholder device named `DRM Graphics Device (cardN)`. Every Vulkan-derived member is zero, empty or false (`vram_bytes` 0, `device_type` and `api_version` empty strings, `max_workgroup_size` `[0, 0, 0]`, and so on); only `pcie_info` is read from sysfs. If there is no card at all, `devices` is an empty array. Software rasterisers such as lavapipe are skipped. Consumers must treat these zeros as "unknown" (see `hardware-profile.md` clause 7):
+- **Dynamic Loading Check**: The probe uses the standard dynamic library loading pattern (`ash::Entry::load()`). If the Vulkan runtime is missing, it catches the failure gracefully. The static builds do not try.
+- **DRM Sysfs Fallback**: Without Vulkan the probe lists every graphics card the kernel registers under `/sys/class/drm/`.
+- **Output Changes**: Each is a device named `DRM Graphics Device (cardN)` with `vendor_id`, `device_id`, `driver_name` and `pcie_info` from sysfs; every Vulkan-only member is zero, empty or false. If there is no card, `devices` is empty. Software rasterisers such as lavapipe are skipped. Consumers must treat these zeros as "unknown" (see `hardware-profile.md` clause 7):
 
 ```json
   "gpu": {

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod meta;
 mod mode;
+mod probecmd;
 mod render;
 
 use mode::{ColorArg, EnvSnapshot, Mode};
@@ -67,6 +68,21 @@ enum Commands {
         /// Plan the instrumented build of PGO
         #[arg(long)]
         pgo_instrument: bool,
+    },
+    /// Hardware profile of this machine (measured now), or of a saved profile file
+    Probe {
+        /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
+        #[arg(long, default_value = "quick", value_parser = ["quick", "standard", "full"])]
+        level: String,
+        /// Show this profile file instead of measuring
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["level", "cache"])]
+        read: Option<String>,
+        /// Keep the result in this file and use it again while the machine stays the same
+        #[arg(long, value_name = "FILE")]
+        cache: Option<String>,
+        /// Also write the profile to this file, for `koval plan --profile`
+        #[arg(long, value_name = "FILE")]
+        save: Option<String>,
     },
     /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
     Verify {
@@ -704,6 +720,16 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ".to_string());
             }
             Output::Plan(Box::new(plan))
+        }
+        Commands::Probe { level, read, cache, save } => {
+            let profile = match read {
+                Some(path) => read_profile(&path)?,
+                None => probecmd::measure(&level, cache, r.mode.progress)?,
+            };
+            if let Some(path) = save {
+                probecmd::save(&path, &profile)?;
+            }
+            Output::Profile(Box::new(profile))
         }
         Commands::Verify { artifact, bundle, job, keys, fetch_keys } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys)?,
         Commands::Schema { commands, errors, output } => {

@@ -2,176 +2,10 @@ use serde::{Deserialize, Serialize};
 
 pub mod plan;
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct CpuProfile {
-    pub flags: Vec<String>,
-    pub cache_topology: String,
-    pub core_count: usize,
-    #[serde(default)]
-    pub cache_line_size: Option<u64>,
-    #[serde(default)]
-    pub kernel_version: Option<String>,
-    #[serde(default)]
-    pub cpu_base_freq_mhz: Option<u64>,
-    #[serde(default)]
-    pub cpu_max_freq_mhz: Option<u64>,
-    /// Structured caches of logical CPU 0 (docs/hardware-profile.md 6.1.1).
-    /// `None`: unknown (old probe or no source).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caches: Option<Vec<CacheInfo>>,
-}
-
-/// One cache of logical CPU 0.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct CacheInfo {
-    /// 1, 2, 3 ...
-    pub level: u8,
-    /// `data`, `instruction` or `unified`.
-    pub kind: String,
-    pub size_bytes: u64,
-    #[serde(default)]
-    pub line_size: Option<u64>,
-    #[serde(default)]
-    pub associativity: Option<u32>,
-    /// Logical CPUs that share this cache.
-    #[serde(default)]
-    pub shared_cpus: Option<u32>,
-}
-
-impl CpuProfile {
-    /// Size of the first cache of `level` that holds data (`data` or `unified`).
-    pub fn data_cache(&self, level: u8) -> Option<&CacheInfo> {
-        self.caches.as_ref()?.iter().find(|c| c.level == level && c.kind != "instruction" && c.size_bytes > 0)
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct MemoryProfile {
-    pub total_bytes: u64,
-    pub available_bytes: u64,
-    pub bandwidth_mbs: f64,
-    #[serde(default)]
-    pub latency_ns_l1: Option<f64>,
-    #[serde(default)]
-    pub latency_ns_l2: Option<f64>,
-    #[serde(default)]
-    pub latency_ns_l3: Option<f64>,
-    #[serde(default)]
-    pub latency_ns_ram: Option<f64>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct StorageProfile {
-    pub io_uring: bool,
-    pub o_direct: bool,
-    pub read_speed_mbs: f64,
-    pub write_speed_mbs: f64,
-}
-
-/// Only `name` is required: probes older than 2026-12-18 write just `name`,
-/// `vram_bytes` and `pcie_info`, and copies of them stay in use. A missing
-/// value reads as the "unknown" of the DRM fallback (0, empty, false).
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct VulkanDeviceProfile {
-    pub name: String,
-    #[serde(default)]
-    pub vendor_id: u32,
-    #[serde(default)]
-    pub device_id: u32,
-    #[serde(default)]
-    pub device_type: String,
-    #[serde(default)]
-    pub driver_name: Option<String>,
-    #[serde(default)]
-    pub driver_info: Option<String>,
-    #[serde(default)]
-    pub api_version: String,
-    #[serde(default)]
-    pub vram_bytes: u64,
-    #[serde(default)]
-    pub visible_vram_bytes: u64,
-    #[serde(default)]
-    pub pcie_info: Option<String>,
-    #[serde(default)]
-    pub max_compute_shared_memory_bytes: u32,
-    #[serde(default)]
-    pub max_workgroup_invocations: u32,
-    #[serde(default)]
-    pub max_workgroup_size: [u32; 3],
-    #[serde(default)]
-    pub subgroup_size: u32,
-    #[serde(default)]
-    pub supported_subgroup_operations: Vec<String>,
-    #[serde(default)]
-    pub has_shader_int64: bool,
-    #[serde(default)]
-    pub has_buffer_int64_atomics: bool,
-    #[serde(default)]
-    pub has_shared_int64_atomics: bool,
-    #[serde(default)]
-    pub has_vulkan_memory_model: bool,
-    #[serde(default)]
-    pub has_timeline_semaphores: bool,
-    #[serde(default)]
-    pub has_buffer_device_address: bool,
-    #[serde(default)]
-    pub max_storage_buffer_range: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct GpuProfile {
-    pub devices: Vec<VulkanDeviceProfile>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct NumaNode {
-    pub id: u32,
-    pub cpu_list: String,
-    pub memory_mb: u64,
-    pub distances: Vec<u32>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct NumaProfile {
-    pub node_count: u32,
-    pub nodes: Vec<NumaNode>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct BrowserProfile {
-    pub user_agent: String,
-    pub wasm_simd: bool,
-    pub wasm_threads: bool,
-    pub webgpu_supported: bool,
-    #[serde(default)]
-    pub gpu_vendor: Option<String>,
-    #[serde(default)]
-    pub gpu_architecture: Option<String>,
-    #[serde(default)]
-    pub max_compute_workgroup_storage_size: u32,
-    #[serde(default)]
-    pub max_compute_invocations_per_workgroup: u32,
-    #[serde(default)]
-    pub max_storage_buffer_binding_size: u64,
-    #[serde(default)]
-    pub has_subgroups: bool,
-    #[serde(default)]
-    pub detected_wave_size: Option<u32>,
-    #[serde(default)]
-    pub measured_bandwidth_gbs: Option<f64>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct HardwareProfile {
-    pub cpu: CpuProfile,
-    pub memory: MemoryProfile,
-    pub storage: StorageProfile,
-    pub gpu: GpuProfile,
-    #[serde(default)]
-    pub numa: NumaProfile,
-    #[serde(default)]
-    pub browser: Option<BrowserProfile>,
-}
+// The hardware profile (docs/hardware-profile.md). Kept in its own file: the served probe binaries are
+// checked against it (scripts/check-probes.py).
+mod hardware;
+pub use hardware::*;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct JobRequest {
@@ -361,6 +195,40 @@ mod tests {
             ..Default::default()
         });
         assert!(serde_json::from_str::<GpuProfile>(r#"{"devices":[{"vram_bytes":1}]}"#).is_err(), "a device needs a name");
+    }
+
+    /// Both directions across the addition of `probe`: an old profile has none; a consumer that does not know
+    /// the member ignores it (`HardwareProfileBefore` is the profile as servers before it read it).
+    #[test]
+    fn profiles_with_and_without_the_probe_member() {
+        #[derive(serde::Deserialize)]
+        struct HardwareProfileBefore {
+            cpu: CpuProfile,
+            #[allow(dead_code)]
+            memory: MemoryProfile,
+            #[allow(dead_code)]
+            storage: StorageProfile,
+            #[allow(dead_code)]
+            gpu: GpuProfile,
+        }
+        let old = r#"{"cpu":{"flags":[],"cache_topology":"","core_count":1},"memory":{"total_bytes":1,"available_bytes":1,"bandwidth_mbs":1.0},"storage":{"io_uring":false,"o_direct":false,"read_speed_mbs":0.0,"write_speed_mbs":0.0},"gpu":{"devices":[]}}"#;
+        let p: HardwareProfile = serde_json::from_str(old).unwrap();
+        assert_eq!(p.probe, None);
+        assert!(!serde_json::to_string(&p).unwrap().contains("\"probe\""), "absent when unknown");
+
+        let mut new = p.clone();
+        new.probe = Some(ProbeReport {
+            version: 2,
+            level: "full".into(),
+            piece_sizes: vec![PieceSize { job: "seq".into(), threads: 1, bytes: 32768, worst_ratio: Some(1.5) }],
+            ..Default::default()
+        });
+        let text = serde_json::to_string(&new).unwrap();
+        assert_eq!(serde_json::from_str::<HardwareProfileBefore>(&text).unwrap().cpu.core_count, 1);
+        assert_eq!(serde_json::from_str::<HardwareProfile>(&text).unwrap(), new);
+        // A later probe may add members and leave all but two out.
+        let later: ProbeReport = serde_json::from_str(r#"{"version":9,"level":"quick","more":[1]}"#).unwrap();
+        assert!(!later.complete && later.bandwidth.is_empty());
     }
 
     #[test]
@@ -770,6 +638,7 @@ mod tests {
                 detected_wave_size: Some(64),
                 measured_bandwidth_gbs: Some(85.4),
             }),
+            probe: None,
         };
 
         let serialized = serde_json::to_string(&profile).expect("Failed to serialize HardwareProfile");

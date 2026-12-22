@@ -396,6 +396,21 @@ times with four copies at once) and 1.5 to 4 times on an EPYC server. Values tak
 than a fixed 32 KB there, because all three CPUs have a 32 KB L1. For a matrix product with good defaults, fitted sizes brought nothing on the Celeron M.
 That is why the measurement (CP3, CP4) has to prove its worth, and a CPU with another L1 size is still missing.
 
+**How long the probe measures** (owner, 2026-12-22) is a choice with a hard limit of five minutes (CP4):
+
+| Level | Time, about | Content |
+|---|---|---|
+| `quick` (default) | a few seconds | what the probe measures today |
+| `standard` | 30 seconds | also the bandwidth of every level, one core and all cores, and the best piece per kind of job |
+| `full` | at most 5 minutes | more rounds and sizes, disk reads of several sizes, the spread of every value |
+
+- **Installer:** the author of an installer can fix the level (in the address, in `koval.toml`, later in the installer creator). If the author does not,
+  the user is asked, with the expected time next to each choice. Without a terminal nobody is asked and `quick` is used.
+- **The user has the last word:** `KOVAL_PROBE_LEVEL` overrides both, because it is the user's machine. Ctrl+C ends the measuring and continues with `quick`.
+- **Command line:** `probe --level quick|standard|full`, with the remaining time on stderr and only JSON on stdout.
+- A result is kept on the machine and used again by later installations until the CPU, the RAM or the level asked for changes, so five minutes are paid once.
+- A level is offered only when a build uses its values; until CP3 and CP4 work, longer measuring would bring nothing.
+
 Reused with credit, permissive licences only: the block-size model of BLIS, ideas from ATLAS, OpenTuner, Pluto and the published method of latency
 based tiling. No code from GPL projects such as FFTW.
 
