@@ -141,9 +141,22 @@ fn sections_that_disagree_with_the_program_headers() {
     let (p, mut b) = good("mismatch");
     let h = section_header(&b, ".text");
     let off = u64_at(&b, h + 24);
+    // Where the sites are in the undamaged file: what is loaded is read, so
+    // they stay there whatever the section header shows.
+    let sites = |b: &[u8]| -> std::collections::BTreeSet<String> {
+        let a = analysis(b).unwrap();
+        a.functions
+            .iter()
+            .flat_map(|f| &f.sites)
+            .flat_map(|s| s.addresses.clone())
+            .collect()
+    };
+    let good = sites(&b);
     for shift in [1, 16, 64] {
         put(&mut b, h + 24, off - shift);
         not_clean(&p, &b, "not where the program headers load it");
+        let found = sites(&b);
+        assert!(good.is_subset(&found), "shift {shift}: {good:?} {found:?}");
     }
 }
 

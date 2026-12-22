@@ -422,7 +422,9 @@ fn ifunc_resolver_also_jumped_to() {
     __asm__(".text\n"
             ".type resolve,@function\n"
             "resolve: lea impl(%rip),%rax\n"
-            "1: ret\n"
+            "ret\n"
+            // Entered only by `hop` when its test fails: no return.
+            "1: ud2\n"
             ".size resolve,.-resolve\n"
             ".type hop,@function\n"
             "hop: cmpl $0,have(%rip)\n"
