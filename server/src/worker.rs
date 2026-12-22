@@ -1031,23 +1031,27 @@ fn finish_vm_run(
     Ok(VmRun { out_dir: res.out_dir, work })
 }
 
-/// Packs the validated guest outputs (regular files only) into a tar.gz.
-fn package_outputs(out_dir: &Path, archive: &Path) -> Result<PathBuf, String> {
-    let mut names: Vec<String> = std::fs::read_dir(out_dir)
-        .map_err(|e| format!("Failed to read build outputs: {}", e))?
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .collect();
-    names.sort();
+/// Packs the validated guest outputs into a tar.gz: the files that were
+/// scanned (`outputs::files`) and the library links the host makes itself.
+pub(crate) fn package_outputs(out_dir: &Path, archive: &Path) -> Result<PathBuf, String> {
+    let mut names = crate::outputs::files(out_dir)?;
     if names.is_empty() {
         return Err("Build succeeded but returned no artifacts".to_string());
     }
+    names.extend(crate::outputs::add_links(out_dir, &names)?);
+    names.sort();
+    // A header tree can exceed the command line, so tar reads the names from a
+    // file (with --null they are taken literally).
+    let list = out_dir.join(".koval-pack");
+    let text: String = names.iter().flat_map(|n| [n.as_str(), "\0"]).collect();
+    std::fs::write(&list, text).map_err(|e| format!("Failed to package build artifacts: {}", e))?;
     let archive_s = archive.to_string_lossy().to_string();
     let out_s = out_dir.to_string_lossy().to_string();
-    let mut tar_args: Vec<&str> = vec!["-czf", &archive_s, "-C", &out_s, "--"];
-    tar_args.extend(names.iter().map(|s| s.as_str()));
-    match run_with_timeout("tar", &tar_args, &HashMap::new(), out_dir, 600) {
+    let list_s = list.to_string_lossy().to_string();
+    let tar_args = ["-czf", &archive_s, "-C", &out_s, "--no-recursion", "--null", "-T", &list_s];
+    let done = run_with_timeout("tar", &tar_args, &HashMap::new(), out_dir, 600);
+    std::fs::remove_file(&list).ok();
+    match done {
         Ok(o) if o.status.success() => Ok(archive.to_path_buf()),
         _ => Err("Failed to package build artifacts".to_string()),
     }

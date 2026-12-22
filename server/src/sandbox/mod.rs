@@ -631,6 +631,69 @@ mod tests {
         }
     }
 
+    /// `guest-build-c.sh` without a VM on a Makefile that installs a program,
+    /// a shared and a static library with their links, a header and a
+    /// pkg-config file; then the host's packaging of what it returned.
+    #[test]
+    fn test_libraries_are_collected_and_packed() {
+        let have = |p: &str| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+        if !have("make") || !have("gcc") || !have("readelf") {
+            eprintln!("skipped: no make, gcc or readelf");
+            return;
+        }
+        let makefile = "\
+all: prog libfoo.a
+libfoo.so.1.0: foo.c
+\t$(CC) -O2 -fPIC -shared -Wl,-soname,libfoo.so.1 -o $@ foo.c
+libfoo.a: foo.c
+\t$(CC) -O2 -c -o foo.o foo.c && ar crs $@ foo.o
+prog: main.c libfoo.so.1.0
+\t$(CC) -O2 -o $@ main.c ./libfoo.so.1.0
+D = $(DESTDIR)$(PREFIX)
+install: all
+\tmkdir -p $(D)/bin $(D)/lib/pkgconfig $(D)/include/foo $(D)/share/doc
+\tcp prog $(D)/bin/
+\tcp libfoo.so.1.0 libfoo.a $(D)/lib/
+\tln -s libfoo.so.1.0 $(D)/lib/libfoo.so.1
+\tln -s $(PREFIX)/lib/libfoo.so.1 $(D)/lib/libfoo.so
+\tln -s /etc/hostname $(D)/include/outside.h
+\tcp foo.h $(D)/include/foo/
+\tprintf 'prefix=/usr\\nName: foo\\nVersion: 1\\nDescription: f\\nLibs: -lfoo\\n' > $(D)/lib/pkgconfig/foo.pc
+\techo no > $(D)/share/doc/x
+";
+        for (mode, want) in [
+            ("multi\0\0\0", "include/foo/foo.h lib/libfoo.a lib/libfoo.so lib/libfoo.so.1 lib/libfoo.so.1.0 lib/pkgconfig/foo.pc prog"),
+            ("single\0prog\0\0", "lib/libfoo.so.1 lib/libfoo.so.1.0 prog"),
+        ] {
+            let root = std::env::temp_dir().join(format!("koval_libs_{}", uuid::Uuid::new_v4()));
+            let (ctl, src, out) = (root.join("ctl"), root.join("in/src"), root.join("out"));
+            for d in [&ctl, &src, &out] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            std::fs::write(src.join("Makefile"), makefile).unwrap();
+            std::fs::write(src.join("foo.h"), "int foo(void);\n").unwrap();
+            std::fs::write(src.join("foo.c"), "int foo(void) { return 7; }\n").unwrap();
+            std::fs::write(src.join("main.c"), "int foo(void); int main(void) { return foo() != 7; }\n").unwrap();
+            std::fs::write(ctl.join("env"), "CC=gcc\0").unwrap();
+            std::fs::write(ctl.join("args"), "make\0").unwrap();
+            std::fs::write(ctl.join("collect"), mode).unwrap();
+            let script = GUEST_BUILD_C.replace("/run/", &format!("{}/", root.display())).replace("/etc/profile.d/", "/nonexistent/");
+            std::fs::write(root.join("build.sh"), script).unwrap();
+            let o = std::process::Command::new("bash").arg(root.join("build.sh")).env_clear().env("PATH", "/usr/bin:/bin").env("OUT", &out).output().unwrap();
+            assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            let archive = crate::worker::package_outputs(&out, &root.join("a.tar.gz")).unwrap();
+            let unpacked = root.join("x");
+            std::fs::create_dir_all(&unpacked).unwrap();
+            assert!(std::process::Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&unpacked).status().unwrap().success());
+            let list = std::process::Command::new("tar").arg("-tzf").arg(&archive).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&list.stdout).split_whitespace().collect::<Vec<_>>().join(" "), want, "{:?}", mode);
+            // The unpacked program runs with the unpacked library.
+            let run = std::process::Command::new(unpacked.join("prog")).env_clear().env("LD_LIBRARY_PATH", unpacked.join("lib")).status().unwrap();
+            assert!(run.success(), "{:?}", mode);
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
     #[test]
     fn test_mode_parsing_defaults_to_jail() {
         assert_eq!(mode_from(None).unwrap(), Mode::Jail);

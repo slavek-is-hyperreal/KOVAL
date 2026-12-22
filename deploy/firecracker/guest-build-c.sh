@@ -11,7 +11,10 @@
 # The project is at /run/in/src (read-write copy), server files at /run/in/meta.
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
 # There is no network and no fetch phase: dependencies must be in the source.
-# Only executables from <stage>/usr/bin are copied to $OUT.
+# Copied to $OUT: the executables of <stage>/usr/bin (at the top of $OUT), and
+# the libraries, headers and pkg-config files of the install tree under their
+# paths below usr/. The disk carries no links back, so library links are listed
+# in $OUT/.koval-links and the host checks and makes them.
 # With KOVAL_SWAROG=1 (set by the host, never by koval.toml) CC/CXX are the
 # image's SWARog wrappers; the pass writes one JSON report per module, and
 # the reports are returned in $OUT/.koval-swarog/ (not part of the artifact;
@@ -53,7 +56,10 @@ cmake)
     command -v ninja >/dev/null 2>&1 && gen=Ninja
     # Koval's own definitions come first; the validated extra ones are passed
     # as separate words and never contain CMAKE_* variables.
-    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" "${ARGS[@]:1}"
+    # Libraries go to <prefix>/lib (not Debian's multiarch directory), and
+    # installed programs look for their own libraries next to themselves.
+    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib;$ORIGIN/lib' "${ARGS[@]:1}"
     cmake --build "$BUILD" --parallel "$JOBS"
     DESTDIR="$STAGE" cmake --install "$BUILD"
     ;;
@@ -114,12 +120,73 @@ make)
 esac
 
 bindir="$STAGE$PREFIX/bin"
+tree="$STAGE$PREFIX"
+
+# Copies the install-tree file $1 (a path below usr/) to $OUT. A link is listed
+# for the host, and what it names is copied too.
+declare -A TAKEN=()
+take() {
+    local rel=$1 to
+    [ -z "${TAKEN[$rel]:-}" ] || return 0
+    TAKEN[$rel]=1
+    if [ -L "$tree/$rel" ]; then
+        to=$(readlink -- "$tree/$rel")
+        # "./name" and "/usr/<same directory>/name" mean "name".
+        case "$to" in "./"*|"$PREFIX/${rel%/*}/"*) to=${to##*/} ;; esac
+        case "$to" in
+            ''|*/*) echo "koval: warning: $rel is a link out of its directory and is not returned" ;;
+            *)
+                if [ -f "$tree/${rel%/*}/$to" ]; then
+                    printf '%s\0%s\0' "$rel" "$to" >> "$OUT/.koval-links"
+                    take "${rel%/*}/$to"
+                else
+                    echo "koval: warning: $rel is a link to no file and is not returned"
+                fi
+                ;;
+        esac
+    elif [ -f "$tree/$rel" ]; then
+        mkdir -p "$OUT/${rel%/*}"
+        cp -- "$tree/$rel" "$OUT/$rel"
+    fi
+}
+
+# Libraries, their pkg-config and CMake files, and headers: NUL-separated.
+tree_files() {
+    cd "$tree" 2>/dev/null || return 0
+    local d
+    for d in lib lib64; do
+        if [ -d "$d" ] && [ ! -L "$d" ]; then
+            find "$d" \( -type f -o -type l \) \( -name '*.so' -o -name '*.so.*' -o -name '*.a' \
+                -o -path '*/pkgconfig/*.pc' -o -path "$d/cmake/*" \) -print0
+        fi
+    done
+    if [ -d include ] && [ ! -L include ]; then find include \( -type f -o -type l \) -print0; fi
+    if [ -d share/pkgconfig ] && [ ! -L share ]; then find share/pkgconfig \( -type f -o -type l \) -name '*.pc' -print0; fi
+}
+
+# The shared libraries of this install that the program $1 loads, and theirs.
+needed() {
+    local lib d
+    while IFS= read -r lib; do
+        case "$lib" in ''|*/*) continue ;; esac
+        for d in lib lib64 lib/x86_64-linux-gnu; do
+            if [ -f "$tree/$d/$lib" ] && [ -z "${TAKEN[$d/$lib]:-}" ]; then
+                take "$d/$lib"
+                needed "$tree/$d/$lib"
+                break
+            fi
+        done
+    done < <(LC_ALL=C readelf -d -- "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
+}
+
 case "$mode" in
 single)
     case "$name" in */*|.*|'') echo "invalid binary name" >&2; exit 2 ;; esac
     f="$bindir/$name"
     [ -f "$f" ] && [ ! -L "$f" ] || { echo "binary not found: bin/$name" >&2; exit 3; }
     cp -- "$f" "$OUT/"
+    # One program was asked for: with it only the libraries it needs.
+    needed "$f"
     ;;
 multi)
     n=0
@@ -127,7 +194,10 @@ multi)
         [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] || continue
         cp -- "$f" "$OUT/"; n=$((n + 1))
     done
-    [ "$n" -gt 0 ] || { echo "build succeeded but no executables were installed to bin/" >&2; exit 3; }
+    while IFS= read -r -d '' rel; do
+        take "$rel"; n=$((n + 1))
+    done < <(tree_files)
+    [ "$n" -gt 0 ] || { echo "build succeeded but nothing was installed: no programs in bin/, no libraries, no headers" >&2; exit 3; }
     ;;
 *)
     echo "unknown collect mode: $mode" >&2; exit 2

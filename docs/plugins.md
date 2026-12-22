@@ -236,9 +236,12 @@ the control disk, nothing goes through `eval` or shell parsing):
    the disposable source copy, `make install DESTDIR=stage prefix=/usr`;
    without an `install` target, the executables the build created in the
    top-level directory are taken.
-3. Collect: with the job's `binary` set, only `stage/usr/bin/<binary>`;
-   otherwise every regular executable in `stage/usr/bin`. Only these files
-   leave the VM, through the strict extractor.
+3. Collect: every regular executable in `stage/usr/bin`, and the libraries
+   (`*.so*`, `*.a`), headers, pkg-config and CMake package files of
+   `stage/usr`; library links are listed in `.koval-links` and made by the
+   host. With the job's `binary` set, only that program and the shared
+   libraries it loads. Only these files leave the VM, through the strict
+   extractor. The archive layout is in `api.md`, section 3.
 
 **Flags.** `CFLAGS`, `CXXFLAGS` (C flags first) and `LDFLAGS` come from the
 matching `koval.toml` rules (`cflags`, `cxxflags`, `ldflags`, see

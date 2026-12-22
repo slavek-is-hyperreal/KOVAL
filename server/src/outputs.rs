@@ -1,0 +1,189 @@
+//! The files of a finished build: what is scanned and what is packed.
+//!
+//! One list serves both, so a file cannot reach the artifact without having
+//! been scanned. Programs are the files at the top of the output directory (as
+//! before libraries were returned); libraries, headers and pkg-config files
+//! keep the paths they have under the install prefix (`lib/`, `lib64/`,
+//! `include/`, `share/`).
+//!
+//! The guest cannot return symbolic links (the extractor refuses them). It
+//! names the library links in `.koval-links`; [`add_links`] checks each one and
+//! makes it on the host.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Directories of the install tree that may be part of an artifact.
+pub const TREE_DIRS: [&str; 4] = ["include", "lib", "lib64", "share"];
+/// The guest's list of symbolic links: `path\0target\0` pairs.
+pub const LINKS_FILE: &str = ".koval-links";
+/// Names of this form at the top are Koval's own, never part of an artifact.
+const RESERVED_PREFIX: &str = ".koval";
+
+const MAX_DEPTH: usize = 32;
+const MAX_LINKS: usize = 4096;
+const MAX_LINKS_BYTES: u64 = 1 << 20;
+
+/// Every regular file of the artifact, as sorted paths relative to `dir`.
+pub fn files(dir: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    walk(dir, "", 0, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err("the build installed directories nested too deeply".to_string());
+    }
+    let at = dir.join(prefix);
+    for e in std::fs::read_dir(&at).map_err(|e| format!("Failed to read build outputs: {}", e))? {
+        let e = e.map_err(|e| format!("Failed to read build outputs: {}", e))?;
+        let name = e.file_name().into_string().map_err(|_| "a build output has a name that is not UTF-8".to_string())?;
+        // `file_type` does not follow links: a link is neither.
+        let kind = e.file_type().map_err(|e| format!("Failed to read build outputs: {}", e))?;
+        if depth == 0 && name.starts_with(RESERVED_PREFIX) {
+            continue;
+        }
+        let path = if prefix.is_empty() { name.clone() } else { format!("{}/{}", prefix, name) };
+        if kind.is_dir() {
+            if depth > 0 || TREE_DIRS.contains(&name.as_str()) {
+                walk(dir, &path, depth + 1, out)?;
+            }
+        } else if kind.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Makes the symbolic links the guest listed and returns their paths, sorted.
+/// A link must sit in the install tree, point at a name in its own directory
+/// and end, directly or through other listed links, at one of `files`.
+pub fn add_links(dir: &Path, files: &[String]) -> Result<Vec<String>, String> {
+    let manifest = dir.join(LINKS_FILE);
+    let meta = match std::fs::symlink_metadata(&manifest) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read the list of links: {}", e)),
+    };
+    let bad = |m: String| format!("the build returned an invalid list of links: {}", m);
+    if !meta.is_file() || meta.len() > MAX_LINKS_BYTES {
+        return Err(bad("not a regular file of at most 1 MiB".to_string()));
+    }
+    let bytes = std::fs::read(&manifest).map_err(|e| format!("cannot read the list of links: {}", e))?;
+    let text = String::from_utf8(bytes).map_err(|_| bad("not UTF-8".to_string()))?;
+    let mut words: Vec<&str> = text.split('\0').collect();
+    if words.pop() != Some("") || words.len() % 2 != 0 {
+        return Err(bad("not NUL-terminated pairs".to_string()));
+    }
+    if words.len() / 2 > MAX_LINKS {
+        return Err(bad("too many links".to_string()));
+    }
+    let have: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    // Directories that hold a returned file: a link never creates one.
+    let mut links: BTreeMap<String, String> = BTreeMap::new();
+    for pair in words.chunks(2) {
+        let (path, target) = (pair[0], pair[1]);
+        let parts: Vec<&str> = path.split('/').collect();
+        let plain = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains('/') && !s.chars().any(char::is_control);
+        if parts.len() < 2 || !TREE_DIRS.contains(&parts[0]) || !parts.iter().all(|p| plain(p)) || !plain(target) {
+            return Err(bad(format!("{:?} -> {:?}", path, target)));
+        }
+        if have.contains(path) || links.insert(path.to_string(), target.to_string()).is_some() {
+            return Err(bad(format!("{:?} is named twice", path)));
+        }
+    }
+    let sibling = |path: &str, target: &str| format!("{}/{}", path.rsplit_once('/').map_or("", |p| p.0), target);
+    for (path, target) in &links {
+        let mut at = sibling(path, target);
+        let mut hops = 0;
+        while let Some(next) = links.get(&at) {
+            hops += 1;
+            if hops > 8 {
+                return Err(bad(format!("{:?} does not end at a file", path)));
+            }
+            at = sibling(&at, next);
+        }
+        if !have.contains(at.as_str()) {
+            return Err(bad(format!("{:?} does not end at a returned file", path)));
+        }
+    }
+    for (path, target) in &links {
+        // The parent exists: it holds the file the link ends at.
+        std::os::unix::fs::symlink(target, dir.join(path)).map_err(|e| format!("cannot make the link {:?}: {}", path, e))?;
+    }
+    Ok(links.into_keys().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(files: &[&str]) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("koval_outputs_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in files {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn the_list_holds_programs_and_the_install_tree_only() {
+        let d = tree(&[
+            "prog",
+            "koval-swarog.json",
+            ".koval-links",
+            ".koval-swarog/1.json",
+            "lib/libz.so.1.3",
+            "lib/pkgconfig/zlib.pc",
+            "include/z/zlib.h",
+            "share/pkgconfig/a.pc",
+            "other/x",
+        ]);
+        std::os::unix::fs::symlink("/etc/passwd", d.join("lib/evil")).unwrap();
+        assert_eq!(
+            files(&d).unwrap(),
+            ["include/z/zlib.h", "koval-swarog.json", "lib/libz.so.1.3", "lib/pkgconfig/zlib.pc", "prog", "share/pkgconfig/a.pc"]
+        );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn links_are_made_only_inside_their_directory() {
+        let d = tree(&["lib/libz.so.1.3", "lib64/x", "prog"]);
+        let list = files(&d).unwrap();
+        std::fs::write(d.join(LINKS_FILE), "lib/libz.so\0libz.so.1\0lib/libz.so.1\0libz.so.1.3\0").unwrap();
+        assert_eq!(add_links(&d, &list).unwrap(), ["lib/libz.so", "lib/libz.so.1"]);
+        assert_eq!(std::fs::read_to_string(d.join("lib/libz.so")).unwrap(), "x");
+        std::fs::remove_dir_all(&d).ok();
+
+        for bad in [
+            "lib/a\0/etc/passwd\0",
+            "lib/a\0../prog\0",
+            "lib/a\0..\0",
+            "lib/../a\0libz.so.1.3\0",
+            "/lib/a\0libz.so.1.3\0",
+            "a\0prog\0",
+            "other/a\0libz.so.1.3\0",
+            "lib/a\0missing\0",
+            "lib/a\0a\0",
+            "lib/a\0b\0lib/b\0a\0",
+            "lib/libz.so.1.3\0libz.so.1.3\0",
+            "lib/a\0libz.so.1.3\0lib/a\0libz.so.1.3\0",
+            // lib64/x is a file, but not in the link's directory.
+            "lib/a\0x\0",
+            "lib/a\0libz.so.1.3",
+            "lib/a\0",
+        ] {
+            let d = tree(&["lib/libz.so.1.3", "lib64/x", "prog"]);
+            let list = files(&d).unwrap();
+            std::fs::write(d.join(LINKS_FILE), bad).unwrap();
+            assert!(add_links(&d, &list).is_err(), "{:?}", bad);
+            assert!(!d.join("lib/a").exists() && std::fs::symlink_metadata(d.join("lib/a")).is_err(), "{:?}", bad);
+            std::fs::remove_dir_all(&d).ok();
+        }
+    }
+}

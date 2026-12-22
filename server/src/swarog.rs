@@ -737,28 +737,11 @@ fn is_x86_elf(b: &[u8]) -> bool {
     b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!((b[4], rd16(b, 18, b[5] == 1)), (2, Some(62)) | (1, Some(3)))
 }
 
-/// Scans one file against the target's probe flags. `Ok(None)` when it is
-/// not an x86 ELF file (scripts, data).
-pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
+/// Adds the instructions of one x86 ELF image (`bytes`) to `r`.
+fn scan_image(bytes: &[u8], (bitness, secs, syms): ElfInfo, profile_flags: &[String], member: Option<&str>, r: &mut ScanResult) {
     use iced_x86::{Decoder, DecoderOptions, Mnemonic};
-    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    if !meta.is_file() || meta.len() > SCAN_MAX_FILE_BYTES {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    let Some((bitness, secs, syms)) = elf_sections(&bytes) else {
-        // An x86 ELF file that cannot be read must not pass as "not code".
-        if is_x86_elf(&bytes) {
-            return Err(format!("{}: a malformed x86 ELF file cannot be scanned", path.display()));
-        }
-        return Ok(None);
-    };
     let has = |names: &[&str]| names.iter().any(|n| profile_flags.iter().any(|f| f == n));
     let has_bmi1 = has(&["bmi1"]);
-    let mut r = ScanResult {
-        file: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-        ..Default::default()
-    };
     let mut fmt = iced_x86::FastFormatter::new();
     let mut text = String::new();
     for s in &secs {
@@ -798,31 +781,141 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
             *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
                 let ip = ins.ip();
-                let idx = syms.partition_point(|(a, _)| *a <= ip);
-                let function = if idx > 0 { Some(syms[idx - 1].1.clone()) } else { None };
+                // In a relocatable object every section starts at 0, so an
+                // address names no function: the member is named instead.
+                let function = match member {
+                    Some(m) => Some(m.to_string()),
+                    None => {
+                        let idx = syms.partition_point(|(a, _)| *a <= ip);
+                        (idx > 0).then(|| syms[idx - 1].1.clone())
+                    }
+                };
                 r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
             }
+        }
+    }
+}
+
+const AR_MAGIC: &[u8] = b"!<arch>\n";
+const THIN_MAGIC: &[u8] = b"!<thin>\n";
+
+/// The object members of a `.a` file as (name, data). Every member except the
+/// symbol and name tables is returned; anything unexpected is an error.
+fn archive_members(b: &[u8]) -> Result<Vec<(String, &[u8])>, &'static str> {
+    let mut out = Vec::new();
+    let mut names: &[u8] = &[];
+    let mut at = AR_MAGIC.len();
+    while at < b.len() {
+        let h = b.get(at..at + 60).ok_or("a member header is cut off")?;
+        if &h[58..60] != b"`\n" {
+            return Err("a member header is damaged");
+        }
+        let size: usize = std::str::from_utf8(&h[48..58]).ok().and_then(|s| s.trim_end().parse().ok()).ok_or("a member size is not a number")?;
+        let end = (at + 60).checked_add(size).ok_or("a member size is too large")?;
+        let mut data = b.get(at + 60..end).ok_or("a member is cut off")?;
+        at = end + (size & 1);
+        let raw = std::str::from_utf8(&h[..16]).map_err(|_| "a member name is not text")?.trim_end();
+        let name = if raw == "/" || raw == "/SYM64/" || raw == "__.SYMDEF" {
+            continue;
+        } else if raw == "//" {
+            names = data;
+            continue;
+        } else if let Some(len) = raw.strip_prefix("#1/") {
+            let len: usize = len.parse().map_err(|_| "a member name length is not a number")?;
+            let name = data.get(..len).ok_or("a member name is cut off")?;
+            data = &data[len..];
+            String::from_utf8_lossy(name).trim_end_matches('\0').to_string()
+        } else if let Some(offset) = raw.strip_prefix('/') {
+            let offset: usize = offset.parse().map_err(|_| "a member name offset is not a number")?;
+            let rest = names.get(offset..).ok_or("a member name offset is out of range")?;
+            let len = rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
+            String::from_utf8_lossy(&rest[..len]).trim_end_matches('/').to_string()
+        } else {
+            raw.trim_end_matches('/').to_string()
+        };
+        out.push((name.chars().filter(|c| !c.is_control()).take(200).collect(), data));
+    }
+    Ok(out)
+}
+
+/// Disassembles one returned file against the profile: an x86 ELF file, or a
+/// static library of x86 objects. `None` for other files (scripts, headers,
+/// data).
+pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
+    use std::io::Read;
+    let cannot = |why: &str| format!("{}: {}", path.display(), why);
+    let io = |e: std::io::Error| format!("{}: {}", path.display(), e);
+    let meta = std::fs::symlink_metadata(path).map_err(io)?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(64).read_to_end(&mut head)).map_err(io)?;
+    let archive = head.starts_with(AR_MAGIC);
+    if head.starts_with(THIN_MAGIC) {
+        return Err(cannot("a thin archive only names files outside itself and cannot be scanned"));
+    }
+    if !archive && !head.starts_with(b"\x7fELF") {
+        return Ok(None);
+    }
+    if meta.len() > SCAN_MAX_FILE_BYTES {
+        return Err(cannot("too large to be scanned"));
+    }
+    let bytes = std::fs::read(path).map_err(io)?;
+    let mut r = ScanResult {
+        file: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        ..Default::default()
+    };
+    if !archive {
+        let Some(info) = elf_sections(&bytes) else {
+            // An x86 ELF file that cannot be read must not pass as "not code".
+            if is_x86_elf(&bytes) {
+                return Err(cannot("a malformed x86 ELF file cannot be scanned"));
+            }
+            return Ok(None);
+        };
+        scan_image(&bytes, info, profile_flags, None, &mut r);
+        return Ok(Some(r));
+    }
+    for (name, data) in archive_members(&bytes).map_err(cannot)? {
+        if data.is_empty() {
+            continue;
+        }
+        // Bitcode and slim LTO objects hold no machine code yet: whatever they
+        // become is not known here, so they are not "clean".
+        let lto = || cannot(&format!("member {} holds link-time-optimisation code, which cannot be scanned (build without LTO)", name));
+        if data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
+            return Err(lto());
+        }
+        let Some(info) = elf_sections(data) else {
+            return Err(cannot(&format!("member {} is not an x86 object file that can be scanned", name)));
+        };
+        let before = r.instructions;
+        scan_image(data, info, profile_flags, Some(&name), &mut r);
+        if r.instructions == before && data.windows(9).any(|w| w == b".gnu.lto_") {
+            return Err(lto());
         }
     }
     Ok(Some(r))
 }
 
-/// Scans every regular top-level file of the output directory.
+/// Scans every file of the output directory that the artifact may hold (see
+/// `outputs::files`); `file` is the path relative to `dir`.
 pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>, String> {
-    let mut names: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {}", dir.display(), e))?
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .map(|e| e.path())
-        .collect();
-    names.sort();
     let mut out = Vec::new();
-    for p in names {
-        if let Some(r) = scan_elf(&p, profile_flags)? {
+    for name in crate::outputs::files(dir)? {
+        if let Some(mut r) = scan_elf(&dir.join(&name), profile_flags)? {
+            r.file = name;
             out.push(r);
         }
     }
     Ok(out)
+}
+
+/// Whether an exception's glob names this scanned file: by its path in the
+/// artifact or by its file name.
+fn exception_names(pattern: &str, file: &str) -> bool {
+    glob_match(pattern, file) || glob_match(pattern, file.rsplit('/').next().unwrap_or(file))
 }
 
 /// A finding accepted by an exception (recorded in the job metadata).
@@ -858,7 +951,7 @@ pub fn uncovered(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<ScanResu
             }
             let allowed: BTreeSet<&str> = exceptions
                 .iter()
-                .filter(|e| glob_match(&e.file, &r.file))
+                .filter(|e| exception_names(&e.file, &r.file))
                 .flat_map(|e| e.features.iter().map(|f| f.as_str()))
                 .collect();
             if allowed.is_empty() {
@@ -883,7 +976,7 @@ pub fn uncovered(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<ScanResu
 pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec<AppliedException> {
     let mut out: Vec<AppliedException> = Vec::new();
     for r in scans.iter().filter(|r| r.outside > 0) {
-        let matching: Vec<&Exception> = exceptions.iter().filter(|e| glob_match(&e.file, &r.file)).collect();
+        let matching: Vec<&Exception> = exceptions.iter().filter(|e| exception_names(&e.file, &r.file)).collect();
         let allowed: BTreeSet<&str> = matching.iter().flat_map(|e| e.features.iter().map(|f| f.as_str())).collect();
         for (key, n) in &r.by_needs {
             if !needs_covered(key, &allowed) {
@@ -911,10 +1004,10 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
 /// features. (Not read from `applied_exceptions`, which credits each finding to
 /// one entry only.)
 fn exception_used(e: &Exception, exceptions: &[Exception], scans: &[ScanResult]) -> bool {
-    scans.iter().filter(|r| glob_match(&e.file, &r.file)).any(|r| {
+    scans.iter().filter(|r| exception_names(&e.file, &r.file)).any(|r| {
         let allowed: BTreeSet<&str> = exceptions
             .iter()
-            .filter(|x| glob_match(&x.file, &r.file))
+            .filter(|x| exception_names(&x.file, &r.file))
             .flat_map(|x| x.features.iter().map(|f| f.as_str()))
             .collect();
         r.by_needs.keys().any(|k| needs_covered(k, &allowed) && k.split('+').any(|f| e.features.iter().any(|x| x == f)))

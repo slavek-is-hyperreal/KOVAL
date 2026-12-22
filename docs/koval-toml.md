@@ -248,6 +248,10 @@ cflags = ["-O3", "-mavx", "-msse4.2"]
 ldflags = ["-Wl,-O1"]
 ```
 
+**Libraries** a project installs are returned with its headers and pkg-config
+files (layout: `api.md`, section 3). CMake builds are configured with
+`CMAKE_INSTALL_LIBDIR=lib`.
+
 ### CMake options: `[c] cmake_args`
 
 The guest runs a fixed `cmake` command. To pass project options (the

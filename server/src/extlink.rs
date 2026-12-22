@@ -614,7 +614,7 @@ fn parse_libs(text: &str, symbols: &[String]) -> Result<Vec<(String, LibraryUse)
     for (i, l) in text.lines().enumerate() {
         let f: Vec<&str> = l.split('\t').collect();
         match f[..] {
-            [p, lib, s] if name_ok(p) && name_ok(lib) && symbols.iter().any(|x| x == s) => out.push((p.to_string(), LibraryUse { library: lib.to_string(), symbol: s.to_string() })),
+            [p, lib, s] if p.split('/').all(name_ok) && name_ok(lib) && symbols.iter().any(|x| x == s) => out.push((p.to_string(), LibraryUse { library: lib.to_string(), symbol: s.to_string() })),
             _ => return Err(format!("line {}: malformed", i + 1)),
         }
     }
@@ -708,20 +708,18 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
         Some(t) => parse_libs(&t, &all_symbols).map_err(|e| fail(CODE_ORACLE, format!("library list rejected: {}", e)))?,
         None => return Err(fail(CODE_ORACLE, "the guest reported no library list (see the job log)".into())),
     };
-    // The returned binaries (top-level regular files, as packed).
+    // The returned binaries and libraries (the files that are packed).
     let mut binaries: Vec<(String, FileSites)> = Vec::new();
     let sym_refs: Vec<&str> = all_symbols.iter().map(|s| s.as_str()).collect();
-    let mut names: Vec<_> = std::fs::read_dir(out_dir).map_err(|e| e.to_string())?.flatten().collect();
-    names.sort_by_key(|e| e.file_name());
-    for e in names {
-        let p = e.path();
+    for name in crate::outputs::files(out_dir)? {
+        let p = out_dir.join(&name);
         let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
         if !m.is_file() || m.len() > MAX_BINARY_BYTES {
             continue;
         }
         let b = std::fs::read(&p).map_err(|e| e.to_string())?;
         if let Some(fs) = extlink_sites::analyze_elf(&b, &sym_refs) {
-            binaries.push((e.file_name().to_string_lossy().to_string(), fs));
+            binaries.push((name, fs));
         }
     }
     let mut report = Report { policy: plan.policy.clone(), rules: Vec::new(), warnings: Vec::new() };
