@@ -4,7 +4,8 @@ Design, 2026-12-22. Nothing here is implemented. It is a proposal until [roadmap
 takes it over. Guard comes first (see [koval-guard.md](koval-guard.md)); the other features are shorter.
 
 **[A]** marks an assumption. There were no user interviews. Package names, programs, dates and counts in
-the mock-ups are examples; only `fips204` 0.5.1 / RUSTSEC-2026-0707 is a real case (fixed in 0.5.2).
+the mock-ups are examples; only `fips204` 0.5.1 / RUSTSEC-2026-0707 is a real case (title, alias, severity
+low and fixed version 0.5.2 read on rustsec.org).
 
 ## 1. Needs
 
@@ -66,8 +67,8 @@ One name everywhere: panel, CLI, JSON, webhook, log.
 | `found` | found N / znalezione N | N open advisories |
 | `allowed` | allowed N / dopuszcz. N | only allowed ones are left |
 | `none_known` | none known / brak znanych | all parts identified, nothing known |
-| `none_known_partial` | none, partly / brak, część? | nothing known, some parts not identified |
-| `nothing_identified` | unknown / nieznane | no part identified: nothing was compared |
+| `none_known_partial` | N unknown / N nieznane | nothing known, but N parts not identified |
+| `nothing_identified` | all unknown / same nieznane | no part identified: nothing was compared |
 | `not_checked` | not checked / niesprawdz. | policy off, no database, or built before Guard |
 
 `database.stale: true` adds `old data` / `stare dane` after the value and on top of the screen. Never write
@@ -89,10 +90,11 @@ One name everywhere: panel, CLI, JSON, webhook, log.
 Every screen is 80x24 and uses ASCII words. Keys today: **Tab / Shift-Tab / arrows** move, **Enter** acts,
 **PgUp / PgDn** scroll, `q` leaves an SSH session. OxiTerm has no page shortcuts and no Esc (see gaps), so
 every action is a focusable control. `>[ x ]<` is the focus ring OxiTerm draws. Focus starts on the first
-focusable control of a screen: that is never a destructive one.
+focusable control in document order (there is no other way to choose it), so the order on screen is the
+focus order: put the safest useful thing first.
 
-In a browser the same cell grid is drawn. Rows and controls can be clicked; addresses get an "Open" button
-(`open:`, web only; over SSH the address is text). Addresses are built from the advisory id, never from
+In a browser the same cell grid is drawn. Rows and controls can be clicked; next to an address the browser
+also shows `[ Open advisory ]` (`open:`, `bind-show="_is_web=true"`); over SSH the address is text. Addresses are built from the advisory id, never from
 advisory text. Advisory titles are untrusted: cleaned, one line, cut, in quotes.
 
 ### 5.1 Builds (first screen)
@@ -108,7 +110,7 @@ advisory text. Advisory titles are untrusted: cleaned, one line, cut, in quotes.
 |  failed    refused       example/photo-tool    main           5 min ago      |
 |  done      found 2       example/feed-reader   main           1 day ago      |
 |  done      found 1       example/backup        v2.1           2 days ago     |
-|  done      none, partly  example/llm-runner    4b16c3735895   3 days ago     |
+|  done      3 unknown     example/llm-runner    4b16c3735895   3 days ago     |
 |  done      found 1       example/notes         main           6 days ago     |
 |  done      none known    example/clock         v1.0           9 days ago     |
 |  done      not checked   example/old-thing     v0.3           40 days ago    |
@@ -131,36 +133,36 @@ Refused builds count for 7 days [A], then stay only in the list.
 | 3 built programs have known advisories.                                      |
 | Database: 22 Dec 06:00.   Policy for new builds: warn.                       |
 |                                                                              |
-| [ < Builds ]  [ Allowed (0) ]  [ Policy and database ]                       |
-|                                                                              |
-|  SEVERITY   DO THIS                           PROGRAM              NAMES     |
+|  SEVERITY   DO THIS                           PROGRAM              ADVISORIES|
 |> high       update example-xml 2.3.0 > 2.3.4  example/feed-reader  2        <|
-|  not rated  update fips204 0.5.1 > 0.5.2      example/backup       1         |
-|  medium     no fix yet: example-zip 0.4.0     example/notes        1         |
+|  not rated  no fix yet: example-zip 0.4.0     example/notes        1         |
+|  low        update fips204 0.5.1 > 0.5.2      example/backup       1         |
+|                                                                              |
+| [ Allowed (1) ]  [ Policy and database ]  [ < Builds ]                       |
 |                                                                              |
 | Only published problems in identified components are found.                  |
 | Some parts of 1 program could not be identified.                             |
-|                                                                              |
-| Tab/arrows: move   Enter: open   PgUp/PgDn: scroll                           |
 +------------------------------------------------------------------------------+
 ```
 
-Enter on a row opens it. One row can hold several alerts (NAMES = how many advisories one update closes).
-Administrators get `[ My builds | All builds ]` and an OWNER column in the detail.
+Enter on a row opens it. One row can hold several alerts (ADVISORIES = how many one update closes).
+Administrators get `[ My builds | All builds ]` below the table and an owner line in the detail. The
+rows come first, so Enter on arrival opens the most serious one.
 
 ### 5.3 One alert
 
 ```
 +------------------------------------------------------------------------------+
-| KOVAL  Guard > example/backup                                          alice |
+| KOVAL  Guard > example/backup                        GA-7f3a9c10       alice |
 |                                                                              |
 | Update fips204 from 0.5.1 to 0.5.2                                           |
 |                                                                              |
-|>[ Check newest commit ]<  [ Allow until... ]  [ Advisory ]  [ < Guard ]      |
+|>[ Check newest commit ]<  [ Allow until... ]  [ < Guard ]                    |
 |                                                                              |
-| Advisory:  RUSTSEC-2026-0707              Severity: not rated                |
-| Says:      "branches on secret values on some targets"                       |
-| Note:      KOVAL did not check whether your target is one of them.           |
+| Advisory:  RUSTSEC-2026-0707 (GHSA-p9j3-gfcv-m6fg)     Severity: low         |
+| Says:      "fips204: Compiler-introduced branches on secret coefficients     |
+|             on some targets"                                                 |
+| Note:      KOVAL does not check whether your target is one of them.          |
 | Found by:  Cargo.lock (exact version). Published after this build.           |
 |                                                                              |
 | Affected builds (newest of each):                                            |
@@ -180,31 +182,32 @@ problem. First comes a plan (`POST /plan`), which builds nothing.
 +------------------------------------------------------------------------------+
 | KOVAL  Guard > example/backup > check                                  alice |
 |                                                                              |
-| Version to check: [ main                         ]                           |
-|                                                                              |
 | NOT FIXED THERE. main (9d21e07) still has fips204 0.5.1.                     |
 | Nothing was built.                                                           |
+|                                                                              |
+|>[ Check again ]<  [ Allow until... ]  [ Build it anyway ]  [ < Back ]        |
 |                                                                              |
 | What to do, in the project:                                                  |
 |     cargo update -p fips204 --precise 0.5.2                                  |
 | then commit Cargo.lock, push, and check again.                               |
 |                                                                              |
-|>[ Check again ]<  [ Allow until... ]  [ Build it anyway ]  [ < Back ]        |
-|                                                                              |
+| Version to check: [ main                         ]                           |
 | The last build used the tag v2.1. A tag does not move, so this checks main.  |
 +------------------------------------------------------------------------------+
 ```
 
-| Result | Lines that replace the middle part | First control |
-|---|---|---|
-| running | `Checking main... this can take up to 2 minutes. Nothing is built.` | `[ Stop waiting ]` |
-| fixed there | `FIXED THERE. main (9d21e07) has fips204 0.5.2.` | `[ Build main ]` |
-| not fixed there | as above | `[ Check again ]` |
-| no fix published | `NO FIX YET for example-zip 0.4.0. Waiting or allowing are the choices.` | `[ Allow until... ]` |
-| fetch too slow (504) | `The check took too long. Nothing changed. Try again.` | `[ Check again ]` |
-| busy (429) | `The server is busy with another check. Try again in 30 s.` | `[ Check again ]` |
-| would fail | `This version would not build: KV-B0001 <first line>.` | `[ Check again ]` |
-| no stored options | `KOVAL did not keep the options of this old build. Check them.` | `[ Open new build ]` |
+The controls stay above the version input, so focus lands on them.
+
+| Result | English (replaces the middle part) | Polish | First control |
+|---|---|---|---|
+| running | `Checking main... up to 2 minutes. Nothing is built.` | `Sprawdzam main... do 2 minut. Nic nie jest budowane.` | `[ Stop waiting ]` |
+| fixed there | `FIXED THERE. main (9d21e07) has fips204 0.5.2.` | `TAM POPRAWIONE. main (9d21e07) ma fips204 0.5.2.` | `[ Build main ]` |
+| not fixed there | as above | jak wyżej | `[ Check again ]` |
+| no fix published | `NO FIX YET for example-zip 0.4.0. Wait, or allow.` | `BRAK POPRAWKI dla example-zip 0.4.0. Czekaj albo dopuść.` | `[ Allow until... ]` |
+| too slow (504) | `The check took too long. Nothing changed.` | `Sprawdzanie trwało za długo. Nic się nie zmieniło.` | `[ Check again ]` |
+| busy (429) | `The server is busy. Try again in 30 s.` | `Serwer jest zajęty. Spróbuj za 30 s.` | `[ Check again ]` |
+| would fail | `This version would not build: KV-B0001 <line>.` | `Ta wersja się nie zbuduje: KV-B0001 <linia>.` | `[ Check again ]` |
+| options not kept | `KOVAL did not keep the options of this old build.` | `KOVAL nie zapisał opcji tego starego budowania.` | `[ Open new build ]` |
 
 ### 5.5 Allow until
 
@@ -216,19 +219,20 @@ problem. First comes a plan (`POST /plan`), which builds nothing.
 | This fixes nothing. The program stays as it is.                              |
 |                                                                              |
 | Why (required, kept with later builds):                                      |
-| [ x86_64 release build; advisory says not affected                        ]  |
+|>[ x86_64 release build; advisory says not affected                        ]< |
 |                                                                              |
 | Ends after:  [ 7 days ]  [*30 days*]  [ 90 days ]                            |
 | or date:     [ 2027-01-21 ]                                                  |
 |                                                                              |
 | Ends 21 January 2027. Then the alert opens again.                            |
 |                                                                              |
-| [ < Back ]   [ Allow until 21 Jan 2027 ]                                     |
+| [ Allow until 21 Jan 2027 ]   [ < Back ]                                     |
 +------------------------------------------------------------------------------+
 ```
 
 - Scope: one advisory (with its aliases), one package **and version**, one program. A new version or a new
-  advisory is not covered. Owner of the exception: the requester.
+  advisory is not covered. It is stored on the server per program; a build
+  request may add one under the same rules, and every build records in its provenance which were applied.
 - Reason: required, 10 to 200 characters. End date: required, at most 90 days ahead [A].
 - Who: the person who builds, for their own programs. Under an administrator's `deny` floor only the
   administrator (proposal, owner decision). Malicious: nobody.
@@ -237,7 +241,30 @@ problem. First comes a plan (`POST /plan`), which builds nothing.
 - Form errors: `Write why (at least 10 characters).` / `Pick an end date.` /
   `The date must be after today and at most 90 days ahead.`
 
-### 5.6 A refused build
+### 5.6 Allowed
+
+```
++------------------------------------------------------------------------------+
+| KOVAL  Guard > allowed                                                 alice |
+|                                                                              |
+| These are still in the programs. They are hidden from the alerts until       |
+| the date.                                                                    |
+|                                                                              |
+|  ADVISORY            PACKAGE            PROGRAM            BY     ENDS       |
+|> EXAMPLE-2026-0002   example-tar 1.1.0  example/clock      alice  in 7 days <|
+|                                                                              |
+| Why: "reads only files made by this program"                                 |
+| Added 30 Nov 2026. Ends 29 Dec 2026, then the alert opens again.             |
+|                                                                              |
+| [ Remove... ]   [ < Guard ]                                                  |
+|                                                                              |
+| ------ after "Remove..." ------                                              |
+| Remove this exception? The alert opens again now.                            |
+| [ Keep it ]   [ Yes, remove ]                                                |
++------------------------------------------------------------------------------+
+```
+
+### 5.7 A refused build
 
 ```
 +------------------------------------------------------------------------------+
@@ -254,8 +281,9 @@ problem. First comes a plan (`POST /plan`), which builds nothing.
 | the harm may already be done.                                                |
 |                                                                              |
 | A malicious package cannot be allowed.                                       |
+| https://example.org/advisories/EXAMPLE-2026-0001                             |
 |                                                                              |
-|>[ Older builds of this project ]<  [ Advisory ]  [ < Builds ]                |
+|>[ Older builds of this project ]<  [ < Builds ]                              |
 +------------------------------------------------------------------------------+
 ```
 
@@ -264,7 +292,31 @@ For a vulnerability under `deny` the middle part is
 `[ Allow until... ]` (if the user may) or `Only an administrator can allow this.`
 Old database under `deny`: `REFUSED: the advisory database is 5 days old (limit 3). KV-P0003`.
 
-### 5.7 Guard findings of one build
+### 5.8 A finished build with findings (the usual case under `warn`)
+
+```
++------------------------------------------------------------------------------+
+| KOVAL  build 5d90ab17                                                  alice |
+|                                                                              |
+| done     example/backup   v2.1                                               |
+|                                                                              |
+| GUARD: 1 known advisory (low). The program was built (policy: warn).         |
+|        12 components identified. Database of 22 December.                    |
+|                                                                              |
+|>[ Update fips204 0.5.1 > 0.5.2   RUSTSEC-2026-0707 ]<                        |
+|                                                                              |
+| [ Components (12) ]  [ Log ]  [ Files ]  [ < Builds ]                        |
+|                                                                              |
+| +-- log ---------------------------------------------------------------+     |
+| | warning: Guard: fips204 0.5.1, RUSTSEC-2026-0707, fixed in 0.5.2     |     |
+| |     Finished release profile [optimized]                             |     |
+| +----------------------------------------------------------------------+     |
++------------------------------------------------------------------------------+
+```
+
+The build says `done`; the warning is above the log and each finding opens its alert (5.3).
+
+### 5.9 A finished build with nothing known
 
 ```
 +------------------------------------------------------------------------------+
@@ -273,7 +325,7 @@ Old database under `deny`: `REFUSED: the advisory database is 5 days old (limit 
 | done     example/llm-runner   4b16c3735895                                   |
 |                                                                              |
 | GUARD: no known advisory in the 42 components identified.                    |
-|        3 parts were NOT identified. Database of 21 December.                 |
+|        3 parts were NOT identified. Database of 22 December.                 |
 |                                                                              |
 | Not identified (they were not compared with anything):                       |
 |   third_party/json     C++ code copied into the repository                   |
@@ -284,17 +336,11 @@ Old database under `deny`: `REFUSED: the advisory database is 5 days old (limit 
 +------------------------------------------------------------------------------+
 ```
 
-With findings, the block is the same list as 5.3, warnings above the log: the build succeeded and says
-`done`, with `GUARD: 1 known advisory (not rated). The program was built.`
-
-### 5.8 Policy and database (administrator)
+### 5.10 Policy and database (administrator)
 
 ```
 +------------------------------------------------------------------------------+
 | KOVAL  Guard > policy and database                             admin: root   |
-|                                                                              |
-| Least strict policy anyone may use:   [ off ]  [*warn*]  [ deny ]            |
-| Under deny, stop builds when the database is older than [ 3 ] days.          |
 |                                                                              |
 | Database                     date             state                          |
 |   RustSec                    22 Dec 06:00     in use                         |
@@ -303,52 +349,41 @@ With findings, the block is the same list as 5.3, warnings above the log: the bu
 |                                                                              |
 | LAST UPDATE FAILED 22 Dec 12:00: network. The older copy is in use.          |
 |                                                                              |
-|>[ Update now ]<  [ Save policy ]  [ < Guard ]                                |
+|>[ Update now ]<                                                              |
 |                                                                              |
+| Least strict policy anyone may use:   [ off ]  [*warn*]  [ deny ]            |
+| Under deny, stop builds when the database is older than [ 3 ] days.          |
 | With deny: a vulnerable build is refused. You grant the exceptions.          |
+|                                                                              |
+| [ Save policy ]  [ < Guard ]                                                 |
 +------------------------------------------------------------------------------+
 ```
 
 Others see the same facts and no controls: `Only an administrator can change this.`
 Saving a stricter floor asks once more and says how many open alerts exist.
 
-### 5.9 No database
+### 5.11 All other states
 
-```
-+------------------------------------------------------------------------------+
-| KOVAL  Guard                                                           alice |
-|                                                                              |
-| NOT CHECKED. This server has no advisory database yet.                       |
-|                                                                              |
-| This is neither good nor bad news: nothing was compared.                     |
-| Builds still run (policy: warn) and are marked "not checked".                |
-|                                                                              |
-| Ask an administrator to run:   koval guard update                            |
-|                                                                              |
-|>[ Try again ]<  [ < Builds ]                                                 |
-+------------------------------------------------------------------------------+
-```
-
-### 5.10 All other states
-
-| State | What the screen says (replaces the line or list) | Control |
-|---|---|---|
-| loading | `Loading...` (never "0 alerts" before the answer) | - |
-| no builds | `No builds yet. Start one: New build.` | `[ New build ]` |
-| builds, no alerts, all identified | `No known advisory in the identified components of 4 programs.` + database date | `[ < Builds ]` |
-| no alerts, some parts not identified | the line above + `3 parts in 1 program were not identified.` | `[ Show them ]` |
-| old database | `OLD DATA: database of 14 Dec (8 days). Newer problems are not listed.` | `[ Update now ]` (admin) |
-| update failed | `Last update failed. Using the database of 20 Dec.` | admin screen |
-| server has no Guard | no column, no Guard button; on the Guard address: `This server has no Guard. Ask the administrator to update KOVAL.` | `[ < Builds ]` |
-| no `koval-build` role | `You can look, not build or allow. Role needed: koval-build.` instead of the action controls | `[ < Back ]` |
-| alert of another user, or gone | `Not found. It may be closed or not yours.` (same text for both) | `[ < Guard ]` |
-| rate limited | `Too many requests; the panel tries again in a moment.` | - |
-| server unreachable | `Cannot reach KOVAL. Shown: what was loaded at 14:02.` | `[ Try again ]` |
-| advisory withdrawn | alert closes; in history: `withdrawn by its source on 23 Dec` | - |
-| session ended | the login screen with the reason | `[ Log in ]` |
+| State | English | Polish | Control |
+|---|---|---|---|
+| loading | `Loading...` (never "0 alerts" before the answer) | `Wczytuję...` | - |
+| no database yet | `NOT CHECKED. This server has no advisory database yet. Nothing was compared.` | `NIESPRAWDZONE. Serwer nie ma jeszcze bazy luk. Niczego nie porównano.` | `[ Try again ]`; admin `[ Update now ]` |
+| no builds | `No builds yet. Start one: New build.` | `Nie ma jeszcze budowań. Zacznij: Nowe budowanie.` | `[ New build ]` |
+| no alerts, all identified | `No known advisory in the identified components of 4 programs.` + date | `Brak znanych luk w rozpoznanych składnikach 4 programów.` | `[ < Builds ]` |
+| no alerts, partly | that line + `3 parts in 1 program were not identified.` | + `3 części w 1 programie nie rozpoznano.` | `[ Show them ]` |
+| old database | `OLD DATA: database of 14 Dec (8 days). Newer problems are not listed.` | `STARE DANE: baza z 14 XII (8 dni). Nowszych problemów tu nie ma.` | admin `[ Update now ]` |
+| update failed | `Last update failed. Using the database of 20 Dec.` | `Aktualizacja się nie udała. Używana baza z 20 XII.` | admin screen |
+| server without Guard | no column, no button; `This server has no Guard. Ask the administrator to update KOVAL.` | `Ten serwer nie ma Guarda. Poproś administratora o aktualizację KOVAL.` | `[ < Builds ]` |
+| no build role | `You can look, not build or allow. Role needed: koval-build.` | `Możesz oglądać, nie budować ani dopuszczać. Potrzebna rola: koval-build.` | `[ < Back ]` |
+| not found or not yours | `Not found. It may be closed or not yours.` | `Nie znaleziono. Może już zamknięte albo nie Twoje.` | `[ < Guard ]` |
+| rate limited | `Too many requests; the panel tries again in a moment.` | `Za dużo zapytań; panel spróbuje za chwilę.` | - |
+| server unreachable | `Cannot reach KOVAL. Shown: what was loaded at 14:02.` | `Brak połączenia z KOVAL. Widać stan z 14:02.` | `[ Try again ]` |
+| advisory withdrawn | `Withdrawn by its source on 23 Dec.` (history) | `Wycofane przez źródło 23 XII.` | - |
+| session ended | the login screen with the reason | ekran logowania z powodem | `[ Log in ]` |
 
 Keyboard path, login to fix: Enter (attention line) - Enter (first row) - Enter (check newest commit) -
-Enter (build). Back is always the last control of the row: Shift-Tab from the first one reaches it.
+Enter (build). Back is the last control of its action row; focus wraps, so Shift-Tab from the first item reaches the
+last control of the screen.
 
 ## 6. CLI
 
@@ -376,8 +411,8 @@ $ koval guard alerts
 
 SEVERITY   DO THIS                           PROGRAM              ALERT
 high       update example-xml 2.3.0 > 2.3.4  example/feed-reader  GA-0b41d2aa +1
-not rated  update fips204 0.5.1 > 0.5.2      example/backup       GA-7f3a9c10
-medium     no fix yet: example-zip 0.4.0     example/notes        GA-c2e88f01
+not rated  no fix yet: example-zip 0.4.0     example/notes        GA-c2e88f01
+low        update fips204 0.5.1 > 0.5.2      example/backup       GA-7f3a9c10
 
 Next: koval guard show GA-0b41d2aa
 ```
@@ -385,7 +420,7 @@ Next: koval guard show GA-0b41d2aa
 ```
 $ koval guard check https://example.org/team/llm-runner.git
 No known advisory in the 42 components identified (commit 4b16c3735895).
-3 parts were NOT identified. Database of 21 December.
+3 parts were NOT identified. Database of 22 December.
 Nothing was built. Policy: warn.
 ```
 
@@ -404,19 +439,20 @@ A refused `job wait` prints `error[KV-P0002]: refused by Guard: <package> <versi
 {"schema":1,"type":"guard_alerts",
  "database":{"updated_at":"2026-12-22T06:00:00Z","stale":false},
  "programs_affected":3,
- "alerts":[{"id":"GA-7f3a9c10","state":"open","kind":"vulnerability","severity":"unrated",
-   "advisory":"RUSTSEC-2026-0707","aliases":[],
+ "alerts":[{"id":"GA-7f3a9c10","state":"open","kind":"vulnerability","severity":"low",
+   "advisory":"RUSTSEC-2026-0707","aliases":["GHSA-p9j3-gfcv-m6fg"],
    "program":{"project":"https://example.org/team/backup.git","package":"backup","binary":null},
    "component":{"ecosystem":"crates.io","name":"fips204","version":"0.5.1","found_by":"cargo_lock"},
    "fix":{"action":"update","versions":["0.5.2"]},
    "published_after_build":true,
-   "builds":[{"job":"1a8c...","commit":"a81f0c2...","target":null,"machine":"nas"}]}]}
+   "builds":[{"job":"5d90ab17-...","commit":"a81f0c2...","target":null,"machine":"nas"}]}]}
 ```
 
 ```json
 {"schema":1,"type":"guard_check","verdict":"none_known_partial","would_refuse":false,"policy":"warn",
- "commit":"4b16c373...","database":{"updated_at":"2026-12-21T06:00:00Z","stale":false},
- "components":{"identified":42,"not_identified":[{"path":"vendor/ggml","why":"copied_c_code"}]},
+ "commit":"4b16c373...","database":{"updated_at":"2026-12-22T06:00:00Z","stale":false},
+ "components":{"identified":42,"not_identified":[{"path":"third_party/json","why":"copied_cpp_code"},
+     {"path":"third_party/httplib","why":"copied_cpp_code"},{"path":"vendor/ggml","why":"copied_c_code"}]},
  "findings":[]}
 ```
 
@@ -426,6 +462,8 @@ A refused `job wait` prints `error[KV-P0002]: refused by Guard: <package> <versi
    "next":["koval guard findings 7c1e..."]}}
 ```
 
+When the policy would refuse, `guard_check` has `"would_refuse":true` and `"code":"KV-P0002"` (or
+`KV-P0003`), for example `{"schema":1,"type":"guard_check","would_refuse":true,"code":"KV-P0002",...}`.
 `fix.action` is `update`, `remove` (malicious) or `wait` (no fix published). Alerts and findings use the same
 field names; the webhook `guard.alert` carries one element of `alerts`.
 
@@ -455,7 +493,7 @@ then and still prints the whole `guard_check` document.
 |---|---|---|---|
 | all | `GET /whoami` | fields | `scopes` (read/build/admin), `features: ["guard"]`. Today only `is_admin`: the panel cannot tell read from build |
 | builds | `GET /jobs` | fields | per job `guard {verdict, found, allowed, not_identified, db_date}`, `package`, `binary`, `target`. One call, never one per row (limit 20 requests per 60 s) |
-| attention line | `GET /guard/summary` | yes | programs affected, refused in 7 days, not checked, database date, stale, last update error, policy |
+| attention line | `GET /guard/summary` | yes | programs affected, refused in 7 days, not checked, database date, stale, last update error, policy. Refreshed once a minute: `/jobs` already uses 6 of 20 requests |
 | alerts | `GET /guard/alerts[?all=true&state=]` | yes | alerts as in the JSON above; paged |
 | alert | `GET /guard/alerts/{id}` | yes | plus title, address id, allowed actions for this caller |
 | one build | `GET /build/{id}/guard` | yes | components (count, not identified), findings, database date at build and today |
@@ -477,7 +515,8 @@ then and still prints the whole `guard_check` document.
 3. `git_ref` that is a tag or commit does not move: the check screen lets the user change it.
 4. Components are stored per job, so G2 can judge old builds again. Builds made before G1 are
    `not_checked` and must be counted in the summary.
-5. `POST /build` with `guard` and exceptions: exceptions belong to the request; `koval.toml` only tightens.
+5. Exceptions are stored per program; `POST /build` may carry `guard` and a new exception, checked by the
+   same rules; `koval.toml` only tightens.
 
 ## 8. Shorter designs
 
@@ -487,14 +526,14 @@ then and still prints the whole `guard_check` document.
 +------------------------------------------------------------------------------+
 | KOVAL  new build                                                       alice |
 |                                                                              |
-| Project  [ https://example.org/team/backup.git                        ]      |
+| Project >[ https://example.org/team/backup.git                        ]<     |
 | Version  [ main                 ]                                            |
 | Machine  [ nas: x86_64, measured 12 Dec ]   [ Another machine... ]           |
 |                                                                              |
 | Package  [            ]  Program [            ]  Target [ as machine   ]     |
 | Guard    [*warn*]  [ deny ]        (the server allows warn or stricter)      |
 |                                                                              |
-|>[ Show what will happen ]<  [ < Builds ]                                     |
+| [ Show what will happen ]   [ < Builds ]                                     |
 |                                                                              |
 | ------ after "Show what will happen" (nothing has been built) ------         |
 | main = 9d21e07   Rust   6 flags   cache: not there, will compile             |
@@ -514,22 +553,10 @@ then and still prints the whole `guard_check` document.
 
 ### 8.2 Files of a result
 
-```
-+------------------------------------------------------------------------------+
-| KOVAL  build 1a8c6b3d > files                                                |
-|                                                                              |
-| FILE                      KIND       SIZE                                    |
-| bin/llama-cli             program    2.1 MB                                  |
-| lib/libggml.so            library    1.4 MB                                  |
-| lib/libllama.so           library    3.0 MB                                  |
-|                                                                              |
-| One download with all of them:  koval job fetch 1a8c6b3d                     |
-|>[ Download ]<  (browser only)   [ Signatures ]  [ < Build ]                  |
-+------------------------------------------------------------------------------+
-```
-
-Needs `GET /build/{id}/files` (name, kind, size, digest) and `koval job fetch <id> [--out DIR]` (new). Today
-there is only the whole `.tar.gz`. Over SSH the screen shows the command; no transfer through the terminal.
+A table under the build: file, kind (program, library, other), size; then `[ Signatures ]  [ < Build ]`.
+Needs `GET /build/{id}/files` (name, kind, size, digest) and `koval job fetch <id> [--out DIR]` (new;
+today there is only the whole `.tar.gz` over the API). A page cannot send a file, so the screen shows the
+command, on SSH and in a browser. PL: `Pobierz wszystkie jednym poleceniem:`.
 Build not done: `No files: this build did not finish.` Archive gone: `The archive is no longer on the server.`
 
 ### 8.3 Signatures
@@ -584,13 +611,15 @@ The server sends numbers; the panel picks the form.
 
 | Key | English | Polish |
 |---|---|---|
-| attention | N built programs have known advisories. Open | N gotowe programy mają znane ogłoszenia. Otwórz |
+| attention | N built programs have known advisories. Open | N gotowe programy mają znane luki. Otwórz |
 | no alerts | Guard: no open alerts. | Guard: brak otwartych alertów. |
-| partial | No known advisory in the N components identified. M parts were not identified. | Brak znanych ogłoszeń dla N rozpoznanych składników. M części nie rozpoznano. |
+| partial | No known advisory in the N components identified. M parts were not identified. | Brak znanych luk w N rozpoznanych składnikach. M części nie rozpoznano. |
 | nothing | No component was identified. Nothing was compared. | Nie rozpoznano żadnego składnika. Niczego nie porównano. |
 | old | OLD DATA: database of DATE. | STARE DANE: baza z DATE. |
 | not checked | NOT CHECKED. | NIESPRAWDZONE. |
-| update | update X A to B | popraw X z A na B |
+| update | update X A to B | zaktualizuj X z A do B |
+| advisory | advisory | komunikat (o luce) |
+| allowed list | Allowed; Remove; Keep it | Dopuszczone; Usuń; Zostaw |
 | no fix | no fix yet | brak poprawki |
 | check | Check newest commit | Sprawdź najnowszą wersję |
 | fixed | FIXED THERE | TAM POPRAWIONE |
