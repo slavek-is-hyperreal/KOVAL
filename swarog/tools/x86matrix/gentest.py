@@ -35,18 +35,19 @@ UNSUPPORTED = [
      r"gather|scatter"),
     ("AMX tiles: state set up by tile configuration", r"tile|_tdp|_tcmm|_tcvt|_tmul|amx"),
     ("Key Locker: machine-specific wrapping keys", r"_loadiwkey|_encodekey|_mm_aes\w*kl|_mm_aes\w*wide"),
-    ("MXCSR read or write: state, not a value", r"_mm_getcsr|_mm_setcsr|_MM_"),
+    ("MXCSR read or write: state, not a value", r"_mm_getcsr|_mm_setcsr|_mm_ldmxcsr|_mm_stmxcsr|_MM_"),
     ("system, random or time: the result is not a function of the operands",
      r"rdrand|rdseed|rdtsc|rdpmc|rdpid|rdpru|_cpuid|__cpuid|xgetbv|xsetbv|xsave|xrstor|fxsave|fxrstor|"
      r"fsbase|gsbase|rdpkru|wrpkru|msr|monitor|mwait|umonitor|umwait|tpause|enqcmd|serialize|hreset|invpcid|"
      r"_incssp|_rdssp|_saveprevssp|_rstorssp|_wrss|_wruss|_setssbsy|_clrssbsy|_xbegin|_xend|_xabort|_xtest|"
      r"clui|stui|testui|senduipi|__llwpcb|__slwpcb|__lwp|ptwrite|clzero|wbinvd|wbnoinvd|readflags|writeflags|"
-     r"_loadbe_i|__readeflags|__writeeflags|__halt|__nop|__debugbreak|__int2c|__readcr|__readdr|__writecr|"
+     r"__readeflags|_encl|_pconfig|susldtrk|resldtrk|__writeeflags|__halt|__nop|__debugbreak|__int2c|__readcr|__readdr|__writecr|"
      r"__inbyte|__inword|__indword|__outbyte|__outword|__outdword|__ud2|_AddressOfReturnAddress|_ReturnAddress|"
      r"__readfs|__readgs|__writegs|__addgs|__incgs|__movs|__stos|_ReadBarrier|_WriteBarrier|_ReadWriteBarrier|"
      r"__faststorefence|_InterlockedE|_enable|_disable|__lidt|__sidt|__vm|_invpcid|_ptwrite|cldemote"),
     ("cache hints and fences: no observable result",
      r"prefetch|clflush|clwb|_mm_[lms]?fence|_mm_pause|_urdmsr|_uwrmsr|_mm_empty|_m_empty|_mm_stream_load$"),
+    ("bit index used as an address: random indices would fault", r"_bittest|_interlockedbittest"),
     ("memory management, not an instruction", r"_mm_malloc|_mm_free"),
     ("value undefined by definition", r"_undefined"),
 ]
