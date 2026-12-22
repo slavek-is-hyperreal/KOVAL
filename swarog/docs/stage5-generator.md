@@ -33,10 +33,14 @@ without them ("no-oracle").
 One wrapper function per intrinsic and immediate: operands read from memory, the result written to
 memory (no values pass in registers, nothing is constant). `gen_runtime.h` produces the operands by
 type: integer edges at every element width, floating point specials (signed zeros, denormals, limits,
-ties, conversion limits, infinities, quiet and signalling NaNs with payloads) with every pair of special
-values meeting in every lane, moderate values, and random bits. All immediates are used where there are
-at most 256 combinations; above that a spread of 256 (`imm_sampled` in the catalogue). Pointer operands
-point into a 512 byte block that is part of the compared result. Intrinsics with floating point data run
+ties, conversion limits, infinities, quiet and signalling NaNs with payloads), moderate values, and
+random bits. Without immediates (or with few), the first two data operands meet in every pair of
+special values in every lane; further operands, and intrinsics with many immediates (down to 24 cases
+per immediate, each a different part of the case list), only sample the pairs. Mask operands cycle
+through all, none, single bits, alternating and random. All immediates are used where there are at most
+256 combinations; above that a spread of 256 (`imm_sampled` in the catalogue). Pointer operands point
+into a 768 byte block (256 bytes apart) that is part of the compared result. Gather and scatter index
+operands are small non-negative numbers, so the accesses stay in the block. Intrinsics with floating point data run
 also under round-down, round-up, round-toward-zero and FTZ+DAZ: a difference only there is reported
 as `mismatch-mxcsr`.
 
@@ -55,9 +59,11 @@ Nothing else is masked: not approximate reciprocals, not NaN payloads.
 
 ## Not tested, by class
 
-`gentest.py`, table `UNSUPPORTED`: gather and scatter (random indices would fault), AMX tiles (state
+`gentest.py`, table `UNSUPPORTED`: prefetching gather and scatter, AMX tiles (state
 from tile configuration), Key Locker, MXCSR access, system / random / time intrinsics, cache hints and
-fences (no observable result), memory management, `_undefined*`. 64-bit-only intrinsics are n/a on
+fences (no observable result), bit-test with an address-forming index, memory management,
+`_undefined*`. A constant operand is never exercised, so code paths of the pass that need a constant
+(the straight-line `pdep`/`pext` for constant masks) are not covered. 64-bit-only intrinsics are n/a on
 the 32-bit rung.
 
 ## Running
@@ -68,6 +74,11 @@ python3 -I tools/x86matrix/gentest.py run --llvm 18 --plugin <so> --work <dir> \
 python3 -I tools/x86matrix/fullmatrix.py render    # after regenerating any data file
 ctest -R swarog-x86                                # fast subset; SWAROG_X86_FULL=1 for all
 ```
+
+SDE runs in its own process group and is killed above 3 GB resident memory or after 10 minutes. A
+compiler crash is narrowed to the intrinsic by halving. A mismatch row records its origin (a SWARog
+rule, or LLVM's legalisation of generic IR) and whether every differing element is a NaN on both
+sides (`nan_only`).
 
 A mismatch prints the first differing case (operands, lowered and native result). Known ones are listed
 with their reason in `matrix/x86/known-mismatches-llvm<N>.json`; a run fails on any other, and on a
