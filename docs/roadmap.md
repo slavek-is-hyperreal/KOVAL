@@ -206,6 +206,21 @@ llama.cpp, whisper.cpp and OpenBLAS.
 
 Builds that need the network while compiling stay out of scope.
 
+### KOVAL Guard: known vulnerabilities
+
+Priority of the owner (2026-12-22). KOVAL compares the exact versions that go into a program with
+public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../ideas/koval-guard.md).
+
+- **G1:** the check before a build (`off`, `warn`, `deny`), with the findings in the panel, the CLI and
+  the provenance. A project's own `koval.toml` can only make the policy stricter.
+- **G2:** new advisories are compared with everything built earlier: alerts, a webhook, and a Guard
+  screen in the panel with "Build again".
+- **G3:** `swarog doctor` for finished files; the packages of the guest images.
+- **G4:** help with updating a vulnerable dependency; a minimum age for new versions.
+
+G1 and G2 come right after "Popular projects build as they are", items 1 to 4, and before the tools below.
+It is not a promise that a program is safe: only published problems in identified components are found.
+
 ### Build images from blocks
 
 A build environment put together from ready parts (2026-12-22): a common base
