@@ -10,22 +10,45 @@
 //! - [`millis_z`]: exactly three fractional digits and `Z`; used only by
 //!   `rate_limit.window_start`.
 
-use chrono::{NaiveDate, NaiveDateTime, SecondsFormat, Utc};
+use jiff::civil::DateTime;
+use jiff::tz::Offset;
 
-pub type Timestamp = chrono::DateTime<Utc>;
-pub type Date = NaiveDate;
-pub type Duration = chrono::Duration;
+pub use jiff::civil::Date;
+pub use jiff::SignedDuration as Duration;
+pub use jiff::Timestamp;
 
 pub fn now() -> Timestamp {
-    Utc::now()
+    Timestamp::now()
 }
 
 pub fn secs(n: i64) -> Duration {
-    Duration::seconds(n)
+    Duration::from_secs(n)
 }
 
+/// The UTC calendar fields of `t`, whole and fraction apart.
+fn utc(t: Timestamp) -> DateTime {
+    Offset::UTC.to_datetime(t)
+}
+
+fn to_seconds(d: DateTime) -> String {
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", d.year(), d.month(), d.day(), d.hour(), d.minute(), d.second())
+}
+
+// Written out by hand: the library's own formats use `Z`, which would break
+// the text ordering against the `+00:00` rows already stored.
 pub fn stored(t: Timestamp) -> String {
-    t.to_rfc3339()
+    let d = utc(t);
+    let ns = d.subsec_nanosecond();
+    let fraction = if ns == 0 {
+        String::new()
+    } else if ns % 1_000_000 == 0 {
+        format!(".{:03}", ns / 1_000_000)
+    } else if ns % 1_000 == 0 {
+        format!(".{:06}", ns / 1_000)
+    } else {
+        format!(".{ns:09}")
+    };
+    format!("{}{fraction}+00:00", to_seconds(d))
 }
 
 /// [`stored`] of the current time.
@@ -34,46 +57,52 @@ pub fn now_stored() -> String {
 }
 
 pub fn millis_z(t: Timestamp) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+    let d = utc(t);
+    format!("{}.{:03}Z", to_seconds(d), d.subsec_nanosecond() / 1_000_000)
 }
 
 /// Reads a stored timestamp. `None` must be treated as "expired".
 pub fn parse_stored(s: &str) -> Option<Timestamp> {
-    chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| t.with_timezone(&Utc))
+    s.parse::<Timestamp>().ok()
 }
 
 pub fn today() -> Date {
-    Utc::now().date_naive()
+    utc(now()).date()
 }
 
 /// Exactly `YYYY-MM-DD`, a date that exists.
 pub fn parse_date(s: &str) -> Option<Date> {
-    if s.len() != 10 {
+    let b = s.as_bytes();
+    let shape_ok = b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() });
+    if !shape_ok {
         return None;
     }
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+    Date::new(s[..4].parse().ok()?, s[5..7].parse().ok()?, s[8..].parse().ok()?).ok()
 }
 
 #[cfg(test)]
 pub fn add_days(d: Date, days: i64) -> Date {
-    d + Duration::days(days)
+    d + Duration::from_hours(24 * days)
 }
 
 /// Whole days from `from` to `to` (negative when `to` is earlier).
 pub fn days_between(from: Date, to: Date) -> i64 {
-    (to - from).num_days()
+    from.duration_until(to).as_secs() / 86_400
 }
 
-/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS` read as UTC.
+/// Seconds since the epoch of `YYYY-MM-DDTHH:MM:SS` read as UTC. A second of
+/// `60` reads as `59`. Computed from the calendar fields, so that any year up
+/// to 9999 has a value and the caller can check its own range.
 pub fn utc_seconds(s: &str) -> Result<i64, String> {
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-        .map(|d| d.and_utc().timestamp())
-        .map_err(|e| e.to_string())
+    let d: DateTime = s.parse().map_err(|e: jiff::Error| e.to_string())?;
+    let days = days_between(Date::constant(1970, 1, 1), d.date());
+    Ok(days * 86_400 + i64::from(d.hour()) * 3600 + i64::from(d.minute()) * 60 + i64::from(d.second()))
 }
 
 /// Seconds since the epoch, now.
 pub fn unix_now() -> i64 {
-    Utc::now().timestamp()
+    now().as_second()
 }
 
 #[cfg(test)]
@@ -122,7 +151,11 @@ mod tests {
         assert_eq!(stored(t), "2038-01-19T03:14:07.120+00:00");
         assert_eq!(millis_z(parse_stored("2026-03-01T10:00:00.123999999+00:00").unwrap()), "2026-03-01T10:00:00.123Z");
         assert_eq!(stored(parse_stored("1970-01-01T00:00:00+00:00").unwrap()), "1970-01-01T00:00:00+00:00");
-        assert_eq!(stored(parse_stored("9999-12-30T23:59:59.999999999+00:00").unwrap()), "9999-12-30T23:59:59.999999999+00:00");
+        // The last instant the library holds. A later stored text reads as
+        // unreadable, which the expiry checks treat as expired; the server
+        // never writes one (no timestamp is more than a day ahead).
+        assert_eq!(stored(parse_stored("9999-12-30T22:00:00+00:00").unwrap()), "9999-12-30T22:00:00+00:00");
+        assert!(parse_stored("9999-12-31T23:59:59+00:00").is_none());
         let n = now_stored();
         assert!(n.ends_with("+00:00") && !n.contains('Z'), "{n}");
         assert_eq!(stored(parse_stored(&n).unwrap()), n);
@@ -172,6 +205,8 @@ mod tests {
         assert_eq!(utc_seconds("1970-01-01T00:00:00").unwrap(), 0);
         assert_eq!(utc_seconds("2038-01-19T03:14:08").unwrap(), 2_147_483_648);
         assert_eq!(utc_seconds("2199-12-31T23:59:59").unwrap(), 7_258_118_399);
+        assert_eq!(utc_seconds("9999-12-31T23:59:59").unwrap(), 253_402_300_799);
+        assert_eq!(utc_seconds("1999-12-31T23:59:59").unwrap(), 946_684_799);
         // A leap second reads as the second before it.
         assert_eq!(utc_seconds("2016-12-31T23:59:60").unwrap(), utc_seconds("2016-12-31T23:59:59").unwrap());
         for s in ["2038-02-30T00:00:00", "2038-01-01T24:00:00", "2038-01-01T00:60:00", "2038-01-01T00:00:61"] {
