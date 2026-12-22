@@ -579,6 +579,46 @@ static Value *lowerF512Cvt(Ctx &X) {
     return f512Merge(B, ResTy, R, X.arg(1), X.arg(2));
   }
 
+  // signed 32-bit: the SSE2 conversions have the instruction's rounding, DAZ and integer
+  // indefinite value
+  bool ToI32 = Name.contains("ps2dq") || Name.contains("pd2dq") || Name.starts_with("vcvtss2si32") ||
+               Name.starts_with("vcvtsd2si32") || Name.starts_with("cvttss2si") || Name.starts_with("cvttsd2si");
+  ToI32 &= !Name.contains("usi") && !Name.ends_with("64");
+  if (ToI32) {
+    bool Trunc = Name.starts_with("cvtt"), Scalar = !Masked;
+    Value *Src = X.arg(0);
+    bool F64 = Src->getType()->getScalarType()->isDoubleTy();
+    uint64_t Rc = 4; // scalar: (a, rc); masked: (a, src, mask[, rc])
+    if ((Scalar || NA == 4) && !f512Imm(X, Scalar ? 1 : 3, Rc))
+      return nullptr;
+    unsigned N = Scalar ? 1 : std::min(nelts(Src), asVec(ResTy)->getNumElements());
+    unsigned Width = Scalar ? (F64 ? 2 : 4) : std::max(N, F64 ? 2u : 4u); // lanes converted
+    if (Scalar)
+      Src = B.CreateInsertElement(Constant::getNullValue(Src->getType()), f512Lane0(B, Src), B.getInt32(0));
+    std::string Mn = std::string(Trunc ? "cvtt" : "cvt") + (F64 ? "pd" : "ps") + "2dq";
+    unsigned Chunks = F64 ? Width / 2 : Width / 4;
+    bool Full = !F64 || Chunks == 1; // else each chunk of two doubles gives 8 bytes
+    F512Asm Op{Mn.c_str(), Chunks, 16, Full ? 16u : 8u, F64 ? "movupd" : "movups", Full ? "movdqu" : "movq", true};
+    Value *R = f512RunAsm(X, Op, nullptr, Src, vty(B.getInt32Ty(), F64 && Chunks == 1 ? 4 : Width), Rc);
+    if (Scalar)
+      return f512Lane0(B, R);
+    if (nelts(R) != N) {
+      SmallVector<int, 16> Ix;
+      for (unsigned I = 0; I < N; ++I)
+        Ix.push_back(I);
+      R = shuf(B, R, R, Ix);
+    }
+    return f512Merge(B, ResTy, R, X.arg(1), X.arg(2));
+  }
+  if (Name.starts_with("sitofp.round") && ResTy->getScalarType()->isFloatTy() &&
+      X.arg(0)->getType()->getScalarSizeInBits() == 32) { // (a, rc)
+    uint64_t Rc;
+    if (!f512Imm(X, 1, Rc))
+      return nullptr;
+    F512Asm Op{"cvtdq2ps", nelts(X.arg(0)) / 4, 16, 16, "movdqu", "movups", true};
+    return f512RunAsm(X, Op, nullptr, X.arg(0), ResTy, Rc);
+  }
+
   // integer -> float
   bool SInt = Name.starts_with("sitofp.round") || Name.starts_with("cvtsi2") || Name.starts_with("cvtqq2ps");
   bool UInt = Name.starts_with("uitofp.round") || Name.starts_with("cvtusi") || Name.starts_with("cvtuqq2ps");
