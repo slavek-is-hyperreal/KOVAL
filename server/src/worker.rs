@@ -667,6 +667,7 @@ fn add_hardware_json(v: &VmJob, env: &mut HashMap<String, String>, meta_files: &
 /// with SWARog when the plain build contains instructions the target lacks.
 fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -> Result<VmBuilt, String> {
     use crate::isaguard;
+    use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
     let plan = match v.swarog {
         Some(p) if p.scan => p,
@@ -695,14 +696,15 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         exceptions: Vec::new(),
         guarded: Vec::new(),
         unproven: Vec::new(),
+        left_out: Vec::new(),
         warnings: Vec::new(),
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
-    let scan1 = match swarog::scan_dir(&first.out_dir, flags) {
+    let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
         Ok(s) => s,
         Err(e) if plan.policy.enable == Enable::Scan => {
             meta.warnings.push(format!("ISA scan failed: {}", e));
-            Vec::new()
+            Default::default()
         }
         Err(e) => {
             first.cleanup();
@@ -713,9 +715,26 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     // be accepted by [[swarog.exception]] (deprecated, recorded as warnings).
     let excs = &plan.policy.exceptions;
     let judge = |s: &[swarog::ScanResult], dir: &Path| isaguard::judge(s, dir, flags, &isaguard::default_prover);
-    let dirty = |j: &isaguard::Judged| swarog::uncovered(&j.remaining, excs).iter().any(|r| r.outside > 0);
+    // What the project or the request names must be in the result: a goal of
+    // make, a program name, or a [[swarog.exception]] for the file.
+    let named = |file: &str| {
+        let base = file.rsplit('/').next().unwrap_or(file);
+        let same = |n: &String| n == base || n == file;
+        v.arguments.make.iter().any(same)
+            || v.job.options.binaries.iter().any(same)
+            || v.job.binary.as_ref().is_some_and(same)
+            || excs.iter().any(|e| swarog::exception_names(&e.file, file))
+    };
+    let verdict = |j: &isaguard::Judged, unread: &[(String, String)], dir: &Path| -> Result<Verdict, String> {
+        let files = crate::outputs::files(dir)?;
+        Ok(leftout::verdict(&swarog::uncovered(&j.remaining, excs), unread, &files, &named))
+    };
+    let unread_text = |unread: &[(String, String)]| unread.iter().map(|(_, e)| format!("{}\n", e)).collect::<String>();
     let remaining_text = |j: &isaguard::Judged| swarog::violations_text(&swarog::uncovered(&j.remaining, excs));
     let judged1 = judge(&scan1, &first.out_dir);
+    let verdict1 = verdict(&judged1, &unread1, &first.out_dir).inspect_err(|_| first.cleanup())?;
+    // The static libraries that are left out of the returned build.
+    let mut left_out = Vec::new();
     let mut chosen = first;
     let mut second: Option<VmRun> = None;
     // The proofs of the returned build.
@@ -724,8 +743,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         meta.applied = true;
         meta.guest_report = Some(swarog::read_reports(&chosen.out_dir));
         meta.decision = "enable = true: built with SWARog".to_string();
-        if dirty(&judged1) {
-            let text = remaining_text(&judged1);
+        if let (Verdict::LeaveOut(l), OnViolation::Error) = (&verdict1, plan.policy.on_violation) {
+            left_out = l.clone();
+        } else if verdict1 != Verdict::Clean {
+            let text = remaining_text(&judged1) + &unread_text(&unread1);
             if plan.policy.on_violation == OnViolation::Error {
                 chosen.cleanup();
                 return Err(format!(
@@ -738,7 +759,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         }
         meta.scan = scan1;
         final_judged = judged1;
-    } else if !dirty(&judged1) {
+    } else if verdict1 == Verdict::Clean {
         meta.decision = if !meta.warnings.is_empty() {
             "scan only: no verdict"
         } else if !judged1.guarded.is_empty() && excs.is_empty() {
@@ -750,6 +771,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         meta.scan = scan1;
         final_judged = judged1;
     } else if plan.policy.enable == Enable::Scan {
+        for (_, e) in &unread1 {
+            meta.warnings.push(format!("ISA scan failed: {}", e));
+        }
         meta.decision = "scan only: instructions outside the target, SWARog not enabled".to_string();
         meta.warnings.push(format!(
             "the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. \
@@ -758,18 +782,24 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         ));
         meta.scan = scan1;
         final_judged = judged1;
+    } else if let (Verdict::LeaveOut(l), false) = (&verdict1, swarog::uncovered(&judged1.remaining, excs).iter().any(|r| r.outside > 0)) {
+        // Only libraries that cannot be scanned: SWARog would not change that.
+        left_out = l.clone();
+        meta.decision = "scan clean: SWARog not needed".to_string();
+        meta.scan = scan1;
+        final_judged = judged1;
     } else {
         // auto: one rebuild with SWARog when it can be applied.
-        let text = remaining_text(&judged1);
+        let text = remaining_text(&judged1) + &unread_text(&unread1);
         let pgo = v.job.job_type != "standard";
-        let attempt: Result<(VmRun, Vec<swarog::ScanResult>), String> = if pgo {
+        let attempt: Result<(VmRun, swarog::Scanned), String> = if pgo {
             Err("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string())
         } else {
             plan.can_apply().and_then(|_| {
                 let id = uuid::Uuid::new_v4().to_string();
                 begin_second_build(v.archive.parent().unwrap_or(Path::new(".")), &v.job.id);
                 let built = run(&id, true)?;
-                match swarog::scan_dir(&built.out_dir, flags) {
+                match swarog::scan_outputs(&built.out_dir, flags) {
                     Ok(s) => Ok((built, s)),
                     Err(e) => {
                         built.cleanup();
@@ -786,12 +816,20 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 return Err(e.clone());
             }
         }
-        let attempt = attempt.map(|(run, s)| {
+        let attempt = attempt.and_then(|(run, (s, unread))| {
             let j = judge(&s, &run.out_dir);
-            (run, s, j)
+            match verdict(&j, &unread, &run.out_dir) {
+                Ok(vd) => Ok((run, s, j, vd)),
+                Err(e) => {
+                    run.cleanup();
+                    Err(e)
+                }
+            }
         });
-        match attempt {
-            Ok((run, scan2, judged2)) if !dirty(&judged2) => {
+        let rebuilt_clean = matches!(&attempt, Ok((_, _, _, Verdict::Clean)));
+        let fails = plan.policy.on_violation == OnViolation::Error;
+        match (attempt, verdict1) {
+            (Ok((run, scan2, judged2, _)), _) if rebuilt_clean => {
                 meta.applied = true;
                 meta.decision = "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean".to_string();
                 meta.guest_report = Some(swarog::read_reports(&run.out_dir));
@@ -800,16 +838,37 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 second = Some(std::mem::replace(&mut chosen, run));
                 final_judged = judged2;
             }
-            other => {
+            // The programs of the plain build pass on their own.
+            (other, Verdict::LeaveOut(l)) if fails => {
+                if let Ok((run, ..)) = other {
+                    run.cleanup();
+                }
+                left_out = l;
+                meta.decision = "auto: only static libraries had instructions outside the target; SWARog not applied".to_string();
+                meta.scan = scan1;
+                final_judged = judged1;
+            }
+            // Those of the SWARog build do.
+            (Ok((run, scan2, judged2, Verdict::LeaveOut(l))), _) if fails => {
+                meta.applied = true;
+                meta.decision = "auto: rebuilt with SWARog; only static libraries still have instructions outside the target".to_string();
+                meta.guest_report = Some(swarog::read_reports(&run.out_dir));
+                meta.scan = scan2;
+                meta.scan_without_swarog = Some(scan1);
+                left_out = l;
+                second = Some(std::mem::replace(&mut chosen, run));
+                final_judged = judged2;
+            }
+            (other, _) => {
                 let why = match other {
-                    Ok((run, _, judged2)) => {
+                    Ok((run, _, judged2, _)) => {
                         let t = remaining_text(&judged2);
                         run.cleanup();
                         format!("the SWARog build still has instructions outside the target:\n{}", t)
                     }
                     Err(e) => e,
                 };
-                if plan.policy.on_violation == OnViolation::Error {
+                if fails {
                     chosen.cleanup();
                     return Err(format!(
                         "{}: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that ({}):\n{}",
@@ -827,8 +886,11 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         }
     }
     debug_assert!(plan.policy.enable != Enable::Off);
-    meta.exceptions = swarog::applied_exceptions(&final_judged.remaining, excs);
-    meta.warnings.extend(swarog::exception_warnings(excs, &final_judged.remaining));
+    // An exception accepts nothing of a file that is not returned.
+    let gone: Vec<String> = left_out.iter().map(|l| l.file.clone()).collect();
+    let returned: Vec<swarog::ScanResult> = final_judged.remaining.iter().filter(|r| !gone.contains(&r.file)).cloned().collect();
+    meta.exceptions = swarog::applied_exceptions(&returned, excs);
+    meta.warnings.extend(swarog::exception_warnings(excs, &returned));
     for a in &meta.exceptions {
         meta.warnings.push(format!(
             "{}: {} instruction(s) outside the target accepted by [[swarog.exception]] {:?} (features {}; reason: {}; until: {})",
@@ -843,15 +905,18 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             r.file, r.prefetchw_as_hint
         ));
     }
+    meta.warnings.extend(left_out.iter().map(|l| l.warning()));
+    meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    log_warnings(v, meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]")));
+    log_warnings(v, meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]") || w.contains("is not in the result")));
     if let Some(s) = second {
         s.cleanup();
     }
     let result = (|| {
+        crate::outputs::drop_files(&chosen.out_dir, &gone)?;
         let tt = time_travel_report(v, &chosen.out_dir)?;
         let ext = ext_link_report(v, &chosen.out_dir)?;
         if meta.applied {
@@ -2476,6 +2541,7 @@ fn main() {
             exceptions: vec![],
             guarded: Vec::new(),
             unproven: Vec::new(),
+            left_out: Vec::new(),
             warnings: vec![],
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
@@ -3040,6 +3106,96 @@ fn main() {
         }
         std::fs::remove_dir_all(&root).ok();
         (res, runs.get())
+    }
+
+    /// `build_checked` on a fake build that installs a program and a static
+    /// library with AVX2 code nothing guards. `linked`: the program holds it.
+    /// Returns the metadata, the files of the archive and the job log.
+    fn with_static_library(toml_text: &str, linked: bool, make_goals: &[&str], program: bool) -> Result<(crate::swarog::Metadata, Vec<String>, String), String> {
+        use crate::isaguard::fixtures;
+        let root = fixtures::dir("leftout");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let src = root.join("src");
+        std::fs::write(src.join("a.c"), "#include <immintrin.h>\n__attribute__((target(\"avx2\"))) void add_avx2(int *a) {\n\
+            __m256i v = _mm256_loadu_si256((const __m256i *)a); _mm256_storeu_si256((__m256i *)a, _mm256_add_epi32(v, v));\n}\n").unwrap();
+        let main = if linked { "void add_avx2(int *); int a[8]; int main(void) { add_avx2(a); return a[0]; }" } else { "int main(void) { return 0; }" };
+        std::fs::write(src.join("main.c"), main).unwrap();
+        for command in ["cc -O2 -c a.c", "ar crs liba.a a.o", "cc -O2 -o prog main.c liba.a"] {
+            let mut words = command.split(' ');
+            let st = std::process::Command::new(words.next().unwrap()).args(words).current_dir(&src).status().unwrap();
+            assert!(st.success(), "{}", command);
+        }
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = fixtures::ivy();
+        let job = Job {
+            id: uuid::Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/x".to_string(),
+            git_ref: "main".to_string(),
+            hardware,
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+            cmake_args: None,
+            options: Default::default(),
+        };
+        let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
+        let plan = crate::swarog::plan(crate::swarog::parse_policy(toml_text).unwrap(), &job.hardware, None, &HashMap::new(), Some(plugin));
+        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
+        let arguments = crate::options::Arguments { make: make_goals.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let v = VmJob {
+            job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
+            c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &arguments, source_date_epoch: "1700000000",
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None,
+        };
+        let runs = std::cell::Cell::new(0);
+        let res = build_checked(&v, &|_, with_swarog| {
+            // The SWARog build fails to compile, as when it meets assembly it cannot do.
+            if with_swarog {
+                return Err("cannot lower".to_string());
+            }
+            runs.set(runs.get() + 1);
+            let work = root.join(format!("work{}", runs.get()));
+            std::fs::create_dir_all(work.join("out/lib")).unwrap();
+            if program {
+                std::fs::copy(src.join("prog"), work.join("out/prog")).unwrap();
+            }
+            std::fs::copy(src.join("liba.a"), work.join("out/lib/liba.a")).unwrap();
+            std::fs::write(work.join("out/.koval-links"), "lib/liblink.a\0liba.a\0").unwrap();
+            Ok(VmRun { out_dir: work.join("out"), work })
+        });
+        let res = res.map(|(archive, meta, _, _)| {
+            let o = std::process::Command::new("tar").arg("-tzf").arg(archive).output().unwrap();
+            let list = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+            (meta.unwrap(), list, std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default())
+        });
+        std::fs::remove_dir_all(&root).ok();
+        res
+    }
+
+    #[test]
+    fn test_an_unprovable_static_library_is_left_out_not_fatal() {
+        let (meta, list, log) = with_static_library("", false, &[], true).unwrap();
+        assert_eq!(list, ["prog"]);
+        assert_eq!(meta.left_out.len(), 1, "{:?}", meta.left_out);
+        assert_eq!(meta.left_out[0].file, "lib/liba.a");
+        assert!(meta.left_out[0].instructions > 0 && meta.left_out[0].reason.contains("relocatable_object"), "{:?}", meta.left_out);
+        assert!(meta.warnings.iter().any(|w| w.starts_with("lib/liba.a is not in the result")), "{:?}", meta.warnings);
+        assert!(log.contains("[koval: warning: lib/liba.a is not in the result"), "{}", log);
+        let json: serde_json::Value = serde_json::to_value(&meta).unwrap();
+        assert_eq!(json["left_out"][0]["file"], "lib/liba.a");
+        // What was linked from it is judged in the program: nothing unproven gets through.
+        let e = with_static_library("", true, &[], true).unwrap_err();
+        assert!(e.starts_with(crate::swarog::CODE_ISA) && e.contains("prog"), "{}", e);
+        // Named by a make goal or by an exception: it must be in the result.
+        assert!(with_static_library("", false, &["liba.a"], true).unwrap_err().contains("liba.a"));
+        let named = "[[swarog.exception]]\nfile = \"liba.a\"\nfeatures = [\"fma\"]\nreason = \"r\"\nuntil = \"roadmap item\"\n";
+        assert!(with_static_library(named, false, &[], true).is_err());
+        // Nothing else to return.
+        assert!(with_static_library("", false, &[], false).is_err());
     }
 
     #[test]

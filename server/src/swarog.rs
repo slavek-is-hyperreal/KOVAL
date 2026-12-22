@@ -840,19 +840,38 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
 /// Scans every file of the output directory that the artifact may hold (see
 /// `outputs::files`); `file` is the path relative to `dir`.
 pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>, String> {
-    let mut out = Vec::new();
+    let (out, unreadable) = scan_outputs(dir, profile_flags)?;
+    match unreadable.into_iter().next() {
+        Some((_, e)) => Err(e),
+        None => Ok(out),
+    }
+}
+
+/// The scan results and, apart from them, the static libraries that could not
+/// be scanned (file, reason): a build may go on without those (`leftout`).
+pub type Scanned = (Vec<ScanResult>, Vec<(String, String)>);
+
+/// [`scan_dir`] for a build: any other file that cannot be scanned is an error.
+pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, String> {
+    let (mut out, mut unreadable) = (Vec::new(), Vec::new());
     for name in crate::outputs::files(dir)? {
-        if let Some(mut r) = scan_elf(&dir.join(&name), profile_flags)? {
-            r.file = name;
-            out.push(r);
+        match scan_elf(&dir.join(&name), profile_flags) {
+            Ok(Some(mut r)) => {
+                r.file = name;
+                out.push(r);
+            }
+            Ok(None) => {}
+            // The message names the file by its host path.
+            Err(e) if name.ends_with(".a") => unreadable.push((name, e.replace(&format!("{}/", dir.display()), ""))),
+            Err(e) => return Err(e),
         }
     }
-    Ok(out)
+    Ok((out, unreadable))
 }
 
 /// Whether an exception's glob names this scanned file: by its path in the
 /// artifact or by its file name.
-fn exception_names(pattern: &str, file: &str) -> bool {
+pub(crate) fn exception_names(pattern: &str, file: &str) -> bool {
     glob_match(pattern, file) || glob_match(pattern, file.rsplit('/').next().unwrap_or(file))
 }
 
@@ -1145,6 +1164,9 @@ pub struct Metadata {
     pub guarded: Vec<crate::isaguard::GuardedFile>,
     /// Instructions not proven guarded, per file (before exceptions).
     pub unproven: Vec<crate::isaguard::UnprovenFile>,
+    /// Static libraries that are not in the result (`leftout`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::leftout::LeftOut>,
     pub warnings: Vec<String>,
 }
 

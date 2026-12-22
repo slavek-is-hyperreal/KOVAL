@@ -335,6 +335,17 @@ settings from the request body of `POST /build` (`api.md`):
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |
 | `binary`, `binaries`, `package`, `target` | none | |
 
+**Static libraries.** No CPUID guard can be proven in an `.a` (it is not
+linked). When only static libraries have instructions the target lacks, or
+cannot be scanned (link-time-optimisation code), they are **left out of the
+result** and the job succeeds: the job's warnings, log, `build_metadata`
+(`swarog.left_out`) and provenance name each one, with the count and the first
+reason. Programs and shared libraries linked with that code are checked on
+their own. The job fails instead when the library is named (a `make` goal with
+its file name, or a `[[swarog.exception]]` for it) or when nothing else would be
+returned. pkg-config and CMake files of the project may still name a library
+that was left out.
+
 One instruction outside the profile is accepted: `prefetchw` in 64-bit code. It
 is only a hint (sources: `swarog-doctor.md`). The job's warnings name the file
 and the count. It is accepted only for a target with SSSE3 (Core 2 or newer) or

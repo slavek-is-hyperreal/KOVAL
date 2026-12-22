@@ -371,12 +371,12 @@ lib/cmake/...                 CMake package files (lib64/ likewise)
 - Symbolic links are only the library and header links described above, each to
   a name in its own directory. The server checks every one; the build cannot
   send links itself.
+- A static library that fails the check is left out of the archive and named in
+  the job's warnings (`koval-toml.md`); a program or shared library that fails it
+  fails the job.
 - Every ELF file and every member of a static library is checked against the
   target CPU (see `[swarog]` in `koval-toml.md`). A CPUID guard can be proven
-  in programs and shared libraries, **not in static libraries**: a `.a` with
-  instructions the target lacks fails the job even when the code is guarded at
-  run time. Build the project without its static library, or ask for one
-  `binary`.
+  in programs and shared libraries, not in static libraries.
 
 The signed provenance covers the digest of the whole archive.
 

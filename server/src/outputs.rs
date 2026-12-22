@@ -57,6 +57,37 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) -> Result
     Ok(())
 }
 
+/// Removes files from the outputs, and the listed links that end at them.
+pub fn drop_files(dir: &Path, files: &[String]) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot leave a file out of the result: {}", e);
+    for f in files {
+        std::fs::remove_file(dir.join(f)).map_err(fail)?;
+    }
+    let manifest = dir.join(LINKS_FILE);
+    if !std::fs::symlink_metadata(&manifest).is_ok_and(|m| m.is_file() && m.len() <= MAX_LINKS_BYTES) {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&manifest).map_err(fail)?;
+    let words: Vec<&str> = text.split_terminator('\0').collect();
+    let (pairs, _) = words.as_chunks::<2>();
+    let sibling = |path: &str, target: &str| format!("{}/{}", path.rsplit_once('/').map_or("", |p| p.0), target);
+    let mut gone: BTreeSet<String> = files.iter().cloned().collect();
+    // A link to a link to a removed file goes too.
+    loop {
+        let more: Vec<String> = pairs
+            .iter()
+            .filter(|p| !gone.contains(p[0]) && gone.contains(&sibling(p[0], p[1])))
+            .map(|p| p[0].to_string())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        gone.extend(more);
+    }
+    let kept: String = pairs.iter().filter(|p| !gone.contains(p[0])).flat_map(|p| [p[0], "\0", p[1], "\0"]).collect();
+    std::fs::write(&manifest, kept).map_err(fail)
+}
+
 /// Makes the symbolic links the guest listed and returns their paths, sorted.
 /// A link must sit in the install tree, point at a name in its own directory
 /// and end, directly or through other listed links, at one of `files`.
@@ -148,6 +179,17 @@ mod tests {
             files(&d).unwrap(),
             ["include/z/zlib.h", "koval-swarog.json", "lib/libz.so.1.3", "lib/pkgconfig/zlib.pc", "prog", "share/pkgconfig/a.pc"]
         );
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn links_to_a_removed_file_go_with_it() {
+        let d = tree(&["lib/liba.a", "lib/libb.so.1", "prog"]);
+        std::fs::write(d.join(LINKS_FILE), "lib/x.a\0liba.a\0lib/y.a\0x.a\0lib/libb.so\0libb.so.1\0").unwrap();
+        drop_files(&d, &["lib/liba.a".to_string()]).unwrap();
+        let list = files(&d).unwrap();
+        assert_eq!(list, ["lib/libb.so.1", "prog"]);
+        assert_eq!(add_links(&d, &list).unwrap(), ["lib/libb.so"]);
         std::fs::remove_dir_all(&d).ok();
     }
 
