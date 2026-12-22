@@ -84,12 +84,23 @@ pub fn process_job(
     job: Job,
     artifacts_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    process_job_with(conn_mutex, job, artifacts_dir, crate::sandbox::Config::from_env)
+}
+
+/// [`process_job`] with the sandbox configuration from `sandbox` (the server
+/// reads the environment; tests pass their own).
+pub fn process_job_with(
+    conn_mutex: &Arc<Mutex<Connection>>,
+    job: Job,
+    artifacts_dir: &Path,
+    sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Registered before the job starts, so that a cancel request always finds
     // a running job in the live registry.
     let registration = crate::live::register(&job.id);
     let live = registration.live().clone();
     let job_id = job.id.clone();
-    let result = run_job(conn_mutex, job, artifacts_dir, &live);
+    let result = run_job(conn_mutex, job, artifacts_dir, &live, sandbox);
     if result.is_err() {
         // An internal error must not leave the job `building` for ever.
         let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", CANCELLED_MSG) };
@@ -106,6 +117,7 @@ fn run_job(
     job: Job,
     artifacts_dir: &Path,
     live: &Arc<crate::live::JobLive>,
+    sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let now_str = crate::clock::now_stored();
 
@@ -231,7 +243,7 @@ fn run_job(
 
     // Where untrusted code runs. Misconfiguration fails the job; there is
     // never a fallback from the VM to a host build.
-    let sandbox_cfg = match crate::sandbox::Config::from_env() {
+    let sandbox_cfg = match sandbox() {
         Ok(c) => c,
         Err(e) => return fail_job(&e),
     };
@@ -1619,6 +1631,8 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     // A shallow `git clone` only contains the default branch tip, and
     // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
     // exactly the requested ref (branch, tag or commit SHA) and detach on it.
+    #[cfg(test)]
+    let url = &test_remotes::resolve(url);
     let timeout = fetch_timeout_secs();
     let dest_str = dest.to_string_lossy().to_string();
     let mut env = HashMap::new();
@@ -1645,6 +1659,26 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     }
 
     resolve_head(dest)
+}
+
+/// Test builds only: lets a test serve an `https://` project URL from a local
+/// repository (the URL check stays in force).
+#[cfg(test)]
+pub(crate) mod test_remotes {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static REMOTES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+    pub fn serve(url: &str, repo: &std::path::Path) {
+        let mut m = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
+        m.get_or_insert_with(HashMap::new).insert(url.to_string(), repo.to_string_lossy().into_owned());
+    }
+
+    pub fn resolve(url: &str) -> String {
+        let m = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
+        m.as_ref().and_then(|m| m.get(url)).cloned().unwrap_or_else(|| url.to_string())
+    }
 }
 
 fn fetch_timeout_secs() -> u64 {

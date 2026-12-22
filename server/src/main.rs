@@ -39,6 +39,8 @@ mod oidc_tests;
 mod api_tests;
 #[cfg(test)]
 mod stream_tests;
+#[cfg(test)]
+mod plan_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;

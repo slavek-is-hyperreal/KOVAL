@@ -132,6 +132,18 @@ mod tests {
         }
     }
 
+    /// Existing cache entries stay valid only while these do not change.
+    #[test]
+    fn keys_are_pinned() {
+        let mut k = base(hw(&["avx2"], 0.0));
+        assert_eq!(compute_cache_key(&k), "4b7192eba003c543cb51d556eb1cdd90180a3b75e44a2931ba46f9d1fae75a0a");
+        k.backend = "c";
+        k.cmake_args = vec!["-DA=1"];
+        k.time_travel = "t";
+        k.swarog_ext = "x";
+        assert_eq!(compute_cache_key(&k), "ed39d6f607c9e03514f074bacc5549a6b281954dc41fd23e38e570a4bcfa61f2");
+    }
+
     fn base<'a>(hardware: HardwareProfile) -> CacheKeyInput<'a> {
         CacheKeyInput {
             backend: "rust",
