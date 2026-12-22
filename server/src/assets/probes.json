@@ -1,0 +1,11 @@
+{
+  "source_commit": "ca58664603d35909b413672dfe5c44993e2d3c68",
+  "source_sha256": "a9cfc7b6b51b2d019eb2355961baee72c47716e555d1c6f17721943e597d6ee0",
+  "toolchain": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "binaries": {
+    "probe_aarch64": "61a3195d14f9978be4964793b2364b28e2d0f64819119c754100b7d2d941b0a2",
+    "probe_armv6": "3e35ccb521bbd1398ac06eb0fdd18303ecd940da4db737c5d74e3141167fa294",
+    "probe_i686": "9269996b4cb740b5ae97078b1ddd9b9fdd7d0c9db858e79f02b2d16483bb59f8",
+    "probe_x86_64": "488508ba1f10bd24da42781d041dc9f314188e57f95bec45ba1baa9c69fdecab"
+  }
+}
