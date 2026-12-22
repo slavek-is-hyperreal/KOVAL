@@ -310,23 +310,45 @@ def render_doc(inv, data):
     return "\n".join(out) + "\n"
 
 
+RESULTS = ["ok", "mismatch", "mismatch-mxcsr", "crash", "build-failed", "oracle-unstable", "no-oracle",
+           "refused", "unsupported", "skipped", "n/a"]
+
+
 def tested_section(data):
     out = ["## Tested", "",
-           "Per rung: the intrinsics that the pass rewrites or LLVM legalises there, run by",
+           "Intrinsics that the pass rewrites (`lowered`, `helper`) or LLVM legalises (`generic`), run by",
            "`tools/x86matrix/gentest.py` and compared bit for bit with the native result. \"ok\" means equal on the",
-           "generated inputs (samples, with all immediates up to 256), not for all inputs.", ""]
-    for major in data:
+           "generated inputs (samples), not for all inputs. `mismatch-mxcsr`: equal under the default MXCSR, different",
+           "under another rounding or denormal mode; for `generic` rows LLVM assumes the default mode, so such a",
+           "difference is not a SWARog rule. `not run` is what is claimed and was not tested.", ""]
+    for major, (cat, states) in data.items():
         t = tested_of(major)
         if not t:
             out += ["LLVM %d: not run." % major, ""]
             continue
-        keys = ["ok", "mismatch", "crash", "oracle-unstable", "no-oracle", "refused", "unsupported", "n/a"]
+        rungs = [r["name"] for r in states["rungs"]]
         rows = []
         for rung, res in t["rungs"].items():
-            c = collections.Counter(v["r"] for v in res.values())
-            rows.append([rung, *[c[k] for k in keys]])
+            i = rungs.index(rung)
+            for origin, group in (("lowered, helper", ("lowered", "helper")), ("generic", ("generic",))):
+                claimed = [n for n in states["intrinsics"] if state_of(states, n, i) in group]
+                c = collections.Counter(res[n]["r"] for n in claimed if n in res)
+                rows.append([rung, origin, len(claimed), *[c[k] for k in RESULTS],
+                             sum(1 for n in claimed if n not in res)])
         out += ["LLVM %d (%s):" % (major, t["note"]), ""]
-        out += table(["rung", *keys], rows)
+        out += table(["rung", "origin", "claimed", *RESULTS, "not run"], rows)
+        bad = collections.defaultdict(list)
+        for rung, res in t["rungs"].items():
+            for n, row in res.items():
+                if row["r"] in ("mismatch", "mismatch-mxcsr", "crash"):
+                    bad[(row["r"], row.get("origin", "?"), n)].append(rung)
+        if bad:
+            out += ["Differences (reproducer of each in `matrix/x86/tested-llvm%d.json`):" % major, ""]
+            out += table(["result", "origin", "intrinsic", "rungs", "NaN only", "MXCSR modes"], [
+                [r, states["codes"].get(o, o), "`%s`" % n, ", ".join(rs),
+                 "yes" if t["rungs"][rs[0]][n].get("case", {}).get("nan_only") else "",
+                 " ".join(map(str, t["rungs"][rs[0]][n].get("modes", [])))]
+                for (r, o, n), rs in sorted(bad.items())])
     return out
 
 

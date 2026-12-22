@@ -37,3 +37,14 @@ swarog/tools/x86matrix/xed_inventory.py). No XED source code is in this reposito
   Source: https://github.com/intelxed/xed, tag v2026.11.29,
   commit 65b44abb914477fa25fbe78f0dcc6abd4d6586f1
   Copyright (c) Intel Corporation
+
+LLVM / clang headers: derived facts in swarog/matrix/x86/intrinsics-llvm*.json (intrinsic names,
+parameter types, required target features, accepted immediate values, called llvm.x86.* names),
+obtained by compiling against the headers. No header source or documentation text is stored.
+  Licence: Apache License 2.0 with LLVM Exceptions.
+  Source: https://github.com/llvm/llvm-project
+
+Rust standard library (stdarch): function names of core::arch::x86 and x86_64 in
+swarog/matrix/x86/rust-names.json. No source code is stored.
+  Licence: MIT OR Apache-2.0.
+  Source: https://github.com/rust-lang/stdarch
