@@ -3767,7 +3767,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return false;
     };
     for (const Rule &R : ExactRules)
-      if (!Used.count(&R) && !Generic.count(R.Match) && !StringRef(R.Match).ends_with(".half"))
+      if (!Used.count(&R) && !Generic.count(R.Match) && !Overload(R.Match) && !StringRef(R.Match).ends_with(".half"))
         errs() << "swarog-classes: table key matches no LLVM intrinsic: " << R.Match << "\n";
     for (const Rule &R : PrefixRules)
       if (!Used.count(&R) && !Overload(R.Match))
