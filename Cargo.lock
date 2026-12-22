@@ -979,6 +979,7 @@ dependencies = [
  "indicatif",
  "koval-core",
  "koval-provenance",
+ "probe",
  "schema",
  "serde",
  "serde_json",

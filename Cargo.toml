@@ -27,3 +27,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.keccak]
 opt-level = 3
+# The probe times its own loops: unoptimised, a latency is many times too high.
+[profile.dev.package.probe]
+opt-level = 3

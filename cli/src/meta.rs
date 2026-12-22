@@ -32,6 +32,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("logged_in", "login", &["source", "issuer"]),
     ("logged_out", "logout", &["had_session"]),
     ("version", "version", &["cli"]),
+    ("hardware_profile", "probe", &["profile"]),
     ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
     ("verified", "verify", &["verified", "artifact", "bundle", "keys", "checks", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
