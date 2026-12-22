@@ -1,5 +1,10 @@
 # Koval
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+  <img alt="KOVAL: a hammer strikes an anvil and sparks fly" src="docs/img/logo-light.svg" width="360">
+</picture>
+
 > *Kowal* (Polish): a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
 
 **Koval is a hardware-aware build server.** A small probe (the `probe` crate; the install script names the binary `koval-probe`) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.

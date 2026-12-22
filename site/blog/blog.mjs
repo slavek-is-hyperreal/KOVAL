@@ -175,12 +175,17 @@ function layout(lang, slug, title, desc, main) {
 ${LANGS.map((l) => `<link rel="alternate" hreflang="${l}" href="${ORIGIN}${blogUrl(l, slug)}">`).join('\n')}
 <link rel="alternate" type="application/atom+xml" title="${esc(t.feedTitle)}" href="${feedUrl(lang)}">
 <link rel="alternate" type="application/rss+xml" title="${esc(t.feedTitle)} (RSS)" href="${rssUrl(lang)}">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <nav class="projects" aria-label="${t.nav}">${t.nav}: <a href="${t.slavekm}">slavekm.pl</a><a href="${t.oxiui}">OxiUI</a><a href="${t.oxiscript}">OxiScript</a><a href="${t.home}" aria-current="true">KOVAL</a></nav>
 <header>
-  <a class="brand" href="${t.home}">KOVAL</a>
+  <a class="brand" href="${t.home}"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
   <nav><a href="${blogUrl(lang)}" aria-current="${slug ? 'true' : 'page'}">Blog</a><a href="${t.home}compat/">${t.compat}</a><a href="${t.home}roadmap/">${t.roadmap}</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="${blogUrl(otherLang, slug)}" hreflang="${otherLang}" lang="${otherLang}">${t.other}</a></nav>
 </header>
 <main>
