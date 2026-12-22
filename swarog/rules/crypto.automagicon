@@ -1,7 +1,7 @@
 {
   "format": "automagicon",
   "version": 0,
-  "description": "AES, carry-less multiplication, SHA, GFNI, SM3/SM4 and Key Locker.",
+  "description": "AES, carry-less multiplication, SHA-1/SHA-256 and Key Locker (GFNI, SHA-512, SM3 and SM4: intext.automagicon).",
   "rules": [
     { "id": "aesni.aesenc", "layer": "ir",
       "match": { "exact": ["llvm.x86.aesni.aesenc"] },

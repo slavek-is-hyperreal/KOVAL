@@ -39,6 +39,12 @@ run_intext() {
     if [ $need = 1 ]; then check "intext/$t: the real processor prints what the SDE oracle prints" bash -c "prlimit --core=0 ./$t.oracle | cmp - $t.oracle.out"
     else skip "intext/$t on the real processor" "it lacks ${g#*:}"; fi
   done
+  # without -maes the GF(2^8) inverse and the SM4 S-box must not use aesenclast, although the
+  # processor has it (llc cannot select it in a function without the feature)
+  group_equiv gfni_noaes "$HERE/intext_gfni.c" "$AVX -mgfni $W" -icl "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
+  if [ "$LLVM_MAJOR" -ge 17 ]; then
+    group_equiv hash_noaes "$HERE/intext_hash.c" "-mavx2 -msha512 -msm3 -msm4 $W" -lnl "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
+  fi
   if [ $HAVE_SDE = 1 ]; then
     local f bad=0 n=0
     for f in gfni.*.out gfni.oracle.out; do

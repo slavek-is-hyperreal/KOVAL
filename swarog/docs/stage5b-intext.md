@@ -31,7 +31,7 @@ and need no rule; compress and expand belong to another package.
   case: `pmaddwd` of four `0x8000` words is `0x80000000` although the sum is +2^31. A sum of two
   signed x unsigned word products does not fit 32 bits; products of opposite signs are added
   first, else two saturating additions are exact.
-- **IFMA.** The factors are split into 32-bit halves: four `pmuludq`, adds and shifts.
+- **IFMA.** The factors are split into 32-bit halves: up to four `pmuludq` (three for the low half), adds and shifts.
 - **GFNI.** Multiplication is Horner over the bits of one factor. The affine transform transposes
   the matrix (a constant matrix folds away) and adds the columns selected by the bits of the input.
   The inverse is the inverse AES affine map of the AES S-box, which is `aesenclast` (after undoing
@@ -61,7 +61,8 @@ and register moves included, so a loop with hoisted constants needs fewer).
 | `vpmadd52luq` / `huq` 128 | 12 / 19 | 12 / 19 | 10 / 16 | 10 / 16 |
 | `gf2p8mulb` 128 | 86 | 86 | 66 | 66 |
 | `gf2p8affineqb` 128, variable / constant matrix | 117 / 56 | 103 / 56 | 78 / 38 | 78 / 38 |
-| `gf2p8affineinvqb` 128, constant matrix | 352 | 352 | 86 | 86 |
+| `gf2p8affineinvqb` 128, constant matrix, function with AES-NI | 352 | 352 | 86 | 86 |
+| the same, function without `-maes` | 352 | 352 | 266 | 266 |
 | `vpermb` 128 / 512 | 85 / 1452 | 4 / 91 | 3 / 71 | 3 / 39 |
 | `vpermi2b` 128 | 192 | 9 | 8 | 8 |
 | `vpmultishiftqb` 128 | 171 | 32 | 27 | 27 |
@@ -73,8 +74,6 @@ Haswell). LLVM 23 did not form `vpdpbusd` from a plain C dot-product loop after 
 
 ## Limits
 
-- The matrix files are not regenerated on this branch (`swarog-matrix`, the matrix test of
-  `swarog-rules` and the control of mutation 33 fail until then).
 - VP2INTERSECT, VNNI-INT8, VNNI-INT16, SHA-512, SM3, SM4 and the AVX10.2 forms are compared with
   SDE only: no real processor was available.
 

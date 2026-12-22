@@ -159,7 +159,7 @@ Value *leakElement(IRBuilder<> &B, Value *V, Value *By) {
 
 // ---- IFMA (AVX512-IFMA, AVX-IFMA) ---------------------------------------------
 // acc + the low or high 52 bits of the 104-bit product of the low 52 bits of b and c.
-// Four 32 x 32 multiplies (pmuludq); the parts cannot overflow 64 bits.
+// Up to four 32 x 32 multiplies (pmuludq, three for the low half); no part overflows 64 bits.
 Value *lowerIfma(Ctx &X, bool High) {
   IRBuilder<> &B = X.B;
   Value *Acc = bitsAs(B, X.arg(0), 64), *Y = bitsAs(B, X.arg(1), 64), *Z = bitsAs(B, X.arg(2), 64);
