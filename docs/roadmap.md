@@ -190,6 +190,10 @@ The current version of each decision; the date is when it was last changed.
    floating point) are finished first; after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
+   Also right after the four packages, and small: every crash of a compiler in the test runs is sorted by itself into one of
+   three groups, a bug of SWARog, a deliberate negative test, or a possible LLVM bug (owner, 2026-12-23).
+   After Guard: a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a), where a second emulator
+   can stand in for the AMD processors that Intel's SDE does not know. It starts with a trial of half a day.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
    64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
