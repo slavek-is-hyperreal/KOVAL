@@ -32,7 +32,7 @@
 <h2>Working today</h2>
 <p>In the <code>main</code> branch and running on the author's server.</p>
 <ul class="steps">
-  <li><b>Builds for one machine</b> <span class="pill pill-done">done</span><br><span>Rust, C and C++ programs, each build in its own virtual machine without a network.</span></li>
+  <li><b>Builds for one machine</b> <span class="pill pill-done">done</span><br><span>Programs and libraries in C and C++, programs in Rust, each build in its own virtual machine without a network.</span></li>
   <li><b>SWARog for SSE4, AVX2, FMA, AES and SHA</b> <span class="pill pill-done">done</span><br><span>Code for newer CPUs runs on older ones; every replacement is compared with the real instruction. AVX-512 is covered partly.</span></li>
   <li><b>Dry run, time travel, cache sizes</b> <span class="pill pill-done">done</span><br><span><code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target's cache sizes.</span></li>
 </ul>
@@ -42,9 +42,10 @@
 <h2>Before the first release, v0.1.0</h2>
 <p>The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS.</p>
 <ul class="steps">
-  <li><b>One-command installer</b> <span class="pill pill-now">in progress</span><br><span><code>curl ... | sh</code> measures the machine, builds the program and installs it. It passes its tests and is in <code>main</code>; next is the deployment.</span></li>
+  <li><b>One-command installer</b> <span class="pill pill-now">in progress</span><br><span><code>curl ... | sh</code> measures the machine, builds the program and installs it. It runs on the author's server; next are more machines.</span></li>
   <li><b>Doctor with fewer blind spots</b> <span class="pill pill-now">in progress</span><br><span>The scan of a finished program proves more kinds of CPU checks.</span></li>
-  <li><b>Popular projects build as they are</b> <span class="pill pill-now">in progress</span><br><span>Libraries as results, build options in the request, reviewed recipes.</span></li>
+  <li><b>Popular projects build as they are</b> <span class="pill pill-now">in progress</span><br><span>llama.cpp and whisper.cpp build with no options, zstd and OpenBLAS with a few. Next: reviewed recipes and a set of 20 projects.</span></li>
+  <li><b>C and C++ for 32-bit x86</b> <span class="pill pill-now">in progress</span><br><span>So that the installer also works on machines like the Eee PC. Rust can already do it.</span></li>
   <li><b>Build images from blocks</b> <span class="pill pill-next">next</span><br><span>Missing tools are added as blocks. The first one is Meson, tested on dav1d.</span></li>
 </ul>
 </section>
@@ -100,12 +101,14 @@
 </ul>
 </section>
 
-<section class="stage stage-later">
-<h2>After v0.1.0</h2>
+<section class="stage stage-now">
+<h2>SWARog coverage and later plans</h2>
+<p>After the four packages in progress, KOVAL Guard comes before further large work on SWARog.</p>
 <ul class="steps">
-  <li><b>A map of every x86 instruction</b> <span class="pill pill-now">in progress</span><br><span>With generated tests for each one.</span></li>
-  <li><b>AVX-512, family by family</b> <span class="pill pill-later">later</span><br><span>The large part SWARog still refuses today.</span></li>
-  <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-later">later</span><br><span>A blog post with real programs, real times and proof that the results are right.</span></li>
+  <li><b>A map of every x86 instruction</b> <span class="pill pill-done">done</span><br><span>Every function with its state on five processors, for Rust, C and C++, is on the <a href="/compat/">compatibility page</a>.</span></li>
+  <li><b>SSE3, AVX and AVX-512: filling the gaps</b> <span class="pill pill-now">in progress</span><br><span>Four packages at once: the oldest gaps, 512-bit integers, instructions for AI and cryptography, floating point.</span></li>
+  <li><b>A proof instead of tests</b> <span class="pill pill-later">later</span><br><span>A small trial: one replacement proved equal for every possible input.</span></li>
+  <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-later">later</span><br><span>First a BitNet language model, then a blog post with real times and proof that the results are right.</span></li>
   <li><b>Catalogue of blocks</b> <span class="pill pill-later">later</span><br><span>Compose a build image in the panel.</span></li>
 </ul>
 </section>

@@ -32,7 +32,7 @@
 <h2>Działa dziś</h2>
 <p>W gałęzi <code>main</code>, działa na serwerze autora.</p>
 <ul class="steps">
-  <li><b>Budowanie pod konkretną maszynę</b> <span class="pill pill-done">gotowe</span><br><span>Programy w Ruście, C i C++, każdy build w osobnej maszynie wirtualnej bez sieci.</span></li>
+  <li><b>Budowanie pod konkretną maszynę</b> <span class="pill pill-done">gotowe</span><br><span>Programy i biblioteki w C i C++, programy w Ruście, każdy build w osobnej maszynie wirtualnej bez sieci.</span></li>
   <li><b>SWARog dla SSE4, AVX2, FMA, AES i SHA</b> <span class="pill pill-done">gotowe</span><br><span>Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. AVX-512 jest pokryte częściowo.</span></li>
   <li><b>Próba na sucho, podróż w czasie, rozmiary cache</b> <span class="pill pill-done">gotowe</span><br><span><code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.</span></li>
 </ul>
@@ -42,9 +42,10 @@
 <h2>Przed pierwszym wydaniem, v0.1.0</h2>
 <p>Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS.</p>
 <ul class="steps">
-  <li><b>Instalator jednym poleceniem</b> <span class="pill pill-now">w toku</span><br><span><code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje. Przeszedł testy i jest w <code>main</code>, czeka na wdrożenie.</span></li>
+  <li><b>Instalator jednym poleceniem</b> <span class="pill pill-now">w toku</span><br><span><code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje. Działa na serwerze autora, następne są próby na innych komputerach.</span></li>
   <li><b>Doctor z mniejszą liczbą białych plam</b> <span class="pill pill-now">w toku</span><br><span>Skan gotowego programu udowadnia więcej rodzajów sprawdzeń procesora.</span></li>
-  <li><b>Popularne projekty budują się bez zmian</b> <span class="pill pill-now">w toku</span><br><span>Biblioteki jako wynik, opcje budowania w zleceniu, sprawdzone przepisy.</span></li>
+  <li><b>Popularne projekty budują się bez zmian</b> <span class="pill pill-now">w toku</span><br><span>llama.cpp i whisper.cpp budują się bez opcji, zstd i OpenBLAS z kilkoma. Następne: sprawdzone przepisy i zestaw 20 projektów.</span></li>
+  <li><b>C i C++ na 32-bitowe x86</b> <span class="pill pill-now">w toku</span><br><span>Żeby instalator działał też na komputerach takich jak Eee PC. Rust już to potrafi.</span></li>
   <li><b>Obrazy do budowania z klocków</b> <span class="pill pill-next">następne</span><br><span>Brakujące narzędzia dokłada się jako klocki. Pierwszy to Meson, sprawdzian na dav1d.</span></li>
 </ul>
 </section>
@@ -100,12 +101,14 @@
 </ul>
 </section>
 
-<section class="stage stage-later">
-<h2>Po v0.1.0</h2>
+<section class="stage stage-now">
+<h2>Pokrycie SWARoga i dalsze plany</h2>
+<p>Po czterech rozpoczętych paczkach KOVAL Guard ma pierwszeństwo przed dalszymi dużymi pracami nad SWARogiem.</p>
 <ul class="steps">
-  <li><b>Mapa wszystkich instrukcji x86</b> <span class="pill pill-now">w toku</span><br><span>Z wygenerowanymi testami dla każdej z nich.</span></li>
-  <li><b>AVX-512, rodzina po rodzinie</b> <span class="pill pill-later">później</span><br><span>Duża część, której SWARog dziś jeszcze odmawia.</span></li>
-  <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-later">później</span><br><span>Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.</span></li>
+  <li><b>Mapa wszystkich instrukcji x86</b> <span class="pill pill-done">gotowe</span><br><span>Każda funkcja i jej stan na pięciu procesorach, dla Rusta, C i C++, są na stronie <a href="/pl/compat/">Zgodność</a>.</span></li>
+  <li><b>SSE3, AVX i AVX-512: uzupełnianie braków</b> <span class="pill pill-now">w toku</span><br><span>Cztery paczki naraz: najstarsze braki, liczby całkowite 512-bit, instrukcje dla AI i kryptografii, liczby zmiennoprzecinkowe.</span></li>
+  <li><b>Dowód zamiast testów</b> <span class="pill pill-later">później</span><br><span>Mała próba: jeden zamiennik udowodniony dla każdego możliwego wejścia.</span></li>
+  <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-later">później</span><br><span>Najpierw model językowy BitNet, potem wpis na blogu z prawdziwymi czasami i dowodem, że wyniki są poprawne.</span></li>
   <li><b>Katalog klocków</b> <span class="pill pill-later">później</span><br><span>Składanie obrazu do budowania w panelu.</span></li>
 </ul>
 </section>
