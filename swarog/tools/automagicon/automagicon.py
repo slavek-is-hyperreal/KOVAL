@@ -19,8 +19,8 @@ Python standard library only: it runs inside the image builds. Any problem in
 a rule file is an error (exit 1) that names the file and the rule.
 """
 import argparse
-import hashlib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -72,7 +72,15 @@ FUNCTIONS.update({
     "lowerMmx": {"op": {"abs": "Mmx::Abs", "add": "Mmx::Add", "sub": "Mmx::Sub", "add_sat": "Mmx::AddSat",
                         "sub_sat": "Mmx::SubSat", "maddubs": "Mmx::MaddUbSw", "mulhrs": "Mmx::MulHrSw",
                         "sign": "Mmx::Sign", "shuf": "Mmx::Shuf", "alignr": "Mmx::Alignr"}},
+    # lib/lower/intext.inc
+    "lowerVpdp": {"elements": {"byte": "false", "word": "true"}, "left": {"signed": "true", "unsigned": "false"},
+                  "right": {"signed": "true", "unsigned": "false"}, "result": {"wrapping": "false", "saturating": "true"}},
+    "lowerIfma": {"half": {"low": "false", "high": "true"}},
+    "lowerGfni": {"op": {"mul": "GfOp::Mul", "affine": "GfOp::Affine", "affine_inverse": "GfOp::AffineInv"}},
+    "lowerSm4": {"kind": {"key": "true", "rounds": "false"}},
 })
+FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
+                  lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
