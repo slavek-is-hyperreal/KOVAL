@@ -267,7 +267,7 @@ SHA-384/512, and the RFC 9162 inclusion check with SHA-512.
 
 | Crate | Version | Licence | Used for |
 |---|---|---|---|
-| `fips204` | 0.5.1 (pinned `=`) | MIT OR Apache-2.0 | ML-DSA-87, only the `ml-dsa-87` feature |
+| `fips204` | 0.5.2 (pinned `=`) | MIT OR Apache-2.0 | ML-DSA-87, only the `ml-dsa-87` feature |
 | `fips205` | 0.5.0 (pinned `=`) | MIT OR Apache-2.0 | SLH-DSA-SHA2-256s, only the `slh-dsa-sha2-256s` feature |
 | `sha2` | 0.10 (already used) | MIT OR Apache-2.0 | SHA-384, SHA-512 |
 
@@ -287,8 +287,10 @@ Why these:
   `signature` and `rand_core`.
 - **Not audited**: the RustCrypto crates state that they were never
   independently audited; `fips204` / `fips205` mention no audit. This is the
-  main residual risk of this slice. `fips204` must stay at 0.5.1 or later,
-  which fixes GHSA-qm6h-6xvj-x26r and GHSA-76g4-mq38-7mcv.
+  main residual risk of this slice. `fips204` must stay at 0.5.2 or later:
+  0.5.1 fixes GHSA-qm6h-6xvj-x26r and GHSA-76g4-mq38-7mcv, and 0.5.2 fixes
+  RUSTSEC-2026-0707 (branches on secret values on some targets; release builds
+  for x86_64 were not affected according to the advisory).
 - `aws-lc-rs` (ISC / Apache-2.0) has a FIPS 140-3 validated module and
   ML-DSA, but version 1.20 exposes **no SLH-DSA**, and it builds C code with
   CMake (not pure Rust). It remains the candidate for a FIPS-validated
