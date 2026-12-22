@@ -164,6 +164,14 @@ def reasons_of(states, name):
             for r, _ in RUNGS]
 
 
+def current_rounding_only(name, entry):
+    """The catalogue knows only "current rounding mode" (4) as the rounding argument of some functions
+    with a mask, so only that was compiled and tested."""
+    imms = entry.get("imms")
+    return bool("_round_" in name and imms and {c[-1] for c in imms} == {4}
+                and entry["params"][-1][0] == "int" and entry["params"][-1][1] == "imm")
+
+
 def public(names):
     return (n for n in names if not n.endswith("_internal"))
 
@@ -335,7 +343,7 @@ def summary(name, vectors, l, prefix, functions):
         name, count(len(names), l), cells([share(vectors, i, l) for i in range(len(RUNGS))], l, marks))
 
 
-def function_row(data, lang, name, feats, vector, l):
+def function_row(data, lang, name, feats, entry, vector, l):
     text = x86desc.describe(name)
     links = []
     intel = intel_link(data, name, feats)
@@ -343,6 +351,9 @@ def function_row(data, lang, name, feats, vector, l):
         links.append('<a href="%s">Intel</a>' % intel)
     if lang["docs"]:
         links.append('<a href="%s">Rust</a>' % (lang["docs"] % name))
+    if not lang["docs"] and set(vector) & {"ok", "diff", "unt"} and current_rounding_only(name, entry):
+        links.insert(0, "<em>%s</em>" % ("Checked only with the current rounding mode.",
+                                           "Sprawdzone tylko dla bieżącego trybu zaokrąglania.")[l])
     about = " ".join(([html.escape(text[l])] if text else []) + links)
     marks = "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l])) for x in vector)
     return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)
@@ -374,7 +385,7 @@ def render(data, lang, functions, l):
                 if c != last:
                     families.append("<h4>%s</h4>" % x86desc.CATEGORIES[order[c]][l])
                     last = c
-                families.append(function_row(data, lang, n, functions[n][0], v, l))
+                families.append(function_row(data, lang, n, functions[n][0], functions[n][2], v, l))
             families.append("</div></details>")
         families.append("</details>")
     assert not tree, tree.keys()
