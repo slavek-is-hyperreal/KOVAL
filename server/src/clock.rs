@@ -213,4 +213,70 @@ mod tests {
             assert!(utc_seconds(s).is_err(), "{s}");
         }
     }
+
+    /// Rows written by earlier releases (literal texts) and by this one in the
+    /// same SQLite tables: job order, queue position, rate-limit window.
+    #[test]
+    fn old_and_new_rows_in_one_database() {
+        use crate::db;
+        let conn = db::init_db(":memory:").unwrap();
+        let tok = db::insert_token(&conn, "h", "n", "2026-03-01T09:00:00+00:00").unwrap();
+        // old rows with 0, 3, 6 and 9 digits, new rows written between them
+        let new = |s: &str| stored(parse_stored(s).unwrap());
+        let rows: Vec<(&str, String)> = vec![
+            ("a", "2026-03-01T10:00:00+00:00".to_string()),
+            ("b", new("2026-03-01T10:00:00.000500000+00:00")),
+            ("c", "2026-03-01T10:00:00.001+00:00".to_string()),
+            ("d", new("2026-03-01T10:00:00.001000001+00:00")),
+            ("e", "2026-03-01T10:00:00.123456+00:00".to_string()),
+            ("f", "2026-03-01T10:00:00.123456789+00:00".to_string()),
+            ("g", new("2026-03-01T10:00:01+00:00")),
+        ];
+        for (id, at) in rows.iter().rev() {
+            db::insert_job(&conn, id, tok, "p", "main", &Default::default(), at, "standard", None).unwrap();
+        }
+        let recent: Vec<String> = db::get_recent_jobs(&conn, tok, 10).unwrap().into_iter().map(|j| j.id).collect();
+        assert_eq!(recent, ["g", "f", "e", "d", "c", "b", "a"]);
+        for (n, (id, _)) in rows.iter().enumerate() {
+            assert_eq!(db::get_job_status(&conn, id).unwrap().unwrap().position, Some(n + 1), "{id}");
+        }
+
+        // The window: rows as stored (`.mmmZ`), the bound as `stored` writes it.
+        for row in ["2026-03-01T10:00:00.000Z", "2026-03-01T10:00:00.500Z", "2026-03-01T10:00:00.500Z~poll"] {
+            db::increment_rate_limit(&conn, tok, row).unwrap();
+        }
+        let count = |since: &str| db::get_sliding_window_count(&conn, tok, &new(since), false).unwrap();
+        assert_eq!(count("2026-03-01T10:00:00+00:00"), 2);
+        assert_eq!(count("2026-03-01T10:00:00.000000001+00:00"), 2, "same millisecond: counted, as before");
+        assert_eq!(count("2026-03-01T10:00:00.001+00:00"), 1);
+        assert_eq!(count("2026-03-01T10:00:00.500000+00:00"), 1);
+        assert_eq!(count("2026-03-01T10:00:00.501+00:00"), 0);
+        db::prune_rate_limits(&conn, &new("2026-03-01T10:00:00.250+00:00")).unwrap();
+        assert_eq!(count("2026-03-01T09:00:00+00:00"), 1);
+    }
+
+    /// Token expiry with literal stored texts of every precision; a text that
+    /// cannot be read counts as expired.
+    #[test]
+    fn old_expiry_texts_expire_at_their_instant() {
+        use crate::{auth, db};
+        let conn = db::init_db(":memory:").unwrap();
+        let now = parse_stored("2026-03-01T10:00:00.123456+00:00").unwrap();
+        for (expires, alive) in [
+            ("2026-03-01T10:00:00+00:00", false),
+            ("2026-03-01T10:00:00.123+00:00", false),
+            ("2026-03-01T10:00:00.123456+00:00", false),
+            ("2026-03-01T10:00:00.123456001+00:00", true),
+            ("2026-03-01T10:00:01+00:00", true),
+            ("9999-12-30T22:00:00+00:00", true),
+            ("never", false),
+            ("", false),
+        ] {
+            let token = auth::generate_token();
+            let id = db::insert_break_glass(&conn, &auth::hash_token_fast(&token), &auth::lookup_prefix(&token), "2026-03-01T09:00:00+00:00", expires).unwrap();
+            assert_eq!(db::principal_is_active(&conn, id, now).unwrap(), alive, "{expires:?}");
+            let used = auth::authenticate_request(&auth::AuthSettings::default(), &conn, &token, now, 100, auth::Need::Read);
+            assert_eq!(used.is_ok(), alive, "{expires:?}: {used:?}");
+        }
+    }
 }
