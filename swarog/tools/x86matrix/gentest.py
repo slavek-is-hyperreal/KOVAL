@@ -704,7 +704,7 @@ def main():
         bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash", "build-failed")}
         expected = {n for n, k in known.items() if rung in k["rungs"]}
         # LLVM legalises generic IR for the default FP environment: listed, but not a failure
-        fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "G"}
+        fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "generic"}
         for n in sorted(bad):
             tag = "KNOWN-MISMATCH" if n in expected else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
             failed |= n not in expected and n not in fpenv
