@@ -48,5 +48,5 @@ against the real `RDTSCP` on every processor of the host, a 32-bit program, also
 independent, and the refusals. This shows that the plumbing is right; the quality of the numbers is
 the kernel's. The node number is checked only in the generated code: the test machine has one node.
 
-Mutations 80 (the call marked free of side effects, so two random numbers become one), 81 (a failure
+Mutations 80 (the call marked free of side effects, so two random numbers become one; checked in IR), 81 (a failure
 reported as success) and 82 (the node number at bit 8) must be detected.

@@ -673,6 +673,7 @@ run_runtime() {
   done
   swarog_cc core2 rdseed-getrandom -O2 $F -S -emit-llvm "$HERE/runtime_run.c" -o rt.ll 2> /dev/null
   check "runtime: node << 12 | cpu, as Linux writes TSC_AUX" bash -c "sed -n '/^define internal.*@swarog.rt.cpunode/,/^}/p;/^define/,/^}/p' rt.ll | grep -q -E 'shl i32 %[^,]*, 12'"
+  check "runtime: two rdrand stay two calls after EarlyCSE" bash -c "SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin=$PLUGIN -passes='swarog-lower,function(early-cse)' $HERE/runtime_two.ll -S -o two.ll && test \$(grep -c 'call .*@swarog.rt.random.64' two.ll) = 2"
   # opt-in and refusals
   expect_error runtime-rdseed core2 "" "-O2 -mrdseed -mrdrnd -mrtm -mclflushopt -mclwb" "$HERE/neg_hard.c" \
     "cannot lower llvm.x86.rdseed.32 .*opt-in 'rdseed-getrandom'"

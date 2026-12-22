@@ -423,7 +423,10 @@ rt_build() { $CLANG -O2 -mrdrnd -mrdseed -mrdpid -Xclang -disable-llvm-passes -S
   $CLANG -O2 rtm.low.ll -o rtm.bin; }
 if rt_build && ./rtm.bin > /dev/null && ./rtm.bin blocked > /dev/null && grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "control: the runtime test passes (ok)"
 else echo "control FAILED"; fail=1; fi
-if rt_build -swarog-debug-runtime-mutation=1 && ! ./rtm.bin > rtm.out; then echo "detected (80, calls merged): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (80)"; fail=1; fi
+# In runtime_run.c the function is inlined before LLVM can merge calls, so this one is checked in IR.
+two_calls() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,function(early-cse)' "$@" "$HERE/runtime_two.ll" -S -o two.ll && grep -c 'call .*@swarog.rt.random.64' two.ll; }
+n=$(two_calls); if [ "$n" = 2 ]; then echo "control: two rdrand are two calls (ok)"; else echo "control FAILED: $n calls"; fail=1; fi
+n=$(two_calls -swarog-debug-runtime-mutation=1); if [ "$n" = 1 ]; then echo "detected (80, calls merged)"; else echo "MUTATION NOT DETECTED (80): $n calls"; fail=1; fi
 if rt_build -swarog-debug-runtime-mutation=2 && ! ./rtm.bin blocked > rtm.out; then echo "detected (81, failure reported as success): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (81)"; fail=1; fi
 if rt_build -swarog-debug-runtime-mutation=3 && ! grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "detected (82, node number at bit 8)"; else echo "MUTATION NOT DETECTED (82)"; fail=1; fi
 
