@@ -45,7 +45,7 @@ PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 
   lowerPternlog lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
   lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop
   lowerF512FmaHalf lowerF512Femms
-  lowerF512Arith lowerF512Cmp lowerF512Cvt lowerF512Special""".split()
+  lowerF512Arith lowerF512Cmp lowerF512Cvt lowerF512Special lowerF512Approx""".split()
 FUNCTIONS = {f: {} for f in PLAIN}
 FUNCTIONS.update({
     "lowerPack": {"saturation": UNSIGNED},

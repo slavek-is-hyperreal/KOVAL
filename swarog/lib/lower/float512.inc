@@ -854,3 +854,155 @@ static Value *lowerF512Special(Ctx &X) {
   // the scalar forms take the upper elements from the second operand
   return Finish(R, X.arg(1), Maskz ? nullptr : A0, X.arg(4));
 }
+
+// ---- rcp14 and rsqrt14 -------------------------------------------------------
+// The algorithm and the two coefficient tables are those of Intel's reference implementation
+// recip14.c (BSD-3-Clause, Copyright (c) 2015, Intel Corporation; notice in
+// THIRD_PARTY_NOTICES), written here in integers. A piecewise linear approximation on [1,2)
+// (and [2,4) for the square root), truncated to 17 significant bits; MXCSR.RC is not used,
+// DAZ and FTZ are.
+static const uint32_t F512Rcp14Tab[128] = {
+    1009, 260119, 977, 256148, 949, 252296, 921, 248558,
+    893, 244929, 869, 241405, 843, 237981, 821, 234652,
+    797, 231416, 777, 228266, 755, 225202, 735, 222220,
+    717, 219314, 699, 216485, 681, 213727, 663, 211038,
+    647, 208417, 631, 205859, 617, 203364, 601, 200929,
+    587, 198551, 573, 196229, 561, 193960, 547, 191743,
+    535, 189576, 523, 187458, 513, 185387, 501, 183360,
+    491, 181377, 479, 179439, 469, 177540, 459, 175681,
+    451, 173860, 441, 172077, 433, 170330, 423, 168618,
+    415, 166940, 407, 165295, 399, 163682, 391, 162101,
+    385, 160550, 377, 159027, 369, 157535, 363, 156069,
+    357, 154631, 349, 153219, 343, 151832, 337, 150470,
+    331, 149133, 325, 147819, 319, 146528, 315, 145260,
+    309, 144012, 303, 142787, 299, 141582, 293, 140397,
+    289, 139232, 285, 138085, 279, 136959, 275, 135853,
+    271, 134763, 267, 133689, 263, 132631, 259, 131589};
+static const uint32_t F512Rsqrt14Tab[128] = {
+    1001, 520261, 707, 367881, 955, 512437, 675, 362349,
+    915, 504953, 647, 357056, 877, 497790, 619, 351992,
+    841, 490922, 595, 347136, 807, 484331, 571, 342475,
+    775, 478001, 549, 337997, 747, 471909, 527, 333693,
+    719, 466046, 509, 329545, 693, 460397, 491, 325551,
+    669, 454947, 473, 321697, 647, 449688, 457, 317977,
+    625, 444606, 441, 314385, 603, 439694, 427, 310910,
+    585, 434939, 413, 307549, 567, 430335, 401, 304295,
+    549, 425875, 389, 301139, 533, 421551, 377, 298079,
+    517, 417355, 365, 295115, 501, 413284, 355, 292237,
+    487, 409329, 345, 289439, 473, 405487, 335, 286722,
+    461, 401748, 325, 284080, 449, 398111, 317, 281508,
+    437, 394571, 309, 279006, 425, 391127, 301, 276569,
+    415, 387770, 293, 274195, 403, 384498, 285, 271882,
+    393, 381307, 279, 269625, 385, 378194, 271, 267425,
+    375, 375155, 265, 265276, 367, 372190, 259, 263178};
+
+static Value *f512Table(F512L &L, ArrayRef<uint32_t> Data, const char *Name, Value *Index) {
+  IRBuilder<> &B = L.B;
+  Module &M = *B.GetInsertBlock()->getModule();
+  GlobalVariable *G = M.getGlobalVariable(Name, true);
+  if (!G) {
+    Constant *Init = ConstantDataArray::get(M.getContext(), Data);
+    G = new GlobalVariable(M, Init->getType(), true, GlobalValue::PrivateLinkage, Init, Name);
+  }
+  Value *R = PoisonValue::get(L.I64);
+  for (unsigned I = 0; I < L.N; ++I) {
+    Value *Ix = B.CreateExtractElement(Index, B.getInt32(I));
+    Value *P = B.CreateInBoundsGEP(G->getValueType(), G, {B.getInt32(0), B.CreateTrunc(Ix, B.getInt32Ty())});
+    R = B.CreateInsertElement(R, B.CreateZExt(B.CreateLoad(B.getInt32Ty(), P), B.getInt64Ty()), B.getInt32(I));
+  }
+  return R;
+}
+
+// The approximation at x = 1.f (or 2 * 1.f for High, square root only): bits in format F.
+static Value *f512ApproxCore(F512L &L, Value *Frac, const F512Fmt &F, bool Sqrt, bool High) {
+  IRBuilder<> &B = L.B;
+  unsigned M = F.P - 1, TBits = Sqrt ? 5 : 6, XBits = Sqrt ? 15 : 16;
+  Value *I = B.CreateLShr(Frac, L.C(M - TBits));
+  Value *K = B.CreateSub(B.CreateSub(B.CreateLShr(Frac, L.C(M - XBits)), L.C(512)), B.CreateShl(I, L.C(10)));
+  Value *Idx = Sqrt ? B.CreateAdd(B.CreateShl(I, L.C(2)), L.C(High ? 2 : 0)) : B.CreateShl(I, L.C(1));
+  if (OptDbgF512Mut == 139) // MUTATION TEST ONLY: the neighbouring slope
+    Idx = B.CreateXor(Idx, L.C(Sqrt ? 4 : 2));
+  ArrayRef<uint32_t> Tab = Sqrt ? ArrayRef<uint32_t>(F512Rsqrt14Tab) : ArrayRef<uint32_t>(F512Rcp14Tab);
+  const char *Name = Sqrt ? "swarog.rsqrt14.table" : "swarog.rcp14.table";
+  Value *D = f512Table(L, Tab, Name, Idx), *C = f512Table(L, Tab, Name, B.CreateAdd(Idx, L.C(1)));
+  unsigned Unit = High ? 14 : XBits, DShift = High ? 7 : 8;
+  // V = c - d * (x - y) in units of 2^-Unit (exact, positive)
+  Value *V = B.CreateSub(B.CreateShl(C, L.C(Unit)), B.CreateMul(B.CreateShl(D, L.C(DShift)), K));
+  Value *Msb = B.CreateSub(L.C(63), L.lz(V));
+  Value *Sig = B.CreateAnd(B.CreateLShr(V, B.CreateSub(Msb, L.C(16))), L.C(0xFFFF));
+  unsigned Down = Unit + (Sqrt ? 19 : 18);
+  Value *Exp = B.CreateAdd(B.CreateSub(Msb, L.C(Down)), L.C(F.bias()));
+  return B.CreateOr(B.CreateShl(Exp, L.C(M)), B.CreateShl(Sig, L.C(M - 16)));
+}
+
+static Value *f512Approx(F512L &L, Value *Bits, const F512Fmt &F, bool Sqrt, Value *Daz, Value *Ftz) {
+  IRBuilder<> &B = L.B;
+  unsigned M = F.P - 1;
+  uint64_t Bias = F.bias();
+  Constant *FM = L.C((1ull << M) - 1), *One = L.C(Bias << M);
+  Value *DazV = B.CreateVectorSplat(L.N, Daz), *FtzV = B.CreateVectorSplat(L.N, Ftz);
+  Value *Sgn = B.CreateAnd(Bits, L.C(F.sign())), *Mag = B.CreateAnd(Bits, L.C(F.sign() - 1));
+  Value *E = B.CreateLShr(Mag, L.C(M)), *Frac = B.CreateAnd(Bits, FM);
+  Value *Den = B.CreateAnd(L.eq(E, 0), L.ne(Frac, 0));
+  Value *IsNaN = B.CreateICmpUGT(Mag, L.C(F.inf())), *IsInf = B.CreateICmpEQ(Mag, L.C(F.inf()));
+  // a denormal's significand, shifted up to the hidden bit
+  Value *Sh = B.CreateSub(L.lz(B.CreateOr(Frac, L.C(1))), L.C(64 - F.P));
+  Value *DFrac = B.CreateAnd(B.CreateShl(Frac, Sh), FM);
+  Value *NFrac = L.sel(Den, DFrac, Frac);
+  Value *Exact1 = L.eq(NFrac, 0);
+  if (!Sqrt) {
+    Value *R1 = L.sel(Exact1, One, f512ApproxCore(L, NFrac, F, false, false)); // 1 / 1.f
+    Value *Signif = B.CreateOr(B.CreateAnd(R1, FM), L.C(1ull << M));
+    // normal x: 1/x = R1 * 2^(bias - E)
+    Value *R = B.CreateOr(B.CreateAnd(R1, FM), B.CreateShl(B.CreateSub(L.C(2 * Bias - 1), E), L.C(M)));
+    Value *Low = L.sel(L.eq(E, 2 * Bias), B.CreateLShr(Signif, L.C(2)), B.CreateLShr(Signif, L.C(1)));
+    Value *IsLow = B.CreateICmpUGE(E, L.C(2 * Bias - 1));
+    R = L.sel(IsLow, L.sel(FtzV, L.C(0), Low), R);
+    R = L.sel(L.eq(E, Bias), R1, R);
+    // powers of two
+    Value *Pow = L.sel(L.eq(E, 2 * Bias), L.sel(FtzV, L.C(0), L.C(F.quiet())),
+                       B.CreateShl(B.CreateSub(L.C(2 * Bias), E), L.C(M)));
+    R = L.sel(L.eq(Frac, 0), Pow, R);
+    // large denormals (above a quarter of the smallest normal)
+    Value *DExp = B.CreateAdd(L.C(2 * Bias - 2), Sh);
+    DExp = B.CreateAdd(DExp, B.CreateZExt(B.CreateICmpEQ(R1, One), L.I64));
+    R = L.sel(Den, B.CreateOr(B.CreateShl(DExp, L.C(M)), B.CreateAnd(R1, FM)), R);
+    R = B.CreateOr(R, Sgn);
+    Value *Huge = B.CreateOr(L.eq(Mag, 0), B.CreateAnd(Den, B.CreateOr(DazV, B.CreateICmpULE(Mag, L.C(1ull << (M - 2))))));
+    R = L.sel(Huge, B.CreateOr(Sgn, L.C(F.inf())), R);
+    R = L.sel(IsInf, Sgn, R);
+    return L.sel(IsNaN, B.CreateOr(Bits, L.C(F.quiet())), R);
+  }
+  Value *Expon = B.CreateSub(L.sel(Den, B.CreateSub(L.C(1), Sh), E), L.C(Bias));
+  Value *Odd = L.ne(B.CreateAnd(Expon, L.C(1)), 0);
+  Value *N = B.CreateAShr(Expon, L.C(1));
+  Value *RLo = L.sel(Exact1, One, f512ApproxCore(L, NFrac, F, true, false));
+  Value *R = L.sel(Odd, f512ApproxCore(L, NFrac, F, true, true), RLo);
+  R = B.CreateSub(R, B.CreateShl(N, L.C(M)));
+  Value *Zero = B.CreateOr(L.eq(Mag, 0), B.CreateAnd(Den, DazV));
+  R = L.sel(IsInf, L.C(0), R);
+  R = L.sel(L.ne(Sgn, 0), L.C(F.defaultNaN()), R);
+  R = L.sel(Zero, B.CreateOr(Sgn, L.C(F.inf())), R);
+  return L.sel(IsNaN, B.CreateOr(Bits, L.C(F.quiet())), R);
+}
+
+// packed (a, src, mask); scalar (a, b, src, mask): element 0 from b
+static Value *lowerF512Approx(Ctx &X) {
+  if (!f512NeedsSSE2(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  StringRef Name = cast<CallInst>(X.CI).getCalledFunction()->getName();
+  bool Sqrt = Name.contains("rsqrt14"), Scalar = Name.ends_with(".ss") || Name.ends_with(".sd");
+  Value *A = X.arg(Scalar ? 1 : 0);
+  Type *Elt = A->getType()->getScalarType();
+  const F512Fmt &F = Elt->isFloatTy() ? F512Single : F512Double;
+  unsigned N = Scalar ? 1 : nelts(A);
+  F512L L(B, N);
+  Value *Csr = readMxcsr(X);
+  Value *Ftz = B.CreateICmpNE(B.CreateAnd(Csr, 0x8000), B.getInt32(0));
+  Value *R = f512Approx(L, f512Bits(L, Scalar ? f512Lane0(B, A) : A), F, Sqrt, f512Daz(B, Csr), Ftz);
+  Value *V = f512Pack(L, R, Elt);
+  if (Scalar)
+    return f512Scalar(B, f512Lane0(B, V), X.arg(0), X.arg(2), X.arg(3));
+  return f512Merge(B, X.CI.getType(), V, X.arg(1), X.arg(2));
+}

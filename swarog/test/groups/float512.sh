@@ -41,6 +41,8 @@ run_float512() {
   local R32=("pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|native")
   group_equiv arith "$HERE/float512_arith.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
   group_equiv cvt "$HERE/float512_cvt.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
+  # the oracle is always SDE: AMD processors return other approximations of rcp14 and rsqrt14 than Intel's
+  group_equiv rcp14 "$HERE/float512_rcp14.c" "$AFE" -skx "${R64[@]}" "${R32[@]}"
   group_equiv cvt64 "$HERE/float512_cvt64.c" "$AFE" "$SKX" "${R64[@]}"
   group_equiv special "$HERE/float512_special.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
   float512_cmpp
