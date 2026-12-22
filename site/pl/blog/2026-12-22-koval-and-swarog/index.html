@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Czym są KOVAL i SWARog i po co powstały - KOVAL</title>
+<meta name="description" content="Serwer, który buduje program pod maszynę, na której ma działać, oraz przebieg kompilatora zastępujący instrukcje, których starszy procesor nie ma.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/">KOVAL</a>
+  <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-22-koval-and-swarog/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<h1>Czym są KOVAL i SWARog i po co powstały</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 grudnia 2026</time></p>
+<article class="post-body">
+<p>Gotowe wydanie programu zwykle musi działać na wielu komputerach. Korzysta więc tylko z tego, co mają wszystkie. Nowszy procesor albo większa pamięć podręczna pozostają częściowo niewykorzystane. Pomaga kompilacja na docelowym komputerze, ale wtedy to on musi wykonać całe budowanie.</p>
+<h2>KOVAL</h2>
+<p>KOVAL to serwer budujący programy. Na docelowej maszynie uruchamia się mały program pomiarowy. Opisuje on możliwości procesora, pamięci podręczne, pamięć, dyski i kartę graficzną. Serwer zamienia ten opis na flagi kompilatora, pobiera źródła i buduje program. Każde budowanie działa w osobnej mikromaszynie Firecracker bez sieci. Wynik wraca na docelową maszynę. Obsługiwane są projekty w Ruście oraz w C i C++ (CMake, autotools, zwykły Makefile). Gotowy wynik może zostać podpisany dwoma algorytmami postkwantowymi (ML-DSA-87 i SLH-DSA), a polecenie <code>koval verify</code> sprawdza podpisy.</p>
+<p>Przykład z pomiaru to llama.cpp b13418 na procesorze Intel Core i5-3450, uruchomiony przez <code>llama-bench -t 4</code> na trójkowym modelu 1,5B. Oficjalny plik z wydania dla tego procesora przetwarzał około 9,1 tokenu na sekundę przy wczytywaniu promptu i 6,5 przy generowaniu. Wersja zbudowana przez KOVAL osiągała około 21,9 i 13,3. Na czterech promptach dała wynik identyczny co do bajtu. Zysk pochodzi głównie z nowszego kompilatora (GCC 14.2 zamiast 11.4), a nie ze specjalnych instrukcji procesora. Szczegóły są w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-llama-cpp-2026-12.md">opisie pomiaru</a>.</p>
+<h2>SWARog</h2>
+<p>Część kodu ma szybką ścieżkę tylko dla nowszych instrukcji, na przykład AVX2. Na starszym procesorze taki program kończy się błędem albo korzysta z wolnego kodu zastępczego. SWARog to przebieg w kompilatorze LLVM. Zastępuje każdą brakującą instrukcję ciągiem instrukcji, które procesor potrafi wykonać. Źródła projektu zostają bez zmian. Gdy SWARog nie ma zamiennika, kończy pracę błędem. KOVAL może go użyć w projektach w C, C++ i Ruście, których build nie pasuje do docelowego procesora.</p>
+<p>Zamiennik jest porównywany z prawdziwą instrukcją. Ten sam program testowy działa raz z oryginalnymi instrukcjami w emulatorze Intela (SDE), a raz w wersji dla starszego procesora. Wyniki muszą być identyczne. Testy przechodzą z LLVM 18, 19 i 23.</p>
+<p>Przykład to BitNet b1.58 2B-4T, model językowy Microsoftu z wagami po 1,58 bita, na procesorze Intel Core i5-3450 z 2012 roku. Ten procesor ma AVX, ale nie ma AVX2. Zwykła wersja programu Microsoftu uruchamiała się, lecz wypisywała same znaki zapytania. Zbudowana kompilatorem clang ze SWARogiem, bez zmian w źródłach projektu, dała na czterech promptach ten sam tekst co wersja AVX2 w emulatorze Intela. Przy dokładnych obliczeniach generuje około 2 tokenów na sekundę. Włączany ręcznie tryb <code>fma-unfused</code> osiąga około 11, ale zaokrągla dwa razy zamiast raz, więc jego wyniki mogą się nieco różnić. Szczegóły są w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-bitnet-2026-12.md">opisie testu BitNet</a>.</p>
+<p>Był też test na prawdziwym starym sprzęcie: Celeron M 900 MHz z rodziny Pentium M, bez SSE3. Uruchomiono na nim 84 pliki testowe (28 programów, każdy zbudowany trzema wersjami LLVM). Wszystkie dały wyniki identyczne co do bajtu z zapisanymi w emulatorze. Test wykonano 20 grudnia na wcześniejszym stanie kodu i nie mierzył szybkości.</p>
+<h2>Ograniczenia i stan prac</h2>
+<p>SWARog obsługuje tylko x86. AVX-512 jest pokryte częściowo. Nie widzi ręcznie pisanego asemblera. Kod zastępczy bywa wyraźnie wolniejszy od oryginalnej instrukcji.</p>
+<p>KOVAL nie ma jeszcze żadnego wydania i nie działa jako publiczna usługa. Źródła są w <a href="https://github.com/slavek-is-hyperreal/KOVAL">repozytorium</a> na licencji MIT. Nowe zmiany trafiają najpierw do gałęzi <code>dev</code>.</p>
+</article>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+</body>
+</html>

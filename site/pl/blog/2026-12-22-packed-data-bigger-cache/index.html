@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upakowane dane jako większy cache: co pokazał pomiar - KOVAL</title>
+<meta name="description" content="Liczby zapisane na mniejszej liczbie bitów łatwiej mieszczą się w pamięci podręcznej. Czasem to pomaga, a zwykłe kafelkowanie pętli daje dużą część tego samego efektu.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/">KOVAL</a>
+  <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-22-packed-data-bigger-cache/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<h1>Upakowane dane jako większy cache: co pokazał pomiar</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 grudnia 2026</time></p>
+<article class="post-body">
+<p>Wiele programów trzyma małe liczby w 32-bitowych zmiennych. Można je zapisać na 8, 10 lub 16 bitach i dodać wspólną wartość bazową dla każdego bloku 1024 liczb. Wtedy w tej samej pamięci podręcznej mieści się ich od dwóch do czterech razy więcej. Pytanie brzmiało, czy obliczenia będą od tego szybsze. To eksperyment: w KOVAL ani w SWARogu nie ma takiego kodu. Sam pomysł jest stary. Badacze baz danych opisali go w 2006 roku, a później mierzyły go między innymi projekty takie jak FastLanes.</p>
+<h2>Warunki</h2>
+<p>Jeden procesor Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3). Liczono sumy i iloczyny skalarne na wygenerowanych danych, które zawsze mieszczą się w swojej szerokości. Każdy wynik porównano z wynikiem na danych nieupakowanych i żaden się nie różnił.</p>
+<h2>Co pomogło</h2>
+<p>Liczenie bezpośrednio na wąskich wartościach, w jednym przejściu po danych w L3 albo w RAM, było od 1,55 do 4,3 raza szybsze od szybszej wersji bez pakowania. Wyniki wielowątkowe w RAM wyglądają lepiej, niż powinny, bo kod bez pakowania zwalnia przy czterech wątkach.</p>
+<p>Drugi wariant, czyli rozpakowanie do 32 bitów i te same działania co wcześniej, byłby wygodniejszy w użyciu. W L3 był na ogół wolniejszy od szybszej wersji bez pakowania: osiągał od 0,3 do 0,84 jej szybkości. Wobec tych samych 32-bitowych działań na danych nieupakowanych doszedł najwyżej do 1,07. W RAM przy czterech wątkach był od 1,88 do 3,4 raza szybszy, a przy jednym różnie: od 0,76 do 1,86.</p>
+<h2>Kafelkowanie pętli</h2>
+<p>Kafelkowanie polega na tym, że program bierze porcję mieszczącą się w pamięci podręcznej, wykonuje na niej kilka przejść i dopiero potem idzie dalej. Nie wymaga pakowania. Tabela pokazuje pierwszy wariant, czyli liczenie na wąskich wartościach, dla 12 MB danych przed pakowaniem, 16 przejść, 3 wątki, AVX.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Szerokość</th><th>Pętli nie da się kafelkować</th><th>Wobec kafelkowanych danych bez pakowania</th></tr>
+<tr><td>8 bitów</td><td>8,9 raza szybciej</td><td>3,3 raza szybciej</td></tr>
+<tr><td>10 bitów</td><td>3,6 raza szybciej</td><td>1,17 raza szybciej</td></tr>
+<tr><td>16 bitów</td><td>4,4 raza szybciej</td><td>2,05 raza szybciej</td></tr>
+</table></div>
+<p>Duże liczby dotyczą więc pętli, których nie da się kafelkować, na przykład gdy każde przejście potrzebuje wyniku poprzedniego. Wobec kafelkowania duża część przewagi znika. To, co zostaje dla 8 i 16 bitów, bierze się z węższych działań i mniejszej liczby bajtów do przesłania.</p>
+<h2>Próg</h2>
+<p>Przed pomiarem przyjęto, że warto to robić od przyspieszenia 1,3 raza. Po zobaczeniu wyników próg obniżono do 1,1 raza. Warto o tym pamiętać, czytając wnioski. Dla 10 bitów wobec kafelkowania wynik wyniósł od 1,06 do 1,23 raza przy trzech wątkach i od 1,02 do 1,08 przy jednym. Część tego zakresu nie sięga więc nawet niższego progu.</p>
+<h2>Gdzie pakowanie przegrywa</h2>
+<ul>
+<li>Dane upakowane na 10 bitach, które i tak mieszczą się w L1: 0,78 szybkości dla sumy i 0,87 dla iloczynu skalarnego.</li>
+<li>Obliczenie ograniczone przez same działania, wielomian 8 stopnia w L1: 0,90, 0,77 i 0,70 szybkości dla 8, 10 i 16 bitów.</li>
+<li>Samo pakowanie kosztuje od około 1 do 2 ns na wartość. Danych czytanych tylko raz nie warto pakować w trakcie działania programu.</li>
+</ul>
+<p>To jedna maszyna i dwa rodzaje obliczeń, które wyjątkowo dobrze pasują do tej metody. Prawdziwy program dopiero musi pokazać to samo.</p>
+</article>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+</body>
+</html>
