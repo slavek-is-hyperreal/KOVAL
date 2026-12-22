@@ -8,7 +8,7 @@ use schema::HardwareProfile;
 
 fn main() {
     let cpu = cpu::collect();
-    let memory = memory::collect();
+    let memory = memory::collect(cpu.caches.as_deref().unwrap_or_default());
     let storage = storage::collect();
     let gpu = gpu::collect();
     let numa = numa::collect();

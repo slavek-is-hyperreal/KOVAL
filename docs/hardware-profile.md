@@ -95,12 +95,12 @@ The server does not put `caches` in the build cache key (a consumer reads them o
 | `total_bytes` | integer ≥ 0 | yes | bytes | `MemTotal` of `/proc/meminfo` multiplied by 1024 (the kernel's `kB` is KiB). Unknown: `0`. |
 | `available_bytes` | integer ≥ 0 | yes | bytes | `MemAvailable` of `/proc/meminfo` multiplied by 1024, at the moment the probe ran. Unknown: `0`. |
 | `bandwidth_mbs` | float ≥ 0 | yes | MiB/s | Measured copy bandwidth: one thread copies a 32 MiB buffer of 64-bit words into a second 32 MiB buffer 50 times; the value is (bytes read + bytes written) / elapsed time, i.e. 64 MiB per copy, in MiB per second. Single-threaded, so it is lower than the machine's total bandwidth. Unknown: `0.0` (elapsed time 0). |
-| `latency_ns_l1` | float or null | no | nanoseconds | Average time per load of a dependent random pointer chase over a 32 KiB working set (chain in a pseudo-random fixed-seed order, at most 1 000 000 timed loads after a warm-up). Absent or null: not measured. |
-| `latency_ns_l2` | float or null | no | nanoseconds | The same over 256 KiB. |
-| `latency_ns_l3` | float or null | no | nanoseconds | The same over 8 MiB. Measured only when `available_bytes` is 0 or greater than 32 MiB; otherwise null. |
-| `latency_ns_ram` | float or null | no | nanoseconds | The same over 256 MiB. Measured only when `available_bytes` is 0 or greater than 384 MiB; otherwise null. |
+| `latency_ns_l1` | float or null | no | nanoseconds | Time per load of a dependent random pointer chase, one load per 64-byte line (pseudo-random fixed-seed order, one warm-up round, the fastest of five rounds of 200 000 loads). Working set: half of the L1 data cache. Absent or null: not measured. |
+| `latency_ns_l2` | float or null | no | nanoseconds | The same; working set: the geometric mean of the L1 and L2 sizes. Null when the size of either is unknown or L2 is less than four times as large as L1. |
+| `latency_ns_l3` | float or null | no | nanoseconds | The same for L2 and L3. Null also when the CPU has no L3. |
+| `latency_ns_ram` | float or null | no | nanoseconds | The same over four times the last cache level, at least 64 MiB and at most 512 MiB. Null when that is less than twice the last level or more than a quarter of `available_bytes`. |
 
-The latency members are named after cache levels but measure fixed working-set sizes; whether a size fits in a given cache depends on the machine (see B.5).
+The working sets follow the sizes in `cpu.caches`. Other programs that use a shared L3 during the measurement can still raise `latency_ns_l3`. Probes built before 2026-12-22 used fixed sizes (see B.5).
 
 ### 6.3 Storage (`storage`)
 
@@ -284,7 +284,7 @@ These are properties of the current implementation that this document describes 
 - **B.2 Storage location.** The storage values describe `/tmp`, which is often `tmpfs` (RAM), not the disk the application will use. Five MiB read right after being written can come from the page cache when `O_DIRECT` is not used.
 - **B.3 Base frequency fallback.** Without `base_frequency` (available with `intel_pstate`), `cpu_base_freq_mhz` holds the minimum frequency, not the base frequency.
 - **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only CPU 0 and cache indices 0 to 3 are read, so a fourth level or per-cluster differences (big.LITTLE) are not represented. The unit tests in `schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
-- **B.5 Latency names.** `latency_ns_l1` and the others measure 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes are; on a CPU with a 512 KiB L2 and no L3, `latency_ns_l3` measures main memory.
+- **B.5 Latency names.** `latency_ns_l1` and the others measured 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes were, in probes built before 2026-12-22; on a CPU with a 512 KiB L2 and no L3, `latency_ns_l3` was main memory. The probe binaries that the server hands out are older than this correction until they are rebuilt.
 - **B.6 Privacy.** `kernel_version` is the full first line of `/proc/version`, which includes the kernel builder's user and host name and the compiler version. It is sent to the server.
 - **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. For the DRM fallback the first `cardN` is used.
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.

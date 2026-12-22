@@ -1,24 +1,52 @@
 use std::fs;
 use std::hint::black_box;
 use std::time::Instant;
-use schema::MemoryProfile;
+use schema::{CacheInfo, MemoryProfile};
 
-pub fn collect() -> MemoryProfile {
+/// Loads per round; the fastest of [`ROUNDS`] counts, because every disturbance only adds time.
+const STEPS: usize = 200_000;
+const ROUNDS: usize = 5;
+/// One load per cache line: with neighbours in the same line most loads would hit L1.
+const NODE_BYTES: usize = 64;
+
+/// Bytes to walk so that the loads are answered by the named level; `None`: the level is missing or unknown.
+#[derive(Debug, PartialEq, Default)]
+struct WorkingSets {
+    l1: Option<usize>,
+    l2: Option<usize>,
+    l3: Option<usize>,
+    ram: Option<usize>,
+}
+
+/// The geometric mean of a level and the one below it: clearly larger than the lower level, and small enough
+/// that other programs in a shared cache and page-table walks disturb little. A level less than four times as
+/// large as the one below cannot be told apart by size and is left out.
+fn working_sets(caches: &[CacheInfo], available_bytes: u64) -> WorkingSets {
+    let size = |level| {
+        caches.iter().filter(|c| c.level == level && c.kind != "instruction").map(|c| c.size_bytes).find(|&b| b > 0)
+    };
+    let (l1, l2, l3) = (size(1), size(2), size(3));
+    let above = |own: Option<u64>, below: Option<u64>| own.zip(below).filter(|(b, lower)| *b >= 4 * lower).map(|(b, lower)| (b * lower).isqrt() as usize);
+    let last = l3.or(l2).or(l1).unwrap_or(32 << 20);
+    // Four times the last level, 64 to 512 MiB; never more than a quarter of the free memory.
+    let ram = (4 * last).clamp(64 << 20, 512 << 20);
+    WorkingSets {
+        l1: l1.map(|b| (b / 2) as usize),
+        l2: above(l2, l1),
+        l3: above(l3, l2.or(l1)),
+        ram: (ram >= 2 * last && (available_bytes == 0 || available_bytes / 4 >= ram)).then_some(ram as usize),
+    }
+}
+
+pub fn collect(caches: &[CacheInfo]) -> MemoryProfile {
     let (total_bytes, available_bytes) = collect_ram_sizes();
     let bandwidth_mbs = measure_ram_bandwidth();
 
-    let latency_ns_l1 = measure_latency_ns(32 * 1024, 10000);
-    let latency_ns_l2 = measure_latency_ns(256 * 1024, 5000);
-    let latency_ns_l3 = if available_bytes == 0 || available_bytes > 32 * 1024 * 1024 {
-        measure_latency_ns(8 * 1024 * 1024, 1000)
-    } else {
-        None
-    };
-    let latency_ns_ram = if available_bytes == 0 || available_bytes > 384 * 1024 * 1024 {
-        measure_latency_ns(256 * 1024 * 1024, 100)
-    } else {
-        None
-    };
+    let w = working_sets(caches, available_bytes);
+    let latency_ns_l1 = w.l1.and_then(|b| measure_latency_ns(b, STEPS));
+    let latency_ns_l2 = w.l2.and_then(|b| measure_latency_ns(b, STEPS));
+    let latency_ns_l3 = w.l3.and_then(|b| measure_latency_ns(b, STEPS));
+    let latency_ns_ram = w.ram.and_then(|b| measure_latency_ns(b, STEPS));
 
     MemoryProfile {
         total_bytes,
@@ -133,45 +161,37 @@ pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
     n
 }
 
-pub fn measure_latency_ns(working_set_bytes: usize, iterations: usize) -> Option<f64> {
-    if iterations == 0 {
+/// Time of one dependent load while walking `working_set_bytes` in random order (mean of the fastest round).
+pub fn measure_latency_ns(working_set_bytes: usize, steps: usize) -> Option<f64> {
+    let nodes = working_set_bytes / NODE_BYTES;
+    if nodes == 0 || steps == 0 {
         return None;
     }
-    let size_of_usize = std::mem::size_of::<usize>();
-    let num_elements = working_set_bytes / size_of_usize;
-    if num_elements == 0 {
-        return None;
+    let mut order = vec![0; nodes];
+    build_pointer_chase_chain(&mut order);
+    // The chain of nodes, spread out to one per cache line.
+    let stride = NODE_BYTES / std::mem::size_of::<usize>();
+    let mut buf = vec![0usize; nodes * stride];
+    for (node, next) in order.iter().enumerate() {
+        buf[node * stride] = next * stride;
     }
+    drop(order);
 
-    let mut buf = vec![0; num_elements];
-    let chain_length = build_pointer_chase_chain(&mut buf);
-    if chain_length == 0 {
-        return None;
-    }
-
-    // Warm up
+    // Warm up: one whole round, so that the timed loads find the data where it belongs.
     let mut curr = 0;
-    let warm_up_steps = chain_length.min(100_000);
-    for _ in 0..warm_up_steps {
+    for _ in 0..nodes {
         curr = black_box(buf[curr]);
     }
-
-    // Timed loop
-    let total_steps = (iterations * chain_length).min(1_000_000);
-    let start = Instant::now();
-    let mut curr = 0;
-    for _ in 0..total_steps {
-        curr = black_box(buf[curr]);
+    let mut best = f64::INFINITY;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..steps {
+            curr = buf[curr]; // each load needs the one before; black_box here would add a store to memory
+        }
+        black_box(curr);
+        best = best.min(start.elapsed().as_nanos() as f64);
     }
-    let elapsed = start.elapsed();
-    black_box(curr); // Prevent compiler from optimizing out the loop
-
-    let elapsed_ns = elapsed.as_nanos() as f64;
-    if elapsed_ns == 0.0 {
-        return None;
-    }
-
-    Some(elapsed_ns / (total_steps as f64))
+    (best > 0.0).then(|| best / steps as f64)
 }
 
 #[cfg(test)]
@@ -215,8 +235,33 @@ mod tests {
 
     #[test]
     fn test_measure_latency_ns_edge_case() {
-        let latency = measure_latency_ns(8, 1);
-        let _ = latency;
+        assert_eq!(measure_latency_ns(8, 1), None);
+        assert_eq!(measure_latency_ns(4096, 0), None);
+    }
+
+    fn cache(level: u8, kind: &str, size_bytes: u64) -> CacheInfo {
+        CacheInfo { level, kind: kind.into(), size_bytes, ..Default::default() }
+    }
+    const GB: u64 = 1 << 30;
+
+    #[test]
+    fn working_sets_stay_inside_the_level() {
+        // i5-3450: the old fixed 8 MiB for L3 went to RAM on this CPU with 6 MiB.
+        let i5 = [cache(1, "data", 32 << 10), cache(1, "instruction", 32 << 10), cache(2, "unified", 256 << 10), cache(3, "unified", 6 << 20)];
+        let w = working_sets(&i5, 16 * GB);
+        assert_eq!(w, WorkingSets { l1: Some(16 << 10), l2: Some(92681), l3: Some(1_284_238), ram: Some(64 << 20) });
+        // Celeron M: no L3.
+        let w = working_sets(&i5[..1].iter().cloned().chain([cache(2, "unified", 512 << 10)]).collect::<Vec<_>>(), GB);
+        assert_eq!((w.l2, w.l3, w.ram), (Some(128 << 10), None, Some(64 << 20)));
+    }
+
+    #[test]
+    fn working_sets_leave_out_what_cannot_be_measured() {
+        assert_eq!(working_sets(&[], 16 * GB), WorkingSets { ram: Some(128 << 20), ..Default::default() });
+        // L2 not larger than L1, and too little free memory.
+        let w = working_sets(&[cache(1, "data", 64 << 10), cache(2, "unified", 64 << 10)], 100 << 20);
+        assert_eq!((w.l2, w.ram), (None, None));
+        // A very large L3: 512 MiB would not leave it.
+        assert_eq!(working_sets(&[cache(3, "unified", 384 << 20)], 64 * GB).ram, None);
     }
 }
-
