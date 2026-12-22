@@ -21,6 +21,8 @@ Część kodu ma szybką ścieżkę tylko dla nowszych instrukcji, na przykład 
 
 Zamiennik jest porównywany z prawdziwą instrukcją. Ten sam program testowy działa raz z oryginalnymi instrukcjami w emulatorze Intela (SDE), a raz w wersji dla starszego procesora. Wyniki muszą być identyczne. Testy przechodzą z LLVM 18, 19 i 23.
 
+Przykład to BitNet b1.58 2B-4T, model językowy Microsoftu z wagami po 1,58 bita, na procesorze Intel Core i5-3450 z 2012 roku. Ten procesor ma AVX, ale nie ma AVX2. Zwykła wersja programu Microsoftu uruchamiała się, lecz wypisywała same znaki zapytania. Zbudowana kompilatorem clang ze SWARogiem, bez zmian w źródłach projektu, dała na czterech promptach ten sam tekst co wersja AVX2 w emulatorze Intela. Przy dokładnych obliczeniach generuje około 2 tokenów na sekundę. Włączany ręcznie tryb `fma-unfused` osiąga około 11, ale zaokrągla dwa razy zamiast raz, więc jego wyniki mogą się nieco różnić. Szczegóły są w [opisie testu BitNet](https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-bitnet-2026-12.md).
+
 Był też test na prawdziwym starym sprzęcie: Celeron M 900 MHz z rodziny Pentium M, bez SSE3. Uruchomiono na nim 84 pliki testowe (28 programów, każdy zbudowany trzema wersjami LLVM). Wszystkie dały wyniki identyczne co do bajtu z zapisanymi w emulatorze. Test wykonano 20 grudnia na wcześniejszym stanie kodu i nie mierzył szybkości.
 
 ## Ograniczenia i stan prac

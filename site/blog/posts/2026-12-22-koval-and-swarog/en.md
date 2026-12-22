@@ -21,6 +21,8 @@ Some code has a fast path only for newer instructions, such as AVX2. On an older
 
 A replacement is tested against the real instruction. The same test program runs once with the original instructions under Intel's emulator (SDE) and once in the version for the older CPU, and the outputs must match. This is done with LLVM 18, 19 and 23.
 
+An example is BitNet b1.58 2B-4T, Microsoft's language model with weights of 1.58 bits, on an Intel Core i5-3450 from 2012. That CPU has AVX but not AVX2. The ordinary build of Microsoft's program started, but printed only question marks. Built with clang and SWARog, without changes to the project's source, it gave the same text on four prompts as the AVX2 build under Intel's emulator. With exact arithmetic it generates about 2 tokens per second. An optional mode, `fma-unfused`, reaches about 11, but it rounds twice instead of once, so its results can differ slightly. Details are in the [BitNet result page](https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-bitnet-2026-12.md).
+
 There was also a run on real old hardware, a 900 MHz Celeron M of the Pentium M family, without SSE3. It ran 84 test binaries (28 programs, each built with three LLVM versions) and all gave byte-identical results to the ones recorded under the emulator. That run was done on 20 December with an earlier state of the code, and it did not measure speed.
 
 ## Limits and status
