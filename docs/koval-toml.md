@@ -388,7 +388,7 @@ enable = true            # on_violation stays "error"
 file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
 features = ["avx2"]        # the ISA features allowed there, as the scan names them
 reason   = "chosen from a table filled after a CPUID check"
-until    = "guard proofs for ifunc resolvers - roadmap Binary insight item 1"
+until    = "guard proofs for function tables - roadmap Binary insight item 1"
 ```
 
 - `file`, `features`, `reason` and `until` are all required; the server
