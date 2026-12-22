@@ -2,7 +2,7 @@
 title: koval plan, cache sizes and a test in the year 2038
 author: Sławek Majcher
 date: 2026-12-22
-time: 10:00
+time: 08:05
 summary: See what a build would do before running it, pass the target's cache sizes to your code, and run your program with the clock set to 2038.
 tags: koval, cli, testing
 ---

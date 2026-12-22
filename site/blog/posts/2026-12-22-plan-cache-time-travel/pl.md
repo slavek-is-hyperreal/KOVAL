@@ -2,7 +2,7 @@
 title: koval plan, rozmiary cache i test w roku 2038
 author: Sławek Majcher
 date: 2026-12-22
-time: 10:00
+time: 08:05
 summary: Zobacz, co zrobiłoby budowanie, zanim je uruchomisz, przekaż kodowi rozmiary pamięci podręcznej i sprawdź program z zegarem ustawionym na 2038 rok.
 tags: koval, cli, testing
 ---

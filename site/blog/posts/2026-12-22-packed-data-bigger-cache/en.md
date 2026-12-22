@@ -2,7 +2,7 @@
 title: Packed data as a bigger cache: what the measurement said
 author: Sławek Majcher
 date: 2026-12-22
-time: 11:00
+time: 08:06
 summary: Storing numbers in fewer bits lets more of them fit in the cache. It helps in some cases, and ordinary loop tiling gives much of the same effect.
 tags: performance, cache, research
 ---

@@ -23,8 +23,8 @@
 
 <div class="cards">
   <div class="card"><b>2&times;</b><span>llama.cpp built by KOVAL ran about twice as fast as the official release on an Ivy Bridge desktop, with identical output (mostly thanks to a newer compiler).</span></div>
-  <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly at 11.3 tokens/s.</span></div>
-  <div class="card"><b>84 / 84</b><span>SWARog's test programs on a real Pentium M (2004, no SSE3) gave byte-identical results to the native instructions.</span></div>
+  <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly. It reaches 11.3 tokens/s in the faster opt-in mode that rounds twice (<code>fma-unfused</code>), about 2 with exact arithmetic.</span></div>
+  <div class="card"><b>84 / 84</b><span>SWARog's test programs on a real Celeron M (Pentium M family, no SSE3) gave results byte-identical to the original instructions under Intel's emulator.</span></div>
 </div>
 
 <h2>How you know it is right</h2>
@@ -33,8 +33,8 @@
   <tr><td>Intel SDE</td><td>Every replacement is run against the real instruction in Intel's emulator, on random and edge inputs, for LLVM 18, 19 and 23.</td></tr>
   <tr><td>Mutation tests</td><td>Deliberately broken replacements must make the tests fail, so the tests can see a wrong result.</td></tr>
   <tr><td>Real hardware</td><td>The same programs on old physical CPUs that lack the instructions.</td></tr>
-  <tr><td>Scan of the result</td><td>The finished binary is scanned: nothing your CPU cannot run may be left.</td></tr>
-  <tr><td>Signed provenance</td><td>Each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
+  <tr><td>Scan of the result</td><td>The finished binary is scanned: if it finds instructions your CPU cannot run, the build fails by default.</td></tr>
+  <tr><td>Signed provenance</td><td>On a server with signing keys, each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
 </table>
 
 <h2>What else is inside</h2>

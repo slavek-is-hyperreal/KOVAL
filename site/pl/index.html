@@ -24,8 +24,8 @@
 
 <div class="cards">
   <div class="card"><b>2&times;</b><span>llama.cpp zbudowany przez KOVAL działał na komputerze z Ivy Bridge mniej więcej dwa razy szybciej niż oficjalne wydanie, z identycznym wynikiem (głównie dzięki nowszemu kompilatorowi).</span></div>
-  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie, 11,3 tokenu na sekundę.</span></div>
-  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Pentium M (2004, bez SSE3) dały wynik identyczny co do bajtu z prawdziwymi instrukcjami.</span></div>
+  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie. 11,3 tokenu na sekundę osiąga w szybszym, włączanym ręcznie trybie z podwójnym zaokrąglaniem (<code>fma-unfused</code>), a około 2 przy dokładnych obliczeniach.</span></div>
+  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Celeronie M (rodzina Pentium M, bez SSE3) dały wynik identyczny co do bajtu z oryginalnymi instrukcjami w emulatorze Intela.</span></div>
 </div>
 
 <h2>Skąd wiadomo, że to działa</h2>
@@ -34,8 +34,8 @@
   <tr><td>Intel SDE</td><td>Każda zamiana jest porównywana z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
   <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
   <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>
-  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: nie może w nim zostać nic, czego procesor nie wykona.</td></tr>
-  <tr><td>Podpisane pochodzenie</td><td>Każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
+  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: jeśli są w nim instrukcje, których procesor nie wykona, build domyślnie kończy się błędem.</td></tr>
+  <tr><td>Podpisane pochodzenie</td><td>Na serwerze z kluczami do podpisu każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
 </table>
 
 <h2>Co jeszcze jest w środku</h2>

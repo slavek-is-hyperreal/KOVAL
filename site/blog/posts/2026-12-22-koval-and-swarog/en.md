@@ -2,7 +2,7 @@
 title: What KOVAL and SWARog are, and why
 author: Sławek Majcher
 date: 2026-12-22
-time: 13:00
+time: 08:08
 summary: A build server that compiles for the machine that will run the program, and a compiler pass that replaces instructions an older CPU does not have.
 tags: koval, swarog
 ---

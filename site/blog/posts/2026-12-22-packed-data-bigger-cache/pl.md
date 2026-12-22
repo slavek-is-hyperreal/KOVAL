@@ -2,7 +2,7 @@
 title: Upakowane dane jako większy cache: co pokazał pomiar
 author: Sławek Majcher
 date: 2026-12-22
-time: 11:00
+time: 08:06
 summary: Liczby zapisane na mniejszej liczbie bitów łatwiej mieszczą się w pamięci podręcznej. Czasem to pomaga, a zwykłe kafelkowanie pętli daje dużą część tego samego efektu.
 tags: performance, cache, research
 ---

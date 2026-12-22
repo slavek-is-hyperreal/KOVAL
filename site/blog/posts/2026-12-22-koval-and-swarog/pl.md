@@ -2,7 +2,7 @@
 title: Czym są KOVAL i SWARog i po co powstały
 author: Sławek Majcher
 date: 2026-12-22
-time: 13:00
+time: 08:08
 summary: Serwer, który buduje program pod maszynę, na której ma działać, oraz przebieg kompilatora zastępujący instrukcje, których starszy procesor nie ma.
 tags: koval, swarog
 ---

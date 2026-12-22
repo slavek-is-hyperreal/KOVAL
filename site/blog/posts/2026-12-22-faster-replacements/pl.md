@@ -2,7 +2,7 @@
 title: Pięć szybszych zamienników brakujących instrukcji
 author: Sławek Majcher
 date: 2026-12-22
-time: 12:00
+time: 08:07
 summary: Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.
 tags: swarog, performance
 ---

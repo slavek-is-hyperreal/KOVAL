@@ -2,7 +2,7 @@
 title: Five faster replacements for missing instructions
 author: Sławek Majcher
 date: 2026-12-22
-time: 12:00
+time: 08:07
 summary: SWARog's replacements were correct but some were slow. What got faster, how it was checked, and why exact BitNet did not speed up.
 tags: swarog, performance
 ---
