@@ -335,6 +335,10 @@ settings from the request body of `POST /build` (`api.md`):
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |
 | `binary`, `binaries`, `package`, `target` | none | |
 
+One instruction outside the profile is accepted: `prefetchw` in 64-bit code, a
+hint that runs on every x86-64 processor. The job's warnings name the file and
+the count. In 32-bit code it is a violation like any other.
+
 Only `koval.toml` can turn the ISA check off, set `on_violation = "warn"` or add
 exceptions. `swarog.allow` of a request is not about checking: it selects
 weaker lowerings, and some of them change results (`fma-unfused` rounds twice). Everything the request sets is part of the cache key and of the

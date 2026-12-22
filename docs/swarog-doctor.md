@@ -76,6 +76,11 @@ from inline assembly (never lowered). `lowerable` therefore means "SWARog's
 rules lower every intrinsic of this feature", not a promise for the exact
 site. `tzcnt` on a target without BMI1 is counted separately
 (`tzcnt_on_non_bmi`), as in the server's scan: LLVM emits it as `rep bsf`.
+`prefetchw` in 64-bit code on a target without it is counted separately too
+(`prefetchw_as_hint`): it is a hint that runs on every x86-64 processor (AMD
+APM volume 3: supported whenever long mode is; Intel SDM volume 3B, undefined
+opcodes: `0F 0D` behaves as NOP where not defined). In 32-bit code it stays a
+violation.
 
 ## Guard detection
 

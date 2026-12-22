@@ -836,6 +836,13 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         ));
     }
     meta.warnings.extend(final_judged.warnings);
+    // Named in the report, so that nothing outside the profile passes unsaid.
+    for r in meta.scan.iter().filter(|r| r.prefetchw_as_hint > 0) {
+        meta.warnings.push(format!(
+            "{}: {} prefetchw instruction(s) the target profile does not list, accepted as a hint that runs on any x86-64 processor",
+            r.file, r.prefetchw_as_hint
+        ));
+    }
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job

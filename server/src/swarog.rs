@@ -644,6 +644,10 @@ pub struct ScanResult {
     /// `rep bsf` this way for a nonzero input, where both agree. Reported,
     /// not counted as violations (as `swarog/tools/check-isa.sh` does).
     pub tzcnt_on_non_bmi: u64,
+    /// `prefetchw` instructions of 64-bit code on a target without them:
+    /// accepted as a hint (`swarog_doctor::isa::is_prefetchw_hint` cites the
+    /// manuals), not counted as violations.
+    pub prefetchw_as_hint: u64,
     /// Bytes in executable sections that do not decode (data in code).
     pub undecodable: u64,
 }
@@ -803,6 +807,10 @@ fn scan_image(bytes: &[u8], (bitness, secs, syms): ElfInfo, profile_flags: &[Str
             }
             if ins.mnemonic() == Mnemonic::Tzcnt && !has_bmi1 && missing == ["bmi1"] {
                 r.tzcnt_on_non_bmi += 1;
+                continue;
+            }
+            if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] && swarog_doctor::isa::is_prefetchw_hint(&ins, &swarog_doctor::isa::missing(&ins, profile_flags)) {
+                r.prefetchw_as_hint += 1;
                 continue;
             }
             r.outside += 1;
@@ -1477,6 +1485,48 @@ mod tests {
         assert_eq!(scan_bytes(&code, HASWELL).outside, 0);
         // and AVX itself is outside a baseline x86-64 target
         assert_eq!(scan_bytes(VADDPS_YMM, &["sse2", "lm"]).outside, 1);
+    }
+
+    #[test]
+    fn scan_prefetchw_is_a_hint_in_64_bit_code_only() {
+        // prefetchw [rax]; the same bytes are prefetchw [eax] in 32-bit code.
+        const PREFETCHW: &[u8] = &[0x0f, 0x0d, 0x08];
+        let r = scan_bytes(PREFETCHW, IVY);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (1, 0), "{:?}", r);
+        // Nothing else is let through with it.
+        let r = scan_bytes(&[PREFETCHW, LZCNT].concat(), IVY);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (1, 1), "{:?}", r);
+        // prefetchwt1 [rax] stays a violation.
+        let r = scan_bytes(&[0x0f, 0x0d, 0x10], IVY);
+        assert_eq!((r.prefetchw_as_hint, r.outside), (0, 1), "{:?}", r);
+        // 32-bit code: a violation.
+        let d = std::env::temp_dir().join(format!("koval_scan32_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&d, elf32_with_code(PREFETCHW)).unwrap();
+        let flags: Vec<String> = IVY.iter().map(|s| s.to_string()).collect();
+        let r = scan_elf(&d, &flags).unwrap().unwrap();
+        std::fs::remove_file(&d).ok();
+        assert_eq!((r.instructions, r.prefetchw_as_hint, r.outside), (1, 0, 1), "{:?}", r);
+    }
+
+    /// Minimal ELF32 i386 file with one executable section.
+    fn elf32_with_code(code: &[u8]) -> Vec<u8> {
+        let mut b = vec![0u8; 52];
+        b[..4].copy_from_slice(b"\x7fELF");
+        (b[4], b[5], b[6]) = (1, 1, 1);
+        b[16] = 2; // ET_EXEC
+        b[18] = 3; // EM_386
+        let shoff = 52 + code.len();
+        b[32..36].copy_from_slice(&(shoff as u32).to_le_bytes());
+        b[46] = 40; // e_shentsize
+        b[48] = 2; // e_shnum: the null section and .text
+        b.extend_from_slice(code);
+        let mut sh = [0u8; 80];
+        sh[44] = 1; // SHT_PROGBITS
+        sh[48] = 6; // SHF_ALLOC | SHF_EXECINSTR
+        sh[56..60].copy_from_slice(&52u32.to_le_bytes());
+        sh[60..64].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        b.extend_from_slice(&sh);
+        b
     }
 
     #[test]
