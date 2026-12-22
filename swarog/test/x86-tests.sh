@@ -19,7 +19,7 @@ WORK=${WORK:-$TMPDIR/swarog-x86-work}
 mkdir -p "$TMPDIR" "$WORK"
 export PYTHONDONTWRITEBYTECODE=1
 fail=0
-ulimit -c 0
+prlimit --pid $$ --core=1:1  # 0 does not stop a piped core handler
 echo "== x86 matrix: committed files"
 python3 -I "$TOOLS/fullmatrix.py" verify || fail=1
 

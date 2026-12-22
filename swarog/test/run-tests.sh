@@ -38,8 +38,8 @@ mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
 SDE32=${SDE32:-${SDE%64}}
-sde()   { local chip=$1; shift; prlimit --core=0 timeout 600 "$SDE" "$chip" -- "$@"; }
-sde32() { local chip=$1; shift; prlimit --core=0 timeout 600 "$SDE32" "$chip" -- "$@"; }
+sde()   { local chip=$1; shift; prlimit --core=1 timeout 600 "$SDE" "$chip" -- "$@"; }
+sde32() { local chip=$1; shift; prlimit --core=1 timeout 600 "$SDE32" "$chip" -- "$@"; }
 SDE_DIR=$(dirname "${SDE:-/nonexistent/sde64}")
 export SDE_DIR
 CHECKISA=$ROOT/tools/check-isa.sh
@@ -135,7 +135,7 @@ group_equiv() {
       echo "$n: COMPILE FAIL"; head -5 "$n.err"; continue
     fi
     new_symbols "equiv/$n" "$n.o" "$src" "$flags $FE"
-    if [ "$mode" = native ]; then prlimit --core=0 ./"$n.bin" > "$n.out" 2> "$n.rerr"
+    if [ "$mode" = native ]; then prlimit --core=1 ./"$n.bin" > "$n.out" 2> "$n.rerr"
     elif [[ "$flags" == *-m32* ]]; then sde32 "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"
     else sde "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"; fi
     echo "$n: exit=$? lines=$(wc -l < "$n.out")"
@@ -405,7 +405,7 @@ run_bmi() {
     done
     # SDE has no TBM: the documented reason for the reference oracle (control: it must keep failing)
     $CLANG -O1 -mtbm -DBW=32 -DITERS=10 "$HERE/tbm_equiv.c" -o "$B/tbm_native.bin" 2> /dev/null
-    check "tbm/SDE does not decode TBM (reference oracle is necessary)" bash -c "! prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin > /dev/null 2>&1 && prlimit --core=0 '$SDE' -hsw -- $B/tbm_native.bin 2>&1 | grep -q 'Instruction bytes are: 8f '"
+    check "tbm/SDE does not decode TBM (reference oracle is necessary)" bash -c "! prlimit --core=1 '$SDE' -hsw -- $B/tbm_native.bin > /dev/null 2>&1 && prlimit --core=1 '$SDE' -hsw -- $B/tbm_native.bin 2>&1 | grep -q 'Instruction bytes are: 8f '"
   fi
   # ---- inventory: exactly these intrinsics survive the front end as llvm.x86.*
   # per LLVM version: LLVM 23 removed llvm.x86.bmi.pdep/pext; clang 23 emits the
@@ -567,27 +567,27 @@ run_tzcnt() {
   # 1. LLVM never relies on tzcnt(0)==width on a pre-BMI target (cttz, is_zero_poison=false)
   for cpu in core2 x86-64; do
     swarog_cc $cpu "" -O2 "$HERE/tzcnt_zero.ll" "$HERE/tzcnt_main.c" -o "$B/tz.$cpu.bin" 2> "$B/tz.$cpu.err" || { bad "tzcnt/$cpu build" "$(head -c 200 $B/tz.$cpu.err)"; continue; }
-    check "tzcnt/$cpu native run: cttz(0)=width (zero case guarded)" bash -c "prlimit --core=0 $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64 z16(0)=16 z8(0)=8'"
+    check "tzcnt/$cpu native run: cttz(0)=width (zero case guarded)" bash -c "prlimit --core=1 $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64 z16(0)=16 z8(0)=8'"
     if [ $HAVE_SDE = 1 ]; then
       [ $cpu = core2 ] && chip=-mrm || chip=-p4p
-      check "tzcnt/$cpu on SDE $chip (rep bsf executes as bsf)" bash -c "prlimit --core=0 '$SDE' $chip -- $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64'"
+      check "tzcnt/$cpu on SDE $chip (rep bsf executes as bsf)" bash -c "prlimit --core=1 '$SDE' $chip -- $B/tz.$cpu.bin | grep -q 'bad=0 z32(0)=32 z64(0)=64'"
     fi
   done
   # 1b. control (the gate can fail): a HAND-WRITTEN tzcnt(0) is 32 on Haswell but not on
   # Merom, where F3 0F BC executes as BSF (destination undefined for a zero input)
   if [ $HAVE_SDE = 1 ]; then
     $CLANG -O2 "$HERE/asm_tzcnt.c" "$HERE/tzcnt_hand_main.c" -o "$B/hand.bin"
-    check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "prlimit --core=0 '$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
-    check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "! prlimit --core=0 '$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
+    check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "prlimit --core=1 '$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
+    check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "! prlimit --core=1 '$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
   fi
   # ---- stage 3: the same questions for LZCNT (F3 0F BD executes as BSR on a CPU without LZCNT)
   for cpu in core2 x86-64; do
     swarog_cc $cpu "" -O2 "$HERE/lzcnt_zero.ll" "$HERE/lzcnt_main.c" -o "$B/lz.$cpu.bin" 2> "$B/lz.$cpu.err" || { bad "lzcnt/$cpu build" "$(head -c 200 $B/lz.$cpu.err)"; continue; }
-    check "lzcnt/$cpu native run: ctlz(0)=width (zero fixup present)" bash -c "prlimit --core=0 $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64 l16(0)=16 l8(0)=8'"
+    check "lzcnt/$cpu native run: ctlz(0)=width (zero fixup present)" bash -c "prlimit --core=1 $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64 l16(0)=16 l8(0)=8'"
     check "lzcnt/$cpu: LLVM emitted no lzcnt-encoded instruction (bsr + fixup)" bash -c "! objdump -d $B/lz.$cpu.bin | grep -q -w lzcnt && objdump -d $B/lz.$cpu.bin | grep -q -w bsr"
     if [ $HAVE_SDE = 1 ]; then
       [ $cpu = core2 ] && chip=-mrm || chip=-p4p
-      check "lzcnt/$cpu on SDE $chip: ctlz(0)=width, all single bits right" bash -c "prlimit --core=0 '$SDE' $chip -- $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64'"
+      check "lzcnt/$cpu on SDE $chip: ctlz(0)=width, all single bits right" bash -c "prlimit --core=1 '$SDE' $chip -- $B/lz.$cpu.bin | grep -q 'bad=0 l32(0)=32 l64(0)=64'"
     fi
   done
   swarog_cc pentium-m "" -O2 -m32 -ffreestanding -c "$HERE/lzcnt_zero.ll" -o "$B/lz32.o"
@@ -603,9 +603,9 @@ run_tzcnt() {
   # Merom / P4P / Ivy Bridge run the same bytes as BSR: bsr(8)=3.
   if [ $HAVE_SDE = 1 ]; then
     $CLANG -O2 "$HERE/asm_lzcnt.c" "$HERE/lzcnt_hand_main.c" -o "$B/lzhand.bin"
-    check "lzcnt/control: hand-written lzcnt on SDE Haswell: lzcnt(8)=28 lzcnt(0)=32" bash -c "prlimit --core=0 '$SDE' -hsw -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
+    check "lzcnt/control: hand-written lzcnt on SDE Haswell: lzcnt(8)=28 lzcnt(0)=32" bash -c "prlimit --core=1 '$SDE' -hsw -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
     for chip in -mrm -p4p -ivb; do
-      check "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" bash -c "prlimit --core=0 '$SDE' $chip -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=3 my_lzcnt(0)=other'"
+      check "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" bash -c "prlimit --core=1 '$SDE' $chip -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=3 my_lzcnt(0)=other'"
     done
   fi
   # policy: unlike tzcnt there is NO NOTE tier: LLVM never emits lzcnt for a target without it,
@@ -645,7 +645,7 @@ run_tzcnt() {
     check "rdtscp/opt-in warning names function and the aux caveat" bash -c "grep -q \"warning: opt-in 'rdtscp-lfence': lowering llvm.x86.rdtscp in function main.*processor id\" $B/rd.err"
     check "rdtscp/opt-in binary: no rdtscp, has lfence + rdtsc" bash -c "! objdump -d $B/rd.bin | grep -q -P '\\trdtscp' && objdump -d $B/rd.bin | grep -q -P '\\tlfence' && objdump -d $B/rd.bin | grep -q -P '\\trdtsc\\b'"
     if [ $HAVE_SDE = 1 ]; then
-      check "rdtscp/opt-in runs on SDE Merom: monotonic, aux = 0" bash -c "prlimit --core=0 '$SDE' -mrm -- $B/rd.bin | grep -q 'rdtscp monotonic=1 aux=0 aux2=0'"
+      check "rdtscp/opt-in runs on SDE Merom: monotonic, aux = 0" bash -c "prlimit --core=1 '$SDE' -mrm -- $B/rd.bin | grep -q 'rdtscp monotonic=1 aux=0 aux2=0'"
       check "rdtscp/opt-in scan-asm clean for core2" "$SCAN" bin "$B/rd.bin" --cpu core2
     fi
   else bad "rdtscp opt-in build" "$(head -c 200 $B/rd.err)"; fi
@@ -826,7 +826,7 @@ run_crypto() {
       if [[ $flags == *-m32* ]]; then
         ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.sw.o" "$n.hw.o" "$B/start32.o" /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"
       else $CLANG "$n.sw.o" "$n.hw.o" -o "$n.bin" 2>> "$n.err"; fi
-      local run=(prlimit --core=0); [ $bulk = sde ] && { [[ $flags == *-m32* ]] && run=(sde32 -wsm) || run=(sde -wsm); }
+      local run=(prlimit --core=1); [ $bulk = sde ] && { [[ $flags == *-m32* ]] && run=(sde32 -wsm) || run=(sde -wsm); }
       check "crypto/clmul_bulk $cpu $flags ($bulk): lowered = pclmulqdq, $bn random pairs + edge" bash -c "! objdump -d $n.sw.o | grep -q -P '\\tv?pclmul' && ${run[*]} $n.bin $bn | tee $n.out | grep -q ' 0 differ\$'"
     done
   fi
@@ -880,7 +880,7 @@ attributes #1 = { "target-features"="+avx512f,+evex512,+pclmul,+aes,+vpclmulqdq,
 EOS
   for cpu in ivybridge haswell core2; do
     if SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$B/vwide.ll" -o "$B/vwide.$cpu.bc" 2> "$B/vwide.$cpu.err" &&
-       prlimit --core=0 $LLC -O2 -mcpu=$cpu -filetype=obj "$B/vwide.$cpu.bc" -o "$B/vwide.$cpu.o" 2>> "$B/vwide.$cpu.err"; then
+       prlimit --core=1 $LLC -O2 -mcpu=$cpu -filetype=obj "$B/vwide.$cpu.bc" -o "$B/vwide.$cpu.o" 2>> "$B/vwide.$cpu.err"; then
       check "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512 lowered (no ymm/zmm vpclmul/vaes)" bash -c "! objdump -d $B/vwide.$cpu.o | grep -P '\\tv(aes|pclmul)[a-z0-9]*\\s.*[yz]mm'"
     else bad "crypto/opt+llc $cpu: pclmulqdq/aesenc .256/.512" "$(grep -m1 -E 'split|swarog|LLVM ERROR' $B/vwide.$cpu.err)"; fi
   done
@@ -1041,16 +1041,16 @@ EOS
   # fused: 3f801001 bf801001 3f801000 3f801000; unfused (a*b rounded to even first): 3f801000 x4
   local FUSED="3f801001 bf801001 3f801000 3f801000" UNF="3f801000 bf801000 3f801000 3f801000"
   if swarog_cc core2 "" -O2 -mfma -ffast-math "$B/fmatie.c" -o "$B/fmatie-fast" 2> "$B/fmatie-fast.err"; then
-    check "fp/fma -ffast-math: round-to-odd ties still exact ($FUSED)" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-fast)\" = '$FUSED' ]"
+    check "fp/fma -ffast-math: round-to-odd ties still exact ($FUSED)" bash -c "[ \"\$(prlimit --core=1 $B/fmatie-fast)\" = '$FUSED' ]"
   else bad "fp/fma -ffast-math build" "$(head -c 300 $B/fmatie-fast.err)"; fi
   for impl in odd int; do
     if SWAROG_FMA_IMPL=$impl swarog_cc core2 "" -O2 -mfma "$B/fmatie.c" -o "$B/fmatie-$impl" 2> "$B/fmatie-$impl.err"; then
-      check "fp/fma ties exact with SWAROG_FMA_IMPL=$impl, no warning" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-$impl)\" = '$FUSED' ] && ! grep -q warning $B/fmatie-$impl.err"
+      check "fp/fma ties exact with SWAROG_FMA_IMPL=$impl, no warning" bash -c "[ \"\$(prlimit --core=1 $B/fmatie-$impl)\" = '$FUSED' ] && ! grep -q warning $B/fmatie-$impl.err"
     else bad "fp/fma $impl build" "$(head -c 300 $B/fmatie-$impl.err)"; fi
   done
   # opt-in fma-unfused: multiply then add (two roundings), a warning per use naming the function
   if swarog_cc core2 "fma-unfused" -O2 -mfma "$B/fmatie.c" -o "$B/fmatie-unf" 2> "$B/fmatie-unf.err"; then
-    check "fp/fma-unfused: two roundings ($UNF)" bash -c "[ \"\$(prlimit --core=0 $B/fmatie-unf)\" = '$UNF' ]"
+    check "fp/fma-unfused: two roundings ($UNF)" bash -c "[ \"\$(prlimit --core=1 $B/fmatie-unf)\" = '$UNF' ]"
     check "fp/fma-unfused: warning names llvm.fma.f32 in function f" grep -q "warning: opt-in 'fma-unfused': lowering llvm.fma.f32 in function f: .*two roundings" "$B/fmatie-unf.err"
   else bad "fp/fma-unfused build" "$(head -c 300 $B/fmatie-unf.err)"; fi
   # fma-unfused is a multiply and an add and nothing else; a NaN input still gives a NaN
@@ -1105,7 +1105,7 @@ int main(void) {
 }
 EOS
   if swarog_cc core2 "" -O2 -msse4.1 -ffast-math -c "$B/rndfast.c" -o "$B/rndfast.o" 2> "$B/rndfast.err" && $CLANG "$B/rndfast.o" -o "$B/rndfast"; then
-    check "fp/round -ffast-math: still exact" bash -c "o=\$(prlimit --core=0 $B/rndfast); echo \"\$o\"; [ \"\$o\" = '-1 2 -0 2 40000000 7fc00001 80000000 4b000001 40000000 7fc00001 80000000 4b000001' ]"
+    check "fp/round -ffast-math: still exact" bash -c "o=\$(prlimit --core=1 $B/rndfast); echo \"\$o\"; [ \"\$o\" = '-1 2 -0 2 40000000 7fc00001 80000000 4b000001 40000000 7fc00001 80000000 4b000001' ]"
     new_symbols "fp/round -ffast-math" "$B/rndfast.o" "$B/rndfast.c" "-O2 -msse4.1 -ffast-math"
   else bad "fp/round -ffast-math build" "$(head -c 300 $B/rndfast.err)"; fi
   # a function that was not compiled for SSE4.1 calls floorf by itself; with SSE4.1 but no AVX
