@@ -4,6 +4,9 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/run/in
 M=/run/meta; mkdir -p /run/in /run/meta
 mount -t tmpfs tmpfs /tmp; mount -t tmpfs -o size=64m tmpfs /run/meta
 mount -t sysfs sysfs /sys 2>/dev/null
+# devtmpfs has no /dev/fd: without it `<(command)` fails in bash scripts, ours
+# and a project's.
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
 W=/run/in
 mount -t ext4 -o rw,nosuid,nodev /dev/vdc "$W" || { echo 97 > $M/exit_code; echo "mount input failed" > $M/log; }
 # The build writes its log on the input disk: a long one must not fill the
