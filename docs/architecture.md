@@ -6,6 +6,50 @@ This document describes the current design. Parts that are designed but not impl
 
 ---
 
+## The Whole System on One Page
+
+```text
+ PEOPLE AND PROGRAMS THAT ASK                     KOVAL SERVER                       WHERE CODE IS BUILT
+ ----------------------------                     ------------                       -------------------
+ one OxiUI page: terminal over SSH,
+ browser, phone, window
+        |
+     OxiTerm <--> koval-panel --+
+                                |
+ people:  koval ----------------+--> core --> HTTP API --> queue --> worker --------> Firecracker microVM
+ agents:  koval --json ---------+             |   |                  |  ^             (guest image: Rust or C/C++,
+                                              |   |                  |  |              compilers + SWARog plugin,
+ target device:                               |   +-- SQLite         |  +-- files --- no network)
+ install script -> probe -> profile ----------+   +-- Keycloak       |
+                       ^                          (logins, optional) |
+                       +-- served by the server                      v
+                                                   fetch source -> choose flags for the profile -> cache
+                                                   -> build in the VM -> scan the files with the doctor
+                                                   -> (SWARog rebuild if needed) -> sign -> artifact, webhook
+```
+
+| Part | Directory | Uses | Used by |
+|---|---|---|---|
+| Hardware profile and request types | `schema/` | | probe, core, server, cli, doctor, panel |
+| Probe | `probe/` | schema | the install script on the target device; its static builds are embedded in the server |
+| Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
+| API client | `core/` | schema, provenance | cli, panel |
+| CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance | |
+| **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
+| Older web page at `/` and `/ui` | `server/static/` | the API directly | browsers; not the panel, new screens do not go here |
+| Signatures and transparency log | `provenance/` | | server, core, cli |
+| `swarog doctor` (what instructions does this file need?) | `doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
+| SWARog (replaces missing x86 instructions, LLVM plugin) | `swarog/` | LLVM | the guest images |
+| CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
+| Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
+| Website | `site/` | support tables of swarog, the roadmap | |
+
+**Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in
+`server/src/routes/`, one call in `core/`, and then a screen in `panel/` and a command in `cli/`. The panel and the
+CLI decide nothing themselves.
+
+---
+
 ## Workspace Structure
 
 Koval is a Cargo workspace:
