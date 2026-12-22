@@ -2694,7 +2694,7 @@ fn main() {
         let e = res.expect_err("the XGETBV of libgcc is not proven in a 32-bit binary");
         eprintln!("[dispatch-builtin] {}", e);
         assert!(e.starts_with(swarog::CODE_ISA) && e.contains("xgetbv") && e.contains("__builtin_cpu_supports"), "{}", e);
-        let accept = "[[swarog.exception]]\nfile = \"dispatch\"\nfeatures = [\"xsave\"]\nreason = \"libgcc tests OSXSAVE before XGETBV\"\nuntil = \"32-bit CPUID proofs\"\n";
+        let accept = "[[swarog.exception]]\nfile = \"dispatch\"\nfeatures = [\"xsave\"]\nreason = \"libgcc tests OSXSAVE before XGETBV\"\nuntil = \"roadmap: 32-bit CPUID proofs\"\n";
         let (res, log, _) = build("dispatch-accepted", "i686-dispatch", &celeron, None, builtin, accept);
         let (archive, ..) = res.unwrap_or_else(|e| panic!("dispatch-accepted: {}\n{}", e, log));
         assert_eq!(run(&unpack("dispatch-accepted", &archive).join("dispatch")), "sum=72\n");
