@@ -328,6 +328,20 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 Features that already exist without a panel are caught up in this order: KOVAL Guard, starting a build with its options and the dry run (`koval plan`), libraries and files of a result, provenance (`koval verify`), SWARog's report and the time-travel results of a build.
 
+### Installer creator
+
+Owner, 2026-12-22. A form in the panel, and `koval installer create` (with `--json`), that makes an
+installer for a project: name, icon, description, licence text, project and version. The user gets one
+command or one file that measures the machine and installs the program built for it. After KOVAL Guard
+and after builds can be started from the panel; Linux first, Windows only when KOVAL builds for Windows.
+
+- It is free and under the MIT licence like everything else. Installers show a small "Built with KOVAL"
+  mark by default, and the mark can be switched off. No licence condition enforces it.
+- The name and the logo of KOVAL are not covered by the code licence: an installer must not look as if the
+  KOVAL project published the program.
+- A created installer shows who made it and from which source, and `koval verify` can check what it
+  installs when the server signs its builds.
+
 ### Keycloak in production
 
 Run the deployment against a real realm with Google login configured by the operator, a public hostname with TLS, and an opt-in integration test against a disposable Keycloak.
