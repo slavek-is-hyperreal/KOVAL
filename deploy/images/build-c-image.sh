@@ -209,6 +209,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   export KOVAL_CC_FLAGS="-march=i686 -msse2 -mfpmath=sse -D_FILE_OFFSET_BITS=64"
   /usr/lib/koval/i686/bin/gcc -o gen32 \$F/gen.c
   ./gen32 > table.h
+  mkdir -p rep32
   for c in gcc:g++ clang:clang++ swarog; do
     if [ \$c = swarog ]; then cc=/usr/lib/koval/i686/swarog/cc; cxx=/usr/lib/koval/i686/swarog/c++
     else cc=/usr/lib/koval/i686/bin/\${c%:*}; cxx=/usr/lib/koval/i686/bin/\${c#*:}; fi
