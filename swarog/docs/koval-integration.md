@@ -146,7 +146,7 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
     Each is added only when its prerequisites are present.
   - Why the superset: the pass must know everything the CPU can execute, so that
     for example `_rdrand32_step` on an Ivy Bridge stays native instead of hitting
-    the RDRAND hard error. The `-m` set, which is what the compiler is asked to use,
+    the system call of [SWARog Runtime](runtime.md). The `-m` set, which is what the compiler is asked to use,
     does not change.
 - **Pass position.** The pass runs at pipeline start (`registerPipelineStartEPCallback`),
   at -O0 and at -O2. Both levels are covered by SWARog's own tests and by the image
