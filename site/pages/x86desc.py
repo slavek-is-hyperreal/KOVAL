@@ -29,7 +29,7 @@ EACH = {
     "subs": ("Subtracts with saturation (stops at the limit of the type)", "Odejmuje z nasyceniem (zatrzymuje się na granicy typu)"),
     "and": ("Bitwise AND", "AND bit po bicie"), "or": ("Bitwise OR", "OR bit po bicie"),
     "xor": ("Bitwise XOR", "XOR bit po bicie"),
-    "andnot": ("Bitwise AND of the second with the negated first", "AND drugiego argumentu z zanegowanym pierwszym"),
+    "andnot": ("Bitwise AND of b with the negated a", "AND argumentu b z zanegowanym a"),
     "min": ("Picks the smaller value", "Wybiera mniejszą wartość"), "max": ("Picks the larger value", "Wybiera większą wartość"),
     "avg": ("Average, rounded up", "Średnia zaokrąglona w górę"),
     "abs": ("Absolute value", "Wartość bezwzględna"), "sqrt": ("Square root", "Pierwiastek kwadratowy"),
@@ -42,7 +42,7 @@ EACH = {
     "reduce": ("Subtracts from each value its rounded part, leaving the small remainder", "Odejmuje od wartości jej zaokrągloną część, zostawia małą resztę"),
     "getexp": ("Takes the exponent, as a floating-point number", "Wyciąga wykładnik jako liczbę zmiennoprzecinkową"),
     "getmant": ("Takes the mantissa, scaled to a chosen range", "Wyciąga mantysę przeskalowaną do wybranego zakresu"),
-    "scalef": ("Multiplies the first by 2 to the power of the rounded-down second", "Mnoży pierwszą liczbę przez 2 do potęgi drugiej zaokrąglonej w dół"),
+    "scalef": ("Multiplies a by 2 to the power of b rounded down", "Mnoży a przez 2 do potęgi b zaokrąglonego w dół"),
     "fixupimm": ("Replaces special values (NaN, zero, infinity…) as a table says", "Podmienia wartości specjalne (NaN, zero, nieskończoność…) według tabeli"),
     "range": ("Minimum or maximum with the sign chosen by a constant", "Minimum lub maksimum ze znakiem wybranym stałą"),
     "lzcnt": ("Counts the leading zero bits", "Liczy zera od najstarszego bitu"),
@@ -71,13 +71,13 @@ EACH = {
     "fmaddsub": ("a×b−c in even positions, a×b+c in odd ones", "a×b−c na pozycjach parzystych, a×b+c na nieparzystych"),
     "fmsubadd": ("a×b+c in even positions, a×b−c in odd ones", "a×b+c na pozycjach parzystych, a×b−c na nieparzystych"),
     "addsub": ("Subtracts in even positions, adds in odd ones", "Na pozycjach parzystych odejmuje, na nieparzystych dodaje"),
-    "sign": ("Negates, zeroes or keeps each value of the first by the sign of the second", "Neguje, zeruje lub zostawia wartość z pierwszego zależnie od znaku drugiej"),
+    "sign": ("Negates, zeroes or keeps each value of a by the sign of b", "Neguje, zeruje lub zostawia wartość z a zależnie od znaku b"),
     "mulhi": ("Multiplies and keeps the upper half of each product", "Mnoży i zostawia górną połowę każdego iloczynu"),
     "mullo": ("Multiplies and keeps the lower half of each product", "Mnoży i zostawia dolną połowę każdego iloczynu"),
     "mullox": ("Multiplies and keeps the lower 64 bits of each product", "Mnoży i zostawia dolne 64 bity każdego iloczynu"),
     "mulhrs": ("Multiplies as fixed-point fractions and keeps the upper bits, rounded", "Mnoży jak ułamki stałoprzecinkowe, zostawia górne bity z zaokrągleniem"),
-    "madd52lo": ("Multiplies 52-bit integers, adds the low 52 bits of the product to the first argument", "Mnoży liczby 52-bitowe, dolne 52 bity iloczynu dodaje do pierwszego argumentu"),
-    "madd52hi": ("Multiplies 52-bit integers, adds the high 52 bits of the product to the first argument", "Mnoży liczby 52-bitowe, górne 52 bity iloczynu dodaje do pierwszego argumentu"),
+    "madd52lo": ("Multiplies 52-bit integers, adds the low 52 bits of the product to the accumulator", "Mnoży liczby 52-bitowe, dolne 52 bity iloczynu dodaje do akumulatora"),
+    "madd52hi": ("Multiplies 52-bit integers, adds the high 52 bits of the product to the accumulator", "Mnoży liczby 52-bitowe, górne 52 bity iloczynu dodaje do akumulatora"),
     "gf2p8mul": ("Multiplies bytes in the finite field GF(2^8)", "Mnoży bajty w ciele skończonym GF(2^8)"),
     "gf2p8affine": ("Affine transformation of each byte over GF(2)", "Przekształcenie afiniczne każdego bajtu nad GF(2)"),
     "gf2p8affineinv": ("Inverse in GF(2^8), then an affine transformation, per byte", "Odwrotność w GF(2^8), potem przekształcenie afiniczne, dla każdego bajtu"),
@@ -214,10 +214,9 @@ def family(body, w, mask, bitresult):
             e, p = bits_text(int(t[2:]))
             return ("%s: %s" % (en, e), "%s: %s" % (pl, p)), "plain", head
         if t in SCALARS and t != "sch":
-            src = "third" if mask == "mask3_" else "first"
-            psrc = "trzeciego" if mask == "mask3_" else "pierwszego"
-            return ("%s: only the lowest %s, the other elements come from the %s argument" % (en, TYPES[t][1], src),
-                    "%s: tylko najniższy %s, reszta elementów z %s argumentu" % (pl, TYPES[t][1], psrc)), "plain", head
+            src = "c" if mask == "mask3_" else "a"
+            return ("%s: only the lowest %s, the other elements come from %s" % (en, TYPES[t][1], src),
+                    "%s: tylko najniższy %s, reszta elementów z %s" % (pl, TYPES[t][1], src)), "plain", head
         if t in TYPES and t not in ("pch", "sch"):
             bits, tname = TYPES[t]
             n = (64 if t.startswith(("pi", "pu")) else w) // bits
@@ -236,8 +235,8 @@ def family(body, w, mask, bitresult):
             if bitresult:
                 return ("Compares the lowest %s (%s), result in one mask bit" % (tname, cond[0]),
                         "Porównuje najniższy %s (%s), wynik w jednym bicie maski" % (tname, cond[1])), "bits", "cmp"
-            return ("Compares the lowest %s (%s): all ones or all zeros there, the rest from the first argument" % (tname, cond[0]),
-                    "Porównuje najniższy %s (%s): same jedynki lub same zera, reszta z pierwszego argumentu" % (tname, cond[1])), "bits", "cmp"
+            return ("Compares the lowest %s (%s): all ones or all zeros there, the rest from a" % (tname, cond[0]),
+                    "Porównuje najniższy %s (%s): same jedynki lub same zera, reszta z a" % (tname, cond[1])), "bits", "cmp"
         if bitresult:
             return ("Compares %s (%s), one result bit per element" % (count(n, tname), cond[0]),
                     "Porównuje %s (%s), po jednym bicie wyniku na element" % (count(n, tname), cond[1])), "bits", "cmp"
@@ -287,14 +286,14 @@ def convert(body, w, mask):
         return (("Converts %d × %s to %s%s and writes them to memory" % (n, sn, dn, how[0]),
                  "Zamienia %d × %s na %s%s%s i zapisuje w pamięci" % (n, sn, dn, how[1], "," if how[1] else "")), "store")
     if src in SCALARS and dst in SCALARS:
-        return (("Converts the lowest %s of the second argument to %s; the other elements come from the first" % (sn, dn),
-                 "Zamienia najniższy %s z drugiego argumentu na %s; reszta elementów z pierwszego" % (sn, dn)), "plain")
+        return (("Converts the lowest %s of b to %s; the other elements come from a" % (sn, dn),
+                 "Zamienia najniższy %s z b na %s; reszta elementów z a" % (sn, dn)), "plain")
     if src in SCALARS:
         return (("Converts the lowest %s to %s%s%s and returns it as a number" % (sn, dn, how[0], "," if how[0] else ""),
                  "Zamienia najniższy %s na %s%s%s i zwraca jako liczbę" % (sn, dn, how[1], "," if how[1] else "")), "plain")
     if dst in SCALARS:
-        return (("Converts %s to %s in the lowest element; the other elements come from the first argument" % (sn, dn),
-                 "Zamienia %s na %s w najniższym elemencie; reszta elementów z pierwszego argumentu" % (sn, dn)), "plain")
+        return (("Converts %s to %s in the lowest element; the other elements come from a" % (sn, dn),
+                 "Zamienia %s na %s w najniższym elemencie; reszta elementów z a" % (sn, dn)), "plain")
     if src.startswith(("si", "i", "u")) or dst.startswith(("si", "i", "u")):
         return None
     n = w // max(sb, db)
@@ -319,14 +318,14 @@ CVT_EXACT = {
     "cvtsi64_si32": ("Returns the low 32 bits of an MMX value", "Zwraca dolne 32 bity wartości MMX"),
     "cvtm64_si64": ("Returns an MMX value as int64", "Zwraca wartość MMX jako int64"),
     "cvtsi64_m64": ("Returns an int64 as an MMX value", "Zwraca int64 jako wartość MMX"),
-    "cvtsi64x_sd": ("Converts int64 to double in the lowest element; the other one comes from the first argument", "Zamienia int64 na double w najniższym elemencie; drugi element z pierwszego argumentu"),
+    "cvtsi64x_sd": ("Converts int64 to double in the lowest element; the other one comes from a", "Zamienia int64 na double w najniższym elemencie; drugi element z a"),
     "cvtsd_si64x": ("Converts the lowest double to int64, rounding by the current mode", "Zamienia najniższy double na int64, zaokrąglając według bieżącego trybu"),
     "cvttsd_si64x": ("Converts the lowest double to int64, rounding toward zero", "Zamienia najniższy double na int64, zaokrąglając w stronę zera"),
-    "cvt_si2ss": ("Converts int32 to float in the lowest element; the others come from the first argument", "Zamienia int32 na float w najniższym elemencie; reszta z pierwszego argumentu"),
+    "cvt_si2ss": ("Converts int32 to float in the lowest element; the others come from a", "Zamienia int32 na float w najniższym elemencie; reszta z a"),
     "cvt_ss2si": ("Converts the lowest float to int32, rounding by the current mode", "Zamienia najniższy float na int32, zaokrąglając według bieżącego trybu"),
     "cvtt_ss2si": ("Converts the lowest float to int32, rounding toward zero", "Zamienia najniższy float na int32, zaokrąglając w stronę zera"),
-    "cvt_pi2ps": ("Converts 2 × int32 to float into the lower half; the upper half comes from the first argument", "Zamienia 2 × int32 na float w dolnej połowie; górna połowa z pierwszego argumentu"),
-    "cvtpi32_ps": ("Converts 2 × int32 to float into the lower half; the upper half comes from the first argument", "Zamienia 2 × int32 na float w dolnej połowie; górna połowa z pierwszego argumentu"),
+    "cvt_pi2ps": ("Converts 2 × int32 to float into the lower half; the upper half comes from a", "Zamienia 2 × int32 na float w dolnej połowie; górna połowa z a"),
+    "cvtpi32_ps": ("Converts 2 × int32 to float into the lower half; the upper half comes from a", "Zamienia 2 × int32 na float w dolnej połowie; górna połowa z a"),
     "cvtpi32x2_ps": ("Converts two pairs of int32 to 4 × float", "Zamienia dwie pary int32 na 4 × float"),
     "cvtpi16_ps": ("Converts 4 × int16 to float", "Zamienia 4 × int16 na float"),
     "cvtpu16_ps": ("Converts 4 × uint16 to float", "Zamienia 4 × uint16 na float"),
@@ -378,14 +377,14 @@ def other(body, head, t, w, mask, bitresult):
     # ---- masks chosen per element ----
     if head == "blend" and t in TYPES:
         if mask == "mask_":
-            return own("Takes %s from the second argument where the mask bit is 1, else from the first" % some,
-                       "Bierze %s z drugiego argumentu, gdzie bit maski to 1, inaczej z pierwszego" % some)
+            return own("Takes %s from b where the mask bit is 1, else from a" % some,
+                       "Bierze %s z b, gdzie bit maski to 1, inaczej z a" % some)
         if not mask:
             return plain("Takes %s from one of two arguments, chosen by a constant" % some,
                          "Bierze %s z jednego z dwóch argumentów, wybór stałą" % some)
     if head == "blendv" and t in TYPES:
-        return plain("Takes %s from one of two arguments, chosen by the top bit of the third" % some,
-                     "Bierze %s z jednego z dwóch argumentów, wybór najstarszym bitem trzeciego" % some)
+        return plain("Takes %s from a or b, chosen by the top bit of the selector" % some,
+                     "Bierze %s z a lub b, wybór najstarszym bitem selektora" % some)
     # ---- reducing a whole vector ----
     m = re.match(r"^reduce_(add|mul|min|max|and|or)$", head)
     if m and bits:
@@ -470,7 +469,7 @@ def other(body, head, t, w, mask, bitresult):
     if head == "shuffle" and t in ("epi32", "ps", "pd", "pi16"):
         return plain("Rearranges %s, the order given by a constant" % tname, "Przestawia elementy %s w kolejności podanej stałą" % tname)
     if body in ("shuffle_epi8", "shuffle_pi8"):
-        return plain("Picks bytes by the indexes in the second vector (a set top bit gives zero)", "Wybiera bajty według indeksów z drugiego wektora (ustawiony najstarszy bit daje zero)", "shuffle")
+        return plain("Picks bytes by the indexes in b (a set top bit gives zero)", "Wybiera bajty według indeksów z b (ustawiony najstarszy bit daje zero)", "shuffle")
     if head in ("shufflehi", "shufflelo") and t == "epi16":
         hi = head == "shufflehi"
         return plain("Rearranges the int16 elements of the %s 64 bits of each 128-bit part, copies the rest" % ("upper" if hi else "lower"),
@@ -481,7 +480,7 @@ def other(body, head, t, w, mask, bitresult):
     if head == "permute" and t in ("ps", "pd"):
         return plain("Rearranges %s by a constant" % tname, "Przestawia elementy %s według stałej" % tname)
     if head == "permutevar" and t in ("ps", "pd"):
-        return plain("Rearranges %s by the indexes in a second vector" % tname, "Przestawia elementy %s według indeksów z drugiego wektora" % tname)
+        return plain("Rearranges %s by the indexes in b" % tname, "Przestawia elementy %s według indeksów z b" % tname)
     if head == "permutexvar" and bits:
         return plain("Picks %s from anywhere in the vector by an index vector" % tname, "Wybiera elementy %s z dowolnego miejsca wektora według wektora indeksów" % tname)
     if head == "permutex2var" and bits:
@@ -597,10 +596,10 @@ def other(body, head, t, w, mask, bitresult):
         a, b = kinds[k[2]][k[3:5]]
         sat = k.endswith("ds")
         more = (", with saturation", ", z nasyceniem") if sat else ("", "")
-        return plain("Multiplies %s by %s, adds %d products into each int32 of the first argument%s" % (a, b, 4 if byte else 2, more[0]),
-                     "Mnoży %s przez %s, po %d iloczyny dodaje do każdego int32 pierwszego argumentu%s" % (a, b, 4 if byte else 2, more[1]), "dotsum")
+        return plain("Multiplies %s by %s, adds %d products into each int32 of the accumulator%s" % (a, b, 4 if byte else 2, more[0]),
+                     "Mnoży %s przez %s, po %d iloczyny dodaje do każdego int32 akumulatora%s" % (a, b, 4 if byte else 2, more[1]), "dotsum")
     if body == "dpbf16_ps":
-        return plain("Multiplies pairs of bf16 and adds them to each float of the first argument", "Mnoży pary bf16 i dodaje do każdego floata pierwszego argumentu", "dotsum")
+        return plain("Multiplies pairs of bf16 and adds them to each float of the accumulator", "Mnoży pary bf16 i dodaje do każdego floata akumulatora", "dotsum")
     # ---- complex numbers in fp16 ----
     m = re.match(r"^(f?c?mul|fc?madd|conj)_(pch|sch)$", body)
     if m:
@@ -621,12 +620,12 @@ def other(body, head, t, w, mask, bitresult):
 
 
 MOVES = {
-    "move_ss": ("Takes the lowest float from the second argument, the rest from the first", "Najniższy float z drugiego argumentu, reszta z pierwszego"),
-    "move_sd": ("Takes the lowest double from the second argument, the other from the first", "Najniższy double z drugiego argumentu, drugi z pierwszego"),
-    "move_sh": ("Takes the lowest fp16 from the second argument, the rest from the first", "Najniższy fp16 z drugiego argumentu, reszta z pierwszego"),
+    "move_ss": ("Takes the lowest float from b, the rest from a", "Najniższy float z b, reszta z a"),
+    "move_sd": ("Takes the lowest double from b, the other from a", "Najniższy double z b, drugi z a"),
+    "move_sh": ("Takes the lowest fp16 from b, the rest from a", "Najniższy fp16 z b, reszta z a"),
     "move_epi64": ("Keeps the low 64 bits, zeroes the upper ones", "Zostawia dolne 64 bity, górne zeruje"),
-    "movehl_ps": ("Puts the upper two floats of the second argument into the lower half of the first", "Przenosi górne dwa floaty drugiego argumentu do dolnej połowy pierwszego"),
-    "movelh_ps": ("Puts the lower two floats of the second argument into the upper half of the first", "Przenosi dolne dwa floaty drugiego argumentu do górnej połowy pierwszego"),
+    "movehl_ps": ("Puts the upper two floats of b into the lower half of a", "Przenosi górne dwa floaty z b do dolnej połowy a"),
+    "movelh_ps": ("Puts the lower two floats of b into the upper half of a", "Przenosi dolne dwa floaty z b do górnej połowy a"),
     "movedup_pd": ("Duplicates every even-numbered double", "Powiela każdy double z pozycji parzystej"),
     "movehdup_ps": ("Duplicates every odd-numbered float", "Powiela każdy float z pozycji nieparzystej"),
     "moveldup_ps": ("Duplicates every even-numbered float", "Powiela każdy float z pozycji parzystej"),

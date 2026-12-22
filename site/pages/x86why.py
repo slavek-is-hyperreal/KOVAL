@@ -44,12 +44,12 @@ def reason(code, texts):
     if code == "O":
         m = re.search(r"opt-in '([\w-]+)'", joined)
         return "opt:" + m.group(1) if m else "refused"
+    if code == "-":
+        return "llc" if "llc cannot" in joined else "todo"
     if "rounding operand" in joined:
         return "rounding"
     if "pcmp" in joined and "not implemented" in joined:
         return "mode"
-    if code == "-":
-        return "llc" if "llc cannot" in joined else "todo"
     for pattern, key in (("AMX", "amx"), ("Key Locker", "keys")):
         if pattern in joined:
             return key

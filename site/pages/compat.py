@@ -103,7 +103,7 @@ def main():
         summaries = "\n".join(
             '<tr><th><a href="%s/compat/%s/">%s</a></th><td>%s</td>%s</tr>' % (
                 p, lang["slug"], lang["title"], len(functions) or t("not measured", "nie zmierzono"),
-                "".join('<td><b class="mark mark-%s">%s</b>%s</td>' % (c, w, x86map.mark("%s/compat/%s/#w-all-%d" % (p, lang["slug"], i), l) if lack else "")
+                "".join('<td class="pct"><b class="mark mark-%s">%s</b>%s</td>' % (c, w, x86map.mark("%s/compat/%s/#w-all-%d" % (p, lang["slug"], i), l) if lack else "")
                         for i, (c, w, lack) in enumerate(x86map.totals(functions, l))))
             for lang, functions in loaded)
         title = t("Compatibility", "Zgodność")

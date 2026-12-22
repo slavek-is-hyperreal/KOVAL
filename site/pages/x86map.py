@@ -168,7 +168,7 @@ def current_rounding_only(name, entry):
     """The catalogue knows only "current rounding mode" (4) as the rounding argument of some functions
     with a mask, so only that was compiled and tested."""
     imms = entry.get("imms")
-    return bool("_round_" in name and imms and {c[-1] for c in imms} == {4}
+    return bool("_round" in name and imms and {c[-1] for c in imms} == {4}
                 and entry["params"][-1][0] == "int" and entry["params"][-1][1] == "imm")
 
 

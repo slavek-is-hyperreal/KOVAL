@@ -85,6 +85,8 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .x86map .list p > span small { margin: 0; font-size: .78rem; line-height: 1.35; }
 .x86map .list small a { white-space: nowrap; }
 .x86map .list p:not(.cpus) > span { display: block; min-width: 0; }
+td.pct { white-space: nowrap; }
+.x86map .gap p span[id] { scroll-margin-top: 1.5rem; }
 a.why { display: inline-block; min-width: 1.5rem; margin: -.3rem 0; padding: .3rem .35rem; text-align: center; text-decoration: none; font-weight: 700; }
 .x86map .gap { background: none; border: 0; border-radius: 0; margin: 0; border-top: 1px solid var(--line); font-size: .86rem; }
 .x86map .gap > summary { display: list-item; list-style: disclosure-closed inside; padding: .4rem 1rem; color: var(--dim); }
