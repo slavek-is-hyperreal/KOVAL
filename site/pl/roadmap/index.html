@@ -44,6 +44,27 @@
 </ul>
 </section>
 
+<section class="stage stage-next">
+<h2>KOVAL Guard: znane podatności</h2>
+<p>Priorytet. KOVAL wie dokładnie, które wersje trafiły do programu, więc może je porównać z publicznymi bazami podatności. Lista Twoich zależności zostaje na serwerze. To wykrywa opublikowane problemy w rozpoznanych częściach. Nie jest obietnicą, że program jest bezpieczny.</p>
+<ul class="steps">
+  <li><b>G1: przed budowaniem</b> <span class="pill pill-next">następne</span><br><span>Podatna zależność daje ostrzeżenie albo, na Twoje żądanie, zatrzymuje budowanie, a KOVAL podaje bezpieczną wersję.</span></li>
+  <li><b>G2: po budowaniu</b> <span class="pill pill-next">następne</span><br><span>Gdy pojawi się nowa podatność, dowiesz się, które wcześniejsze buildy ją zawierają, i zbudujesz je ponownie.</span></li>
+  <li><b>G3: gotowe programy</b> <span class="pill pill-later">później</span><br><span>To samo sprawdzenie dla istniejących plików, w <code>swarog doctor</code>.</span></li>
+  <li><b>G4: pomoc w naprawie</b> <span class="pill pill-later">później</span><br><span>Build z poprawioną wersją, gdy obejrzysz różnicę.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
+<h2>Panel i wiersz poleceń</h2>
+<p>Zasada od teraz: nowa funkcja jest skończona dopiero wtedy, gdy jest w trzech miejscach: w panelu, w wierszu poleceń dla ludzi i w wierszu poleceń dla agentów i skryptów (<code>--json</code>). Każdą zaczyna pytanie, kto jej potrzebuje i co zrobi dalej.</p>
+<ul class="steps">
+  <li><b>Guard w panelu i w wierszu poleceń</b> <span class="pill pill-next">następne</span><br><span>Znalezione podatności, wyjątki z datą końca i alarmy, razem z G1 i G2.</span></li>
+  <li><b>Zlecanie budowania</b> <span class="pill pill-next">następne</span><br><span>Z panelu i jednym poleceniem, najpierw jako próba na sucho.</span></li>
+  <li><b>Wyniki i podpisy</b> <span class="pill pill-later">później</span><br><span>Pliki z buildu, jego podpisy i to, co zamienił SWARog.</span></li>
+</ul>
+</section>
+
 <section class="stage stage-now">
 <h2>SWARog Runtime i asembler</h2>
 <p>Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.</p>
@@ -63,7 +84,7 @@
   <li><b>Mapa wszystkich instrukcji x86</b> <span class="pill pill-now">w toku</span><br><span>Z wygenerowanymi testami dla każdej z nich.</span></li>
   <li><b>AVX-512, rodzina po rodzinie</b> <span class="pill pill-later">później</span><br><span>Duża część, której SWARog dziś jeszcze odmawia.</span></li>
   <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-later">później</span><br><span>Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.</span></li>
-  <li><b>Katalog klocków i panel</b> <span class="pill pill-later">później</span><br><span>Składanie obrazu i uruchamianie buildów z panelu w terminalu.</span></li>
+  <li><b>Katalog klocków</b> <span class="pill pill-later">później</span><br><span>Składanie obrazu do budowania w panelu.</span></li>
   <li><b>Dane spakowane</b> <span class="pill pill-later">później</span><br><span>Eksperyment: biblioteka, która mieści więcej liczb w tej samej pamięci podręcznej.</span></li>
 </ul>
 </section>

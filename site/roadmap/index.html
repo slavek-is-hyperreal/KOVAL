@@ -44,6 +44,27 @@
 </ul>
 </section>
 
+<section class="stage stage-next">
+<h2>KOVAL Guard: known vulnerabilities</h2>
+<p>A priority. KOVAL knows exactly which versions went into a program, so it can compare them with public vulnerability databases. The list of your dependencies stays on the server. This finds published problems in the parts that can be identified; it is not a promise that a program is safe.</p>
+<ul class="steps">
+  <li><b>G1: before a build</b> <span class="pill pill-next">next</span><br><span>A vulnerable dependency gives a warning, or stops the build when you ask for it, and the safe version is named.</span></li>
+  <li><b>G2: after a build</b> <span class="pill pill-next">next</span><br><span>When a new vulnerability is published, you learn which of your earlier builds contain it and can build them again.</span></li>
+  <li><b>G3: finished programs</b> <span class="pill pill-later">later</span><br><span>The same check for files that already exist, in <code>swarog doctor</code>.</span></li>
+  <li><b>G4: help with the repair</b> <span class="pill pill-later">later</span><br><span>A build with the fixed version, after you have seen the difference.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
+<h2>Panel and command line</h2>
+<p>A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.</p>
+<ul class="steps">
+  <li><b>Guard in the panel and the command line</b> <span class="pill pill-next">next</span><br><span>Findings, exceptions with an end date, and alerts, together with G1 and G2.</span></li>
+  <li><b>Start a build</b> <span class="pill pill-next">next</span><br><span>From the panel and with one command, with a dry run first.</span></li>
+  <li><b>Results and signatures</b> <span class="pill pill-later">later</span><br><span>Files of a build, its signatures, and what SWARog replaced.</span></li>
+</ul>
+</section>
+
 <section class="stage stage-now">
 <h2>SWARog Runtime and assembly</h2>
 <p>A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.</p>
@@ -63,7 +84,7 @@
   <li><b>A map of every x86 instruction</b> <span class="pill pill-now">in progress</span><br><span>With generated tests for each one.</span></li>
   <li><b>AVX-512, family by family</b> <span class="pill pill-later">later</span><br><span>The large part SWARog still refuses today.</span></li>
   <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-later">later</span><br><span>A blog post with real programs, real times and proof that the results are right.</span></li>
-  <li><b>Catalogue of blocks and a panel</b> <span class="pill pill-later">later</span><br><span>Compose a build image and start builds from the terminal panel.</span></li>
+  <li><b>Catalogue of blocks</b> <span class="pill pill-later">later</span><br><span>Compose a build image in the panel.</span></li>
   <li><b>Packed data</b> <span class="pill pill-later">later</span><br><span>An experiment: a library that keeps more numbers in the same cache.</span></li>
 </ul>
 </section>

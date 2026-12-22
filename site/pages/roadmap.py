@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+"""Writes site/roadmap/ and site/pl/roadmap/, the short form of docs/roadmap.md.
+
+  python3 site/pages/roadmap.py
+
+The texts are here; update DATE with them. Head, navigation and footer come from site/index.html
+and site/pl/index.html.
+"""
+import os
+import re
+
+SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+DATE = ("22 December 2026", "22 grudnia 2026", "2026-12-22")
+S={'en':{'done':'done','now':'in progress','next':'next','later':'later'},'pl':{'done':'gotowe','now':'w toku','next':'następne','later':'później'}}
+# (state, title, text, items); an item is ([state,] English title, Polish title, English text, Polish text)
+G=[
+('done',('Working today','Działa dziś'),('In the <code>main</code> branch and running on the author\'s server.','W gałęzi <code>main</code>, działa na serwerze autora.'),[
+ ('Builds for one machine','Budowanie pod konkretną maszynę','Rust, C and C++ programs, each build in its own virtual machine without a network.','Programy w Ruście, C i C++, każdy build w osobnej maszynie wirtualnej bez sieci.'),
+ ('SWARog for SSE4, AVX2, FMA, AES and SHA','SWARog dla SSE4, AVX2, FMA, AES i SHA','Code for newer CPUs runs on older ones; every replacement is compared with the real instruction. AVX-512 is covered partly.','Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. AVX-512 jest pokryte częściowo.'),
+ ('Dry run, time travel, cache sizes','Próba na sucho, podróż w czasie, rozmiary cache','<code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target\'s cache sizes.','<code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.'),
+ ]),
+('now',('Before the first release, v0.1.0','Przed pierwszym wydaniem, v0.1.0'),('The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS.','Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS.'),[
+ ('now','One-command installer','Instalator jednym poleceniem','<code>curl ... | sh</code> measures the machine, builds the program and installs it.','<code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje.'),
+ ('now','Doctor with fewer blind spots','Doctor z mniejszą liczbą białych plam','The scan of a finished program proves more kinds of CPU checks.','Skan gotowego programu udowadnia więcej rodzajów sprawdzeń procesora.'),
+ ('now','Popular projects build as they are','Popularne projekty budują się bez zmian','Libraries as results, build options in the request, reviewed recipes.','Biblioteki jako wynik, opcje budowania w zleceniu, sprawdzone przepisy.'),
+ ('next','Build images from blocks','Obrazy do budowania z klocków','Missing tools are added as blocks. The first one is Meson, tested on dav1d.','Brakujące narzędzia dokłada się jako klocki. Pierwszy to Meson, sprawdzian na dav1d.'),
+ ]),
+('next',('KOVAL Guard: known vulnerabilities','KOVAL Guard: znane podatności'),('A priority. KOVAL knows exactly which versions went into a program, so it can compare them with public vulnerability databases. The list of your dependencies stays on the server. This finds published problems in the parts that can be identified; it is not a promise that a program is safe.','Priorytet. KOVAL wie dokładnie, które wersje trafiły do programu, więc może je porównać z publicznymi bazami podatności. Lista Twoich zależności zostaje na serwerze. To wykrywa opublikowane problemy w rozpoznanych częściach. Nie jest obietnicą, że program jest bezpieczny.'),[
+ ('next','G1: before a build','G1: przed budowaniem','A vulnerable dependency gives a warning, or stops the build when you ask for it, and the safe version is named.','Podatna zależność daje ostrzeżenie albo, na Twoje żądanie, zatrzymuje budowanie, a KOVAL podaje bezpieczną wersję.'),
+ ('next','G2: after a build','G2: po budowaniu','When a new vulnerability is published, you learn which of your earlier builds contain it and can build them again.','Gdy pojawi się nowa podatność, dowiesz się, które wcześniejsze buildy ją zawierają, i zbudujesz je ponownie.'),
+ ('later','G3: finished programs','G3: gotowe programy','The same check for files that already exist, in <code>swarog doctor</code>.','To samo sprawdzenie dla istniejących plików, w <code>swarog doctor</code>.'),
+ ('later','G4: help with the repair','G4: pomoc w naprawie','A build with the fixed version, after you have seen the difference.','Build z poprawioną wersją, gdy obejrzysz różnicę.'),
+ ]),
+('next',('Panel and command line','Panel i wiersz poleceń'),('A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.','Zasada od teraz: nowa funkcja jest skończona dopiero wtedy, gdy jest w trzech miejscach: w panelu, w wierszu poleceń dla ludzi i w wierszu poleceń dla agentów i skryptów (<code>--json</code>). Każdą zaczyna pytanie, kto jej potrzebuje i co zrobi dalej.'),[
+ ('next','Guard in the panel and the command line','Guard w panelu i w wierszu poleceń','Findings, exceptions with an end date, and alerts, together with G1 and G2.','Znalezione podatności, wyjątki z datą końca i alarmy, razem z G1 i G2.'),
+ ('next','Start a build','Zlecanie budowania','From the panel and with one command, with a dry run first.','Z panelu i jednym poleceniem, najpierw jako próba na sucho.'),
+ ('later','Results and signatures','Wyniki i podpisy','Files of a build, its signatures, and what SWARog replaced.','Pliki z buildu, jego podpisy i to, co zamienił SWARog.'),
+ ]),
+('now',('SWARog Runtime and assembly','SWARog Runtime i asembler'),('A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.','Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.'),[
+ ('now','R2: ask the system instead of the hardware','R2: system zamiast sprzętu','Random numbers and the processor number come from Linux when the instructions are missing.','Losowość i numer rdzenia pochodzą z Linuksa, gdy brakuje instrukcji.'),
+ ('next','R3: memory ordering and cache control','R3: porządek w pamięci i czyszczenie cache','Newer cache instructions replaced by older, stricter ones.','Nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.'),
+ ('next','A1: inline assembly','A1: wstawki asemblera','Simple blocks inside C, C++ and Rust replaced automatically.','Proste wstawki w C, C++ i Ruście zamieniane automatycznie.'),
+ ('later','R1: rounding modes','R1: tryby zaokrąglania','Exact results also when a program changes how the CPU rounds.','Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.'),
+ ('later','A2: assembly files','A2: pliki asemblera','Each missing instruction in a <code>.S</code> file replaced by a tested one.','Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.'),
+ ('later','R4: missing atomic operations','R4: brakujące operacje atomowe','Only on request, because the guarantee is weaker than the hardware\'s.','Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.'),
+ ]),
+('later',('After v0.1.0','Po v0.1.0'),('',''),[
+ ('now','A map of every x86 instruction','Mapa wszystkich instrukcji x86','With generated tests for each one.','Z wygenerowanymi testami dla każdej z nich.'),
+ ('later','AVX-512, family by family','AVX-512, rodzina po rodzinie','The large part SWARog still refuses today.','Duża część, której SWARog dziś jeszcze odmawia.'),
+ ('later','Programs that should not run on an Eee PC','Programy, które nie powinny działać na Eee PC','A blog post with real programs, real times and proof that the results are right.','Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.'),
+ ('later','Catalogue of blocks','Katalog klocków','Compose a build image in the panel.','Składanie obrazu do budowania w panelu.'),
+ ('later','Packed data','Dane spakowane','An experiment: a library that keeps more numbers in the same cache.','Eksperyment: biblioteka, która mieści więcej liczb w tej samej pamięci podręcznej.'),
+ ]),
+]
+
+
+def main():
+    for l, p in enumerate(("", "/pl")):
+        t = lambda en, pl: (en, pl)[l]
+        lang, other = ("en", "/pl") if l == 0 else ("pl", "")
+        with open(SITE + p + "/index.html", encoding="utf-8") as f:
+            home = f.read()
+        head, foot = home[:home.index("<main>") + 7], home[home.index("</main>"):]
+        title = t("Roadmap", "Roadmapa")
+        desc = t("What works in KOVAL and SWARog, what is being built, and what is planned.",
+                 "Co w KOVAL i SWARogu działa, co powstaje i co jest zaplanowane.")
+        for pattern, new in (
+                (r"<title>.*?</title>", "<title>%s - KOVAL</title>" % title),
+                (r'<meta name="description" content=".*?">', '<meta name="description" content="%s">' % desc),
+                (r'<link rel="canonical" href=".*?">', '<link rel="canonical" href="https://koval.slavekm.pl%s/roadmap/">' % p),
+                (r'(<link rel="alternate" hreflang="..") href=".*?">', r'\1 href="https://koval.slavekm.pl%s/roadmap/">' % other),
+                (r'(<a href="%s/roadmap/")' % p, r'\1 aria-current="page"'),
+                (r'<a href="%s/"( hreflang=)' % other, r'<a href="%s/roadmap/"\1' % other)):
+            head, n = re.subn(pattern, new, head)
+            assert n == 1, (pattern, n)
+        out = ["", "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, '<p class="dim">%s</p>' % t(
+            'As of <time datetime="%s">%s</time>. The order may change, and there are no dates.' % (DATE[2], DATE[0]),
+            'Stan na <time datetime="%s">%s</time>. Kolejność może się zmienić, terminów nie podajemy.' % (DATE[2], DATE[1]))]
+        for state, name, text, items in G:
+            out += ["", '<section class="stage stage-%s">' % state, "<h2>%s</h2>" % name[l]] + (["<p>%s</p>" % text[l]] if text[l] else []) + ['<ul class="steps">']
+            for it in items:
+                st, *it = it if len(it) == 5 else (state, *it)
+                out.append('  <li><b>%s</b> <span class="pill pill-%s">%s</span><br><span>%s</span></li>' % (it[l], st, S[lang][st], it[2 + l]))
+            out += ["</ul>", "</section>"]
+        out += ["", '<p>%s<a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/roadmap.md">docs/roadmap.md</a>.</p>' % t(
+            "The full list with the technical details: ", "Pełna lista ze szczegółami technicznymi, po angielsku: "), ""]
+        os.makedirs(SITE + p + "/roadmap", exist_ok=True)
+        with open(SITE + p + "/roadmap/index.html", "w", encoding="utf-8") as f:
+            f.write(head + "\n".join(out) + foot)
+
+
+if __name__ == "__main__":
+    main()

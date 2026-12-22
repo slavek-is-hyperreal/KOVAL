@@ -43,6 +43,7 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .stage h2 { margin-top: 0; }
 .stage-done { border-color: var(--ok); }
 .stage-now { border-color: var(--accent); }
+.stage-next { border-color: var(--link); }
 .steps { list-style: none; padding: 0; margin: 1rem 0 0; }
 .steps li { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .7rem 1rem; margin: .6rem 0; }
 .steps li > span:last-child { color: var(--dim); font-size: .95rem; }
