@@ -32,7 +32,7 @@ that have the feature keep the native instruction.
 | `sse41.phminposuw` | `umin` reduction + index of the first minimum | |
 | `sse41.ptestz/ptestc/ptestnzc` | 128-bit and/andn compare | |
 | `sse41.round.ps/pd/ss/sd` | `roundeven`/`floor`/`ceil`/`trunc` per imm[1:0] | imm bit 2 (current direction, `_MM_FROUND_CUR_DIRECTION`): follows MXCSR.RC. With SSE2 this is the add/sub magic-number sequence (not libm, because i386 libm `rint` follows the x87 control word, not MXCSR); it may raise "inexact" even when imm bit 3 asks to suppress it. Modes 0-3 call libm (or SSE4.1 when the target has it). Exception flags in general are not reproduced. |
-| `rdtscp` (opt-in `rdtscp-lfence`) | `lfence; rdtsc`, processor id = 0 | Warning per use. Without the opt-in: hard error. No SSE2 (no `lfence`): hard error. |
+| `rdtscp` (opt-in `rdtscp-lfence`) | `lfence; rdtsc`, processor id = 0 | Warning per use. Without the opt-in: [SWARog Runtime](runtime.md) since 2026-12-22 (before: hard error). No SSE2 (no `lfence`): hard error. |
 
 `pcmpgtq` and the rest of `smmintrin.h` (blend_epi16/ps/pd, cvtepi*/cvtepu*,
 extract/insert, min/max, mul_epi32, mullo_epi32, cmpeq_epi64, ceil/floor,

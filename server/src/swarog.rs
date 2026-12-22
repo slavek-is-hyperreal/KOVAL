@@ -44,7 +44,7 @@ pub const CODE_EXCEPTION: &str = "KV-B0004";
 
 /// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused. They are the
 /// `opt_in` keys of `swarog/rules/*.automagicon` (checked by a test).
-pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"];
+pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"];
 
 /// Limits on the guest-written reports (untrusted input).
 const REPORT_MAX_FILES: usize = 20_000;

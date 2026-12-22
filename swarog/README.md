@@ -22,7 +22,7 @@ Rules of the game:
 - **Native where the target has the feature.** An intrinsic whose feature the target supports is left alone (unless `SWAROG_LOWER_ALL` forces the software path, which the tests use).
 - **Mechanical.** No heuristics and no rewriting by a person or a model. Correctness comes from equivalence tests, not review: each lowering is compared bit for bit with the native instruction.
 - **Hard errors where semantics cannot be kept.** An x86 intrinsic whose feature the target lacks, and for which no rule has a lowering, is a hard error naming the user's call site, never silently kept. Examples: `RDRAND` (a software PRNG would change the security guarantees), Key Locker.
-- **Explicit opt-ins where an approximation is the only option**, each with a warning per use: `rtm-abort` (no transaction ever starts, the fallback path is always taken), `clflush-nop` (CLFLUSHOPT/CLWB become CLFLUSH or a no-op, persistence ordering is lost), `rdtscp-lfence` (`lfence; rdtsc`, processor id 0), `aes-table` (table-based AES, not constant time), `fma-unfused` (FMA as a multiply and an add: two roundings, results differ from FMA hardware).
+- **Explicit opt-ins where an approximation is the only option**, each with a warning per use: `rtm-abort` (no transaction ever starts, the fallback path is always taken), `clflush-nop` (CLFLUSHOPT/CLWB become CLFLUSH or a no-op, persistence ordering is lost), `rdtscp-lfence` (`lfence; rdtsc`, processor id 0, no system call), `rdseed-getrandom` (RDSEED returns output of the kernel's generator), `aes-table` (table-based AES, not constant time), `fma-unfused` (FMA as a multiply and an add: two roundings, results differ from FMA hardware).
 - **Constant-time policy for crypto.** AES-NI is lowered by default to a constant-time bit-sliced implementation; the table version needs the opt-in, and the constant-time checker rejects it on purpose.
 
 ## How it works
@@ -51,7 +51,7 @@ Configuration (environment variables; each also has a command-line option for `o
 |---|---|---|
 | `SWAROG_TARGET_CPU` | `-swarog-target-cpu` | CPU to lower to (default `x86-64`) |
 | `SWAROG_TARGET_FEATURES` | `-swarog-target-features` | Explicit `+a,+b,-c` list on top of the CPU; the function attributes become exactly this set |
-| `SWAROG_ALLOW` | `-swarog-allow` | Comma-separated opt-ins: `rtm-abort`, `clflush-nop`, `rdtscp-lfence`, `aes-table`, `fma-unfused` |
+| `SWAROG_ALLOW` | `-swarog-allow` | Comma-separated opt-ins: `rtm-abort`, `clflush-nop`, `rdtscp-lfence`, `rdseed-getrandom`, `aes-table`, `fma-unfused` |
 | `SWAROG_FMA_IMPL` | `-swarog-fma-impl` | Exact f32 FMA implementation: `odd` (round to odd in double) or `int` (integer helper); default `odd` where the function's target has SSE2, else `int`. Both are bit-exact; test and benchmark aid |
 | `SWAROG_LOWER_ALL` | `-swarog-lower-all` | Lower every intrinsic that has a lowering, even if the target has the feature (test aid) |
 | `SWAROG_GENERIC_ONLY` | `-swarog-generic-only` | Never emit native 128-bit SSSE3 intrinsics; generic IR only |

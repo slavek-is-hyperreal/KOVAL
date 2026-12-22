@@ -64,7 +64,7 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 [swarog]
 enable = "auto"            # or "scan", true, false; default without a table: C/C++ "auto", Rust "scan"
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
-allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, aes-table, fma-unfused
+allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, rdseed-getrandom, aes-table, fma-unfused
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
