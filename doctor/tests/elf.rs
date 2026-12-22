@@ -406,3 +406,94 @@ fn an_executable_segment_at_address_zero() {
     let a = analysis(&b).unwrap();
     assert!(a.not_analysed.is_empty(), "{:?}", a.not_analysed);
 }
+
+/// Random damage to the code and the data it works on: the decoder and the
+/// flow analysis see instructions no compiler writes. No panic.
+fn damage_code(name: &str, whole: &[u8], rounds: usize, seed: u64) {
+    let e = Elf::parse(whole).unwrap();
+    let regions: Vec<(usize, usize)> = e
+        .sections
+        .iter()
+        .filter(|s| {
+            s.flags & 4 != 0
+                || matches!(s.name.as_str(), ".rodata" | ".data" | ".data.rel.ro" | ".got")
+        })
+        .filter(|s| s.typ != 8 && s.size > 0 && s.off + s.size <= whole.len())
+        .map(|s| (s.off, s.off + s.size))
+        .collect();
+    let code: Vec<(usize, usize)> = e
+        .sections
+        .iter()
+        .filter(|s| s.name == ".text" && s.off + s.size <= whole.len())
+        .map(|s| (s.off, s.off + s.size))
+        .collect();
+    let mut seed = seed | 1;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for i in 0..rounds {
+        let mut x = whole.to_vec();
+        for _ in 0..1 + rnd() % 12 {
+            let list = if rnd() % 3 == 0 { &regions } else { &code };
+            let (lo, hi) = list[rnd() as usize % list.len()];
+            let at = lo + rnd() as usize % (hi - lo);
+            match rnd() % 5 {
+                0 => x[at] ^= 1 << (rnd() % 8),
+                1 => x[at] = rnd() as u8,
+                // A jump, call or branch to somewhere near.
+                2 => {
+                    let ops = [0xe8, 0xe9, 0xeb, 0x74, 0x75, 0xff, 0xc3, 0x0f];
+                    x[at] = ops[rnd() as usize % ops.len()];
+                }
+                // Copy a run of code elsewhere.
+                3 => {
+                    let n = 1 + rnd() as usize % 16;
+                    let from = lo + rnd() as usize % (hi - lo);
+                    let n = n.min(hi - from).min(hi - at);
+                    x.copy_within(from..from + n, at);
+                }
+                _ => {
+                    for byte in &mut x[at..(at + 4).min(hi)] {
+                        *byte = rnd() as u8;
+                    }
+                }
+            }
+        }
+        eprintln_on_panic(name, i, || {
+            let _ = analysis(&x);
+        });
+    }
+}
+
+#[test]
+fn damaged_code_never_panics() {
+    for (name, source, args) in [
+        ("code-pie", PROGRAM, &[][..]),
+        ("code-ifunc", IFUNC, &[][..]),
+    ] {
+        damage_code(name, &compile_source(name, source, args).1, 40, 7);
+    }
+}
+
+#[test]
+#[ignore]
+fn damaged_code_never_panics_long() {
+    for (name, source, args, rounds) in [
+        ("lcode-pie", PROGRAM, &[][..], 3000),
+        ("lcode-ifunc", IFUNC, &[][..], 3000),
+        ("lcode-O0", IFUNC, &["-O0"][..], 2000),
+        (
+            "lcode-small",
+            IFUNC,
+            &["-static", "-nostartfiles", "-Wl,-e,main"][..],
+            2000,
+        ),
+        ("lcode-static", PROGRAM, &["-static"][..], 30),
+    ] {
+        let b = compile_source(name, source, args).1;
+        damage_code(name, &b, rounds, 0x9e37_79b9_7f4a_7c15);
+    }
+}

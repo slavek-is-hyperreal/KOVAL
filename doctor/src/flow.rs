@@ -103,7 +103,7 @@ impl Memory {
     pub fn overlapping(&self, a: u64, size: u64) -> impl Iterator<Item = (u64, u32, &V)> {
         self.cells
             .range(a.saturating_sub(7)..a.saturating_add(size))
-            .filter(move |(c, (s, _))| **c + *s as u64 > a)
+            .filter(move |(c, (s, _))| c.saturating_add(*s as u64) > a)
             .map(|(c, (s, v))| (*c, *s, v))
     }
     /// Adds a possible value; true when the cell changed.
@@ -114,9 +114,10 @@ impl Memory {
             .collect();
         let mut changed = false;
         for (c, s, old) in hit {
-            let new = if c >= a && c + s as u64 <= a + size as u64 {
+            let (cell_end, end) = (c.saturating_add(s as u64), a.saturating_add(size as u64));
+            let new = if c >= a && cell_end <= end {
                 v.extract((c - a) as u32 * 8, s * 8)
-            } else if a >= c && a + size as u64 <= c + s as u64 {
+            } else if a >= c && end <= cell_end {
                 old.insert((a - c) as u32 * 8, size * 8, v)
             } else {
                 l.lose(v);
@@ -934,7 +935,7 @@ impl<'a, W: World> Flow<'a, W> {
         }
         c.r[RSP] = V::Frame {
             base,
-            off: if tail { off } else { off - 8 },
+            off: if tail { off } else { off.wrapping_sub(8) },
         };
         c.leaked = s.leaked;
         if shares_frame {
@@ -1031,7 +1032,7 @@ impl<'a, W: World> Flow<'a, W> {
             .slots
             .iter()
             .filter(|((b, o), _)| {
-                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < to + 64))
+                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < to.saturating_add(64)))
             })
             .map(|(_, (_, v))| v.clone())
             .collect();
@@ -1167,7 +1168,10 @@ impl<'a, W: World> Flow<'a, W> {
             }
             Addr::Frame(b, o) => {
                 for ((sb, so), (n, v)) in s.slots.range(..=(b, o)).rev().take(1) {
-                    if *sb == b && *so <= o && o + size as i64 <= so + *n as i64 {
+                    if *sb == b
+                        && *so <= o
+                        && o.saturating_add(size as i64) <= so.saturating_add(*n as i64)
+                    {
                         return if *so == o && *n == size {
                             v.clone()
                         } else {
@@ -1215,9 +1219,10 @@ impl<'a, W: World> Flow<'a, W> {
                 let mut r = V::unk(w);
                 for (c, n, v) in hits {
                     self.reads.insert(c);
-                    if c <= a && a + size as u64 <= c + n as u64 {
+                    let (cell_end, end) = (c.saturating_add(n as u64), a.saturating_add(size as u64));
+                    if c <= a && end <= cell_end {
                         r = v.extract((a - c) as u32 * 8, w);
-                    } else if c >= a && c + n as u64 <= a + size as u64 {
+                    } else if c >= a && cell_end <= end {
                         self.escape(&v);
                         r = r.insert((c - a) as u32 * 8, n * 8, &v);
                     } else {
@@ -1275,7 +1280,7 @@ impl<'a, W: World> Flow<'a, W> {
                 self.lose(s, v);
             }
             Addr::Frame(b, o) => {
-                if b != 0 && o + size as i64 > 0 {
+                if b != 0 && o.saturating_add(size as i64) > 0 {
                     // Above the aligned base lies the rest of the frame.
                     self.drop_slots(s);
                     self.lose(s, v);
@@ -1291,16 +1296,18 @@ impl<'a, W: World> Flow<'a, W> {
                         }
                     }
                 }
-                let end = o + size.max(1) as i64;
+                let end = o.saturating_add(size.max(1) as i64);
                 let hit: Vec<(u64, i64)> = s
                     .slots
                     .iter()
-                    .filter(|((sb, so), (n, _))| *sb == b && *so < end && so + *n as i64 > o)
+                    .filter(|((sb, so), (n, _))| {
+                        *sb == b && *so < end && so.saturating_add(*n as i64) > o
+                    })
                     .map(|(k, _)| *k)
                     .collect();
                 for k in hit {
                     let (n, old) = s.slots.remove(&k).expect("just found");
-                    if k.1 <= o && end <= k.1 + n as i64 && n <= 8 && n > size {
+                    if k.1 <= o && end <= k.1.saturating_add(n as i64) && n <= 8 && n > size {
                         // Part of a slot.
                         let nv = old.insert((o - k.1) as u32 * 8, size * 8, v);
                         self.lose(s, &old);
@@ -1691,8 +1698,9 @@ impl<'a, W: World> Flow<'a, W> {
             M::Push => {
                 let v = self.read(x, 0, s);
                 if let V::Frame { base, off } = s.r[RSP] {
-                    s.r[RSP] = V::Frame { base, off: off - 8 };
-                    self.store(Addr::Frame(base, off - 8), 8, &v, s);
+                    let off = off.wrapping_sub(8);
+                    s.r[RSP] = V::Frame { base, off };
+                    self.store(Addr::Frame(base, off), 8, &v, s);
                 } else {
                     self.lose(s, &v);
                 }
@@ -1700,7 +1708,10 @@ impl<'a, W: World> Flow<'a, W> {
             M::Pop if x.op0_kind() == OpKind::Register && width(x.op0_register()) == 64 => {
                 if let V::Frame { base, off } = s.r[RSP] {
                     let v = self.load(Addr::Frame(base, off), 8, s);
-                    s.r[RSP] = V::Frame { base, off: off + 8 };
+                    s.r[RSP] = V::Frame {
+                        base,
+                        off: off.wrapping_add(8),
+                    };
                     self.set(s, x.op0_register(), v);
                 } else {
                     self.set(s, x.op0_register(), UNK);
@@ -1710,7 +1721,10 @@ impl<'a, W: World> Flow<'a, W> {
                 s.r[RSP] = s.r[RBP].clone();
                 if let V::Frame { base, off } = s.r[RSP] {
                     s.r[RBP] = self.load(Addr::Frame(base, off), 8, s);
-                    s.r[RSP] = V::Frame { base, off: off + 8 };
+                    s.r[RSP] = V::Frame {
+                        base,
+                        off: off.wrapping_add(8),
+                    };
                 } else {
                     s.r[RBP] = UNK;
                     s.r[RSP] = UNK;
@@ -1906,8 +1920,8 @@ impl<'a, W: World> Flow<'a, W> {
             [self.read(x, 1, s), V::c(0)]
         } else if x.op1_kind() == OpKind::Memory {
             let off = |a: &Addr| match a {
-                Addr::Abs(v) => Some(Addr::Abs(v.iter().map(|c| c + 8).collect())),
-                Addr::Frame(b, o) => Some(Addr::Frame(*b, o + 8)),
+                Addr::Abs(v) => Some(Addr::Abs(v.iter().map(|c| c.wrapping_add(8)).collect())),
+                Addr::Frame(b, o) => Some(Addr::Frame(*b, o.wrapping_add(8))),
                 _ => None,
             };
             let a = self.address(x, s);
@@ -1933,11 +1947,12 @@ impl<'a, W: World> Flow<'a, W> {
             match a {
                 Addr::Abs(v) => {
                     self.store(Addr::Abs(v.clone()), 8, &src[0], s);
-                    self.store(Addr::Abs(v.iter().map(|c| c + 8).collect()), 8, &src[1], s);
+                    let high = v.iter().map(|c| c.wrapping_add(8)).collect();
+                    self.store(Addr::Abs(high), 8, &src[1], s);
                 }
                 Addr::Frame(b, o) => {
                     self.store(Addr::Frame(b, o), 8, &src[0], s);
-                    self.store(Addr::Frame(b, o + 8), 8, &src[1], s);
+                    self.store(Addr::Frame(b, o.wrapping_add(8)), 8, &src[1], s);
                 }
                 a => {
                     self.store(a, 16, &src[0], s);
@@ -2064,12 +2079,12 @@ impl<'a, W: World> Flow<'a, W> {
                     match a {
                         Addr::Frame(b, o) if size > 8 => {
                             for k in 0..size.div_ceil(8) as i64 {
-                                self.store(Addr::Frame(b, o + 8 * k), 8, &UNK, s);
+                                self.store(Addr::Frame(b, o.wrapping_add(8 * k)), 8, &UNK, s);
                             }
                         }
                         Addr::Abs(l) if size > 8 => {
                             for k in 0..size.div_ceil(8) as u64 {
-                                let l = l.iter().map(|c| c + 8 * k).collect();
+                                let l = l.iter().map(|c| c.wrapping_add(8 * k)).collect();
                                 self.store(Addr::Abs(l), 8, &UNK, s);
                             }
                         }
@@ -2398,6 +2413,38 @@ mod tests {
             let (mem, mut events, mut memo) = Default::default();
             let o = Flow::new(&Nothing, &mem, &mut events, &mut memo).unit(&u);
             assert_eq!(o.fail.is_some(), fails);
+        }
+    }
+
+    /// Frame offsets and addresses are whatever the code computes: stores at
+    /// the ends of the number range must wrap, not panic.
+    #[test]
+    fn offsets_at_the_ends_of_the_range_do_not_overflow() {
+        for base in [0x7fff_ffff_ffff_fff8u64, 0x8000_0000_0000_0000, !7] {
+            for from_stack in [true, false] {
+                let mut bytes = vec![0x48, 0xb8];
+                bytes.extend(base.to_le_bytes()); // mov rax, base
+                if from_stack {
+                    bytes.extend([0x48, 0x01, 0xe0]); // add rax, rsp
+                }
+                bytes.extend([0x0f, 0x11, 0x00]); // movups [rax], xmm0
+                bytes.extend([0x0f, 0x10, 0x00]); // movups xmm0, [rax]
+                bytes.extend([0x0f, 0xae, 0x00]); // fxsave [rax]
+                bytes.extend([0x48, 0x89, 0xc4]); // mov rsp, rax
+                bytes.extend([0x50, 0x58, 0x58, 0xc9, 0xc3]); // push, pop, pop, leave, ret
+                let code: Vec<Instruction> =
+                    Decoder::with_ip(64, &bytes, 0x10, DecoderOptions::NONE)
+                        .iter()
+                        .collect();
+                let u = Unit {
+                    ranges: vec![(0x10, 0x10 + bytes.len() as u64)],
+                    code,
+                    starts: vec![0x10],
+                    pads: Vec::new(),
+                };
+                let (mem, mut events, mut memo) = Default::default();
+                Flow::new(&Nothing, &mem, &mut events, &mut memo).unit(&u);
+            }
         }
     }
 }

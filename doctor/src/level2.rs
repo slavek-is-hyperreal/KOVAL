@@ -1366,7 +1366,7 @@ impl<'a> Solver<'a> {
                 });
                 // __cpu_features2, wherever it was placed.
                 for s in all.iter().filter(|s| **s >= a + 4 || **s < a - 12) {
-                    let first = !all.contains(&(s - 4)) || s - 4 == a;
+                    let first = !all.contains(&s.wrapping_sub(4)) || s.wrapping_sub(4) == a;
                     if first {
                         let mut hi = s + 4;
                         while all.contains(&hi) && hi != a - 12 {
