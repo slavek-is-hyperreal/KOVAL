@@ -929,6 +929,8 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
 - **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
 
+- **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`.
+
 ##### Input validation
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
 - **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`.
@@ -954,7 +956,7 @@ curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproj
 #### Download Static Hardware Probe
 `GET /probe/static/{arch}`
 
-Public endpoint. Serves a pre-built static `musl` build of the hardware profiling probe for client architectures.
+Public endpoint. Serves a pre-built static `musl` build of the hardware profiling probe for client architectures (built by `scripts/build-probes.sh`).
 
 ##### Path Parameters
 - **arch** (String, Required): Target CPU architecture, one of `"x86_64"`, `"aarch64"`, `"i686"` or `"armv6"`.

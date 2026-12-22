@@ -7,7 +7,7 @@
 | Status | Normative description of the existing format |
 | Date | 2026-12-03 |
 | Authority | This repository (Koval) is the authoritative source of the format. Other projects that read or write hardware profiles (for example OxiScript) follow this document and do not define their own variant. |
-| Implementation described | `schema/src/lib.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
+| Implementation described | `schema/src/lib.rs` (`HardwareProfile` and the types it contains) (the profile types are in `schema/src/hardware.rs`) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
 
 ## 1. Scope
 
@@ -56,10 +56,13 @@ A profile is a JSON object with these members:
 | `gpu` | object (GPU) | yes | 6.4 |
 | `numa` | object (NUMA) | no; absent means `{"node_count": 0, "nodes": []}` | 6.5 |
 | `browser` | object (Browser) or null | no; absent or null means the profile does not come from a browser | 6.6 |
+| `probe` | object (Probe) | no; absent means a probe older than 2026-12-22 | 6.7 |
 
 Member names are case-sensitive. Producers write members in the order above; consumers MUST NOT depend on the order. Consumers MUST ignore members they do not know (the reference implementation does; this is what makes additive changes possible, see 9.1).
 
 ## 6. Fields
+
+Where a member below describes one processor ("the measurement CPU"), it is the first CPU the probe may run on whose maximum frequency is within a tenth of the highest one: CPU 0 on an ordinary unrestricted machine, a fast core on a hybrid CPU. The probe pins its single-thread measurements there.
 
 Each table gives the JSON type, whether the member is required, the unit, and in the last column the source on Linux and the unknown value of clause 7.
 
@@ -68,13 +71,13 @@ Each table gives the JSON type, whether the member is required, the unit, and in
 | Member | Type | Required | Unit | Meaning, source, unknown value |
 |---|---|---|---|---|
 | `flags` | array of string | yes | none | The CPU feature flags exactly as the kernel spells them in `/proc/cpuinfo`: the `flags` line on x86 (for example `sse2`, `avx2`, `fma`, `f16c`) or the `Features` line on ARM (for example `neon` is shown as `asimd` on arm64, `sve`). Taken from the first line that starts with `flags` or `Features`, i.e. the first logical CPU listed. Order is the kernel's; values are lower case; not normalised across architectures. Unknown: `[]`. |
-| `cache_topology` | string | yes | none | A human-readable summary of the caches of logical CPU 0, built from `/sys/devices/system/cpu/cpu0/cache/index0` to `index3`. Each cache present is written as `L<level><t>:<size>`, where `<t>` is `d` for a data cache, `i` for an instruction cache and empty for a unified cache, and `<size>` is the kernel's `size` file verbatim (for example `32K`, `8192K`). Entries are joined with `, ` (comma, space), in index order. Example: `L1d:32K, L1i:32K, L2:512K, L3:16384K`. Unknown: `"Unknown"`. Consumers SHOULD treat this member as informative text (see B.4). |
+| `cache_topology` | string | yes | none | A human-readable summary of the caches of the measurement CPU, built from `/sys/devices/system/cpu/cpu<N>/cache/index0` to `index7`. Each cache present is written as `L<level><t>:<size>`, where `<t>` is `d` for a data cache, `i` for an instruction cache and empty for a unified cache, and `<size>` is the kernel's `size` file verbatim (for example `32K`, `8192K`). Entries are joined with `, ` (comma, space), in index order. Example: `L1d:32K, L1i:32K, L2:512K, L3:16384K`. Unknown (no sysfs data, even when `caches` could be read from CPUID): `"Unknown"`. Consumers SHOULD treat this member as informative text (see B.4). |
 | `core_count` | integer ≥ 1 | yes | logical CPUs | The number of logical CPUs available to the probe process (Rust `std::thread::available_parallelism`), which respects CPU affinity and cgroup CPU quotas. It is not the number of physical cores. Unknown: `1`. |
-| `cache_line_size` | integer or null | no | bytes | `coherency_line_size` of cache `index0` of logical CPU 0. Absent or null: unknown. |
-| `kernel_version` | string or null | no | none | The first line of `/proc/version`, trimmed, verbatim (for example `Linux version 6.1.0-18-686 (debian-kernel@lists.debian.org) (gcc ...) #1 SMP ...`). Absent or null: unknown. See B.6. |
-| `cpu_base_freq_mhz` | integer or null | no | MHz | `cpufreq/base_frequency` of logical CPU 0 divided by 1000 (kHz to MHz, truncated). If that file is missing or unreadable, `cpufreq/cpuinfo_min_freq` divided by 1000, which is the *minimum* frequency (see B.3). Absent or null: unknown. |
-| `cpu_max_freq_mhz` | integer or null | no | MHz | `cpufreq/cpuinfo_max_freq` of logical CPU 0 divided by 1000, truncated. Absent or null: unknown. |
-| `caches` | array of objects or absent | no | none | Structured caches of logical CPU 0 (see 6.1.1). Read from `/sys/devices/system/cpu/cpu0/cache/index*/`; where sysfs has no cache information, on x86 from CPUID leaf 4 (Intel) or `0x8000001D` (AMD). Absent: unknown (an older probe, or no source). Added as an additive change (9.1); `cache_topology` stays. |
+| `cache_line_size` | integer or null | no | bytes | `coherency_line_size` of cache `index0` of the measurement CPU; where sysfs has none, the line size of the first cache in `caches`. Absent or null: unknown. |
+| `kernel_version` | string or null | no | none | The first three words of `/proc/version`: `Linux version <release>`. The rest of the line names whoever built the kernel and their machine and is not sent (probes before 2026-12-22 sent the whole line). Absent or null: unknown. |
+| `cpu_base_freq_mhz` | integer or null | no | MHz | `cpufreq/base_frequency` of the measurement CPU; else CPUID leaf 0x16; else the frequency named in the CPUID brand string (Intel). Never the minimum frequency. Absent or null: unknown (usual on ARM and AMD). |
+| `cpu_max_freq_mhz` | integer or null | no | MHz | `cpufreq/cpuinfo_max_freq` of the measurement CPU divided by 1000, truncated (includes turbo). Absent or null: unknown (usual in a virtual machine). |
+| `caches` | array of objects or absent | no | none | Structured caches of the measurement CPU (see 6.1.1). Read from sysfs; where sysfs has no cache information, on x86 from CPUID leaf 4 (Intel) or `0x8000001D` (AMD), and on older x86 CPUs from leaf 2 (L1 data) and `0x80000005`/`0x80000006`. Absent: unknown (an older probe, or no source; usual on ARM without sysfs data). Added as an additive change (9.1); `cache_topology` stays. |
 
 #### 6.1.1 Cache objects (`caches[]`)
 | Member | Type | Required | Unit | Meaning |
@@ -84,7 +87,7 @@ Each table gives the JSON type, whether the member is required, the unit, and in
 | `size_bytes` | integer | yes | bytes | Size of one cache instance (sysfs `size`, K = KiB, M = MiB; or CPUID ways x partitions x line x sets). Not divided by the number of sharing CPUs. |
 | `line_size` | integer or null | no | bytes | `coherency_line_size` / CPUID line size. |
 | `associativity` | integer or null | no | ways | `ways_of_associativity` / CPUID ways. Absent: unknown or fully associative. |
-| `shared_cpus` | integer or null | no | logical CPUs | Number of logical CPUs that share this cache (`shared_cpu_list`; CPUID: maximum addressable IDs sharing it, which can exceed the real number). |
+| `shared_cpus` | integer or null | no | logical CPUs | Number of logical CPUs that share this cache (`shared_cpu_list`; CPUID: the number of IDs that could share it, capped at the number of CPUs online). |
 
 The server does not put `caches` in the build cache key (a consumer reads them only through `koval.toml` `[cache]`, see `docs/koval-toml.md`).
 
@@ -93,25 +96,25 @@ The server does not put `caches` in the build cache key (a consumer reads them o
 | Member | Type | Required | Unit | Meaning, source, unknown value |
 |---|---|---|---|---|
 | `total_bytes` | integer ≥ 0 | yes | bytes | `MemTotal` of `/proc/meminfo` multiplied by 1024 (the kernel's `kB` is KiB). Unknown: `0`. |
-| `available_bytes` | integer ≥ 0 | yes | bytes | `MemAvailable` of `/proc/meminfo` multiplied by 1024, at the moment the probe ran. Unknown: `0`. |
-| `bandwidth_mbs` | float ≥ 0 | yes | MiB/s | Measured copy bandwidth: one thread copies a 32 MiB buffer of 64-bit words into a second 32 MiB buffer 50 times; the value is (bytes read + bytes written) / elapsed time, i.e. 64 MiB per copy, in MiB per second. Single-threaded, so it is lower than the machine's total bandwidth. Unknown: `0.0` (elapsed time 0). |
-| `latency_ns_l1` | float or null | no | nanoseconds | Time per load of a dependent random pointer chase, one load per 64-byte line (pseudo-random fixed-seed order, one warm-up round, the fastest of five rounds of 200 000 loads). Working set: half of the L1 data cache. Absent or null: not measured. |
+| `available_bytes` | integer ≥ 0 | yes | bytes | `MemAvailable` of `/proc/meminfo` (before Linux 3.14: `MemFree` + `Cached`) at the moment the probe ran, and never more than the memory limit of the probe's control group leaves (containers). Unknown: `0`. |
+| `bandwidth_mbs` | float ≥ 0 | yes | MiB/s | Copy bandwidth of one thread: a buffer of four times the last cache level (32 to 256 MiB, each of the two buffers at most an eighth of `available_bytes`) copied into a second one; (bytes read + bytes written) / time, the fastest of eight rounds. Probes before 2026-12-22 used 32 MiB buffers, which a large L3 can hold, and the mean of 50 rounds. Unknown: `0.0`. |
+| `latency_ns_l1` | float or null | no | nanoseconds | Time per load of a dependent random pointer chase, one load per cache line (pseudo-random fixed-seed order, one warm-up round, the fastest of five rounds of 200 000 loads; `full`: also 25 rounds, the faster result kept). Working set: half of the L1 data cache. Absent or null: not measured. |
 | `latency_ns_l2` | float or null | no | nanoseconds | The same; working set: the geometric mean of the L1 and L2 sizes. Null when the size of either is unknown or L2 is less than four times as large as L1. |
 | `latency_ns_l3` | float or null | no | nanoseconds | The same for L2 and L3. Null also when the CPU has no L3. |
 | `latency_ns_ram` | float or null | no | nanoseconds | The same over four times the last cache level, at least 64 MiB and at most 512 MiB. Null when that is less than twice the last level or more than a quarter of `available_bytes`. |
 
-The working sets follow the sizes in `cpu.caches`. Other programs that use a shared L3 during the measurement can still raise `latency_ns_l3`. Probes built before 2026-12-22 used fixed sizes (see B.5).
+The fastest round counts because other programs and a slow clock only add time; when other programs were running, the value is listed in `probe.uncertain`. The working sets follow the sizes in `cpu.caches`. Other programs that use a shared L3 during the measurement can still raise `latency_ns_l3`. Probes built before 2026-12-22 used fixed sizes (see B.5).
 
 ### 6.3 Storage (`storage`)
 
 | Member | Type | Required | Unit | Meaning, source, unknown value |
 |---|---|---|---|---|
-| `io_uring` | boolean | yes | none | `true` when `/sys/module/io_uring` exists and `/proc/sys/kernel/io_uring_disabled` is missing or contains `0`; otherwise `false`. |
-| `o_direct` | boolean | yes | none | `true` when the probe could create `/tmp/koval_direct_test.tmp` with the open flag value `0x4000` (see B.1). |
-| `read_speed_mbs` | float ≥ 0 | yes | MiB/s | Sequential read of a 5 MiB file in one call, right after writing it, in `/tmp`, with the `0x4000` flag when `o_direct` is true. Unknown or failed: `0.0`. |
-| `write_speed_mbs` | float ≥ 0 | yes | MiB/s | Sequential write of the same 5 MiB in one call followed by `fsync`. Unknown or failed: `0.0`. |
+| `io_uring` | boolean | yes | none | `true` when the probe could make an io_uring with `io_uring_setup` (so `false` in a sandbox that forbids it, also on a new kernel). |
+| `o_direct` | boolean | yes | none | `true` when the test file below was written and read back with `O_DIRECT`. `false` also means not tested. |
+| `read_speed_mbs` | float ≥ 0 | yes | MiB/s | Sequential read, in requests of 1 MiB, of the file just written (with `O_DIRECT` when `o_direct` is true). Unknown or not measured: `0.0`. |
+| `write_speed_mbs` | float ≥ 0 | yes | MiB/s | Sequential write of the file in requests of 1 MiB followed by `fdatasync`. Unknown or not measured: `0.0`. |
 
-These values describe the file system holding `/tmp` on the target machine, which may be RAM-backed (`tmpfs`); see B.2.
+The test file has 16 MiB (at most a hundredth of the free space, at least 4 MiB or nothing is measured), holds data that does not compress, has no name from the moment it is created, and is in the first of these directories that is on a disk and writable: `--disk-dir`, else `$XDG_CACHE_HOME`, `$HOME/.cache`, `$HOME`, `/var/tmp`, `/tmp`. A file system held in memory (tmpfs, ramfs) is never measured. Where the number may not be the disk's (ZFS, btrfs, overlay, network and shared file systems, a virtual machine, a refused `O_DIRECT`), the three values are listed in `probe.uncertain`. So a disk value describes the file system of the user's home directory, not necessarily the one a program will use.
 
 ### 6.4 GPU (`gpu`)
 
@@ -123,11 +126,11 @@ A Device object. The reference deserializer (`schema::VulkanDeviceProfile`) requ
 
 | Member | Type | Required | Unit | Meaning, source |
 |---|---|---|---|---|
-| `name` | string | yes | none | `VkPhysicalDeviceProperties.deviceName` of a Vulkan physical device whose type is not `VK_PHYSICAL_DEVICE_TYPE_CPU` (software rasterisers such as lavapipe are skipped). Fallback when no Vulkan device is found: `DRM Graphics Device (cardN)` for the first `cardN` entry in `/sys/class/drm` without a `-` in its name, and only that one. |
+| `name` | string | yes | none | `VkPhysicalDeviceProperties.deviceName` of a Vulkan physical device whose type is not `VK_PHYSICAL_DEVICE_TYPE_CPU` (software rasterisers such as lavapipe are skipped). Fallback when no Vulkan device is found (always in the static binaries the server hands out, which cannot load Vulkan): `DRM Graphics Device (cardN)` for every `cardN` entry in `/sys/class/drm`. |
 | `vendor_id` | integer ≥ 0 | yes | none | PCI vendor id from `VkPhysicalDeviceProperties.vendorID` (for example 4098 = 0x1002 AMD). `0` for the DRM fallback (unknown). |
-| `device_id` | integer ≥ 0 | yes | none | `VkPhysicalDeviceProperties.deviceID`. `0` for the DRM fallback. |
+| `device_id` | integer ≥ 0 | yes | none | `VkPhysicalDeviceProperties.deviceID`; DRM fallback: the `device` file. `0`: unknown. |
 | `device_type` | string | yes | none | One of `IntegratedGpu`, `DiscreteGpu`, `VirtualGpu`, `Other` (any other Vulkan type). Empty string for the DRM fallback (unknown). |
-| `driver_name` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverName` (for example `radv`, `NVIDIA`). Null for the DRM fallback. |
+| `driver_name` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverName` (for example `radv`, `NVIDIA`). DRM fallback: the name of the kernel driver (for example `i915`), or null. |
 | `driver_info` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverInfo`. Null for the DRM fallback. |
 | `api_version` | string | yes | none | The Vulkan API version the device reports, `major.minor.patch` (for example `1.3.275`). Empty string for the DRM fallback. |
 | `vram_bytes` | integer ≥ 0 | yes | bytes | The size of the largest memory heap with `VK_MEMORY_HEAP_DEVICE_LOCAL_BIT` (a maximum, not a sum). For integrated GPUs this heap is usually system memory shared with the CPU. `0` for the DRM fallback (unknown). |
@@ -182,6 +185,24 @@ Written by the browser probe (`server/static/koval-browser-probe.js`, used by th
 | `has_subgroups` | boolean | no (default false) | The `subgroups` feature is available. |
 | `detected_wave_size` | integer or null | no | Wave size estimated by the browser probe (a heuristic, not a measurement of the hardware). |
 | `measured_bandwidth_gbs` | float or null | no | A short compute-shader memory benchmark in GB/s (decimal gigabytes, as named; the probe's other bandwidth member uses MiB/s). Null when not run. |
+
+### 6.7 Probe (`probe`)
+
+What `koval-probe` says about its own run, and what it measures beyond the members above. All members but `version` and `level` may be absent. The server does not put any of it in the build cache key, and no build uses it yet.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `version` | integer | Version of the measuring methods (2). A saved result is used again only with the same one. |
+| `level` | string | `quick`, `standard` or `full`. |
+| `complete` | boolean | `false`: Ctrl+C or the time limit ended the run before all of the level was measured. |
+| `cpu_model` | string or null | CPUID brand string, else the model in `/proc/cpuinfo`. |
+| `virtualized` | boolean or null | The CPU says it runs under a hypervisor (x86); null: not known. |
+| `uncertain` | array of `{field, reason}` | Members that are present but may be wrong. |
+| `bandwidth` | array of `{level, threads, bytes, read_mbs, write_mbs, spread_pct}` | (`standard`, `full`) Read and write bandwidth of `l1`, `l2`, `l3` and `ram`, for one thread and for all the threads the probe may use. `bytes` is the buffer of each thread: half of its share of the level (RAM: its share of four times the last level, 64 to 512 MiB, at most a quarter of free memory). MiB/s, all threads together, the fastest of 5 rounds (`full`: 15). `spread_pct`: how far the median read round was from the fastest one. A level that cannot be told apart by size from the one below is left out. |
+| `piece_sizes` | array of `{job, threads, bytes, worst_ratio}` | (`standard`, `full`) The piece size that was fastest for the two kinds of job of [SPEC.md](../cacheparams/SPEC.md) section 10, `seq` and `random`: the smallest within 3 % of the fastest. `worst_ratio`: slowest size / fastest size. Synthetic jobs: a start value for tuning, not a promise. |
+| `disk_reads` | array of `{request_bytes, read_mbs}` | (`full`) Reads with `O_DIRECT` in requests of 4 KiB, 64 KiB, 1 MiB and 8 MiB from a file of up to 256 MiB. |
+| `disk_filesystem` | string or null | File system of the directory of the disk test. |
+| `core_kinds` | array of `{cpus, l1d_bytes, l2_bytes, max_freq_mhz}` | Filled only when the logical CPUs are of more than one kind (hybrid CPUs). |
 
 ## 7. Unknown values
 
@@ -280,13 +301,11 @@ A machine-readable JSON Schema of format version 0 is in `schema/hardware-profil
 
 These are properties of the current implementation that this document describes as they are, so that consumers can interpret the values correctly. Each is a candidate for the next breaking revision (9.2).
 
-- **B.1 `O_DIRECT` flag value.** The probe uses the literal `0x4000`. That is `O_DIRECT` on x86 and x86-64, but on 32-bit ARM and on arm64 Linux `O_DIRECT` is `0x10000` and `0x4000` is `O_DIRECTORY`. On ARM targets the test therefore most likely reports `o_direct` = false and the storage benchmark fails, giving `0.0` speeds. Not verified on ARM hardware at the time of writing. Fix: use `libc::O_DIRECT`.
-- **B.2 Storage location.** The storage values describe `/tmp`, which is often `tmpfs` (RAM), not the disk the application will use. Five MiB read right after being written can come from the page cache when `O_DIRECT` is not used.
-- **B.3 Base frequency fallback.** Without `base_frequency` (available with `intel_pstate`), `cpu_base_freq_mhz` holds the minimum frequency, not the base frequency.
-- **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only CPU 0 and cache indices 0 to 3 are read, so a fourth level or per-cluster differences (big.LITTLE) are not represented. The unit tests in `schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
-- **B.5 Latency names.** `latency_ns_l1` and the others measured 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes were, in probes built before 2026-12-22; on a CPU with a 512 KiB L2 and no L3, `latency_ns_l3` was main memory. The probe binaries that the server hands out are older than this correction until they are rebuilt.
-- **B.6 Privacy.** `kernel_version` is the full first line of `/proc/version`, which includes the kernel builder's user and host name and the compiler version. It is sent to the server.
-- **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. For the DRM fallback the first `cardN` is used.
+- **B.1 to B.3 (fixed 2026-12-22).** Probes built before used the x86 number of `O_DIRECT` on ARM, tested `/tmp` (often RAM), and reported the minimum frequency as the base frequency. Profiles of such probes may still arrive.
+- **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only one CPU is described; differences between kinds of core are in `probe.core_kinds`. The unit tests in `schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
+- **B.5 Latency names.** `latency_ns_l1` and the others measured 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes were, in probes built before 2026-12-22.
+- **B.6 Privacy (fixed 2026-12-22).** Older probes send the whole first line of `/proc/version`, with the kernel builder's user and host name.
+- **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. 
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.
 - **B.9 Flags across architectures.** The same capability has different names on x86 and ARM, and some ARM kernels list features per CPU differently; rules that test `flags` must name the architecture's own spelling.
 - **B.10 Extended GPU members are required.** The reference Rust types require every non-`Option` GPU device member (6.4), so a profile written to the older, shorter device layout (only `name`, `vram_bytes`, `pcie_info`) is rejected by the server. The JSON Schema (`schema/hardware-profile.v0.schema.json`) lists the same members as required (`driver_name`, `driver_info` and `pcie_info` optional) and describes `browser`; a real probe output validates against it.
@@ -300,3 +319,4 @@ These are properties of the current implementation that this document describes 
 | 2026-12-18 | (this revision) | Extended GPU device members (6.4), `browser` member (6.6), `vram_bytes` is the largest device-local heap, PCIe lookup by vendor and device id. |
 | 2026-12-21 | (this revision) | Additive: optional structured `cpu.caches` (6.1.1), no version change. |
 | 2026-12-22 | (this revision) | Consumers accept GPU devices of older probes: only `name` is required (6.4), no version change. |
+| 2026-12-22 | (this revision) | Additive: optional `probe` object (6.7), no version change. Corrections of wrong values (same names, types and units): `io_uring`, `o_direct` and speeds, `kernel_version`, `cpu_base_freq_mhz`, `bandwidth_mbs` buffer, DRM fallback ids, caches of old x86 CPUs, memory limits of containers (6.1 to 6.4, B). |
