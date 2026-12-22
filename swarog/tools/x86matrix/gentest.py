@@ -480,7 +480,7 @@ def main():
         for row in rows.values():
             count[row["r"]] = count.get(row["r"], 0) + 1
         print("%s: %s" % (rung, " ".join("%s=%d" % kv for kv in sorted(count.items()))))
-        known = common.load(a.known)["mismatches"] if a.known else {}
+        known = common.load(a.known)["mismatches"] if a.known and os.path.exists(a.known) else {}
         bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash")}
         expected = {n for n, k in known.items() if rung in k["rungs"]}
         for n in sorted(bad):

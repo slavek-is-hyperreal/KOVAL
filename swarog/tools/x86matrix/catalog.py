@@ -152,7 +152,8 @@ def compile_one(clang, pch, line, m32=False):
                     "-o", "/dev/null", "-x", "c", "-"], input=line + "\n")
     if not r.returncode:
         return []
-    msgs = [m.group(1) for m in re.finditer(r"^<stdin>:\d+:\d+: (?:fatal )?error: (.*)$", r.stderr, re.M)]
+    # one wrapper per translation unit: every error is about it, wherever clang points
+    msgs = [m.group(1) for m in re.finditer(r"^(?:[^:\n]+:\d+:\d+: )?(?:fatal )?error: (.*)$", r.stderr, re.M)]
     if not msgs:
         sys.exit("unattributed compile error: %s\n%s" % (r.stderr[:1000], line))
     return msgs
@@ -286,7 +287,7 @@ def symbol(i):
 
 
 def callees(clang, work, entries, names):
-    """{name: sorted llvm.x86.* callees} from the front-end IR, {name: reason} of failures."""
+    """{name: sorted llvm.x86.* callees} from the front-end IR of one translation unit."""
     src = os.path.join(work, "ir.c")
     with open(src, "w") as f:
         f.write(common.PRELUDE)
@@ -294,19 +295,9 @@ def callees(clang, work, entries, names):
             e = entries[n]
             f.write(common.wrapper(symbol(i), e, e.get("imms", [[]])[0]) + "\n")
     ir = os.path.join(work, "ir.ll")
-    r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", *common.FRONT,
-                    src, "-o", ir])
-    failed = {}
-    errs, other = common.errors_by_line(r.stderr, "ir.c")
+    r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", *common.FRONT, src, "-o", ir])
     if r.returncode:
-        if other:
-            sys.exit("front end: %s" % other[:5])
-        for line, msgs in errs.items():
-            failed[names[line - common.PRELUDE.count("\n") - 1]] = msgs[0]
-        keep = [n for n in names if n not in failed]
-        res, more = callees(clang, work, entries, keep)
-        more.update(failed)
-        return res, more
+        sys.exit("front end: %s" % r.stderr[:2000])
     with open(ir) as f:
         text = f.read()
     # calls of the inlined intrinsic functions are followed through the static functions
@@ -324,7 +315,7 @@ def callees(clang, work, entries, names):
                 elif c.startswith(("llvm.x86.", "llvm.fma", "llvm.pdep", "llvm.pext")):
                     x86.add(c)
         out[n] = sorted(x86)
-    return out, failed
+    return out
 
 
 def value_wrapper(symbol, e, imms):
@@ -413,11 +404,25 @@ def main():
         entries.pop(n)
     print("immediates done, failed: %d" % len(bad), flush=True)
     names = sorted(entries)
-    x86, bad = callees(clang, a.work, entries, names)
-    for n, why in bad.items():
-        dropped[n] = why
-        entries.pop(n)
+    pch = precompiled(clang, a.work)
+
+    def check(n):
+        e = entries[n]
+        for _ in range(8):
+            msgs = compile_one(clang, pch, common.wrapper("w", e, e.get("imms", [[]])[0]))
+            if not msgs or not adjust(e, msgs):
+                return msgs[0] if msgs else None
+        return "does not converge"
+
+    with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
+        for n, why in zip(names, list(pool.map(check, names))):
+            if why:
+                dropped[n] = why
+                entries.pop(n)
     names = sorted(entries)
+    x86 = {}
+    for i in range(0, len(names), 500):
+        x86.update(callees(clang, a.work, entries, names[i:i + 500]))
     pch32 = precompiled(clang, a.work, m32=True)
     with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
         res = list(pool.map(lambda n: compile_one(clang, pch32, common.wrapper(

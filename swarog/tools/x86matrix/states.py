@@ -124,7 +124,7 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail):
         shutil.rmtree(report, ignore_errors=True)
         os.makedirs(report)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
-        r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=swarog-lower",
+        r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=always-inline,swarog-lower",
                         "-swarog-target-cpu=" + cpu, "-swarog-report=" + report, cur, "-o", out], env=env)
         if not r.returncode:
             break

@@ -99,6 +99,9 @@ foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp help
 endforeach()
 # the support matrix is checked against the results of the equivalence groups
 set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;swarog-bmi;swarog-crypto;swarog-fp")
+# stage 5: the full x86 matrix and the generated intrinsic tests (docs/stage5-generator.md)
+add_test(NAME swarog-x86
+         COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} ${CMAKE_CURRENT_SOURCE_DIR}/test/x86-tests.sh)
 add_test(NAME swarog-rules
          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_rules.py)
 add_test(NAME swarog-mutation

@@ -267,6 +267,10 @@ def render_doc(inv, data):
                     row.append("%d/%d%s" % (ok, total, " (%s)" % ", ".join(detail) if detail else ""))
             rows.append(row)
         out += table(["features", "intrinsics", *shown], rows)
+        rust = common.load(path("rust-names.json"))
+        same = sum(1 for n in cat["intrinsics"] if n in rust["names"])
+        out += ["Rust: `core::arch` of rustc %s has a function of the same name for %d of the %d intrinsics "
+                "(names only; not tested here)." % (rust["rustc"], same, len(cat["intrinsics"])), ""]
         rows_i, reasons, unknown = instruction_rows(inv, cat, states)
         out += ["## LLVM %d: instructions by XED extension" % major, "",
                 "Cells: native/through intrinsics/**missing** where \"missing\" is: some intrinsic selects the",
@@ -354,8 +358,25 @@ def instructions_json(inv, major, cat, states):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["render", "verify"])
+    ap.add_argument("command", choices=["render", "verify", "collect"])
+    ap.add_argument("results", nargs="*", help="collect: --result files of gentest.py")
+    ap.add_argument("--llvm", type=int)
+    ap.add_argument("--note", default="")
     a = ap.parse_args()
+    if a.command == "collect":
+        rungs = {}
+        for p in a.results:
+            for rung, rows in common.load(p).items():
+                rungs.setdefault(rung, {}).update(
+                    {n: {k: v for k, v in row.items() if k not in ("tag", "index")} for n, row in rows.items()})
+        obj = {"format": "swarog-x86-tested", "version": 0, "llvm": a.llvm, "note": a.note}
+        out = ["{"] + [" %s: %s," % (json.dumps(k), json.dumps(v)) for k, v in obj.items()] + [' "rungs": {']
+        out.append(",\n".join("  %s: {\n%s\n  }" % (json.dumps(r), ",\n".join(
+            "   %s: %s" % (json.dumps(n), json.dumps(v, separators=(",", ":"), sort_keys=True))
+            for n, v in sorted(rows.items()))) for r, rows in rungs.items()))
+        with open(path("tested-llvm%d.json" % a.llvm), "w") as f:
+            f.write("\n".join(out) + "\n }\n}\n")
+        return
     inv, data = load_all()
     files = {DOC: render_doc(inv, data)}
     for m, (cat, states) in data.items():
