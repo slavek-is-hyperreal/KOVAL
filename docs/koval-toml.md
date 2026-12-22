@@ -321,7 +321,7 @@ has, and returns that build if it is clean.
 [swarog]
 enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
-allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "aes-table", "fma-unfused"
+allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"
 ```
 
 - **Default.** A `[swarog]` table without `enable` means `"auto"`. Without any
@@ -343,7 +343,7 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
 - SWARog cannot be applied when a C/C++ project sets `CC`/`CXX` itself, for PGO
   jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
   `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when
-  the pass refuses an intrinsic (no lowering, `RDRAND`, an opt-in not given).
+  the pass refuses an intrinsic (no lowering, `RDSEED` or another opt-in not given).
 - A Rust project cannot replace the compiler in a SWARog build: `build.rustc`,
   `build.rustc-wrapper` and `build.rustc-workspace-wrapper` in
   `.cargo/config.toml` have no effect. `-Z` options in
