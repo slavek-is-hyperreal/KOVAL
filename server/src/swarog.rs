@@ -504,7 +504,7 @@ impl Plan {
     /// Text for the cache key: everything that decides what this job builds.
     pub fn cache_string(&self) -> String {
         format!(
-            "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};plugin={}",
+            "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};guards={};plugin={}",
             self.policy.enable,
             self.policy.allow,
             self.policy.on_violation,
@@ -512,6 +512,7 @@ impl Plan {
             self.scan,
             self.features,
             self.compiler_overridden,
+            crate::isaguard::POLICY_VERSION,
             self.plugin.as_ref().map(|p| p.cache_string()).unwrap_or_else(|| "none".to_string())
         )
     }
@@ -595,6 +596,11 @@ pub struct Violation {
     pub needs: Vec<String>,
     /// Nearest preceding function symbol, when the binary has a symbol table.
     pub function: Option<String>,
+    /// `unguarded` or `unknown`, and why, once the guard analysis ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Result of scanning one file.
@@ -733,6 +739,11 @@ fn elf_sections(b: &[u8]) -> Option<ElfInfo> {
     Some((bitness, secs, syms))
 }
 
+/// An ELF header that says x86 (32-bit) or x86-64.
+fn is_x86_elf(b: &[u8]) -> bool {
+    b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!((b[4], rd16(b, 18, b[5] == 1)), (2, Some(62)) | (1, Some(3)))
+}
+
 /// Scans one file against the target's probe flags. `Ok(None)` when it is
 /// not an x86 ELF file (scripts, data).
 pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
@@ -743,6 +754,10 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", path.display(), e))?;
     let Some((bitness, secs, syms)) = elf_sections(&bytes) else {
+        // An x86 ELF file that cannot be read must not pass as "not code".
+        if is_x86_elf(&bytes) {
+            return Err(format!("{}: a malformed x86 ELF file cannot be scanned", path.display()));
+        }
         return Ok(None);
     };
     let has = |names: &[&str]| names.iter().any(|n| profile_flags.iter().any(|f| f == n));
@@ -792,7 +807,7 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
                 let ip = ins.ip();
                 let idx = syms.partition_point(|(a, _)| *a <= ip);
                 let function = if idx > 0 { Some(syms[idx - 1].1.clone()) } else { None };
-                r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function });
+                r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
             }
         }
     }
@@ -882,7 +897,7 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
                 continue;
             }
             let Some(e) = matching.iter().find(|e| key.split('+').any(|f| e.features.iter().any(|x| x == f))) else { continue };
-            match out.iter_mut().find(|a| a.file == r.file && a.pattern == e.file) {
+            match out.iter_mut().find(|a| a.file == r.file && a.pattern == e.file && a.features == e.features) {
                 Some(a) => a.instructions += n,
                 None => out.push(AppliedException {
                     file: r.file.clone(),
@@ -898,6 +913,44 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
     out
 }
 
+/// Whether `e` takes part in accepting anything in `scans`: a finding of a file
+/// it matches, covered by all matching entries together, needs one of its
+/// features. (Not read from `applied_exceptions`, which credits each finding to
+/// one entry only.)
+fn exception_used(e: &Exception, exceptions: &[Exception], scans: &[ScanResult]) -> bool {
+    scans.iter().filter(|r| glob_match(&e.file, &r.file)).any(|r| {
+        let allowed: BTreeSet<&str> = exceptions
+            .iter()
+            .filter(|x| glob_match(&x.file, &r.file))
+            .flat_map(|x| x.features.iter().map(|f| f.as_str()))
+            .collect();
+        r.by_needs.keys().any(|k| needs_covered(k, &allowed) && k.split('+').any(|f| e.features.iter().any(|x| x == f)))
+    })
+}
+
+/// Warnings about `[[swarog.exception]]` itself: it is deprecated (CPUID
+/// guards are proven now), and an entry that accepts nothing here is named.
+/// `scans`: the findings that are left after the guard proofs.
+pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec<String> {
+    if exceptions.is_empty() {
+        return Vec::new();
+    }
+    let mut w = vec![format!(
+        "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
+         is accepted without it. It is still honoured for code that cannot be proven; {} of {} entries accepted something in this build.",
+        exceptions.iter().filter(|e| exception_used(e, exceptions, scans)).count(),
+        exceptions.len()
+    )];
+    for e in exceptions.iter().filter(|e| !exception_used(e, exceptions, scans)) {
+        w.push(format!(
+            "[[swarog.exception]] {:?} (features {}) is not needed for this target and build; remove it if no other target needs it",
+            e.file,
+            e.features.join("+")
+        ));
+    }
+    w
+}
+
 /// Short text of the violations for an error message (first 5 per file).
 pub fn violations_text(scans: &[ScanResult]) -> String {
     let mut s = String::new();
@@ -906,12 +959,17 @@ pub fn violations_text(scans: &[ScanResult]) -> String {
         s.push_str(&format!("{}: {} of {} instructions outside the target ({})\n", r.file, r.outside, r.instructions, mn.join(", ")));
         for v in r.violations.iter().take(5) {
             s.push_str(&format!(
-                "  {} {} needs {} in {}\n",
+                "  {} {} needs {} in {}",
                 v.address,
                 v.instruction,
                 v.needs.join("+"),
                 v.function.as_deref().unwrap_or("?")
             ));
+            match (v.guard.as_deref(), v.reason.as_deref()) {
+                (Some("unguarded"), Some(why)) => s.push_str(&format!(": UNGUARDED ({})\n", why)),
+                (Some(state), Some(why)) => s.push_str(&format!(": guard {} ({})\n", state.to_ascii_uppercase(), why)),
+                _ => s.push('\n'),
+            }
         }
     }
     s
@@ -1058,6 +1116,11 @@ pub struct Metadata {
     /// Findings of the scan accepted by `[[swarog.exception]]`, with the
     /// exception's reason and until.
     pub exceptions: Vec<AppliedException>,
+    /// Instructions of the scan accepted because every path to them passes a
+    /// CPUID test of the features they need (`isaguard`).
+    pub guarded: Vec<crate::isaguard::GuardedFile>,
+    /// Instructions not proven guarded, per file (before exceptions).
+    pub unproven: Vec<crate::isaguard::UnprovenFile>,
     pub warnings: Vec<String>,
 }
 
@@ -1281,19 +1344,51 @@ mod tests {
     }
 
     #[test]
-    fn scan_ignores_non_elf_and_truncated_files() {
+    fn scan_ignores_non_elf_files_and_refuses_broken_x86_ones() {
         let d = std::env::temp_dir().join(format!("koval_scan_{}", uuid::Uuid::new_v4()));
         std::fs::write(&d, b"#!/bin/sh\necho hi\n").unwrap();
         assert!(scan_elf(&d, &[]).unwrap().is_none());
         let mut e = elf_with_code(VPADDD_YMM);
-        e.truncate(80); // section headers gone
+        e.truncate(80); // section headers gone: must not pass as "not code"
         std::fs::write(&d, &e).unwrap();
-        assert!(scan_elf(&d, &[]).unwrap().is_none());
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
         let mut e = elf_with_code(VPADDD_YMM);
         e[18] = 183; // aarch64
         std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap().is_none());
         std::fs::remove_file(&d).ok();
+    }
+
+    #[test]
+    fn stale_exceptions_are_named_and_used_ones_are_not() {
+        let entry = |features: &[&str]| Exception {
+            file: "p*".to_string(),
+            features: features.iter().map(|f| f.to_string()).collect(),
+            reason: "r".to_string(),
+            until: "roadmap".to_string(),
+        };
+        let scan = |needs: &[&str]| {
+            vec![ScanResult {
+                file: "prog".to_string(),
+                outside: needs.len() as u64,
+                by_needs: needs.iter().map(|k| (k.to_string(), 1)).collect(),
+                ..Default::default()
+            }]
+        };
+        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<String> {
+            exception_warnings(e, s).into_iter().filter(|w| w.contains("not needed")).collect()
+        };
+        let two = [entry(&["lzcnt"]), entry(&["avx2"])];
+        // Same glob, both used: nothing to remove, and each gets its record.
+        assert!(stale(&two, &scan(&["lzcnt", "avx2"])).is_empty());
+        assert_eq!(applied_exceptions(&scan(&["lzcnt", "avx2"]), &two).len(), 2);
+        // One used: only the other is named.
+        let w = stale(&two, &scan(&["avx2"]));
+        assert!(w.len() == 1 && w[0].contains("lzcnt"), "{:?}", w);
+        // One finding that needs both entries together.
+        assert!(stale(&[entry(&["avx2"]), entry(&["fma"])], &scan(&["avx2+fma"])).is_empty());
+        // Half a cover accepts nothing.
+        assert_eq!(stale(&[entry(&["avx2"])], &scan(&["avx2+fma"])).len(), 1);
     }
 
     #[test]
@@ -1457,7 +1552,7 @@ mod tests {
             r.outside += 1;
             *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
-                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None });
+                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None });
             }
         }
         r.outside += 1;

@@ -72,8 +72,30 @@ make)
     cd "$SRC"
     MAKEVARS=()
     [ "${KOVAL_SWAROG:-}" = 1 ] && MAKEVARS=("CC=$CC" "CXX=$CXX")
+    # Koval's own link flags (rules, link layer, PGO) must reach the link even
+    # when the Makefile assigns LDFLAGS, so they are given on the command line.
+    # That replaces the Makefile's value, so the value is read first (with no
+    # LDFLAGS in the environment) and kept in front of Koval's flags.
+    if [ -n "${KOVAL_LDFLAGS:-}" ]; then
+        P=/run/in/.koval-ldflags
+        rm -f "$P".origin "$P".flavor "$P".value
+        ldflags=${KOVAL_LDFLAGS//\$/\$\$}
+        # Single quotes: the functions are make's, not the shell's.
+        probe='koval-ldflags-probe: ; @: $(file >'$P'.origin,$(origin LDFLAGS))$(file >'$P'.flavor,$(flavor LDFLAGS))$(file >'$P'.value,$(value LDFLAGS))'
+        if env -u LDFLAGS make -s --no-print-directory "${MAKEVARS[@]}" --eval="$probe" koval-ldflags-probe >/dev/null && [ -f "$P".value ]; then
+            project=$(<"$P".value)
+            project=${project//$'\n'/ }
+            # A simple (:=) value is already expanded: keep its dollar signs.
+            [ "$(<"$P".flavor)" = simple ] && project=${project//\$/\$\$}
+            # `override LDFLAGS += ...` appends to the command line by itself.
+            [ "$(<"$P".origin)" = override ] && project=
+            MAKEVARS+=("LDFLAGS=${project:+$project }$ldflags")
+        else
+            echo "koval: warning: cannot read the Makefile's LDFLAGS; Koval's link flags are only in the environment"
+        fi
+    fi
     make -j "$JOBS" "${MAKEVARS[@]}"
-    if make -n install >/dev/null 2>&1; then
+    if make -n install "${MAKEVARS[@]}" >/dev/null 2>&1; then
         make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX" "${MAKEVARS[@]}"
     else
         # No install target: take executables the build just produced in the root.

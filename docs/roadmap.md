@@ -137,7 +137,8 @@ The current version of each decision; the date is when it was last changed.
   (`KV-B0004`). The exception exists because the scan cannot see CPUID
   guards (for example the `lzcnt` in bitnet.cpp's miniaudio); it should
   disappear when Binary insight item 1 marks sites `guarded`.
-
+- **Guard detection replaces the exception** (2026-12-21): the scan uses the
+  doctor's proofs; `[[swarog.exception]]` is deprecated (see SWARog integration).
 - Hard lowerings may be written as Rust `no_std` helpers shipped as LLVM
   bitcode (one build per LLVM major with the Rust release on that major),
   bit-exact with the processor per Intel's documentation, or per the
@@ -177,7 +178,7 @@ The current version of each decision; the date is when it was last changed.
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
 
-Status (2026-12-19, merged into dev, not deployed): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
+Status (merged into dev 2026-12-19; deployed 2026-12-21, commit 80aa32d): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
 
 ### Build identity note in binaries (`.note.koval`)
 
@@ -236,8 +237,8 @@ provenance records.
   rate-limited in the guest (about 32 KiB/s); the stored log stays the
   reference. Needs the new `koval-jail` installed (it passes the console
   through); with the old helper the stream shows status changes and the
-  stored log at the end. Not yet run through the jailer on the
-  deployment host.
+  stored log at the end. The server code is in the deployed commit 80aa32d;
+  not yet run through the jailer on the deployment host.
 - **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
   `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
   jobs). Stopping a running VM also needs the new `koval-jail`.
@@ -268,7 +269,7 @@ feeding PGO and BOLT-style code layout (Pettis–Hansen).
 
 ### SWARog integration
 
-Exceptions (`[[swarog.exception]]`, 2026-12-18): until `swarog doctor` can tell a CPUID-guarded site from an unguarded one (Binary insight item 1), a project can accept named, reasoned, expiring exceptions to the host ISA scan. They are a stopgap: when guard detection lands, the scan should use it and the exceptions should be removed.
+Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (ifunc resolvers and `target_clones`, dispatch tables, flags in heap objects or exported variables, 32-bit code). It can be removed when those have another answer; the first candidate is proving what an ifunc resolver tests.
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
@@ -280,8 +281,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    code are gone. Only the `ir` layer exists; signing and the per-rule
    provenance record follow on the same format.
 4. **Rust integration** (route decided 2026-12-18). The "now" part is
-   **implemented (2026-12-19), not deployed**: it needs the new Rust
-   guest image. Design, limits and results: `swarog/docs/koval-integration.md`,
+   **implemented (2026-12-19), merged**: the server code is in the deployed
+   commit 80aa32d; it needs the new Rust guest image (whether that is installed
+   is not recorded here). Design, limits and results: `swarog/docs/koval-integration.md`,
    section 8.
    - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
@@ -301,8 +303,8 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
      start), and running at link time it would see optimised IR the tests do
      not cover. Revisit after SWARog gains an LTO registration with tests.
    - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
-     (RustCrypto `cpufeatures`), handled with the ISA exceptions (reason and
-     expiry) until `swarog doctor` recognises CPUID guards.
+     (RustCrypto `cpufeatures`): the scan accepts it when the guard is proven;
+     an intrinsic the pass cannot lower still fails a SWARog build.
 5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
 6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5. Ivy Bridge class targets are already covered by stages 1 to 4.
    **Stage 5 is the full x86 compatibility matrix** (owner, 2026-12-21): every x86 instruction set
@@ -372,7 +374,7 @@ Stages:
    full test suite passes on LLVM 18, 19 and 23. Signing and the
    per-rule provenance record follow on the same format.
 2. **Link layer** with the differential sandbox test: the first SWARog Ext
-   rules. **Done (2026-12-20, merged 2026-12-21):** link
+   rules. **Done (2026-12-20, merged 2026-12-21, not deployed):** link
    rules in the same format and tool (`swarog/docs/rules.md`, "Layer link"),
    `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
    replacement built in the VM, the oracle (driver kind `cmp3`) run in the
@@ -389,7 +391,9 @@ Stages:
    others; a failing oracle stops the job before the build; rules supplied by
    projects only after rule files are signed; Makefile projects also get
    `make LDFLAGS=...` on the command line, as `CC` already is; new driver kinds
-   only for a concrete case (first candidate: the BitNet hot kernel).
+   only for a concrete case (first candidate: the BitNet hot kernel). The early
+   stop and the `LDFLAGS` delivery are implemented (2026-12-22, in dev, not
+   deployed).
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
@@ -559,15 +563,15 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    a `guarded` site itself, and the exceptions (each with an `until` naming
    this item) should be removed. Also as
    `koval doctor <binary>` with the machine's hardware profile as target.
-   Status (2026-12-19): MVP implemented, in review: binaries and their
-   library closure, rule classes, guard detection level 1 (ifunc only),
-   JSON schema 1 (`docs/swarog-doctor.md`). 2026-12-20: guard detection level
-   2 (CPUID tests proven by data flow, x86-64), in review. Not yet: core
-   files, source/IR, the SDE run, `koval doctor`, and the host scan using the
-   guard states.
-   2026-12-21: first step of item 8, the GitHub Action `action/doctor` (composite,
-   `min-cpu` and `fail-on`, job summary), tested by `.github/workflows/doctor-action.yml`;
-   not yet run on GitHub, not yet published under a tag.
+   Status: MVP merged into dev (2026-12-19): binaries and their library
+   closure, rule classes, guard detection level 1 (ifunc only), JSON schema 1
+   (`docs/swarog-doctor.md`). Guard detection level 2 (CPUID tests proven by
+   data flow, x86-64) merged into dev (8d3ea62, not deployed). The host scan
+   accepts level-2 proofs (2026-12-22, in dev, not deployed). Not yet: proofs
+   for ifunc resolvers, core files, source/IR, the SDE run, `koval doctor`.
+   First step of item 8: the GitHub Action `action/doctor` (composite, `min-cpu`
+   and `fail-on`, job summary) is merged into dev, not released; its workflow
+   `.github/workflows/doctor-action.yml` has not run on GitHub.
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
    instances), `calls` and `inlined_into` edges, stored as shards per compile
@@ -624,8 +628,9 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    first). KOVAL itself as a service called from Actions comes with a public
    server; GitHub's standard Linux runners expose `/dev/kvm` (checked in our
    CI, 2026-12-20).
-   Status (2026-12-21): the doctor Action is written (`action/doctor`) and
-   tested by hand; its GitHub workflow has not run yet. SWARog Action: not started.
+   Status (2026-12-21): the doctor Action is merged into dev (`action/doctor`),
+   not released, and tested by hand; its GitHub workflow has not run yet. SWARog
+   Action: not started.
 
 
 Additions (2026-12-18):

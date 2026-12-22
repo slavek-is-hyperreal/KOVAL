@@ -119,7 +119,9 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 ## 3. Flags and the target
 
 - **Make.** For plain Makefiles the guest also passes `CC=...` and `CXX=...` on make's
-  command line, where they override a Makefile's own `CC = gcc`. CMake and autotools
+  command line, where they override a Makefile's own `CC = gcc`. Koval's link
+  flags go there too, as `LDFLAGS` after the Makefile's own value
+  (`docs/koval-toml.md`). CMake and autotools
   read `CC`/`CXX` from the environment at configure time.
 - **Guest environment of a SWARog build:**
   - `KOVAL_SWAROG=1`.
@@ -376,18 +378,22 @@ SWARog. What that means:
   when they are used, but then the scan reports them and a SWARog rebuild cannot remove
   them:
   - A program that calls `f32::mul_add` or `f64::mul_add` on a target without FMA gets
-    `vfmadd213ss`, `vfmaddss` and so on in `fmaf_with_fma` and its siblings. It
-    needs an exception for `fma` and `fma4`.
+    `vfmadd213ss`, `vfmaddss` and so on in `fmaf_with_fma` and its siblings. The
+    scan proves the guard of the FMA versions but not of the FMA4 ones (they are
+    chosen through a function pointer), so it still needs an exception for `fma4`.
   - A program that uses `is_x86_feature_detected!` on a CPU without XSAVE (before Sandy
-    Bridge) gets one `xgetbv`. It needs an exception for `xsave`.
+    Bridge) gets one `xgetbv`. Its guard is proven; nothing is needed.
 - A rebuild of `std` with the plugin (`-Z build-std`) is not used: it needs the library
   sources and more unstable flags, and gains nothing for x86-64 targets.
 
 ### 8.6 Code behind `is_x86_feature_detected!`
 
-Neither the scan nor the pass recognises a CPUID check today. This is why a Rust project
-without a `[swarog]` table is only warned (`"scan"`); the rest of this section applies to
+The pass does not recognise a CPUID check; the scan does, when it can prove it
+(`swarog doctor` guard level 2, `docs/swarog-doctor.md`, section "The server's
+host scan"). A Rust project without a `[swarog]` table is still only warned
+(`"scan"`, owner decision 2026-12-19); the rest of this section applies to
 projects that choose `"auto"` or `true`.
+
 
 - **Intrinsics with a lowering** (for example AVX2 in `memchr`) are lowered. The check
   still asks the real CPU, so the lowered branch is simply never taken.
@@ -396,12 +402,11 @@ projects that choose `"auto"` or `true`.
   fails with `KV-B0003`; under `auto` with `KV-B0002`, which quotes the refusal. This
   affects crates with an AVX-512 path, and on targets without XSAVE everything that uses
   RustCrypto's `cpufeatures`.
-- **Today's answer is `[[swarog.exception]]`** under `enable = "auto"`: it names the
-  binary and the features, with a reason and an expiry. The plain build is then accepted
-  and not rebuilt. An exception applies to the scan only. It does not stop the pass from
-  refusing an intrinsic, so it does not help with `enable = true`.
-- The exceptions go away when `swarog doctor` recognises CPUID guards (roadmap, Binary
-  insight item 1).
+- **A proven guard needs nothing** under `enable = "auto"`: the plain build is
+  accepted and not rebuilt. What cannot be proven needs
+  `[[swarog.exception]]` (deprecated, `docs/koval-toml.md`). Neither stops the
+  pass from refusing an intrinsic, so under `enable = true` such code still
+  fails.
 
 ### 8.7 Other limits
 
@@ -463,8 +468,11 @@ target directories are byte-identical.
   CPUID-guarded code is accepted per file with `[[swarog.exception]]`, which needs a
   `reason` and an `until` (a date or a roadmap item, here "swarog doctor guard
   detection, Binary insight item 1"); see `docs/koval-toml.md`.
+- **Superseded (2026-12-21): guard detection replaces the exception.** The scan
+  accepts proven CPUID guards; `[[swarog.exception]]` is deprecated and kept for
+  what cannot be proven.
 - **Decided (2026-12-19): Rust projects without a `[swarog]` table get `enable = "scan"`**
-  (warnings only). Same-as-C/C++ would have failed or rebuilt crates whose fast paths sit
+  (warnings only; proven guards are no longer warned about since 2026-12-22). Same-as-C/C++ would have failed or rebuilt crates whose fast paths sit
   behind `is_x86_feature_detected!` and which work today. To be revisited when the scan
   recognises CPUID guards.
 - PGO jobs under `auto` are not rebuilt with SWARog.

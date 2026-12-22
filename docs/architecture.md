@@ -115,7 +115,7 @@ After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-si
 - Under `[swarog] enable = "auto"` (the default), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
-- A project may name CPUID-guarded code that the scan cannot recognise with `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`). Covered findings become warnings in the metadata; anything else stays an error, and an expired date fails with `KV-B0004`. This is a stopgap until `swarog doctor` recognises guards (roadmap, Binary insight for people and agents, item 1).
+- Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
 
 Rust builds go through the same policy and scan; there a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`swarog/rustc-wrapper`, built by `deploy/images/build-rust-image.sh`).
 

@@ -418,7 +418,7 @@ fn advise(
                 opt_in_keys: Vec::new(),
                 reasons: Vec::new(),
                 text: format!(
-                    "if these instructions in {} run only after a CPUID check, Koval's host scan needs a [[swarog.exception]] (file = \"{}\", features = [{}], reason, until) until guard detection recognises the guard; confirm with a run under Intel SDE emulating {}",
+                    "Koval's host scan accepts a CPUID guard only when it can be proven, and these in {} are not. If they do run only after a CPUID check, the build needs a [[swarog.exception]] (deprecated; file = \"{}\", features = [{}], reason, until); confirm with a run under Intel SDE emulating {}",
                     name,
                     exception_glob(&f.node),
                     feats.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", "),

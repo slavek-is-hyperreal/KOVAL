@@ -38,6 +38,9 @@ pub const CODE_NOT_REDIRECTED: &str = "KV-B0010";
 pub const RESULTS_DIR: &str = ".koval-ext";
 /// Guest directory of the compiled replacements.
 pub const GUEST_OBJ_DIR: &str = "/run/in/koval-ext";
+/// Guest exit status of `guest-ext-link.sh prepare` when an oracle did not
+/// pass: the build is not started.
+pub const ORACLE_EXIT: i32 = 6;
 /// Extra seconds for the VM run (compiling and running the oracles).
 pub const EXTRA_TIMEOUT_SECS: u64 = 300;
 
@@ -403,12 +406,22 @@ impl Plan {
             if let Some(o) = &r.oracle {
                 files.push((format!("xl-{}-oracle.c", i), o.source.text.clone().into_bytes()));
                 for c in &o.checks {
-                    checks.extend([i.to_string(), c.symbol.clone(), o.driver.clone()]);
+                    let mode = match c.compare {
+                        Compare::Exact => "exact",
+                        Compare::Sign => "sign",
+                        Compare::Zero => "zero",
+                    };
+                    checks.extend([i.to_string(), c.symbol.clone(), o.driver.clone(), mode.to_string()]);
                 }
             }
         }
         if !checks.is_empty() {
-            files.push(("xl-cases-cmp3.bin".to_string(), cmp3_encode(&cmp3_cases())));
+            let cases = cmp3_cases();
+            files.push(("xl-cases-cmp3.bin".to_string(), cmp3_encode(&cases)));
+            // The reference results: the guest stops before the build on a
+            // difference (the server judges the outputs itself as well).
+            let expect: String = cases.iter().map(|c| format!("{}\n", cmp3_reference(c))).collect();
+            files.push(("xl-cases-cmp3.expect".to_string(), expect.into_bytes()));
         }
         let symbols: Vec<String> = self.rules.iter().flat_map(|r| r.symbols.iter().cloned()).collect();
         files.push(("xl-rules".to_string(), nul(idx)));
@@ -612,6 +625,77 @@ fn site_text(s: &Site) -> String {
     format!("{} in {} ({})", s.address, s.function.as_deref().unwrap_or("?"), s.via)
 }
 
+/// The oracle results of rule `i` and the replacement code each driver ran.
+type OracleRun = (Vec<OracleResult>, BTreeMap<String, Vec<u8>>);
+
+/// Judges the oracle outputs of one rule: the driver's output against the
+/// server's reference, and the driver itself. `Err` when a check did not pass.
+fn judge_oracles(i: usize, r: &LinkRule, res: &Path, cases: &[Case], cases_sha: &str) -> Result<OracleRun, String> {
+    let mut results = Vec::new();
+    let mut tested_code: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (o, c) in r.oracle.iter().flat_map(|o| o.checks.iter().map(move |c| (o, c))) {
+        let stem = format!("oracle-{}-{}", i, c.symbol);
+        let status = read_small(&res.join(format!("{}.status", stem)), 64).unwrap_or_default();
+        let (verdict, detail) = if status.trim() != "0" {
+            ("no_verdict".to_string(), Some(format!("the driver did not run to the end (status {:?}); see the job log", status.trim().chars().take(32).collect::<String>())))
+        } else {
+            match read_small(&res.join(format!("{}.txt", stem)), MAX_RESULT_BYTES) {
+                Some(t) => judge_cmp3(cases, c.compare, &t),
+                None => ("no_verdict".to_string(), Some("no results".to_string())),
+            }
+        };
+        // The driver must call the library's function and the replacement.
+        let drv = std::fs::read(res.join(format!("driver-{}-{}", i, c.symbol))).ok();
+        let drv = drv.as_deref().and_then(|b| extlink_sites::analyze_elf(b, &[c.symbol.as_str()]));
+        let (verdict, detail) = match drv {
+            Some(d) if verdict == "pass" => {
+                let s = &d.symbols[0];
+                if !(s.imported && s.original > 0 && s.redirected > 0) {
+                    ("no_verdict".to_string(), Some(format!("the driver does not call both {} of the C library and __wrap_{}", c.symbol, c.symbol)))
+                } else {
+                    tested_code.insert(c.symbol.clone(), d.wrapper_code.get(&c.symbol).cloned().unwrap_or_default());
+                    (verdict, detail)
+                }
+            }
+            None if verdict == "pass" => ("no_verdict".to_string(), Some("the driver program is missing or not an x86-64 ELF file".to_string())),
+            _ => (verdict, detail),
+        };
+        if verdict != "pass" {
+            return Err(format!(
+                "rule {}: the oracle of {} ({:?}, {} cases) {}: {}",
+                r.id,
+                c.symbol,
+                c.compare,
+                cases.len(),
+                if verdict == "mismatch" { "found a difference" } else { "gave no verdict" },
+                detail.unwrap_or_default()
+            ));
+        }
+        results.push(OracleResult { rule: r.id.clone(), symbol: c.symbol.clone(), driver: o.driver.clone(), compare: c.compare, cases: cases.len(), cases_sha256: cases_sha.to_string(), verdict, detail });
+    }
+    Ok((results, tested_code))
+}
+
+/// The job's error when the guest exit status is `ORACLE_EXIT`: names the
+/// function and the first difference. `None` when every oracle passes: a
+/// project's own build can end with the same status, and the job then fails
+/// with its build log as any failed build does.
+pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> Option<String> {
+    let res = out_dir.join(RESULTS_DIR);
+    let cases = cmp3_cases();
+    let cases_sha = sha256_hex(&cmp3_encode(&cases));
+    plan.replacing()
+        .find_map(|(i, r)| judge_oracles(i, r, &res, &cases, &cases_sha).err())
+        .map(|why| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, why))
+}
+
+/// The job's error when a replacement did not compile (the guest says so in
+/// its log before the build starts).
+pub fn replacement_failed(guest_exit: Option<i32>, guest_log: &str) -> Option<String> {
+    let line = guest_log.lines().find(|l| l.starts_with("swarog-ext: the replacement of rule") && l.contains("does not compile"))?;
+    (guest_exit == Some(5)).then(|| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, line.chars().take(200).collect::<String>()))
+}
+
 /// Reads the guest's results from a returned output directory, analyses
 /// the returned binaries and decides. `Err` is the job's error message.
 pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String> {
@@ -655,44 +739,8 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
             sites: 0,
             sites_not_redirected: 0,
         };
-        // Oracle: the driver's output, judged here, and the driver itself.
-        let mut tested_code: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for c in r.oracle.iter().flat_map(|o| o.checks.iter().map(move |c| (o, c))) {
-            let (o, c) = c;
-            let stem = format!("oracle-{}-{}", i, c.symbol);
-            let status = read_small(&res.join(format!("{}.status", stem)), 64).unwrap_or_default();
-            let (verdict, detail) = if status.trim() != "0" {
-                ("no_verdict".to_string(), Some(format!("the driver did not run to the end (status {:?}); see the job log", status.trim())))
-            } else {
-                match read_small(&res.join(format!("{}.txt", stem)), MAX_RESULT_BYTES) {
-                    Some(t) => judge_cmp3(&cases, c.compare, &t),
-                    None => ("no_verdict".to_string(), Some("no results".to_string())),
-                }
-            };
-            // The driver must call the library's function and the replacement.
-            let drv = std::fs::read(res.join(format!("driver-{}-{}", i, c.symbol))).ok();
-            let drv = drv.as_deref().and_then(|b| extlink_sites::analyze_elf(b, &[c.symbol.as_str()]));
-            let (verdict, detail) = match drv {
-                Some(d) if verdict == "pass" => {
-                    let s = &d.symbols[0];
-                    if !(s.imported && s.original > 0 && s.redirected > 0) {
-                        ("no_verdict".to_string(), Some(format!("the driver does not call both {} of the C library and __wrap_{}", c.symbol, c.symbol)))
-                    } else {
-                        tested_code.insert(c.symbol.clone(), d.wrapper_code.get(&c.symbol).cloned().unwrap_or_default());
-                        (verdict, detail)
-                    }
-                }
-                None if verdict == "pass" => ("no_verdict".to_string(), Some("the driver program is missing or not an x86-64 ELF file".to_string())),
-                _ => (verdict, detail),
-            };
-            if verdict != "pass" {
-                return Err(fail(
-                    CODE_ORACLE,
-                    format!("rule {}: the oracle of {} ({:?}, {} cases) {}: {}", r.id, c.symbol, c.compare, cases.len(), if verdict == "mismatch" { "found a difference" } else { "gave no verdict" }, detail.clone().unwrap_or_default()),
-                ));
-            }
-            rr.oracle.push(OracleResult { rule: r.id.clone(), symbol: c.symbol.clone(), driver: o.driver.clone(), compare: c.compare, cases: cases.len(), cases_sha256: cases_sha.clone(), verdict, detail });
-        }
+        let (results, tested_code) = judge_oracles(i, r, &res, &cases, &cases_sha).map_err(|m| fail(CODE_ORACLE, m))?;
+        rr.oracle = results;
         // Sites in the returned binaries.
         for (file, fs) in &binaries {
             let syms: Vec<_> = fs.symbols.iter().filter(|s| r.symbols.contains(&s.symbol)).cloned().collect();
@@ -873,9 +921,9 @@ mod tests {
         assert_eq!(l, ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq", "/run/in/koval-ext/xl-1.o"]);
         let f: BTreeMap<String, Vec<u8>> = pl.ctl_files().into_iter().collect();
         assert_eq!(f["xl-rules"], b"1\0");
-        assert_eq!(f["xl-checks"], b"1\0memcmp\0cmp3\x001\0bcmp\0cmp3\x001\0__memcmpeq\0cmp3\0");
+        assert_eq!(f["xl-checks"], b"1\0memcmp\0cmp3\0sign\x001\0bcmp\0cmp3\0zero\x001\0__memcmpeq\0cmp3\0zero\0");
         assert!(String::from_utf8_lossy(&f["xl-1.c"]).contains("__wrap_memcmp"));
-        assert!(f.contains_key("xl-1-oracle.c") && f.contains_key("xl-cases-cmp3.bin"));
+        assert!(f.contains_key("xl-1-oracle.c") && f.contains_key("xl-cases-cmp3.bin") && f.contains_key("xl-cases-cmp3.expect"));
         assert!(!f.contains_key("xl-0.c"), "a detect rule has no replacement");
         assert!(String::from_utf8_lossy(&f["xl-symbols"]).contains("strcpy\0"));
         // Only detect rules: no flags at all.
@@ -970,9 +1018,17 @@ mod tests {
             let phase = |p: &str| {
                 let o = std::process::Command::new("bash").arg(root.join("x.sh")).arg(p).env("OUT", &out).output().unwrap();
                 eprintln!("[{}] {}: {}", name, p, String::from_utf8_lossy(&o.stdout));
-                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+                o.status.code()
             };
-            phase("prepare");
+            // As the guest command does: a failed prepare ends the job, and
+            // the build below never starts.
+            let st = phase("prepare");
+            if st == Some(ORACLE_EXIT) {
+                let e = stopped_before_build(&pl, &out).expect("a failing oracle");
+                std::fs::remove_dir_all(&root).ok();
+                return Err(e);
+            }
+            assert_eq!(st, Some(0), "{}", name);
             if let Some(s) = swap {
                 std::fs::write(root.join("swap.c"), s).unwrap();
                 let st = std::process::Command::new("cc").args(["-O2", "-fPIC", "-fno-builtin", "-c"]).arg(root.join("swap.c")).arg("-o").arg(obj.join("xl-0.o")).status().unwrap();
@@ -990,13 +1046,38 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(st.success());
-            phase("libs");
+            assert_eq!(phase("libs"), Some(0));
             let r = report_from_outputs(&pl, &out);
             std::fs::remove_dir_all(&root).ok();
             r
         };
         let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
         let r = run("good", &rules(), &toml, true, None).unwrap();
+        // A build that happens to end with the oracle's status, after passing
+        // oracles, is not an oracle failure.
+        {
+            let d = std::env::temp_dir().join(format!("koval_xl_exit6_{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(d.join(RESULTS_DIR)).unwrap();
+            let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), true, None, true).unwrap();
+            let cases = cmp3_cases();
+            let good: String = cases.iter().map(|c| format!("{} {}\n", cmp3_reference(c), cmp3_reference(c))).collect();
+            std::fs::write(d.join("x.c"), "#include <string.h>\nint __wrap_memcmp(const void*,const void*,size_t);int __wrap_bcmp(const void*,const void*,size_t);int __wrap___memcmpeq(const void*,const void*,size_t);\n").unwrap();
+            for c in ["memcmp", "bcmp", "__memcmpeq"] {
+                let src = format!("#include <stddef.h>\nint {c}(const void*,const void*,size_t);int __wrap_{c}(const void*a,const void*b,size_t n){{return 0;}}\nvolatile size_t n=1;int main(void){{return {c}(\"a\",\"b\",n)+__wrap_{c}(\"a\",\"b\",n);}}\n");
+                std::fs::write(d.join("drv.c"), src).unwrap();
+                let st = std::process::Command::new("cc").args(["-fno-builtin", "-o"]).arg(d.join(RESULTS_DIR).join(format!("driver-0-{c}"))).arg(d.join("drv.c")).status().unwrap();
+                assert!(st.success());
+                std::fs::write(d.join(RESULTS_DIR).join(format!("oracle-0-{c}.status")), "0\n").unwrap();
+                std::fs::write(d.join(RESULTS_DIR).join(format!("oracle-0-{c}.txt")), &good).unwrap();
+            }
+            assert_eq!(stopped_before_build(&pl, &d), None);
+            std::fs::write(d.join(RESULTS_DIR).join("oracle-0-bcmp.status"), "134\n").unwrap();
+            assert!(stopped_before_build(&pl, &d).unwrap().contains("oracle of bcmp"));
+            std::fs::remove_dir_all(&d).ok();
+        }
+        assert!(replacement_failed(Some(5), "swarog-ext: the replacement of rule 0 does not compile with gcc\n").unwrap().starts_with(CODE_ORACLE));
+        assert_eq!(replacement_failed(Some(2), "swarog-ext: the replacement of rule 0 does not compile with gcc\n"), None);
+        assert_eq!(replacement_failed(Some(5), "configure: error\n"), None);
         let ct = &r.rules[0];
         assert_eq!(ct.oracle.len(), 3);
         assert!(ct.oracle.iter().all(|o| o.verdict == "pass"), "{:?}", ct.oracle);
@@ -1016,10 +1097,65 @@ mod tests {
         assert_ne!(ct_src, RULE_SOURCES[0].1);
         let broken = load(RULE_FILES, &[("src/ct_memcmp.c", &ct_src), RULE_SOURCES[1]]).unwrap();
         let e = run("broken", &broken, &toml, true, None).unwrap_err();
-        assert!(e.starts_with(CODE_ORACLE) && e.contains("found a difference"), "{}", e);
+        assert!(e.starts_with(CODE_ORACLE) && e.contains("stopped before the build"), "{}", e);
+        assert!(e.contains("oracle of memcmp") && e.contains("found a difference") && e.contains("first difference at Some("), "{}", e);
+        // A replacement that ends the driver early (status 0, too few
+        // results), one that crashes it, and a driver that does not compile.
+        for (name, src, oracle, want) in [
+            ("short", "if (n > 100) exit(0);", "", "results for"),
+            ("crash", "if (n > 100) abort();", "", "did not run to the end"),
+            ("nodriver", "", "#error no driver\n", "did not run to the end (status \"compile-error\")"),
+        ] {
+            let c = format!("#include <stdlib.h>\n{}", RULE_SOURCES[0].1.replace("    uint32_t r = 0, done = 0;", &format!("    {}\n    uint32_t r = 0, done = 0;", src)));
+            let o = format!("{}{}", oracle, RULE_SOURCES[1].1);
+            let rules = load(RULE_FILES, &[("src/ct_memcmp.c", &c), ("oracle/cmp3.c", &o)]).unwrap();
+            let e = run(name, &rules, &toml, true, None).unwrap_err();
+            assert!(e.starts_with(CODE_ORACLE) && e.contains("stopped before the build") && e.contains(want), "{}: {}", name, e);
+        }
         // The build linked other code than the oracle tested.
         let e = run("swapped", &rules(), &toml, true, Some(&ct_src)).unwrap_err();
         assert!(e.starts_with(CODE_ORACLE) && e.contains("is not the code the oracle tested"), "{}", e);
+    }
+
+    /// The guest's comparison (awk) and the server's `judge_cmp3` agree on
+    /// which outputs pass.
+    #[test]
+    fn test_guest_comparison_matches_the_servers() {
+        let script = include_str!("../../deploy/firecracker/guest-ext-link.sh");
+        let function = &script[script.find("agrees() {").unwrap()..script.find("\ncase \"${1:-}\" in").unwrap()];
+        let cases: Vec<Case> = cmp3_cases().into_iter().take(60).collect();
+        let dir = std::env::temp_dir().join(format!("koval_xl_awk_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let expect: String = cases.iter().map(|c| format!("{}\n", cmp3_reference(c))).collect();
+        std::fs::write(dir.join("expect"), expect).unwrap();
+        let outputs = |f: &dyn Fn(i32) -> (i32, i32)| -> String { cases.iter().map(|c| { let (x, y) = f(cmp3_reference(c)); format!("{} {}\n", x, y) }).collect() };
+        let good = outputs(&|r| (r, r));
+        let texts = [
+            good.clone(),
+            outputs(&|r| (r, r.signum())),
+            outputs(&|r| (r.signum(), r)),
+            outputs(&|r| (r, -r)),
+            outputs(&|r| (r, i32::from(r != 0))),
+            outputs(&|r| (r, 0)),
+            outputs(&|r| (0, r)),
+            good.lines().take(59).map(|l| format!("{}\n", l)).collect(),
+            format!("{}0 0\n", good),
+            good.replacen("0 0", "0 0 0", 1),
+            good.replacen("0 0", "0 x", 1),
+            String::new(),
+        ];
+        for (mode, cmp) in [("exact", Compare::Exact), ("sign", Compare::Sign), ("zero", Compare::Zero)] {
+            for (n, text) in texts.iter().enumerate() {
+                std::fs::write(dir.join("out"), text).unwrap();
+                let st = std::process::Command::new("bash")
+                    .args(["-c", &format!("{}\nagrees \"$1\" \"$2\" \"$3\"", function), "x", mode])
+                    .args([dir.join("expect"), dir.join("out")])
+                    .status()
+                    .unwrap();
+                assert_eq!(st.success(), judge_cmp3(&cases, cmp, text).0 == "pass", "{} output {}", mode, n);
+            }
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

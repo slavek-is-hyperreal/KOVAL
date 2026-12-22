@@ -222,22 +222,35 @@ get the atomic's address).
 `doctor/tests/mutations.sh` breaks these rules one at a time and checks that
 the tests notice.
 
-The server's host scan does not use the guard states yet; until it does,
-CPUID-guarded code still needs `[[swarog.exception]]`
-([koval-toml.md](koval-toml.md)).
+### The server's host scan
 
-How the exceptions can be retired (not done in this step): the host scan
-calls `analyze` on each scanned file (it already shares `isa`), counts only
-sites that are not `guarded` as violations, and records the `cpuid_branch`
-evidence of the others in `build_metadata.swarog` where `exceptions` are
-recorded today. `wrong_feature_test` findings stay errors whatever the
-exceptions say. An exception that then covers nothing is reported as stale
-(a warning first, an error once every project has removed its own), and the
-`[[swarog.exception]]` key is removed one release later. Sites that level 2
-cannot prove (dispatch tables, flags in heap objects, exported flags such as
-OpenSSL's) keep needing an exception or an SDE run, so the key is retired
-only for the cases the doctor proves, which must be decided per project with
-the numbers in hand.
+The scan (`[swarog]`, [koval-toml.md](koval-toml.md)) is the authority on
+which instructions the target lacks; for each file that has some, the server
+runs this analysis in a child process (time, memory and output limits) and
+removes from the findings **only the instructions proven by level 2**
+(`evidence.kind = "cpuid_branch"`). Everything else fails the build as before,
+as `unguarded` or `unknown` with the reason. In particular:
+
+- A level 1 (`ifunc`) `guarded` is **not** accepted, because level 1 does not
+  check which feature the resolver tests; the server reports
+  `unknown (ifunc_condition_not_checked)`. This includes `target_clones`.
+  (`swarog doctor` and the GitHub Action still report such sites as
+  `guarded`.)
+- 32-bit files have level 1 only, so nothing in them is accepted.
+- An analysis that fails, times out, crashes, or does not account for exactly
+  the instructions the scan found accepts nothing (`analysis_failed`).
+- `missing_os_check` sites are accepted (the target lacks the CPU feature, so
+  the branch is not taken) and recorded as warnings, as are
+  `wrong_feature_test` findings.
+
+What was accepted is recorded per file in `build_metadata.swarog.guarded`
+(instructions per feature set and the features the tests prove), the rest in
+`build_metadata.swarog.unproven`.
+
+`[[swarog.exception]]` is deprecated but still honoured for what cannot be
+proven: dispatch tables, flags in heap objects, exported flags such as
+OpenSSL's, ifunc resolvers, 32-bit code. It will be removed when those are
+covered or have another answer.
 
 ## Output
 

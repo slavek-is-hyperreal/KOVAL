@@ -221,7 +221,9 @@ no files to a build.
 **How a rule is proven.** The oracle runs in the build VM before the project's
 code: X and Y on the same inputs (for `cmp3` about 3,600 cases), compared by the
 server with its own reference: X must agree with it (else there is no verdict) and
-so must Y (else the rule is wrong and the job fails). After the build the server
+so must Y (else the rule is wrong and the job fails). The guest also compares the
+outputs with the reference results the server sends and stops before the build
+when they do not pass. After the build the server
 disassembles the returned programs (`server/src/extlink_sites.rs`): calls of
 `__wrap_X` (redirected), calls of X through its PLT entry or GOT slot or of a
 definition in the program (not redirected), and compares the bytes of each

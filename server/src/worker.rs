@@ -335,7 +335,8 @@ fn run_job(
             crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
         }
         c_flags.finalize();
-        c_flags_rules = c_flags.cache_string();
+        // The guest script decides how the flags reach the build.
+        c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
     }
 
     // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
@@ -870,6 +871,7 @@ fn add_hardware_json(v: &VmJob, env: &mut HashMap<String, String>, meta_files: &
 /// the target profile, and (`enable = "auto"`) the project is rebuilt once
 /// with SWARog when the plain build contains instructions the target lacks.
 fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -> Result<VmBuilt, String> {
+    use crate::isaguard;
     use crate::swarog::{self, Enable, OnViolation};
     let plan = match v.swarog {
         Some(p) if p.scan => p,
@@ -896,6 +898,8 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         scan_without_swarog: None,
         guest_report: None,
         exceptions: Vec::new(),
+        guarded: Vec::new(),
+        unproven: Vec::new(),
         warnings: Vec::new(),
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
@@ -910,19 +914,23 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             return Err(format!("ISA scan failed: {}", e));
         }
     };
-    // Findings covered by [[swarog.exception]] do not count (they become
-    // warnings below); everything else is judged as before.
+    // What is proven guarded by a CPUID test does not count; what is left may
+    // be accepted by [[swarog.exception]] (deprecated, recorded as warnings).
     let excs = &plan.policy.exceptions;
-    let dirty = |s: &[swarog::ScanResult]| swarog::uncovered(s, excs).iter().any(|r| r.outside > 0);
-    let remaining_text = |s: &[swarog::ScanResult]| swarog::violations_text(&swarog::uncovered(s, excs));
+    let judge = |s: &[swarog::ScanResult], dir: &Path| isaguard::judge(s, dir, flags, &isaguard::default_prover);
+    let dirty = |j: &isaguard::Judged| swarog::uncovered(&j.remaining, excs).iter().any(|r| r.outside > 0);
+    let remaining_text = |j: &isaguard::Judged| swarog::violations_text(&swarog::uncovered(&j.remaining, excs));
+    let judged1 = judge(&scan1, &first.out_dir);
     let mut chosen = first;
     let mut second: Option<VmRun> = None;
+    // The proofs of the returned build.
+    let final_judged;
     if plan.first_with_swarog {
         meta.applied = true;
         meta.guest_report = Some(swarog::read_reports(&chosen.out_dir));
         meta.decision = "enable = true: built with SWARog".to_string();
-        if dirty(&scan1) {
-            let text = remaining_text(&scan1);
+        if dirty(&judged1) {
+            let text = remaining_text(&judged1);
             if plan.policy.on_violation == OnViolation::Error {
                 chosen.cleanup();
                 return Err(format!(
@@ -934,20 +942,30 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             meta.warnings.push(format!("instructions outside the target remain after SWARog:\n{}", text));
         }
         meta.scan = scan1;
-    } else if !dirty(&scan1) {
-        meta.decision = if meta.warnings.is_empty() { "scan clean: SWARog not needed" } else { "scan only: no verdict" }.to_string();
+        final_judged = judged1;
+    } else if !dirty(&judged1) {
+        meta.decision = if !meta.warnings.is_empty() {
+            "scan only: no verdict"
+        } else if !judged1.guarded.is_empty() && excs.is_empty() {
+            "every instruction outside the target is guarded by CPUID: SWARog not needed"
+        } else {
+            "scan clean: SWARog not needed"
+        }
+        .to_string();
         meta.scan = scan1;
+        final_judged = judged1;
     } else if plan.policy.enable == Enable::Scan {
         meta.decision = "scan only: instructions outside the target, SWARog not enabled".to_string();
         meta.warnings.push(format!(
-            "the artifact contains instructions the target CPU cannot execute. This is fine if they run only after a \
-             CPUID check (is_x86_feature_detected!); otherwise add [swarog] enable = \"auto\" to koval.toml:\n{}",
-            remaining_text(&scan1)
+            "the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. \
+             This is fine if they run only after a CPUID check; otherwise add [swarog] enable = \"auto\" to koval.toml:\n{}",
+            remaining_text(&judged1)
         ));
         meta.scan = scan1;
+        final_judged = judged1;
     } else {
         // auto: one rebuild with SWARog when it can be applied.
-        let text = remaining_text(&scan1);
+        let text = remaining_text(&judged1);
         let pgo = v.job.job_type != "standard";
         let attempt: Result<(VmRun, Vec<swarog::ScanResult>), String> = if pgo {
             Err("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string())
@@ -965,19 +983,32 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 }
             })
         };
+        // A failing link-layer oracle is the job's error, not a reason why
+        // SWARog could not be applied.
+        if let Err(e) = &attempt {
+            if e.starts_with(crate::extlink::CODE_ORACLE) {
+                chosen.cleanup();
+                return Err(e.clone());
+            }
+        }
+        let attempt = attempt.map(|(run, s)| {
+            let j = judge(&s, &run.out_dir);
+            (run, s, j)
+        });
         match attempt {
-            Ok((run, scan2)) if !dirty(&scan2) => {
+            Ok((run, scan2, judged2)) if !dirty(&judged2) => {
                 meta.applied = true;
                 meta.decision = "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean".to_string();
                 meta.guest_report = Some(swarog::read_reports(&run.out_dir));
                 meta.scan = scan2;
                 meta.scan_without_swarog = Some(scan1);
                 second = Some(std::mem::replace(&mut chosen, run));
+                final_judged = judged2;
             }
             other => {
                 let why = match other {
-                    Ok((run, scan2)) => {
-                        let t = remaining_text(&scan2);
+                    Ok((run, _, judged2)) => {
+                        let t = remaining_text(&judged2);
                         run.cleanup();
                         format!("the SWARog build still has instructions outside the target:\n{}", t)
                     }
@@ -996,17 +1027,25 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                     text
                 ));
                 meta.scan = scan1;
+                final_judged = judged1;
             }
         }
     }
     debug_assert!(plan.policy.enable != Enable::Off);
-    meta.exceptions = swarog::applied_exceptions(&meta.scan, excs);
+    meta.exceptions = swarog::applied_exceptions(&final_judged.remaining, excs);
+    meta.warnings.extend(swarog::exception_warnings(excs, &final_judged.remaining));
     for a in &meta.exceptions {
         meta.warnings.push(format!(
             "{}: {} instruction(s) outside the target accepted by [[swarog.exception]] {:?} (features {}; reason: {}; until: {})",
             a.file, a.instructions, a.pattern, a.features.join("+"), a.reason, a.until
         ));
     }
+    meta.warnings.extend(final_judged.warnings);
+    meta.guarded = final_judged.guarded;
+    meta.unproven = final_judged.unproven;
+    // Warnings about the deprecated key also go to the live view and the job
+    // log, where a person looks.
+    log_warnings(v, meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]")));
     if let Some(s) = second {
         s.cleanup();
     }
@@ -1026,6 +1065,27 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     })();
     chosen.cleanup();
     result.map(|(p, tt, ext)| (p, Some(meta), tt, ext))
+}
+
+/// Appends `warnings` to the live view and the stored job log.
+fn log_warnings<'a>(v: &VmJob, warnings: impl Iterator<Item = &'a String>) {
+    let lines: String = warnings.map(|w| format!("[koval: warning: {}]\n", w)).collect();
+    if lines.is_empty() {
+        return;
+    }
+    if let Some(live) = crate::live::current() {
+        for l in lines.lines() {
+            live.push_line(l);
+        }
+    }
+    let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
+    let stored = std::fs::read(job_log_path(artifacts_dir, &v.job.id)).unwrap_or_default();
+    let mut log = String::from_utf8_lossy(&stored).into_owned();
+    if !log.is_empty() && !log.ends_with('\n') {
+        log.push('\n');
+    }
+    log.push_str(&lines);
+    write_job_log(artifacts_dir, &v.job.id, log_tail(&log, MAX_JOB_LOG_BYTES));
 }
 
 /// Outputs of one VM run (removed by `cleanup`).
@@ -1076,6 +1136,11 @@ fn run_c_in_vm(
     add_hardware_json(v, &mut env, &mut meta_files)?;
     let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
     let mut env = crate::backend::c::guest_env(&env, &flags, pgo)?;
+    // A plain Makefile gets Koval's link flags on make's command line.
+    env.remove("KOVAL_LDFLAGS");
+    if c.system == crate::backend::c::CBuildSystem::Make && !flags.ldflags.is_empty() {
+        env.insert("KOVAL_LDFLAGS".to_string(), flags.ldflags.join(" "));
+    }
     if with_swarog {
         let plan = v.swarog.ok_or("SWARog build without a plan")?;
         for (k, val) in plan.guest_env() {
@@ -1144,7 +1209,19 @@ fn finish_vm_run(
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
     if res.guest_exit != Some(0) {
+        // A failing link-layer oracle stops the guest before the build; the
+        // results are judged here, before they are removed.
+        let stopped = v.ext_link.and_then(|p| {
+            if res.guest_exit == Some(crate::extlink::ORACLE_EXIT) {
+                crate::extlink::stopped_before_build(p, &res.out_dir)
+            } else {
+                crate::extlink::replacement_failed(res.guest_exit, &res.guest_log)
+            }
+        });
         std::fs::remove_dir_all(&work).ok();
+        if let Some(e) = stopped {
+            return Err(e);
+        }
         let code = if with_swarog && res.guest_log.contains("swarog: ") {
             format!("{}: ", crate::swarog::CODE_FAILED)
         } else {
@@ -2541,6 +2618,8 @@ fn main() {
             scan_without_swarog: None,
             guest_report: Some(Default::default()),
             exceptions: vec![],
+            guarded: Vec::new(),
+            unproven: Vec::new(),
             warnings: vec![],
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
@@ -2740,7 +2819,15 @@ fn main() {
         assert_ne!(signed, ct);
         let srcs: Vec<(&str, &str)> = extlink::RULE_SOURCES.iter().map(|(n, s)| (*n, if *n == "src/ct_memcmp.c" { signed.as_str() } else { *s })).collect();
         let broken_rules = extlink::load(extlink::RULE_FILES, &srcs).unwrap();
-        let cases: [(&str, String, &[extlink::LinkRule]); 4] = [
+        // The same project whose Makefile assigns LDFLAGS itself: Koval's flags
+        // and the project's both reach the link.
+        let own = root.join("own-ldflags-src");
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(Command::new("cp").arg("-a").arg(format!("{}/.", src.display())).arg(&own).status().unwrap().success());
+        let makefile = std::fs::read_to_string(own.join("Makefile")).unwrap();
+        std::fs::write(own.join("Makefile"), format!("LDFLAGS = -Wl,--defsym=project_marker=1\n{}", makefile)).unwrap();
+        let cases: [(&str, String, &[extlink::LinkRule]); 5] = [
+            ("own-ldflags", fixture_toml.clone(), &rules),
             ("warn", fixture_toml.clone(), &rules),
             ("error", fixture_toml.replace("on_unredirected = \"warn\"\n", ""), &rules),
             ("broken", fixture_toml.clone(), &broken_rules),
@@ -2768,7 +2855,7 @@ fn main() {
             let archive = root.join(format!("{}.tar.gz", name));
             let v = VmJob {
                 job: &job,
-                build_dir: &src,
+                build_dir: if name == "own-ldflags" { &own } else { &src },
                 meta_dir: &root.join(format!("meta-{}", name)),
                 detection: &detection,
                 build_config: &build_config,
@@ -2804,10 +2891,14 @@ fn main() {
                     eprintln!("[{}] error: {}", name, e);
                     assert!(e.starts_with("KV-B0009") && e.contains("found a difference"), "{}", e);
                     assert!(e.contains("rule ct-memcmp: the oracle of memcmp"), "{}", e);
+                    // Stopped before the build: make never ran.
+                    assert!(e.contains("stopped before the build") && e.contains("first difference at"), "{}", e);
+                    assert!(log.contains("the build is not started") && !log.contains("-o xlcheck"), "{}", log);
                     continue;
                 }
                 _ => {}
             }
+            assert!(log.contains("-o xlcheck"), "make's own command line is in the log: {}", log);
             let (out, _, _, ext) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
             let report = ext.expect("SWARog Ext record");
             eprintln!("[{}] record: {}", name, serde_json::to_string(&report).unwrap());
@@ -2818,6 +2909,7 @@ fn main() {
             let list = Command::new("tar").args(["-tzf"]).arg(&out).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "xlcheck", "only the program is packed");
             let bin = std::fs::read(x.join("xlcheck")).unwrap();
+            assert_eq!(bin.windows(14).any(|w| w == b"project_marker"), name == "own-ldflags", "the Makefile's own LDFLAGS");
             let sites = crate::extlink_sites::analyze_elf(&bin, &["memcmp", "bcmp", "strcpy"]).unwrap();
             let run = Command::new(x.join("xlcheck")).output().unwrap();
             let stdout = String::from_utf8_lossy(&run.stdout).to_string();
@@ -3019,6 +3111,130 @@ fn main() {
             }
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `build_checked` with a fake VM: the "build" returns a program compiled
+    /// on the host. `binary` is what the plain build returns, `rebuilt` what
+    /// the SWARog build returns (`Err`: it fails with this message).
+    fn checked(toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
+        use crate::isaguard::fixtures;
+        use uuid::Uuid;
+        let root = fixtures::dir("checked");
+        let plain = fixtures::compile(&root.join("plain"), "prog", binary);
+        let second = rebuilt.map(|m| fixtures::compile(&root.join("second"), "prog", m)).map_err(String::from);
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = fixtures::ivy();
+        let job = Job {
+            id: Uuid::new_v4().to_string(),
+            token_id: 1,
+            project: "https://example.invalid/x".to_string(),
+            git_ref: "main".to_string(),
+            hardware,
+            binary: None,
+            package: None,
+            target: None,
+            job_type: "standard".to_string(),
+            pgo_source_job_id: None,
+            cmake_args: None,
+        };
+        let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
+        let policy = crate::swarog::parse_policy(toml_text).unwrap();
+        let plan = crate::swarog::plan(policy, &job.hardware, None, &HashMap::new(), Some(plugin));
+        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
+        let v = VmJob {
+            job: &job,
+            build_dir: &root,
+            meta_dir: &root,
+            detection: &detection,
+            build_config: &build_config,
+            rustflags: "",
+            c_flags: &Default::default(),
+            swarog: Some(&plan),
+            cmake_args: &[],
+            source_date_epoch: "1700000000",
+            pgo_merged: None,
+            hardware_json: None,
+            archive: root.join("a.tar.gz"),
+            timeout_secs: 60,
+            time_travel: None,
+            ext_link: None,
+        };
+        let runs = std::cell::Cell::new(0);
+        let res = build_checked(&v, &|_, with_swarog| {
+            runs.set(runs.get() + 1);
+            let from = if with_swarog { second.clone()? } else { plain.clone() };
+            let work = root.join(format!("work{}", runs.get()));
+            std::fs::create_dir_all(work.join("out")).unwrap();
+            std::fs::copy(from, work.join("out/prog")).unwrap();
+            Ok(VmRun { out_dir: work.join("out"), work })
+        });
+        let res = res.map(|(_, meta, _, _)| meta.expect("metadata"));
+        if let Ok(m) = &res {
+            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
+            assert_eq!(log.contains("[koval: warning: [[swarog.exception]] is deprecated"), !m.policy.exceptions.is_empty(), "{}", log);
+        }
+        std::fs::remove_dir_all(&root).ok();
+        (res, runs.get())
+    }
+
+    #[test]
+    fn test_guard_proofs_decide_what_the_scan_found() {
+        use crate::isaguard::fixtures::{GUARDED, IFUNC_WRONG, UNGUARDED, WRONG};
+        const ON: &str = "[swarog]\nenable = true\n";
+        const WARN: &str = "[swarog]\nenable = true\non_violation = \"warn\"\n";
+        const EXC: &str = "[[swarog.exception]]\nfile = \"prog\"\nfeatures = [\"avx2\"]\nreason = \"test\"\nuntil = \"roadmap item\"\n";
+
+        // Proven: the plain build is returned without a rebuild, and the
+        // result says what was accepted.
+        let (meta, runs) = checked("", GUARDED, Err("must not be built"));
+        let meta = meta.unwrap();
+        assert_eq!(runs, 1);
+        assert!(!meta.applied && meta.decision.contains("guarded by CPUID"), "{}", meta.decision);
+        assert_eq!(meta.guarded[0].by_needs.keys().collect::<Vec<_>>(), ["avx2"]);
+        assert!(meta.scan[0].outside > 0 && meta.unproven.is_empty() && meta.exceptions.is_empty());
+        assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);
+        let doc = serde_json::json!(meta);
+        assert!(doc["guarded"][0]["instructions"].as_u64().unwrap() > 0, "{}", doc);
+
+        // Not proven: KV-B0002 as before, and the message says which and why.
+        for (binary, want) in [(UNGUARDED, "UNGUARDED (no_guard"), (WRONG, "guard UNKNOWN (other_feature_tested"), (IFUNC_WRONG, "guard UNKNOWN (ifunc_condition_not_checked")] {
+            let (res, runs) = checked("", binary, Err("SWARog refused it"));
+            let e = res.expect_err(want);
+            assert!(e.starts_with("KV-B0002") && e.contains(want) && e.contains("SWARog refused it"), "{}", e);
+            assert_eq!(runs, 2);
+            // enable = true judges the SWARog build the same way.
+            let (res, _) = checked(ON, binary, Ok(binary));
+            let e = res.expect_err(want);
+            assert!(e.starts_with("KV-B0002") && e.contains(want), "{}", e);
+        }
+        assert!(checked(ON, GUARDED, Ok(GUARDED)).0.unwrap().unproven.is_empty());
+        // The rebuild is judged with its own proofs.
+        let (meta, runs) = checked("", UNGUARDED, Ok(GUARDED));
+        let meta = meta.unwrap();
+        assert!(meta.applied && runs == 2 && !meta.guarded.is_empty(), "{}", meta.decision);
+        let (res, _) = checked(WARN, UNGUARDED, Ok(UNGUARDED));
+        let meta = res.unwrap();
+        assert!(!meta.unproven.is_empty() && meta.warnings.iter().any(|w| w.contains("UNGUARDED")), "{:?}", meta.warnings);
+
+        // [[swarog.exception]]: still honoured for what is not proven, with a
+        // deprecation warning.
+        let (res, runs) = checked(EXC, WRONG, Err("must not be built"));
+        let meta = res.unwrap();
+        assert_eq!(runs, 1);
+        assert!(!meta.exceptions.is_empty());
+        assert!(meta.warnings.iter().any(|w| w.contains("deprecated") && w.contains("1 of 1")), "{:?}", meta.warnings);
+        // ... and reported as useless when the guard is proven.
+        let meta = checked(EXC, GUARDED, Err("must not be built")).0.unwrap();
+        assert!(meta.exceptions.is_empty());
+        assert!(meta.warnings.iter().any(|w| w.contains("not needed for this target")), "{:?}", meta.warnings);
+
+        // A failing link-layer oracle in the SWARog rebuild stays that error,
+        // also when violations would only warn.
+        for toml_text in ["", "[swarog]\non_violation = \"warn\"\n"] {
+            let e = checked(toml_text, UNGUARDED, Err("KV-B0009: oracle")).0.expect_err("the oracle's error");
+            assert_eq!(e, "KV-B0009: oracle");
+        }
     }
 
     #[test]
