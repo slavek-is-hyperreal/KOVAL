@@ -527,7 +527,7 @@ static Value *f512ToInt(F512L &L, const F512Val &V, unsigned W, bool Unsigned, V
   Value *Bad = B.CreateOr(B.CreateOr(V.IsNaN, V.IsInf), B.CreateAnd(Int, Big));
   uint64_t Max = Unsigned ? (W == 64 ? ~0ull : (1ull << W) - 1) : (1ull << (W - 1)) - 1;
   if (OptDbgF512Mut == 135)
-    Max -= 1;
+    Max >>= 1;
   Value *Limit = L.C(Max);
   if (Unsigned) // a negative value that rounds to zero is zero
     Bad = B.CreateOr(Bad, B.CreateOr(B.CreateICmpUGT(Mag, Limit), B.CreateAnd(V.Sign, L.ne(Mag, 0))));

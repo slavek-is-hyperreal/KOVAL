@@ -201,7 +201,7 @@ static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (stage 5B float512): 130 vcvtps2ph ignores DAZ with a directed immediate, "
              "131 unsigned to fp keeps -0 and embedded rounding of int to fp is nearest, 132 half fma ignores MXCSR.RC, 133 embedded rounding not set, "
-             "134 MXCSR not restored, 135 float to integer range off by one and compare predicate reduced to 3 bits, 136 rndscale ignores the "
+             "134 MXCSR not restored, 135 float to integer range one bit too narrow and compare predicate reduced to 3 bits, 136 rndscale ignores the "
              "scale, 137 scalef ignores FTZ, 138 range -0/+0 order, fpclass denormal, fixupimm +1 token, "
              "139 getmant exponent parity and getexp of zero"),
     cl::init(0));

@@ -33,7 +33,7 @@ f512_mutate 131 u2f "$F512 -mavx512fp16" -spr "unsigned conversions keep -0" "u3
 f512_mutate 132 fmahalf "-mavx512fp16 -mavx512vl -mavx512bw" -spr "half fma ignores MXCSR.RC" "fm"
 f512_mutate 133 arith "$F512" -skx "embedded rounding not set" "add_ sqrt_"
 f512_mutate 134 arith "$F512" -skx "MXCSR not restored" "add_"
-f512_mutate 135 cvt "$F512" -skx "float to integer range check off by one" "cvt"
+f512_mutate 135 cvt "$F512" -skx "float to integer range one bit too narrow" "cvt"
 f512_mutate 135 arith "$F512" -skx "compare predicate reduced to imm[2:0]" "cmp_ comi_"
 f512_mutate 136 special "$F512" -skx "rndscale ignores the scale" "rndscale reduce"
 f512_mutate 137 special "$F512" -skx "scalef ignores FTZ" "scalef"

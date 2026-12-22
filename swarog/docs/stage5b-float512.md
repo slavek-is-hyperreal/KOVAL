@@ -63,7 +63,7 @@ add with rounding 34, scalar 20, compare 9, `cvtpd_epi64` 285 (8 lanes), `cvtps_
 | 132 | the half fused multiply-add ignores MXCSR.RC |
 | 131 (cvt) | int to float with embedded rounding uses nearest |
 | 133, 134 | embedded rounding not set; MXCSR not restored |
-| 135 | float to integer range off by one; compare predicate reduced to 3 bits |
+| 135 | float to integer range one bit too narrow; compare predicate reduced to 3 bits |
 | 136, 137 | rndscale ignores the scale; scalef ignores FTZ |
 | 138 | range does not order -0 below +0; fpclass misses denormals; fixupimm has no +1 token |
 | 139 | getmant exponent parity, getexp of zero; rcp14/rsqrt14 use the neighbouring table entry |
