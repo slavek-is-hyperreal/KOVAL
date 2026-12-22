@@ -167,10 +167,10 @@ koval job wait <job-id>
 | Area | State |
 |---|---|
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt and unsigned, and older than the source |
+| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes; not deployed yet |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
-| C/C++ backend (CMake, autotools, make) | Partial: x86_64 programs only; [limits below](#what-builds-today). Deployed |
+| C/C++ backend (CMake, autotools, make) | Partial: x86_64 only; [limits below](#what-builds-today). Deployed for programs; libraries, headers and build options in the request are not deployed yet |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
 | Default hardware rules for projects without `koval.toml` | Works, deployed |
 | Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
@@ -187,7 +187,7 @@ koval job wait <job-id>
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
-| Popular projects building unchanged (libraries, `configure` options, submodules in the request, recipes, compatibility suite) | Planned ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
+| Popular projects building unchanged | Partial, not deployed yet: libraries as results, `configure`, `make` and CMake options and submodules in the request. Planned: recipes and a compatibility suite ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
 | Build images from blocks (meson and other tools) | Planned ([roadmap](docs/roadmap.md#build-images-from-blocks)) |
 | Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
 | Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([docs/roadmap.md](docs/roadmap.md)) |
@@ -205,13 +205,14 @@ Limits a new user meets first:
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
 - A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
 
-Trials of 2026-12-21/22 (some on an earlier server commit, so individual results may have changed):
+Trials of 2026-12-21/22 for an Ivy Bridge CPU, on a test server with the current code; the failures partly on an earlier commit:
 
 | Result | Projects |
 |---|---|
-| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`, `whisper-cli`), lz4 1.10.0 |
-| Failed, ISA scan | llama.cpp with all tools, zstd 1.5.7, xxHash 0.8.3 |
-| Failed, other | OpenBLAS 0.3.34 (libraries; log too large), BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
+| Built with default options | llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0 |
+| Built with options in the request | zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries) |
+| Failed, ISA scan | zstd 1.5.7 with default options, xxHash 0.8.3 |
+| Failed, other | BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---
 
