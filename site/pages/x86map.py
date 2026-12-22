@@ -223,6 +223,12 @@ def rust_guide_names(data):
     return frozenset(n for n, e in cat["intrinsics"].items() if e.get("intel")) if cat else frozenset()
 
 
+@functools.lru_cache(maxsize=None)
+def rust_unstable(data):
+    cat = read(data, "rust-llvm23.json")
+    return frozenset(n for n, e in cat["intrinsics"].items() if e["unstable"]) if cat else frozenset()
+
+
 def intel_link(data, name, feats):
     """The address of the function in Intel's guide, or None where it may not be there."""
     if set(feats) & AMD_ONLY or name.startswith(("__", "_MM_", "_m_")):
@@ -273,8 +279,8 @@ def note_rust(data, l):
     if cat is None:
         return ("Rust has not been measured yet.", "Rusta jeszcze nie zmierzono.")[l]
     unstable = sum(bool(e["unstable"]) for n, e in cat["intrinsics"].items() if not n.endswith("_internal"))
-    return ("The functions of <code>core::arch</code> for x86 and x86-64 under Rust %s (LLVM %d), %d of them only in nightly Rust. They were compiled with optimisation, one call each, not inside a real program. The tests of results come from C programs, so <b>works</b> is shown only when the Rust function becomes the same processor-specific calls as the tested C function; otherwise, also when neither has such calls, it says <b>builds</b>.",
-            "Funkcje <code>core::arch</code> dla x86 i x86-64 w Ruście %s (LLVM %d), w tym %d tylko w wersji nightly. Skompilowano je z optymalizacją, po jednym wywołaniu, a nie w prawdziwym programie. Testy wyników pochodzą z programów w C, więc <b>działa</b> pokazujemy tylko wtedy, gdy funkcja w Ruście zamienia się w te same wywołania zależne od procesora co sprawdzona funkcja w C; w przeciwnym razie, także gdy żadna takich nie ma, piszemy <b>buduje się</b>."
+    return ("The functions of <code>core::arch</code> for x86 and x86-64 under Rust %s (LLVM %d), %d of them only in nightly Rust. They were compiled with optimisation, one call each, not inside a real program. The tests of results come from C programs, so <b>works</b> is shown only when the Rust function becomes the same processor-specific calls as the tested C function; otherwise, also when neither has such calls, it says <b>builds</b>. Not checked: functions written in inline assembly, on processors without the instruction, and a few that the compiler does not inline.",
+            "Funkcje <code>core::arch</code> dla x86 i x86-64 w Ruście %s (LLVM %d), w tym %d tylko w wersji nightly. Skompilowano je z optymalizacją, po jednym wywołaniu, a nie w prawdziwym programie. Testy wyników pochodzą z programów w C, więc <b>działa</b> pokazujemy tylko wtedy, gdy funkcja w Ruście zamienia się w te same wywołania zależne od procesora co sprawdzona funkcja w C; w przeciwnym razie, także gdy żadna takich nie ma, piszemy <b>buduje się</b>. Nie sprawdzono funkcji napisanych wstawką asemblera na procesorach bez danej instrukcji ani kilku, których kompilator nie wstawia w miejsce wywołania."
             )[l] % (cat_release(data), read(data, "rust-llvm23.json")["llvm"], unstable)
 
 
@@ -282,10 +288,13 @@ def cat_release(data):
     return read(data, "rust-llvm23.json")["rustc"]
 
 
+FREESTANDING = ("freestanding and kernel code", "w kodzie freestanding i w jądrze")
 LANGUAGES = [
-    {"slug": "rust", "title": "Rust", "load": load_rust, "note": note_rust, "docs": RUSTDOC},
-    {"slug": "c", "title": "C", "load": load_c, "note": note_c, "docs": None},
-    {"slug": "cpp", "title": "C++", "load": load_cpp, "note": note_cpp, "docs": None},
+    {"slug": "rust", "title": "Rust", "load": load_rust, "note": note_rust, "docs": RUSTDOC,
+     "refused_in": ("kernel code; a <code>#![no_std]</code> program for Linux gets the system call too",
+                    "w kodzie jądra; program <code>#![no_std]</code> pod Linuksem też dostaje wywołanie systemowe")},
+    {"slug": "c", "title": "C", "load": load_c, "note": note_c, "docs": None, "refused_in": FREESTANDING},
+    {"slug": "cpp", "title": "C++", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
 ]
 
 
@@ -354,6 +363,8 @@ def function_row(data, lang, name, feats, entry, vector, l):
     if not lang["docs"] and set(vector) & {"ok", "diff", "unt"} and current_rounding_only(name, entry):
         links.insert(0, "<em>%s</em>" % ("Checked only with the current rounding mode.",
                                            "Sprawdzone tylko dla bieżącego trybu zaokrąglania.")[l])
+    if lang["docs"] and name in rust_unstable(data):
+        links.insert(0, "<em>%s</em>" % ("Nightly Rust only.", "Tylko Rust nightly.")[l])
     about = " ".join(([html.escape(text[l])] if text else []) + links)
     marks = "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l])) for x in vector)
     return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)
