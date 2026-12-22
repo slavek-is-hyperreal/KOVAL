@@ -604,25 +604,82 @@ Value *lowerPsign(Ctx &X) {
   return B.CreateSelect(IsZero, Z, R);
 }
 
-// 128-bit pshufb of <16 x i8>.
+// Mutations of the variable shuffles (tests only).
+static cl::opt<int> OptDbgShufMut(
+    "swarog-debug-shuffle-mutation", cl::init(0), cl::Hidden,
+    cl::desc("1: pshufb ignores index bit 7; 2: vpermd compares index bit 3 too; 3: element extracts with a variable index"));
+
+// All index elements known at compile time: the plain shuffle mask, else an empty vector.
+// Element I is Low bits of the index, or N (the zero vector) when bit ZeroBit is set.
+SmallVector<int, 16> constantIndex(Value *Idx, unsigned N, unsigned ZeroBit) {
+  auto *C = dyn_cast<Constant>(Idx);
+  SmallVector<int, 16> M;
+  for (unsigned I = 0; C && I < N; ++I) {
+    auto *E = dyn_cast_or_null<ConstantInt>(C->getAggregateElement(I));
+    if (!E)
+      return {};
+    uint64_t V = E->getZExtValue();
+    M.push_back(ZeroBit && (V & ZeroBit) ? (int)N : (int)(V & (N - 1)));
+  }
+  return M;
+}
+
+// OR over K of P[K] where D == K, with D = index ^ position. No address and no branch depends
+// on the index: the native instructions are constant time, and code relies on that.
+Value *selectXorPerm(IRBuilder<> &B, ArrayRef<Value *> P, Value *D) {
+  Type *VT = D->getType();
+  Value *R = nullptr;
+  for (unsigned K = 0; K < P.size(); ++K) {
+    Value *Eq = B.CreateSExt(B.CreateICmpEQ(D, ConstantInt::get(VT, K)), VT);
+    Value *T = B.CreateAnd(Eq, B.CreateBitCast(P[K], VT));
+    R = R ? B.CreateOr(R, T) : T;
+  }
+  return R;
+}
+Constant *iotaVec(Type *VT) {
+  SmallVector<Constant *, 16> V;
+  for (unsigned I = 0; I < cast<FixedVectorType>(VT)->getNumElements(); ++I)
+    V.push_back(ConstantInt::get(cast<FixedVectorType>(VT)->getElementType(), I));
+  return ConstantVector::get(V);
+}
+
+// 128-bit pshufb of <16 x i8>. Without SSSE3: the 16 permutations P[K][J] = A[J ^ K] (one byte
+// swap, the others are word and dword shuffles of it); byte J takes P[K] where K == J ^ index.
+// Index bit 7 stays in the comparison and matches no K, so those bytes are zero.
 Value *pshufb128(Ctx &X, Value *A, Value *S) {
   IRBuilder<> &B = X.B;
   if (X.T.has("ssse3")) {
     Function *F = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_ssse3_pshuf_b_128);
     return B.CreateCall(F, {A, S});
   }
-  Type *I8 = B.getInt8Ty();
-  Value *R = Constant::getNullValue(A->getType());
-  Value *Z8 = ConstantInt::get(I8, 0);
-  for (unsigned I = 0; I < 16; ++I) {
-    Value *Idx = B.CreateExtractElement(S, B.getInt32(I));
-    Value *Sel = B.CreateAnd(Idx, ConstantInt::get(I8, 15));
-    Value *V = B.CreateExtractElement(A, Sel);
-    Value *Neg = B.CreateICmpSLT(Idx, Z8);
-    V = B.CreateSelect(Neg, Z8, V);
-    R = B.CreateInsertElement(R, V, B.getInt32(I));
+  Type *VT = A->getType();
+  if (OptDbgShufMut == 3) {
+    Value *R = Constant::getNullValue(VT), *Z8 = B.getInt8(0);
+    for (unsigned I = 0; I < 16; ++I) {
+      Value *Ix = B.CreateExtractElement(S, B.getInt32(I));
+      Value *V = B.CreateExtractElement(A, B.CreateAnd(Ix, B.getInt8(15)));
+      R = B.CreateInsertElement(R, B.CreateSelect(B.CreateICmpSLT(Ix, Z8), Z8, V), B.getInt32(I));
+    }
+    return R;
   }
-  return R;
+  if (auto M = constantIndex(S, 16, 0x80); !M.empty())
+    return shuf(B, A, Constant::getNullValue(VT), M);
+  Type *W = vty(B.getInt16Ty(), 8), *Dw = vty(B.getInt32Ty(), 4);
+  auto Words = [&](Value *V) { V = B.CreateBitCast(V, W); return shuf(B, V, V, {1, 0, 3, 2, 5, 4, 7, 6}); };
+  auto Dwords = [&](Value *V, ArrayRef<int> M) { V = B.CreateBitCast(V, Dw); return shuf(B, V, V, M); };
+  Value *P[16];
+  P[0] = A;
+  Value *Aw = B.CreateBitCast(A, W);
+  P[1] = B.CreateOr(B.CreateShl(Aw, ConstantInt::get(W, 8)), B.CreateLShr(Aw, ConstantInt::get(W, 8)));
+  P[2] = Words(P[0]);
+  P[3] = Words(P[1]);
+  for (unsigned K = 0; K < 4; ++K) {
+    P[4 + K] = Dwords(P[K], {1, 0, 3, 2});
+    P[8 + K] = Dwords(P[K], {2, 3, 0, 1});
+    P[12 + K] = Dwords(P[K], {3, 2, 1, 0});
+  }
+  Value *D = B.CreateXor(B.CreateAnd(S, ConstantInt::get(VT, OptDbgShufMut == 1 ? 0x0f : 0x8f)), iotaVec(VT));
+  return selectXorPerm(B, P, D);
 }
 
 Value *lowerPshufb128(Ctx &X) { return pshufb128(X, X.arg(0), X.arg(1)); }
@@ -759,13 +816,28 @@ Value *lowerPermVar(Ctx &X) {
     Function *Bl = swarog_compat::intrinsicDecl(&X.M, Intrinsic::x86_avx_blendv_ps_256);
     return B.CreateBitCast(B.CreateCall(Bl, {PL, PH, B.CreateBitCast(Sel, FT)}), A->getType());
   }
-  Value *R = PoisonValue::get(A->getType());
-  for (unsigned I = 0; I < N; ++I) {
-    Value *Ix = B.CreateExtractElement(Idx, B.getInt32(I));
-    Ix = B.CreateAnd(Ix, B.getInt32(N - 1));
-    R = B.CreateInsertElement(R, B.CreateExtractElement(A, Ix), B.getInt32(I));
+  if (OptDbgShufMut == 3) {
+    Value *R = PoisonValue::get(A->getType());
+    for (unsigned I = 0; I < N; ++I) {
+      Value *Ix = B.CreateAnd(B.CreateExtractElement(Idx, B.getInt32(I)), B.getInt32(N - 1));
+      R = B.CreateInsertElement(R, B.CreateExtractElement(A, Ix), B.getInt32(I));
+    }
+    return R;
   }
-  return R;
+  if (auto M = constantIndex(Idx, N, 0); !M.empty())
+    return shuf(B, A, A, M);
+  // As pshufb128: permutation K holds A[J ^ K] in element J.
+  Type *IT = Idx->getType();
+  Value *Ai = B.CreateBitCast(A, IT);
+  SmallVector<Value *, 16> P;
+  for (unsigned K = 0; K < N; ++K) {
+    SmallVector<int, 16> M;
+    for (unsigned J = 0; J < N; ++J)
+      M.push_back(J ^ K);
+    P.push_back(K ? shuf(B, Ai, Ai, M) : Ai);
+  }
+  Value *D = B.CreateXor(B.CreateAnd(Idx, ConstantInt::get(IT, OptDbgShufMut == 2 ? 2 * N - 1 : N - 1)), iotaVec(IT));
+  return B.CreateBitCast(selectXorPerm(B, P, D), A->getType());
 }
 
 Value *lowerMovmsk(Ctx &X) {
@@ -3031,6 +3103,8 @@ Value *lowerSha256Msg2(Ctx &X) {
 bool isCryptoHelperName(StringRef N) {
   return N.starts_with("swarog.aes.") || N.starts_with("swarog.clmul") || N.starts_with("swarog.sha");
 }
+// Functions of a test (ct_shuffle.c) that the checker analyses like a helper.
+bool isCtProbeName(StringRef N) { return N.starts_with("swarog_ct_probe_"); }
 
 unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
   DenseSet<const Value *> Taint;
@@ -3078,8 +3152,14 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
       } else if (isa<IndirectBrInst>(&I)) {
         Report("indirect branch", I);
       } else if (auto *Se = dyn_cast<SelectInst>(&I)) {
-        if (T(Se->getCondition()))
+        // A vector select is a blend; InstCombine makes one of a compare and an AND. The
+        // probes are also checked as machine code.
+        if (T(Se->getCondition()) && !(isCtProbeName(F.getName()) && Se->getCondition()->getType()->isVectorTy()))
           Report("select on secret condition", I);
+      } else if (isa<ExtractElementInst>(&I) || isa<InsertElementInst>(&I)) {
+        // The backend goes through the stack with a computed address.
+        if (T(I.getOperand(I.getNumOperands() - 1)))
+          Report("vector element selected by a secret index", I);
       } else if (auto *G = dyn_cast<GetElementPtrInst>(&I)) {
         for (Value *Ix : G->indices())
           if (T(Ix)) { Report("secret-dependent address (GEP index)", I); break; }
@@ -3122,7 +3202,7 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
 unsigned swarogCtCheck(Module &M, raw_ostream &OS) {
   unsigned Bad = 0, N = 0;
   for (Function &F : M)
-    if (!F.isDeclaration() && isCryptoHelperName(F.getName())) {
+    if (!F.isDeclaration() && (isCryptoHelperName(F.getName()) || isCtProbeName(F.getName()))) {
       Bad += ctCheckFunction(F, OS);
       ++N;
     }

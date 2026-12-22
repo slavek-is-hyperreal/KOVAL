@@ -105,9 +105,19 @@ pub struct CFlags {
     pub ldflags: Vec<String>,
 }
 
+/// See `CFlags::finalize`.
+pub const DEFAULT_OPT: &str = "-O2";
+
 impl CFlags {
-    /// Adds the determinism guard, see `needs_fp_contract_off`.
+    /// Adds an optimisation level when nobody chose one, and the determinism
+    /// guard, see `needs_fp_contract_off`. `CFLAGS` from the environment
+    /// replace a Makefile's `CFLAGS ?= -O2` and configure's `-g -O2`, so machine
+    /// flags alone would give an unoptimised build. (CMake's `Release` level
+    /// comes later on the command line and wins.)
     pub fn finalize(&mut self) {
+        if !self.cflags.is_empty() && !self.cflags.iter().any(|f| f.starts_with("-O")) {
+            self.cflags.push(DEFAULT_OPT.to_string());
+        }
         for v in [&mut self.cflags, &mut self.cxxflags] {
             if needs_fp_contract_off(v) {
                 v.push("-ffp-contract=off".to_string());
@@ -489,6 +499,22 @@ mod tests {
         // Aliases, case, order and duplicates do not change the result.
         assert_eq!(c_feature_flags(&["AVX", "sse4_2", "avx"]), ["-msse4.2", "-mavx", "-mtune=generic"]);
         assert_eq!(c_feature_flags(&["bogus", "avx"]), ["-mavx", "-mtune=generic"]);
+    }
+
+    #[test]
+    fn test_default_optimisation_level() {
+        let done = |c: &[&str]| {
+            let mut f = CFlags { cflags: c.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+            f.finalize();
+            f.cflags
+        };
+        assert_eq!(done(&["-mavx", "-mtune=generic"]), ["-mavx", "-mtune=generic", "-O2"]);
+        // A level the project chose stays the only one.
+        for level in ["-O3", "-Os", "-O0", "-O"] {
+            assert_eq!(done(&["-mavx", level]), ["-mavx", level]);
+        }
+        // No flags of ours: CFLAGS stay unset and the project's own default applies.
+        assert!(done(&[]).is_empty());
     }
 
     #[test]

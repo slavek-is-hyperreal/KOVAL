@@ -8,6 +8,7 @@
 #  ...
 #  36-41. rounding and half conversions
 #  50-53. f32 FMA fast path, permd/permps on AVX
+#  70, 71. pshufb and vpermd without a data-dependent address
 #  31, 32. change a rule file, build a plugin from it -> the existing tests must FAIL
 #  33. the plugin of 31 against the committed support matrix -> the matrix check must FAIL
 #  60-62. the loop-free clmul helper (hole mask, high-half reversal, Karatsuba)
@@ -336,9 +337,9 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   prlimit --core=0 "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
   $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P -S -emit-llvm "$HERE/swarog_equiv.c" -o pvm.ll
   mutate_ivb() {
-    SWAROG_TARGET_CPU=ivybridge $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
+    SWAROG_TARGET_CPU=${PM_CPU:-ivybridge} $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
     $CLANG -O2 pvm.bc -o pvm.bin -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -ivb -- ./pvm.bin > pvm.out 2>/dev/null
+    prlimit --core=0 "$SDE" ${PM_SDE:--ivb} -- ./pvm.bin > pvm.out 2>/dev/null
     DIFFS=$(diff pvm.oracle.out pvm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s pvm.out ] && [ -z "$DIFFS" ] && cmp -s pvm.oracle.out pvm.out
   }
@@ -347,6 +348,15 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     set -- $pm; echo "== mutation $1: permd/permps on AVX: ${pm#* * }"
     if mutate_ivb -swarog-debug-perm-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
     elif [ "$DIFFS" = "permd permps " ]; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  done
+  # the same program for a CPU without SSSE3, run on SDE -p4p
+  mutate_sse2() { PM_CPU=x86-64 PM_SDE=-p4p mutate_ivb "$@"; }
+  if mutate_sse2; then echo "shuffle control: x86-64 lowering equals the oracle (ok)"; else echo "shuffle control FAILED: $DIFFS"; fail=1; fi
+  for pm in "70 1 pshufb ignores index bit 7|pshuf_b pshuf_b_128 " "71 2 vpermd also compares index bit 3|permd permps "; do
+    set -- ${pm%%|*}; echo "== mutation $1: variable shuffles without SSSE3/AVX: ${pm%%|*}"
+    if mutate_sse2 -swarog-debug-shuffle-mutation=$2; then echo "MUTATION NOT DETECTED"; fail=1
+    elif [ "$DIFFS" = "${pm#*|}" ]; then echo "detected: differing tests: $DIFFS"
     else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
   done
   echo "== mutation 40: the rules for floor & co. / half removed: library calls appear"
@@ -358,7 +368,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     if [ "$(new_syms -swarog-debug-drop-rule=${m%%:*} | grep -c -w -- "${m#*:}")" = 1 ]; then echo "detected (${m%%:*}): ${m#*:}"
     else echo "MUTATION NOT DETECTED (${m%%:*})"; fail=1; fi
   done
-else echo "== mutations 19-30, 36-41, 50-53 SKIPPED (no SDE: Haswell oracle needs it)"; fi
+else echo "== mutations 19-30, 36-41, 50-53, 70, 71 SKIPPED (no SDE: Haswell oracle needs it)"; fi
 
 echo "== mutation 31: rule file with a wrong feature spec (CRC32 requires sse4.2 instead of crc32)"
 table_fails() { PLUGIN=$1 WORK=$WORK/table-$2 GROUPS_RUN=table "$HERE/run-tests.sh" 2>&1 | sed -n 's/^  \(table\/.*[^ ]\)  *FAIL.*/\1/p'; }

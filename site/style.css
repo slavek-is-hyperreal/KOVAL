@@ -39,3 +39,21 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .feed { white-space: nowrap; text-decoration: none; }
 .feed:hover { text-decoration: underline; }
 .icon { color: var(--accent); vertical-align: -.12em; margin-right: .35rem; }
+.stage { border-left: 3px solid var(--line); padding-left: 1.2rem; margin: 2.5rem 0; }
+.stage h2 { margin-top: 0; }
+.stage-done { border-color: var(--ok); }
+.stage-now { border-color: var(--accent); }
+.steps { list-style: none; padding: 0; margin: 1rem 0 0; }
+.steps li { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .7rem 1rem; margin: .6rem 0; }
+.steps li > span:last-child { color: var(--dim); font-size: .95rem; }
+.pill { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .6rem; margin-left: .4rem; font-size: .78rem; white-space: nowrap; color: var(--dim); }
+.pill-done { color: var(--ok); }
+.pill-now { color: var(--accent); }
+.pill-next { color: var(--link); }
+.compat th:first-child { color: var(--text); min-width: 9rem; }
+.compat .dim { font-size: .85rem; }
+.mark { font-weight: 600; white-space: nowrap; }
+.mark-ok { color: var(--ok); }
+.mark-own { color: var(--dim); }
+.mark-part { color: var(--accent); }
+.mark-no { color: #ff8b80; }

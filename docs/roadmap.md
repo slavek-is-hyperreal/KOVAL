@@ -365,7 +365,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    AVX10, compared bit for bit with the lowered program on every rung, with the Eee PC (Pentium M, no
    SSE3) as the real-hardware floor; AVX-512 family by family, masked forms described once in the rule
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
-   and `.S` files are out of reach (see Binary insight). Speed is secondary: the goal is the principle
+   and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
 
 
@@ -546,6 +546,33 @@ scans), plus per stage: R1 rounding-mode and DAZ/FTZ matrices; R2
 statistical sanity of `getrandom` results and correct failure flags, CPU
 number checks under `taskset`; R3 litmus tests for ordering; R4 stress tests
 with many threads.
+
+### Assembly: automatic replacement
+
+The pass sees LLVM IR, so inline assembly and `.S` files are out of its reach
+today. Part of the work can be automated (owner, 2026-12-22), in separate
+stages. In every stage the replacement is one that SWARog already tests
+against the real instruction, and the scan of the finished binary checks that
+nothing was left.
+
+- **Stage A1, inline assembly in C, C++ and Rust** (after Runtime R3; starts as
+  a trial): blocks made only of instructions from an allow-list (for example
+  `lzcnt`, `shlx`, `pdep`) become the matching intrinsic or plain IR, and
+  SWARog lowers that. The block itself names its operands and the registers it
+  changes. A block with anything else stays as it is and is reported.
+- **Stage A2, `.S` files** (after Runtime R1): LLVM's assembler parser reads
+  the file; each instruction the target lacks is replaced by code that saves
+  the registers and flags in use, calls a function with the lowered
+  instruction, and restores them. The rest of the file is not interpreted.
+- **Hot loops** stay with "Binary insight", item 7: a person or an AI agent
+  proposes a version, and the comparison with the original decides.
+
+Limits: A2 can be very slow inside a loop, slower than the project's plain C
+version. Registers the CPU does not have (`ymm` without AVX, `zmm` and masks
+without AVX-512) have to live in memory, which needs the per-thread state of
+Runtime R1. Code for cryptography also needs the constant-time check. The red
+zone, unwind information, macros and self-modifying code need their own rules
+or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
 ### Languages: Zig and a Linux kernel plugin
 
