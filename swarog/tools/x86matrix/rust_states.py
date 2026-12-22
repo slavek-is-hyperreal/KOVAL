@@ -65,6 +65,11 @@ def split_top(s):
 
 
 def candidates(body, name, type_):
+    # conditions that only stdarch's own assertions state
+    if "must be an even number in the range `0..=62`" in body:
+        return [0, 2, 16, 32, 62]
+    if name in ("LEN", "IDX"):
+        return [8]
     m = re.search(r"static_assert_uimm_bits!\(\s*%s\s*,\s*(\d+)" % name, body)
     if m:
         return list(range(1 << int(m.group(1))))
@@ -90,7 +95,9 @@ def candidates(body, name, type_):
 def parse(stdarch):
     """{name: entry} of the public functions of core_arch's x86 and x86_64 modules, and the crate
     features their unstable items name."""
-    out, gates, guide = {}, set(), set()
+    # features that no item's #[unstable] names: of target features and of single methods
+    out, gates, guide = {}, {"avx10_target_feature", "rtm_target_feature", "clflushopt_target_feature",
+                             "stdarch_x86_avx512_vl_u32_to_f32_conversions"}, set()
     src = os.path.join(stdarch, "crates", "core_arch", "src")
     for mod in ("x86", "x86_64"):
         for path in sorted(glob.glob(os.path.join(src, mod, "*.rs"))):
@@ -104,7 +111,7 @@ def parse(stdarch):
             guide |= set(re.findall(r"intrinsics-guide/index\.html#[^)\s]*?text=(\w+)", text))
             # comments, doc comments first of all, are not read
             text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("//"))
-            text = re.sub(r"(?m)^([ \t]*#\[.*\])[ \t]*//.*$", r"\1", text)
+            text = re.sub(r"(?m)(\)\]|^[ \t]*#\[.*\])[ \t]*//.*$", r"\1", text)
             gates |= set(re.findall(r'#\[unstable\(feature = "(\w+)"', text))
             for m in FN.finditer(text):
                 attrs, name, generics = m.groups()
