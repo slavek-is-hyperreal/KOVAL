@@ -182,8 +182,8 @@ The current version of each decision; the date is when it was last changed.
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
-   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; the catalogue of
+   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 
@@ -640,6 +640,28 @@ without AVX-512) have to live in memory, which needs the per-thread state of
 Runtime R1. Code for cryptography also needs the constant-time check. The red
 zone, unwind information, macros and self-modifying code need their own rules
 or a refusal. Lifting whole programs from assembly back to IR is not planned.
+
+### Plugins: what is one and what is not
+
+Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
+
+| Part | State |
+|---|---|
+| SWARog | a real plugin: a file the compiler loads, one per LLVM major |
+| Rules (`.automagicon`) and blocks of a build image | data and tools, not plugins |
+| Rust, C and C++ | behind one interface, but built into the server; the core still asks "is it C?" in several places and takes everything else for Rust |
+| Zig, Linux kernel, OxiScript, Go | planned as plugins |
+| Queue, sandbox, cache, signatures, KOVAL Guard | core, and they stay there: security must not depend on a plugin |
+
+Order (owner, 2026-12-22):
+
+- **P1, right after the compatibility pack:** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
+  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
+- **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
+- **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
+  equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch
+  this mode on, never a project.** The kernel already adapts itself to the CPU at start, so the gain is mostly in modules from outside.
+- **P4:** plugins as separate programs (`plugins.md`), when the first one from outside the server is ready, for example OxiScript.
 
 ### Languages: Zig and a Linux kernel plugin
 
