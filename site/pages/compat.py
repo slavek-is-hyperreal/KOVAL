@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
-"""Writes site/compat/ and site/pl/compat/: what KOVAL and SWARog support for Rust, C and C++.
+"""Writes site/compat/ with one subpage per language, and the same under site/pl/: what KOVAL and SWARog support for Rust, C and C++.
 
   python3 site/pages/compat.py
 
-The instruction map comes from swarog/matrix/x86/ (x86map.py); X86_MATRIX names another directory.
+The instruction maps come from swarog/matrix/x86/ (x86map.py); X86_MATRIX names another directory.
 The other two tables are kept here by hand: update DATE with them.
 Head, navigation and footer are taken from site/index.html and site/pl/index.html.
 """
+import gzip
 import os
 import re
+import sys
 
-import x86map
+sys.dont_write_bytecode = True
+import x86desc  # noqa: E402
+import x86map  # noqa: E402
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "swarog", "matrix", "x86")
@@ -56,20 +60,6 @@ PROJECTS = [  # name, language, mark, English, Polish
 ]
 
 
-LEGEND = [
-    ("<b>✓ Built in</b>: the CPU has the instruction.", "<b>✓ Wbudowana</b>: procesor sam zna tę instrukcję."),
-    ("<b>✓ Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.",
-     "<b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
-    ("<b>~ Almost</b>: it works, but the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
-     "<b>~ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
-    ("<b>~ Builds</b>: the program builds, but the result has not been compared reliably yet.",
-     "<b>~ Buduje się</b>: program się buduje, ale wyniku jeszcze pewnie nie porównano."),
-    ("<b>~ On request</b>: only when the project asks for it.", "<b>~ Na życzenie</b>: tylko gdy projekt o to poprosi."),
-    ("<b>✗ Not yet</b> and <b>✗ refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
-     "<b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
-]
-
-
 def cell(c, l, span=""):
     mark, *text = (c,) if isinstance(c, str) else c
     cls, *word = MARKS[mark]
@@ -81,51 +71,88 @@ def table(head, body):
     return '<div class="table-scroll"><table class="compat">\n<tr>%s</tr>\n%s\n</table></div>' % ("".join("<th>%s</th>" % h for h in head), body)
 
 
+def page(p, l, path, title, desc, main_html):
+    """Writes site<p><path>index.html with the head, navigation and footer of the home page."""
+    other = "/pl" if l == 0 else ""
+    with open(SITE + p + "/index.html", encoding="utf-8") as f:
+        home = f.read()
+    head, foot = home[:home.index("<main>") + 6], home[home.index("</main>"):]
+    for pattern, new in (
+            (r"<title>.*?</title>", "<title>%s - KOVAL</title>" % title),
+            (r'<meta name="description" content=".*?">', '<meta name="description" content="%s">' % desc),
+            (r'<link rel="canonical" href=".*?">', '<link rel="canonical" href="https://koval.slavekm.pl%s%s">' % (p, path)),
+            (r'(<link rel="alternate" hreflang="..") href=".*?">', r'\1 href="https://koval.slavekm.pl%s%s">' % (other, path)),
+            (r'(<a href="%s/compat/")' % p, r'\1 aria-current="%s"' % ("page" if path == "/compat/" else "true")),
+            (r'<a href="%s/"( hreflang=)' % other, r'<a href="%s%s"\1' % (other, path))):
+        head, n = re.subn(pattern, new, head)
+        assert n == 1, (pattern, n)
+    os.makedirs(SITE + p + path, exist_ok=True)
+    with open(SITE + p + path + "index.html", "w", encoding="utf-8") as f:
+        f.write(head + "\n" + main_html + "\n" + foot)
+
+
 def main():
+    missing = set()
+    loaded = [(lang, lang["load"](DATA)) for lang in x86map.LANGUAGES]
+    for _, functions in loaded:
+        missing |= {n for n in functions if not x86desc.describe(n)}
     for l, p in enumerate(("", "/pl")):
         t = lambda en, pl: (en, pl)[l]
-        other = "/pl" if l == 0 else ""
-        with open(SITE + p + "/index.html", encoding="utf-8") as f:
-            home = f.read()
-        head, foot = home[:home.index("<main>") + 7], home[home.index("</main>"):]
+        cpus = [r[1][l] for r in x86map.RUNGS]
+        as_of = '<p class="dim">%s</p>' % t("As of %s. There is no release yet." % DATE[0], "Stan na %s. Wydania jeszcze nie ma." % DATE[1])
+        summaries = "\n".join(
+            '<tr><th><a href="%s/compat/%s/">%s</a></th><td>%s</td>%s</tr>' % (
+                p, lang["slug"], lang["title"], len(functions) or t("not measured", "nie zmierzono"),
+                "".join('<td><b class="mark mark-%s">%s</b></td>' % v for v in x86map.totals(functions, l)))
+            for lang, functions in loaded)
         title = t("Compatibility", "Zgodność")
         desc = t("What KOVAL and SWARog support for Rust, C and C++: build systems, processors, instruction sets and projects tried.",
                  "Co KOVAL i SWARog obsługują w językach Rust, C i C++: systemy budowania, procesory, zestawy instrukcji i sprawdzone projekty.")
-        for pattern, new in (
-                (r"<title>.*?</title>", "<title>%s - KOVAL</title>" % title),
-                (r'<meta name="description" content=".*?">', '<meta name="description" content="%s">' % desc),
-                (r'<link rel="canonical" href=".*?">', '<link rel="canonical" href="https://koval.slavekm.pl%s/compat/">' % p),
-                (r'(<link rel="alternate" hreflang="..") href=".*?">', r'\1 href="https://koval.slavekm.pl%s/compat/">' % other),
-                (r'(<a href="%s/compat/")' % p, r'\1 aria-current="page"'),
-                (r'<a href="%s/"( hreflang=)' % other, r'<a href="%s/compat/"\1' % other)):
-            head, n = re.subn(pattern, new, head)
-            assert n == 1, (pattern, n)
-        lang = "\n".join("<tr><th>%s</th>%s</tr>" % (r[0][l], cell(r[1], l) + (cell(r[2], l, ' colspan="2"') if r[2] == r[3] else cell(r[2], l) + cell(r[3], l))) for r in LANG)
+        lang_rows = "\n".join("<tr><th>%s</th>%s</tr>" % (r[0][l], cell(r[1], l) + (cell(r[2], l, ' colspan="2"') if r[2] == r[3] else cell(r[2], l) + cell(r[3], l))) for r in LANG)
         projects = "\n".join("<tr><th>%s</th><td>%s</td>%s</tr>" % (n, g, cell((m, e, q), l)) for n, g, m, e, q in PROJECTS)
-        body = "\n".join([
-            "", "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc,
-            '<p class="dim">%s</p>' % t("As of %s. There is no release yet." % DATE[0], "Stan na %s. Wydania jeszcze nie ma." % DATE[1]),
-            "<h2>%s</h2>" % t("Languages", "Języki"), table(["", "Rust", "C", "C++"], lang),
-            "<h2>%s</h2>" % t("x86 instructions, for all three languages", "Instrukcje x86, wspólnie dla trzech języków"),
+        page(p, l, "/compat/", title, desc, "\n".join([
+            "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, as_of,
+            "<h2>%s</h2>" % t("Languages", "Języki"), table(["", "Rust", "C", "C++"], lang_rows),
+            "<h2>%s</h2>" % t("x86 instructions", "Instrukcje x86"),
             "<p>%s</p>" % t(
-                "Every x86 function a C or C++ program can call from the compiler's headers, sorted by the instructions it needs; Rust has most of them under the same names. Open a group, then a feature, to see every function with its state on each CPU. The columns are the CPU the program should run on, and the percentage says how many of the functions a program can use there.",
-                "Każda funkcja x86, którą program w C lub C++ może wywołać z nagłówków kompilatora, ułożona według potrzebnych instrukcji. Rust ma większość z nich pod tymi samymi nazwami. Rozwiń grupę, a potem rozszerzenie, żeby zobaczyć każdą funkcję i jej stan na każdym procesorze. Kolumny to procesor, na którym program ma działać, a procent mówi, ilu z tych funkcji można tam użyć."),
-            "<ul>%s</ul>" % "".join("<li>%s</li>" % t(*x) for x in LEGEND),
-            x86map.render(DATA, l),
-            '<p class="dim">%s</p>' % t(
-                "What happens to each function was checked with LLVM 19, the compiler for C and C++ on the server. The results were compared with LLVM 18: on Core 2 for all functions that work there, and for SWARog's own replacements also on Pentium M and Ivy Bridge. Inline assembly is not covered.",
-                "To, co dzieje się z każdą funkcją, sprawdzono w LLVM 19, czyli kompilatorze C i C++ na serwerze. Wyniki porównano w LLVM 18: na Core 2 dla wszystkich działających tam funkcji, a dla zamienników SWARoga także na Pentium M i Ivy Bridge. Wstawki asemblera nie są objęte."),
+                "Each language has its own page with every x86 function and its state on five processors. The percentage says how many of the functions that exist for a processor, and were checked, a program can use there.",
+                "Każdy język ma osobną stronę ze wszystkimi funkcjami x86 i ich stanem na pięciu procesorach. Procent mówi, ilu funkcji, które dla procesora istnieją i zostały sprawdzone, program może tam użyć."),
+            table([t("Language", "Język"), t("Functions", "Funkcje")] + cpus, summaries),
             "<h2>%s</h2>" % t("Projects tried", "Sprawdzone projekty"),
             "<p>%s</p>" % t("Built without changes to their source, mostly on 21 and 22 December 2026, partly with an earlier version of the server.",
                             "Budowane bez zmian w źródłach, głównie 21 i 22 grudnia 2026, częściowo na wcześniejszej wersji serwera."),
             table([t("Project", "Projekt"), t("Language", "Język"), t("Result", "Wynik")], projects),
             "<p>%s</p>" % t(
                 'What comes next is on the <a href="/roadmap/">roadmap</a>. Every single operation is in the <a href="%s/blob/dev/swarog/docs/support-matrix.md">full support matrix</a>.' % REPO,
-                'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="%s/blob/dev/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO),
-            ""])
-        os.makedirs(SITE + p + "/compat", exist_ok=True)
-        with open(SITE + p + "/compat/index.html", "w", encoding="utf-8") as f:
-            f.write(head + body + foot)
+                'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="%s/blob/dev/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO)]))
+        for lang, functions in loaded:
+            name = lang["title"]
+            title = t("x86 instructions in %s" % name, "Instrukcje x86 w %s" % name)
+            desc = t("Every x86 function of %s and what happens to it on five processors when KOVAL builds with SWARog." % name,
+                     "Każda funkcja x86 języka %s i to, co się z nią dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem." % name)
+            others = " · ".join('<a href="%s/compat/%s/">%s</a>' % (p, x["slug"], x["title"]) for x, _ in loaded if x is not lang)
+            unknown = sum("unk" in c for _, c in functions.values())
+            body = [
+                '<p class="crumbs"><a href="%s/compat/">%s</a> · %s: %s</p>' % (p, t("Compatibility", "Zgodność"), t("other languages", "inne języki"), others),
+                "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, as_of,
+                "<p>%s</p>" % lang["note"](DATA, l),
+                "<p>%s</p>" % t(
+                    "Open a group, then a feature. The columns are the processor the program should run on; a percentage says how many of the functions a program can use there. The descriptions are our own short summaries; the link leads to the full one.",
+                    "Rozwiń grupę, a potem rozszerzenie. Kolumny to procesor, na którym program ma działać; procent mówi, ilu z tych funkcji można tam użyć. Opisy to nasze krótkie streszczenia; pełny opis jest pod odnośnikiem."),
+                "<ul>%s</ul>" % "".join("<li>%s</li>" % t(*x) for x in x86map.LEGEND)]
+            if unknown and functions:
+                body.append("<p>%s</p>" % t("Not checked on at least one processor: %s." % x86map.count(unknown, 0),
+                                             "Niesprawdzone na co najmniej jednym procesorze: %s." % x86map.count(unknown, 1)))
+            if functions:
+                body.append(x86map.render(DATA, lang, functions, l))
+            page(p, l, "/compat/%s/" % lang["slug"], title, desc, "\n".join(body))
+    print("functions without a description: %d" % len(missing))
+    print(" ".join(sorted(missing)))
+    for p in ("", "/pl"):
+        for path in [""] + [x["slug"] + "/" for x in x86map.LANGUAGES]:
+            with open(SITE + p + "/compat/" + path + "index.html", "rb") as f:
+                b = f.read()
+            print("%s/compat/%s raw %d KB, gzip %d KB" % (p, path, len(b) // 1024, len(gzip.compress(b, 9)) // 1024))
 
 
 if __name__ == "__main__":
