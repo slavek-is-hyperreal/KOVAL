@@ -1,6 +1,17 @@
 # Cache Parameters Convention, version 1 (CPC-1)
 
-Status: Draft 1 (2026-12-21). Licence of this text and the reference code: MIT OR Apache-2.0.
+Status: **Draft 2** (2026-12-22; Draft 1: 2026-12-21). Licence of this text and the reference code: MIT OR Apache-2.0.
+
+Knowing the size of a cache does not make a program faster. Working in pieces that fit it does. Draft 2 therefore has three parts that
+work together, and each one is useful alone:
+
+| Part | What it gives | Sections | State |
+|---|---|---|---|
+| **A. Values** | sizes of the target's caches at build time, with safe defaults | 1 to 8 | works (C, C++, Rust); unchanged from Draft 1 |
+| **B. Loops** | ready loops that cut the work into pieces, so that the author needs no knowledge of caches | 9 | designed, not built |
+| **C. Measurement** | the piece size is measured on the target instead of guessed: once by the provider, then checked by the program | 10, 11 | designed, not built |
+
+Everything written for Draft 1 stays valid, and `CACHEPARAMS_VERSION` stays 1, because no existing name changed its meaning.
 
 Words: **provider** = a tool that knows the cache layout (a build service, an installer, a person). **Consumer** = a program or library that reads the values at build time.
 
@@ -47,5 +58,46 @@ The values are build inputs, like compiler flags: same source, toolchain and `CA
 - Apply the values to the **whole build tree**, never in installed headers: in C++ two translation units built with different values can give a type two layouts (ODR).
 - Values describe the machine the program is **built for**, not the build host. A binary built for one cache layout is correct but may be slower on another.
 - Do not put the values into a public ABI, a file format, shared memory or FFI layouts.
+
+## 9. Loops (part B, planned)
+The library offers the same loops in C, C++ and Rust. The caller writes what to do with one piece; the library decides how large it is.
+
+| Loop | For | Piece |
+|---|---|---|
+| `blocks(n, item_bytes)` | filters, scans, sieves: several steps over the same data | a range `[from, to)` of about one piece size |
+| `partitions(rows, row_bytes)` | join, group-by, sorting: random access inside a part | the number of parts, a power of two, limited so that splitting stays cheap |
+| `tiles(rows, cols, item_bytes)` | transposition, images, matrix work | a rectangle |
+| `passes(n, steps, reach)` | many passes over a grid or a signal | a piece carried through all steps |
+
+Rules:
+1. **The piece size never changes the result.** A loop whose result depends on the order of floating-point additions must use a fixed piece size (`fixed(bytes)`), which is then part of the program and not of the machine.
+2. A piece always holds at least one item, and every item is visited exactly once.
+3. With nothing known the loops work with the default of section 10. They never fail because a value is missing.
+4. The loops add no threads. With several threads each one uses the share of its core (`BYTES / SHARERS`).
+
+## 10. Piece sizes per kind of job (part C, planned)
+A provider may measure the best piece size on the target and pass it with these names, by the same means as in section 4:
+
+| Name | Kind of job |
+|---|---|
+| `CACHEPARAMS_JOB_SEQ_BYTES` | several steps over one piece, read in order |
+| `CACHEPARAMS_JOB_RANDOM_BYTES` | random access inside one piece |
+
+The first known value counts: (1) the job value; (2) `L1D_BYTES / L1D_SHARERS`; (3) 32768. Consumers of Draft 1 ignore the new names (section 2).
+The default is small on purpose: in our measurements a piece that is too small costs a few percent and a piece that is too large up to half of the gain.
+More kinds of job are added only with a measurement that shows that the existing ones do not fit.
+
+## 11. Tuning while the program works (part C, planned)
+1. **Warm start:** the program begins with the value of section 10 and tries only half and double of it on real pieces. If neither is clearly faster, the search ends.
+2. **Cold start:** without a measured value, or on another CPU model than the one measured, it tries the sizes from 8 KB to 1 MB.
+3. The pieces used for trying are part of the work; nothing is computed twice.
+4. Tuning is off for loops that handle secrets, because the time of a piece would steer the program, and in `fixed` loops. A program can switch it off as a whole, for example for repeatable measurements.
+5. Tuning happens at run time and leaves the binary unchanged, so section 7 still holds. The measured values given by a provider are build inputs like all others.
+
+## 12. When this becomes stable
+Measured on at least three CPUs, one of them with an L1 data cache other than 32 KB, results published with the losing cases:
+- tuned loops are at most 5% slower than the best size of a full sweep, and never more than 2% slower than the plain loop;
+- a start value four times too large is corrected;
+- if a fixed 32 KB is as good everywhere, parts A and C are reduced to that advice.
 
 Reference implementations: `c/cacheparams.h` (C and C++) and `rust/` (crate `cacheparams`). Conformance: `test.sh`.

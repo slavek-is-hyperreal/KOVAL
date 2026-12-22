@@ -46,12 +46,19 @@ G=[
  ('later','A2: assembly files','A2: pliki asemblera','Each missing instruction in a <code>.S</code> file replaced by a tested one.','Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.'),
  ('later','R4: missing atomic operations','R4: brakujące operacje atomowe','Only on request, because the guarantee is weaker than the hardware\'s.','Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.'),
  ]),
+('now',('CACHEPARAMS: faster by working in pieces','CACHEPARAMS: szybciej, bo porcjami'),('For authors who do not want to follow processor architectures. These steps run next to the release and do not hold it up.','Dla autorów, którzy nie chcą śledzić architektur procesorów. Te etapy idą obok wydania i go nie wstrzymują.'),[
+ ('done','CP1: draft 2 of the specification','CP1: szkic 2 specyfikacji','Values, loops and measurement as <a href="/cacheparams/">one solution</a>.','Wartości, pętle i pomiar jako <a href="/pl/cacheparams/">jedno rozwiązanie</a>.'),
+ ('next','CP2: ready loops','CP2: gotowe pętle','You say what to do with one piece, the library cuts the work. C, C++ and Rust.','Mówisz, co zrobić z jedną porcją, a biblioteka dzieli pracę. C, C++ i Rust.'),
+ ('next','CP3: tuning while the program works','CP3: strojenie podczas pracy','The program finds the best piece size on its own.','Program sam znajduje najlepszy rozmiar porcji.'),
+ ('later','CP4: a start from the measurement','CP4: start z pomiaru','KOVAL measures the target and the program begins with a good value.','KOVAL mierzy docelowy komputer, a program zaczyna od dobrej wartości.'),
+ ('later','CP5: matrices, images and grids','CP5: macierze, obrazy i siatki','Loops for rectangles and for many passes over the same data.','Pętle dla prostokątów i dla wielu przejść po tych samych danych.'),
+ ('later','CP6: packed data','CP6: dane spakowane','An experiment: more numbers in the same cache.','Eksperyment: więcej liczb w tej samej pamięci podręcznej.'),
+ ]),
 ('later',('After v0.1.0','Po v0.1.0'),('',''),[
  ('now','A map of every x86 instruction','Mapa wszystkich instrukcji x86','With generated tests for each one.','Z wygenerowanymi testami dla każdej z nich.'),
  ('later','AVX-512, family by family','AVX-512, rodzina po rodzinie','The large part SWARog still refuses today.','Duża część, której SWARog dziś jeszcze odmawia.'),
  ('later','Programs that should not run on an Eee PC','Programy, które nie powinny działać na Eee PC','A blog post with real programs, real times and proof that the results are right.','Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.'),
  ('later','Catalogue of blocks','Katalog klocków','Compose a build image in the panel.','Składanie obrazu do budowania w panelu.'),
- ('later','Packed data','Dane spakowane','An experiment: a library that keeps more numbers in the same cache.','Eksperyment: biblioteka, która mieści więcej liczb w tej samej pamięci podręcznej.'),
  ]),
 ]
 
