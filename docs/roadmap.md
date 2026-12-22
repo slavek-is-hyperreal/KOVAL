@@ -560,7 +560,7 @@ Stages:
 Each stage is a separate piece of work with its own tests and merge (owner,
 2026-12-22). The order follows the dependencies, not the numbers:
 
-1. **R2** done (2026-12-22, `swarog/docs/runtime.md`), not deployed yet.
+1. **R2** done and deployed (2026-12-22, `swarog/docs/runtime.md`).
 2. **R3** after R2: small, and it needs no state.
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
