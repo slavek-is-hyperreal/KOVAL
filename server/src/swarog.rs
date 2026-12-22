@@ -702,6 +702,12 @@ fn elf_sections(b: &[u8]) -> Option<ElfInfo> {
         link: u32,
         entsize: usize,
     }
+    // Without a section table nothing says where the code is (the table was
+    // removed, the program packed, or there are more sections than the header
+    // can count): that is not "no code".
+    if shnum == 0 {
+        return None;
+    }
     let mut shs = Vec::new();
     for i in 0..shnum.min(65535) {
         let o = shoff.checked_add(i.checked_mul(shentsize)?)?;
@@ -1465,6 +1471,11 @@ mod tests {
         assert!(scan_elf(&d, &[]).unwrap().is_none());
         let mut e = elf_with_code(VPADDD_YMM);
         e.truncate(80); // section headers gone: must not pass as "not code"
+        std::fs::write(&d, &e).unwrap();
+        assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
+        let mut e = elf_with_code(VPADDD_YMM);
+        e[60] = 0; // no section table (e_shnum)
+        e[61] = 0;
         std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap_err().contains("malformed"));
         let mut e = elf_with_code(VPADDD_YMM);
