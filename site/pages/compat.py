@@ -131,14 +131,14 @@ def main():
             desc = t("Every x86 function of %s and what happens to it on five processors when KOVAL builds with SWARog." % name,
                      "Każda funkcja x86 języka %s i to, co się z nią dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem." % name)
             others = " · ".join('<a href="%s/compat/%s/">%s</a>' % (p, x["slug"], x["title"]) for x, _ in loaded if x is not lang)
-            unknown = sum("unk" in c for _, c in functions.values())
+            unknown = sum("unk" in x[1] for x in functions.values())
             body = [
                 '<p class="crumbs"><a href="%s/compat/">%s</a> · %s: %s</p>' % (p, t("Compatibility", "Zgodność"), t("other languages", "inne języki"), others),
                 "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, as_of,
                 "<p>%s</p>" % lang["note"](DATA, l),
                 "<p>%s</p>" % t(
-                    "Open a group, then a feature. The columns are the processor the program should run on; a percentage says how many of the functions a program can use there. The descriptions are our own short summaries; the link leads to the full one.",
-                    "Rozwiń grupę, a potem rozszerzenie. Kolumny to procesor, na którym program ma działać; procent mówi, ilu z tych funkcji można tam użyć. Opisy to nasze krótkie streszczenia; pełny opis jest pod odnośnikiem."),
+                    "The layout follows Intel's Intrinsics Guide: family, extension, category. SVML is not listed: it is a library of Intel's, not functions of the compiler. Open a family, then an extension. The columns are the processor the program should run on; a percentage says how many of the functions a program can use there. The descriptions are our own short summaries; the link leads to the full one.",
+                    "Układ jest taki jak w Intel Intrinsics Guide: rodzina, rozszerzenie, kategoria. Nie ma SVML: to biblioteka Intela, a nie funkcje kompilatora. Rozwiń rodzinę, a potem rozszerzenie. Kolumny to procesor, na którym program ma działać; procent mówi, ilu z tych funkcji można tam użyć. Opisy to nasze krótkie streszczenia; pełny opis jest pod odnośnikiem."),
                 "<ul>%s</ul>" % "".join("<li>%s</li>" % t(*x) for x in x86map.LEGEND)]
             if unknown and functions:
                 body.append("<p>%s</p>" % t("Not checked on at least one processor: %s." % x86map.count(unknown, 0),

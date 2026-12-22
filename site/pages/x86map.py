@@ -22,29 +22,37 @@ REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file
 RUNGS = [("pentium-m-m32", ("Pentium M",) * 2), ("x86-64", ("any x86-64", "każdy x86-64")), ("core2", ("Core 2",) * 2),
          ("ivybridge", ("Ivy Bridge",) * 2), ("haswell", ("Haswell",) * 2)]
 
-# group -> features, most specific first within a group; the first match in this order decides
+# The layout of Intel's Intrinsics Guide: family -> extension -> the CPU features that put a function
+# there, most specific first within a family; the first match in this order decides. MMX, SSE, SSE2
+# and the basic x86 functions need no feature on x86-64: baseline_of() tells them apart.
+SYSTEM = ("cache, transactions, protection, virtualisation", "pamięć podręczna, transakcje, ochrona, wirtualizacja")
 GROUPS = [
-    (("Baseline: MMX, SSE, SSE2", "Podstawa: MMX, SSE, SSE2"), [("MMX, SSE, SSE2", [""])]),
-    (("SSE3 to SSE4.2", "SSE3 do SSE4.2"), [("SSE3", ["sse3"]), ("SSSE3", ["ssse3"]), ("SSE4.1", ["sse4.1"]), ("SSE4.2, CRC32", ["sse4.2", "crc32"])]),
-    (("AVX and AVX2", "AVX i AVX2"), [("AVX2", ["avx2"]), ("AVX", ["avx"]), ("FMA", ["fma"]), ("F16C", ["f16c"])]),
-    (("AVX-512",) * 2, [
-        ("FP16", ["avx512fp16"]), ("BF16", ["avx512bf16"]), ("VBMI", ["avx512vbmi"]), ("VBMI2", ["avx512vbmi2"]), ("VNNI", ["avx512vnni"]),
-        ("IFMA", ["avx512ifma"]), ("BITALG", ["avx512bitalg"]), ("VPOPCNTDQ", ["avx512vpopcntdq"]), ("VP2INTERSECT", ["avx512vp2intersect"]),
-        ("BMM", ["avx512bmm"]), ("CD", ["avx512cd"]), ("DQ", ["avx512dq"]), ("BW", ["avx512bw"]), ("F, VL", ["avx512f", "avx512vl"])]),
-    (("Newer AVX", "Nowsze AVX"), [("AVX10.2", ["avx10.2"]), ("AVX-VNNI", ["avxvnni", "avxvnniint8", "avxvnniint16"]), ("AVX-IFMA", ["avxifma"]), ("AVX-NE-CONVERT", ["avxneconvert"])]),
-    (("AMX",) * 2, [("AMX", ["amx-tile", "amx-int8", "amx-bf16", "amx-fp16", "amx-complex", "amx-fp8", "amx-avx512", "amx-movrs"])]),
-    (("Cryptography", "Kryptografia"), [
-        ("AES, VAES", ["aes", "vaes"]), ("PCLMULQDQ, VPCLMULQDQ", ["pclmul", "vpclmulqdq"]), ("SHA-1, SHA-256", ["sha"]), ("SHA-512", ["sha512"]),
-        ("GFNI", ["gfni"]), ("SM3, SM4", ["sm3", "sm4"]), ("Key Locker", ["kl", "widekl"])]),
-    (("Bits and integers", "Bity i liczby całkowite"), [
-        ("BMI1, BMI2", ["bmi", "bmi2"]), ("LZCNT, POPCNT", ["lzcnt", "popcnt"]), ("MOVBE", ["movbe"]), ("ADX", ["adx"]), ("CMPccXADD, RAO-INT", ["cmpccxadd", "raoint"])]),
-    (("Random numbers and time", "Losowość i czas"), [("RDRAND, RDSEED", ["rdrnd", "rdseed"]), ("RDPID, RDPRU", ["rdpid", "rdpru"])]),
-    (("AMD only", "Tylko AMD"), [("XOP", ["xop"]), ("FMA4", ["fma4"]), ("TBM", ["tbm"]), ("SSE4a", ["sse4a"]), ("LWP, CLZERO, MWAITX", ["lwp", "clzero", "mwaitx"])]),
-    (("System", "Systemowe"), [(("cache, transactions, protection, virtualisation", "pamięć podręczna, transakcje, ochrona, wirtualizacja"), None)]),
+    (("MMX",) * 2, [("MMX", ["mmx"])]),
+    (("SSE family", "Rodzina SSE"), [("SSE", ["sse"]), ("SSE2", ["sse2"]), ("SSE3", ["sse3"]), ("SSSE3", ["ssse3"]), ("SSE4.1", ["sse4.1"]), ("SSE4.2", ["sse4.2", "crc32"])]),
+    (("AVX family", "Rodzina AVX"), [("AVX", ["avx"]), ("AVX2", ["avx2"]), ("FMA", ["fma"]), ("F16C", ["f16c"]),
+                                      ("AVX-VNNI", ["avxvnni", "avxvnniint8", "avxvnniint16"]), ("AVX-IFMA", ["avxifma"]), ("AVX-NE-CONVERT", ["avxneconvert"])]),
+    (("AVX-512 family", "Rodzina AVX-512"), [
+        ("F, VL", ["avx512f", "avx512vl"]), ("BW", ["avx512bw"]), ("DQ", ["avx512dq"]), ("CD", ["avx512cd"]), ("VBMI", ["avx512vbmi"]),
+        ("VBMI2", ["avx512vbmi2"]), ("VNNI", ["avx512vnni"]), ("IFMA", ["avx512ifma"]), ("BITALG", ["avx512bitalg"]),
+        ("VPOPCNTDQ", ["avx512vpopcntdq"]), ("VP2INTERSECT", ["avx512vp2intersect"]), ("BF16", ["avx512bf16"]), ("FP16", ["avx512fp16"]),
+        ("BMM", ["avx512bmm"]), ("AVX10.2", ["avx10.2"])]),
+    (("AMX family", "Rodzina AMX"), [("AMX", ["amx-tile", "amx-int8", "amx-bf16", "amx-fp16", "amx-complex", "amx-fp8", "amx-avx512", "amx-movrs"])]),
+    (("Other", "Inne"), [
+        (("basic x86", "podstawowe x86"), ["x86"]), ("AES, VAES", ["aes", "vaes"]), ("PCLMULQDQ, VPCLMULQDQ", ["pclmul", "vpclmulqdq"]),
+        ("SHA-1, SHA-256", ["sha"]), ("SHA-512", ["sha512"]), ("GFNI", ["gfni"]), ("SM3, SM4", ["sm3", "sm4"]), ("Key Locker", ["kl", "widekl"]),
+        ("BMI1, BMI2", ["bmi", "bmi2"]), ("LZCNT, POPCNT", ["lzcnt", "popcnt"]), ("MOVBE", ["movbe"]), ("ADX", ["adx"]),
+        ("CMPccXADD, RAO-INT", ["cmpccxadd", "raoint"]), ("RDRAND, RDSEED", ["rdrnd", "rdseed"]), ("RDPID", ["rdpid"]), (SYSTEM, ["system"])]),
+    (("AMD only", "Tylko AMD"), [("XOP", ["xop"]), ("FMA4", ["fma4"]), ("TBM", ["tbm"]), ("SSE4a", ["sse4a"]),
+                                  ("LWP, CLZERO, MWAITX, RDPRU", ["lwp", "clzero", "mwaitx", "rdpru"])]),
 ]
 WIDTHS = {"evex512", "avx512vl", "avx512f", "avx", "avx2", "ssse3"}  # only decide when nothing else does
+CRYPTO = {"aes", "vaes", "pclmul", "vpclmulqdq", "sha", "sha512", "gfni", "sm3", "sm4", "kl", "widekl"}
 BASELINE = {"mmx", "sse", "sse2"}
-AMD_ONLY = {f for _, fs in next(subs for title, subs in GROUPS if title[0] == "AMD only") for f in fs} | {"rdpru"}
+AMD_ONLY = {f for title, subs in GROUPS if title[0] == "AMD only" for _, fs in subs for f in fs}
+# the SSE additions that work on MMX registers, and the SSE2 ones
+MMX_SSE = {"PAVGB", "PAVGW", "PEXTRW", "PINSRW", "PMAXSW", "PMAXUB", "PMINSW", "PMINUB", "PMOVMSKB", "PMULHUW", "PSADBW",
+           "PSHUFW", "MASKMOVQ", "MOVNTQ", "CVTPS2PI", "CVTTPS2PI", "CVTPI2PS"}
+MMX_SSE2 = {"PADDQ", "PSUBQ", "PMULUDQ", "CVTPD2PI", "CVTTPD2PI", "CVTPI2PD"}
 
 # state of one function on one processor -> (class, English, Polish)
 STATES = {
@@ -81,18 +89,44 @@ def need(data, name):
     return got
 
 
-def feature_of(feats):
-    """(group, feature) indices for a function that needs `feats`."""
+def baseline_of(name, entry):
+    """"mmx", "sse", "sse2" or "x86" for a function that needs no feature on x86-64: by its registers,
+    and for MMX registers by the instructions clang makes of it (the XED names of the C catalogue)."""
+    params = [p[0] for p in entry.get("params", []) if isinstance(p, list)]
+    used = {m for m, _ in entry.get("instructions", [])}
+    sets = {s for _, s in entry.get("instructions", [])}
+    if not name.startswith(("_mm_", "_m_", "_MM_")):
+        return "x86"
+    mmx = "__m64" in params or name.startswith("_m_") or re.search(r"_(pi|pu)(8|16|32)(_|$)|_si64_m64|setzero_si64$|_si32_si64$|_si64_si32$|_empty$", name)
+    if mmx:
+        return "sse" if used & MMX_SSE else "sse2" if used & MMX_SSE2 or "SSE2MMX" in sets else "mmx"
+    if re.search(r"_(pd|sd|ep[iu]\w+|si128)(_|$)|_pd1$", name):
+        return "sse2"
+    if re.search(r"_(ps|ss)(_|$)|_ps1$|^_MM_|csr$|_sfence$|_prefetch$", name):
+        return "sse"
+    if sets & {"SSE2"} or re.search(r"fence$|_pause$|clflush$|_si32$|_si64$|_si64x$", name):
+        return "sse2"
+    return "sse" if sets & {"SSE", "SSEMXCSR", "SSE_PREFETCH"} else "sse2"
+
+
+def feature_of(name, feats, entry):
+    """(family, extension) indices for a function."""
+    declared = feats
     feats = [f for f in feats if f not in BASELINE]
-    order = [(g, i, f) for g, (_, subs) in enumerate(GROUPS) for i, (_, fs) in enumerate(subs) for f in fs or []]
+    order = [(g, i, f) for g, (_, subs) in enumerate(GROUPS) for i, (_, fs) in enumerate(subs) for f in fs]
     if not feats:
-        return 0, 0
-    crypto = [f for f in feats if any(f == o and GROUPS[g][0][0] == "Cryptography" for g, _, o in order)]
-    for wanted in (crypto, [f for f in feats if f not in WIDTHS], [f for f in feats if f.startswith("avx512")], feats):
+        if entry.get("params") is not None and "instructions" in entry:
+            base = baseline_of(name, entry)
+        else:  # only Rust has it: what it declares
+            base = next((f for f in ("sse2", "sse", "mmx") if f in declared), "x86")
+        if base == "x86" and "tzcnt" in name:
+            base = "bmi"
+        feats = [base]
+    for wanted in ([f for f in feats if f in CRYPTO], [f for f in feats if f not in WIDTHS], [f for f in feats if f.startswith("avx512")], feats):
         hits = [(g, i) for g, i, f in order if f in wanted]
         if hits:
             return hits[0]
-    return len(GROUPS) - 1, 0
+    return next((g, i) for g, i, f in order if f == "system")
 
 
 def tested_results(data):
@@ -123,18 +157,18 @@ def public(names):
 
 
 def load_c(data):
-    """{name: (features, cells)}"""
+    """{name: (features, cells, catalogue entry)}"""
     states, tested = need(data, "states-llvm19.json"), tested_results(data)
     cat = need(data, "intrinsics-llvm19.json")["intrinsics"]
-    return {n: (cat[n]["features"], kinds_of(states, n, verdict(tested.get(n, set())))) for n in public(cat)}
+    return {n: (cat[n]["features"], kinds_of(states, n, verdict(tested.get(n, set()))), cat[n]) for n in public(cat)}
 
 
 def load_cpp(data):
     """The C states, but only for what the C++ comparison (cpp_check.py) found to be the same."""
     out, cmp = load_c(data), read(data, "cpp-llvm19.json")
-    for name, (feats, cells) in out.items():
+    for name, (feats, cells, entry) in out.items():
         if cmp is None:
-            out[name] = (feats, ["unk"] * len(RUNGS))
+            out[name] = (feats, ["unk"] * len(RUNGS), entry)
             continue
         for i, (rung, _) in enumerate(RUNGS):
             r = cmp["bits"]["32" if rung.endswith("m32") else "64"]
@@ -157,7 +191,7 @@ def load_rust(data):
         # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
         same = cat[n]["llvm"] and n in c18 and sorted(cat[n]["llvm"]) == sorted(c18[n]["llvm"])
         feats = c[n]["features"] if n in c else cat[n]["features"]
-        out[n] = (feats, kinds_of(states, n, verdict(tested.get(n, set()) if same else set())))
+        out[n] = (feats, kinds_of(states, n, verdict(tested.get(n, set()) if same else set())), c.get(n, {}))
     return out
 
 
@@ -237,8 +271,8 @@ LANGUAGES = [
 # ---- HTML ------------------------------------------------------------------------------------
 def tree_of(functions):
     tree = collections.defaultdict(lambda: collections.defaultdict(list))  # (g, i) -> cells -> names
-    for name, (feats, cells_) in functions.items():
-        tree[feature_of(feats)][tuple(cells_)].append(name)
+    for name, (feats, cells_, entry) in functions.items():
+        tree[feature_of(name, feats, entry)][tuple(cells_)].append(name)
     return tree
 
 
@@ -260,7 +294,7 @@ def share(vectors, i, l):
 
 def totals(functions, l):
     """For the summary: the share of each processor over all functions of a language."""
-    vectors = [(tuple(c), [n]) for n, (_, c) in functions.items()]
+    vectors = [(tuple(x[1]), [n]) for n, x in functions.items()]
     return [share(vectors, i, l) for i in range(len(RUNGS))]
 
 
@@ -303,15 +337,18 @@ def render(data, lang, functions, l):
             continue
         out += ["<details>", summary(title[l], [v for _, vs in parts for v in vs], l)]
         for sub, vectors in parts:
-            if len(parts) > 1:
-                out += ['<details class="sub">', summary(sub, vectors, l)]
+            out += ['<details class="sub">', summary(sub, vectors, l)]
             # one row per function, one column per processor
-            rows = sorted((n, v) for v, names in vectors for n in names)
+            order = list(x86desc.CATEGORIES)
+            rows = sorted((order.index(x86desc.category(n)), n, v) for v, names in vectors for n in names)
             out.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % r[1][l] for r in RUNGS))
-            out += [function_row(data, lang, n, functions[n][0], v, l) for n, v in rows]
-            out.append("</div>")
-            if len(parts) > 1:
-                out.append("</details>")
+            last = None
+            for c, n, v in rows:
+                if c != last:
+                    out.append("<h4>%s</h4>" % x86desc.CATEGORIES[order[c]][l])
+                    last = c
+                out.append(function_row(data, lang, n, functions[n][0], v, l))
+            out.append("</div></details>")
         out.append("</details>")
     assert not tree, tree.keys()
     return "\n".join(out + ["</div>"])

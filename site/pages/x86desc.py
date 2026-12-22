@@ -1070,3 +1070,54 @@ def describe(name):
     if name.startswith("_m_") and name[3:] in _M:
         return describe(_M[name[3:]])
     return vector(name)
+
+
+# ---- categories, in the words and order of Intel's Intrinsics Guide ---------------------------
+CATEGORIES = {
+    "app": ("Application-Targeted", "Dla konkretnych zastosowań"), "arith": ("Arithmetic", "Arytmetyka"),
+    "bits": ("Bit Manipulation", "Operacje na bitach"), "cast": ("Cast", "Rzutowanie"), "cmp": ("Compare", "Porównania"),
+    "cvt": ("Convert", "Konwersje"), "crypto": ("Cryptography", "Kryptografia"),
+    "elem": ("Elementary Math Functions", "Funkcje elementarne"), "general": ("General Support", "Funkcje ogólne"),
+    "load": ("Load", "Odczyt z pamięci"), "logic": ("Logical", "Logiczne"), "mask": ("Mask", "Maski"),
+    "misc": ("Miscellaneous", "Różne"), "move": ("Move", "Przenoszenie"), "os": ("OS-Targeted", "Dla systemu operacyjnego"),
+    "random": ("Random", "Liczby losowe"), "set": ("Set", "Ustawianie wartości"), "shift": ("Shift", "Przesunięcia"),
+    "special": ("Special Math Functions", "Specjalne funkcje matematyczne"), "store": ("Store", "Zapis do pamięci"),
+    "string": ("String Compare", "Porównywanie tekstu"), "swizzle": ("Swizzle", "Przestawianie elementów"),
+}
+
+# the first rule that matches the name (without width and mask prefix) decides
+CATEGORY_RULES = [
+    ("string", r"^cmp[ei]str"),
+    ("crypto", r"aes|sha(1|256|512)|^sm[34]|clmul|gf2p8|encodekey|loadiwkey"),
+    ("random", r"rdrand|rdseed"),
+    ("mask", r"^_k|^_cvtmask|^_cvtu(32|64)_mask|^_load_mask|^_store_mask|^k(and|andn|or|xor|xnor|not|mov|ortest|unpack)|int2mask|mask2int|^movm_|^movepi(8|16|32|64)($|_mask)"),
+    ("cast", r"^cast|^zext|^_cast"),
+    ("os", r"xsave|xrstor|fxsave|fxrstor|xgetbv|xsetbv|fsbase|gsbase|pkru|invpcid|wbinvd|wbnoinvd|_encl|ssp|ssbsy|^_wrss|^_wruss|enqcmd|msr|rdpmc|lwp|hreset|pconfig|clui|stui|testui|senduipi"),
+    ("general", r"_tile_zero|csr|^_MM_(GET|SET)_|fence|pause|clflush|clwb|cldemote|prefetch|cpuid|rdtsc|rdpid|rdpru|readeflags|writeeflags|aperf|mperf|zeroall|zeroupper|^empty$|^_m_empty|serialize|monitor|mwait|umonitor|umwait|tpause|^_x(begin|end|abort|test|susldtrk|resldtrk)|ptwrite|clzero|^_?_tile_(release|loadconfig|storeconfig)"),
+    ("app", r"crc32|cmpccxadd|^_a(add|and|or|xor)_"),
+    ("load", r"^load|lddqu|^stream_load|gather|^expandloadu|^maskload|^_loadbe|movrs|^_?_tile_(stream_)?load|^bcstne|^broadcast_(ss|sd|ps|pd)$|^cvtne[eo]"),
+    ("store", r"^store|^stream|^compressstoreu|scatter|^maskstore|maskmove|_storeu_|^_storebe|movdir|directstore|^_?_tile_stored"),
+    ("cvt", r"^cvt|^_cvt|^_m_(from|to)_"),
+    ("cmp", r"cmp|comi|^com(eq|neq|lt|le|gt|ge|true|false)?_|^test|fpclass|2intersect|^conflict"),
+    ("bits", r"lzcnt|popcnt|tzcnt|bextr|_bls|_blc|_bls|t1mskc|tzmsk|bzhi|pdep|pext|bit_scan|bsf|bsr|bswap|bittest|multishift|bitshuffle|andn_u|^_pop|extracti?_si64|inserti?_si64|^_mm_tzcnt"),
+    ("shift", r"sll|srl|sra|shl|shr|^sha_|rol|ror|rot"),
+    ("logic", r"^cmov_|^(and|andnot|or|xor|ternarylogic)_|^_m_p(and|andn|or|xor)$"),
+    ("set", r"^setr?(1|4)?(_|$)|^set_?p[sd]1|^setzero|^undefined"),
+    ("elem", r"^(sqrt|rsqrt|rsqrt14|rcp|rcp14)_"),
+    ("special", r"^(floor|ceil|round|roundscale|reduce|getexp|getmant|fixupimm|range|scalef|frcz)_(?!(add|mul|min|max|and|or)_)"),
+    ("arith", r"^(add|adds|sub|subs|mul|div|abs|min|max|avg|sign|hadd|hadds|hsub|hsubs|addsub|madd|maddubs|maddsub|msub|msubadd|fmadd|fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd|nmacc|nmsub|macc\w*|maccd|maccsd|maddd|maddsd|haddw|haddd|haddq|hsubw|hsubd|hsubq|mulhi|mulhrs|mullo|mullox|madd52(lo|hi)|sad|dbsad|mpsadbw|dp|dp[bw]\w+|reduce_(add|mul|min|max)|f?c?mul|fc?madd|conj)(_|$)|^_(addcarry|addcarryx|subborrow|mulx)_|^_?_tile_(dp|cmm)"),
+    ("logic", r"^reduce_(and|or)_"),
+    ("move", r"^mov(e|pi64|epi64)?_|^move"),
+    ("swizzle", r"shuffle|unpack|permut|^perm_|blend|insert|extract|broadcast|alignr|compress|expand|movehdup|moveldup|movedup|movehl|movelh|bsll|bsrl"),
+]
+
+
+def category(name):
+    """The key of CATEGORIES for a function."""
+    if name.startswith("_m_") and name[3:] in _M:
+        return category(_M[name[3:]])
+    body = re.sub(r"^_mm(256|512)?_(maskz_|mask3_|mask2_|mask_|mmask_)?", "", name)
+    for key, rule in CATEGORY_RULES:
+        if re.search(rule, body):
+            return key
+    return "misc"
