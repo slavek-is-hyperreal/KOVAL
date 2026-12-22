@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs `swarog doctor` on every file matching $BINARIES and summarises.
 # Env: SWAROG BINARIES MIN_CPU FAIL_ON CLOSURE; optional GITHUB_STEP_SUMMARY, GITHUB_OUTPUT.
+# Exit: 0 pass or warn, 1 fail, 2 the check itself failed, 3 incomplete: a file
+# was not analysed (whatever fail-on says; that is never a clean result).
 set -uo pipefail
 : "${SWAROG:?}" "${BINARIES:?}" "${MIN_CPU:=x86-64-v2}" "${FAIL_ON:=unguarded}" "${CLOSURE:=false}"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
@@ -18,33 +20,51 @@ done
 
 args=(--target "$MIN_CPU" --json)
 [ "$CLOSURE" = true ] || args+=(--no-closure)
-tg=0 tu=0 tk=0 checked=0 bad=0
+# Names come from the build: no control characters (they would start workflow
+# commands) and nothing Markdown or HTML reads in the summary.
+safe() { printf '%s' "$1" | tr '\000-\037\177`|<>%' '?' | head -c 300; }
+tg=0 tu=0 tk=0 checked=0 bad=0 partial=0
+skipped=""
 detail=""
 rows=""
 for f in "${files[@]}"; do
-  if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' ')" != "7f454c46" ]; then
-    echo "skipping $f (not an ELF file)"; continue
-  fi
+  name=$(safe "$f")
+  magic=$(head -c8 "$f" | od -An -tx1 | tr -d ' \n')
+  case "$magic" in
+    7f454c46*|213c617263683e0a|213c7468696e3e0a) ;;  # ELF, ar, thin ar
+    *) echo "skipping $name (not an ELF file or static library)"; continue ;;
+  esac
   json=$("$SWAROG" doctor "$f" "${args[@]}"); rc=$?
-  if [ $rc -gt 1 ] || ! jq -e '.type == "doctor"' >/dev/null 2>&1 <<<"$json"; then
-    echo "::error file=$f::swarog doctor failed: $(jq -r '.message // empty' <<<"$json" 2>/dev/null)"; bad=1; continue
+  if { [ $rc -ne 0 ] && [ $rc -ne 1 ] && [ $rc -ne 3 ]; } || ! jq -e '.type == "doctor"' >/dev/null 2>&1 <<<"$json"; then
+    echo "::error::swarog doctor failed on $name: $(safe "$(jq -r '.message // empty' <<<"$json" 2>/dev/null)")"; bad=1; continue
+  fi
+  # What could not be read: per file, and libraries that were not found.
+  why=$(jq -r '
+    [(.files[] | . as $f | ([.error] + (.not_analysed // []) | map(select(. != null)) | .[]) | "\($f.name | split("/") | last): \(.)"),
+     (.closure.unresolved[] | "\(.name): library not found")]
+    | .[:8][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json") || { bad=1; continue; }
+  if [ -n "$why" ] || [ $rc -eq 3 ]; then
+    partial=$((partial+1))
+    skipped+="- \`$name\`: ${why//$'\n'/; }"$'\n'
+    echo "::error::$name was not fully analysed: ${why//$'\n'/; }"
   fi
   checked=$((checked+1))
   # Counts of every analysed file (the binary, plus libraries when closure is on).
   read -r g u k < <(jq -r '[.files[].counts] | "\(map(.guarded)|add) \(map(.unguarded)|add) \(map(.unknown)|add)"' <<<"$json")
   tg=$((tg+g)); tu=$((tu+u)); tk=$((tk+k))
-  rows+="| \`$f\` | $g | $u | $k |"$'\n'
+  rows+="| \`$name\` | $g | $u | $k |"$'\n'
   if [ $((u+k)) -gt 0 ]; then
-    detail+=$'\n'"### \`$f\`"$'\n\n'
+    detail+=$'\n'"### \`$name\`"$'\n\n'
     detail+=$(jq -r '
       [.files[] | .functions[] | . as $fn
        | .sites[] | select(.guard != "guarded")
        | {fn: ($fn.demangled // $fn.name // "(no function)"), m: .mnemonic,
-          feat: (.features | join("+")), g: .guard, why: (.reason.code // "-")}]
+          feat: (.features | join("+")), g: .guard, why: (.reason.code // "-")}
+          | .fn |= (gsub("[^ -~]|[`|<>]"; "?") | .[:200])]
       | sort_by(.g != "unguarded") | .[:5][]
       | "- **\(.g)** `\(.m)` needs `\(.feat)` in `\(.fn)`; reason: \(.why)"' <<<"$json")
     detail+=$'\n'
-    echo "::group::$f"; echo "unguarded=$u unknown=$k guarded=$g"; echo "::endgroup::"
+    echo "::group::$name"; echo "unguarded=$u unknown=$k guarded=$g"; echo "::endgroup::"
   fi
 done
 [ $checked -gt 0 ] || { echo "::error::no ELF file among the matches"; bad=1; }
@@ -57,6 +77,7 @@ case "$FAIL_ON" in
   unguarded) [ $tu -gt 0 ] && result=fail ;;
   unknown) [ $((tu+tk)) -gt 0 ] && result=fail ;;
 esac
+[ $partial -gt 0 ] && result=incomplete
 {
   echo "## KOVAL doctor: instructions above \`$MIN_CPU\`"
   echo
@@ -65,10 +86,12 @@ esac
   echo "| file | guarded | unguarded | unknown |"
   echo "|---|---:|---:|---:|"
   printf '%s' "$rows"
+  [ -z "$skipped" ] || { echo; echo "**Not fully analysed** (missing findings here do not mean there are none):"; echo; printf '%s' "$skipped"; }
   [ -z "$detail" ] || { echo; echo "First sites (at most 5 per file):"; printf '%s\n' "$detail"; }
 } >> "$SUMMARY"
-{ echo "result=$result"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "guarded=$tg"; } >> "$OUT"
-[ $tu -gt 0 ] && echo "::$([ "$result" = fail ] && echo error || echo warning)::$tu instruction site(s) above $MIN_CPU have no CPUID guard"
+{ echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "guarded=$tg"; } >> "$OUT"
+[ $tu -gt 0 ] && echo "::$([ "$FAIL_ON" != never ] && echo error || echo warning)::$tu instruction site(s) above $MIN_CPU have no CPUID guard"
 [ $tk -gt 0 ] && echo "::$([ "$FAIL_ON" = unknown ] && echo error || echo warning)::$tk instruction site(s) above $MIN_CPU have a guard that could not be proven"
+[ "$result" = incomplete ] && exit 3
 [ "$result" = fail ] && exit 1
 exit 0

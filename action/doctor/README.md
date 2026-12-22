@@ -22,7 +22,9 @@ Pin the action by tag or full commit SHA. The doctor is built from this
 repository at the same ref (`cargo install --locked --git ... --rev <ref>`)
 and cached with `actions/cache`; the first run compiles it (a few minutes).
 Needs a runner with `cargo` and `jq` (GitHub's Ubuntu images have both).
-x86-64 ELF files only; other files are skipped.
+x86-64 ELF files. Other files are skipped, except static libraries, which
+count as not analysed. 32-bit x86 files are listed, but nothing in them is
+proven.
 
 ## Inputs
 
@@ -37,8 +39,14 @@ x86-64 ELF files only; other files are skipped.
 
 ## Outputs
 
-`result` (`pass`, `warn` or `fail`), `checked` (files), `guarded`,
-`unguarded`, `unknown` (site counts). The job summary has one row per file
+`result` (`pass`, `warn`, `fail` or `incomplete`), `checked` (files),
+`not-analysed` (files), `guarded`, `unguarded`, `unknown` (site counts).
+
+`incomplete` (exit status 3, whatever `fail-on` says) means some file, or
+some library with `closure`, could not be read in full: no section headers, a
+section past the end of the file, sections that disagree with the program
+headers, more than 512 MiB, a static library, a library not found. Finding
+nothing there proves nothing. The job summary has one row per file
 and the first five not-guarded sites of each, with function and missing
 feature. `warn` means something was found but `fail-on` lets it pass; it
 shows as a warning annotation.
@@ -47,8 +55,11 @@ shows as a warning annotation.
 
 A site is an instruction the `min-cpu` cannot run. It is *guarded* when the
 doctor proves, by data-flow analysis of the machine code, that every path to
-it passes a CPUID test (or an ifunc / `target_clones` resolver) for the
-feature it needs. *Unguarded* means the file has no dispatch mechanism at
+it passes a CPUID test of the features it needs. For an `ifunc` or
+`target_clones` implementation that test is the one on the resolver's path
+that returns it: a resolver that tests SSE4.2 and returns AVX2 code proves
+nothing about AVX2. Code under a resolver that asks another module for the
+CPU features (glibc's own libraries) stays `unknown`. *Unguarded* means the file has no dispatch mechanism at
 all, so the instruction runs on every CPU: a real bug for your `min-cpu`.
 *Unknown* means "not proven": the guard may be there but the analysis cannot
 see it.
