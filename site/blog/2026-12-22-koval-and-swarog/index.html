@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What KOVAL and SWARog are, and why - KOVAL</title>
+<meta name="description" content="A build server that compiles for the machine that will run the program, and a compiler pass that replaces instructions an older CPU does not have.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-koval-and-swarog/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-22-koval-and-swarog/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>What KOVAL and SWARog are, and why</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
+<article class="post-body">
+<p>A released program is usually built for many computers at once, so it uses only what all of them have. A newer processor or a larger cache stays partly unused. Compiling on the target machine helps, but then that machine has to do the whole build.</p>
+<h2>KOVAL</h2>
+<p>KOVAL is a build server. A small probe runs on the target machine and describes it: CPU features, caches, memory, storage, GPU. The server turns that profile into compiler flags, fetches the source and builds it. The build runs in its own Firecracker microVM without a network. The result goes back to the target machine. Rust projects are supported, and C and C++ with CMake, autotools or a plain Makefile. Each finished build can be signed with two post-quantum signature schemes (ML-DSA-87 and SLH-DSA), and <code>koval verify</code> checks the signatures.</p>
+<p>One measured example is llama.cpp b13418 on an Intel Core i5-3450, run with <code>llama-bench -t 4</code> on a ternary 1.5B model. The official release binary for that CPU did about 9.1 tokens per second on the prompt and 6.5 in generation. The KOVAL build did about 21.9 and 13.3, with byte-identical output on four prompts. The gain comes mostly from a newer compiler (GCC 14.2 against 11.4), not from special CPU instructions. Details are in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/results-llama-cpp-2026-12.md">result page</a>.</p>
+<h2>SWARog</h2>
+<p>Some code has a fast path only for newer instructions, such as AVX2. On an older CPU it either crashes or falls back to slow code. SWARog is an LLVM compiler pass that takes such code and replaces each missing instruction with a sequence the CPU can run. The project's source stays as it is. Where SWARog has no replacement, it stops with an error. KOVAL can use it for C, C++ and Rust builds that do not fit the target CPU.</p>
+<p>A replacement is tested against the real instruction. The same test program runs once with the original instructions under Intel's emulator (SDE) and once in the version for the older CPU, and the outputs must match. This is done with LLVM 18, 19 and 23.</p>
+<p>There was also a run on real old hardware, a 900 MHz Celeron M of the Pentium M family, without SSE3. It ran 84 test binaries (28 programs, each built with three LLVM versions) and all gave byte-identical results to the ones recorded under the emulator. That run was done on 20 December with an earlier state of the code, and it did not measure speed.</p>
+<h2>Limits and status</h2>
+<p>SWARog handles x86 only. AVX-512 is covered partly. It cannot see hand-written assembly, and the replaced code is often slower than the original instruction.</p>
+<p>KOVAL has no release yet and is not offered as a public service. The source is in the <a href="https://github.com/slavek-is-hyperreal/KOVAL">repository</a> under the MIT licence. New work lands in the <code>dev</code> branch first.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a href="/blog/feed.xml">Atom feed</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

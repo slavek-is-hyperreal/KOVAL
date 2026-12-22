@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>koval plan, cache sizes and a test in the year 2038 - KOVAL</title>
+<meta name="description" content="See what a build would do before running it, pass the target's cache sizes to your code, and run your program with the clock set to 2038.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-22-plan-cache-time-travel/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-plan-cache-time-travel/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-plan-cache-time-travel/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-22-plan-cache-time-travel/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>koval plan, cache sizes and a test in the year 2038</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
+<article class="post-body">
+<p>Three additions to KOVAL answer three questions: what will the server do, what does the target's cache look like, and will the program still work later. There is no release yet, and you need your own KOVAL server. Cache sizes and time travel are in the <code>main</code> branch; <code>koval plan</code> is so far only in <code>dev</code>.</p>
+<h2>koval plan</h2>
+<p><code>koval plan</code> is a dry run of a build. It prints what would happen and builds nothing.</p>
+<pre tabindex="0"><code>koval plan https://github.com/you/project \
+    --profile hardware.json</code></pre>
+<p><code>hardware.json</code> is the description that the probe writes on the target machine. The answer shows the exact commit, how the project will be built, every compiler flag with the rule that produced it, whether SWARog may be used, and whether the result is already in the cache. The server fetches the source but runs no code from the project. It warns when the source already shows that the build would fail. Other errors appear only in a real build. Add <code>--json</code> to get the same as data for scripts.</p>
+<h2>Cache sizes as constants</h2>
+<p>Code that processes data in blocks has to pick a block size. With this in <code>koval.toml</code>, KOVAL passes the target's cache sizes to the build:</p>
+<pre tabindex="0"><code>[cache]
+defines = true</code></pre>
+<p>C and C++ get macros such as <code>CACHEPARAMS_L2_BYTES</code>, Rust gets environment variables with the same names. A value that the probe does not know is left out, so the code needs its own default. It is off unless you turn it on, a Makefile that overwrites <code>CFLAGS</code> loses the macros, and on processors with mixed core types only the first core is read. The names follow <a href="/cacheparams/">CACHEPARAMS</a>, a draft convention that other build tools can use too. How much a program gains depends on the program; no figure is claimed here.</p>
+<h2>Time travel</h2>
+<p>A signed 32-bit time counter overflows on 19 January 2038. KOVAL can run a program built by it with the virtual machine's clock set to that moment:</p>
+<pre tabindex="0"><code>[time_travel]
+run = [&quot;mytool&quot;, &quot;--self-test&quot;]
+at = [&quot;y2038&quot;, &quot;y2038-after&quot;]</code></pre>
+<p>The program runs once at the real time and once for each chosen instant. <code>y2038</code> starts 7 seconds before the overflow and <code>y2038-after</code> starts after it. If it passes today and fails then, the build fails with the code <code>KV-B0007</code>, or only warns if you set <code>on_failure = &quot;warn&quot;</code>.</p>
+<p>The important condition: passing means exit status 0. The program has to check something that depends on the time. A program that only prints its version passes in every year. Other presets cover 2036 (the NTP time format) and 2106 (unsigned 32-bit seconds).</p>
+<p>Details are in the documentation of <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/cli.md">the command line</a> and of <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/docs/koval-toml.md">koval.toml</a>.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a href="/blog/feed.xml">Atom feed</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>
