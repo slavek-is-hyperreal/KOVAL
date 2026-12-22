@@ -312,6 +312,13 @@ code only. With `[swarog] enable = "auto"` (the default) SWARog lowers
 intrinsics, also those chosen at run time; hand-written AVX assembly needs the
 project's own switch to leave it out.
 
+**`__builtin_cpu_supports`.** GCC's CPU test (and `__builtin_cpu_init`) links
+libgcc's detection code, which runs `xgetbv` after testing OSXSAVE. In 32-bit
+code that test cannot be proven, so such a program is refused even when SWARog
+lowered all its intrinsics. A test written with `<cpuid.h>` passes. A project
+that cannot change may accept the instruction itself, knowing that this is the
+deprecated `[[swarog.exception]]` (features `["xsave"]`).
+
 ### CMake options: `[c] cmake_args`
 
 The guest runs a fixed `cmake` command. To pass project options (the

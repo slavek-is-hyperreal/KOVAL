@@ -129,7 +129,8 @@ impl CTarget {
 pub const NOTE_32_BIT: &str = "This is a 32-bit (i686) build: Koval proves CPUID guards in x86-64 code only, so \
     code chosen at run time for newer CPUs cannot be accepted. Either turn that dispatch off in the project (a \
     configure or CMake option, or a -D definition), or keep [swarog] enable = \"auto\" so that SWARog lowers the \
-    intrinsics (hand-written assembly cannot be lowered).";
+    intrinsics (hand-written assembly cannot be lowered). GCC's __builtin_cpu_supports and __builtin_cpu_init bring \
+    libgcc's detection code with an XGETBV, which is not proven either: test with <cpuid.h> instead.";
 
 /// What the returned binaries of a 32-bit build need from the system they run
 /// on; part of the job's build metadata and read by the installer.

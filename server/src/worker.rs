@@ -2682,6 +2682,22 @@ fn main() {
         assert!(meta.applied, "{}", meta.decision);
         let x = unpack("dispatch", &archive);
         assert_eq!(run(&x.join("dispatch")), "sum=72\n");
+        // The lowered AVX2 function itself, on the Pentium 4 too.
+        if let Ok(sde) = std::env::var("KOVAL_TEST_SDE") {
+            let out = Command::new(sde).args(["-p4", "--"]).arg(x.join("dispatch")).arg("lowered").output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "sum=72\n", "{:?}", out);
+        }
+
+        // GCC's own CPU test brings libgcc's XGETBV: refused, unless the project accepts it.
+        let builtin = &["EXTRA=-DBUILTIN_CPU"];
+        let (res, _, _) = build("dispatch-builtin", "i686-dispatch", &celeron, None, builtin, "");
+        let e = res.expect_err("the XGETBV of libgcc is not proven in a 32-bit binary");
+        eprintln!("[dispatch-builtin] {}", e);
+        assert!(e.starts_with(swarog::CODE_ISA) && e.contains("xgetbv") && e.contains("__builtin_cpu_supports"), "{}", e);
+        let accept = "[[swarog.exception]]\nfile = \"dispatch\"\nfeatures = [\"xsave\"]\nreason = \"libgcc tests OSXSAVE before XGETBV\"\nuntil = \"32-bit CPUID proofs\"\n";
+        let (res, log, _) = build("dispatch-accepted", "i686-dispatch", &celeron, None, builtin, accept);
+        let (archive, ..) = res.unwrap_or_else(|e| panic!("dispatch-accepted: {}\n{}", e, log));
+        assert_eq!(run(&unpack("dispatch-accepted", &archive).join("dispatch")), "sum=72\n");
 
         let (res, _, _) = build("dispatch-asm", "i686-dispatch", &celeron, None, &["EXTRA=-DASM_AVX"], "");
         let e = res.expect_err("unproven AVX in a 32-bit binary is never accepted");
