@@ -466,5 +466,7 @@ if wide; then echo "control: wide vectors build (ok)"; else echo "control FAILED
 if ! wide -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-join-mask && grep -q 'the lowered module is not valid IR' wide.err; then echo "detected (83): $(head -1 wide.err)"
 else echo "MUTATION NOT DETECTED (83)"; fail=1; fi
 
+for g in "$HERE"/groups/*-mutation.sh; do . "$g"; done
+
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

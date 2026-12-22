@@ -33,7 +33,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime matrix"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -1184,6 +1184,9 @@ assert "rustc" not in t and "probe-stack" not in t
   check "helpers/integer f32 FMA: only swarog.fma.f32 linked" bash -c "[ \"\$(grep -o '^define .*@swarog[a-z0-9.]*' $B/f.int.ll)\" = 'define internal float @swarog.fma.f32' ]"
 }
 
+# Groups with files of their own.
+for g in "$HERE"/groups/*.sh; do case $g in *-mutation.sh) ;; *) . "$g" ;; esac; done
+
 # ---------------------------------------------------------------- matrix group
 # The committed support matrix must be what this plugin and the equivalence groups above (same
 # WORK directory) give. Without SDE there are no results: rules, rungs and decisions only.
@@ -1205,6 +1208,7 @@ for g in $GROUPS_RUN; do
     runtime) run_runtime ;; equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
+    sse3avx|wide512|intext|float512) "run_$g" ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done
