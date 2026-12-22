@@ -207,6 +207,13 @@ stripped files included (except as noted below for stripped fixed-address
 files). Clones for an `arch=` level that tests the CPU's model or type rather
 than features are not.
 
+Known misses, all reported `unknown`: glibc, shared or statically linked
+(the features are in `_dl_x86_cpu_features`, whose uses the analysis cannot
+all see); libatomic's 16-byte atomics (the cached `cpuid` word is copied
+before the test that bounds it); a `target_clones("avx512f", ...)` clone
+that uses the 256-bit or scalar FMA instructions the resolver did not test
+(`fma` does not follow from `avx512f`).
+
 Reasons for `unknown` (`reason.code`): `ifunc_not_followed`,
 `overlapping_instructions`, `relocatable_object`, `not_fully_analysed`,
 `not_x86_64`, `exported`, `address_taken`,

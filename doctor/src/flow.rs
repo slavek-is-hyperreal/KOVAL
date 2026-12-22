@@ -320,6 +320,9 @@ pub struct Flow<'a, W: World> {
     /// The depth limit was met: the result holds, but a shallower call could
     /// learn more.
     cut: bool,
+    /// The unit is an ifunc resolver nothing calls directly: it returns a
+    /// pointer in rax, and rdx is a scratch register.
+    one_result: bool,
 }
 
 struct Run {
@@ -363,6 +366,7 @@ impl<'a, W: World> Flow<'a, W> {
             steps: 0,
             depth: 0,
             cut: false,
+            one_result: false,
         }
     }
 
@@ -400,11 +404,16 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     fn run(&mut self, u: &Unit, starts: Vec<(u64, State)>) -> Run {
+        let outer = self.one_result;
+        self.one_result = self.world.resolver(u) == Some(false);
         let mut leaders = static_leaders(u);
         let mut tables: BTreeSet<u64> = BTreeSet::new();
         loop {
             match self.pass(u, &starts, &leaders, &mut tables) {
-                Ok(r) => return r,
+                Ok(r) => {
+                    self.one_result = outer;
+                    return r;
+                }
                 Err(new) => leaders.extend(new),
             }
         }
@@ -438,7 +447,7 @@ impl<'a, W: World> Flow<'a, W> {
             work.insert(*a);
         }
         let targets = static_targets(u);
-        let live = live_in(u, leaders);
+        let live = live_in(u, leaders, self.one_result);
         let mut orphans_done = false;
         loop {
             let Some(b) = work.pop_first() else {
@@ -694,7 +703,11 @@ impl<'a, W: World> Flow<'a, W> {
     fn leave(&mut self, s: &State, exit: &mut Option<Exit>) {
         let e = Exit {
             rax: s.r[RAX].clone(),
-            rdx: s.r[RDX].clone(),
+            rdx: if self.one_result {
+                UNK
+            } else {
+                s.r[RDX].clone()
+            },
             slots: s.slots.clone(),
             p: s.p,
             leaked: s.leaked,
@@ -2152,7 +2165,7 @@ fn static_leaders(u: &Unit) -> BTreeSet<u64> {
 
 /// Registers (bit per number) that may be read before they are written,
 /// at each block start. A dead register's value must not count as used.
-fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
+fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64, u16> {
     // Per block: (read before written, written), successors.
     struct B {
         uses: u16,
@@ -2202,7 +2215,10 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
         if flow == FlowControl::Return {
             uses |= CALL_KEEPS
                 .iter()
-                .fold(1 << RAX | 1 << RDX, |m, r| m | 1 << r);
+                .fold(
+                    1 << RAX | u16::from(!one_result) << RDX,
+                    |m, r| m | 1 << r,
+                );
         }
         if matches!(flow, FlowControl::Call | FlowControl::IndirectCall) {
             uses |= CALL_READS.iter().fold(1 << RAX, |m, r| m | 1 << r);
@@ -2261,7 +2277,7 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>) -> BTreeMap<u64, u16> {
 
 /// Registers the function at `start` may read before it writes them.
 pub fn reads_at(u: &Unit, start: u64) -> u16 {
-    live_in(u, &static_leaders(u))
+    live_in(u, &static_leaders(u), false)
         .get(&start)
         .copied()
         .unwrap_or(!0)

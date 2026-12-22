@@ -607,14 +607,15 @@ impl Elf {
         let find = |t: u64| raw.iter().find(|x| x.0 == t).map(|x| x.1);
         // Tables the loader uses must be the ones the section headers name.
         if !self.sections.is_empty() {
-            for (tag, types) in [
-                (6u64, &[SHT_DYNSYM][..]),
-                (7, &[SHT_RELA][..]),
-                (17, &[SHT_REL][..]),
-                (23, &[SHT_RELA, SHT_REL][..]),
-                (36, &[SHT_RELR][..]),
+            // (table, its size tag, section types); an empty table needs none.
+            for (tag, size, types) in [
+                (6u64, None, &[SHT_DYNSYM][..]),
+                (7, Some(8), &[SHT_RELA][..]),
+                (17, Some(18), &[SHT_REL][..]),
+                (23, Some(2), &[SHT_RELA, SHT_REL][..]),
+                (36, Some(35), &[SHT_RELR][..]),
             ] {
-                if let Some(a) = find(tag) {
+                if let Some(a) = find(tag).filter(|_| size.and_then(find) != Some(0)) {
                     let shown = self.sections.iter().any(|s| {
                         types.contains(&s.typ)
                             && a >= s.addr

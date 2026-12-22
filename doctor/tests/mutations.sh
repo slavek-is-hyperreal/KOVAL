@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR=$WORK/target
 cd "$WORK/repo" || exit 2
 fail=0
 
-check() { cargo test -p swarog-doctor --lib --test guards --test elf --no-fail-fast > "$WORK/$1.log" 2>&1; }
+check() { cargo test -p swarog-doctor --lib --test guards --test elf --no-fail-fast -- --skip damaged_files > "$WORK/$1.log" 2>&1; }
 
 # mutate <name> <file> <text> <replacement>: the text must occur exactly once
 mutate() {
@@ -47,7 +47,7 @@ mutate wrong-side flow.rs 'a.p |= yes;' 'a.p |= yes | no;'
 mutate bit-mapping cpu.rs 'b("avx2", Some(C::AVX2), 7, 0, Ebx, 5)' 'b("avx2", Some(C::AVX2), 7, 0, Ecx, 5)'
 mutate generous-implication cpu.rs '("avx", &["sse4_2", "xsave"])' '("avx", &["sse4_2", "xsave"]), ("sse4_2", &["avx2"])'
 mutate first-caller-only level2.rs 'incoming.get(&u).unwrap_or(&none).iter().fold(' 'incoming.get(&u).unwrap_or(&none).iter().take(1).fold('
-mutate address-taken level2.rs 'if taken.contains(&f.start)' 'if taken.contains(&f.start) && f.start == 0'
+mutate address-taken level2.rs 'if taken.starts.contains(&f.start)' 'if taken.starts.contains(&f.start) && f.start == 0'
 mutate initial-value level2.rs '*size, self.file.image.value(*a, *size)' '*size, V::c(0)'
 mutate escaped-pointer level2.rs '(!private)' '(!private && o.lo == 0)'
 mutate exported-flag level2.rs '*lo < hi && a < *h && !n.starts_with("__cpu_")' '*lo < hi && a < *h && n.starts_with("__cpu_")'

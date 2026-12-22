@@ -249,6 +249,13 @@ fn ifunc_resolver_that_tests_the_feature() {
         ),
         ("ifunc-cpuid", "if (has_avx2()) return avx2; return base;"),
         ("ifunc-cmov", "fn *f = base; if (has_avx2()) f = avx2; return f;"),
+        // Several levels: GCC selects with `cmov` through rdx.
+        (
+            "ifunc-levels",
+            r#"if (__builtin_cpu_supports("avx512f")) return base;
+               if (__builtin_cpu_supports("bmi2")) return base + 0;
+               return __builtin_cpu_supports("avx2") ? avx2 : base;"#,
+        ),
     ] {
         for b in guarded(name, &ifunc(body, ""), ALL) {
             let f = &b.file["functions"][0];
@@ -327,6 +334,19 @@ fn ifunc_result_that_cannot_be_followed() {
         let fs = b.file["functions"].to_string();
         assert!(fs.contains("unknown"), "{}: {fs}", b.label);
     }
+}
+
+/// The resolver names the implementation but the analysis does not see it
+/// returned: whatever becomes of the address, the other, guarded, call does
+/// not stand for it.
+#[test]
+fn ifunc_address_named_and_not_returned() {
+    let src = ifunc(
+        r#"__asm__ volatile("lea avx2(%%rip), %%r11" ::: "r11"); return base;"#,
+        "",
+    )
+    .replace("add(a); printf", "add(a); if (has_avx2()) avx2(a); printf");
+    unknown("ifunc-named", &src, ALL, Some("ifunc_not_followed"));
 }
 
 #[test]
