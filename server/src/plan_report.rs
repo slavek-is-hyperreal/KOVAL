@@ -47,6 +47,7 @@ fn rule_source(config: &KovalToml, i: usize) -> String {
 const DEFAULTS_SOURCE: &str = "default hardware rules (CPU features of the profile; [defaults] hardware = false turns them off)";
 const PGO_VALUE: &str = "profile generation flags (the directory is chosen per job)";
 const PGO_SOURCE: &str = "pgo_phase = instrument";
+const OPT_SOURCE: &str = "no optimisation level was chosen, and CFLAGS replace the build system's own default";
 const FP_SOURCE: &str = "determinism guard: the target has FMA and the project did not choose -ffp-contract";
 
 struct Flags(Vec<PlanFlag>);
@@ -95,6 +96,8 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             for v in list.iter().skip(taken[n]) {
                 if v.starts_with("-fprofile-instr-generate=") {
                     out.add(kind, PGO_VALUE, PGO_SOURCE);
+                } else if v == crate::backend::c::DEFAULT_OPT {
+                    out.add(kind, v.clone(), OPT_SOURCE);
                 } else {
                     out.add(kind, v.clone(), FP_SOURCE);
                 }
