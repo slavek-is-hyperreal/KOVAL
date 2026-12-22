@@ -82,7 +82,15 @@ Only the JSON profile goes to standard output; progress goes to standard error. 
 
 **The installer** (`/install/{project}`) chooses the level in this order: `KOVAL_PROBE_LEVEL` in your environment; `?probe=` set by the author; a question on the terminal, only if the server has `KOVAL_ASK_PROBE_LEVEL=1`; else `quick`. It keeps the result in `${XDG_CACHE_HOME:-~/.cache}/koval/probe.json`. Today no build uses the values of `standard` and `full`.
 
-Expected times: see the table below.
+Measured times, in seconds:
+
+| Level | Core i5-3450 | Celeron M 900 MHz (hard disk) |
+|---|---|---|
+| `quick` | 1 | 3 |
+| `standard` | 8 | 16 |
+| `full` | 19 | 65 |
+
+A saved result is used again in under 0.1 s.
 
 ### Output Example
 The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout. The probe takes several seconds because it runs short benchmarks, so run it on an otherwise idle machine. The example below is illustrative; the `browser` member is always `null` for this probe (it is filled by the in-browser probe only, see `hardware-profile.md` 6.6).

@@ -73,9 +73,9 @@ impl Level {
     /// What to expect, for the progress lines.
     pub fn expected_seconds(self) -> u64 {
         match self {
-            Level::Quick => 5,
-            Level::Standard => 30,
-            Level::Full => 150,
+            Level::Quick => 3,
+            Level::Standard => 20,
+            Level::Full => 70,
         }
     }
 }
