@@ -160,7 +160,10 @@ def load_c(data):
     """{name: (features, cells, catalogue entry)}"""
     states, tested = need(data, "states-llvm19.json"), tested_results(data)
     cat = need(data, "intrinsics-llvm19.json")["intrinsics"]
-    return {n: (cat[n]["features"], kinds_of(states, n, verdict(tested.get(n, set()))), cat[n]) for n in public(cat)}
+    # random numbers and the processor number: states.py compiles freestanding, where SWARog Runtime
+    # refuses; these rows are from an ordinary Linux program (hosted_states.py)
+    hosted = read(data, "states-hosted-llvm19.json") or {"intrinsics": {}}
+    return {n: (cat[n]["features"], kinds_of(hosted if n in hosted["intrinsics"] else states, n, verdict(tested.get(n, set()))), cat[n]) for n in public(cat)}
 
 
 def load_cpp(data):

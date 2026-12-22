@@ -139,6 +139,9 @@ def main():
                 "<p>%s</p>" % t(
                     "The layout follows Intel's Intrinsics Guide: family, extension, category. SVML is not listed: it is a library of Intel's, not functions of the compiler. Open a family, then an extension. The columns are the processor the program should run on; a percentage says how many of the functions a program can use there. The descriptions are our own short summaries; the link leads to the full one.",
                     "Układ jest taki jak w Intel Intrinsics Guide: rodzina, rozszerzenie, kategoria. Nie ma SVML: to biblioteka Intela, a nie funkcje kompilatora. Rozwiń rodzinę, a potem rozszerzenie. Kolumny to procesor, na którym program ma działać; procent mówi, ilu z tych funkcji można tam użyć. Opisy to nasze krótkie streszczenia; pełny opis jest pod odnośnikiem."),
+                "<p>%s</p>" % t(
+                    "Random numbers and the processor number (RDRAND, RDSEED, RDTSCP, RDPID) are shown for an ordinary Linux program, where SWARog asks the operating system; in freestanding and kernel code they are refused.",
+                    "Liczby losowe i numer procesora (RDRAND, RDSEED, RDTSCP, RDPID) pokazujemy dla zwykłego programu pod Linuksem, w którym SWARog pyta o nie system operacyjny; w kodzie freestanding i w jądrze są odrzucane."),
                 "<ul>%s</ul>" % "".join("<li>%s</li>" % t(*x) for x in x86map.LEGEND)]
             if unknown and functions:
                 body.append("<p>%s</p>" % t("Not checked on at least one processor: %s." % x86map.count(unknown, 0),
