@@ -7,7 +7,7 @@
 
 A sample of the output-changing mutations of test/run-mutation.sh (hidden options of the pass). For
 each, the generated tests of the intrinsics the mutated code serves run without and with the option.
-"detected": some intrinsic that was ok is not ok with the mutation. Mutations of the feature rewrite,
+"detected": some intrinsic has a failing (variant, MXCSR mode, case) that it did not have without it. Mutations of the feature rewrite,
 of diagnostics, of the rule files and of the constant-time checker change no result of a correct
 program and are outside what an output comparison can see: they are not in the sample.
 """
@@ -66,7 +66,6 @@ SAMPLE = [
     ("permd half selector bit", "ivybridge", P + "perm-mutation=1", r"permutevar8x32"),
     ("permd halves swapped", "ivybridge", P + "perm-mutation=2", r"permutevar8x32"),
 ]
-BAD = ("mismatch", "mismatch-mxcsr", "crash")
 
 
 def main():
@@ -100,14 +99,18 @@ def main():
         a.options = [option]
         rows = gentest.run_rung(a, tools, cat, rung, names, os.path.join(a.work, "m%d" % k))
         base = control[key]
-        ok = [n for n in names if base[n]["r"] == "ok"]
-        found = [n for n in ok if rows[n]["r"] in BAD]
-        row = {"label": label, "rung": rung, "option": option, "intrinsics": len(names), "control_ok": len(ok),
-               "detected_by": len(found), "example": found[:3],
-               "control_not_ok": sorted("%s:%s" % (n, base[n]["r"]) for n in names if base[n]["r"] != "ok")[:5]}
+        compared = ("ok", "oracle-unstable", "mismatch", "mismatch-mxcsr")
+        usable = [n for n in names if base[n]["r"] in compared]
+        # detected: a failing (variant, MXCSR mode, case) that the control does not have
+        found = [n for n in usable if rows[n]["r"] == "crash"
+                 or rows[n].get("_failing", set()) - base[n].get("_failing", set())]
+        verdict = "detected" if found else "MISSED" if usable else "NO CONTROL"
+        row = {"label": label, "rung": rung, "option": option, "verdict": verdict, "intrinsics": len(names),
+               "usable": len(usable), "detected_by": len(found), "example": found[:3],
+               "not_usable": sorted("%s:%s" % (n, base[n]["r"]) for n in names if n not in usable)[:5]}
         out.append(row)
-        print("%-32s %s (%d of %d ok intrinsics differ) %s" % (
-            label, "detected" if found else "MISSED", len(found), len(ok), " ".join(found[:3])), flush=True)
+        print("%-32s %s (%d of %d compared intrinsics) %s" % (
+            label, verdict, len(found), len(usable), " ".join(found[:3])), flush=True)
     with open(a.output, "w") as f:
         json.dump(out, f, indent=1)
 

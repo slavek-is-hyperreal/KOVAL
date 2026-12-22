@@ -132,12 +132,38 @@ def crashing(tools, plugin, cpu, bc, work, syms):
     if not r.returncode or any(DIAG.match(line) for line in r.stderr.splitlines()):
         return {}
     if len(syms) == 1:
-        m = re.search(r"\(anonymous namespace\)::(lower\w+)", r.stderr)
-        return {syms[0]: "the pass crashes (%s)" % (m.group(1) if m else "no function named")}
+        return {syms[0]: "the pass crashes: %s" % crash_line(r.stderr)}
     half = len(syms) // 2
     out = crashing(tools, plugin, cpu, bc, work, syms[:half])
     out.update(crashing(tools, plugin, cpu, bc, work, syms[half:]))
     return out
+
+
+def crash_line(stderr):
+    """The assertion, verifier complaint or LLVM ERROR of a crashed tool."""
+    m = re.search(r"Assertion `(.*?)' failed", stderr)
+    if m:
+        return "assertion %s" % m.group(1)[:120]
+    m = re.search(r"^(Invalid [^\n]*|[^\n]*does not dominate[^\n]*|LLVM ERROR: [^\n]*)$", stderr, re.M)
+    return m.group(1)[:120] if m else "no message"
+
+
+def callers(tools, bc, name, work):
+    """The wrappers that reach the function `name` in the module."""
+    ll = os.path.join(work, "callers.ll")
+    r = common.run([tools["opt"], "-S", bc, "-o", ll])
+    if r.returncode:
+        sys.exit("disassembly: %s" % r.stderr[:500])
+    bodies = {}
+    with open(ll) as f:
+        for m in re.finditer(r"^define [^@]*@([\w.]+)\(.*?^}", f.read(), re.M | re.S):
+            bodies[m.group(1)] = set(re.findall(r"@([\w.]+)", m.group(0).split("{", 1)[1]))
+    reach, grown = {name}, True
+    while grown:
+        more = {n for n, c in bodies.items() if n not in reach and c & reach}
+        grown = bool(more)
+        reach |= more
+    return sorted(n for n in reach if re.match(r"t\d+_\d+$", n))
 
 
 def extract(tools, src, dst, symbols, work):
@@ -195,17 +221,23 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail, syms):
         r = common.run([tools["llc"], "-mcpu=" + cpu, "-mtriple=" + triple, "-filetype=null", cur])
         if not r.returncode:
             break
-        m = re.search(r"(?:[Ii]|o)n function:? '?@?(t\w+)", r.stderr)
+        m = re.search(r"(?:[Ii]|o)n function:? '?@?([\w.]+)", r.stderr)
         if not m:
             sys.exit("%s: llc failed without naming a function: %s" % (rung, r.stderr[:2000]))
-        sym = m.group(1)
-        if sym in state:
-            sys.exit("%s: llc fails again on the removed %s" % (rung, sym))
-        state[sym] = "not-covered"
+        name = m.group(1)
+        bad = [name] if re.match(r"t\d+_\d+$", name) else callers(tools, cur, name, work)
+        if not bad or all(x in state for x in bad):
+            sys.exit("%s: llc fails in %s, which no remaining wrapper reaches" % (rung, name))
         err = re.search(r"(?:LLVM ERROR|error): ?(.*)", r.stderr)
-        detail[sym] = "llc cannot compile the lowered code: %s" % (err.group(1)[:80] if err else "?")
+        for sym in bad:
+            state[sym] = "not-covered"
+            detail[sym] = "llc cannot compile the lowered code: %s" % (err.group(1)[:80] if err else "?")
+        # an out-of-line header function that fails must go with its callers
+        drop = dict.fromkeys(bad)
+        if name not in drop:
+            drop[name] = None
         nxt = os.path.join(work, "cut2.bc")
-        remove(tools, cur, nxt, {sym: 0}, work)
+        remove(tools, cur, nxt, drop, work)
         cur = nxt
     else:
         sys.exit("%s: too many llc failures" % rung)

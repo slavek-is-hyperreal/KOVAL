@@ -151,9 +151,10 @@ struct test {
   int fpenv;           // 1: also run under the other rounding and denormal modes of MXCSR
 };
 
-// MXCSR: the default, round down, up, toward zero, flush-to-zero with denormals-are-zero
-#define MODES 5
-static const u32 MXCSR[MODES] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9fc0};
+// MXCSR: the default, round down, up, toward zero, flush-to-zero with denormals-are-zero,
+// flush-to-zero alone, denormals-are-zero alone
+#define MODES 7
+static const u32 MXCSR[MODES] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9fc0, 0x9f80, 0x1fc0};
 
 static u8 g_in[6 * 64] __attribute__((aligned(64)));
 static u8 g_out[OUTBYTES] __attribute__((aligned(64)));
@@ -231,7 +232,7 @@ static void dump_test(const struct test *t, int v) {
   u32 n = ncases(t);
   for (u32 j = 0; j < n; j++) {
     one_case(t, v, caseno(t, v, j));
-    printf("D %s %d %u", t->name, v, caseno(t, v, j));
+    printf("D %s %d %d %u", t->name, v, g_mode, caseno(t, v, j));
     for (int p = 0; p < t->nparam; p++)
       if (t->cls[p] != C_NONE && t->cls[p] != C_PTR) {
         printf(" in%d=", p);
@@ -255,13 +256,16 @@ static int number(const char *s) {
   return v;
 }
 
-// prog [FIRST] | prog -d TEST VARIANT MODE
+// prog [FIRST] | prog -d TEST VARIANT MODE [TEST VARIANT MODE ...]
 static int drive(const struct test *tests, int count, int argc, char **argv) {
-  if (argc == 5 && argv[1][0] == '-' && argv[1][1] == 'd') {
-    g_mode = number(argv[4]) % MODES;
-    int i = number(argv[2]), v = number(argv[3]);
-    if (i < count && v < tests[i].nimm)
-      dump_test(&tests[i], v);
+  if (argc >= 5 && argv[1][0] == '-' && argv[1][1] == 'd') {
+    for (int a = 2; a + 2 < argc; a += 3) {
+      int i = number(argv[a]), v = number(argv[a + 1]);
+      g_mode = number(argv[a + 2]) % MODES;
+      if (i < count && v < tests[i].nimm)
+        dump_test(&tests[i], v);
+    }
+    printf("END\n");
     return 0;
   }
   for (int i = argc > 1 ? number(argv[1]) : 0; i < count; i++) {

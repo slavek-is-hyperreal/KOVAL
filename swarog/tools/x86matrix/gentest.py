@@ -421,56 +421,111 @@ def lane_width(name):
     return {"ps": 4, "ss": 4, "pd": 8, "sd": 8, "ph": 2, "sh": 2}[m.group(1)] if m else 0
 
 
-def only_nan(a, b, width):
-    """Whether every element that differs between the two hex results is a NaN in both."""
+def is_nan(chunk, width):
     frac = {2: 10, 4: 23, 8: 52}[width]
-    for k in range(0, len(a), 2 * width):
-        x, y = (int.from_bytes(bytes.fromhex(s[k:k + 2 * width]), "little") for s in (a, b))
-        if x == y:
-            continue
-        for v in (x, y):
-            body = v & ((1 << (8 * width - 1)) - 1)
-            if body <= (((1 << (8 * width - 1 - frac)) - 1) << frac):
-                return False
-    return True
+    body = int.from_bytes(bytes.fromhex(chunk), "little") & ((1 << (8 * width - 1)) - 1)
+    return body > (((1 << (8 * width - 1 - frac)) - 1) << frac)
 
 
-def compare(name, ran, refs, lowered):
-    """A mismatch is a result that equals neither reference (-O2, -O0); the two references
-    differing alone is "oracle unstable". Differences only under non-default MXCSR are apart."""
+# differing keys of one intrinsic that are examined case by case
+MAX_KEYS = 70
+
+
+def spread(keys, n):
+    return keys if len(keys) <= n else [keys[j * len(keys) // n] for j in range(n)]
+
+
+def dump(runner, binary, chip, bits, index, keys):
+    """{(variant, mode, case): {"in": text, "out": hex, "mem": hex}} of the given keys."""
+    args = [binary, "-d"]
+    for v, mode in keys:
+        args += [str(index), str(v), str(mode)]
+    out, rc, err = runner.run(args, chip, bits)
+    res = {}
+    for line in out.split("\n"):
+        w = line.split()
+        if len(w) > 5 and w[0] == "D":
+            f = dict(x.split("=", 1) for x in w[5:])
+            res[(int(w[2]), int(w[3]), int(w[4]))] = {
+                "in": " ".join(x for x in w[5:] if not x.startswith("out=")), "out": f.get("out", ""),
+                "mem": f.get("mem", "")}
+    if not out.rstrip().endswith("END"):
+        raise BuildError("the dump of %s did not finish (rc %s %s)" % (os.path.basename(binary), rc, err[-200:]))
+    return res
+
+
+def compare(name, index, ran, lowered, refs, dumps):
+    """Compare the lowered program with the references built at -O2 and -O0.
+
+    A key is (variant, MXCSR mode). Where both references agree, a different lowered hash is a
+    mismatch. Where they disagree, the key is examined case by case and element by element: a
+    mismatch is an element that equals neither reference. dumps(which, keys) gives the cases.
+    """
     o2, o0 = refs[0][0], refs[1][0]
-    real, unstable = [], []
-    for key in sorted(k for k in o2 if k[0] == name and k[1] in ran):
-        if o2[key] != o0.get(key):
-            unstable.append(key)
-        if lowered.get(key) != o2[key] and (o2[key] == o0.get(key) or lowered.get(key) != o0.get(key)):
-            real.append(key)
-    if real:
-        default = [k for k in real if k[2] == 0]
-        pick = default or real
-        row = {"r": "mismatch" if default else "mismatch-mxcsr",
-               "variants": sorted({k[1] for k in pick}), "modes": sorted({k[2] for k in real})}
-        if unstable:
-            row["reference_unstable"] = len(unstable)
-        return row
-    if unstable:
-        return {"r": "oracle-unstable", "variants": sorted({k[1] for k in unstable})[:4],
-                "modes": sorted({k[2] for k in unstable})}
-    return {"r": "ok"}
-
-
-def first_difference(runner, low, low_chip, bits, ref, ref_chip, index, variant, mode, imms, name):
-    """The first case whose raw bits differ: the reproducer."""
-    a = runner.run([low, "-d", str(index), str(variant), str(mode)], low_chip, bits)[0].split("\n")
-    b = runner.run([ref, "-d", str(index), str(variant), str(mode)], ref_chip, 64)[0].split("\n")
-    diff = [(x.split(), y.split()) for x, y in zip(a, b) if x != y]
-    if not diff:
-        return {"imms": imms, "note": "no differing case in the dump (difference in the memory block)"}
-    got, want = diff[0]
+    keys = sorted(k[1:] for k in o2 if k[0] == name and k[1] in ran)
+    differ = [k for k in keys if lowered.get((name, *k)) != o2[(name, *k)]
+              or o2[(name, *k)] != o0.get((name, *k))]
+    stable = [k for k in differ if o2[(name, *k)] == o0.get((name, *k))]
+    unstable = [k for k in differ if k not in stable]
+    if not differ:
+        return {"r": "ok"}
+    examined = sorted(spread(stable, MAX_KEYS) + spread(unstable, MAX_KEYS))
+    low, ref2, ref0 = (dumps(w, examined) for w in ("low", "ref2", "ref0"))
     width = lane_width(name)
-    nan = bool(width) and all(only_nan(x[-1][4:], y[-1][4:], width) for x, y in diff if x and y)
-    return {"imms": imms, "nan_only": nan, "mxcsr_mode": mode, "differing_cases": len(diff), "inputs": " ".join(w for w in got[4:] if not w.startswith("out=")),
-            "lowered": got[-1][4:], "native": want[-1][4:]}
+    step = 2 * (width or 1)
+    failing, unstable_cases, nan_only, first = set(), 0, bool(width), None
+    for key in sorted(ref2):
+        a, b, c = low.get(key), ref2[key], ref0.get(key)
+        if a is None or c is None:
+            raise BuildError("a dumped case is missing: %s %s" % (name, key))
+        if b != c:
+            unstable_cases += 1
+        if a["out"] == b["out"] and a["mem"] == b["mem"]:
+            continue
+        bad = a["mem"] != b["mem"] and a["mem"] != c["mem"]
+        for k in range(0, len(a["out"]), step):
+            x, y, z = a["out"][k:k + step], b["out"][k:k + step], c["out"][k:k + step]
+            if x != y and x != z:
+                bad = True
+                if nan_only and not (is_nan(x, width) and is_nan(y, width)):
+                    nan_only = False
+        if bad:
+            failing.add(key)
+            if a["mem"] != b["mem"]:
+                nan_only = False
+            # the reproducer: the default mode first
+            if first is None or (key[1] != 0, key) < (first[1] != 0, first):
+                first = key
+    # a hash that differs although no dumped byte does: memory beyond the dumped 64 bytes
+    hidden = [k for k in spread(stable, MAX_KEYS) if not any(f[:2] == k for f in failing)]
+    if not failing and not hidden:
+        row = {"r": "oracle-unstable", "unstable_cases": unstable_cases,
+               "modes": sorted({k[1] for k in unstable}), "variants": sorted({k[0] for k in unstable})[:4]}
+        if len(unstable) > MAX_KEYS:
+            row["keys_not_examined"] = len(unstable) - MAX_KEYS
+        return row
+    bad_keys = sorted({f[:2] for f in failing} | set(hidden))
+    default = [k for k in bad_keys if k[1] == 0]
+    row = {"r": "mismatch" if default else "mismatch-mxcsr",
+           "variants": sorted({k[0] for k in (default or bad_keys)}), "modes": sorted({k[1] for k in bad_keys}),
+           "failing_cases": len(failing), "keys_differing": len(differ), "keys_examined": len(examined),
+           "_failing": failing | {(v, m, -1) for v, m in hidden}}
+    if unstable_cases:
+        row["unstable_cases"] = unstable_cases
+    if first:
+        a, b = low[first], ref2[first]
+        row["case"] = {"variant": first[0], "mxcsr_mode": first[1], "case": first[2], "inputs": a["in"],
+                       "lowered": a["out"], "native": b["out"], "nan_only": nan_only}
+    else:
+        row["case"] = {"note": "no dumped case differs: the difference is in the memory block"}
+    return row
+
+
+def scrub(text, work):
+    """No local path in a stored message."""
+    for path, tag in ((work, "<work>"), (common.ROOT, "<swarog>")):
+        text = text.replace(os.path.abspath(path), tag)
+    return re.sub(r"(?<![\w<>])(/[\w.+-]+){2,}/", "<path>/", text)
 
 
 def run_rung(a, tools, cat, rung, names, work):
@@ -526,14 +581,19 @@ def run_rung(a, tools, cat, rung, names, work):
                     res[n] = {"r": "no-oracle", "why": "the reference does not compile"}
                     continue
                 ran = [v for v in ran if v not in absent]
-                row = compare(n, ran, refs, lh)
-                if row["r"] == "mismatch" or row["r"] == "mismatch-mxcsr":
-                    row.update(of=len(ran), tag=tag, index=part.index(n))
-                    v, mode = row["variants"][0], row["modes"][0]
-                    ref2 = os.path.join(d, "ref2.bin")
-                    row["case"] = first_difference(runner, low, None if native_rung else RUNG_CHIP[rung], bits,
-                                                   ref2, None if chip == "native" else chip,
-                                                   part.index(n), v, mode, cat[n].get("imms", [[]])[v], n)
+                chips = {"low": (low, None if native_rung else RUNG_CHIP[rung], bits)}
+                for opt in (2, 0):
+                    chips["ref%d" % opt] = (os.path.join(d, "ref%d.bin" % opt), None if chip == "native" else chip, 64)
+
+                def dumps(which, keys):
+                    binary, c, b = chips[which]
+                    return dump(runner, binary, c, b, part.index(n), keys)
+
+                row = compare(n, part.index(n), ran, lh, refs, dumps)
+                if "case" in row and "variant" in row["case"]:
+                    row["case"]["imms"] = cat[n].get("imms", [[]])[row["case"]["variant"]]
+                if "variants" in row:
+                    row["of"] = len(ran)
                 if why:
                     row["refused_variants"] = len(variants) - len(ran)
                     row["why"] = why[0]
@@ -549,6 +609,9 @@ def run_rung(a, tools, cat, rung, names, work):
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         for res in pool.map(guarded, jobs):
             rows.update(res)
+    for row in rows.values():
+        if "why" in row:
+            row["why"] = scrub(row["why"], work)
     return rows
 
 
@@ -558,7 +621,7 @@ NOT_CPUID = {"64bit", "cmov", "cx8", "fxsr", "idivq-to-divl", "macrofusion", "mm
              "fast-shld-rotate", "no-bypass-delay-mov", "crc32", "rdtscp", "fsgsbase"}
 
 
-def select(cat, states, rung, only):
+def select(cat, states, rung, only, codes=("lowered", "helper", "generic")):
     """The names to test on a rung: what the pass claims to lower there (states file)."""
     names, skipped = [], {}
     idx = [r["name"] for r in states["rungs"]].index(rung) if states else None
@@ -568,7 +631,7 @@ def select(cat, states, rung, only):
         e = cat[n]
         if states:
             code = states["intrinsics"][n]["s"][idx]
-            if states["codes"][code] not in ("lowered", "helper", "generic"):
+            if states["codes"][code] not in codes:
                 continue
         why = unsupported_class(n, e)
         if why:
@@ -589,6 +652,7 @@ def main():
     ap.add_argument("--sde", default=os.environ.get("SDE") or "")
     ap.add_argument("--native-rung", action="store_true", help="run lowered code on the host where it can")
     ap.add_argument("--only")
+    ap.add_argument("--codes", default="lowered,helper,generic", help="states (of the rung) to test")
     ap.add_argument("--all-states", action="store_true", help="also intrinsics that are native on the rung")
     ap.add_argument("--states")
     ap.add_argument("--catalog")
@@ -616,7 +680,7 @@ def main():
             print("%s: SKIP (no 32-bit C library)" % rung)
             continue
         a.rung_features[rung] = support.list_cells(tools["opt"], a.plugin, cpu, bits)[0]
-        names, skipped = select(cat, states, rung, a.only)
+        names, skipped = select(cat, states, rung, a.only, tuple(a.codes.split(",")))
         if a.shard:
             i, n = map(int, a.shard.split("/"))
             names = names[i::n]
@@ -629,7 +693,7 @@ def main():
                 row["origin"] = states["codes"][states["intrinsics"][n]["s"][idx]]
         for n, why in skipped.items():
             rows[n] = {"r": "unsupported", "why": why}
-        result[rung] = rows
+        result[rung] = {n: {k: v for k, v in row.items() if k != "_failing"} for n, row in rows.items()}
         count = {}
         for row in rows.values():
             count[row["r"]] = count.get(row["r"], 0) + 1
