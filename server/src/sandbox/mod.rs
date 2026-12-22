@@ -694,6 +694,67 @@ install: all
         }
     }
 
+    /// `configure` and `make` arguments of a request reach the build as words
+    /// of their own: options to `configure`, variables to every `make` call,
+    /// goals to the one that builds.
+    #[test]
+    fn test_configure_and_make_arguments_reach_the_build() {
+        let have = |p: &str| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+        if !have("make") || !have("gcc") {
+            eprintln!("skipped: no make or gcc");
+            return;
+        }
+        let makefile = "\
+NAME = none
+default:
+\tfalse
+extra: main.c
+\t$(CC) -o $(NAME) main.c
+install:
+\tmkdir -p $(DESTDIR)$(PREFIX)/bin && cp $(NAME) $(DESTDIR)$(PREFIX)/bin/
+";
+        let configure = "#!/bin/sh
+printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
+{ echo \"PREFIX=/usr\"; cat \"$(dirname \"$0\")/Makefile.in\" | sed \"s|main.c|$(dirname \"$0\")/main.c|g\"; } > Makefile
+";
+        let a = crate::options::Arguments {
+            make: vec!["NAME=prog".into(), "extra".into()],
+            ..Default::default()
+        };
+        for system in ["make", "autotools"] {
+            let root = std::env::temp_dir().join(format!("koval_args_{}", uuid::Uuid::new_v4()));
+            let (ctl, src, out) = (root.join("ctl"), root.join("in/src"), root.join("out"));
+            for d in [&ctl, &src, &out] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            std::fs::write(src.join("main.c"), "int main(void) { return 0; }\n").unwrap();
+            let mut a = a.clone();
+            if system == "autotools" {
+                a.configure = vec!["--enable-x=a,b".into(), "auto".into()];
+                std::fs::write(src.join("Makefile.in"), makefile).unwrap();
+                std::fs::write(src.join("configure"), configure).unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(src.join("configure"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            } else {
+                std::fs::write(src.join("Makefile"), makefile).unwrap();
+            }
+            let mut args = vec![system.to_string()];
+            args.extend(crate::worker::guest_arguments(&[], &a));
+            std::fs::write(ctl.join("env"), "CC=gcc\0").unwrap();
+            std::fs::write(ctl.join("args"), args.iter().flat_map(|a| [a.as_str(), "\0"]).collect::<String>()).unwrap();
+            std::fs::write(ctl.join("collect"), "single\0prog\0\0").unwrap();
+            let script = GUEST_BUILD_C.replace("/run/", &format!("{}/", root.display())).replace("/etc/profile.d/", "/nonexistent/");
+            std::fs::write(root.join("build.sh"), script).unwrap();
+            let o = std::process::Command::new("bash").arg(root.join("build.sh")).env_clear().env("PATH", "/usr/bin:/bin").env("OUT", &out).output().unwrap();
+            assert!(o.status.success(), "{}: {}{}", system, String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            assert!(out.join("prog").is_file(), "{}", system);
+            if system == "autotools" {
+                assert_eq!(std::fs::read_to_string(src.join("seen")).unwrap(), "--prefix=/usr\n--enable-x=a,b\nauto\n");
+            }
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
     #[test]
     fn test_mode_parsing_defaults_to_jail() {
         assert_eq!(mode_from(None).unwrap(), Mode::Jail);
@@ -1015,6 +1076,20 @@ install: all
         assert!(!reg.live().matches_stored());
         assert!(took < Duration::from_secs(8), "{took:?}");
         drop(reg);
+
+        // 4. A log larger than the tmpfs of /run/meta (80 MB): the build
+        // succeeds, and the beginning and the end of the log come back.
+        std::fs::write(src.join("Makefile"), "all:\n\t@echo FIRST LINE; yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678 | head -n 1000000; echo LAST LINE\n\tcc -o hello hello.c\n").unwrap();
+        let job = uuid::Uuid::new_v4().to_string();
+        let res = run_build(&cfg, &build(&job, &src, &env, &args)).expect("long log build");
+        assert_eq!(res.guest_exit, Some(0));
+        let log = &res.guest_log;
+        eprintln!("long log: {} bytes kept", log.len());
+        assert!(log.len() <= 4 * 1024 * 1024 - 4096, "{}", log.len());
+        assert!(log.starts_with("FIRST LINE\n"));
+        assert!(log.contains("LAST LINE\ncc -o hello"));
+        assert!(log.contains("bytes cut from the middle of this log; it was 800"));
+        assert!(res.out_dir.join("hello").is_file());
         std::fs::remove_dir_all(&root).ok();
     }
 

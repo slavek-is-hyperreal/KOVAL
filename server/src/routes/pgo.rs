@@ -147,9 +147,13 @@ pub async fn upload_profiles_handler(
     let opt_job_id = uuid::Uuid::new_v4().to_string();
     // The optimized build must be configured exactly like the instrumented
     // one, or the profile would not match the code: inherit its CMake args.
-    let inherited_cmake_args = {
+    let (inherited_cmake_args, inherited_options) = {
         let conn = state.conn.lock().unwrap();
-        db::get_job_cmake_args(&conn, &instrument_job_id).ok().flatten()
+        let options = match db::get_job_options(&conn, &instrument_job_id) {
+            Ok(o) => o,
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read the instrumented job's options: {}", e)),
+        };
+        (db::get_job_cmake_args(&conn, &instrument_job_id).ok().flatten(), options)
     };
     let opt_job = Job {
         id: opt_job_id.clone(),
@@ -163,6 +167,7 @@ pub async fn upload_profiles_handler(
         job_type: "pgo_optimize".to_string(),
         pgo_source_job_id: Some(instrument_job_id.clone()),
         cmake_args: inherited_cmake_args.clone(),
+        options: inherited_options.clone(),
     };
 
     {
@@ -182,6 +187,9 @@ pub async fn upload_profiles_handler(
         }
         if let Some(args) = &inherited_cmake_args {
             db::set_job_cmake_args(&conn, &opt_job.id, args).ok();
+        }
+        if let Err(e) = db::set_job_options(&conn, &opt_job.id, &inherited_options) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
     }
 

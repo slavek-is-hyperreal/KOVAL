@@ -64,6 +64,18 @@ enum Commands {
         /// Extra CMake cache definition -DNAME=VALUE (repeatable)
         #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
         cmake_args: Vec<String>,
+        /// Argument of ./configure, such as --enable-avx (repeatable)
+        #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
+        configure_args: Vec<String>,
+        /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
+        #[arg(long = "make-arg", value_name = "VAR=VALUE")]
+        make_args: Vec<String>,
+        /// Fetch git submodules, or not (default: what koval.toml says)
+        #[arg(long)]
+        submodules: Option<bool>,
+        /// Return these binaries (repeatable; not with --binary)
+        #[arg(long = "bin", value_name = "NAME")]
+        binaries: Vec<String>,
         /// Plan the instrumented build of PGO
         #[arg(long)]
         pgo_instrument: bool,
@@ -665,6 +677,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                         target,
                         pgo_phase: Some("instrument".to_string()),
                         cmake_args: None,
+                        options: Default::default(),
                     };
                     Output::PgoSubmitted { job: api.submit_job(&req)?.id }
                 }
@@ -677,7 +690,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, pgo_instrument } => {
+        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, pgo_instrument } => {
             let hardware = match &profile {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
@@ -691,6 +704,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 target,
                 pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
                 cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
+                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: None },
             };
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(|e| {

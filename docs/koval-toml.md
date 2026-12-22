@@ -282,6 +282,63 @@ before any build starts:
 - The arguments are part of the build cache key, in order. A PGO optimize job
   inherits the arguments of its instrumented job.
 
+### `configure` and `make` arguments: `[c] configure_args`, `[c] make_args`
+
+```toml
+[c]
+configure_args = ["--enable-avx", "auto"]           # ./configure projects
+make_args = ["TARGET=SANDYBRIDGE", "DYNAMIC_ARCH=0"]  # configure and Makefile projects
+```
+
+No value passes through a shell. Both lists take at most 64 entries of at most
+256 bytes, and a name may be given once. Values use only
+`A-Z a-z 0-9 . _ + , / : = @ -`.
+
+- `configure_args`: `--name`, `--name=value`, or one bare word (BLIS wants a
+  configuration name such as `auto`). The directory and machine options
+  (`--prefix`, `--libdir`, `--host`, ... and their abbreviations) and
+  `VAR=value` are refused. Koval's `--prefix=/usr` comes first.
+- `make_args`: `VAR=value` or a goal name. Variables are given to every `make`
+  call, goals only to the call that builds (Koval runs `make install` itself).
+  Options (`-j`, `-f`, `--eval`, ...) are refused, and so are `SHELL`,
+  `MAKEFLAGS`, `DESTDIR`, `prefix`/`PREFIX`, `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`,
+  `LDFLAGS` and `KOVAL_*`, `SWAROG_*`: use `cflags`, `cxxflags` and `ldflags`
+  of a rule for flags.
+
+A list given for a build system that has no such step fails the job before the
+VM starts.
+
+**Example: zstd 1.5.7.** For a target without BMI2 its default build fails with
+`KV-B0002`: zstd compiles BMI2 copies of some functions and BMI2 assembly and
+chooses at run time, and the scan cannot prove every such path. Built without
+them it passes:
+
+```json
+"make_args": ["MOREFLAGS=-DDYNAMIC_BMI2=0"]
+```
+
+`DYNAMIC_BMI2=0` also leaves out the assembly unless the compiler itself targets
+BMI2; a target with BMI2 still gets it, through `-mbmi2`.
+
+### What a build request can set, and who wins
+
+A project without a `koval.toml` (most upstream projects) gets the same
+settings from the request body of `POST /build` (`api.md`):
+
+| Request field | `koval.toml` | When both are given |
+|---|---|---|
+| `cmake_args` | `[c] cmake_args` | joined, the file's first; a variable given twice is refused |
+| `configure_args` | `[c] configure_args` | joined, the file's first; a name given twice is refused |
+| `make_args` | `[c] make_args` | joined, the file's first; a name given twice is refused |
+| `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
+| `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |
+| `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |
+| `binary`, `binaries`, `package`, `target` | none | |
+
+Only `koval.toml` can turn the ISA check off, set `on_violation = "warn"` or add
+exceptions. Everything the request sets is part of the cache key and of the
+signed provenance, and `koval plan` shows it with its source.
+
 ### Cache parameters of the target: `[cache] defines`
 
 Opt-in (default off). The probe's structured caches (`docs/hardware-profile.md` 6.1.1) are passed to the build:

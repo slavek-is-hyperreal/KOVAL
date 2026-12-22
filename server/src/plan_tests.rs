@@ -113,6 +113,7 @@ fn job(project: &str) -> Job {
         job_type: "standard".to_string(),
         pgo_source_job_id: None,
         cmake_args: None,
+        options: Default::default(),
     }
 }
 
@@ -176,6 +177,7 @@ fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String
         submodules: "",
         time_travel: "",
         swarog_ext: "",
+        options: "",
     })
 }
 
@@ -233,6 +235,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
         submodules: "",
         time_travel: "",
         swarog_ext: "",
+        options: "",
     });
     assert_job_uses_key(&d.0, vm_sandbox(&d.0), job(&url), &key);
 }
@@ -459,6 +462,10 @@ async fn plan_refuses_bad_requests() {
         with("binary", json!("-x")),
         with("package", json!("a b")),
         with("cmake_args", json!(["-DCMAKE_C_COMPILER=gcc"])),
+        with("configure_args", json!(["--prefix=/x"])),
+        with("make_args", json!(["SHELL=/bin/x"])),
+        with("binaries", json!(["../x"])),
+        with("swarog", json!({ "enable": false })),
         with("pgo_phase", json!("optimize")),
         with("project", json!("file:///etc")),
         with("project", json!("http://example.com/r")),

@@ -56,6 +56,10 @@ pub struct CacheKeyInput<'a> {
     /// Left out when empty, like `time_travel`.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub swarog_ext: &'a str,
+    /// Effective `configure` and `make` arguments and the request's list of
+    /// binaries, as JSON; left out when empty, like `time_travel`.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub options: &'a str,
 }
 
 #[derive(Serialize)]
@@ -164,6 +168,7 @@ mod tests {
             submodules: "",
             time_travel: "",
             swarog_ext: "",
+            options: "",
         }
     }
 
@@ -241,6 +246,14 @@ mod tests {
         let mut d = base(hw(&[], 0.0));
         d.env = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert_ne!(compute_cache_key(&a), compute_cache_key(&d));
+    }
+
+    #[test]
+    fn test_cache_key_depends_on_build_options() {
+        let base = base(hw(&["avx2"], 1.0));
+        let mut with = base.clone();
+        with.options = "{\"make\":[\"A=1\"]}";
+        assert_ne!(compute_cache_key(&base), compute_cache_key(&with));
     }
 
     #[test]

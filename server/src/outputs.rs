@@ -74,7 +74,7 @@ pub fn add_links(dir: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let bytes = std::fs::read(&manifest).map_err(|e| format!("cannot read the list of links: {}", e))?;
     let text = String::from_utf8(bytes).map_err(|_| bad("not UTF-8".to_string()))?;
     let mut words: Vec<&str> = text.split('\0').collect();
-    if words.pop() != Some("") || words.len() % 2 != 0 {
+    if words.pop() != Some("") || !words.len().is_multiple_of(2) {
         return Err(bad("not NUL-terminated pairs".to_string()));
     }
     if words.len() / 2 > MAX_LINKS {

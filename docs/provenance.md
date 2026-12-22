@@ -18,7 +18,7 @@ The statement (`provenance/src/statement.rs`) records:
 | Where | What |
 |---|---|
 | `subject[0]` | the artifact file name (`<job>.tar.gz`) and its **SHA-384 and SHA-512** digests (CNSA 2.0 hash functions), keyed by algorithm id (`sha384`, `sha512`) |
-| `externalParameters` | the source repository and the requested ref, the job type (normal, PGO instrument, PGO optimise), target, binary, package, CMake arguments |
+| `externalParameters` | the source repository and the requested ref, the job type (normal, PGO instrument, PGO optimise), target, binary, package, CMake arguments, and, when the request has them, its other options (`options`: configure and make arguments, submodules, binaries, SWARog) |
 | `resolvedDependencies` | the resolved commit (`gitCommit`); each fetched submodule with its URL and commit; the guest kernel and root filesystem images with their digests (`image:kernel`, `image:rootfs`); the merged PGO profile (`pgo-profile`) of an optimised build. URLs are recorded without credentials |
 | `internalParameters.cacheKey` | the build cache key with its algorithm (`sha256` today, an identifier; see `crypto-inventory.md`) |
 | `internalParameters.hardwareProfile` | SHA-384 and SHA-512 of the normalised hardware profile (the profile itself contains floating-point numbers, so only its digest is in the statement) |

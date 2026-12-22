@@ -213,6 +213,7 @@ fn run_job(
         swarog: swarog_plan,
         ext_link,
         cmake_args,
+        arguments,
         rustflags,
         pgo_profile_sha256,
         pgo_merged,
@@ -245,6 +246,7 @@ fn run_job(
         binary: job.binary.clone(),
         package: job.package.clone(),
         cmake_args: cmake_args.clone(),
+        options: (!job.options.is_empty()).then(|| serde_json::json!(job.options)),
         builder_id: crate::provenance::builder_id(),
         builder_version: env!("CARGO_PKG_VERSION").to_string(),
         tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
@@ -337,6 +339,7 @@ fn run_job(
             c_flags: &c_flags,
             swarog: swarog_plan.as_ref(),
             cmake_args: &cmake_args,
+            arguments: &arguments,
             source_date_epoch: &source_date_epoch,
             pgo_merged: pgo_merged.as_deref(),
             hardware_json: normalized_hw.as_deref(),
@@ -461,7 +464,10 @@ pub(crate) fn swarog_plan(
     rootfs: &Path,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
-    let policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
+    let mut policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
+    if let Some(request) = &job.options.swarog {
+        swarog::apply_request(&mut policy, request)?;
+    }
     swarog::check_exceptions_current(&policy, crate::clock::today())?;
     if !in_vm {
         if policy.enable == Enable::On {
@@ -517,6 +523,8 @@ struct VmJob<'a> {
     swarog: Option<&'a crate::swarog::Plan>,
     /// Effective extra CMake arguments (C/C++ only; empty otherwise).
     cmake_args: &'a [String],
+    /// Effective `configure` and `make` arguments (C/C++ only).
+    arguments: &'a crate::options::Arguments,
     /// Committer time of the built commit, seconds since the epoch.
     source_date_epoch: &'a str,
     pgo_merged: Option<&'a Path>,
@@ -616,6 +624,7 @@ fn run_rust_in_vm(
     }
     let collect = match mode {
         BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        // cargo builds only the named binaries: all it built is returned.
         _ => Collect::Multi,
     };
     let run = crate::sandbox::run_build(
@@ -943,7 +952,7 @@ fn run_c_in_vm(
     // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
     // configure step only, as separate words.
     let mut args = vec![c.system.guest_name().to_string()];
-    args.extend(v.cmake_args.iter().cloned());
+    args.extend(guest_arguments(v.cmake_args, v.arguments));
     let collect = match &c.binary {
         Some(n) => Collect::Single(n.clone()),
         None => Collect::Multi,
@@ -967,6 +976,21 @@ fn run_c_in_vm(
     );
     finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")
 }
+
+/// The arguments of the build tools for `guest-build-c.sh`: those of the
+/// configure step (`cmake` or `configure`, only one of the lists can be set),
+/// then those of `make` after a marker that validation keeps out of them.
+pub(crate) fn guest_arguments(cmake: &[String], a: &crate::options::Arguments) -> Vec<String> {
+    let mut out: Vec<String> = cmake.iter().chain(&a.configure).cloned().collect();
+    if !a.make.is_empty() {
+        out.push(MAKE_MARKER.to_string());
+        out.extend(a.make.iter().cloned());
+    }
+    out
+}
+
+/// Separates the `make` arguments in `/run/ctl/args`.
+pub(crate) const MAKE_MARKER: &str = "--koval-make--";
 
 /// Saves the log of a VM run and turns a failed guest build into an error
 /// (`KV-B0003` when SWARog refused something).
@@ -1726,7 +1750,7 @@ mod tests {
         hardware.cpu.flags = ["sse", "sse2", "cx16", "popcnt"].iter().map(|s| s.to_string()).collect();
         let job = Job {
             id: uuid::Uuid::new_v4().to_string(), token_id: 1, project: "https://example.invalid/p".into(), git_ref: "main".into(), hardware,
-            binary: None, package: None, target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None,
+            binary: None, package: None, target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None, options: Default::default(),
         };
         let plan = Plan {
             policy: Policy { enable: Enable::Auto, ..Default::default() },
@@ -1744,7 +1768,7 @@ mod tests {
         let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
-            c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], source_date_epoch: "1", pgo_merged: None,
+            c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1", pgo_merged: None,
             hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None,
         };
         // The VM's part: live lines, the returned program and its log.
@@ -2075,6 +2099,7 @@ mod tests {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("vmhello".to_string()));
         let build_config = forge::BuildConfig {
@@ -2093,6 +2118,7 @@ mod tests {
             c_flags: &Default::default(),
             swarog: None,
             cmake_args: &[],
+            arguments: &Default::default(),
             source_date_epoch: "1700000000",
             pgo_merged: None,
             hardware_json: Some("{}"),
@@ -2209,6 +2235,7 @@ fn main() {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()));
         let archive = root.join("out.tar.gz");
@@ -2222,6 +2249,7 @@ fn main() {
             c_flags: &Default::default(),
             swarog: None,
             cmake_args: &[],
+            arguments: &Default::default(),
             source_date_epoch: "1700000000",
             pgo_merged: None,
             hardware_json: Some("{}"),
@@ -2314,6 +2342,7 @@ fn main() {
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
                 cmake_args: None,
+                options: Default::default(),
             };
             let build_config = forge::BuildConfig::default();
             let mut flags = crate::backend::c::CFlags {
@@ -2332,6 +2361,7 @@ fn main() {
                 c_flags: &flags,
                 swarog: None,
                 cmake_args: &cmake_args,
+                arguments: &Default::default(),
                 source_date_epoch: EPOCH,
                 pgo_merged: None,
                 hardware_json: Some("{}"),
@@ -2393,7 +2423,7 @@ fn main() {
         let job = Job {
             id: Uuid::new_v4().to_string(), token_id: 1, project: "https://example.invalid/c".to_string(),
             git_ref: "main".to_string(), hardware: hardware.clone(), binary: Some("cachedemo".to_string()), package: None,
-            target: None, job_type: "standard".to_string(), pgo_source_job_id: None, cmake_args: None,
+            target: None, job_type: "standard".to_string(), pgo_source_job_id: None, cmake_args: None, options: Default::default(),
         };
         let build_config = forge::BuildConfig::default();
         let mut flags = crate::backend::c::CFlags::default();
@@ -2402,7 +2432,7 @@ fn main() {
         let archive = root.join("cache.tar.gz");
         let v = VmJob {
             job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
-            rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], source_date_epoch: "1234567890", pgo_merged: None,
+            rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1234567890", pgo_merged: None,
             hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None,
         };
         build_in_vm(&cfg, &v).expect("sandboxed C build");
@@ -2541,6 +2571,7 @@ fn main() {
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
                 cmake_args: None,
+                options: Default::default(),
             };
             let build_config = forge::BuildConfig::default();
             let archive = root.join(format!("{}.tar.gz", name));
@@ -2554,6 +2585,7 @@ fn main() {
                 c_flags: &Default::default(),
                 swarog: (name == "warn").then_some(&plan),
                 cmake_args: &[],
+                arguments: &Default::default(),
                 source_date_epoch: "1700000000",
                 pgo_merged: None,
                 hardware_json: Some("{}"),
@@ -2669,6 +2701,7 @@ fn main() {
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
                 cmake_args: None,
+                options: Default::default(),
             };
             let build_config = forge::BuildConfig::default();
             let archive = root.join(format!("{}.tar.gz", name));
@@ -2682,6 +2715,7 @@ fn main() {
                 c_flags: &Default::default(),
                 swarog: None,
                 cmake_args: &[],
+                arguments: &Default::default(),
                 source_date_epoch: "1700000000",
                 pgo_merged: None,
                 hardware_json: Some("{}"),
@@ -2850,6 +2884,7 @@ fn main() {
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
                 cmake_args: None,
+                options: Default::default(),
             };
             let archive = root.join(format!("{}.tar.gz", name));
             let meta_dir = root.join(format!("meta-{}", name));
@@ -2863,6 +2898,7 @@ fn main() {
                 c_flags: &flags,
                 swarog: Some(&plan),
                 cmake_args: &[],
+                arguments: &Default::default(),
                 source_date_epoch: "1700000000",
                 pgo_merged: None,
                 hardware_json: Some("{}"),
@@ -2955,6 +2991,7 @@ fn main() {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
         let policy = crate::swarog::parse_policy(toml_text).unwrap();
@@ -2971,6 +3008,7 @@ fn main() {
             c_flags: &Default::default(),
             swarog: Some(&plan),
             cmake_args: &[],
+            arguments: &Default::default(),
             source_date_epoch: "1700000000",
             pgo_merged: None,
             hardware_json: None,
@@ -3072,6 +3110,7 @@ fn main() {
             job_type: "standard".to_string(),
             pgo_source_job_id: None,
             cmake_args: None,
+            options: Default::default(),
         };
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         // A file that is not an image: no plugin, which `auto` tolerates until it needs it.
@@ -3191,6 +3230,7 @@ fn main() {
                 job_type: "standard".to_string(),
                 pgo_source_job_id: None,
                 cmake_args: None,
+                options: Default::default(),
             };
             let archive = root.join(format!("{}.tar.gz", name));
             let meta_dir = root.join(format!("meta-{}", name));
@@ -3204,6 +3244,7 @@ fn main() {
                 c_flags: &Default::default(),
                 swarog: Some(&plan),
                 cmake_args: &[],
+                arguments: &Default::default(),
                 source_date_epoch: "1700000000",
                 pgo_merged: None,
                 hardware_json: Some("{}"),

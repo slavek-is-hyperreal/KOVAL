@@ -96,6 +96,7 @@ pub async fn plan_handler(State(state): State<AppState>, headers: HeaderMap, bod
         job_type: job_type.to_string(),
         pgo_source_job_id: None,
         cmake_args,
+        options: payload.options,
     };
 
     let live = Arc::new(JobLive::new());

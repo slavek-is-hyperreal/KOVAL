@@ -247,6 +247,35 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
     Ok(Policy { enable, allow, on_violation, exceptions })
 }
 
+/// The `swarog` keys of a build request (validated by `options::validate`)
+/// over the project's policy. `enable` only ever adds checking.
+pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Result<(), String> {
+    let enable = match &request.enable {
+        None => None,
+        Some(schema::SwarogEnable::Bool(true)) => Some(Enable::On),
+        // `auto` does not weaken a project's `enable = true`.
+        Some(_) if policy.enable == Enable::On => Some(Enable::On),
+        Some(_) => Some(Enable::Auto),
+    };
+    if let Some(e) = enable {
+        // Without a check the project had no verdict to give: now there is one.
+        if matches!(policy.enable, Enable::Off | Enable::Scan) {
+            policy.on_violation = OnViolation::Error;
+        }
+        policy.enable = e;
+    }
+    if let Some(allow) = &request.allow {
+        if !allow.is_empty() && matches!(policy.enable, Enable::Off | Enable::Scan) {
+            return Err("swarog.allow of the request needs SWARog: add swarog.enable = \"auto\" or true".to_string());
+        }
+        let mut allow = allow.clone();
+        allow.sort();
+        allow.dedup();
+        policy.allow = allow;
+    }
+    Ok(())
+}
+
 fn parse_exceptions(raw: Vec<RawException>, today: crate::clock::Date) -> Result<Vec<Exception>, String> {
     if raw.len() > EXCEPTION_MAX_COUNT {
         return Err(exc_err(format!("at most {} entries", EXCEPTION_MAX_COUNT)));
