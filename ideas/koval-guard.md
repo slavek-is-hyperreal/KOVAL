@@ -54,8 +54,9 @@ database lists as malicious is refused under `warn` too.
 
 ## Data
 
-RustSec advisory-db and the OSV export of the `crates.io` and Debian ecosystems. The licence differs
-by source, so each one is checked and credited before it is used. The download has limits on size,
+RustSec advisory-db and the OSV export of the `crates.io` and Debian ecosystems. RustSec is CC0-1.0,
+except entries imported from GitHub's database, which is CC-BY-4.0 and must be credited; the OSV
+page lists the licence of every other source, and each one is checked before it is added. The download has limits on size,
 number of files and time, is checked completely before it replaces the old copy, and runs without
 the rights of a build. A failed update keeps the old copy with its date.
 
