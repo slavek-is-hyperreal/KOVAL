@@ -72,17 +72,19 @@ end at an inaccessible page.
 Instructions of one function with one 512-bit operation (LLVM 18, `-O2`, including
 loads of constants and the return):
 
-| Operation | x86-64 | core2 | haswell |
-|---|---|---|---|
-| packs, madd, psadbw | 5 | 5 | 3 |
-| pmaddubsw / pmulhrsw / pshufb | 83 / 62 / 375 | 5 | 3 |
-| sll by xmm (dword) | 5 | 5 | 3 |
-| sllv dword / word | 62 / 80 | 62 / 80 | 3 / 28 |
-| permutexvar w / d / q | 671 / 327 / 247 | 117 | 49 / 13 / 21 |
-| permutex2var w / d | 1370 / 652 | 219 | 89 / 30 |
-| cvtusepi32_epi8 | 33 | 33 | 9 |
-| compress / expand (dword) | 516 / 389 | 496 / 181 | 253 / 49 |
-| conflict (dword) | 181 | 170 | 100 |
+| Operation | x86-64 | core2 | ivybridge | haswell |
+|---|---|---|---|---|
+| packsswb, pavgb, pmaddwd, psadbw | 5 | 5 | 11 | 3 |
+| packusdw | 87 | 87 | 11 | 3 |
+| pmaddubsw / pmulhrsw / pshufb | 83 / 62 / 375 | 5 | 11 | 3 |
+| sll by xmm (dword) | 5 | 5 | 9 | 3 |
+| sllv dword / word | 62 / 80 | 62 / 80 | 37 / 61 | 3 / 28 |
+| permutexvar w / d / q | 671 / 327 / 247 | 117 | 90 | 49 / 13 / 21 |
+| permutex2var w / d | 1370 / 652 | 219 | 177 | 89 / 30 |
+| cvtusepi32_epi8 | 33 | 33 | 12 | 9 |
+| compress / expand (dword) | 516 / 389 | 496 / 181 | 342 / 148 | 253 / 49 |
+| conflict (dword) | 181 | 170 | 146 | 100 |
 
-The variable shuffles, compress and expand are expensive below AVX2: a scalar loop over
-extracted elements would be shorter, but it addresses memory by the index.
+`packusdw` is long below SSE4.1, which has the instruction. The variable shuffles,
+compress and expand are expensive below AVX2: a scalar loop over extracted elements
+would be shorter, but it addresses memory by the index.
