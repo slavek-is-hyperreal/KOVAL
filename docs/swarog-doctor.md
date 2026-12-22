@@ -69,7 +69,12 @@ A file is **not fully analysed** when something above cannot be trusted:
   --strip-section-headers`, many packers);
 - an executable section or segment past the end of the file, or an executable
   section without contents (a separate debug file);
-- a section that is not where the program headers load it;
+- a section that is not where the program headers load it (the loaded bytes
+  are read, not the ones the section shows);
+- a direct branch or call from a known function into an executable segment at
+  an address that is in no executable section;
+- a function symbol or relocation at an impossible address;
+- more than 512 loadable segments or 100,000 sections;
 - bytes of an executable segment that belong to no section and are not padding;
 - the entry point, a function symbol, an unwind entry or an init function in
   an executable segment but in no section marked executable;
@@ -222,7 +227,8 @@ Reasons for `unknown` (`reason.code`): `ifunc_not_followed`,
 condition is never true in this file), `no_cpuid_bit`, `no_function` (code
 outside every known function, such as assembly without symbols),
 `no_feature_test` (no known function runs `cpuid`), `calling_convention` (Go,
-Haskell), `too_complex`.
+Haskell), `too_complex` (more than 20,000 functions take part, or the
+analysis of the file would evaluate more than 100 million instructions).
 
 Tests that are there but wrong are listed in `findings`, separately from the
 states:

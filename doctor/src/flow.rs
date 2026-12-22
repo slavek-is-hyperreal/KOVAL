@@ -50,9 +50,8 @@ pub enum Region {
 /// What the analysis needs to know about the file.
 pub trait World {
     fn region(&self, a: u64) -> Region;
-    /// For the unit of an ifunc resolver: whether the file also calls it
-    /// directly.
-    fn resolver(&self, u: &Unit) -> Option<bool>;
+    /// The unit is an ifunc resolver.
+    fn resolver(&self, u: &Unit) -> bool;
     /// Value in constant memory, `size` bytes (<= 8).
     fn constant(&self, a: u64, size: u32) -> V;
     /// The unit starting at this address, when calls to it are to be
@@ -275,6 +274,8 @@ pub struct Outcome {
     pub reads: BTreeSet<u64>,
     /// Functions called but not followed, also from followed callees.
     pub opaque: BTreeSet<u64>,
+    /// Instructions evaluated.
+    pub steps: u64,
     /// Calls one of several known functions through a pointer.
     pub dispatches: bool,
     /// An ifunc resolver: every value it can return, with the facts proven
@@ -320,8 +321,8 @@ pub struct Flow<'a, W: World> {
     /// The depth limit was met: the result holds, but a shallower call could
     /// learn more.
     cut: bool,
-    /// The unit is an ifunc resolver nothing calls directly: it returns a
-    /// pointer in rax, and rdx is a scratch register.
+    /// The unit is one ifunc resolver: it returns a pointer in rax, and rdx
+    /// is a scratch register (no caller of such a function reads it).
     one_result: bool,
 }
 
@@ -377,7 +378,7 @@ impl<'a, W: World> Flow<'a, W> {
         let mut o = r.out;
         if let Some(x) = &r.exit {
             let resolver = self.world.resolver(u);
-            o.returns = resolver.and_then(|_| x.rax.alts()).map(|l| {
+            o.returns = resolver.then(|| x.rax.alts()).flatten().map(|l| {
                 l.into_iter()
                     .map(|(a, f)| (a, f | x.p))
                     .filter(|(_, f)| !cpu::impossible(*f))
@@ -388,7 +389,7 @@ impl<'a, W: World> Flow<'a, W> {
             if o.returns.is_none() {
                 self.escape(&x.rax);
             }
-            if o.returns.is_none() || resolver == Some(true) {
+            if o.returns.is_none() {
                 self.escape(&x.rdx);
             }
             o.informs_caller = x.rax.informative() || x.rdx.informative() || cpu::informative(x.p);
@@ -396,6 +397,7 @@ impl<'a, W: World> Flow<'a, W> {
         o.informs_caller |= self.param_store;
         o.needs_caller = self.needs_caller;
         o.dispatches = self.dispatches;
+        o.steps = self.steps;
         (o.opaque, o.reads) = self
             .reads
             .iter()
@@ -405,7 +407,7 @@ impl<'a, W: World> Flow<'a, W> {
 
     fn run(&mut self, u: &Unit, starts: Vec<(u64, State)>) -> Run {
         let outer = self.one_result;
-        self.one_result = self.world.resolver(u) == Some(false);
+        self.one_result = u.ranges.len() == 1 && self.world.resolver(u);
         let mut leaders = static_leaders(u);
         let mut tables: BTreeSet<u64> = BTreeSet::new();
         loop {

@@ -346,6 +346,8 @@ pub fn analyze(
         .is_none()
         .then(|| level2::Collector::new(&image, e, fs.len()));
     let starts: Vec<u64> = fs.iter().map(|f| f.start).collect();
+    // A branch of a known function into executable bytes nothing describes.
+    let mut stray: Option<u64> = None;
     code::sweep(e.bitness, b, &view.ranges, &starts, |ins, aligned| {
         if ins.is_invalid() {
             a.undecodable += 1;
@@ -354,6 +356,9 @@ pub fn analyze(
         a.instructions += 1;
         let ip = ins.ip();
         let fi = func_at(&fs, ip);
+        if aligned && fi.is_some() && view.stray(ins.near_branch_target()) {
+            stray.get_or_insert(ins.near_branch_target());
+        }
         if let Some(r) = &mut refs {
             // Code entered in the middle of an instruction calls and takes
             // addresses as code of no known function.
@@ -408,6 +413,17 @@ pub fn analyze(
         ));
     });
     a.mechanisms.cpuid_functions += cpuid_fns.len();
+    let mut unprovable = unprovable;
+    if let Some(t) = stray {
+        a.not_analysed.push(format!(
+            "code branches to {t:#x}, in an area not marked executable"
+        ));
+        refs = None;
+        unprovable = Some((
+            "not_fully_analysed",
+            "parts of this file could not be read, so no proof covers all of it",
+        ));
+    }
 
     // Ifunc resolvers, and the CPU-feature symbols.
     let mut resolvers: BTreeMap<usize, BTreeSet<&'static str>> = BTreeMap::new();

@@ -11,6 +11,11 @@ use crate::elf::{self, Elf, PF_X, PT_LOAD};
 use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind};
 use std::collections::BTreeMap;
 
+/// More loadable segments or sections than any linker writes; more would
+/// make the checks below slow.
+const MAX_LOADS: usize = 512;
+const MAX_SECTIONS: usize = 100_000;
+
 /// Executable bytes: `size` bytes at file offset `off`, mapped at `addr`.
 /// A relocatable file has no addresses: `addr` is the file offset there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +39,8 @@ pub struct CodeView {
     pub problems: Vec<String>,
     /// An object file: branches are not relocated, nothing can be proven.
     pub relocatable: bool,
+    /// Address ranges of the executable segments.
+    exec: Vec<(u64, u64)>,
 }
 
 impl CodeView {
@@ -41,6 +48,12 @@ impl CodeView {
         if self.problems.len() < 16 && !self.problems.contains(&what) {
             self.problems.push(what);
         }
+    }
+
+    /// An address the processor can execute that is in no range: a branch
+    /// there reaches code that was not decoded.
+    pub fn stray(&self, a: u64) -> bool {
+        self.exec.iter().any(|(s, e)| a >= *s && a < *e) && !self.contains(a)
     }
 
     pub fn contains(&self, a: u64) -> bool {
@@ -63,6 +76,18 @@ fn filler(d: &[u8]) -> bool {
         })
 }
 
+/// Whether the program headers load the whole section where its header says.
+/// A section that is not loaded so neither stands for the bytes there nor
+/// covers them.
+fn loaded_as_said(loads: &[elf::Segment], s: &elf::Section) -> bool {
+    loads.iter().any(|p| {
+        s.addr >= p.vaddr
+            && s.addr - p.vaddr < p.filesz
+            && s.size as u64 <= p.filesz - (s.addr - p.vaddr)
+            && p.off.checked_add(s.addr - p.vaddr) == Some(s.off as u64)
+    })
+}
+
 /// The executable bytes of a parsed file.
 pub fn view(e: &Elf, b: &[u8]) -> CodeView {
     let mut v = CodeView {
@@ -71,7 +96,7 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
         ..Default::default()
     };
     let len = b.len() as u64;
-    let loads: Vec<_> = e
+    let mut loads: Vec<_> = e
         .segments
         .iter()
         .filter(|s| s.typ == PT_LOAD && !v.relocatable)
@@ -80,8 +105,18 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
     if !v.relocatable && loads.is_empty() {
         v.problem("no loadable segment".into());
     }
+    if loads.len() > MAX_LOADS || e.sections.len() > MAX_SECTIONS {
+        v.problem("too many segments or sections".into());
+        loads.truncate(MAX_LOADS);
+    }
+    let sections = &e.sections[..e.sections.len().min(MAX_SECTIONS)];
+    v.exec = loads
+        .iter()
+        .filter(|p| p.flags & PF_X != 0)
+        .map(|p| (p.vaddr, p.vaddr.saturating_add(p.filesz)))
+        .collect();
     let mut ranges: Vec<Range> = Vec::new();
-    for s in &e.sections {
+    for s in sections {
         if s.flags & elf::SHF_EXECINSTR == 0 || s.size == 0 || s.typ == 0 {
             continue;
         }
@@ -95,18 +130,16 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
             v.problem(format!("executable section {name} extends past the end of the file"));
             size = len.saturating_sub(off);
         }
+        // Where the header is wrong about what is loaded at its address, the
+        // loaded bytes are read (below), not the ones it shows.
+        let mut replaced = false;
         if s.flags & elf::SHF_ALLOC != 0 && !loads.is_empty() {
-            let agrees = loads.iter().any(|p| {
-                s.addr >= p.vaddr
-                    && s.addr - p.vaddr < p.filesz
-                    && size <= p.filesz - (s.addr - p.vaddr)
-                    && p.off.checked_add(s.addr - p.vaddr) == Some(off)
-            });
-            if !agrees {
+            if !loaded_as_said(&loads, s) {
                 v.problem(format!("section {name} is not where the program headers load it"));
+                replaced = v.exec.iter().any(|(a, z)| s.addr >= *a && s.addr < *z);
             }
         }
-        if size > 0 {
+        if size > 0 && !replaced {
             let addr = if v.relocatable { off } else { s.addr };
             ranges.push(Range {
                 addr,
@@ -117,17 +150,10 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
     }
     // Executable segments: every byte belongs to a section, or is padding.
     let described: Vec<(u64, u64)> = {
-        let mut d: Vec<(u64, u64)> = e
-            .sections
+        let mut d: Vec<(u64, u64)> = sections
             .iter()
             .filter(|s| s.flags & elf::SHF_ALLOC != 0 && s.typ != elf::SHT_NOBITS && s.size > 0)
-            .filter(|s| {
-                loads.iter().any(|p| {
-                    s.addr >= p.vaddr
-                        && s.addr - p.vaddr < p.filesz
-                        && p.off.checked_add(s.addr - p.vaddr) == Some(s.off as u64)
-                })
-            })
+            .filter(|s| loaded_as_said(&loads, s))
             .map(|s| (s.off as u64, (s.off as u64).saturating_add(s.size as u64)))
             .chain(e.headers)
             .collect();
@@ -160,7 +186,7 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
                 v.problem("executable bytes that belong to no section".into());
             }
         };
-        // Sorted by start: one walk.
+        // Sorted by start: one walk, from the first that can reach `at`.
         for (lo, hi) in &described {
             if *hi <= at || *lo >= end {
                 continue;
@@ -386,7 +412,12 @@ pub fn functions(e: &Elf, b: &[u8], ranges: &[Range]) -> Vec<Func> {
         return Vec::new();
     }
     let exec: Vec<(u64, u64)> = ranges.iter().map(Range::bounds).collect();
-    let in_exec = |a: u64| exec.iter().any(|(s, t)| a >= *s && a < *t);
+    // Sorted and disjoint (`view`).
+    let end_of = |a: u64| {
+        let i = exec.partition_point(|r| r.0 <= a);
+        (i > 0 && a < exec[i - 1].1).then(|| exec[i - 1].1)
+    };
+    let in_exec = |a: u64| end_of(a).is_some();
     let mut starts: BTreeMap<u64, StartInfo> = BTreeMap::new();
     for s in e.symtab.iter().chain(e.dynsym.iter()) {
         if !(s.typ == elf::STT_FUNC || s.typ == elf::STT_GNU_IFUNC)
@@ -400,7 +431,8 @@ pub fn functions(e: &Elf, b: &[u8], ranges: &[Range]) -> Vec<Func> {
         if s.size > 0 {
             ent.0 = Some(ent.0.unwrap_or(0).max(s.value.saturating_add(s.size)));
         }
-        if !s.name.is_empty() && !ent.1.iter().any(|(_, n)| *n == s.name) {
+        // A few aliases are enough to name it.
+        if !s.name.is_empty() && ent.1.len() < 16 && !ent.1.iter().any(|(_, n)| *n == s.name) {
             ent.1.push((s.bind != 0, s.name.clone()));
         }
     }
@@ -417,11 +449,7 @@ pub fn functions(e: &Elf, b: &[u8], ranges: &[Range]) -> Vec<Func> {
     let mut out = Vec::with_capacity(keys.len());
     for (i, a) in keys.iter().enumerate() {
         let (end, names) = &starts[a];
-        let sec_end = exec
-            .iter()
-            .find(|(s, t)| a >= s && a < t)
-            .map(|(_, t)| *t)
-            .unwrap_or(a.saturating_add(1));
+        let sec_end = end_of(*a).unwrap_or(a.saturating_add(1));
         let next = keys.get(i + 1).copied().unwrap_or(u64::MAX);
         let end = end.unwrap_or(next).min(next).min(sec_end).max(a.saturating_add(1));
         let mut names = names.clone();

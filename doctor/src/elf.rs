@@ -335,9 +335,19 @@ impl Elf {
                         String::new()
                     };
                     name_bytes += name.len();
-                    // Not an address: keep the entry, drop the place.
-                    let bad = value.saturating_add(size) >= MAX_ADDR;
-                    let (value, size) = if bad { (0, 0) } else { (value, size) };
+                    // Not an address: keep the entry, drop the place. The
+                    // loader ignores sizes, so a mad size alone keeps it.
+                    let mut value = value;
+                    let mut size = size;
+                    if value >= MAX_ADDR {
+                        if matches!(info & 0xf, 1 | STT_FUNC | STT_GNU_IFUNC) {
+                            e.problem("a symbol's address is impossible");
+                        }
+                        value = 0;
+                    }
+                    if value.saturating_add(size) >= MAX_ADDR {
+                        size = 0;
+                    }
                     Some(Symbol {
                         name,
                         value,
@@ -434,6 +444,7 @@ impl Elf {
                 }
                 .unwrap_or(0);
                 if offset >= MAX_ADDR {
+                    e.problem("a relocation's address is impossible");
                     continue;
                 }
                 e.relocs.push(Reloc {

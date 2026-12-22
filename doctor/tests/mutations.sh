@@ -63,7 +63,13 @@ mutate selection-facts level2.rs '.push((u, ip, Some(*p)));' '.push((u, ip, Some
 mutate selection-meet flow.rs '.map(|(a, f)| (a, f | x.p))' '.map(|(a, f)| (a, f | !0 >> 1))'
 mutate no-selection level2.rs '.push((u, ip, Some(*p)));' ';'
 mutate unfollowed-resolver level2.rs '                    if !selected {' '                    if !selected && r.to == 0 {'
+mutate loader-entry level2.rs '|| loader.contains(&a)' '|| loader.contains(&0)'
+mutate overlap level2.rs 'if n.overlap || f.unit(u).index(n.ip).is_none() {' 'if f.unit(u).index(n.ip).is_none() && n.ip == 0 {'
+mutate scratch-rdx flow.rs 'self.one_result = u.ranges.len() == 1 && self.world.resolver(u);' 'self.one_result = false;'
+mutate stray-branch analyze.rs 'if aligned && fi.is_some() && view.stray(ins.near_branch_target()) {' 'if aligned && fi.is_none() && view.stray(ins.near_branch_target()) {'
+mutate section-limit code.rs 'v.problem("too many segments or sections".into());' ''
 # What cannot be read.
+mutate loaded-bytes-win code.rs 'if size > 0 && !replaced {' 'if size > 0 {'
 mutate section-mapping code.rs 'if !agrees {' 'if !agrees && len == 0 {'
 mutate uncovered-bytes code.rs 'if !e.sections.is_empty() {' 'if e.sections.is_empty() {'
 mutate data-as-code code.rs 'if a != 0 && exec_load(a) && !v.contains(a) {' 'if a == 1 && exec_load(a) && !v.contains(a) {'

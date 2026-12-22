@@ -663,7 +663,12 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
     let has_bmi1 = has(&["bmi1"]);
     let mut fmt = iced_x86::FastFormatter::new();
     let mut text = String::new();
-    code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, _| {
+    let mut stray = None;
+    code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, aligned| {
+        let t = ins.near_branch_target();
+        if aligned && view.stray(t) && { let i = functions.partition_point(|f| f.start <= ins.ip()); i > 0 && ins.ip() < functions[i - 1].end } {
+            stray = Some(t);
+        }
         if ins.is_invalid() {
             r.undecodable += 1;
             return;
@@ -700,7 +705,10 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
             r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
         }
     });
-    Ok(true)
+    match stray {
+        Some(t) => Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable")),
+        None => Ok(true),
+    }
 }
 
 /// Scans one file against the target's probe flags. `Ok(None)` when it is

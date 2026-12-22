@@ -362,9 +362,8 @@ fn ifunc_implementation_reachable_another_way() {
             "ifunc-taken",
             "NI void take(void (**p)(int *)) { *p = avx2; }",
         ),
-        ("ifunc-exported", "void exported(int *) __attribute__((alias(\"avx2\")));"),
     ] {
-        // `direct` and `take` must survive: exported functions are not called.
+        // `direct` and `take` must be called: unused code proves nothing.
         let mut src = ifunc(body, extra);
         if name == "ifunc-called" {
             src = src.replace("add(a); printf", "add(a); direct(a); printf");
@@ -375,10 +374,94 @@ fn ifunc_implementation_reachable_another_way() {
                 "add(a); { fn *q; take(&q); if (n > 100) q(a); } printf",
             );
         }
-        if name == "ifunc-exported" {
-            continue;
-        }
         unknown(name, &src, ALL, None);
+    }
+}
+
+/// An implementation that other modules can call by name is not reached
+/// through the resolver only.
+#[test]
+fn ifunc_implementation_exported_from_a_library() {
+    let src = format!(
+        r#"{PRELUDE}
+        typedef void fn(int *);
+        NI __attribute__((target("avx2"))) void impl(int *a) {{ avx2(a); }}
+        static fn *resolve(void) {{ return has_avx2() ? impl : base; }}
+        void add(int *) __attribute__((ifunc("resolve")));"#
+    );
+    let d = work_dir("ifunc-exported");
+    std::fs::write(d.join("l.c"), src).unwrap();
+    for cc in ["gcc", "clang"] {
+        for opt in ALL {
+            let lib = d.join(format!("lib{cc}{opt}.so"));
+            let mut c = Command::new(cc);
+            c.current_dir(&d)
+                .args([opt, "-fPIC", "-shared", "l.c", "-o"])
+                .arg(&lib);
+            let Some(o) = run(&mut c) else {
+                eprintln!("{cc} not found: skipped");
+                break;
+            };
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            let f = doctor(&lib, "ivybridge");
+            // The site is in `avx2`, reached through `impl`, which any
+            // module can call.
+            assert_eq!(f["counts"]["guarded"], 0, "{cc} {opt}: {f}");
+            assert!(f["counts"]["unknown"].as_u64() > Some(0), "{cc} {opt}: {f}");
+        }
+    }
+}
+
+/// A resolver that another function jumps to, and into: what the jumping
+/// code tested does not hold when the loader calls the resolver.
+#[test]
+fn ifunc_resolver_also_jumped_to() {
+    let src = r#"
+    __attribute__((used)) int have;
+    __attribute__((used)) NI static void impl(int *a) { avx2(a); }
+    __asm__(".text\n"
+            ".type resolve,@function\n"
+            "resolve: lea impl(%rip),%rax\n"
+            "1: ret\n"
+            ".size resolve,.-resolve\n"
+            ".type hop,@function\n"
+            "hop: cmpl $0,have(%rip)\n"
+            " je 2f\n"
+            " jmp resolve\n"
+            "2: jmp 1b\n"
+            ".size hop,.-hop\n"
+            ".globl add\n"
+            ".hidden add\n"
+            ".type add,@gnu_indirect_function\n"
+            ".set add,resolve\n");
+    void add(int *);
+    void *hop(void);
+    int main(int argc, char **argv) { ARRAY
+        have = has_avx2();
+        add(a); if (argc > 100) hop(); printf("%d\n", a[3]); return 0; }"#;
+    unknown("ifunc-jumped", src, ALL, None);
+}
+
+/// Code a branch reaches in the middle of an instruction.
+#[test]
+fn instruction_inside_another() {
+    // `jmp` over one byte that the linear decoding takes for the start of a
+    // `movabs`, which then swallows the AVX2 instruction.
+    let src = r#"
+    NI static void hidden(int *a) {
+        __asm__ volatile(".byte 0xeb,0x02,0x48,0xb8\n"
+                         "vpaddd %%ymm0,%%ymm0,%%ymm0\n"
+                         ".byte 0x90,0x90,0x90,0x90,0x90,0x90\n" ::: "xmm0");
+    }
+    int main(int argc, char **argv) { ARRAY
+        if (has_avx2()) hidden(a); printf("%d\n", a[3]); return 0; }"#;
+    for b in build("overlap", src, ALL, false) {
+        let text = b.file["functions"].to_string();
+        assert!(
+            text.contains("overlapping_instructions"),
+            "{}: {text}",
+            b.label
+        );
     }
 }
 
@@ -409,10 +492,14 @@ fn target_clones_of_gcc_and_clang() {
     let v = guarded(
         "clones",
         r#"typedef int v8 __attribute__((vector_size(32)));
-        NI __attribute__((target_clones("avx2", "default"))) static void twice(int *a) {
+        typedef float f8 __attribute__((vector_size(32)));
+        __attribute__((target_clones("avx512f", "avx2", "avx", "default"))) static void half(float *a) {
+            f8 x; memcpy(&x, a, 32); x *= 0.5f; memcpy(a, &x, 32); }
+        __attribute__((target_clones("avx2", "default"))) static void twice(int *a) {
             v8 x; memcpy(&x, a, 32); x += x; memcpy(a, &x, 32); }
         int main(int argc, char **argv) { ARRAY
-            twice(a); if (has_avx2()) avx2(a); printf("%d\n", a[3]); return 0; }"#,
+            twice(a); float g[8] = {(float)argc}; half(g); a[0] += (int)g[0];
+            if (has_avx2()) avx2(a); printf("%d\n", a[3]); return 0; }"#,
         ALL,
     );
     for b in &v {

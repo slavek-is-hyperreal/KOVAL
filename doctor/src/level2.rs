@@ -31,6 +31,10 @@ use std::rc::Rc;
 /// More functions than this involved in feature tests: give up.
 const MAX_UNITS: usize = 20_000;
 const MAX_ROUNDS: usize = 40;
+/// Instructions evaluated for one file, all functions and rounds together:
+/// a file that needs more is `too_complex` (the count, not a clock, so the
+/// answer is the same on every machine).
+const TOTAL_BUDGET: u64 = 100_000_000;
 /// A function of at most this many bytes is followed when it is given a
 /// pointer to a feature cell.
 const MAX_FOLLOW: u64 = 4096;
@@ -324,9 +328,8 @@ struct File<'a> {
     broken: RefCell<HashMap<u64, u16>>,
     /// The `lea`s of `(de)register_tm_clones`.
     tm_ips: BTreeSet<u64>,
-    /// Units of the ifunc resolvers, and those also called directly.
+    /// Units of the ifunc resolvers.
     resolvers: BTreeSet<usize>,
-    resolvers_called: BTreeSet<usize>,
 }
 
 impl File<'_> {
@@ -392,12 +395,11 @@ impl World for File<'_> {
     fn region(&self, a: u64) -> Region {
         self.image.region(a)
     }
-    fn resolver(&self, u: &Unit) -> Option<bool> {
-        let f = self.func_at(u.ranges.first()?.0)?;
-        let id = self.unit_of[f];
-        self.resolvers
-            .contains(&id)
-            .then(|| self.resolvers_called.contains(&id))
+    fn resolver(&self, u: &Unit) -> bool {
+        u.ranges
+            .first()
+            .and_then(|r| self.func_at(r.0))
+            .is_some_and(|f| self.resolvers.contains(&self.unit_of[f]))
     }
     fn constant(&self, a: u64, size: u32) -> V {
         self.image.value(a, size)
@@ -644,6 +646,8 @@ struct Solver<'a> {
     lost: BTreeSet<u64>,
     events: BTreeMap<usize, Events>,
     mem: Memory,
+    /// Instructions evaluated so far.
+    spent: u64,
 }
 
 fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
@@ -704,7 +708,7 @@ pub fn solve(
     if !s.cells() {
         none.refuse(
             "too_complex",
-            "too many functions take part in CPU feature tests",
+            "the CPU feature tests of this file are too large to analyse",
         );
         return none;
     }
@@ -823,15 +827,6 @@ impl<'a> Solver<'a> {
         symbols.sort();
         symbols.dedup();
         let resolver_units: BTreeSet<usize> = resolvers.iter().map(|i| unit_of[*i]).collect();
-        let resolvers_called = code
-            .iter()
-            .filter(|r| matches!(r.kind, Use::Call | Use::Jump))
-            .filter_map(|r| {
-                let t = unit_of[func_at(fs, r.to)?];
-                let from = (r.from != NO_FN).then(|| unit_of[r.from as usize]);
-                (from != Some(t) && resolver_units.contains(&t)).then_some(t)
-            })
-            .collect();
         let interesting = ends
             .iter()
             .enumerate()
@@ -857,7 +852,6 @@ impl<'a> Solver<'a> {
                 broken: RefCell::new(HashMap::new()),
                 tm_ips: BTreeSet::new(),
                 resolvers: resolver_units,
-                resolvers_called,
             },
             code,
             data,
@@ -883,6 +877,7 @@ impl<'a> Solver<'a> {
             lost: BTreeSet::new(),
             events: BTreeMap::new(),
             mem: Memory::default(),
+            spent: 0,
         }
     }
 
@@ -900,6 +895,9 @@ impl<'a> Solver<'a> {
                 return false;
             }
             self.fixpoint(again);
+            if self.spent > TOTAL_BUDGET {
+                return false;
+            }
             let followed = self.file.inline.clone();
             let rejected = self.reject();
             let added = self.candidates();
@@ -966,6 +964,11 @@ impl<'a> Solver<'a> {
             let unit = self.file.unit(u);
             let mut ev = Events::default();
             let o = Flow::new(&self.file, &self.mem, &mut ev, &mut memo).unit(&unit);
+            self.spent = self.spent.saturating_add(o.steps);
+            if self.spent > TOTAL_BUDGET {
+                // `cells` gives up: nothing of these results is used.
+                return;
+            }
             let mut lost = Loss::default();
             let mut dirty = BTreeSet::new();
             for (a, size, v, _) in &ev.stores {

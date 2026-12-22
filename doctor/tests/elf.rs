@@ -16,10 +16,31 @@ static int a[8];
 int main(void) { if (__builtin_cpu_supports("avx2")) avx2(a); return a[0]; }
 "#;
 
+/// An ifunc: in a static file, an `IRELATIVE` relocation.
+const IFUNC: &str = r#"
+#include <immintrin.h>
+__attribute__((noinline, target("avx2"))) static void avx2(int *a) {
+    __m256i v = _mm256_loadu_si256((const __m256i *)a);
+    _mm256_storeu_si256((__m256i *)a, _mm256_add_epi32(v, v));
+}
+static void base(int *a) { a[0]++; }
+static void (*resolve(void))(int *) {
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") ? avx2 : base;
+}
+void add(int *) __attribute__((ifunc("resolve")));
+static int a[8];
+int main(void) { add(a); return a[0]; }
+"#;
+
 fn compile(name: &str, args: &[&str]) -> (PathBuf, Vec<u8>) {
+    compile_source(name, PROGRAM, args)
+}
+
+fn compile_source(name: &str, source: &str, args: &[&str]) -> (PathBuf, Vec<u8>) {
     let d = std::env::temp_dir().join(format!("swarog-elf-{}-{}", name, std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("t.c"), PROGRAM).unwrap();
+    std::fs::write(d.join("t.c"), source).unwrap();
     let out = d.join(name);
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     let st = Command::new(cc)
@@ -120,8 +141,10 @@ fn sections_that_disagree_with_the_program_headers() {
     let (p, mut b) = good("mismatch");
     let h = section_header(&b, ".text");
     let off = u64_at(&b, h + 24);
-    put(&mut b, h + 24, off - 16);
-    not_clean(&p, &b, "not where the program headers load it");
+    for shift in [1, 16, 64] {
+        put(&mut b, h + 24, off - shift);
+        not_clean(&p, &b, "not where the program headers load it");
+    }
 }
 
 #[test]
@@ -194,67 +217,139 @@ fn a_32_bit_or_foreign_machine_is_not_proven() {
     assert_ne!(exit_of(&p, &b), 0);
 }
 
-/// Random damage to the headers and the tables, and truncations: no panic,
-/// and no hang.
-#[test]
-fn damaged_files_never_panic() {
-    for (name, args) in [
-        ("fuzz-pie", &[][..]),
-        // A static file without the C library: IRELATIVE and fixed
-        // addresses, small enough to analyse many times.
-        (
-            "fuzz-static",
-            &["-static", "-nostartfiles", "-Wl,-e,main"][..],
-        ),
-        ("fuzz-object", &["-c"][..]),
-    ] {
-        let (_, whole) = compile(name, args);
-        let shoff = u64_at(&whole, 40) as usize;
-        let shnum = u16_at(&whole, 60);
-        let e = Elf::parse(&whole).unwrap();
-        // The regions the reader trusts most.
-        let mut hot: Vec<(usize, usize)> = vec![(16, 64), (64, 64 * 16)];
-        hot.push((shoff, shoff + shnum * 64));
-        for s in &e.sections {
-            let table = matches!(s.typ, 2 | 4 | 6 | 9 | 11)
-                || matches!(s.name.as_str(), ".eh_frame" | ".gcc_except_table");
-            if table && s.size > 0 {
-                hot.push((s.off, s.off + s.size));
-            }
-        }
-        hot.retain(|r| r.0 < r.1.min(whole.len()));
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut rnd = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let rounds = 300;
-        for i in 0..rounds {
-            let mut x = whole.clone();
-            for _ in 0..1 + rnd() % 8 {
-                let (lo, hi) = hot[rnd() as usize % hot.len()];
-                let at = lo + rnd() as usize % (hi.min(x.len()) - lo);
-                match rnd() % 4 {
-                    0 => x[at] ^= 1 << (rnd() % 8),
-                    1 => x[at] = rnd() as u8,
-                    _ => {
-                        let v = [0, 1, u64::MAX, i64::MAX as u64, 1 << 32, x.len() as u64 - 1]
-                            [rnd() as usize % 6];
-                        let at = (at & !7).min(x.len() - 8);
-                        put(&mut x, at, v);
-                    }
-                }
-            }
-            if i % 17 == 0 {
-                x.truncate(64 + rnd() as usize % (x.len() - 64));
-            }
-            let t = std::time::Instant::now();
-            let _ = analysis(&x);
-            let took = t.elapsed().as_secs();
-            assert!(took < 120, "{name}, round {i}: {took} s");
-
+/// Random damage to the headers and the tables, and truncations: no panic.
+fn damage(name: &str, whole: &[u8], rounds: usize) {
+    let shoff = u64_at(whole, 40) as usize;
+    let shnum = u16_at(whole, 60);
+    let e = Elf::parse(whole).unwrap();
+    // The regions the reader trusts most.
+    let mut hot: Vec<(usize, usize)> = vec![(16, 64), (64, 64 * 16)];
+    hot.push((shoff, shoff + shnum * 64));
+    for s in &e.sections {
+        let table = matches!(s.typ, 2 | 4 | 6 | 9 | 11)
+            || matches!(s.name.as_str(), ".eh_frame" | ".gcc_except_table");
+        if table && s.size > 0 {
+            hot.push((s.off, s.off + s.size));
         }
     }
+    hot.retain(|r| r.0 < r.1.min(whole.len()));
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for i in 0..rounds {
+        let mut x = whole.to_vec();
+        for _ in 0..1 + rnd() % 8 {
+            let (lo, hi) = hot[rnd() as usize % hot.len()];
+            let at = lo + rnd() as usize % (hi.min(x.len()) - lo);
+            match rnd() % 4 {
+                0 => x[at] ^= 1 << (rnd() % 8),
+                1 => x[at] = rnd() as u8,
+                _ => {
+                    let v = [0, 1, u64::MAX, i64::MAX as u64, 1 << 32, x.len() as u64 - 1]
+                        [rnd() as usize % 6];
+                    let at = (at & !7).min(x.len() - 8);
+                    put(&mut x, at, v);
+                }
+            }
+        }
+        if i % 17 == 0 {
+            x.truncate(64 + rnd() as usize % (x.len() - 64));
+        }
+        eprintln_on_panic(name, i, || {
+            let _ = analysis(&x);
+        });
+    }
+}
+
+/// Says which round of which file panicked.
+fn eprintln_on_panic(name: &str, round: usize, f: impl FnOnce()) {
+    struct Say<'a>(&'a str, usize);
+    impl Drop for Say<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!("{}, round {}", self.0, self.1);
+            }
+        }
+    }
+    let _say = Say(name, round);
+    f();
+}
+
+/// Small files of the kinds the reader treats differently.
+#[test]
+fn damaged_files_never_panic() {
+    // A static file without the C library: fixed addresses.
+    let small = &["-static", "-nostartfiles", "-Wl,-e,main"][..];
+    for (name, source, args) in [
+        ("fuzz-pie", PROGRAM, &[][..]),
+        ("fuzz-ifunc", IFUNC, &[][..]),
+        ("fuzz-static-small", IFUNC, small),
+        ("fuzz-object", PROGRAM, &["-c"][..]),
+    ] {
+        damage(name, &compile_source(name, source, args).1, 60);
+    }
+}
+
+/// The same with more rounds, and a whole static C library. Slow in a debug
+/// build: run with `cargo test --release -p swarog-doctor --test elf -- --ignored`.
+#[test]
+#[ignore]
+fn damaged_files_never_panic_long() {
+    for (name, source, args, rounds) in [
+        ("long-pie", PROGRAM, &[][..], 1000),
+        ("long-ifunc", IFUNC, &[][..], 1000),
+        ("long-object", PROGRAM, &["-c"][..], 1000),
+        ("long-static", PROGRAM, &["-static"][..], 20),
+        ("long-static-ifunc", IFUNC, &["-static"][..], 20),
+    ] {
+        damage(name, &compile_source(name, source, args).1, rounds);
+    }
+}
+
+/// Far more symbols and sections than a linker writes: refused or analysed,
+/// in reasonable time.
+#[test]
+fn many_sections_and_segments() {
+    let (p, b) = good("many");
+    // 200,000 copies of `.text`'s header, appended as the section table.
+    let shoff = u64_at(&b, 40) as usize;
+    let n = u16_at(&b, 60);
+    let text = section_header(&b, ".text");
+    let mut x = b.clone();
+    let table = x.len();
+    x.extend_from_slice(&b[shoff..shoff + n * 64]);
+    for _ in 0..200_000 {
+        x.extend_from_slice(&b[text..text + 64]);
+    }
+    put(&mut x, 40, table as u64);
+    // Extended numbering: the count is in section 0.
+    x[60..62].fill(0);
+    put(&mut x, table + 32, (n + 200_000) as u64);
+    let start = std::time::Instant::now();
+    not_clean(&p, &x, "too many segments or sections");
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// A direct branch into executable bytes declared as data.
+#[test]
+fn branch_into_data_of_an_executable_segment() {
+    let source = r#"
+    __asm__(".section .rodata\nhidden: .byte 0xc5,0xfd,0xfe,0xc0,0xc3\n.text\n");
+    int main(void) { __asm__ volatile("call hidden"); return 0; }
+    "#;
+    let (_, b) = compile_source(
+        "stray",
+        source,
+        &["-Wl,-z,noseparate-code", "-no-pie"],
+    );
+    let a = analysis(&b).unwrap();
+    assert!(
+        a.not_analysed.iter().any(|x| x.contains("branches to")),
+        "{:?}",
+        a.not_analysed
+    );
 }
