@@ -1,11 +1,13 @@
 //! Rounds of the same work on several CPUs at once, timed together.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Barrier;
 use std::thread;
 use std::time::Instant;
 
-/// Seconds of each round in which every CPU of `cpus` ran `work` on its own state at the same time.
+/// Seconds of each round in which every CPU of `cpus` ran `work` on its own state at the same time: from the
+/// first one to begin to the last one to end, read by the threads themselves (the calling thread may be
+/// scheduled late).
 /// Empty when the state could not be made (not enough memory) or `stop` said so before the first round.
 pub fn rounds<S>(
     cpus: &[usize],
@@ -19,9 +21,14 @@ pub fn rounds<S>(
     let failed = AtomicBool::new(false);
     let over = AtomicBool::new(false);
     let mut times = Vec::new();
+    let base = Instant::now();
+    let first = AtomicU64::new(u64::MAX);
+    let last = AtomicU64::new(0);
+    let now = move || base.elapsed().as_nanos() as u64;
     thread::scope(|s| {
         for &cpu in cpus {
             let (start, end, failed, over, make, work) = (&start, &end, &failed, &over, &make, &work);
+            let (first, last) = (&first, &last);
             s.spawn(move || {
                 crate::sys::pin(&[cpu]);
                 let mut state = make();
@@ -37,9 +44,11 @@ pub fn rounds<S>(
                     if over.load(Ordering::SeqCst) {
                         break;
                     }
+                    first.fetch_min(now(), Ordering::SeqCst);
                     if let Some(st) = state.as_mut() {
                         work(st);
                     }
+                    last.fetch_max(now(), Ordering::SeqCst);
                     end.wait();
                 }
             });
@@ -50,10 +59,11 @@ pub fn rounds<S>(
                 start.wait();
                 break;
             }
+            first.store(u64::MAX, Ordering::SeqCst);
+            last.store(0, Ordering::SeqCst);
             start.wait();
-            let t = Instant::now();
             end.wait();
-            times.push(t.elapsed().as_secs_f64());
+            times.push(last.load(Ordering::SeqCst).saturating_sub(first.load(Ordering::SeqCst)) as f64 * 1e-9);
         }
     });
     if failed.load(Ordering::SeqCst) {
@@ -85,6 +95,16 @@ mod tests {
         assert_eq!(n.load(Ordering::SeqCst), 4 * cpus.len()); // three rounds and the warm-up
         assert!(rounds(&cpus, 3, || None::<()>, |_| {}, &|| false).is_empty());
         assert!(rounds(&cpus, 3, || Some(()), |_| {}, &|| true).is_empty());
+    }
+
+    /// The caller and a worker share one CPU: the time is still the worker's.
+    #[test]
+    fn a_late_caller_does_not_shorten_a_round() {
+        let cpus = &crate::sys::allowed_cpus()[..1];
+        let sleep = |_: &mut ()| std::thread::sleep(std::time::Duration::from_millis(5));
+        for t in rounds(cpus, 3, || Some(()), sleep, &|| false) {
+            assert!(t >= 0.005, "{t}");
+        }
     }
 
     #[test]

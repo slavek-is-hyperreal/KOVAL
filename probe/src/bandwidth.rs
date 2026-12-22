@@ -27,10 +27,13 @@ fn read(b: &[u64]) -> u64 {
     acc.iter().fold(0, |s, x| s.wrapping_add(*x))
 }
 
+/// Different values side by side, so that the loop is not replaced by `memset`, which writes its own way.
 #[inline(never)]
 fn write(b: &mut [u64], v: u64) {
-    for x in b {
-        *x = v;
+    for c in b.as_chunks_mut::<8>().0 {
+        for (i, x) in c.iter_mut().enumerate() {
+            *x = v.wrapping_add(i as u64);
+        }
     }
 }
 
@@ -170,7 +173,8 @@ mod tests {
         write(&mut a, 7);
         let mut b = [0u64; 16];
         copy(&mut b, &a);
-        assert_eq!(b, [7u64; 16]);
+        assert_eq!(b, a);
+        assert_eq!((a[0], a[7], a[8]), (7, 14, 7));
     }
 
     #[test]
