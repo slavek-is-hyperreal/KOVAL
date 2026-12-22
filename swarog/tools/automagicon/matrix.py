@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -98,6 +99,18 @@ def parse_cells(text, probes=None):
     return features, cells
 
 
+def selects(argv):
+    """Does llc compile this? Limited, because some versions do not fail but loop and take all memory:
+    llc 23 does so on the 64-bit rdrand and rdseed for a 32-bit target (it stopped CI runners)."""
+    def limit():
+        resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:
+        return subprocess.run(argv, capture_output=True, preexec_fn=limit, timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def uncallable(llc, cells, probes):
     """Intrinsics that llc cannot select for a 32-bit target even with every feature of their spec
     (64-bit integer forms such as bmi.bextr.64): no 32-bit program can call them."""
@@ -112,8 +125,7 @@ def uncallable(llc, cells, probes):
                     f.write(ir)
                 for alt in alts:
                     attrs = ",".join("+" + a for a in alt.split("+") if a)
-                    if subprocess.run([llc, "-mtriple=i686-unknown-linux-gnu", "-mattr=" + attrs, "-filetype=null", path],
-                                      capture_output=True).returncode == 0:
+                    if selects([llc, "-mtriple=i686-unknown-linux-gnu", "-mattr=" + attrs, "-filetype=null", path]):
                         ok = True
                         break
                 if ok:
