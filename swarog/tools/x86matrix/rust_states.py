@@ -315,6 +315,35 @@ def front(a):
         print("  64:", n, cat[n]["module"], m[:100])
 
 
+NAMED = re.compile(r"(?:[Ii]|o)n function:? '?@?([\w.]+)")
+
+
+def name_llc_failures(tools, work):
+    """llc names no function for an impossible inline-asm constraint: find one wrapper by halving and
+    put its name into the message, as states.lower_rung expects."""
+    run = common.run
+
+    def named(cmd, *args, **kw):
+        r = run(cmd, *args, **kw)
+        if cmd[0] != tools["llc"] or not r.returncode or cmd[-1] == "/dev/null" or NAMED.search(r.stderr):
+            return r
+        ll = os.path.join(work, "asm.ll")
+        if run([tools["opt"], "-S", cmd[-1], "-o", ll]).returncode:
+            return r
+        with open(ll) as f:
+            syms = re.findall(r"^define [^@]*@(t\d+_\d+)\(", f.read(), re.M)
+        part = os.path.join(work, "asm.bc")
+        while len(syms) > 1:
+            half = syms[:len(syms) // 2]
+            states.extract(tools, cmd[-1], part, half, work)
+            syms = half if run([*cmd[:-1], part]).returncode else syms[len(half):]
+        if syms:
+            r.stderr = "error: %s\nin function %s" % (r.stderr.strip().splitlines()[0][:100], syms[0])
+        return r
+
+    common.run = named
+
+
 def rungs(a):
     common.limit()
     cat = common.load(a.catalog)["intrinsics"]
@@ -329,7 +358,10 @@ def rungs(a):
         {"t%d_%d" % (names.index(n), j) for n in meta[str(bits)]["missing"] for j in range(len(picks(cat_[n])))})
     wanted = a.rungs.split(",")
     work = os.path.join(a.work, "low-" + wanted[0])
-    result, features = states.compute(states.tools_of(a.llvm_bin, a.llvm), os.path.abspath(a.plugin), a.llvm,
+    tools = states.tools_of(a.llvm_bin, a.llvm)
+    os.makedirs(work, exist_ok=True)
+    name_llc_failures(tools, work)
+    result, features = states.compute(tools, os.path.abspath(a.plugin), a.llvm,
                                       full, wanted, work)
     rows, reasons, index = {}, [], {}
     codes = dict(states.CODE, unchecked="?")
@@ -338,7 +370,7 @@ def rungs(a):
         for r in wanted:
             st, d = result[n][r]
             lacks = [f for f in cat[n]["features"] if f not in features[r]]
-            if cat[n]["outside"] and st != "n/a" or st == "generic" and cat[n]["asm"] and lacks:
+            if cat[n]["outside"] and st != "n/a" or st in ("generic", "not-covered") and cat[n]["asm"] and lacks:
                 st = "unchecked"
             s += codes[st]
             if d and st in ("refused", "not-covered", "opt-in", "crash"):
