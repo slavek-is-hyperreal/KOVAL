@@ -2,6 +2,10 @@
 
 Status: **Draft 2** (2026-12-22; Draft 1: 2026-12-21). Licence of this text and the reference code: MIT OR Apache-2.0.
 
+**Goal:** the author of a program does not adapt it to hundreds of processors and disks, and keeps no tables of them in the code. The probe
+measures the target, the library computes a good plan when the program is built, and the program corrects it while it works. The plan covers
+the whole path of the data: disk, RAM, L3, L2, L1.
+
 Knowing the size of a cache does not make a program faster. Working in pieces that fit it does. Draft 2 therefore has three parts that
 work together, and each one is useful alone:
 
@@ -9,7 +13,7 @@ work together, and each one is useful alone:
 |---|---|---|---|
 | **A. Values** | sizes of the target's caches at build time, with safe defaults | 1 to 8 | works (C, C++, Rust); unchanged from Draft 1 |
 | **B. Loops** | ready loops that cut the work into pieces, so that the author needs no knowledge of caches | 9 | designed, not built |
-| **C. Measurement** | the piece size is measured on the target instead of guessed: once by the provider, then checked by the program | 10, 11 | designed, not built |
+| **C. Measurement** | the plan is measured on the target instead of guessed: once by the provider, then checked by the program | 10 to 12 | designed, not built |
 
 Everything written for Draft 1 stays valid, and `CACHEPARAMS_VERSION` stays 1, because no existing name changed its meaning.
 
@@ -94,7 +98,19 @@ More kinds of job are added only with a measurement that shows that the existing
 4. Tuning is off for loops that handle secrets, because the time of a piece would steer the program, and in `fixed` loops. A program can switch it off as a whole, for example for repeatable measurements.
 5. Tuning happens at run time and leaves the binary unchanged, so section 7 still holds. The measured values given by a provider are build inputs like all others.
 
-## 12. When this becomes stable
+## 12. The whole path of the data (planned)
+A program is as fast as the narrowest place on the way from the disk to the core. For each level the provider measures the transfer unit, the
+size and the bandwidth, for one core and for all cores together. Disk, RAM and L3 are shared by the cores; L1 and L2 usually are not.
+
+1. **Estimate:** the time of a piece is the larger of the calculation and, for each level, the bytes moved divided by the bandwidth that is left for one core.
+2. **Plan:** from this follow the limiting level, the start value for the piece, how many steps to do on a piece before the next one, and the number of cores beyond which more bring nothing.
+3. **The estimate proposes, the measurement decides.** Hardware prefetching, other programs and shared caches are not in the estimate; section 11 corrects it.
+4. For data larger than RAM a loop `stream` reads the next large part while the last one is being worked on.
+
+What stays with the author: to write the work so that it can be done in pieces, to choose the loop, and to say what one item touches. A program
+limited by its calculation gains nothing here, and the plan should say so.
+
+## 13. When this becomes stable
 Measured on at least three CPUs, one of them with an L1 data cache other than 32 KB, results published with the losing cases:
 - tuned loops are at most 5% slower than the best size of a full sweep, and never more than 2% slower than the plain loop;
 - a start value four times too large is corrected;

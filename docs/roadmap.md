@@ -184,7 +184,7 @@ The current version of each decision; the date is when it was last changed.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3.
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; the catalogue of
-   blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP6; the smaller sections below.
+   blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 
 ### Popular projects build as they are
@@ -361,18 +361,20 @@ Run the deployment against a real realm with Google login configured by the oper
 **Done and deployed (2026-12-22):** structured `cpu.caches` in the profile (sysfs, CPUID fallback); opt-in `[cache] defines = true` gives
 the `CACHEPARAMS_*` values to C, C++ and Rust; GCC gets `--param` for the L1 and L2 sizes (never clang). See `docs/koval-toml.md`.
 
-**CACHEPARAMS becomes one solution of three parts** (owner, 2026-12-22): the values, ready loops, and measurement on the target. The aim is that
-an author who does not follow CPU architectures gets a good part of what experts reach by hand. Specification:
+**CACHEPARAMS becomes one solution of three parts** (owner, 2026-12-22): the values, ready loops, and measurement on the target. The aim: an author
+does not adapt a program to hundreds of processors and disks and keeps no tables of them in the code. The probe measures, the library computes a
+good plan at build time, and the program corrects it while it works, for the whole path from the disk to L1. Specification:
 [Draft 2](../cacheparams/SPEC.md). Each stage has its own tests and its own merge:
 
 | Stage | Content | Finished when |
 |---|---|---|
 | **CP1** | Draft 2 of the specification | done (2026-12-22) |
 | **CP2** | loops `blocks` and `partitions` in C, C++ and Rust | the same results for all piece sizes, odd ones too; three example programs |
-| **CP3** | tuning while the program works, cold and warm start | the limits of section 12 of the specification hold on an Eee PC, an i5-3450 and an EPYC server |
-| **CP4** | `probe --calibrate`; KOVAL passes the measured sizes to a build; shown in `koval plan`, in `--json` and in the panel | a build without any setting starts with the measured value |
+| **CP3** | tuning while the program works, cold and warm start | the limits of section 13 of the specification hold on an Eee PC, an i5-3450 and an EPYC server |
+| **CP4** | `probe --calibrate`: piece sizes per kind of job and the bandwidth of every level, for one core and all cores; the estimate of section 12; KOVAL passes the plan to a build and shows it in `koval plan`, in `--json` and in the panel | a build without any setting starts with the measured value; the limiting level is predicted before measuring, for three jobs on three machines |
 | **CP5** | loops `tiles` and `passes` | as CP2 and CP3 |
-| **CP6** | packed data (8 to 16 bits per number) in the same loops, first test on sparse matrices | at least 1.1 times faster in a real program, never a wrong result |
+| **CP6** | loop `stream` for data larger than RAM | reading and working overlap; compared with a plain read loop on an SSD and on a hard disk |
+| **CP7** | packed data (8 to 16 bits per number) in the same loops, first test on sparse matrices | at least 1.1 times faster in a real program, never a wrong result |
 
 Measured so far: work in pieces of 32 KB made three ordinary jobs 1.1 to 12 times faster on a Celeron M, 2 to 11 times on an i5-3450 (up to 34
 times with four copies at once) and 1.5 to 4 times on an EPYC server. Values taken from the measured cache sizes were **not** better

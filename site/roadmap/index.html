@@ -74,7 +74,7 @@
 <h2>SWARog Runtime and assembly</h2>
 <p>A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.</p>
 <ul class="steps">
-  <li><b>R2: ask the system instead of the hardware</b> <span class="pill pill-now">in progress</span><br><span>Random numbers and the processor number come from Linux when the instructions are missing.</span></li>
+  <li><b>R2: ask the system instead of the hardware</b> <span class="pill pill-done">done</span><br><span>Random numbers and the processor number come from Linux when the instructions are missing.</span></li>
   <li><b>R3: memory ordering and cache control</b> <span class="pill pill-next">next</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
   <li><b>A1: inline assembly</b> <span class="pill pill-next">next</span><br><span>Simple blocks inside C, C++ and Rust replaced automatically.</span></li>
   <li><b>R1: rounding modes</b> <span class="pill pill-later">later</span><br><span>Exact results also when a program changes how the CPU rounds.</span></li>
@@ -84,15 +84,16 @@
 </section>
 
 <section class="stage stage-now">
-<h2>CACHEPARAMS: faster by working in pieces</h2>
-<p>For authors who do not want to follow processor architectures. These steps run next to the release and do not hold it up.</p>
+<h2>CACHEPARAMS: the probe measures, the library plans, the program tunes itself</h2>
+<p>No tables of processors and disks in your code. The plan covers the whole path of the data, from the disk to the fastest memory of the processor. These steps run next to the release and do not hold it up.</p>
 <ul class="steps">
   <li><b>CP1: draft 2 of the specification</b> <span class="pill pill-done">done</span><br><span>Values, loops and measurement as <a href="/cacheparams/">one solution</a>.</span></li>
   <li><b>CP2: ready loops</b> <span class="pill pill-next">next</span><br><span>You say what to do with one piece, the library cuts the work. C, C++ and Rust.</span></li>
   <li><b>CP3: tuning while the program works</b> <span class="pill pill-next">next</span><br><span>The program finds the best piece size on its own.</span></li>
-  <li><b>CP4: a start from the measurement</b> <span class="pill pill-later">later</span><br><span>KOVAL measures the target and the program begins with a good value.</span></li>
+  <li><b>CP4: a start from the measurement</b> <span class="pill pill-later">later</span><br><span>KOVAL measures the disk, the RAM and every cache of the target, and the program begins with a good plan.</span></li>
   <li><b>CP5: matrices, images and grids</b> <span class="pill pill-later">later</span><br><span>Loops for rectangles and for many passes over the same data.</span></li>
-  <li><b>CP6: packed data</b> <span class="pill pill-later">later</span><br><span>An experiment: more numbers in the same cache.</span></li>
+  <li><b>CP6: data larger than RAM</b> <span class="pill pill-later">later</span><br><span>The next part is read while the last one is being worked on.</span></li>
+  <li><b>CP7: packed data</b> <span class="pill pill-later">later</span><br><span>An experiment: more numbers in the same cache.</span></li>
 </ul>
 </section>
 
