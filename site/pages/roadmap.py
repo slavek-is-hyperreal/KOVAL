@@ -39,19 +39,27 @@ G=[
  ('later','Results and signatures','Wyniki i podpisy','Files of a build, its signatures, and what SWARog replaced.','Pliki z buildu, jego podpisy i to, co zamienił SWARog.'),
  ]),
 ('now',('SWARog Runtime and assembly','SWARog Runtime i asembler'),('A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.','Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.'),[
- ('now','R2: ask the system instead of the hardware','R2: system zamiast sprzętu','Random numbers and the processor number come from Linux when the instructions are missing.','Losowość i numer rdzenia pochodzą z Linuksa, gdy brakuje instrukcji.'),
+ ('done','R2: ask the system instead of the hardware','R2: system zamiast sprzętu','Random numbers and the processor number come from Linux when the instructions are missing.','Losowość i numer rdzenia pochodzą z Linuksa, gdy brakuje instrukcji.'),
  ('next','R3: memory ordering and cache control','R3: porządek w pamięci i czyszczenie cache','Newer cache instructions replaced by older, stricter ones.','Nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.'),
  ('next','A1: inline assembly','A1: wstawki asemblera','Simple blocks inside C, C++ and Rust replaced automatically.','Proste wstawki w C, C++ i Ruście zamieniane automatycznie.'),
  ('later','R1: rounding modes','R1: tryby zaokrąglania','Exact results also when a program changes how the CPU rounds.','Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.'),
  ('later','A2: assembly files','A2: pliki asemblera','Each missing instruction in a <code>.S</code> file replaced by a tested one.','Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.'),
  ('later','R4: missing atomic operations','R4: brakujące operacje atomowe','Only on request, because the guarantee is weaker than the hardware\'s.','Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.'),
  ]),
+('now',('CACHEPARAMS: the probe measures, the library plans, the program tunes itself','CACHEPARAMS: sonda mierzy, biblioteka liczy, program się dostraja'),('No tables of processors and disks in your code. The plan covers the whole path of the data, from the disk to the fastest memory of the processor. These steps run next to the release and do not hold it up.','Bez tablic procesorów i dysków w kodzie. Plan obejmuje całą drogę danych, od dysku do najszybszej pamięci procesora. Te etapy idą obok wydania i go nie wstrzymują.'),[
+ ('done','CP1: draft 2 of the specification','CP1: szkic 2 specyfikacji','Values, loops and measurement as <a href="/cacheparams/">one solution</a>.','Wartości, pętle i pomiar jako <a href="/pl/cacheparams/">jedno rozwiązanie</a>.'),
+ ('next','CP2: ready loops','CP2: gotowe pętle','You say what to do with one piece, the library cuts the work. C, C++ and Rust.','Mówisz, co zrobić z jedną porcją, a biblioteka dzieli pracę. C, C++ i Rust.'),
+ ('next','CP3: tuning while the program works','CP3: strojenie podczas pracy','The program finds the best piece size on its own.','Program sam znajduje najlepszy rozmiar porcji.'),
+ ('later','CP4: a start from the measurement','CP4: start z pomiaru','KOVAL measures the disk, the RAM and every cache of the target, and the program begins with a good plan. You or the author of the installer choose how long it measures: a few seconds, about 30 seconds, or at most 5 minutes.','KOVAL mierzy dysk, RAM i każdą pamięć podręczną docelowego komputera, a program zaczyna od dobrego planu. Ty albo autor instalatora wybieracie, jak długo trwa pomiar: kilka sekund, około 30 sekund albo najwyżej 5 minut.'),
+ ('later','CP5: matrices, images and grids','CP5: macierze, obrazy i siatki','Loops for rectangles and for many passes over the same data.','Pętle dla prostokątów i dla wielu przejść po tych samych danych.'),
+ ('later','CP6: data larger than RAM','CP6: dane większe niż RAM','The next part is read while the last one is being worked on.','Następna część się czyta, gdy poprzednia się liczy.'),
+ ('later','CP7: packed data','CP7: dane spakowane','An experiment: more numbers in the same cache.','Eksperyment: więcej liczb w tej samej pamięci podręcznej.'),
+ ]),
 ('later',('After v0.1.0','Po v0.1.0'),('',''),[
  ('now','A map of every x86 instruction','Mapa wszystkich instrukcji x86','With generated tests for each one.','Z wygenerowanymi testami dla każdej z nich.'),
  ('later','AVX-512, family by family','AVX-512, rodzina po rodzinie','The large part SWARog still refuses today.','Duża część, której SWARog dziś jeszcze odmawia.'),
  ('later','Programs that should not run on an Eee PC','Programy, które nie powinny działać na Eee PC','A blog post with real programs, real times and proof that the results are right.','Wpis na blogu: prawdziwe programy, prawdziwe czasy i dowód, że wyniki są poprawne.'),
  ('later','Catalogue of blocks','Katalog klocków','Compose a build image in the panel.','Składanie obrazu do budowania w panelu.'),
- ('later','Packed data','Dane spakowane','An experiment: a library that keeps more numbers in the same cache.','Eksperyment: biblioteka, która mieści więcej liczb w tej samej pamięci podręcznej.'),
  ]),
 ]
 

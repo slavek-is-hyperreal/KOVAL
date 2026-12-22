@@ -152,7 +152,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "The built binaries contain instructions the target CPU cannot execute and that are not proven to run only after a CPUID test (host-side ISA scan against the hardware profile). The message says for each site whether it is unguarded or unknown, and why.",
         hint: "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove." }),
     (ErrorCode::SwarogFailed, CodeInfo { code: "KV-B0003", name: "swarog_failed", exit: ExitCode::BuildFailed,
-        summary: "SWARog could not be applied or refused an intrinsic (no lowering, a hard error such as RDRAND, or an opt-in not given).",
+        summary: "SWARog could not be applied or refused an intrinsic (no lowering, a hard error such as RDPKRU, or an opt-in not given).",
         hint: "Read the swarog: lines of the build log; opt-ins go in [swarog] allow, or set [swarog] enable = false." }),
     (ErrorCode::IsaException, CodeInfo { code: "KV-B0004", name: "isa_exception_invalid", exit: ExitCode::BuildFailed,
         summary: "A [[swarog.exception]] entry in koval.toml is invalid or has expired (reason and until are required; a dated until in the past is an error).",

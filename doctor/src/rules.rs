@@ -258,8 +258,11 @@ mod tests {
         assert_eq!(fma.opt_in_keys, ["fma-unfused"]);
         // The default lowering is exact: no warning about the variant.
         assert!(fma.reasons.is_empty());
-        assert_eq!(c(&["rdrnd"]).class, Class::Error);
-        assert!(!c(&["rdrnd"]).reasons.is_empty());
+        assert_eq!(c(&["pku"]).class, Class::Error);
+        assert!(!c(&["pku"]).reasons.is_empty());
+        // SWARog Runtime: the kernel answers; raw entropy only on request.
+        assert_eq!(c(&["rdrnd"]).class, Class::Lowerable);
+        assert_eq!(c(&["rdseed"]).class, Class::OptIn);
         assert_eq!(c(&["rtm"]).class, Class::OptIn);
         assert_eq!(c(&["avx512f", "avx512vl"]).class, Class::NoLowering);
         let lz = c(&["lzcnt"]);

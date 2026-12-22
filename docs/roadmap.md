@@ -177,6 +177,16 @@ The current version of each decision; the date is when it was last changed.
 
 ## Next
 
+**Order of work** (2026-12-22). The sections below describe the items; this list is the order.
+
+1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
+   [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
+2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
+   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; plugins P2 to P4; the catalogue of
+   blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
+4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
+
 ### Popular projects build as they are
 
 The first priority before the first release (2026-12-22). Goal: a widely used
@@ -346,17 +356,35 @@ and after builds can be started from the panel; Linux first, Windows only when K
 
 Run the deployment against a real realm with Google login configured by the operator, a public hostname with TLS, and an opt-in integration test against a disposable Keycloak.
 
-### Cache-aware builds
+### Cache-aware builds and CACHEPARAMS
 
-**Steps 1-3 done and deployed (2026-12-22):** structured `cpu.caches` in the profile (sysfs, CPUID fallback), opt-in `[cache] defines = true` giving the `CACHEPARAMS_*` values (convention CPC-1) to C/C++ (`-D`) and Rust (env), GCC `--param` for l1/l2 cache sizes (never for clang); see `docs/koval-toml.md`. Still planned: `koval.toml` rules on cache sizes, BOLT. Original plan:
+**Done and deployed (2026-12-22):** structured `cpu.caches` in the profile (sysfs, CPUID fallback); opt-in `[cache] defines = true` gives
+the `CACHEPARAMS_*` values to C, C++ and Rust; GCC gets `--param` for the L1 and L2 sizes (never clang). See `docs/koval-toml.md`.
 
-The probe measures cache sizes and latencies. Planned: structured cache fields in the profile, `koval.toml` rules on cache sizes, compile-time constants for programs (`build.rs`, `-DCACHEPARAMS_L1D_BYTES`), GCC `--param l1-cache-size` / `l2-cache-size` for C, and BOLT for code layout.
+**CACHEPARAMS becomes one solution of three parts** (owner, 2026-12-22): the values, ready loops, and measurement on the target. The aim: an author
+does not adapt a program to hundreds of processors and disks and keeps no tables of them in the code. The probe measures, the library computes a
+good plan at build time, and the program corrects it while it works, for the whole path from the disk to L1. Specification:
+[Draft 2](../cacheparams/SPEC.md). Each stage has its own tests and its own merge:
 
+| Stage | Content | Finished when |
+|---|---|---|
+| **CP1** | Draft 2 of the specification | done (2026-12-22) |
+| **CP2** | loops `blocks` and `partitions` in C, C++ and Rust | the same results for all piece sizes, odd ones too; three example programs |
+| **CP3** | tuning while the program works, cold and warm start | the limits of section 13 of the specification hold on an Eee PC, an i5-3450 and an EPYC server |
+| **CP4** | `probe --calibrate`: piece sizes per kind of job and the bandwidth of every level, for one core and all cores; the estimate of section 12; KOVAL passes the plan to a build and shows it in `koval plan`, in `--json` and in the panel | a build without any setting starts with the measured value; the limiting level is predicted before measuring, for three jobs on three machines |
+| **CP5** | loops `tiles` and `passes` | as CP2 and CP3 |
+| **CP6** | loop `stream` for data larger than RAM | reading and working overlap; compared with a plain read loop on an SSD and on a hard disk |
+| **CP7** | packed data (8 to 16 bits per number) in the same loops, first test on sparse matrices | at least 1.1 times faster in a real program, never a wrong result |
 
-Additions (2026-12-18): **model-driven tuning** (ATLAS → Yotov 2005 → BLIS)
-using the probe's measured cache and memory parameters instead of empirical
-search; **profiles sampled on the target machine** (DCPI 1997 → AutoFDO)
-feeding PGO and BOLT-style code layout (Pettis–Hansen).
+Measured so far: work in pieces of 32 KB made three ordinary jobs 1.1 to 12 times faster on a Celeron M, 2 to 11 times on an i5-3450 (up to 34
+times with four copies at once) and 1.5 to 4 times on an EPYC server. Values taken from the measured cache sizes were **not** better
+than a fixed 32 KB there, because all three CPUs have a 32 KB L1. For a matrix product with good defaults, fitted sizes brought nothing on the Celeron M.
+That is why the measurement (CP3, CP4) has to prove its worth, and a CPU with another L1 size is still missing.
+
+Reused with credit, permissive licences only: the block-size model of BLIS, ideas from ATLAS, OpenTuner, Pluto and the published method of latency
+based tiling. No code from GPL projects such as FFTW.
+
+Later: `koval.toml` rules on cache sizes, BOLT for code layout, and profiles sampled on the target machine that feed PGO and BOLT.
 
 ### SWARog integration
 
@@ -492,11 +520,11 @@ Stages:
 Each stage is a separate piece of work with its own tests and merge (owner,
 2026-12-22). The order follows the dependencies, not the numbers:
 
-1. **R2** now, next to the work for v0.1.0, which does not wait for it.
+1. **R2** done (2026-12-22, `swarog/docs/runtime.md`), not deployed yet.
 2. **R3** after R2: small, and it needs no state.
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
-4. **R4** after R1, because it also needs state shared by the whole program.
+4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
 5. **R5** (virtual `CPUID`) last, and only after a separate decision.
 
 A small runtime linked into the
@@ -524,7 +552,7 @@ today's behaviour, because the runtime needs the OS.
   too slow. A program that changes MXCSR bits the CPU lacks gets a build
   warning. Flags such as CF/ZF need no runtime (they are plain IR values).
 
-**Stage R2: operating-system services instead of hardware sources**
+**Stage R2: operating-system services instead of hardware sources (done 2026-12-22)**
 
 - `RDRAND`/`RDSEED` → `getrandom()` (the instruction's contract is "a
   cryptographically secure random value or a failure flag", which the
@@ -612,6 +640,28 @@ without AVX-512) have to live in memory, which needs the per-thread state of
 Runtime R1. Code for cryptography also needs the constant-time check. The red
 zone, unwind information, macros and self-modifying code need their own rules
 or a refusal. Lifting whole programs from assembly back to IR is not planned.
+
+### Plugins: what is one and what is not
+
+Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
+
+| Part | State |
+|---|---|
+| SWARog | a real plugin: a file the compiler loads, one per LLVM major |
+| Rules (`.automagicon`) and blocks of a build image | data and tools, not plugins |
+| Rust, C and C++ | behind one interface, but built into the server; the core still asks "is it C?" in several places and takes everything else for Rust |
+| Zig, Linux kernel, OxiScript, Go | planned as plugins |
+| Queue, sandbox, cache, signatures, KOVAL Guard | core, and they stay there: security must not depend on a plugin |
+
+Order (owner, 2026-12-22):
+
+- **P1, right after the compatibility pack:** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
+  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
+- **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
+- **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
+  equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch
+  this mode on, never a project.** The kernel already adapts itself to the CPU at start, so the gain is mostly in modules from outside.
+- **P4:** plugins as separate programs (`plugins.md`), when the first one from outside the server is ready, for example OxiScript.
 
 ### Languages: Zig and a Linux kernel plugin
 

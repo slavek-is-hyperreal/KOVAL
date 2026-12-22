@@ -51,10 +51,10 @@ for f in popcnt sse4.1; do
   else echo "detected ($f kept): $(head -1 m1.txt)"; fi
 done
 
-echo "== mutation 2: remove the RDRAND hard-error rule"
-$CLANG -O2 -mrdrnd -mrdseed -S -emit-llvm "$HERE/neg_rdrand_only.c" -o rd.ll 2>/dev/null || {
+echo "== mutation 2: remove the RDRAND rule (freestanding code must get its error)"
+$CLANG -O2 -ffreestanding -mrdrnd -mrdseed -S -emit-llvm "$HERE/neg_rdrand_only.c" -o rd.ll 2>/dev/null || {
   printf '#include <immintrin.h>\nunsigned f(unsigned *o){return _rdrand32_step(o);}\n' > neg_rdrand_only.c
-  $CLANG -O2 -mrdrnd -S -emit-llvm neg_rdrand_only.c -o rd.ll; }
+  $CLANG -O2 -ffreestanding -mrdrnd -S -emit-llvm neg_rdrand_only.c -o rd.ll; }
 RX='cannot lower llvm.x86.rdrand.32 in function .*hardware entropy'
 SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower rd.ll -disable-output 2> rd.err
 grep -q -E "$RX" rd.err && echo "control: message present (ok)" || { echo "control FAILED"; fail=1; }
@@ -416,6 +416,19 @@ fi
 if build_mutant rules35 rules/fma.automagicon 's/"fma_f32", "fma_f64"/"fma_f32"/'; then
   if refused 'swarog: helper fma_f64: not named by rule generic.fma'; then echo "detected: $(grep -m1 'swarog: helper' hm.err)"; else echo "MUTATION NOT DETECTED (rule)"; fail=1; fi
 fi
+
+echo "== mutations 80-82: the system calls of SWARog Runtime"
+rt_build() { $CLANG -O2 -mrdrnd -mrdseed -mrdpid -Xclang -disable-llvm-passes -S -emit-llvm "$HERE/runtime_run.c" -o rtm.ll &&
+  SWAROG_TARGET_CPU=core2 SWAROG_ALLOW=rdseed-getrandom $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,default<O2>' "$@" rtm.ll -S -o rtm.low.ll 2> rtm.err &&
+  $CLANG -O2 rtm.low.ll -o rtm.bin; }
+if rt_build && ./rtm.bin > /dev/null && ./rtm.bin blocked > /dev/null && grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "control: the runtime test passes (ok)"
+else echo "control FAILED"; fail=1; fi
+# In runtime_run.c the function is inlined before LLVM can merge calls, so this one is checked in IR.
+two_calls() { SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes='swarog-lower,function(early-cse)' "$@" "$HERE/runtime_two.ll" -S -o two.ll && grep -c 'call .*@swarog.rt.random.64' two.ll; }
+n=$(two_calls); if [ "$n" = 2 ]; then echo "control: two rdrand are two calls (ok)"; else echo "control FAILED: $n calls"; fail=1; fi
+n=$(two_calls -swarog-debug-runtime-mutation=1); if [ "$n" = 1 ]; then echo "detected (80, calls merged)"; else echo "MUTATION NOT DETECTED (80): $n calls"; fail=1; fi
+if rt_build -swarog-debug-runtime-mutation=2 && ! ./rtm.bin blocked > rtm.out; then echo "detected (81, failure reported as success): $(head -1 rtm.out)"; else echo "MUTATION NOT DETECTED (81)"; fail=1; fi
+if rt_build -swarog-debug-runtime-mutation=3 && ! grep -q -E 'shl i32 %[^,]*, 12' rtm.low.ll; then echo "detected (82, node number at bit 8)"; else echo "MUTATION NOT DETECTED (82)"; fail=1; fi
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

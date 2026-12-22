@@ -228,7 +228,7 @@ koval/
 ├── panel/        koval-panel, the App Server of the OxiUI panel
 ├── doctor/       swarog doctor
 ├── swarog/       SIMD laddering LLVM pass, its rules and tests
-├── cacheparams/  cache-parameters convention (CPC-1) and reference code
+├── cacheparams/  cache-parameters convention (CPC-1, Draft 2) and reference code
 ├── action/       GitHub Action built on swarog doctor
 ├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
 ├── scripts/      repository checks used by CI
