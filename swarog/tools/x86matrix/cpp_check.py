@@ -39,7 +39,12 @@ def line_of(symbol, entry, imms, cxx):
         if p["kind"] == "imm":
             v = next(it)
             cast.append("(%s)%d" % (p["type"], v) if ENUM.search(p["type"]) else v)
-    return 'extern "C" ' + common.wrapper(symbol, entry, cast).replace("__auto_type r", "auto r")
+    line = common.wrapper(symbol, entry, cast).replace("__auto_type r", "auto r")
+    if re.match(r"_(encl[suv]|pconfig)_u32$", entry["name"]):
+        # these take size_t[], recorded by the catalogue as its 64-bit spelling
+        line = line.replace("(unsigned long *)", "(__SIZE_TYPE__ *)")
+    # the tile type of AMX has const members: C++ wants them given where C leaves the variable alone
+    return 'extern "C" ' + re.sub(r"(__tile1024i a\d+);", r"\1{16, 64, {}};", line)
 
 
 def callees(text):
@@ -75,7 +80,7 @@ def compile_all(clang, cat, work, cxx, m32):
                     f.write(line_of(sym, cat[n], imms, cxx) + "\n")
             ir = src + ".ll"
             r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-S", "-emit-llvm", *common.FRONT,
-                            *(common.M32 if m32 else []), *(["-x", "c++"] if cxx else []), src, "-o", ir])
+                            "-Wno-argument-outside-range", *(common.M32 if m32 else []), *(["-x", "c++"] if cxx else []), src, "-o", ir])
             if not r.returncode:
                 break
             errs, other = common.errors_by_line(r.stderr, os.path.basename(src))
@@ -103,11 +108,16 @@ def main():
     ap.add_argument("--catalog", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("-o", "--output", required=True)
+    ap.add_argument("--only", help="comma-separated names: check these again and replace their rows in the output")
     a = ap.parse_args()
     common.limit()
     os.makedirs(a.work, exist_ok=True)
     cat = load_catalog(a.catalog)
     clang = common.tool(a.llvm_bin, a.llvm, "clang")
+    old = None
+    if a.only:
+        old = common.load(a.output)
+        cat = {n: cat[n] for n in a.only.split(",")}
     out = {"format": "swarog-x86-cpp", "version": 0, "llvm": a.llvm, "functions": len(cat), "bits": {}}
     for bits, m32 in (("64", False), ("32", True)):
         c, c_err = compile_all(clang, cat, a.work, False, m32)
@@ -120,6 +130,18 @@ def main():
             "calls_differ": {n: [c[n], x[n]] for n in sorted(set(c) & set(x)) if c[n] != x[n]},
             "compared": len(set(c) & set(x)),
         }
+    if old:
+        for bits, r in out["bits"].items():
+            prev = old["bits"][bits]
+            again = set(cat)
+            for key in ("c_fails", "cpp_fails"):
+                r[key] = sorted((set(prev[key]) - again) | set(r[key]))
+            for key in ("cpp_only_fails", "c_only_fails", "calls_differ"):
+                r[key] = dict({n: v for n, v in prev[key].items() if n not in again}, **r[key])
+            # a name is compared when it compiles as both
+            was = len(again - set(prev["c_fails"]) - set(prev["cpp_fails"]))
+            r["compared"] = prev["compared"] - was + r["compared"]
+        out["functions"] = old["functions"]
     with open(a.output, "w", encoding="utf-8") as f:
         json.dump(out, f, sort_keys=True, separators=(",", ":"))
         f.write("\n")

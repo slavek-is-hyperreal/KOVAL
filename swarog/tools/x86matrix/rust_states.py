@@ -71,6 +71,13 @@ def candidates(body, name, type_):
     for kind, values in ASSERTS.items():
         if re.search(r"static_assert_%s!\(\s*%s\s*\)" % (kind, name), body):
             return values
+    # no assertion in the body: it forwards the constant, whose name says what it takes
+    if name == "SAE":
+        return ASSERTS["sae"]
+    if name == "ROUNDING":
+        return ASSERTS["rounding"]
+    if name == "SCALE":
+        return ASSERTS["imm8_scale"]
     if "CMPINT" in type_:
         return list(range(8))
     if "MANTISSA_NORM" in type_:
@@ -184,15 +191,33 @@ def compile_bits(rustc, llvm_bin, work, cat, gates, bits):
     for start in range(0, len(names), CHUNK):
         todo = [("t%d_%d" % (start + i, j), n, imms) for i, n in enumerate(names[start:start + CHUNK])
                 for j, imms in enumerate(picks(cat[n]))]
-        while True:
-            src = os.path.join(work, "u%d_%d.rs" % (bits, start // CHUNK))
+        src = os.path.join(work, "u%d_%d.rs" % (bits, start // CHUNK))
+        bc = src[:-3] + ".bc"
+
+        def build(units, out=bc):
             with open(src, "w") as f:
-                f.write(head + "".join(wrapper(s, n, cat[n], i, mod) + "\n" for s, n, i in todo))
-            bc = src[:-3] + ".bc"
-            r = common.run([rustc, "--edition=2024", "--crate-type=lib", "--crate-name=u", "--target", target,
-                            "-Copt-level=3", "-Cpanic=abort", "-Ccodegen-units=1", "-Zmerge-functions=disabled",
-                            "-Cllvm-args=--inline-threshold=100000", "--emit=llvm-bc", "--error-format=json",
-                            "-o", bc, src], env=dict(os.environ, RUSTC_BOOTSTRAP="1"))
+                f.write(head + "".join(wrapper(s, n, cat[n], i, mod) + "\n" for s, n, i in units))
+            return common.run([rustc, "--edition=2024", "--crate-type=lib", "--crate-name=u", "--target", target,
+                               "-Copt-level=3", "-Cpanic=abort", "-Ccodegen-units=1", "-Zmerge-functions=disabled",
+                               "-Cllvm-args=--inline-threshold=100000", "--emit=llvm-bc", "--error-format=json",
+                               "-o", out, src], env=dict(os.environ, RUSTC_BOOTSTRAP="1"))
+
+        def culprits(units):
+            """{name: error} by halving, for errors that point into core::arch only."""
+            r = build(units)
+            if not r.returncode:
+                return {}
+            if len({u[1] for u in units}) == 1:
+                msgs = [json.loads(x)["message"] for x in r.stderr.splitlines() if x.startswith("{")]
+                return {units[0][1]: msgs[0] if msgs else "rustc fails"}
+            names_ = sorted({u[1] for u in units})
+            first = set(names_[:len(names_) // 2])
+            out = culprits([u for u in units if u[1] in first])
+            out.update(culprits([u for u in units if u[1] not in first]))
+            return out
+
+        while True:
+            r = build(todo)
             if not r.returncode:
                 break
             first = head.count("\n") + 1
@@ -218,6 +243,8 @@ def compile_bits(rustc, llvm_bin, work, cat, gates, bits):
                         bad.setdefault(todo[k][1], d["message"])
                 if not found and not d["message"].startswith("aborting due"):
                     other.append(d.get("rendered") or d["message"])
+            if not bad:
+                bad = culprits(todo)
             if not bad:
                 sys.exit("rustc %d: %s" % (bits, "\n".join(other)[:3000]))
             missing.update(bad)
