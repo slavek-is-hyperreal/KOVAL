@@ -27,7 +27,7 @@ Rules of the game:
 
 ## How it works
 
-SWARog is an LLVM new-pass-manager plugin, `SWARogLower` (`swarog/lib/SWARogLower.cpp`, pass name `swarog-lower`), built once per LLVM major from one source: `SWARogLower-llvm<major>.so`. What it does with every intrinsic on every test CPU and LLVM major, and what is tested, is in the generated [support matrix](docs/support-matrix.md). Tested on LLVM 18, 19 and 23 (see [Build and test](#build-and-test) and [docs/llvm-versions.md](docs/llvm-versions.md)). A plugin only loads into clang/opt of the major it was built for.
+SWARog is an LLVM new-pass-manager plugin, `SWARogLower` (`swarog/lib/SWARogLower.cpp`, pass name `swarog-lower`), built once per LLVM major from one source: `SWARogLower-llvm<major>.so`. What it does with every intrinsic on every test CPU and LLVM major, and what is tested, is in the generated [support matrix](docs/support-matrix.md). Faster lowerings and their measurements: [docs/fast-lowerings.md](docs/fast-lowerings.md). Runs on real old CPUs: [docs/real-hardware.md](docs/real-hardware.md). Tested on LLVM 18, 19 and 23 (see [Build and test](#build-and-test) and [docs/llvm-versions.md](docs/llvm-versions.md)). A plugin only loads into clang/opt of the major it was built for.
 
 ```bash
 # C / C++: as a clang pass plugin (here LLVM 18 from the Debian/Ubuntu packages)

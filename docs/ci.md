@@ -34,7 +34,7 @@ cargo deny check          # needs cargo-deny
 ## Recommended branch protection for `main`
 
 - `main` is moved only by `promote`, after the required workflows passed on `test` ([branches-and-releases.md](branches-and-releases.md)). Protection must let that fast-forward push through and refuse direct pushes by people.
-- Block force pushes and branch deletion; require linear history.
-- Require signed commits on `main`, and publish releases only as signed tags (`git tag -s`); protect `v*` tags with a tag ruleset so they cannot be moved or deleted.
+- Block force pushes and branch deletion.
+- Publish releases only as signed tags (`git tag -s`); protect `v*` tags with a tag ruleset so they cannot be moved or deleted.
 - Settings, Actions, General: default workflow token set to read-only; require approval for workflows from outside collaborators; allow only actions pinned by SHA where the setting is available.
 - Enable secret scanning with push protection, Dependabot alerts, and private vulnerability reporting.

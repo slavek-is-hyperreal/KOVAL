@@ -317,7 +317,7 @@ feeding PGO and BOLT-style code layout (Pettis–Hansen).
 
 ### SWARog integration
 
-Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (ifunc resolvers and `target_clones`, dispatch tables, flags in heap objects or exported variables, 32-bit code). It can be removed when those have another answer; the first candidate is proving what an ifunc resolver tests.
+Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (ifunc resolvers and `target_clones`, dispatch tables, flags in heap objects or exported variables, 32-bit code). It can be removed when those have another answer; the first candidate is proving what an ifunc resolver tests.
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 

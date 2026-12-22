@@ -55,7 +55,6 @@ Server settings:
 | `KOVAL_QUEUE_CAPACITY` | `10` | Jobs that may wait; more are refused with 503. |
 | `KOVAL_RATE_LIMIT` | `20` | Requests per token per 60 s ([api.md](api.md#rate-limiting)). |
 | `KOVAL_ADMIN_TOKEN` | unset | Value of the first admin token (see below). |
-| `KOVAL_BCRYPT_COST` | `12` | bcrypt cost, used only for tokens in the old format. |
 | `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
