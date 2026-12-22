@@ -1,6 +1,6 @@
 //! `swarog` command line: `swarog doctor <binary> --target <cpu|profile.json> [--json]`.
 //! Exit codes (KOVAL style): 0 nothing to do, 1 findings or incomplete
-//! closure, 2 usage or local I/O error.
+//! closure, 2 usage or local I/O error, 3 a file not (fully) analysed.
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;

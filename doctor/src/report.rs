@@ -122,13 +122,16 @@ pub struct Summary {
     pub needs_action_by_class: BTreeMap<String, u64>,
     pub tzcnt_on_non_bmi: u64,
     pub unresolved_libraries: usize,
+    /// Files that could not be analysed, or only in part: finding nothing in
+    /// them does not mean there is nothing.
+    pub not_analysed: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Advice {
     /// Stable code: `rebuild_with_swarog`, `rebuild_with_opt_in`, `no_fix`,
     /// `investigate`, `fix_guard`, `needs_exception`, `prebuilt_library`,
-    /// `resolve_libraries`, `none`.
+    /// `resolve_libraries`, `not_analysed`, `none`.
     pub action: &'static str,
     /// File (short name) the advice is for; `None` for the whole closure.
     pub file: Option<String>,
@@ -167,7 +170,7 @@ pub struct Report {
     pub advice: Vec<Advice>,
 }
 
-pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: either the function is reachable solely through an ifunc resolver (its condition is not checked), or every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
+pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -176,28 +179,64 @@ pub struct Options {
     pub no_closure: bool,
 }
 
+/// A file's bytes, unless it is not a regular file or too large to analyse.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > crate::MAX_FILE_BYTES {
+        return Err(format!(
+            "file too large ({} bytes, the limit is {})",
+            meta.len(),
+            crate::MAX_FILE_BYTES
+        ));
+    }
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+
+/// The root when its contents cannot be analysed at all: too large, or a
+/// static library.
+fn unanalysable(binary: &Path) -> Option<String> {
+    let meta = std::fs::metadata(binary).ok()?;
+    if meta.is_file() && meta.len() > crate::MAX_FILE_BYTES {
+        return read_file(binary).err();
+    }
+    let mut head = [0u8; 8];
+    std::io::Read::read_exact(&mut std::fs::File::open(binary).ok()?, &mut head).ok()?;
+    matches!(&head, b"!<arch>\n" | b"!<thin>\n")
+        .then(|| "a static library is not analysed: check the programs linked with it".into())
+}
+
+fn single(binary: &Path, soname: Option<String>) -> closure::Closure {
+    closure::Closure {
+        nodes: vec![Node {
+            path: binary.display().to_string(),
+            real_path: std::fs::canonicalize(binary)
+                .unwrap_or_else(|_| PathBuf::from(binary))
+                .display()
+                .to_string(),
+            name: binary.display().to_string(),
+            soname,
+            role: Role::Root,
+            found_by: "root".into(),
+            needed_by: Vec::new(),
+        }],
+        ..Default::default()
+    }
+}
+
 /// Runs the doctor on `binary` for `target`.
 pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, String> {
     let rules = rules::builtin();
-    let c = if opts.no_closure {
-        let b = std::fs::read(binary).map_err(|e| format!("{}: {}", binary.display(), e))?;
+    let refused = unanalysable(binary);
+    let c = if refused.is_some() {
+        single(binary, None)
+    } else if opts.no_closure {
+        let b = read_file(binary).map_err(|e| format!("{}: {}", binary.display(), e))?;
         let e = Elf::parse(&b)
             .ok_or_else(|| format!("{}: not an x86 or x86-64 ELF file", binary.display()))?;
-        closure::Closure {
-            nodes: vec![Node {
-                path: binary.display().to_string(),
-                real_path: std::fs::canonicalize(binary)
-                    .unwrap_or_else(|_| PathBuf::from(binary))
-                    .display()
-                    .to_string(),
-                name: binary.display().to_string(),
-                soname: e.soname,
-                role: Role::Root,
-                found_by: "root".into(),
-                needed_by: Vec::new(),
-            }],
-            ..Default::default()
-        }
+        single(binary, e.soname)
     } else {
         closure::resolve(binary, &opts.closure)?
     };
@@ -209,15 +248,15 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
             error: None,
             analysis: FileAnalysis::default(),
         };
-        match std::fs::read(&fr.node.real_path) {
-            Ok(b) if b.len() as u64 <= crate::MAX_FILE_BYTES => match Elf::parse(&b) {
+        match read_file(Path::new(&fr.node.real_path)) {
+            _ if refused.is_some() => fr.error = refused.clone(),
+            Ok(b) => match Elf::parse(&b) {
                 Some(e) => {
                     fr.analysis = analyze::analyze(&b, &e, &target.flags, &rules, &mut classes)
                 }
                 None => fr.error = Some("not an x86 or x86-64 ELF file".into()),
             },
-            Ok(_) => fr.error = Some("file too large".into()),
-            Err(e) => fr.error = Some(e.to_string()),
+            Err(e) => fr.error = Some(e),
         }
         files.push(fr);
     }
@@ -236,6 +275,9 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         s.tzcnt_on_non_bmi += a.tzcnt_on_non_bmi;
         if a.outside > 0 {
             s.files_with_findings += 1;
+        }
+        if f.error.is_some() || !a.not_analysed.is_empty() {
+            s.not_analysed += 1;
         }
         for func in &a.functions {
             for g in func.sites.iter().filter(|g| g.guard != GuardState::Guarded) {
@@ -298,6 +340,21 @@ fn advise(
 ) -> Vec<Advice> {
     let mut out = Vec::new();
     for f in files {
+        let why: Vec<String> = f.error.iter().chain(&f.analysis.not_analysed).cloned().collect();
+        if !why.is_empty() {
+            out.push(Advice {
+                action: "not_analysed",
+                file: Some(f.short_name()),
+                sites: 0,
+                features: Vec::new(),
+                opt_in_keys: Vec::new(),
+                text: format!(
+                    "{} was not fully analysed: do not read what is missing here as clean",
+                    f.short_name()
+                ),
+                reasons: why,
+            });
+        }
         if f.needs_action() == 0 {
             continue;
         }
@@ -475,12 +532,12 @@ fn advise(
 }
 
 /// 0: nothing to do; 1: findings (unguarded or unknown sites) or an
-/// incomplete closure.
+/// incomplete closure; 3: a file was not analysed, or only in part (whatever
+/// else was found).
 pub fn exit_code(r: &Report) -> i32 {
-    if r.summary.needs_action > 0
-        || r.summary.unresolved_libraries > 0
-        || r.files.iter().any(|f| f.error.is_some())
-    {
+    if r.summary.not_analysed > 0 {
+        3
+    } else if r.summary.needs_action > 0 || r.summary.unresolved_libraries > 0 {
         1
     } else {
         0
@@ -545,6 +602,9 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 "  note: {} tzcnt encodings (rep bsf on this target, not counted)",
                 a.tzcnt_on_non_bmi
             );
+        }
+        for p in &a.not_analysed {
+            let _ = writeln!(o, "  NOT FULLY ANALYSED: {}", p);
         }
         if a.outside == 0 {
             continue;
@@ -720,6 +780,13 @@ pub fn human(r: &Report, verbose: bool) -> String {
             )
         }
     );
+    if s.not_analysed > 0 {
+        let _ = writeln!(
+            o,
+            "NOT ANALYSED: {} of {} files, fully or in part (exit status 3): this is not a clean result",
+            s.not_analysed, s.files
+        );
+    }
     let _ = writeln!(o, "advice:");
     for a in &r.advice {
         let _ = writeln!(o, "  [{}] {}", a.action, a.text);

@@ -45,37 +45,97 @@ fn rustc_llvm_tools_profdata() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-pub fn merge_command(profiles_dir: &Path, output_path: &Path) -> Result<Command, std::io::Error> {
-    let mut cmd = Command::new(llvm_profdata_path());
-    cmd.arg("merge");
+/// Limits of one merge.
+const MERGE_ADDRESS_SPACE: u64 = 4 << 30;
+const MERGE_FILE_SIZE: u64 = 1 << 30;
+const MERGE_TIMEOUT_SECS: u64 = 300;
 
-    let mut has_files = false;
-    for entry in std::fs::read_dir(profiles_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("profraw") {
-            cmd.arg(path);
-            has_files = true;
+/// Merges the uploaded `.profraw` files of `profiles_dir` into `output`.
+///
+/// The files come from a user and the tool is a parser written in C++, so it runs as
+/// untrusted code does: in a bwrap sandbox without network, environment or home, with the
+/// profiles read-only, one empty writable directory, and limits on memory, time and output.
+/// Without bwrap there is no merge.
+pub fn merge(profiles_dir: &Path, output: &Path) -> Result<(), String> {
+    merge_with(&llvm_profdata_path(), profiles_dir, output)
+}
+
+fn merge_with(tool: &Path, profiles_dir: &Path, output: &Path) -> Result<(), String> {
+    let dir = std::fs::canonicalize(profiles_dir).map_err(|_| "the profiles directory is not accessible".to_string())?;
+    let mut inputs: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".profraw") && entry.file_type().is_ok_and(|t| t.is_file()) {
+            inputs.push(format!("/in/{name}"));
         }
     }
-
-    if !has_files {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No .profraw files found in directory",
-        ));
+    if inputs.is_empty() {
+        return Err("no .profraw files to merge".to_string());
     }
+    inputs.sort();
 
-    cmd.arg("--output");
-    cmd.arg(output_path);
+    let work = dir.join(format!("merge-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&work).map_err(|e| format!("cannot create the merge directory: {e}"))?;
+    let r = run_merge(tool, &dir, &work, &inputs).and_then(|()| {
+        let made = work.join("merged.profdata");
+        // Written by the sandboxed tool: only a regular file is taken.
+        match std::fs::symlink_metadata(&made) {
+            Ok(m) if m.is_file() => std::fs::rename(&made, output).map_err(|e| format!("cannot store the merged profile: {e}")),
+            _ => Err("llvm-profdata wrote no profile".to_string()),
+        }
+    });
+    std::fs::remove_dir_all(&work).ok();
+    r
+}
 
-    Ok(cmd)
+fn run_merge(tool: &Path, dir: &Path, work: &Path, inputs: &[String]) -> Result<(), String> {
+    let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session"].map(String::from).to_vec();
+    a.extend(crate::fetch::system_dirs());
+    a.extend(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(String::from));
+    // The tool with the libraries beside it, unless it is one of the system's.
+    let tool = resolve(tool).ok_or("llvm-profdata not found")?;
+    let program = if tool.starts_with("/usr") {
+        tool.to_string_lossy().into_owned()
+    } else {
+        let root = tool.parent().and_then(Path::parent).ok_or("llvm-profdata not found")?;
+        a.extend(["--ro-bind".to_string(), root.to_string_lossy().into_owned(), "/tool".to_string()]);
+        format!("/tool/bin/{}", tool.file_name().unwrap_or_default().to_string_lossy())
+    };
+    a.extend(["--ro-bind".to_string(), dir.to_string_lossy().into_owned(), "/in".to_string()]);
+    a.extend(["--bind".to_string(), work.to_string_lossy().into_owned(), "/out".to_string()]);
+    a.extend(["--chdir", "/out", "/usr/bin/prlimit"].map(String::from));
+    a.extend([
+        format!("--as={MERGE_ADDRESS_SPACE}"),
+        format!("--fsize={MERGE_FILE_SIZE}"),
+        format!("--cpu={MERGE_TIMEOUT_SECS}"),
+        "--core=0".to_string(),
+        program,
+        "merge".to_string(),
+    ]);
+    a.extend(inputs.iter().cloned());
+    a.extend(["--output", "/out/merged.profdata"].map(String::from));
+    let args: Vec<&str> = a.iter().map(String::as_str).collect();
+    let out = crate::worker::run_with_timeout("bwrap", &args, &std::collections::HashMap::new(), Path::new("/"), MERGE_TIMEOUT_SECS)
+        .map_err(|e| format!("the merge did not run: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err: String = String::from_utf8_lossy(&out.stderr).chars().filter(|c| !c.is_control() || *c == '\n').take(2000).collect();
+    Err(format!("llvm-profdata merge failed: {}", err.trim()))
+}
+
+/// The real file of a tool given by path or by name.
+fn resolve(tool: &Path) -> Option<PathBuf> {
+    if tool.components().count() > 1 {
+        return std::fs::canonicalize(tool).ok();
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|d| std::fs::canonicalize(d.join(tool)).ok().filter(|p| p.is_file()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
 
     #[test]
     fn test_instrument_flags() {
@@ -114,36 +174,79 @@ mod tests {
         assert_eq!(rustc_major, tool_major, "llvm-profdata LLVM major must match rustc's");
     }
 
+    /// A stand-in for the tool at `<root>/bin/llvm-profdata`, and a profiles directory.
+    fn fixture(name: &str, script: &str) -> (PathBuf, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("koval_merge_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(d.join("root/bin")).unwrap();
+        std::fs::create_dir_all(d.join("profiles")).unwrap();
+        let tool = d.join("root/bin/llvm-profdata");
+        std::fs::write(&tool, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(d.join("profiles/1.profraw"), "one").unwrap();
+        std::fs::write(d.join("profiles/2.profraw"), "two").unwrap();
+        std::fs::write(d.join("profiles/other.txt"), "no").unwrap();
+        (d.clone(), tool, d.join("profiles"))
+    }
+
+    /// Some build containers do not allow user namespaces.
+    fn no_bwrap() -> bool {
+        let ok = Command::new("bwrap").args(["--unshare-all", "--ro-bind", "/", "/", "true"]).status().is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("skipped: bwrap cannot make a sandbox here");
+        }
+        !ok
+    }
+
     #[test]
-    fn test_merge_command() {
-        // Create a temporary directory and some dummy .profraw files
-        let tmp_dir = std::env::temp_dir().join("test_merge_command_dir");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        
-        let file1 = tmp_dir.join("1.profraw");
-        let file2 = tmp_dir.join("2.profraw");
-        let other_file = tmp_dir.join("other.txt");
-        
-        File::create(&file1).unwrap();
-        File::create(&file2).unwrap();
-        File::create(&other_file).unwrap();
-        
-        let output = tmp_dir.join("merged.profdata");
-        
-        let cmd = merge_command(&tmp_dir, &output).unwrap();
-        assert!(cmd.get_program().to_str().unwrap().ends_with("llvm-profdata"));
-        
-        let args: Vec<String> = cmd.get_args().map(|a| a.to_str().unwrap().to_string()).collect();
-        assert_eq!(args[0], "merge");
-        assert!(args.contains(&file1.to_str().unwrap().to_string()));
-        assert!(args.contains(&file2.to_str().unwrap().to_string()));
-        assert!(!args.contains(&other_file.to_str().unwrap().to_string()));
-        
-        // Output flag and path
-        assert!(args.contains(&"--output".to_string()));
-        assert!(args.contains(&output.to_str().unwrap().to_string()));
-        
-        // Clean up
-        std::fs::remove_dir_all(&tmp_dir).unwrap();
+    fn merge_runs_the_tool_in_a_sandbox() {
+        if no_bwrap() {
+            return;
+        }
+        let (d, tool, profiles) = fixture(
+            "ok",
+            "{ echo \"$@\"; cat /in/1.profraw; echo; env | grep -c KOVAL; ls /home /etc 2>&1 | grep -c .; ls /sys/class/net 2>/dev/null; touch /in/x 2>&1; ulimit -v; } > /out/merged.profdata; exit 0",
+        );
+        let out = profiles.join("merged.profdata");
+        merge_with(&tool, &profiles, &out).unwrap();
+        let t = std::fs::read_to_string(&out).unwrap();
+        let l: Vec<&str> = t.lines().collect();
+        assert_eq!(l[0], "merge /in/1.profraw /in/2.profraw --output /out/merged.profdata");
+        assert_eq!(l[1], "one");
+        assert_eq!(l[2], "0", "no environment: {t}");
+        assert!(t.contains("Read-only file system"), "the profiles are read-only: {t}");
+        assert_eq!(*l.last().unwrap(), (MERGE_ADDRESS_SPACE / 1024).to_string(), "{t}");
+        assert!(!t.contains("eth") && !t.contains("enp") && !t.contains("wl"), "no network: {t}");
+        // The host's own files are not there.
+        std::fs::write(&tool, format!("#!/bin/sh\ntest -e {} && echo seen > /out/merged.profdata\n", d.join("profiles/other.txt").display())).unwrap();
+        assert!(merge_with(&tool, &profiles, &out).unwrap_err().contains("failed"));
+        assert_eq!(std::fs::read_dir(&profiles).unwrap().count(), 4, "the work directories are gone");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn merge_takes_only_a_regular_file() {
+        if no_bwrap() {
+            return;
+        }
+        let (d, tool, profiles) = fixture("link", "ln -s /etc/passwd /out/merged.profdata");
+        let out = profiles.join("merged.profdata");
+        assert!(merge_with(&tool, &profiles, &out).unwrap_err().contains("wrote no profile"));
+        assert!(!out.exists());
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn merge_refuses_a_broken_profile_and_an_empty_directory() {
+        let (d, tool, profiles) = fixture("bad", "exit 0");
+        for f in ["1.profraw", "2.profraw"] {
+            std::fs::remove_file(profiles.join(f)).unwrap();
+        }
+        assert!(merge_with(&tool, &profiles, &profiles.join("m")).unwrap_err().contains("no .profraw"));
+        if !no_bwrap() && resolve(&llvm_profdata_path()).is_some() {
+            std::fs::write(profiles.join("1.profraw"), "not a profile").unwrap();
+            assert!(merge(&profiles, &profiles.join("m")).unwrap_err().contains("merge failed"));
+        }
+        std::fs::remove_dir_all(d).ok();
     }
 }

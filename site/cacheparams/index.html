@@ -28,7 +28,7 @@
 <p class="lead">CACHEPARAMS is a small convention for that. A plain build with no build tool involved compiles and runs with sensible defaults. A build tool that knows the target, such as KOVAL, sets a few variables, and the same code gets the measured values at compile time. Nothing in the project's build commands changes.</p>
 
 <h2>Draft 2: one solution, three parts</h2>
-<p>You should not have to adapt a program to hundreds of processors and disks. The probe measures the target, the library computes a good plan when the program is built, and the program tunes itself while it works. No tables of hardware in your code. The plan will cover the whole path of the data: disk, RAM, L3, L2, L1.</p>
+<p>You should not have to adapt a program to hundreds of processors and disks. The probe measures the target, the library computes a good plan when the program is built, and the program tunes itself while it works. No tables of hardware in your code. The plan will cover the whole path of the data: disk, RAM, L3, L2, L1. How long the probe measures will be a choice: a few seconds, about 30 seconds, or at most 5 minutes.</p>
 <div class="table-scroll"><table>
   <tr><th>Part</th><th>What it does</th><th>State</th></tr>
   <tr><td><b>A. Values</b></td><td>The build tells the program the cache sizes of the target, with safe defaults.</td><td>works in C, C++ and Rust</td></tr>

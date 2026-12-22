@@ -182,8 +182,8 @@ The current version of each decision; the date is when it was last changed.
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
-   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; the catalogue of
+   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 
@@ -328,12 +328,27 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
+**One panel only** (owner, 2026-12-22). The web page the server still serves at `/` and `/ui` (`server/static/index.html`)
+is older than the OxiUI panel and will be removed. Before that the panel gets what only the old page has: webhooks (add,
+list, delete) and API tokens (create, revoke, restore; administrators). Then `/` and `/ui` no longer serve a page. The Bend 2
+playground that lived in the old page left the project on 2026-12-22.
+
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
+
+The names (owner, 2026-12-22):
+
+| Name | For | What it is |
+|---|---|---|
+| **GUI** | people | the panel, one OxiUI page with two appearances: graphical in a browser or a window, and in a terminal over SSH |
+| **CLI** | people | `koval ...`: type a command, read a short answer |
+| **CLI for agents** | AI agents, CI, scripts | the same commands with `--json`: stable fields and exit codes, never a question |
+
+The GUI in a terminal is still the GUI (screens, buttons, focus), not a CLI. A design shows both appearances of the GUI.
 
 1. Before the work: who needs to see or decide something here, when, and what they do next. The result is a short design: screens, every state (empty, loading, error, no permission, old data), the texts, and how it looks in an 80x24 terminal and in a browser.
 2. The panel change is merged with the feature, or directly after it as a named step.
 3. A feature that needs no panel change says so, with the reason, in its merge.
-4. The screen is tried with the real server before the merge, by keyboard alone too.
+4. The screen is tried with the real server before the merge: by keyboard alone and by mouse alone, in a terminal and in a browser, and by touch on a phone.
 5. The CLI gets the same function in the same merge. For people: a short answer first, then what to do next. For agents: the same facts with `--json`, stable field names, documented exit codes and error codes, never a question that waits for an answer, and the command in `koval schema`. Both come from the same typed data (`koval-core`), and tests cover both.
 
 Features that already exist without a panel are caught up in this order: KOVAL Guard, starting a build with its options and the dry run (`koval plan`), libraries and files of a result, provenance (`koval verify`), SWARog's report and the time-travel results of a build.
@@ -403,7 +418,7 @@ Later: `koval.toml` rules on cache sizes, BOLT for code layout, and profiles sam
 
 ### SWARog integration
 
-Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (ifunc resolvers and `target_clones`, dispatch tables, flags in heap objects or exported variables, 32-bit code). It can be removed when those have another answer; the first candidate is proving what an ifunc resolver tests.
+Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (dispatch tables, flags in heap objects or exported variables, resolvers that ask another module, 32-bit code). Proofs through ifunc resolvers and `target_clones` are on the branch `doctor-ifunc` (not merged, not deployed). The key can be removed when the rest has another answer.
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
@@ -656,6 +671,28 @@ Runtime R1. Code for cryptography also needs the constant-time check. The red
 zone, unwind information, macros and self-modifying code need their own rules
 or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
+### Plugins: what is one and what is not
+
+Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
+
+| Part | State |
+|---|---|
+| SWARog | a real plugin: a file the compiler loads, one per LLVM major |
+| Rules (`.automagicon`) and blocks of a build image | data and tools, not plugins |
+| Rust, C and C++ | behind one interface, but built into the server; the core still asks "is it C?" in several places and takes everything else for Rust |
+| Zig, Linux kernel, OxiScript, Go | planned as plugins |
+| Queue, sandbox, cache, signatures, KOVAL Guard | core, and they stay there: security must not depend on a plugin |
+
+Order (owner, 2026-12-22):
+
+- **P1, right after the compatibility pack:** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
+  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
+- **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
+- **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
+  equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch
+  this mode on, never a project.** The kernel already adapts itself to the CPU at start, so the gain is mostly in modules from outside.
+- **P4:** plugins as separate programs (`plugins.md`), when the first one from outside the server is ready, for example OxiScript.
+
 ### Languages: Zig and a Linux kernel plugin
 
 - **Zig** (`build.zig`): profile → `-Dcpu=`/`-Dtarget=` (including i686),
@@ -746,8 +783,12 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    closure, rule classes, guard detection level 1 (ifunc only), JSON schema 1
    (`docs/swarog-doctor.md`). Guard detection level 2 (CPUID tests proven by
    data flow, x86-64) merged into dev (8d3ea62, not deployed). The host scan
-   accepts level-2 proofs (2026-12-22, in dev, not deployed). Not yet: proofs
-   for ifunc resolvers, core files, source/IR, the SDE run, `koval doctor`.
+   accepts level-2 proofs (2026-12-22, in dev, not deployed). Soundness pass
+   before the first release of the Action (2026-12-22, branch `doctor-ifunc`,
+   not merged, not deployed): ifunc resolvers proven for what they test (level
+   1 removed), the server accepts that proof, files that cannot be read in
+   full are `not analysed` (exit 3; the server's scan fails), JSON schema 2.
+   Not yet: core files, source/IR, the SDE run, `koval doctor`.
    First step of item 8: the GitHub Action `action/doctor` (composite, `min-cpu`
    and `fail-on`, job summary) is merged into dev, not released; its workflow
    `.github/workflows/doctor-action.yml` has not run on GitHub.

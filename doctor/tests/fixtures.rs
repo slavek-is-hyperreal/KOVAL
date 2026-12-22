@@ -108,7 +108,7 @@ fn avx2_without_dispatch_is_found_located_and_not_guarded() {
     );
     let (code, r) = doctor(&d.join("plain"), &[]);
     assert_eq!(code, 1, "{r}");
-    assert_eq!(r["schema"], 1);
+    assert_eq!(r["schema"], 2);
     assert_eq!(r["type"], "doctor");
     let f = file(&r, "plain");
     let add = funcs(f, "add");
@@ -391,23 +391,6 @@ fn usage_errors_are_json_with_exit_2() {
     assert_eq!(o.status.code(), Some(2));
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["code"], "KV-U0005");
-}
-
-/// The glibc exception is for libc.so.6 only: a function of that name in
-/// another file is an ordinary address-taker.
-#[test]
-fn the_impl_list_exception_is_for_libc_only() {
-    let d = work_dir("impl-list");
-    let src = format!("{IFUNC}\nadd_fn *__libc_ifunc_impl_list(void) {{ return add_avx2; }}\n");
-    std::fs::write(d.join("ifunc.c"), src).unwrap();
-    cc(&d, &["-O3", "ifunc.c", "-o", "impl-list"]);
-    let (_, r) = doctor(&d.join("impl-list"), &["--no-closure"]);
-    let f = file(&r, "impl-list");
-    assert_eq!(funcs(f, "add_avx2")[0]["guard"], "unknown");
-    assert!(f["mechanisms"]["ignored_address_takers"]
-        .as_array()
-        .unwrap()
-        .is_empty());
 }
 
 /// An absolute symbolic link inside a sysroot stays inside it.

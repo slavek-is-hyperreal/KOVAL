@@ -27,6 +27,35 @@ pub const SHT_PREINIT_ARRAY: u32 = 16;
 pub const SHF_ALLOC: u64 = 2;
 pub const SHF_EXECINSTR: u64 = 4;
 pub const SHF_COMPRESSED: u64 = 0x800;
+const SHT_NULL: u32 = 0;
+const SHT_RELR: u32 = 19;
+
+pub const PT_LOAD: u32 = 1;
+pub const PT_DYNAMIC: u32 = 2;
+pub const PT_INTERP: u32 = 3;
+pub const PF_X: u32 = 1;
+pub const ET_REL: u16 = 1;
+
+/// Limits on what one file's tables may make the reader allocate. A file that
+/// reaches one is reported in `problems`: references it holds would be lost.
+const MAX_SYMBOLS: usize = 4_000_000;
+const MAX_RELOCS: usize = 8_000_000;
+const MAX_NAME: usize = 4096;
+const MAX_NAME_BYTES: usize = 256 << 20;
+/// No x86 address reaches this; values above are not addresses, and keeping
+/// them out makes every later `address + size` safe.
+pub const MAX_ADDR: u64 = 1 << 56;
+
+/// One program header.
+#[derive(Debug, Clone, Copy)]
+pub struct Segment {
+    pub typ: u32,
+    pub flags: u32,
+    pub off: u64,
+    pub vaddr: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+}
 
 pub const STT_FUNC: u8 = 2;
 pub const STT_GNU_IFUNC: u8 = 10;
@@ -71,6 +100,11 @@ pub struct Reloc {
 /// Parsed file.
 #[derive(Debug, Clone, Default)]
 pub struct Elf {
+    pub segments: Vec<Segment>,
+    /// End of the ELF header and of the program header table.
+    pub headers: [(u64, u64); 2],
+    /// What could not be read. Not empty: the file is not fully analysed.
+    pub problems: Vec<String>,
     pub bitness: u32,
     /// `ET_EXEC` (2) or `ET_DYN` (3), ...
     pub etype: u16,
@@ -142,11 +176,20 @@ impl Rd<'_> {
             self.u32(o).map(u64::from)
         }
     }
+    /// At most `MAX_NAME` bytes of a NUL-terminated string.
     fn cstr(&self, o: usize) -> Option<String> {
         let s = self.b.get(o..)?;
-        let end = s.iter().position(|c| *c == 0)?;
+        let end = match s.iter().take(MAX_NAME).position(|c| *c == 0) {
+            Some(e) => e,
+            None if s.len() >= MAX_NAME => MAX_NAME,
+            None => return None,
+        };
         Some(String::from_utf8_lossy(&s[..end]).into_owned())
     }
+}
+
+fn file_range(b: &[u8], off: u64, size: u64) -> Option<&[u8]> {
+    b.get(usize::try_from(off).ok()?..usize::try_from(off.checked_add(size)?).ok()?)
 }
 
 /// The machine (`EM_*`) and class of an ELF file, without parsing more.
@@ -175,6 +218,7 @@ impl Elf {
         let r = Rd { b, le: b[5] == 1 };
         let etype = r.u16(16)?;
         let entry = r.word(24, is64)?;
+        let entry = if entry < MAX_ADDR { entry } else { 0 };
         let (phoff, phentsize, phnum, shoff, shentsize, shnum, shstrndx) = if is64 {
             (
                 r.u64(32)? as usize,
@@ -203,85 +247,64 @@ impl Elf {
             ..Default::default()
         };
 
-        // Program interpreter from PT_INTERP (works without section headers).
-        for i in 0..phnum {
-            let o = phoff.checked_add(i.checked_mul(phentsize)?)?;
-            if r.u32(o)? == 3 {
-                let (off, sz) = if is64 {
-                    (r.u64(o + 8)? as usize, r.u64(o + 32)? as usize)
-                } else {
-                    (r.u32(o + 4)? as usize, r.u32(o + 16)? as usize)
-                };
-                if let Some(s) = b.get(off..off.saturating_add(sz)) {
-                    let end = s.iter().position(|c| *c == 0).unwrap_or(s.len());
-                    e.interp = Some(String::from_utf8_lossy(&s[..end]).into_owned());
-                }
-            }
-        }
+        let ehsize = if is64 { 64 } else { 52 };
+        e.headers[0] = (0, ehsize);
+        // Sections first: extended numbering lives in section 0.
+        let sh0 = |o64: usize, o32: usize| r.word(shoff.checked_add(if is64 { o64 } else { o32 })?, is64);
+        let shnum = if shnum == 0 && shoff != 0 {
+            sh0(32, 20).unwrap_or(0).min(u32::MAX as u64) as usize
+        } else {
+            shnum
+        };
+        let phnum = if phnum == 0xffff && shoff != 0 {
+            r.u32(shoff.saturating_add(if is64 { 44 } else { 28 }))
+                .unwrap_or(0xffff) as usize
+        } else {
+            phnum
+        };
+        let shstrndx = if shstrndx == 0xffff && shoff != 0 {
+            r.u32(shoff.saturating_add(if is64 { 40 } else { 24 }))
+                .unwrap_or(0) as usize
+        } else {
+            shstrndx
+        };
+        e.read_segments(&r, is64, phoff, phentsize, phnum);
+        e.read_sections(&r, is64, shoff, shentsize, shnum, shstrndx);
 
-        for i in 0..shnum {
-            let o = shoff.checked_add(i.checked_mul(shentsize)?)?;
-            let s = if is64 {
-                Section {
-                    name: String::new(),
-                    typ: r.u32(o + 4)?,
-                    flags: r.u64(o + 8)?,
-                    addr: r.u64(o + 16)?,
-                    off: r.u64(o + 24)? as usize,
-                    size: r.u64(o + 32)? as usize,
-                    link: r.u32(o + 40)?,
-                    entsize: r.u64(o + 56)? as usize,
-                }
-            } else {
-                Section {
-                    name: String::new(),
-                    typ: r.u32(o + 4)?,
-                    flags: r.u32(o + 8)? as u64,
-                    addr: r.u32(o + 12)? as u64,
-                    off: r.u32(o + 16)? as usize,
-                    size: r.u32(o + 20)? as usize,
-                    link: r.u32(o + 24)?,
-                    entsize: r.u32(o + 36)? as usize,
-                }
-            };
-            e.sections.push(s);
-        }
-        // Section names.
-        let names_off: Vec<u32> = (0..e.sections.len())
-            .map(|i| r.u32(shoff + i * shentsize).unwrap_or(0))
-            .collect();
-        if let Some(strsec) = e.sections.get(shstrndx).cloned() {
-            for (i, s) in e.sections.iter_mut().enumerate() {
-                if let Some(n) = strsec
-                    .off
-                    .checked_add(names_off[i] as usize)
-                    .and_then(|o| r.cstr(o))
-                {
-                    s.name = n;
-                }
+        // Program interpreter from PT_INTERP (works without section headers).
+        for s in e.segments.iter().filter(|s| s.typ == PT_INTERP) {
+            if let Some(d) = file_range(b, s.off, s.filesz) {
+                let end = d.iter().take(MAX_NAME).position(|c| *c == 0);
+                let d = &d[..end.unwrap_or(d.len().min(MAX_NAME))];
+                e.interp = Some(String::from_utf8_lossy(d).into_owned());
             }
         }
 
         // Symbols.
         let secs = e.sections.clone();
-        for s in secs
-            .iter()
-            .filter(|s| s.typ == SHT_SYMTAB || s.typ == SHT_DYNSYM)
-        {
+        let mut name_bytes = 0usize;
+        for (typ, dynamic) in [(SHT_SYMTAB, false), (SHT_DYNSYM, true)] {
+            let mut tables = secs.iter().filter(|s| s.typ == typ);
+            let Some(s) = tables.next() else { continue };
+            if tables.next().is_some() {
+                e.problem("more than one symbol table of one kind");
+            }
             let Some(strtab) = secs.get(s.link as usize) else {
+                e.problem("a symbol table has no string table");
                 continue;
             };
-            let es = if s.entsize == 0 {
-                if is64 {
-                    24
-                } else {
-                    16
-                }
-            } else {
-                s.entsize
-            };
-            let n = (s.size / es).min(4_000_000);
-            let dynamic = s.typ == SHT_DYNSYM;
+            let es = if is64 { 24 } else { 16 };
+            if s.entsize != 0 && s.entsize != es {
+                e.problem("a symbol table has an unexpected entry size");
+                continue;
+            }
+            let fits = file_range(b, s.off as u64, s.size as u64).is_some();
+            if !fits || s.size / es > MAX_SYMBOLS {
+                e.problem("a symbol table is truncated or too large to read");
+            }
+            let n = (s.size / es)
+                .min(MAX_SYMBOLS)
+                .min(b.len().saturating_sub(s.off) / es);
             let mut out = Vec::with_capacity(n);
             for i in 0..n {
                 let o = s.off + i * es;
@@ -305,9 +328,26 @@ impl Elf {
                             r.u32(o + 8)? as u64,
                         )
                     };
-                    let name = r
-                        .cstr(strtab.off.checked_add(name as usize)?)
-                        .unwrap_or_default();
+                    let name = if name_bytes < MAX_NAME_BYTES {
+                        r.cstr(strtab.off.checked_add(name as usize)?)
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    name_bytes += name.len();
+                    // Not an address: keep the entry, drop the place. The
+                    // loader ignores sizes, so a mad size alone keeps it.
+                    let mut value = value;
+                    let mut size = size;
+                    if value >= MAX_ADDR {
+                        if matches!(info & 0xf, 1 | STT_FUNC | STT_GNU_IFUNC) {
+                            e.problem("a symbol's address is impossible");
+                        }
+                        value = 0;
+                    }
+                    if value.saturating_add(size) >= MAX_ADDR {
+                        size = 0;
+                    }
                     Some(Symbol {
                         name,
                         value,
@@ -337,6 +377,9 @@ impl Elf {
                 e.symtab = out;
             }
         }
+        if name_bytes >= MAX_NAME_BYTES {
+            e.problem("the symbol names are too large to read");
+        }
 
         // Relocations (every REL/RELA section, dynamic or not).
         for s in secs
@@ -358,7 +401,16 @@ impl Elf {
                 .get(s.link as usize)
                 .map(|l| l.typ == SHT_DYNSYM)
                 .unwrap_or(false);
-            for i in 0..(s.size / es).min(8_000_000) {
+            if es < if is64 { 16 } else { 8 } {
+                e.problem("a relocation table has an unexpected entry size");
+                continue;
+            }
+            let room = MAX_RELOCS.saturating_sub(e.relocs.len());
+            if file_range(b, s.off as u64, s.size as u64).is_none() || s.size / es > room {
+                e.problem("a relocation table is truncated or too large to read");
+            }
+            let n = (s.size / es).min(room).min(b.len().saturating_sub(s.off) / es);
+            for i in 0..n {
                 let o = s.off + i * es;
                 let Some((offset, info)) = (if is64 {
                     r.u64(o).zip(r.u64(o + 8))
@@ -391,6 +443,10 @@ impl Elf {
                         })
                 }
                 .unwrap_or(0);
+                if offset >= MAX_ADDR {
+                    e.problem("a relocation's address is impossible");
+                    continue;
+                }
                 e.relocs.push(Reloc {
                     offset,
                     typ,
@@ -401,44 +457,225 @@ impl Elf {
             }
         }
 
-        // Dynamic section.
-        if let Some(d) = secs.iter().find(|s| s.name == ".dynamic" || s.typ == 6) {
-            let es = if is64 { 16 } else { 8 };
-            let mut strtab_addr = None;
-            let mut raw: Vec<(u64, u64)> = Vec::new();
-            for i in 0..(d.size / es).min(100_000) {
-                let o = d.off + i * es;
-                let (Some(tag), Some(val)) = (r.word(o, is64), r.word(o + es / 2, is64)) else {
-                    break;
-                };
-                if tag == 0 {
-                    break;
+        e.read_dynamic(&r, is64);
+        Some(e)
+    }
+
+    pub fn problem(&mut self, what: &str) {
+        if self.problems.len() < 16 && !self.problems.iter().any(|p| p == what) {
+            self.problems.push(what.to_string());
+        }
+    }
+
+    fn read_segments(&mut self, r: &Rd, is64: bool, off: usize, es: usize, n: usize) {
+        if off == 0 || n == 0 {
+            return;
+        }
+        let want = if is64 { 56 } else { 32 };
+        if es != want || n > 0xffff {
+            self.problem("unexpected program header table");
+            return;
+        }
+        self.headers[1] = (off as u64, (off as u64).saturating_add((n * es) as u64));
+        for i in 0..n {
+            let s = (|| {
+                let o = off.checked_add(i * es)?;
+                Some(if is64 {
+                    Segment {
+                        typ: r.u32(o)?,
+                        flags: r.u32(o.checked_add(4)?)?,
+                        off: r.u64(o.checked_add(8)?)?,
+                        vaddr: r.u64(o.checked_add(16)?)?,
+                        filesz: r.u64(o.checked_add(32)?)?,
+                        memsz: r.u64(o.checked_add(40)?)?,
+                    }
+                } else {
+                    Segment {
+                        typ: r.u32(o)?,
+                        off: r.u32(o.checked_add(4)?)? as u64,
+                        vaddr: r.u32(o.checked_add(8)?)? as u64,
+                        filesz: r.u32(o.checked_add(16)?)? as u64,
+                        memsz: r.u32(o.checked_add(20)?)? as u64,
+                        flags: r.u32(o.checked_add(24)?)?,
+                    }
+                })
+            })();
+            match s {
+                Some(s)
+                    if s.vaddr.saturating_add(s.memsz.max(s.filesz)) >= MAX_ADDR
+                        || s.off.saturating_add(s.filesz) >= MAX_ADDR =>
+                {
+                    self.problem("a program header's address range is impossible")
                 }
-                if tag == 5 {
-                    strtab_addr = Some(val);
-                }
-                raw.push((tag, val));
-            }
-            let stroff = strtab_addr
-                .and_then(|a| e.vaddr_to_off(a))
-                .or_else(|| secs.get(d.link as usize).map(|s| s.off));
-            for (tag, val) in raw {
-                let str_at = || {
-                    stroff
-                        .and_then(|so| so.checked_add(val as usize))
-                        .and_then(|o| r.cstr(o))
-                };
-                match tag {
-                    1 => e.needed.extend(str_at()),
-                    14 => e.soname = str_at(),
-                    15 => e.rpath = str_at(),
-                    29 => e.runpath = str_at(),
-                    12 | 13 => e.init_fini.push(val),
-                    _ => {}
+                Some(s) => self.segments.push(s),
+                None => {
+                    self.problem("the program header table is truncated");
+                    break;
                 }
             }
         }
-        Some(e)
+    }
+
+    fn read_sections(&mut self, r: &Rd, is64: bool, off: usize, es: usize, n: usize, names: usize) {
+        if off == 0 || n == 0 {
+            self.problem("no section headers");
+            return;
+        }
+        let want = if is64 { 64 } else { 40 };
+        let fits = n
+            .checked_mul(es)
+            .and_then(|x| x.checked_add(off))
+            .is_some_and(|x| x <= r.b.len());
+        if es != want || !fits || n > 1 << 20 {
+            self.problem("the section headers are truncated or malformed");
+            return;
+        }
+        let mut name_off = Vec::with_capacity(n);
+        for i in 0..n {
+            let o = off + i * es;
+            let s = (|| {
+                Some(if is64 {
+                    Section {
+                        name: String::new(),
+                        typ: r.u32(o + 4)?,
+                        flags: r.u64(o + 8)?,
+                        addr: r.u64(o + 16)?,
+                        off: r.u64(o + 24)? as usize,
+                        size: r.u64(o + 32)? as usize,
+                        link: r.u32(o + 40)?,
+                        entsize: r.u64(o + 56)? as usize,
+                    }
+                } else {
+                    Section {
+                        name: String::new(),
+                        typ: r.u32(o + 4)?,
+                        flags: r.u32(o + 8)? as u64,
+                        addr: r.u32(o + 12)? as u64,
+                        off: r.u32(o + 16)? as usize,
+                        size: r.u32(o + 20)? as usize,
+                        link: r.u32(o + 24)?,
+                        entsize: r.u32(o + 36)? as usize,
+                    }
+                })
+            })();
+            let Some(s) = s else { break };
+            // An address range that wraps is nonsense; it would also make
+            // every later `addr + size` unsafe.
+            if s.addr.saturating_add(s.size as u64) >= MAX_ADDR || s.off as u64 >= MAX_ADDR {
+                self.problem("a section's address range is impossible");
+                name_off.push(0);
+                self.sections.push(Section { addr: 0, size: 0, typ: SHT_NULL, ..s });
+                continue;
+            }
+            name_off.push(r.u32(o).unwrap_or(0));
+            self.sections.push(s);
+        }
+        if let Some(strsec) = self.sections.get(names).map(|s| s.off) {
+            let mut total = 0usize;
+            for (s, n) in self.sections.iter_mut().zip(name_off) {
+                if total >= MAX_NAME_BYTES {
+                    break;
+                }
+                if let Some(n) = strsec.checked_add(n as usize).and_then(|o| r.cstr(o)) {
+                    total += n.len();
+                    s.name = n;
+                }
+            }
+        }
+    }
+
+    /// Needed libraries, search paths and init functions. The loader reads
+    /// them through `PT_DYNAMIC`; so does this, and it reports a dynamic
+    /// table that the section headers do not show.
+    fn read_dynamic(&mut self, r: &Rd, is64: bool) {
+        let seg = self.segments.iter().find(|s| s.typ == PT_DYNAMIC);
+        let sec = self
+            .sections
+            .iter()
+            .find(|s| s.typ == 6 || s.name == ".dynamic");
+        let (off, size, link) = match (seg, sec) {
+            (Some(p), s) => (p.off as usize, p.filesz as usize, s.map(|s| s.link)),
+            (None, Some(s)) if s.typ != SHT_NOBITS => (s.off, s.size, Some(s.link)),
+            _ => return,
+        };
+        let es = if is64 { 16 } else { 8 };
+        let mut raw: Vec<(u64, u64)> = Vec::new();
+        for i in 0..(size / es).min(100_001) {
+            let Some(o) = off.checked_add(i * es) else { break };
+            let (Some(tag), Some(val)) = (r.word(o, is64), r.word(o.saturating_add(es / 2), is64))
+            else {
+                self.problem("the dynamic section is truncated");
+                break;
+            };
+            if tag == 0 {
+                break;
+            }
+            raw.push((tag, val));
+        }
+        if raw.len() > 100_000 {
+            self.problem("the dynamic section is too large to read");
+        }
+        let find = |t: u64| raw.iter().find(|x| x.0 == t).map(|x| x.1);
+        // Tables the loader uses must be the ones the section headers name.
+        if !self.sections.is_empty() {
+            // (table, its size tag, section types); an empty table needs none.
+            for (tag, size, types) in [
+                (6u64, None, &[SHT_DYNSYM][..]),
+                (7, Some(8), &[SHT_RELA][..]),
+                (17, Some(18), &[SHT_REL][..]),
+                (23, Some(2), &[SHT_RELA, SHT_REL][..]),
+                (36, Some(35), &[SHT_RELR][..]),
+            ] {
+                if let Some(a) = find(tag).filter(|_| size.and_then(find) != Some(0)) {
+                    let shown = self.sections.iter().any(|s| {
+                        types.contains(&s.typ)
+                            && a >= s.addr
+                            && a < s.addr.saturating_add((s.size as u64).max(1))
+                    });
+                    if !shown {
+                        self.problem("a dynamic table has no section header");
+                    }
+                }
+            }
+        }
+        let stroff = find(5)
+            .and_then(|a| self.load_offset(a).or_else(|| self.vaddr_to_off(a)))
+            .or_else(|| self.sections.get(link? as usize).map(|s| s.off));
+        let mut total = 0usize;
+        for (tag, val) in &raw {
+            let mut str_at = || {
+                if total >= MAX_NAME_BYTES {
+                    return None;
+                }
+                let s = stroff
+                    .and_then(|so| so.checked_add(*val as usize))
+                    .and_then(|o| r.cstr(o))?;
+                total += s.len();
+                Some(s)
+            };
+            match tag {
+                1 => self.needed.extend(str_at()),
+                14 => self.soname = str_at(),
+                15 => self.rpath = str_at(),
+                29 => self.runpath = str_at(),
+                12 | 13 => self.init_fini.push(*val),
+                _ => {}
+            }
+        }
+        if self.needed.len() > 10_000 {
+            self.needed.truncate(10_000);
+            self.problem("too many needed libraries");
+        }
+    }
+
+    /// File offset of a virtual address as the loader maps it.
+    pub fn load_offset(&self, a: u64) -> Option<usize> {
+        self.segments
+            .iter()
+            .filter(|s| s.typ == PT_LOAD)
+            .find(|s| a >= s.vaddr && a - s.vaddr < s.filesz)
+            .and_then(|s| s.off.checked_add(a - s.vaddr))
+            .map(|o| o as usize)
     }
 
     /// File offset of a virtual address, through the allocated sections.
@@ -446,8 +683,8 @@ impl Elf {
         self.sections
             .iter()
             .filter(|s| s.flags & SHF_ALLOC != 0 && s.typ != SHT_NOBITS && s.addr != 0)
-            .find(|s| a >= s.addr && a < s.addr + s.size as u64)
-            .map(|s| s.off + (a - s.addr) as usize)
+            .find(|s| a >= s.addr && a - s.addr < s.size as u64)
+            .and_then(|s| s.off.checked_add((a - s.addr) as usize))
     }
 
     /// Data of a section, or empty when out of bounds or `NOBITS`.
@@ -462,19 +699,15 @@ impl Elf {
         self.sections.iter().find(|s| s.name == name)
     }
 
-    /// Executable sections with their data.
+    /// Executable sections that lie inside the file, with their data.
     pub fn exec_sections<'a>(
         &'a self,
         b: &'a [u8],
     ) -> impl Iterator<Item = (&'a Section, &'a [u8])> + 'a {
         self.sections
             .iter()
-            .filter(|s| {
-                s.typ == SHT_PROGBITS
-                    && s.flags & SHF_EXECINSTR != 0
-                    && s.off.checked_add(s.size).is_some_and(|e| e <= b.len())
-            })
-            .map(move |s| (s, &b[s.off..s.off + s.size]))
+            .filter(|s| s.typ == SHT_PROGBITS && s.flags & SHF_EXECINSTR != 0)
+            .filter_map(move |s| Some((s, b.get(s.off..s.off.checked_add(s.size)?)?)))
     }
 
     /// The symbol a relocation names, if any.

@@ -2,11 +2,12 @@
 //! to the files the scan found instructions outside the target in.
 //!
 //! Policy: the scan is the authority; a proof can only remove findings. An
-//! instruction is accepted when the doctor's level 2 (a data-flow proof that
-//! every path to it passes a CPUID test of the features it needs) says so.
-//! The doctor's level 1 (ifunc) is not accepted: it does not check which
-//! feature the resolver tests. Everything else is `unguarded` (the file has no
-//! feature test at all) or `unknown` (with a reason) and fails as before.
+//! instruction is accepted when the doctor's data-flow proof says every path
+//! to it passes a CPUID test of the features it needs (`cpuid_branch`), for an
+//! ifunc implementation on the path of the resolver that returns it
+//! (`ifunc`). Any other kind of evidence is refused. Everything else is
+//! `unguarded` (the file has no feature test at all) or `unknown` (with a
+//! reason) and fails as before.
 //!
 //! The analysis of an untrusted binary runs in a child process of the server
 //! (`server __isa-guard`) with a time limit, an address-space and CPU limit and
@@ -24,7 +25,9 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Part of the cache key: bump when what is accepted changes.
-pub const POLICY_VERSION: u32 = 1;
+pub const POLICY_VERSION: u32 = 2;
+/// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
+const PROOFS: &[&str] = &["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.
 pub const SUBCOMMAND: &str = "__isa-guard";
 
@@ -89,6 +92,9 @@ pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
         return Err("not a file the analysis reads".to_string());
     }
     let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    if swarog_doctor::code::archive(&b).is_some() {
+        return archive_proof(path, flags);
+    }
     let elf = swarog_doctor::elf::Elf::parse(&b).ok_or("not an x86 ELF file the analysis can read")?;
     let rules = swarog_doctor::rules::builtin();
     let a = analyze(&b, &elf, flags, &rules, &mut Classes::new());
@@ -99,7 +105,7 @@ pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
         for g in &f.sites {
             let key = g.features.join("+");
             let kind = g.evidence.as_ref().map(|e| e.kind);
-            if g.guard == GuardState::Guarded && kind == Some("cpuid_branch") {
+            if g.guard == GuardState::Guarded && kind.is_some_and(|k| PROOFS.contains(&k)) {
                 *p.guarded.entry(key).or_insert(0) += g.count;
                 tests.extend(g.evidence.iter().flat_map(|e| e.tests.iter().cloned()));
                 continue;
@@ -108,11 +114,11 @@ pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
                 (GuardState::Unguarded, _) => ("unguarded", "no_guard", "this file has no CPU feature test at all".to_string()),
                 (GuardState::Guarded, _) => (
                     "unknown",
-                    "ifunc_condition_not_checked",
-                    "an ifunc resolver selects this code, but which feature the resolver tests is not checked".to_string(),
+                    "unknown_evidence",
+                    "the analysis calls this guarded on evidence the server does not accept".to_string(),
                 ),
                 (GuardState::Unknown, Some(r)) => ("unknown", r.code, r.text.clone()),
-                (GuardState::Unknown, None) => ("unknown", "no_proof", "CPUID tests are proven for x86-64 code only".to_string()),
+                (GuardState::Unknown, None) => ("unknown", "no_proof", "no proof was made".to_string()),
             };
             let counts = if state == "unguarded" { &mut p.unguarded } else { &mut p.unknown };
             *counts.entry(key).or_insert(0) += g.count;
@@ -142,6 +148,34 @@ pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
         .map(|f| clean(&format!("{} in {}: {}", f.code, f.function.as_deref().unwrap_or("?"), f.text)))
         .collect();
     Ok(p)
+}
+
+/// A static library is not linked, so nothing in it can be proven: every
+/// instruction the scan counts stays unknown.
+fn archive_proof(path: &Path, flags: &[String]) -> Result<Proof, String> {
+    let r = crate::swarog::scan_elf(path, flags)?.ok_or("no x86 code")?;
+    Ok(Proof {
+        outside: r.outside,
+        unknown: r.by_needs.clone(),
+        reasons: [("relocatable_object".to_string(), r.outside)].into(),
+        mnemonics: r.by_mnemonic.clone(),
+        sites: r
+            .violations
+            .iter()
+            .take(LIST_MAX)
+            .map(|v| Site {
+                function: v.function.as_deref().map(clean),
+                address: v.address.clone(),
+                mnemonic: clean(&v.instruction),
+                needs: v.needs.clone(),
+                count: 1,
+                state: "unknown".to_string(),
+                code: "relocatable_object".to_string(),
+                text: "an object file is not linked: its branches lead nowhere yet".to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    })
 }
 
 /// `server __isa-guard <file> <flag,flag,...>`: prints the proof as JSON.
@@ -401,7 +435,8 @@ __attribute__((noinline)) static void add_base(int *a) { for (int i = 0; i < 8; 
 "#;
 
     /// Programs running AVX2 code: behind the right CPUID test, without any,
-    /// behind a test of SSE4.2, and behind an ifunc resolver that tests SSE4.2.
+    /// behind a test of SSE4.2, and behind an ifunc resolver that tests SSE4.2
+    /// (`IFUNC_WRONG`).
     pub(crate) const GUARDED: &str = "static int a[8]; int main(void) { if (__builtin_cpu_supports(\"avx2\")) add_avx2(a); else add_base(a); return a[0]; }";
     pub(crate) const UNGUARDED: &str = "static int a[8]; int main(void) { add_avx2(a); return a[0]; }";
     pub(crate) const WRONG: &str = "static int a[8]; int main(void) { if (__builtin_cpu_supports(\"sse4.2\")) add_avx2(a); else add_base(a); return a[0]; }";
@@ -487,21 +522,19 @@ mod tests {
     }
 
     #[test]
-    fn an_ifunc_resolver_is_not_a_proof() {
-        // The doctor's level 1 calls this guarded although the resolver tests
-        // SSE4.2 and returns AVX2 code; the server must not.
-        let d = dir("ifunc");
-        let bin = compile(&d, "ifunc", IFUNC_WRONG);
-        let b = std::fs::read(&bin).unwrap();
-        let elf = swarog_doctor::elf::Elf::parse(&b).unwrap();
-        let a = swarog_doctor::analyze::analyze(&b, &elf, &ivy(), &swarog_doctor::rules::builtin(), &mut Default::default());
-        assert!(a.counts.guarded > 0 && a.counts.unknown == 0, "level 1: {:?}", a.counts);
-        let scans = scan_dir(&d, &ivy()).unwrap();
-        let j = judge(&scans, &d, &ivy(), &prove);
+    fn an_ifunc_resolver_is_a_proof_only_of_what_it_tests() {
+        // The resolver tests SSE4.2 and returns AVX2 code.
+        let (scans, j, _) = judged("ifunc-wrong", IFUNC_WRONG);
         assert_eq!(j.remaining[0].outside, scans[0].outside);
         assert!(j.guarded.is_empty());
-        assert!(j.unproven[0].reasons.contains_key("ifunc_condition_not_checked"), "{:?}", j.unproven);
-        std::fs::remove_dir_all(d).ok();
+        assert!(j.unproven[0].reasons.contains_key("other_feature_tested"), "{:?}", j.unproven);
+        assert!(j.warnings.iter().any(|w| w.contains("wrong_feature_test")), "{:?}", j.warnings);
+        // The same resolver testing AVX2.
+        let right = IFUNC_WRONG.replace("\"sse4.2\"", "\"avx2\"");
+        let (scans, j, p) = judged("ifunc-right", &right);
+        assert_eq!(j.remaining[0].outside, 0, "{:?}", p);
+        assert_eq!(j.guarded[0].instructions, scans[0].outside);
+        assert!(j.guarded[0].tests.iter().any(|t| t == "avx2"));
     }
 
     #[test]
@@ -550,6 +583,24 @@ mod tests {
         assert!(run_command(&["/nonexistent".to_string()], Duration::from_secs(1)).is_err());
     }
 
+    /// Code loaded from address 0: the scan reads it in full.
+    #[test]
+    fn a_file_whose_code_segment_starts_at_zero_is_scanned() {
+        let d = dir("zero");
+        let src = d.join("z.c");
+        std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+        let st = std::process::Command::new(cc)
+            .args(["-O2", "-fPIE", "-pie", "-Wl,-z,noseparate-code", "-o"])
+            .arg(d.join("z"))
+            .arg(&src)
+            .status()
+            .expect("a C compiler");
+        assert!(st.success());
+        assert_eq!(scan_dir(&d, &ivy()).unwrap()[0].outside, 0);
+        std::fs::remove_dir_all(d).ok();
+    }
+
     #[test]
     fn malformed_files_fail_closed() {
         let d = dir("malformed");
@@ -557,9 +608,11 @@ mod tests {
         let whole = std::fs::read(&bin).unwrap();
         // Cut in the middle: the section headers at the end are gone.
         std::fs::write(&bin, &whole[..whole.len() / 2]).unwrap();
-        assert!(analyze_file(&bin, &ivy()).is_err() || analyze_file(&bin, &ivy()).unwrap().outside == 0);
         let e = scan_dir(&d, &ivy()).unwrap_err();
-        assert!(e.contains("malformed"), "{}", e);
+        assert!(e.contains("cannot be scanned"), "{}", e);
+        if let Ok(p) = analyze_file(&bin, &ivy()) {
+            assert!(p.guarded.is_empty(), "{:?}", p);
+        }
         // Not an x86 ELF file at all: skipped as before.
         std::fs::write(&bin, b"#!/bin/sh\necho hello\n").unwrap();
         assert!(scan_dir(&d, &ivy()).unwrap().is_empty());

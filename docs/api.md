@@ -897,7 +897,7 @@ Serves the web UI dashboard directly from the server.
 #### Serve Web Dashboard Page
 `GET /ui` (also `GET /`)
 
-Serves the standalone HTML/JS single-page application dashboard interface, together with its static scripts (`/koval-browser-probe.js`, `/bend2-in-browser-compiler.js`, `/bend2-webgpu-engine.js`, `/bend2-official-kernel.js`). The main panel is planned to become an OxiUI application (see [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server) and [roadmap.md](roadmap.md)); this page stays until then.
+Serves the standalone HTML/JS single-page application dashboard interface. The panel of KOVAL is the OxiUI application ([panel.md](panel.md)); this older page goes away once the panel has webhooks and tokens ([roadmap.md](roadmap.md#panel)).
 
 ##### Request Headers
 *No authentication headers required to load the static interface.*

@@ -226,6 +226,313 @@ fn unknown(name: &str, src: &str, opts: &[&str], code: Option<&str>) -> Vec<Buil
     v
 }
 
+// ---- ifunc resolvers: proven only for what they test ----
+
+/// `add` is an ifunc whose resolver is `body`.
+fn ifunc(body: &str, extra: &str) -> String {
+    format!(
+        r#"typedef void fn(int *);
+        NI static fn *resolve(void) {{ __builtin_cpu_init(); {body} }}
+        void add(int *) __attribute__((ifunc("resolve")));
+        {extra}
+        int main(int argc, char **argv) {{ ARRAY
+            add(a); printf("%d\n", a[3]); return 0; }}"#
+    )
+}
+
+#[test]
+fn ifunc_resolver_that_tests_the_feature() {
+    for (name, body) in [
+        (
+            "ifunc-builtin",
+            r#"return __builtin_cpu_supports("avx2") ? avx2 : base;"#,
+        ),
+        ("ifunc-cpuid", "if (has_avx2()) return avx2; return base;"),
+        ("ifunc-cmov", "fn *f = base; if (has_avx2()) f = avx2; return f;"),
+        // Several levels: GCC selects with `cmov` through rdx.
+        (
+            "ifunc-levels",
+            r#"if (__builtin_cpu_supports("avx512f")) return base;
+               if (__builtin_cpu_supports("bmi2")) return base + 0;
+               return __builtin_cpu_supports("avx2") ? avx2 : base;"#,
+        ),
+    ] {
+        for b in guarded(name, &ifunc(body, ""), ALL) {
+            let f = &b.file["functions"][0];
+            assert_eq!(f["evidence"]["kind"], "ifunc", "{}: {f}", b.label);
+            assert!(f["evidence"]["resolver"].is_string(), "{}: {f}", b.label);
+            let tests = f["evidence"]["tests"].to_string();
+            assert!(tests.contains("\"avx2\""), "{}: {tests}", b.label);
+        }
+    }
+}
+
+#[test]
+fn ifunc_resolver_that_tests_another_feature() {
+    for b in unknown(
+        "ifunc-wrong",
+        &ifunc(
+            r#"return __builtin_cpu_supports("sse4.2") ? avx2 : base;"#,
+            "",
+        ),
+        ALL,
+        None,
+    ) {
+        // A stripped fixed-address file cannot follow libgcc's flag at all.
+        if b.label.contains("fixed-stripped") {
+            continue;
+        }
+        let f = b.file["findings"].as_array().unwrap();
+        assert!(
+            f.iter().any(|x| x["code"] == "wrong_feature_test"),
+            "{}: {}",
+            b.label,
+            b.file
+        );
+    }
+}
+
+#[test]
+fn ifunc_resolver_that_does_not_prove_it() {
+    for (name, body) in [
+        ("ifunc-always", "return avx2;"),
+        (
+            "ifunc-two-paths",
+            "if (has_avx2()) return avx2; if (has_sse42()) return avx2; return base;",
+        ),
+        (
+            "ifunc-or",
+            "if (has_sse42() || has_avx2()) return avx2; return base;",
+        ),
+        (
+            "ifunc-inverted",
+            "if (!has_avx2()) return avx2; return base;",
+        ),
+        (
+            "ifunc-stores",
+            "static fn *volatile keep; keep = avx2; return has_avx2() ? keep : base;",
+        ),
+    ] {
+        unknown(name, &ifunc(body, ""), ALL, None);
+    }
+}
+
+/// The resolver's result goes through arithmetic the analysis does not
+/// follow. The other, guarded, call must not stand for what the resolver
+/// returns.
+#[test]
+fn ifunc_result_that_cannot_be_followed() {
+    let src = ifunc(
+        "return (fn *)((long)avx2 + zero);",
+        "static volatile long zero;",
+    )
+    .replace("typedef void fn(int *);", "typedef void fn(int *);\nextern volatile long zero_;")
+    .replace("extern volatile long zero_;", "static volatile long zero;")
+    .replace("static volatile long zero;\n        int main", "\n        int main")
+    .replace("add(a); printf", "add(a); if (has_avx2()) avx2(a); printf");
+    for b in unknown("ifunc-arithmetic", &src, ALL, None) {
+        let fs = b.file["functions"].to_string();
+        assert!(fs.contains("unknown"), "{}: {fs}", b.label);
+    }
+}
+
+/// The resolver names the implementation but the analysis does not see it
+/// returned: whatever becomes of the address, the other, guarded, call does
+/// not stand for it.
+#[test]
+fn ifunc_address_named_and_not_returned() {
+    let src = ifunc(
+        r#"__asm__ volatile("lea avx2(%%rip), %%r11" ::: "r11"); return base;"#,
+        "",
+    )
+    .replace("add(a); printf", "add(a); if (has_avx2()) avx2(a); printf");
+    unknown("ifunc-named", &src, ALL, Some("ifunc_not_followed"));
+}
+
+#[test]
+fn ifunc_implementation_reachable_another_way() {
+    let body = "return has_avx2() ? avx2 : base;";
+    for (name, extra) in [
+        (
+            "ifunc-called",
+            "NI void direct(int *a) { if (n > 100) avx2(a); }",
+        ),
+        ("ifunc-stored", "fn *volatile elsewhere = avx2;"),
+        (
+            "ifunc-taken",
+            "NI void take(void (**p)(int *)) { *p = avx2; }",
+        ),
+    ] {
+        // `direct` and `take` must be called: unused code proves nothing.
+        let mut src = ifunc(body, extra);
+        if name == "ifunc-called" {
+            src = src.replace("add(a); printf", "add(a); direct(a); printf");
+        }
+        if name == "ifunc-taken" {
+            src = src.replace(
+                "add(a); printf",
+                "add(a); { fn *q; take(&q); if (n > 100) q(a); } printf",
+            );
+        }
+        unknown(name, &src, ALL, None);
+    }
+}
+
+/// An implementation that other modules can call by name is not reached
+/// through the resolver only.
+#[test]
+fn ifunc_implementation_exported_from_a_library() {
+    let src = format!(
+        r#"{PRELUDE}
+        typedef void fn(int *);
+        NI __attribute__((target("avx2"))) void impl(int *a) {{ avx2(a); }}
+        static fn *resolve(void) {{ return has_avx2() ? impl : base; }}
+        void add(int *) __attribute__((ifunc("resolve")));"#
+    );
+    let d = work_dir("ifunc-exported");
+    std::fs::write(d.join("l.c"), src).unwrap();
+    for cc in ["gcc", "clang"] {
+        for opt in ALL {
+            let lib = d.join(format!("lib{cc}{opt}.so"));
+            let mut c = Command::new(cc);
+            c.current_dir(&d)
+                .args([opt, "-fPIC", "-shared", "l.c", "-o"])
+                .arg(&lib);
+            let Some(o) = run(&mut c) else {
+                eprintln!("{cc} not found: skipped");
+                break;
+            };
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            let f = doctor(&lib, "ivybridge");
+            // The site is in `avx2`, reached through `impl`, which any
+            // module can call.
+            assert_eq!(f["counts"]["guarded"], 0, "{cc} {opt}: {f}");
+            assert!(f["counts"]["unknown"].as_u64() > Some(0), "{cc} {opt}: {f}");
+        }
+    }
+}
+
+/// A resolver that another function jumps to, and into: what the jumping
+/// code tested does not hold when the loader calls the resolver.
+#[test]
+fn ifunc_resolver_also_jumped_to() {
+    let src = r#"
+    __attribute__((used)) int have;
+    __attribute__((used)) NI static void impl(int *a) { avx2(a); }
+    __asm__(".text\n"
+            ".type resolve,@function\n"
+            "resolve: lea impl(%rip),%rax\n"
+            "ret\n"
+            // Entered only by `hop` when its test fails: no return.
+            "1: ud2\n"
+            ".size resolve,.-resolve\n"
+            ".type hop,@function\n"
+            "hop: cmpl $0,have(%rip)\n"
+            " je 2f\n"
+            " jmp resolve\n"
+            "2: jmp 1b\n"
+            ".size hop,.-hop\n"
+            ".globl add\n"
+            ".hidden add\n"
+            ".type add,@gnu_indirect_function\n"
+            ".set add,resolve\n");
+    void add(int *);
+    void *hop(void);
+    int main(int argc, char **argv) { ARRAY
+        have = has_avx2();
+        add(a); if (argc > 100) hop(); printf("%d\n", a[3]); return 0; }"#;
+    unknown("ifunc-jumped", src, ALL, None);
+}
+
+/// A constructor in `.init_array` runs before any test, whatever guarded
+/// calls it also has.
+#[test]
+fn constructor_is_not_guarded_by_a_guarded_call() {
+    unknown(
+        "constructor",
+        r#"static int w[8];
+        // Read at run time: clang would else run the constructor itself.
+        static volatile int seed;
+        NI __attribute__((constructor)) static void early(void) { w[0] = seed; avx2(w); }
+        int main(int argc, char **argv) { ARRAY
+            if (has_avx2()) early(); printf("%d\n", a[3]); return 0; }"#,
+        ALL,
+        None,
+    );
+}
+
+/// Code a branch reaches in the middle of an instruction.
+#[test]
+fn instruction_inside_another() {
+    // `jmp` over one byte that the linear decoding takes for the start of a
+    // `movabs`, which then swallows the AVX2 instruction.
+    let src = r#"
+    NI static void hidden(int *a) {
+        __asm__ volatile(".byte 0xeb,0x02,0x48,0xb8\n"
+                         "vpaddd %%ymm0,%%ymm0,%%ymm0\n"
+                         ".byte 0x90,0x90,0x90,0x90,0x90,0x90\n" ::: "xmm0");
+    }
+    int main(int argc, char **argv) { ARRAY
+        if (has_avx2()) hidden(a); printf("%d\n", a[3]); return 0; }"#;
+    for b in build("overlap", src, ALL, false) {
+        let text = b.file["functions"].to_string();
+        assert!(
+            text.contains("overlapping_instructions"),
+            "{}: {text}",
+            b.label
+        );
+    }
+}
+
+#[test]
+fn ifunc_resolver_without_the_operating_system_test() {
+    let v = build(
+        "ifunc-no-os",
+        &ifunc(
+            "if (cpuid_bit(7, 'b', 5)) return avx2; return base;",
+            "",
+        ),
+        ALL,
+        false,
+    );
+    for b in v {
+        assert_eq!(b.file["counts"]["unknown"], 0, "{}: {}", b.label, b.file);
+        let f = b.file["findings"].as_array().unwrap();
+        assert!(
+            f.iter().any(|x| x["code"] == "missing_os_check"),
+            "{}: {f:?}",
+            b.label
+        );
+    }
+}
+
+#[test]
+fn target_clones_of_gcc_and_clang() {
+    let v = guarded(
+        "clones",
+        r#"typedef int v8 __attribute__((vector_size(32)));
+        typedef float f8 __attribute__((vector_size(32)));
+        __attribute__((target_clones("avx512f", "avx2", "avx", "default"))) static void half(float *a) {
+            f8 x; memcpy(&x, a, 32); x *= 0.5f; memcpy(a, &x, 32); }
+        __attribute__((target_clones("avx2", "default"))) static void twice(int *a) {
+            v8 x; memcpy(&x, a, 32); x += x; memcpy(a, &x, 32); }
+        int main(int argc, char **argv) { ARRAY
+            twice(a); float g[8] = {(float)argc}; half(g); a[0] += (int)g[0];
+            if (has_avx2()) avx2(a); printf("%d\n", a[3]); return 0; }"#,
+        ALL,
+    );
+    for b in &v {
+        let fs = b.file["functions"].as_array().unwrap();
+        assert!(
+            fs.iter().any(|f| f["evidence"]["kind"] == "ifunc"),
+            "{}: {}",
+            b.label,
+            b.file
+        );
+    }
+    assert!(v.iter().any(|b| b.label.contains("pie-stripped")));
+}
+
 // ---- guards that must be proven ----
 
 #[test]
