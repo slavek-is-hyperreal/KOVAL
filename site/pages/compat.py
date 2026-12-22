@@ -21,7 +21,7 @@ REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 
 # mark -> (class, English, Polish)
 MARKS = {
-    "yes": ("ok", "yes", "tak"), "own": ("own", "built in", "ma sam"), "part": ("part", "partly", "częściowo"),
+    "yes": ("ok", "yes", "tak"), "part": ("part", "partly", "częściowo"),
     "no": ("no", "not yet", "jeszcze nie"), "opt": ("part", "on request", "na życzenie"),
     "unt": ("part", "not tested", "bez testu"), "fail": ("no", "fails", "nie buduje się"),
 }
@@ -57,16 +57,16 @@ PROJECTS = [  # name, language, mark, English, Polish
 
 
 LEGEND = [
-    ("<b>Built in</b>: the CPU has the instruction.", "<b>Ma sam</b>: procesor zna tę instrukcję."),
-    ("<b>Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.",
-     "<b>Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
-    ("<b>Almost</b>: it works, but the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
-     "<b>Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
-    ("<b>Builds</b>: the program builds, but the result has not been compared reliably yet.",
-     "<b>Buduje się</b>: program się buduje, ale wyniku jeszcze pewnie nie porównano."),
-    ("<b>On request</b>: only when the project asks for it.", "<b>Na życzenie</b>: tylko gdy projekt o to poprosi."),
-    ("<b>Not yet</b> and <b>refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
-     "<b>Jeszcze nie</b> i <b>odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
+    ("<b>✓ Built in</b>: the CPU has the instruction.", "<b>✓ Wbudowana</b>: procesor sam zna tę instrukcję."),
+    ("<b>✓ Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.",
+     "<b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
+    ("<b>~ Almost</b>: it works, but the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
+     "<b>~ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
+    ("<b>~ Builds</b>: the program builds, but the result has not been compared reliably yet.",
+     "<b>~ Buduje się</b>: program się buduje, ale wyniku jeszcze pewnie nie porównano."),
+    ("<b>~ On request</b>: only when the project asks for it.", "<b>~ Na życzenie</b>: tylko gdy projekt o to poprosi."),
+    ("<b>✗ Not yet</b> and <b>✗ refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
+     "<b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
 ]
 
 

@@ -52,13 +52,13 @@ def feature_of(feats):
 
 # state of one function on one processor -> (class, English, Polish)
 STATES = {
-    "own": ("own", "built in", "ma sam"),
-    "ok": ("ok", "works", "działa"),
-    "diff": ("part", "almost", "prawie"),
-    "unt": ("part", "builds", "buduje się"),
-    "opt": ("part", "on request", "na życzenie"),
-    "no": ("no", "not yet", "jeszcze nie"),
-    "never": ("no", "refused", "odmowa"),
+    "own": ("own", "✓ built in", "✓ wbudowana"),
+    "ok": ("ok", "✓ works", "✓ działa"),
+    "diff": ("part", "~ almost", "~ prawie"),
+    "unt": ("part", "~ builds", "~ buduje się"),
+    "opt": ("part", "~ on request", "~ na życzenie"),
+    "no": ("no", "✗ not yet", "✗ jeszcze nie"),
+    "never": ("no", "✗ refused", "✗ odmowa"),
     "na": ("own", "–", "–"),
 }
 WORKS = ("own", "ok", "diff", "unt")
