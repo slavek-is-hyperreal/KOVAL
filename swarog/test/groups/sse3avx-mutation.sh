@@ -18,8 +18,10 @@ else s3a_oracle() { return 99; }; fi
 if $CLANG -O2 -mavx "$HERE/sse3avx_equiv.c" -o s3a.oracle 2> s3a.err && s3a_oracle > s3a.oracle.out; then
   if s3a_run; then echo "sse3avx control: x86-64 lowering equals the oracle (ok)"; else echo "control FAILED: sse3avx"; fail=1; fi
   for m in "100 hadd_ps" "101 addsub_ps" "102 maskmov_ps" "103 maskmov_ps" "104 permilvar_pd" "105 vtest_ps256" \
-           "106 vtest_ps" "107 cvttpd2dq256" "108 shuffle_pi8" "109 dp_ps256"; do
+           "106 vtest_ps" "107 cvttpd2dq256" "108 shuffle_pi8" "109 dp_ps256_nan"; do
     read -r n line <<<"$m"
+    if [ $n = 109 ] && ! grep -q GenuineIntel /proc/cpuinfo 2> /dev/null; then
+      echo "mutation 109 SKIPPED (changes NaN payloads only, and this CPU is not the Intel order)"; continue; fi
     s3a_run -swarog-debug-sse3avx-mutation=$n; rc=$?
     # the first line that differs or is missing (a mutated load or store may fault)
     first=$(diff s3a.oracle.out s3a.out | sed -n 's/^< \([^ ]*\).*/\1/p' | head -1)

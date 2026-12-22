@@ -5,7 +5,11 @@
 run_sse3avx() {
   echo "== sse3avx"
   local NL="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
-  group_equiv ops "$HERE/sse3avx_equiv.c" "-mavx -Wall -Wno-unused-function" -hsw \
+  # the oracle runs on this machine's dpps: its NaN payloads are compared on Intel only
+  local DP=""
+  grep -q GenuineIntel /proc/cpuinfo 2> /dev/null || DP=-DDP_NO_PAYLOAD
+  [ -z "$DP" ] || skip "sse3avx/dp_ps256 NaN payloads" "not an Intel CPU"
+  group_equiv ops "$HERE/sse3avx_equiv.c" "-mavx -Wall -Wno-unused-function $DP" -hsw \
     "pentium-m-m32|pentium-m|-O2 $NL|-p4" \
     "pentium-m-m32-nat|pentium-m|-O2 $NL|native" \
     "pentium-m-m32-O0|pentium-m|-O0 $NL|-p4" \

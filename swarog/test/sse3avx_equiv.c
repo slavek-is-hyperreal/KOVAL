@@ -138,6 +138,9 @@ static void run_bin(const char *name, binfn f, int kind, int bytes) {
 }
 
 // ---- dp_ps 256, every immediate -----------------------------------------------------------
+// Two lines: dp_ps256 with every NaN result replaced by one pattern, dp_ps256_nan with the exact
+// bits. Which NaN dpps returns differs between CPU vendors; with -DDP_NO_PAYLOAD (a host that
+// is not Intel) the second line is not compared.
 #define DP(i)                                                                                       \
   NOINL static void dp##i(const Block *a, const Block *b, Block *o) { ST8(o, _mm256_dp_ps(LD8(a), LD8(b), 0x##i)); }
 #define R16(M, p) M(p##0) M(p##1) M(p##2) M(p##3) M(p##4) M(p##5) M(p##6) M(p##7)                   \
@@ -148,7 +151,7 @@ R256(DP)
 #define DPN(i) dp##i,
 static const binfn DPF[256] = {R256(DPN)};
 static void run_dp(void) {
-  uint64_t h = INIT;
+  uint64_t h = INIT, exact = INIT;
   rng_state = 0xd9;
   for (int m = 0; m < NMODES; m++) {
     _mm_setcsr(MODES[m]);
@@ -164,11 +167,19 @@ static void run_dp(void) {
             if (i & 2) b.d[k] = 0xffc00200u + k;
           }
         DPF[imm](&a, &b, &o);
+        exact = fnv_mem(exact, &o, 32);
+        for (int k = 0; k < 8; k++)
+          if ((o.d[k] & 0x7fffffffu) > 0x7f800000u)
+            o.d[k] = 0x7fc00000u;
         h = fnv_mem(h, &o, 32);
       }
   }
   _mm_setcsr(0x1f80);
   report("dp_ps256", h);
+#ifdef DP_NO_PAYLOAD
+  exact = 0;
+#endif
+  report("dp_ps256_nan", exact);
 }
 
 // ---- conversions, movemask, blendv --------------------------------------------------------
