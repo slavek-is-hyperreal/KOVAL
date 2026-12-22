@@ -215,7 +215,7 @@ pub fn sign_and_store(conn: &Arc<Mutex<Connection>>, artifacts_dir: &Path, keys_
     let env = bundle::sign_statement(facts, &signers)?;
     let payload = env.payload_bytes()?;
     let leaf = merkle::leaf_hash(&merkle::statement_leaf_data(&payload));
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::now_stored();
     let (idx, leaves) = {
         let c = conn.lock().unwrap();
         log_append(&c, &leaf, &facts.job_id, &now)?
@@ -275,7 +275,7 @@ pub fn admin(args: &[String]) -> i32 {
             }
         }
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::now_stored();
     match args.first().map(|s| s.as_str()) {
         Some(cmd @ ("generate" | "rotate")) => match generate_keys(&dir, cmd == "rotate", &now) {
             Ok(keys) => {

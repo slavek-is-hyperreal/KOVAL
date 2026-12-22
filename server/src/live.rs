@@ -214,8 +214,14 @@ pub struct Batch {
     pub lines: Vec<String>,
 }
 
+impl Default for JobLive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JobLive {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (changed, _) = tokio::sync::watch::channel(0);
         JobLive {
             inner: Mutex::new(Inner {
@@ -491,7 +497,12 @@ impl Registration {
 
 /// Registers a job for the current thread (the worker's blocking thread).
 pub fn register(job_id: &str) -> Registration {
-    let live = Arc::new(JobLive::new());
+    enter(job_id, Arc::new(JobLive::new()))
+}
+
+/// [`register`] with a state the caller already holds, so that it can cancel
+/// the commands of this thread from outside (`POST /plan`).
+pub fn enter(job_id: &str, live: Arc<JobLive>) -> Registration {
     registry().lock().unwrap_or_else(|e| e.into_inner()).insert(job_id.to_string(), live.clone());
     CURRENT.with(|c| *c.borrow_mut() = Some(live.clone()));
     Registration { job_id: job_id.to_string(), live }

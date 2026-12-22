@@ -169,7 +169,7 @@ koval job wait <job-id>
 | Keycloak/OIDC resource server (ES384 only), roles, per-user principals | Works; needs integration against a real Keycloak in more setups |
 | CLI: human and agent modes, `login`/`logout`, `schema`, `explain`, `job wait` | Works |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided; Google login is configured by the operator |
-| `koval plan` (dry run) | Planned; fails with `KV-U0003` until the server has a plan endpoint |
+| `koval plan` (dry run) | Done; not yet on the deployed server |
 | SSE build-log stream | Planned |
 | [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel (per-user web/terminal panel) | Planned |
 | Post-quantum provenance signatures, `koval verify`, signed images | Planned (design in `docs/provenance.md`) |

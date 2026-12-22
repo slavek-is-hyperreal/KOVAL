@@ -1,4 +1,3 @@
-use chrono::Utc;
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -85,17 +84,28 @@ pub fn process_job(
     job: Job,
     artifacts_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    process_job_with(conn_mutex, job, artifacts_dir, crate::sandbox::Config::from_env)
+}
+
+/// [`process_job`] with the sandbox configuration from `sandbox` (the server
+/// reads the environment; tests pass their own).
+pub fn process_job_with(
+    conn_mutex: &Arc<Mutex<Connection>>,
+    job: Job,
+    artifacts_dir: &Path,
+    sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Registered before the job starts, so that a cancel request always finds
     // a running job in the live registry.
     let registration = crate::live::register(&job.id);
     let live = registration.live().clone();
     let job_id = job.id.clone();
-    let result = run_job(conn_mutex, job, artifacts_dir, &live);
+    let result = run_job(conn_mutex, job, artifacts_dir, &live, sandbox);
     if result.is_err() {
         // An internal error must not leave the job `building` for ever.
         let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", CANCELLED_MSG) };
         let conn = conn_mutex.lock().unwrap_or_else(|e| e.into_inner());
-        db::finish_job(&conn, &job_id, status, &Utc::now().to_rfc3339(), Some(msg))?;
+        db::finish_job(&conn, &job_id, status, &crate::clock::now_stored(), Some(msg))?;
     }
     // Tell readers whether the live lines are the start of the stored log.
     live.compare_with_stored(&job_log_path(artifacts_dir, &job_id));
@@ -107,8 +117,9 @@ fn run_job(
     job: Job,
     artifacts_dir: &Path,
     live: &Arc<crate::live::JobLive>,
+    sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let now_str = Utc::now().to_rfc3339();
+    let now_str = crate::clock::now_stored();
 
     // 1. Transition state in DB: building. Only a job that is still queued
     //    starts (it may have been cancelled).
@@ -130,7 +141,7 @@ fn run_job(
     // Helper closure to fail the job and update DB. A job whose cancel was
     // requested ends `cancelled` instead, whatever error stopped it.
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
-        let finished_str = Utc::now().to_rfc3339();
+        let finished_str = crate::clock::now_stored();
         let webhooks = {
             let conn = conn_mutex.lock().unwrap();
             db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
@@ -168,280 +179,55 @@ fn run_job(
         Ok(())
     };
 
-    // 1.5. Validate Project URL
-    if let Err(err) = validate_project_url(&job.project) {
-        return fail_job(&err);
-    }
-
-    // 2. Validate git_ref before any network access
-    if let Err(err) = validate_git_ref(&job.git_ref) {
-        return fail_job(&err);
-    }
-
     // Cancel checkpoint: also stops between steps whose commands already ended.
     let cancelled = || live.cancel_requested();
 
-    // 3. Fetch the requested branch/tag/commit and resolve it to a commit SHA
-    let resolved_sha = match fetch_source(&job.project, &job.git_ref, &build_dir) {
-        Ok(sha) => sha,
-        Err(err) => return fail_job(&err),
+    // 2. Fetch the source and evaluate koval.toml, then decide how to build
+    //    it: the same functions as `POST /plan` (see `planning`).
+    let checkout = match crate::planning::checkout(&job, &build_dir) {
+        Ok(c) => c,
+        Err(e) => return fail_job(e.message()),
     };
-
-    // 3.5. Git submodules, only with `[source] submodules = true`: fetched
-    // here on the host at the commits the parent pins, so the build VM needs
-    // no network. Recorded in the job metadata and in the cache key.
-    let submodules = {
-        let raw = match read_project_file(&build_dir.join("koval.toml")) {
-            Ok(r) => r.unwrap_or_default(),
-            Err(err) => return fail_job(&err),
-        };
-        let cfg = match crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()) {
-            Ok(c) => c,
-            Err(err) => return fail_job(&err),
-        };
-        match crate::submodules::fetch_submodules(&build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production()) {
-            Ok(s) => s,
-            Err(err) => return fail_job(&err),
-        }
-    };
-    let submodules_cache = crate::submodules::cache_string(&submodules);
-
-    // The commit's committer time, for reproducible timestamps in the build
-    // (SOURCE_DATE_EPOCH). Deterministic per commit, so it is covered by the
-    // commit in the cache key.
-    let source_date_epoch = match commit_epoch(&build_dir) {
-        Ok(t) => t,
-        Err(err) => return fail_job(&err),
-    };
-
-    // 4. Parse koval.toml and evaluate Build Configuration
-    let config = match read_project_file(&build_dir.join("koval.toml")) {
-        Ok(Some(content)) => match toml::from_str::<KovalToml>(&content) {
-            Ok(parsed) => parsed,
-            Err(err) => return fail_job(&format!("Failed to parse koval.toml: {}", err.message())),
-        },
-        Ok(None) => KovalToml::default(),
-        Err(err) => return fail_job(&err),
-    };
-
-    let mut build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
     if cancelled() {
         return fail_job(CANCELLED_MSG);
     }
     live.set_phase("prepare");
 
-    // Where untrusted code runs. Misconfiguration fails the job; there is
-    // never a fallback from the VM to a host build.
-    let sandbox_cfg = match crate::sandbox::Config::from_env() {
-        Ok(c) => c,
-        Err(e) => return fail_job(&e),
+    let context = crate::planning::Context {
+        conn: conn_mutex,
+        build_dir: &build_dir,
+        artifacts_dir,
+        run_project_toolchain: true,
     };
-    let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
-
-    // 4.5. Time-travel test (`[time_travel]`): validated here, before any VM
-    // starts. It needs the VM (the guest clock is set, never the host's) and
-    // a target the VM can execute. Instrumented PGO builds are not run.
-    let time_travel = {
-        let raw = match read_project_file(&build_dir.join("koval.toml")) {
-            Ok(r) => r.unwrap_or_default(),
-            Err(err) => return fail_job(&err),
-        };
-        match crate::timetravel::parse_policy(&raw) {
-            Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
-            Ok(Some(p)) => {
-                if !in_vm {
-                    return fail_job(&format!(
-                        "{}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev",
-                        crate::timetravel::CODE_FAILED
-                    ));
-                }
-                if let Err(e) = crate::timetravel::check_runnable(job.target.as_deref()) {
-                    return fail_job(&e);
-                }
-                Some(p)
-            }
-            Ok(None) => None,
-            Err(e) => return fail_job(&e),
-        }
-    };
-    let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
-
-    // `[cache] defines = true`: cache sizes of the target as env for Rust builds
-    // (C/C++ get -D flags below). Part of the env, so part of the cache key.
-    let cache_defines = {
-        let raw = match read_project_file(&build_dir.join("koval.toml")) {
-            Ok(r) => r.unwrap_or_default(),
-            Err(err) => return fail_job(&err),
-        };
-        match crate::cachedefs::parse_enabled(&raw) {
-            Ok(b) => b,
-            Err(e) => return fail_job(&e),
-        }
-    };
-
-    // 5. Detect the project and determine build mode
-    let (backend, detection) = match crate::backend::select(&build_dir, job.binary.as_deref(), job.package.as_deref()) {
-        Ok(x) => x,
-        Err(err) => return fail_job(&err),
-    };
-    // Each backend boots its own root filesystem; the cache key below must
-    // name the same image, so both use this configuration.
-    let vm_cfg = match sandbox_cfg.for_backend(backend.id()) {
-        Ok(c) => c,
-        Err(e) => return fail_job(&e),
-    };
-    let is_c = matches!(detection, Detection::C(_));
-    if cache_defines && !is_c {
-        for (k, v) in crate::cachedefs::rust_env(&job.hardware.cpu) {
-            build_config.env.insert(k, v);
-        }
-    }
-    if is_c {
-        if !in_vm {
-            return fail_job("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev");
-        }
-        if let Err(e) = crate::backend::c::check_target(job.target.as_deref()) {
-            return fail_job(&e);
-        }
-    }
-    // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
-    // Default hardware rules first (the same CPU features as for Rust), then
-    // the project's own rules. TODO: move cflags/ldflags into forge.
-    let mut c_flags = crate::backend::c::CFlags::default();
-    let mut c_flags_rules = String::new();
-    let raw = match read_project_file(&build_dir.join("koval.toml")) {
-        Ok(r) => r.unwrap_or_default(),
-        Err(err) => return fail_job(&err),
-    };
-    let swarog_plan = match swarog_plan(&raw, &job, &build_config.env, is_c, in_vm, &vm_cfg.rootfs) {
+    let crate::planning::Plan {
+        resolved_sha,
+        submodules,
+        source_date_epoch,
+        build_config,
+        in_vm,
+        time_travel,
+        backend,
+        detection,
+        vm_cfg,
+        c_flags,
+        swarog: swarog_plan,
+        ext_link,
+        cmake_args,
+        rustflags,
+        pgo_profile_sha256,
+        pgo_merged,
+        tool_versions,
+        cache_key,
+        cacheable,
+        ..
+    } = match crate::planning::plan(&job, checkout, &context, sandbox) {
         Ok(p) => p,
-        Err(e) => return fail_job(&e),
+        Err(e) => return fail_job(e.message()),
     };
-    // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
-    let ext_link = match ext_link_plan(&raw, is_c, job.target.as_deref(), in_vm) {
-        Ok(p) => p,
-        Err(e) => return fail_job(&e),
+    // With `run_project_toolchain` the plan always has them.
+    let (Some(tool_versions), Some(cache_key)) = (tool_versions, cache_key) else {
+        return fail_job("internal error: the job plan has no cache key");
     };
-    let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
-    if is_c {
-        c_flags = match crate::backend::c::rule_flags(&job.hardware, &config, &raw) {
-            Ok(f) => f,
-            Err(e) => return fail_job(&e),
-        };
-        let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
-        c_flags.cflags.splice(0..0, defaults);
-        if cache_defines {
-            let pgo = job.job_type.starts_with("pgo_");
-            crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
-        }
-        c_flags.finalize();
-        // The guest script decides how the flags reach the build.
-        c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
-    }
-
-    // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
-    // Refused host-side, before any VM starts, when the project is not built
-    // with CMake (Rust, autotools, make).
-    let cmake_args = match resolve_cmake_args(&detection, &build_dir, job.cmake_args.as_deref().unwrap_or_default()) {
-        Ok(a) => a,
-        Err(e) => return fail_job(&e),
-    };
-
-    // 6. Assemble compiler flags (PGO)
-    let mut rustflags = build_config.rustflags.clone();
-    let mut pgo_profile_sha256: Option<String> = None;
-    let mut pgo_merged: Option<PathBuf> = None;
-    if job.job_type == "pgo_instrument" {
-        if is_c {
-            c_flags.append(&crate::backend::c::pgo_instrument_flags(&artifacts_dir.join("pgo").join(&job.id)));
-        } else {
-            let inst_flags = crate::pgo::instrument_flags(&job.id, artifacts_dir);
-            if !rustflags.is_empty() {
-                rustflags.push(' ');
-            }
-            rustflags.push_str(&inst_flags.join(" "));
-        }
-    } else if job.job_type == "pgo_optimize" {
-        let pgo_source_id = match &job.pgo_source_job_id {
-            Some(id) => id,
-            None => return fail_job("PGO optimize job missing source instrumentation job ID"),
-        };
-
-        let profile = {
-            let conn = conn_mutex.lock().unwrap();
-            db::get_pgo_profile(&conn, pgo_source_id)
-        };
-
-        let profile = match profile {
-            Ok(Some(p)) => p,
-            Ok(None) => return fail_job(&format!("No PGO profile record found for source job ID: {}", pgo_source_id)),
-            Err(e) => return fail_job(&format!("Database error querying PGO profile: {}", e)),
-        };
-
-        let merged_path_str = match &profile.merged_path {
-            Some(path) => path,
-            None => return fail_job(&format!("PGO source job {} profile data has not been merged", pgo_source_id)),
-        };
-
-        let merged_path = std::path::PathBuf::from(merged_path_str);
-        pgo_merged = Some(merged_path.clone());
-        if !merged_path.exists() {
-            return fail_job(&format!("Merged profile data at {} does not exist", merged_path.display()));
-        }
-
-        pgo_profile_sha256 = match sha256_file(&merged_path) {
-            Ok(h) => Some(h),
-            Err(e) => return fail_job(&format!("Failed to hash merged PGO profile: {}", e)),
-        };
-
-        if is_c {
-            c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
-        } else {
-            let opt_flags = crate::pgo::optimize_flags(&merged_path);
-            if !rustflags.is_empty() {
-                rustflags.push(' ');
-            }
-            rustflags.push_str(&opt_flags.join(" "));
-        }
-    }
-
-    // 5.5. Build cache lookup, keyed on the resolved commit and the
-    // effective build configuration (not on mutable request fields).
-    // In the VM the toolchain is part of the guest image: identify it by the
-    // image digests, never by running rustc inside the untrusted checkout.
-    let tool_versions = if in_vm {
-        match crate::sandbox::image_identity(&vm_cfg) {
-            Ok(id) => id,
-            Err(e) => return fail_job(&e),
-        }
-    } else {
-        backend.tool_versions(&build_dir)
-    };
-    let swarog_cache = swarog_plan.as_ref().map(|p| p.cache_string()).unwrap_or_default();
-    let cache_key = {
-        let input = crate::cache::CacheKeyInput {
-            backend: backend.id(),
-            tool_versions: &tool_versions,
-            job_type: &job.job_type,
-            pgo_profile_sha256: pgo_profile_sha256.as_deref(),
-            project: &job.project,
-            resolved_commit: &resolved_sha,
-            rustflags: if is_c { &c_flags_rules } else { &build_config.rustflags },
-            swarog: swarog_cache.as_str(),
-            features: build_config.features.iter().map(|s| s.as_str()).collect(),
-            env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
-            hardware: crate::cache::normalize_hardware(&job.hardware),
-            target: job.target.as_deref(),
-            binary: job.binary.as_deref(),
-            package: job.package.as_deref(),
-            cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
-            submodules: submodules_cache.as_str(),
-            time_travel: time_travel_cache.as_str(),
-            swarog_ext: ext_link_cache.as_str(),
-        };
-        crate::cache::compute_cache_key(&input)
-    };
-    let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
     // Provenance statement of this job (docs/provenance.md): everything known
     // now; the artifact digests, the cache status and the build metadata are
@@ -476,7 +262,7 @@ fn run_job(
         facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
         facts.cache_status = cache_status.to_string();
         facts.build_metadata = meta.and_then(|m| serde_json::from_str(m).ok());
-        facts.finished_on = Some(Utc::now().to_rfc3339());
+        facts.finished_on = Some(crate::clock::now_stored());
         let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
         match outcome {
             Ok(Some(_)) => Ok(()),
@@ -651,7 +437,7 @@ fn metadata_json(
 
 /// `-m...` flags for the C/C++ backend from the default hardware rules
 /// (empty when the project opts out or the target is another architecture).
-fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalToml, target: Option<&str>) -> Vec<String> {
+pub(crate) fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalToml, target: Option<&str>) -> Vec<String> {
     if !config.defaults.hardware {
         return Vec::new();
     }
@@ -666,7 +452,7 @@ fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalToml, target
 /// SWARog policy (`[swarog]`) and plan of a job, for both backends; see
 /// `swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
 /// in the guest images.
-fn swarog_plan(
+pub(crate) fn swarog_plan(
     raw_toml: &str,
     job: &Job,
     env: &HashMap<String, String>,
@@ -676,7 +462,7 @@ fn swarog_plan(
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
-    swarog::check_exceptions_current(&policy, chrono::Utc::now().date_naive())?;
+    swarog::check_exceptions_current(&policy, crate::clock::today())?;
     if !in_vm {
         if policy.enable == Enable::On {
             return Err(format!("{}: SWARog cannot be applied: builds without the Firecracker sandbox have no plugin", swarog::CODE_FAILED));
@@ -709,7 +495,7 @@ fn swarog_plan(
 
 /// The job's SWARog Ext link rules (`[swarog_ext] link`), checked against
 /// the job; `None` without rules.
-fn ext_link_plan(raw_toml: &str, is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Option<crate::extlink::Plan>, String> {
+pub(crate) fn ext_link_plan(raw_toml: &str, is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Option<crate::extlink::Plan>, String> {
     let rules = crate::extlink::builtin();
     match crate::extlink::parse_policy(raw_toml, &rules)? {
         Some(p) => crate::extlink::plan(p, &rules, is_c, target, in_vm).map(Some),
@@ -1100,6 +886,12 @@ impl VmRun {
     }
 }
 
+/// Whether a SWARog build of C/C++ adds `-ffp-contract=off` to these flags
+/// (also shown by `POST /plan`).
+pub(crate) fn swarog_needs_fp_guard(flags: &crate::backend::c::CFlags) -> bool {
+    !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract="))
+}
+
 /// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
 /// VM's job directories (the job id, or a fresh UUID for a rebuild).
 fn run_c_in_vm(
@@ -1122,7 +914,7 @@ fn run_c_in_vm(
         // clang contracts a*b+c into an FMA by default; keep results
         // independent of the target's FMA (unless the project chose).
         // (CXXFLAGS = cflags + cxxflags, so one entry covers both.)
-        if !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract=")) {
+        if swarog_needs_fp_guard(&flags) {
             flags.cflags.push("-ffp-contract=off".to_string());
         }
     }
@@ -1261,7 +1053,7 @@ fn package_outputs(out_dir: &Path, archive: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -1291,7 +1083,7 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
 pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
 
 /// Returns (artifact path, sha256) of a finished cached build, if any.
-fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
+pub(crate) fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
     let job_id = db::get_cache_entry(conn, cache_key).ok()??;
     let status = db::get_job_status(conn, &job_id).ok()??;
     if status.status != "done" {
@@ -1316,7 +1108,7 @@ fn finish_job_done(
     cache_key: Option<&str>,
     build_metadata: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let finished_str = Utc::now().to_rfc3339();
+    let finished_str = crate::clock::now_stored();
     let webhooks = {
         let conn = conn_mutex.lock().unwrap();
         db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
@@ -1620,6 +1412,8 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     // A shallow `git clone` only contains the default branch tip, and
     // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
     // exactly the requested ref (branch, tag or commit SHA) and detach on it.
+    #[cfg(test)]
+    let url = &test_remotes::resolve(url);
     let timeout = fetch_timeout_secs();
     let dest_str = dest.to_string_lossy().to_string();
     let mut env = HashMap::new();
@@ -1648,7 +1442,27 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     resolve_head(dest)
 }
 
-fn fetch_timeout_secs() -> u64 {
+/// Test builds only: lets a test serve an `https://` project URL from a local
+/// repository (the URL check stays in force).
+#[cfg(test)]
+pub(crate) mod test_remotes {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static REMOTES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+    pub fn serve(url: &str, repo: &std::path::Path) {
+        let mut m = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
+        m.get_or_insert_with(HashMap::new).insert(url.to_string(), repo.to_string_lossy().into_owned());
+    }
+
+    pub fn resolve(url: &str) -> String {
+        let m = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
+        m.as_ref().and_then(|m| m.get(url)).cloned().unwrap_or_else(|| url.to_string())
+    }
+}
+
+pub(crate) fn fetch_timeout_secs() -> u64 {
     std::env::var("KOVAL_FETCH_TIMEOUT_SECS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
@@ -1657,7 +1471,7 @@ fn fetch_timeout_secs() -> u64 {
 
 /// Effective CMake arguments of a job (koval.toml, then the request's), or the
 /// reason they are refused: Rust projects and non-CMake C projects take none.
-fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
     match detection {
         Detection::C(c) => {
             let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
@@ -1671,7 +1485,7 @@ fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[S
 }
 
 /// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
-fn commit_epoch(dest: &Path) -> Result<String, String> {
+pub(crate) fn commit_epoch(dest: &Path) -> Result<String, String> {
     let dest_str = dest.to_string_lossy().to_string();
     let out = run_with_timeout(
         "git",

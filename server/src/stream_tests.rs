@@ -26,7 +26,7 @@ struct T {
 
 fn setup(rate: usize, streams: live::StreamSlots) -> T {
     let conn = db::init_db(":memory:").unwrap();
-    let ts = chrono::Utc::now().to_rfc3339();
+    let ts = crate::clock::now_stored();
     let alice = db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
     db::insert_token(&conn, &auth::hash_token("bob_bearer").unwrap(), "Bob", &ts).unwrap();
     db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
@@ -42,6 +42,7 @@ fn setup(rate: usize, streams: live::StreamSlots) -> T {
         rate_limit_limit: rate,
         auth: Default::default(),
         streams: streams.clone(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/build/:id/log", get(routes::log::log_handler))
@@ -55,7 +56,7 @@ fn setup(rate: usize, streams: live::StreamSlots) -> T {
 fn new_job(t: &T, status: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let conn = t.conn.lock().unwrap();
-    let ts = chrono::Utc::now().to_rfc3339();
+    let ts = crate::clock::now_stored();
     db::insert_job(&conn, &id, t.alice, "https://example.com/a", "main", &Default::default(), &ts, "standard", None).unwrap();
     if status != "queued" {
         db::update_job_status(&conn, &id, status, Some(&ts), None, None).unwrap();

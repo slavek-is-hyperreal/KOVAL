@@ -14,7 +14,7 @@ Koval is a Cargo workspace:
 - **probe** (binary): runs on the target device, inspects the local machine (CPU flags, RAM, `O_DIRECT` disk throughput, memory latency by pointer chasing, NUMA, cache topology, Vulkan devices through dynamic `ash` bindings) and prints a JSON hardware profile.
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
 - **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the human and agent renderers. The CLI is a thin layer over it, and so can other clients be.
-- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`), webhooks, PGO, `plan` (**planned**, see below) and the machine-readable `schema` and `explain` commands. See `cli.md`.
+- **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`), webhooks, PGO, `plan` (dry run) and the machine-readable `schema` and `explain` commands. See `cli.md`.
 
 Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
 
@@ -123,11 +123,14 @@ Rust builds go through the same policy and scan; there a `RUSTC_WRAPPER` in the 
 
 `[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before.
 
+### Dry run
+
+`POST /plan` (`koval plan`) answers what a build request would do. The steps from the URL check to the cache key are two functions in `server/src/planning.rs` (`checkout`, `plan`) that the worker and the endpoint share, so a plan cannot drift from the build; `server/src/plan_report.rs` turns their result into the answer. It runs synchronously with its own concurrency limit and deadline, stores nothing and runs no code of the project.
+
 ---
 
 ## Planned Components
 
 - **Provenance and signatures** (`provenance.md`): in-toto/SLSA attestations signed with ML-DSA-87 plus SLH-DSA, a key list endpoint and `koval verify`.
-- **Plan endpoint** (dry run behind `koval plan`) and an **SSE stream** of build logs.
 - **[OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel**: a per-user panel (separate App Server process) authenticated through the same Keycloak device flow.
 - **Out-of-process plugins** and a shared LLVM link layer (LTO, PGO, BOLT).

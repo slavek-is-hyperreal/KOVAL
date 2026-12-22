@@ -26,7 +26,7 @@ pub async fn binary_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     
     // Scoped lock for DB operations
     let token = {

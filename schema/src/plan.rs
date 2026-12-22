@@ -1,0 +1,101 @@
+//! The answer of `POST /plan` (`koval plan`): what a build request would do.
+//! Contract: docs/api.md.
+
+use serde::{Deserialize, Serialize};
+
+/// Value of [`BuildPlan::schema`].
+pub const PLAN_SCHEMA: u32 = 1;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BuildPlan {
+    pub schema: u32,
+    /// Always `build_plan`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub project: String,
+    pub git_ref: String,
+    /// The commit `git_ref` resolved to.
+    pub commit: String,
+    pub submodules: Vec<PlanSubmodule>,
+    /// `rust` or `c`.
+    pub backend: String,
+    pub build_system: String,
+    /// `standard` or `pgo_instrument`.
+    pub job_type: String,
+    /// `None`: the architecture of the build host.
+    pub target: Option<String>,
+    /// `firecracker` or `host-unsafe-dev`.
+    pub sandbox: String,
+    /// Digests of the guest images (in the VM).
+    pub image: Option<PlanImage>,
+    /// `rustc -vV` and `cargo -vV` (without a VM).
+    pub toolchain: Option<String>,
+    /// Committer time of the commit, as `SOURCE_DATE_EPOCH`.
+    pub source_date_epoch: String,
+    /// Flags, features, environment and CMake arguments, each with its origin.
+    pub flags: Vec<PlanFlag>,
+    pub cache_defines: bool,
+    pub swarog: PlanSwarog,
+    /// `[swarog_ext] link` rule ids.
+    pub link_rules: Vec<String>,
+    pub time_travel: Option<PlanTimeTravel>,
+    pub cache: PlanCache,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanSubmodule {
+    pub path: String,
+    pub url: String,
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanImage {
+    pub kernel: String,
+    pub rootfs: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanFlag {
+    /// `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env` or
+    /// `cmake_arg`.
+    pub kind: String,
+    pub value: String,
+    /// The rule or default that gave it.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanSwarog {
+    /// `off`, `scan`, `auto` or `on`.
+    pub mode: String,
+    /// Whether the returned binaries would be built with SWARog: `yes`, `no`
+    /// or `unknown` (only a build can tell).
+    pub applied: String,
+    pub reason: String,
+    /// The host's ISA scan: `not_run`, or `after_build` (its result is unknown
+    /// until then).
+    pub isa_scan: String,
+    pub target_features: Vec<String>,
+    pub allow: Vec<String>,
+    /// Version of the SWARog plugin of the build image.
+    pub plugin: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanTimeTravel {
+    pub run: Vec<String>,
+    pub at: Vec<String>,
+    /// `error` or `warn`.
+    pub on_failure: String,
+    pub timeout_secs: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanCache {
+    /// `hit`, `miss`, `not_cacheable` or `unknown`.
+    pub status: String,
+    pub key: Option<String>,
+    pub reason: String,
+}

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod plan;
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct CpuProfile {
     pub flags: Vec<String>,

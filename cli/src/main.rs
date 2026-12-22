@@ -42,13 +42,31 @@ enum Commands {
     Webhook(WebhookArgs),
     /// Profile-Guided Optimization (PGO) operations
     Pgo(PgoArgs),
-    /// Dry-run a build and show what would happen (not yet: needs server plan endpoint)
+    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
     Plan {
         /// Project git URL
         project: String,
         /// Git reference (branch, tag, or commit SHA)
         #[arg(long = "ref", alias = "git-ref", default_value = "main")]
         git_ref: String,
+        /// Hardware profile of the target machine (JSON written by koval-probe). Without it the plan is for a machine with no known CPU features
+        #[arg(long, value_name = "FILE")]
+        profile: Option<String>,
+        /// Compilation target triple (default: the build host's architecture)
+        #[arg(long)]
+        target: Option<String>,
+        /// Build only this binary
+        #[arg(long)]
+        binary: Option<String>,
+        /// Build only this package
+        #[arg(long)]
+        package: Option<String>,
+        /// Extra CMake cache definition -DNAME=VALUE (repeatable)
+        #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
+        cmake_args: Vec<String>,
+        /// Plan the instrumented build of PGO
+        #[arg(long)]
+        pgo_instrument: bool,
     },
     /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
     Verify {
@@ -285,6 +303,21 @@ fn token_chain(config: &mut Config) -> ChainTokenSource {
 
 fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
     ApiClient::new(config.effective_server_url(), tokens)
+}
+
+/// Largest hardware profile file read.
+const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
+
+fn read_profile(path: &str) -> Result<schema::HardwareProfile, KovalError> {
+    use std::io::Read;
+    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, format!("cannot read the profile '{path}': {e}"));
+    let mut text = String::new();
+    std::fs::File::open(path).map_err(io)?.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut text).map_err(io)?;
+    if text.len() as u64 > MAX_PROFILE_BYTES {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, format!("the profile '{path}' is larger than 1 MiB")));
+    }
+    serde_json::from_str(&text)
+        .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, format!("'{path}' is not a hardware profile: {e}")))
 }
 
 fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
@@ -644,9 +677,33 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { .. } => {
-            return Err(KovalError::new(ErrorCode::NotYetImplemented, "koval plan: not yet: needs server plan endpoint")
-                .with_hint("The server has no dry-run endpoint yet. Use `koval pgo instrument` or the HTTP API to submit builds."));
+        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, pgo_instrument } => {
+            let hardware = match &profile {
+                Some(path) => read_profile(path)?,
+                None => Default::default(),
+            };
+            let req = schema::JobRequest {
+                hardware,
+                project,
+                git_ref,
+                binary,
+                package,
+                target,
+                pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
+                cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
+            };
+            let api = client(&config, &tokens)?;
+            let mut plan = api.plan(&req).map_err(|e| {
+                if e.http_status == Some(404) {
+                    e.with_hint("The server has no plan endpoint; it is older than this CLI.")
+                } else {
+                    e
+                }
+            })?;
+            if profile.is_none() {
+                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ".to_string());
+            }
+            Output::Plan(Box::new(plan))
         }
         Commands::Verify { artifact, bundle, job, keys, fetch_keys } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys)?,
         Commands::Schema { commands, errors, output } => {

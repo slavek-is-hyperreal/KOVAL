@@ -207,7 +207,7 @@ pub async fn forge_install_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     
     // Scoped lock for DB operations
     let token = {
@@ -259,7 +259,7 @@ pub async fn forge_install_handler(
             &job.project,
             &job.git_ref,
             &job.hardware,
-            &now.to_rfc3339(),
+            &crate::clock::stored(now),
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
@@ -279,7 +279,7 @@ pub async fn forge_install_handler(
         Err(QueueError::QueueFull) => {
             {
                 let conn = state.conn.lock().unwrap();
-                let finished_now = chrono::Utc::now().to_rfc3339();
+                let finished_now = crate::clock::now_stored();
                 db::update_job_status(
                     &conn,
                     &job_id,
@@ -319,7 +319,7 @@ mod tests {
         
         // Setup a test token
         let token_hash = auth::hash_token("test_bearer").unwrap();
-        db::insert_token(&conn, &token_hash, "Test Client", &chrono::Utc::now().to_rfc3339()).unwrap();
+        db::insert_token(&conn, &token_hash, "Test Client", &crate::clock::now_stored()).unwrap();
 
         let shared_conn = Arc::new(Mutex::new(conn));
         let (queue, rx) = JobQueue::new(5);
@@ -331,6 +331,7 @@ mod tests {
             rate_limit_limit: 10,
             auth: Default::default(),
             streams: Default::default(),
+            plans: Default::default(),
         };
 
         let router = Router::new()

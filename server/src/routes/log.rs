@@ -35,7 +35,7 @@ pub fn authorize_job(state: &AppState, headers: &HeaderMap, job_id: &str, need: 
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or_else(|| crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"))?;
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    let token = auth::authenticate_request(&state.auth, &conn, token_str, chrono::Utc::now(), state.rate_limit_limit, need)
+    let token = auth::authenticate_request(&state.auth, &conn, token_str, crate::clock::now(), state.rate_limit_limit, need)
         .map_err(|e| auth::error_response(&e))?;
     match db::job_accessible_to(&conn, job_id, token.id) {
         Ok(true) => Ok(token),
@@ -237,7 +237,7 @@ impl Stream {
         }
         self.checked = tokio::time::Instant::now();
         let conn = self.state.conn.lock().unwrap_or_else(|e| e.into_inner());
-        db::principal_is_active(&conn, self.principal, chrono::Utc::now()).unwrap_or(false)
+        db::principal_is_active(&conn, self.principal, crate::clock::now()).unwrap_or(false)
             && db::job_accessible_to(&conn, &self.job_id, self.principal).unwrap_or(false)
     }
 

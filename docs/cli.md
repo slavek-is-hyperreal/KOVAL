@@ -337,7 +337,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 - `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
-- `koval plan <project> [--ref <ref>]` is reserved for a dry run. It is **not implemented yet** (planned, see [roadmap.md](roadmap.md)): it fails with `KV-U0003` (exit 2) until the server has a plan endpoint.
+- `koval plan <project>` is a dry run of a build (`POST /plan`, see [api.md](api.md)): the resolved commit, backend, every flag with the rule or default that gave it, the SWARog mode, the guest image and whether the build cache has the result. Options: `--ref` (default `main`), `--profile <file>` (the JSON written by `koval-probe` on the target machine; without it the plan is for a machine with no known CPU features, and says so in `warnings`), `--target`, `--binary`, `--package`, `--cmake-arg -DNAME=VALUE` (repeatable), `--pgo-instrument`. With `--json` the document has `"type": "build_plan"`. A build that would fail gives exit 1 with its `KV-B` code; the client waits up to 630 s.
 - `swarog doctor <binary> --target <cpu|profile.json> [--json]` is a separate, local tool (the `swarog` binary of the `swarog-doctor` crate; no server needed) with the same conventions: one JSON document with `"schema"` and `"type": "doctor"`, `KV-U0001`/`KV-U0005` errors, exit 0 nothing to do, 1 findings, 2 usage. Contract: [swarog-doctor.md](swarog-doctor.md).
 
 ### Exit codes
@@ -353,7 +353,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 7 | not_found | no | Job, artifact or profile does not exist |
 | 10 | infra | yes | Server error, network error, unparsable response |
 | 11 | rate_limited | yes | Too many requests (429) |
-| 12 | timeout | yes | Client timeout elapsed; the job may still run |
+| 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
 | 13 | pending | yes | Not finished yet |
 | 14 | cancelled | no | The job was cancelled (`job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed |
@@ -390,7 +390,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `main`, `--cpu` default `native`). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
-| `plan` | `<project> [--ref <ref>]` | Reserved dry run; not implemented (`KV-U0003`). |
+| `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
 | `explain` | `<code>` | Explains a stable error code. |
 | `version` | *(none)* | Prints the CLI and output-schema versions. |

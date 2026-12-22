@@ -24,7 +24,7 @@ pub async fn register_webhook_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
@@ -37,7 +37,7 @@ pub async fn register_webhook_handler(
         Err(r) => return r,
     };
 
-    let created_at = now.to_rfc3339();
+    let created_at = crate::clock::stored(now);
     let conn = state.conn.lock().unwrap();
     let existing = match db::get_webhooks_for_token(&conn, token.id) {
         Ok(list) => list.len(),
@@ -71,7 +71,7 @@ pub async fn list_webhooks_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
@@ -102,7 +102,7 @@ pub async fn delete_webhook_handler(
         None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
     };
 
-    let now = chrono::Utc::now();
+    let now = crate::clock::now();
     let token = {
         let conn = state.conn.lock().unwrap();
         match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {

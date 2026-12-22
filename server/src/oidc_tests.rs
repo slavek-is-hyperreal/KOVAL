@@ -115,7 +115,7 @@ impl Idp {
         c.unwrap()
     }
     fn claims(&self, roles: &[&str]) -> Value {
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::clock::unix_now();
         json!({
             "iss": self.issuer, "aud": ["koval-api", "account"], "sub": "user-1",
             "azp": "koval-cli", "typ": "Bearer", "iat": now, "exp": now + 300,
@@ -188,7 +188,7 @@ async fn expiry_nbf_and_skew() {
     let k = TestKey::new("k1", true);
     let idp = Idp::start(&[&k]).await;
     let v = OidcVerifier::new(idp.cfg());
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::unix_now();
     let base = idp.claims(&["koval-read"]);
     let r = check(&v, &k.mint(&with(&base, "exp", json!(now - 3600)))).await;
     assert_eq!(r, Err(OidcError::Invalid("expired")));
@@ -392,7 +392,7 @@ async fn authn(s: &AuthSettings, conn: &rusqlite::Connection, tok: &str, need: N
     if let Some(v) = &s.oidc {
         v.prepare(tok).await;
     }
-    auth::authenticate_request(s, conn, tok, chrono::Utc::now(), 1000, need)
+    auth::authenticate_request(s, conn, tok, crate::clock::now(), 1000, need)
 }
 
 #[tokio::test]
@@ -428,7 +428,7 @@ async fn ownership_follows_sub_and_admin_role() {
     let row_hash = db::get_active_tokens_by_prefix(&conn, db::OIDC_ROW_PREFIX).unwrap();
     assert_eq!(row_hash.len(), 3);
     let both = settings(&idp, AuthMode::Both);
-    assert_eq!(auth::authenticate_request(&both, &conn, &row_hash[0].token_hash, chrono::Utc::now(), 100, Need::Read), Err(AuthError::InvalidToken));
+    assert_eq!(auth::authenticate_request(&both, &conn, &row_hash[0].token_hash, crate::clock::now(), 100, Need::Read), Err(AuthError::InvalidToken));
     // revoking the principal blocks the user
     db::revoke_token(&conn, bob.id).unwrap();
     assert_eq!(authn(&s, &conn, &tok("sub-bob", &["koval-build"]), Need::Build).await, Err(AuthError::InactiveToken));
@@ -459,7 +459,7 @@ async fn legacy_tokens_by_mode() {
     let k = TestKey::new("k1", true);
     let idp = Idp::start(&[&k]).await;
     let conn = db::init_db(":memory:").unwrap();
-    let (id, legacy) = auth::create_token(&conn, "old", &chrono::Utc::now().to_rfc3339(), false).unwrap();
+    let (id, legacy) = auth::create_token(&conn, "old", &crate::clock::now_stored(), false).unwrap();
     let jwt = k.mint(&idp.claims(&["koval-build"]));
 
     // legacy mode: JWTs are just unknown tokens
@@ -485,7 +485,7 @@ async fn failed_jwt_never_falls_back_to_legacy() {
     let conn = db::init_db(":memory:").unwrap();
     // A legacy token whose plaintext happens to look like a JWT.
     let lookalike = "eyJhbGciOiJFUzM4NCJ9.eyJzdWIiOiJ4In0.c2ln";
-    auth::store_token(&conn, lookalike, "lookalike", &chrono::Utc::now().to_rfc3339(), true).unwrap();
+    auth::store_token(&conn, lookalike, "lookalike", &crate::clock::now_stored(), true).unwrap();
     let s = settings(&idp, AuthMode::Both);
     assert!(matches!(authn(&s, &conn, lookalike, Need::Read).await, Err(AuthError::Oidc(_))));
 }
@@ -506,12 +506,14 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         rate_limit_limit: 100,
         auth: settings(&idp, AuthMode::Both),
         streams: Default::default(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/whoami", get(crate::routes::whoami::whoami_handler))
         .route("/jobs", get(crate::routes::jobs::list_jobs_handler))
         .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
         .route("/build", axum::routing::post(crate::routes::build::build_handler))
+        .route("/plan", axum::routing::post(crate::routes::plan::plan_handler))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
         .with_state(state);
     let get_as = |uri: &str, tok: String| {
@@ -554,6 +556,14 @@ async fn http_routes_return_401_403_and_whoami_sub() {
     // Authorization is decided before the body is parsed: an invalid body
     // from a caller without the role must not reveal the request schema.
     assert_eq!(st, StatusCode::FORBIDDEN);
+    // a plan needs the same role as a build
+    for (bearer, want) in [(Some(&read), StatusCode::FORBIDDEN), (None, StatusCode::UNAUTHORIZED)] {
+        let mut r = Request::builder().method("POST").uri("/plan").header(header::CONTENT_TYPE, "application/json");
+        if let Some(t) = bearer {
+            r = r.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        assert_eq!(app.clone().oneshot(r.body(Body::from("{}")).unwrap()).await.unwrap().status(), want);
+    }
     let r = Request::builder().method("POST").uri("/build")
         .header(header::CONTENT_TYPE, "application/json").body(Body::from("{}")).unwrap();
     let resp = app.clone().oneshot(r).await.unwrap();
@@ -579,6 +589,7 @@ fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
         rate_limit_limit: 1000,
         auth: s,
         streams: Default::default(),
+        plans: Default::default(),
     };
     let app = Router::new()
         .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))
@@ -642,7 +653,7 @@ async fn include_oidc_listing_restore_and_access_after_restore() {
     let k = TestKey::new("k1", true);
     let idp = Idp::start(&[&k]).await;
     let (app, conn) = auth_app(settings(&idp, AuthMode::Both));
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::now_stored();
     let (legacy_admin_id, legacy_admin) = auth::create_token(&conn.lock().unwrap(), "root", &now, true).unwrap();
     let (legacy_id, legacy_user) = auth::create_token(&conn.lock().unwrap(), "plain", &now, false).unwrap();
     let user = k.mint(&with(&idp.claims(&["koval-build"]), "sub", json!("sub-u")));

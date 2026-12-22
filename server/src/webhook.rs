@@ -235,7 +235,7 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
                 attempts += 1;
 
                 // Fresh timestamp per attempt so retries stay inside the receiver's skew window.
-                let ts = chrono::Utc::now().timestamp();
+                let ts = crate::clock::unix_now();
                 let signature = generate_signature(&secret, ts, &payload_bytes_clone);
                 if signature.is_empty() {
                     eprintln!("Webhook delivery to {} aborted: signing failed", shown);
