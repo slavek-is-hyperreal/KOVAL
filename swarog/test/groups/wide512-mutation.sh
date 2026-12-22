@@ -12,10 +12,12 @@ if [ -n "${SDE:-}" ]; then
   done
   # 1 also stops a core dump handler that reads from a pipe; 0 where the limit is already 0
   W5CORE=1; prlimit --core=1 true 2>/dev/null || W5CORE=0
+  W5CPU=core2 # the lowering target; haswell binaries run under SDE
   mutate_w5() { # <test program> <mutation number; 0 none>
-    SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-debug-wide512-mutation=$2 w5$1.ll -o w5$1.bc 2> w5.err &&
-    $CLANG -O2 -march=core2 w5$1.bc -o w5$1.bin 2>> w5.err || return 2
-    { prlimit --core=$W5CORE ./w5$1.bin > w5$1.out; } 2>/dev/null # a mutant store may fault
+    local run=""; [ $W5CPU = haswell ] && run="$SDE -hsw --"
+    SWAROG_TARGET_CPU=$W5CPU $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-debug-wide512-mutation=$2 w5$1.ll -o w5$1.bc 2> w5.err &&
+    $CLANG -O2 -march=$W5CPU w5$1.bc -o w5$1.bin 2>> w5.err || return 2
+    { prlimit --core=$W5CORE $run ./w5$1.bin > w5$1.out; } 2>/dev/null # a mutant store may fault
     DIFFS=$(diff w5$1.oracle.out w5$1.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s w5$1.oracle.out ] && cmp -s w5$1.oracle.out w5$1.out
   }
@@ -40,4 +42,13 @@ if [ -n "${SDE:-}" ]; then
   expect_w5 117 8 lanes '^dbsad' "dbpsadbw uses wrong offsets in the shuffled operand"
   expect_w5 118 9 lanes '^(ktestc|kadd)' "ktestc inverts the wrong operand; kadd drops the carry"
   expect_w5 119 10 lanes '^conflict' "conflict detection misses the largest distance"
+  # the other table and shift algorithms: compare/AND/OR (x86-64), vpermd and widening (haswell)
+  for W5CPU in x86-64 haswell; do
+    for t in shift perm; do
+      if mutate_w5 $t 0; then echo "wide512 $t control: $W5CPU lowering equals the oracle (ok)"; else echo "wide512 $t control FAILED ($W5CPU): $DIFFS"; fail=1; fi
+    done
+    expect_w5 110 1 perm '^(perm|expand)' "table pieces exchanged, $W5CPU"
+    expect_w5 112 3 shift '^s(llv|rlv|rav)_' "variable shift counts reduced modulo the width, $W5CPU"
+  done
+  W5CPU=core2
 else echo "== mutations 110-119 SKIPPED (no SDE: Skylake-X oracle needs it)"; fi

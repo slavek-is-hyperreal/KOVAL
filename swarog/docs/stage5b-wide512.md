@@ -53,8 +53,8 @@ compress and expand names are upgraded by LLVM; compress stores and expand loads
 
 ## Constant time
 
-No address and no branch depends on an index, a count or a data value in the shuffles,
-compress and expand: `test/ct_wide512.c` is checked with `swarog-ct-check` (before and
+No address and no branch depends on an index, a mask or a data value in the variable
+shuffles, compress and expand (the other operations were not checked): `test/ct_wide512.c` is checked with `swarog-ct-check` (before and
 after `-O2`) and as machine code on pentium-m, x86-64, core2 and haswell. The masked
 narrowing store is the exception named above.
 

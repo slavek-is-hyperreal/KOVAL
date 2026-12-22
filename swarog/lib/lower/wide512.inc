@@ -5,11 +5,11 @@
 // operations of BW and DQ. Included by SWARogLower.cpp inside its anonymous
 // namespace; rules: rules/wide512.automagicon.
 //
-// Nothing here has a secret-dependent address or branch: the hardware operations
-// take the same time for every operand value, and the lowerings keep that (variable
-// shuffles read every table element, compress and expand move data through fixed
-// shuffles). The one exception is the masked memory store of the narrowing moves,
-// which branches on the mask where the CPU has no masked store.
+// Constant time: variable shuffles read every table element, and compress and expand
+// move data through fixed shuffles, so no address or branch depends on an index or a
+// mask there (checked by test/ct_wide512.c; the other lowerings are not checked). The
+// masked memory store of the narrowing moves may branch on the mask where the CPU has
+// no masked store.
 
 static cl::opt<int> OptDbgW512Mut(
     "swarog-debug-wide512-mutation", cl::init(0), cl::Hidden,
