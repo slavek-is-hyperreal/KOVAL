@@ -162,7 +162,7 @@ impl<'a> Image<'a> {
     /// The value in the file (with relocations) of `size` <= 8 bytes.
     pub fn value(&self, a: u64, size: u32) -> V {
         let w = size * 8;
-        for o in a.saturating_sub(7)..a + size as u64 {
+        for o in a.saturating_sub(7)..a.saturating_add(size as u64) {
             if let Some(x) = self.words.get(&o) {
                 return match x {
                     Word::Address(t) if o == a && size == 8 => V::c(*t),

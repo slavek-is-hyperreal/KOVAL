@@ -42,6 +42,9 @@ const MAX_SYMBOLS: usize = 4_000_000;
 const MAX_RELOCS: usize = 8_000_000;
 const MAX_NAME: usize = 4096;
 const MAX_NAME_BYTES: usize = 256 << 20;
+/// No x86 address reaches this; values above are not addresses, and keeping
+/// them out makes every later `address + size` safe.
+pub const MAX_ADDR: u64 = 1 << 56;
 
 /// One program header.
 #[derive(Debug, Clone, Copy)]
@@ -215,6 +218,7 @@ impl Elf {
         let r = Rd { b, le: b[5] == 1 };
         let etype = r.u16(16)?;
         let entry = r.word(24, is64)?;
+        let entry = if entry < MAX_ADDR { entry } else { 0 };
         let (phoff, phentsize, phnum, shoff, shentsize, shnum, shstrndx) = if is64 {
             (
                 r.u64(32)? as usize,
@@ -331,6 +335,9 @@ impl Elf {
                         String::new()
                     };
                     name_bytes += name.len();
+                    // Not an address: keep the entry, drop the place.
+                    let bad = value.saturating_add(size) >= MAX_ADDR;
+                    let (value, size) = if bad { (0, 0) } else { (value, size) };
                     Some(Symbol {
                         name,
                         value,
@@ -426,6 +433,9 @@ impl Elf {
                         })
                 }
                 .unwrap_or(0);
+                if offset >= MAX_ADDR {
+                    continue;
+                }
                 e.relocs.push(Reloc {
                     offset,
                     typ,
@@ -480,6 +490,12 @@ impl Elf {
                 })
             })();
             match s {
+                Some(s)
+                    if s.vaddr.saturating_add(s.memsz.max(s.filesz)) >= MAX_ADDR
+                        || s.off.saturating_add(s.filesz) >= MAX_ADDR =>
+                {
+                    self.problem("a program header's address range is impossible")
+                }
                 Some(s) => self.segments.push(s),
                 None => {
                     self.problem("the program header table is truncated");
@@ -534,8 +550,8 @@ impl Elf {
             let Some(s) = s else { break };
             // An address range that wraps is nonsense; it would also make
             // every later `addr + size` unsafe.
-            if s.addr.checked_add(s.size as u64).is_none() {
-                self.problem("a section's address range wraps around");
+            if s.addr.saturating_add(s.size as u64) >= MAX_ADDR || s.off as u64 >= MAX_ADDR {
+                self.problem("a section's address range is impossible");
                 name_off.push(0);
                 self.sections.push(Section { addr: 0, size: 0, typ: SHT_NULL, ..s });
                 continue;

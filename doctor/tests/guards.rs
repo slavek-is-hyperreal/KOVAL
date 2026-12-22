@@ -310,6 +310,25 @@ fn ifunc_resolver_that_does_not_prove_it() {
     }
 }
 
+/// The resolver's result goes through arithmetic the analysis does not
+/// follow. The other, guarded, call must not stand for what the resolver
+/// returns.
+#[test]
+fn ifunc_result_that_cannot_be_followed() {
+    let src = ifunc(
+        "return (fn *)((long)avx2 + zero);",
+        "static volatile long zero;",
+    )
+    .replace("typedef void fn(int *);", "typedef void fn(int *);\nextern volatile long zero_;")
+    .replace("extern volatile long zero_;", "static volatile long zero;")
+    .replace("static volatile long zero;\n        int main", "\n        int main")
+    .replace("add(a); printf", "add(a); if (has_avx2()) avx2(a); printf");
+    for b in unknown("ifunc-arithmetic", &src, ALL, None) {
+        let fs = b.file["functions"].to_string();
+        assert!(fs.contains("unknown"), "{}: {fs}", b.label);
+    }
+}
+
 #[test]
 fn ifunc_implementation_reachable_another_way() {
     let body = "return has_avx2() ? avx2 : base;";

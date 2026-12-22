@@ -359,14 +359,16 @@ Design and details: `swarog/docs/koval-integration.md`.
 
 Code that runs only after a CPUID check never runs on a CPU that lacks the
 feature. The server proves this from the machine code (`swarog doctor` guard
-level 2, [swarog-doctor.md](swarog-doctor.md)) and accepts the proven
+detection, [swarog-doctor.md](swarog-doctor.md)) and accepts the proven
 instructions without any configuration; they are recorded in
 `build_metadata.swarog.guarded`. The proof must cover the feature the
 instruction needs (a test of SSE4.2 does not cover AVX2). What cannot be
 proven fails the build as `unguarded` or `unknown`, with the reason:
-dispatch through `ifunc` or `target_clones` (the resolver's condition is not
-checked yet), dispatch tables, flags kept in heap objects or exported
-variables, 32-bit code, and code without any CPUID test.
+dispatch tables, flags kept in heap objects or exported variables, 32-bit
+code, and code without any CPUID test. `ifunc` and `target_clones` are
+accepted when the resolver tests the features on the path that returns the
+code. An output the scan cannot read in full (no section headers, a truncated
+file) fails the scan and says why.
 
 #### Exceptions for what cannot be proven: `[[swarog.exception]]` (deprecated)
 
@@ -382,7 +384,7 @@ enable = true            # on_violation stays "error"
 [[swarog.exception]]
 file     = "libmtmd.so*"   # file name or glob (* and ?) of an output file; no '/'
 features = ["avx2"]        # the ISA features allowed there, as the scan names them
-reason   = "chosen by an ifunc resolver after a CPUID check"
+reason   = "chosen from a table filled after a CPUID check"
 until    = "guard proofs for ifunc resolvers - roadmap Binary insight item 1"
 ```
 

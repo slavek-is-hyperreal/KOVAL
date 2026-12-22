@@ -1606,13 +1606,14 @@ impl<'a> Solver<'a> {
                 let lea = range(&self.code, *t, t.saturating_add(1))
                     .iter()
                     .find(|r| r.kind == Use::Take && self.unit_of_ref(r) == Some(u));
-                // The address was never named by the resolver: no proof.
-                let Some(lea) = lea else { continue };
+                // Returned without being named there: still a call with these
+                // facts.
+                let (ip, from) = lea.map_or((f.fs[x].start, u), |r| (r.ip, r.from as usize));
                 incoming
                     .entry(f.unit_of[x])
                     .or_default()
-                    .push((u, lea.ip, Some(*p)));
-                selected.insert((f.unit_of[x], lea.ip), (lea.from as usize, x));
+                    .push((u, ip, Some(*p)));
+                selected.insert((f.unit_of[x], ip), (from, x));
             }
         }
         // Entry facts: start from "everything" and weaken.

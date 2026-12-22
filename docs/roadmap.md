@@ -269,7 +269,7 @@ feeding PGO and BOLT-style code layout (Pettis–Hansen).
 
 ### SWARog integration
 
-Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (ifunc resolvers and `target_clones`, dispatch tables, flags in heap objects or exported variables, 32-bit code). It can be removed when those have another answer; the first candidate is proving what an ifunc resolver tests.
+Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (in dev, not deployed) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (dispatch tables, flags in heap objects or exported variables, resolvers that ask another module, 32-bit code). Proofs through ifunc resolvers and `target_clones` are on the branch `doctor-ifunc` (not merged, not deployed). The key can be removed when the rest has another answer.
 
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
@@ -567,8 +567,12 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    closure, rule classes, guard detection level 1 (ifunc only), JSON schema 1
    (`docs/swarog-doctor.md`). Guard detection level 2 (CPUID tests proven by
    data flow, x86-64) merged into dev (8d3ea62, not deployed). The host scan
-   accepts level-2 proofs (2026-12-22, in dev, not deployed). Not yet: proofs
-   for ifunc resolvers, core files, source/IR, the SDE run, `koval doctor`.
+   accepts level-2 proofs (2026-12-22, in dev, not deployed). Soundness pass
+   before the first release of the Action (2026-12-22, branch `doctor-ifunc`,
+   not merged, not deployed): ifunc resolvers proven for what they test (level
+   1 removed), the server accepts that proof, files that cannot be read in
+   full are `not analysed` (exit 3; the server's scan fails), JSON schema 2.
+   Not yet: core files, source/IR, the SDE run, `koval doctor`.
    First step of item 8: the GitHub Action `action/doctor` (composite, `min-cpu`
    and `fail-on`, job summary) is merged into dev, not released; its workflow
    `.github/workflows/doctor-action.yml` has not run on GitHub.

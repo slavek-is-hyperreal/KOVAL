@@ -367,7 +367,7 @@ fn fde_ranges(e: &Elf, b: &[u8]) -> Vec<(u64, u64)> {
         }
         if let CieOrFde::Fde(p) = entry {
             if let Ok(fde) = p.parse(|sec, b, o| sec.cie_from_offset(b, o)) {
-                if fde.len() > 0 {
+                if fde.len() > 0 && fde.initial_address() < elf::MAX_ADDR {
                     out.push((
                         fde.initial_address(),
                         fde.initial_address().saturating_add(fde.len()),
