@@ -15,6 +15,18 @@ pub struct InstallParams {
     #[serde(rename = "ref")]
     pub git_ref: Option<String>,
     pub token: Option<String>,
+    /// How long the installer lets the probe measure: `quick`, `standard` or `full`.
+    pub probe: Option<String>,
+}
+
+/// What the installer script says about measuring.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ProbeChoice<'a> {
+    /// Fixed by the author of the installer (`?probe=`).
+    pub level: Option<&'a str>,
+    /// Ask on the terminal when the level is not fixed. Off while no build uses what the longer levels
+    /// measure (`KOVAL_ASK_PROBE_LEVEL=1` turns it on).
+    pub ask: bool,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +127,14 @@ pub fn render_install_script(
     project: &str,
     git_ref: &str,
     token: &str,
+    probe: ProbeChoice<'_>,
 ) -> Result<String, String> {
+    // A strict list: the value ends up in a shell script.
+    let level = match probe.level {
+        None => "",
+        Some(l @ ("quick" | "standard" | "full")) => l,
+        Some(_) => return Err("Invalid probe level (quick, standard or full)".to_string()),
+    };
     validate_install_project(project).map_err(String::from)?;
     crate::worker::validate_git_ref(git_ref)?;
     validate_install_token(token).map_err(String::from)?;
@@ -127,6 +146,8 @@ pub fn render_install_script(
     validate_host(host_part).map_err(String::from)?;
 
     Ok(template
+        .replace("{{PROBE_LEVEL}}", &shell_quote(level))
+        .replace("{{PROBE_ASK}}", if probe.ask { "1" } else { "0" })
         .replace("{{SERVER_URL}}", &shell_quote(server_url))
         .replace("{{PROJECT_Q}}", &percent_encode(project))
         .replace("{{REF_Q}}", &percent_encode(git_ref))
@@ -153,7 +174,11 @@ pub async fn install_script_handler(
     let git_ref = params.git_ref.unwrap_or_else(|| "main".to_string());
     let token = params.token.unwrap_or_default();
 
-    let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token) {
+    let choice = ProbeChoice {
+        level: params.probe.as_deref(),
+        ask: std::env::var("KOVAL_ASK_PROBE_LEVEL").is_ok_and(|v| v == "1"),
+    };
+    let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token, choice) {
         Ok(r) => r,
         Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
@@ -547,11 +572,11 @@ mod tests {
     #[test]
     fn render_rejects_shell_metacharacters() {
         for bad in ["a\"b", "a$(id)", "a`id`", "a;b", "a'b", "a\nb", "a b", "a\\b"] {
-            assert!(render_install_script(TPL, "https://h", bad, "main", "").is_err(), "project {:?}", bad);
-            assert!(render_install_script(TPL, "https://h", "p", bad, "").is_err(), "ref {:?}", bad);
-            assert!(render_install_script(TPL, "https://h", "p", "main", bad).is_err(), "token {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", bad, "main", "", ProbeChoice::default()).is_err(), "project {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", bad, "", ProbeChoice::default()).is_err(), "ref {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", "main", bad, ProbeChoice::default()).is_err(), "token {:?}", bad);
         }
-        assert!(render_install_script(TPL, "https://h\";id", "p", "main", "").is_err());
+        assert!(render_install_script(TPL, "https://h\";id", "p", "main", "", ProbeChoice::default()).is_err());
     }
 
     #[test]
@@ -561,8 +586,7 @@ mod tests {
             "https://koval.example.com:8443",
             "https://github.com/ex/p+q.git",
             "release/v1.0",
-            "tok_AbC-1.2~3+/=",
-        )
+            "tok_AbC-1.2~3+/=", ProbeChoice::default())
         .unwrap();
         assert!(s.contains("PROJECT='https://github.com/ex/p+q.git'"));
         assert!(s.contains("project=https%3A%2F%2Fgithub.com%2Fex%2Fp%2Bq.git"));
@@ -583,5 +607,57 @@ mod tests {
         assert!(resolve_server_url(Some("a;id"), None).is_err());
         assert_eq!(resolve_server_url(Some("localhost:8090"), None).unwrap(), "http://localhost:8090");
         assert_eq!(resolve_server_url(Some("k.example.com"), None).unwrap(), "https://k.example.com");
+    }
+
+    /// Runs the level selection of the rendered script and returns the probe's arguments.
+    fn probe_arguments(choice: ProbeChoice<'_>, env: &[(&str, &str)]) -> Result<String, String> {
+        let script = render_install_script(include_str!("../assets/install.sh"), "https://h", "p", "main", "", choice)?;
+        let from = script.find("# >>> probe level").unwrap();
+        let to = script.find("# <<< probe level").unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-ec", &format!("{}\necho \"$@\"", &script[from..to])])
+            .env_remove("KOVAL_PROBE_LEVEL")
+            .env_remove("XDG_CACHE_HOME")
+            .env("HOME", "/h")
+            .envs(env.iter().copied())
+            // No controlling terminal: nobody can be asked.
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    #[test]
+    fn the_probe_level_comes_from_the_user_then_the_author_then_quick() {
+        let fixed = |l| ProbeChoice { level: Some(l), ask: false };
+        let cache = "--cache /h/.cache/koval/probe.json";
+        assert_eq!(probe_arguments(ProbeChoice::default(), &[]).unwrap(), format!("--level quick {cache}"));
+        assert_eq!(probe_arguments(fixed("full"), &[]).unwrap(), format!("--level full {cache}"));
+        assert_eq!(probe_arguments(fixed("full"), &[("KOVAL_PROBE_LEVEL", "quick")]).unwrap(), format!("--level quick {cache}"));
+        assert_eq!(probe_arguments(fixed("standard"), &[("XDG_CACHE_HOME", "/x y")]).unwrap(), "--level standard --cache /x y/koval/probe.json");
+        assert!(probe_arguments(ProbeChoice::default(), &[("KOVAL_PROBE_LEVEL", "full; id")]).unwrap_err().contains("KOVAL_PROBE_LEVEL"));
+    }
+
+    #[test]
+    fn the_probe_level_of_the_address_is_one_of_three_words() {
+        const TPL: &str = "L={{PROBE_LEVEL}} A={{PROBE_ASK}}";
+        let render = |level, ask| render_install_script(TPL, "https://h", "p", "main", "", ProbeChoice { level, ask });
+        assert_eq!(render(None, false).unwrap(), "L='' A=0");
+        assert_eq!(render(Some("standard"), true).unwrap(), "L='standard' A=1");
+        for bad in ["", "Full", "quick ", "full';id;'", "$(id)"] {
+            assert!(render(Some(bad), false).is_err(), "{bad:?}");
+        }
+    }
+
+    /// The switch is off unless the server is told otherwise.
+    #[tokio::test]
+    async fn the_installer_does_not_ask_by_default() {
+        let (status, script) = get_install("/install/p?probe=full", "localhost:8090").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(script.contains("PROBE_LEVEL='full'\nPROBE_ASK=0\n"), "{script}");
+        assert_eq!(get_install("/install/p?probe=max", "localhost:8090").await.0, StatusCode::BAD_REQUEST);
     }
 }
