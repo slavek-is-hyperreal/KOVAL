@@ -1,0 +1,9 @@
+{
+  "format": "automagicon",
+  "version": 0,
+  "description": "Stage 5B, float512: FP16 fused multiply-add, femms.",
+  "rules": [
+    {"id": "float512.fma-half", "layer": "ir", "match": {"exact": ["llvm.fma.half"]}, "requires": "avx512fp16", "action": "lower", "replace": {"function": "lowerF512FmaHalf"}, "oracle": ["float512/fmahalf"], "note": "llvm.fma and llvm.fmuladd on half, in functions compiled for AVX512-FP16: with FMA alone the backend would round twice."},
+    {"id": "float512.femms", "layer": "ir", "match": {"exact": ["llvm.x86.mmx.femms"]}, "llvm": {"max": 18}, "requires": "3dnow", "action": "lower", "replace": {"function": "lowerF512Femms"}, "oracle": ["float512"]}
+  ]
+}

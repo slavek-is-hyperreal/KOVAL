@@ -30,7 +30,7 @@ SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
 LAYERS_DONE = ("ir", "link")
 REWRITES = ("lower", "opt-in")
 # Rules for instructions, not intrinsics: their names and how they appear in IR text.
-INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b"}
+INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b", "llvm.fma.half": r"call [^\n]*@llvm\.(fma|fmuladd)\.(v\d+)?f16\("}
 
 # ---- what a rule may name ------------------------------------------------------
 # Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
@@ -43,7 +43,8 @@ PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 
   lowerRound lowerRoundScalar lowerRoundGeneric lowerFpExtHalf lowerFpTruncHalf lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
   lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
   lowerPternlog lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
-  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop""".split()
+  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop
+  lowerF512FmaHalf lowerF512Femms""".split()
 FUNCTIONS = {f: {} for f in PLAIN}
 FUNCTIONS.update({
     "lowerPack": {"saturation": UNSIGNED},
@@ -390,8 +391,12 @@ def generate(rules, major):
 def test_names(script):
     """Test groups of run-tests.sh ('bmi') and their equivalence tests ('bmi/tbm32')."""
     names, group = set(), None
-    with open(script, encoding="utf-8") as f:
-        for line in f:
+    groups = os.path.join(os.path.dirname(os.path.abspath(script)), "groups")
+    scripts = [script] + sorted(os.path.join(groups, n) for n in (os.listdir(groups) if os.path.isdir(groups) else [])
+                                if n.endswith(".sh") and not n.endswith("-mutation.sh"))
+    for path in scripts:
+        with open(path, encoding="utf-8") as f:
+          for line in f:
             m = re.match(r"run_(\w+)\(\) \{", line)
             if m:
                 group = m.group(1)
