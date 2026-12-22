@@ -63,7 +63,7 @@ FUNCTIONS.update({
     "lowerAesRound": {"round": {"enc": "0", "enclast": "1", "dec": "2", "declast": "3"}},
     # lib/lower/sse3avx.inc
     "lowerAddSub": {}, "lowerLddqu": {}, "lowerDp256": {}, "lowerMovmskFp": {}, "lowerPermilVar": {},
-    "lowerAvxMaskLoad": {}, "lowerAvxMaskStore": {},
+    "lowerAvxMaskLoad": {}, "lowerAvxMaskStore": {}, "lowerAvxBlendv": {},
     "lowerHorizFp": {"op": {"add": "false", "sub": "true"}},
     "lowerRcpHalves": {"op": {"rcp": "false", "rsqrt": "true"}},
     "lowerCvt256": {"op": {"pd2ps": "Cvt256::PdPs", "pd2dq": "Cvt256::PdDq", "tpd2dq": "Cvt256::TPdDq",

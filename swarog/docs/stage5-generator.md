@@ -270,25 +270,11 @@ The `imms` of a catalogue are the values clang accepts with warnings off, which 
 instruction: `_mm_round_ps` has 16, `_mm_cmp_ps` has 256 although 0..31 are meaningful. The variant numbers in
 `tested-llvm<N>.json` index these lists.
 
-## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64 (LLVM 18)
+## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64
 
-The same lists on both rungs; each is "no lowering exists". By the feature an intrinsic requires:
-
-- **SSE3**, 9 of 12: `_mm_addsub_pd`, `_mm_addsub_ps`, `_mm_hadd_pd`, `_mm_hadd_ps`, `_mm_hsub_pd`, `_mm_hsub_ps`,
-  `_mm_lddqu_si128`, `_mm_monitor`, `_mm_mwait`.
-- **SSSE3**, 15 of 31, all on the 64-bit MMX registers: `_mm_abs_pi8/16/32`, `_mm_hadd_pi16/32`, `_mm_hadds_pi16`,
-  `_mm_hsub_pi16/32`, `_mm_hsubs_pi16`, `_mm_maddubs_pi16`, `_mm_mulhrs_pi16`, `_mm_shuffle_pi8`,
-  `_mm_sign_pi8/16/32`. Also `_mm_alignr_pi8` (MMX and SSSE3).
-- **AVX**, 47 of 191:
-  - `_mm256_addsub_pd/ps`, `_mm256_hadd_pd/ps`, `_mm256_hsub_pd/ps`;
-  - `_mm256_blendv_pd/ps`, `_mm256_dp_ps`, `_mm256_lddqu_si256`;
-  - `_mm256_cvtpd_epi32`, `_mm256_cvtpd_ps`, `_mm256_cvttpd_epi32`, `_mm256_cvttps_epi32`;
-  - `_mm_maskload_pd/ps`, `_mm256_maskload_pd/ps`, `_mm_maskstore_pd/ps`, `_mm256_maskstore_pd/ps`;
-  - `_mm256_movemask_pd/ps`, `_mm_permutevar_pd/ps`, `_mm256_permutevar_pd/ps`;
-  - `_mm256_rcp_ps`, `_mm256_rsqrt_ps`;
-  - `_mm_testc_pd/ps`, `_mm_testz_pd/ps`, `_mm_testnzc_pd/ps` and their `_mm256_` forms, and
-    `_mm256_testc_si256`, `_mm256_testz_si256`, `_mm256_testnzc_si256`;
-  - `_mm256_zeroall`, `_mm256_zeroupper`.
+Stage 5B lowered the SSE3, SSSE3 (MMX registers) and AVX intrinsics listed here by stage 5A
+([stage5b-sse3avx.md](stage5b-sse3avx.md)). Left refused: `_mm_monitor` and `_mm_mwait`
+(normally privileged, no user-space equivalent).
 
 "Requires" is the feature clang asks for. Intrinsics of these instruction sets that clang writes as generic IR need
 no rule and are not in the lists.

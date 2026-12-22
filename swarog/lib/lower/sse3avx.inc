@@ -10,7 +10,11 @@ static cl::opt<int> OptDbgAvxMut(
     cl::desc("100: hadd takes the NaN of the odd element; 101: addsub parity swapped; 102: maskload reads the "
              "whole vector; 103: maskstore rewrites the whole vector; 104: vpermilpd selects with bit 0; 105: "
              "256-bit testnzc joins the two halves' answers; 106: vtestps looks at all bits; 107: cvttpd2dq "
-             "rounds by MXCSR; 108: pshufb mm ignores index bit 7; 109: dpps ymm sums every lane low pair first"));
+             "rounds by MXCSR; 108: pshufb mm ignores index bit 7; 109: dpps ymm sums every lane low pair first; "
+             "110: blendv takes any non-zero mask element; 111: movmskps/pd counts non-zero elements; 112: lddqu "
+             "needs an aligned address; 113: rcp ymm is the exact quotient; 114: rsqrt ymm uses the low half "
+             "twice; 115: abs mm saturates; 116: sign mm keeps a for a zero control; 117: pmaddubsw mm takes both "
+             "operands as signed; 118: pmulhrsw mm does not round; 119: palignr mm swaps the operands"));
 
 SmallVector<int, 32> seqMask(unsigned From, unsigned N) {
   SmallVector<int, 32> M;
@@ -104,7 +108,10 @@ Value *lowerAddSub(Ctx &X) {
 }
 
 // lddqu reads like any unaligned load (it may read an aligned superset, never a fault more).
-Value *lowerLddqu(Ctx &X) { return X.B.CreateAlignedLoad(X.CI.getType(), X.arg(0), Align(1)); }
+Value *lowerLddqu(Ctx &X) {
+  Align A(OptDbgAvxMut == 112 ? X.CI.getType()->getPrimitiveSizeInBits() / 8 : 1);
+  return X.B.CreateAlignedLoad(X.CI.getType(), X.arg(0), A);
+}
 
 // ---- AVX ------------------------------------------------------------------------------------
 // The approximations are those of the 128-bit instruction of the target CPU, lane by lane.
@@ -113,7 +120,13 @@ Value *lowerRcpHalves(Ctx &X, bool Sqrt) {
     X.Err = "the lowering of the 256-bit approximation needs SSE on the target";
     return nullptr;
   }
-  return onHalves(X, Sqrt ? Intrinsic::x86_sse_rsqrt_ps : Intrinsic::x86_sse_rcp_ps, {X.arg(0)});
+  Intrinsic::ID ID = Sqrt ? Intrinsic::x86_sse_rsqrt_ps : Intrinsic::x86_sse_rcp_ps;
+  Value *A = X.arg(0);
+  if (OptDbgAvxMut == 113 && !Sqrt)
+    return X.B.CreateFDiv(ConstantFP::get(A->getType(), 1.0), A);
+  if (OptDbgAvxMut == 114 && Sqrt)
+    A = joinVecs(X.B, halfOf(X.B, A, false), halfOf(X.B, A, false));
+  return onHalves(X, ID, {A});
 }
 
 // dpps ymm: per 128-bit lane, products a*b of the elements in imm[7:4] (else +0.0), pair sums
@@ -181,7 +194,19 @@ Value *signBits(IRBuilder<> &B, Value *V) {
 
 Value *lowerMovmskFp(Ctx &X) {
   IRBuilder<> &B = X.B;
-  return B.CreateZExt(signBits(B, asInts(B, X.arg(0))), B.getInt32Ty());
+  Value *V = asInts(B, X.arg(0));
+  if (OptDbgAvxMut == 111)
+    V = B.CreateSExt(B.CreateICmpNE(V, Constant::getNullValue(V->getType())), V->getType());
+  return B.CreateZExt(signBits(B, V), B.getInt32Ty());
+}
+
+// vblendvps/pd ymm: the sign bit of each mask element picks b, else a.
+Value *lowerAvxBlendv(Ctx &X) {
+  if (OptDbgAvxMut != 110)
+    return lowerBlendvFp(X);
+  IRBuilder<> &B = X.B;
+  Value *M = asInts(B, X.arg(2));
+  return B.CreateSelect(B.CreateICmpNE(M, Constant::getNullValue(M->getType())), X.arg(1), X.arg(0));
 }
 
 // vtestps/pd (sign bits only) and ptest ymm: z = (a & b) == 0, c = (~a & b) == 0,
@@ -279,8 +304,12 @@ Value *lowerMmx(Ctx &X, Mmx Op) {
   auto Arg = [&](unsigned I) { return B.CreateBitCast(X.arg(I), VT); };
   auto Done = [&](Value *V) { return B.CreateBitCast(V, X.CI.getType()); };
   Value *A = Arg(0);
-  if (Op == Mmx::Abs)
-    return Done(B.CreateBinaryIntrinsic(Intrinsic::abs, A, B.getFalse()));
+  if (Op == Mmx::Abs) {
+    Value *R = B.CreateBinaryIntrinsic(Intrinsic::abs, A, B.getFalse());
+    if (OptDbgAvxMut == 115) // the most negative value has no positive: the instruction wraps
+      R = B.CreateBinaryIntrinsic(Intrinsic::umin, R, ConstantInt::get(VT, APInt::getSignedMaxValue(W)));
+    return Done(R);
+  }
   Value *Bv = Arg(1), *Z = Constant::getNullValue(VT);
   switch (Op) {
   case Mmx::Add:
@@ -301,19 +330,20 @@ Value *lowerMmx(Ctx &X, Mmx Op) {
   }
   case Mmx::MaddUbSw: {
     Type *I16 = vty(B.getInt16Ty(), 8);
-    Value *P = B.CreateMul(B.CreateZExt(A, I16), B.CreateSExt(Bv, I16));
+    Value *Ea = OptDbgAvxMut == 117 ? B.CreateSExt(A, I16) : B.CreateZExt(A, I16);
+    Value *P = B.CreateMul(Ea, B.CreateSExt(Bv, I16));
     auto [Ev, Od] = pairSplit(B, P);
     return Done(B.CreateBinaryIntrinsic(Intrinsic::sadd_sat, Ev, Od));
   }
   case Mmx::MulHrSw: {
     Type *I32 = vty(B.getInt32Ty(), 4);
     Value *P = B.CreateMul(B.CreateSExt(A, I32), B.CreateSExt(Bv, I32));
-    P = B.CreateAdd(B.CreateAShr(P, ConstantInt::get(I32, 14)), ConstantInt::get(I32, 1));
+    P = B.CreateAdd(B.CreateAShr(P, ConstantInt::get(I32, 14)), ConstantInt::get(I32, OptDbgAvxMut == 118 ? 0 : 1));
     return Done(B.CreateTrunc(B.CreateAShr(P, ConstantInt::get(I32, 1)), VT));
   }
   case Mmx::Sign: {
     Value *R = B.CreateSelect(B.CreateICmpSLT(Bv, Z), B.CreateSub(Z, A), A);
-    return Done(B.CreateSelect(B.CreateICmpEQ(Bv, Z), Z, R));
+    return Done(B.CreateSelect(B.CreateICmpEQ(Bv, Z), OptDbgAvxMut == 116 ? A : Z, R));
   }
   case Mmx::Shuf: {
     // the 128-bit shuffle of (a, a): index bits 2:0 select, bit 7 zeroes, the rest is ignored
@@ -328,7 +358,7 @@ Value *lowerMmx(Ctx &X, Mmx Op) {
     if (!constImm(X, 2, "palignr", Imm))
       return nullptr;
     // the low 8 bytes of (a:b) shifted right by imm bytes; zeros come in from above
-    Value *Cat = shuf(B, Bv, A, seqMask(0, 16));
+    Value *Cat = OptDbgAvxMut == 119 ? shuf(B, A, Bv, seqMask(0, 16)) : shuf(B, Bv, A, seqMask(0, 16));
     SmallVector<int, 8> M;
     for (unsigned I = 0; I < 8; ++I)
       M.push_back(std::min<uint64_t>(I + (Imm & 0xff), 16));

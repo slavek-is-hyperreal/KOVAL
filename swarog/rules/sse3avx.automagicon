@@ -76,7 +76,7 @@
       "match": {"exact": ["llvm.x86.avx.blendv.ps.256", "llvm.x86.avx.blendv.pd.256"]},
       "requires": "avx",
       "action": "lower",
-      "replace": {"function": "lowerBlendvFp"},
+      "replace": {"function": "lowerAvxBlendv"},
       "oracle": ["sse3avx/ops"] },
     { "id": "avx.dpps",
       "layer": "ir",

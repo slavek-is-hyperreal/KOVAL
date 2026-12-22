@@ -1,7 +1,8 @@
 # Stage 5B, package sse3avx: SSE3, SSSE3 (MMX registers) and AVX
 
 Rules: `rules/sse3avx.automagicon`. Code: `lib/lower/sse3avx.inc`. Tests: `test/groups/sse3avx.sh`,
-`test/sse3avx_*`, mutations 100 to 109.
+`test/sse3avx_*`, mutations 100 to 119 (one or more per
+algorithm).
 
 A program using these runs on a Pentium M (32-bit, SSE2), any x86-64 and Core 2.
 
