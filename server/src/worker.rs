@@ -200,6 +200,7 @@ fn run_job(
         run_project_toolchain: true,
     };
     let crate::planning::Plan {
+        target,
         resolved_sha,
         submodules,
         source_date_epoch,
@@ -225,6 +226,8 @@ fn run_job(
         Ok(p) => p,
         Err(e) => return fail_job(e.message()),
     };
+    // Everything below builds, records and signs for the effective target.
+    let job = Job { target, ..job.clone() };
     // With `run_project_toolchain` the plan always has them.
     let (Some(tool_versions), Some(cache_key)) = (tool_versions, cache_key) else {
         return fail_job("internal error: the job plan has no cache key");
@@ -349,8 +352,9 @@ fn run_job(
             ext_link: ext_link.as_ref(),
         };
         match build_in_vm(&vm_cfg, &vm) {
-            Ok((p, meta, tt, ext)) => {
-                build_metadata = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
+            Ok((p, meta, tt, ext, needs)) => {
+                let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
+                build_metadata = with_c_target(doc, needs.as_ref());
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -435,6 +439,17 @@ fn metadata_json(
     if let Some(x) = ext_link {
         doc["swarog_ext"] = serde_json::json!({ "link": x });
     }
+    Some(doc.to_string())
+}
+
+/// Adds `c_target`, what a 32-bit result needs from the system it runs on
+/// (the installer reads `glibc_required`), to the build metadata.
+fn with_c_target(doc: Option<String>, needs: Option<&crate::ctarget::Requirements>) -> Option<String> {
+    let Some(needs) = needs else { return doc };
+    let mut doc: serde_json::Value = doc
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
+    doc["c_target"] = serde_json::json!(needs);
     Some(doc.to_string())
 }
 
@@ -540,7 +555,13 @@ struct VmJob<'a> {
 /// A packaged VM build: the archive, the SWARog metadata (x86 targets), the
 /// time-travel report (with `[time_travel]`) and the SWARog Ext record (with
 /// link rules).
-type VmBuilt = (PathBuf, Option<crate::swarog::Metadata>, Option<crate::timetravel::Report>, Option<crate::extlink::Report>);
+type VmBuilt = (
+    PathBuf,
+    Option<crate::swarog::Metadata>,
+    Option<crate::timetravel::Report>,
+    Option<crate::extlink::Report>,
+    Option<crate::ctarget::Requirements>,
+);
 
 /// The SWARog Ext record of a successful VM run; `Err` fails the job
 /// (`KV-B0009`/`KV-B0010`, see `extlink`).
@@ -676,7 +697,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             let built = run(&v.job.id, false)?;
             let r = time_travel_report(v, &built.out_dir).and_then(|tt| {
                 let ext = ext_link_report(v, &built.out_dir)?;
-                package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext))
+                package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext, built.needs.clone()))
             });
             built.cleanup();
             return r;
@@ -688,7 +709,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         applied: false,
         decision: String::new(),
         plugin: plan.plugin.clone(),
-        target_cpu: "x86-64".to_string(),
+        target_cpu: plan.target_cpu.to_string(),
         target_features: plan.features.clone(),
         scan: Vec::new(),
         scan_without_swarog: None,
@@ -751,8 +772,8 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 chosen.cleanup();
                 return Err(format!(
                     "{}: the binaries built with SWARog still contain instructions the target CPU cannot execute \
-                     (inline assembly, .S files or prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}",
-                    swarog::CODE_ISA, text
+                     (inline assembly, .S files or prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
+                    swarog::CODE_ISA, text, note_32_bit(plan)
                 ));
             }
             meta.warnings.push(format!("instructions outside the target remain after SWARog:\n{}", text));
@@ -871,8 +892,8 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 if fails {
                     chosen.cleanup();
                     return Err(format!(
-                        "{}: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that ({}):\n{}",
-                        swarog::CODE_ISA, why, text
+                        "{}: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that ({}):\n{}{}",
+                        swarog::CODE_ISA, why, text, note_32_bit(plan)
                     ));
                 }
                 meta.decision = format!("auto: instructions outside the target, SWARog not applied: {}", why);
@@ -930,8 +951,18 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         }
         package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt, ext))
     })();
+    let needs = chosen.needs.clone();
     chosen.cleanup();
-    result.map(|(p, tt, ext)| (p, Some(meta), tt, ext))
+    result.map(|(p, tt, ext)| (p, Some(meta), tt, ext, needs))
+}
+
+/// What a 32-bit build's error about instructions outside the target adds.
+fn note_32_bit(plan: &crate::swarog::Plan) -> String {
+    if plan.target_cpu == "x86-64" {
+        String::new()
+    } else {
+        format!("\n{}", crate::ctarget::NOTE_32_BIT)
+    }
 }
 
 /// Appends `warnings` to the live view and the stored job log.
@@ -959,6 +990,8 @@ fn log_warnings<'a>(v: &VmJob, warnings: impl Iterator<Item = &'a String>) {
 struct VmRun {
     out_dir: PathBuf,
     work: PathBuf,
+    /// What the binaries of a 32-bit build need (`ctarget::check_outputs`).
+    needs: Option<crate::ctarget::Requirements>,
 }
 
 impl VmRun {
@@ -1005,6 +1038,7 @@ fn run_c_in_vm(
         flags.cflags.extend(c);
         flags.ldflags.extend(l);
     }
+    let target = crate::ctarget::get(v.job.target.as_deref())?;
     let mut env = v.build_config.env.clone();
     add_hardware_json(v, &mut env, &mut meta_files)?;
     let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
@@ -1020,6 +1054,7 @@ fn run_c_in_vm(
             env.insert(k, val);
         }
     }
+    env.extend(target.guest_env(&v.job.hardware));
     env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
     // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
     // configure step only, as separate words.
@@ -1046,7 +1081,15 @@ fn run_c_in_vm(
             ext_link: v.ext_link,
         },
     );
-    finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")
+    let mut run = finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")?;
+    match crate::ctarget::check_outputs(target, &run.out_dir) {
+        Ok(needs) => run.needs = needs,
+        Err(e) => {
+            run.cleanup();
+            return Err(e);
+        }
+    }
+    Ok(run)
 }
 
 /// The arguments of the build tools for `guest-build-c.sh`: those of the
@@ -1124,7 +1167,7 @@ fn finish_vm_run(
             truncate_stderr(&res.guest_log)
         ));
     }
-    Ok(VmRun { out_dir: res.out_dir, work })
+    Ok(VmRun { out_dir: res.out_dir, work, needs: None })
 }
 
 /// Packs the validated guest outputs into a tar.gz: the files that were
@@ -1825,6 +1868,8 @@ mod tests {
             binary: None, package: None, target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None, options: Default::default(),
         };
         let plan = Plan {
+            target_cpu: "x86-64",
+            compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
             first_with_swarog: false,
@@ -2679,7 +2724,7 @@ fn main() {
                 assert!(log.contains("time does not fit in int32_t"), "{}", log);
                 continue;
             }
-            let (out, meta, tt, _) = res.expect("sandboxed build");
+            let (out, meta, tt, ..) = res.expect("sandboxed build");
             let report = tt.expect("time-travel report");
             eprintln!("[{}] report: {}", name, serde_json::to_string(&report).unwrap());
             assert_eq!(report.verdict, want, "{:?}", report);
@@ -2825,7 +2870,7 @@ fn main() {
                 _ => {}
             }
             assert!(log.contains("-o xlcheck"), "make's own command line is in the log: {}", log);
-            let (out, _, _, ext) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
+            let (out, _, _, ext, _) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
             let report = ext.expect("SWARog Ext record");
             eprintln!("[{}] record: {}", name, serde_json::to_string(&report).unwrap());
             // The returned program: extracted and analysed again here, and run.
@@ -2988,7 +3033,7 @@ fn main() {
                 assert!(e.contains("vp") && e.contains("CC"), "{}", e);
                 continue;
             }
-            let (out, meta, _, _) = res.expect("sandboxed build");
+            let (out, meta, ..) = res.expect("sandboxed build");
             let x = root.join(format!("x-{}", name));
             std::fs::create_dir_all(&x).unwrap();
             Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();
@@ -3097,9 +3142,9 @@ fn main() {
             let work = root.join(format!("work{}", runs.get()));
             std::fs::create_dir_all(work.join("out")).unwrap();
             std::fs::copy(from, work.join("out/prog")).unwrap();
-            Ok(VmRun { out_dir: work.join("out"), work })
+            Ok(VmRun { out_dir: work.join("out"), work, needs: None })
         });
-        let res = res.map(|(_, meta, _, _)| meta.expect("metadata"));
+        let res = res.map(|(_, meta, ..)| meta.expect("metadata"));
         if let Ok(m) = &res {
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
             assert_eq!(log.contains("[koval: warning: [[swarog.exception]] is deprecated"), !m.policy.exceptions.is_empty(), "{}", log);
@@ -3165,9 +3210,9 @@ fn main() {
             }
             std::fs::copy(src.join("liba.a"), work.join("out/lib/liba.a")).unwrap();
             std::fs::write(work.join("out/.koval-links"), "lib/liblink.a\0liba.a\0").unwrap();
-            Ok(VmRun { out_dir: work.join("out"), work })
+            Ok(VmRun { out_dir: work.join("out"), work, needs: None })
         });
-        let res = res.map(|(archive, meta, _, _)| {
+        let res = res.map(|(archive, meta, ..)| {
             let o = std::process::Command::new("tar").arg("-tzf").arg(archive).output().unwrap();
             let list = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
             (meta.unwrap(), list, std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default())
@@ -3425,7 +3470,7 @@ fn main() {
                 assert!(e.contains(want), "{}", e);
                 continue;
             }
-            let (out, meta, _, _) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
+            let (out, meta, ..) = res.unwrap_or_else(|e| panic!("{}: {}", name, e));
             let x = root.join(format!("x-{}", name));
             std::fs::create_dir_all(&x).unwrap();
             Command::new("tar").args(["-xzf"]).arg(&out).arg("-C").arg(&x).status().unwrap();

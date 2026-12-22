@@ -18,6 +18,11 @@
 # the libraries, headers and pkg-config files of the install tree under their
 # paths below usr/. The disk carries no links back, so library links are listed
 # in $OUT/.koval-links and the host checks and makes them.
+# With KOVAL_C_TARGET=i686-unknown-linux-gnu the build is 32-bit: the image's
+# wrappers (/usr/lib/koval/i686/bin, first on PATH, so also a hard-coded "gcc"
+# is 32-bit) compile against a Debian 12 i386 sysroot, the build tools run
+# under "setarch i686" (uname -m), and pkg-config sees 32-bit files only. The
+# wrappers add KOVAL_CC_FLAGS in front of the project's own flags.
 # With KOVAL_SWAROG=1 (set by the host, never by koval.toml) CC/CXX are the
 # image's SWARog wrappers; the pass writes one JSON report per module, and
 # the reports are returned in $OUT/.koval-swarog/ (not part of the artifact;
@@ -49,8 +54,23 @@ PREFIX=/usr
 export CC=${CC:-gcc} CXX=${CXX:-g++}
 JOBS=$(nproc)
 mkdir -p "$BUILD" "$STAGE"
+# Put in front of every build tool that looks at the machine.
+ARCH_RUN=()
+CMAKE_TARGET=()
+if [ "${KOVAL_C_TARGET:-}" = i686-unknown-linux-gnu ]; then
+    I686=/usr/lib/koval/i686
+    for w in "$I686/bin/gcc" "$I686/toolchain.cmake" "$I686/sysroot/usr/include/stdio.h"; do
+        [ -e "$w" ] || { echo "koval: this build image has no 32-bit toolchain ($w is missing); rebuild it with deploy/images/build-c-image.sh" >&2; exit 4; }
+    done
+    export PATH="$I686/bin:$PATH"
+    export PKG_CONFIG_LIBDIR="$I686/sysroot/usr/lib/i386-linux-gnu/pkgconfig:$I686/sysroot/usr/share/pkgconfig"
+    ARCH_RUN=(setarch i686)
+    CMAKE_TARGET=("-DCMAKE_TOOLCHAIN_FILE=$I686/toolchain.cmake")
+    echo "koval: 32-bit build for $KOVAL_C_TARGET; compiler flags added to every call: ${KOVAL_CC_FLAGS:-}"
+    trap 'rc=$?; [ "$rc" = 0 ] || echo "koval: this was a 32-bit (i686) build: x86-64 assembly, -m64 and 64-bit-only code cannot be built for it" >&2' EXIT
+fi
 if [ "${KOVAL_SWAROG:-}" = 1 ]; then
-    for w in /usr/lib/koval/swarog/bin/cc /usr/lib/koval/swarog/bin/c++ /usr/lib/koval/swarog/SWARogLower-llvm19.so; do
+    for w in "$CC" "$CXX" /usr/lib/koval/swarog/SWARogLower-llvm19.so; do
         [ -e "$w" ] || { echo "swarog: $w is missing from the build image" >&2; exit 4; }
     done
     export SWAROG_REPORT=/run/in/swarog-report
@@ -67,18 +87,18 @@ cmake)
     # as separate words and never contain CMAKE_* variables.
     # Libraries go to <prefix>/lib (not Debian's multiarch directory), and
     # installed programs look for their own libraries next to themselves.
-    cmake -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
         -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib;$ORIGIN/lib' "${CONFIG[@]}"
-    cmake --build "$BUILD" --parallel "$JOBS"
-    DESTDIR="$STAGE" cmake --install "$BUILD"
+    "${ARCH_RUN[@]}" cmake --build "$BUILD" --parallel "$JOBS"
+    DESTDIR="$STAGE" "${ARCH_RUN[@]}" cmake --install "$BUILD"
     ;;
 autotools)
     # The configure script is untrusted code; the prefix and the build
     # directory are ours, not the project's.
     cd "$BUILD"
-    "$SRC/configure" --prefix="$PREFIX" "${CONFIG[@]}"
-    make -j "$JOBS" "${VARS[@]}" "${GOALS[@]}"
-    make install DESTDIR="$STAGE" "${VARS[@]}"
+    "${ARCH_RUN[@]}" "$SRC/configure" --prefix="$PREFIX" "${CONFIG[@]}"
+    "${ARCH_RUN[@]}" make -j "$JOBS" "${VARS[@]}" "${GOALS[@]}"
+    "${ARCH_RUN[@]}" make install DESTDIR="$STAGE" "${VARS[@]}"
     ;;
 make)
     # Plain Makefiles build in the (disposable) source copy. In SWARog mode the
@@ -97,7 +117,7 @@ make)
         ldflags=${KOVAL_LDFLAGS//\$/\$\$}
         # Single quotes: the functions are make's, not the shell's.
         probe='koval-ldflags-probe: ; @: $(file >'$P'.origin,$(origin LDFLAGS))$(file >'$P'.flavor,$(flavor LDFLAGS))$(file >'$P'.value,$(value LDFLAGS))'
-        if env -u LDFLAGS make -s --no-print-directory "${MAKEVARS[@]}" --eval="$probe" koval-ldflags-probe >/dev/null && [ -f "$P".value ]; then
+        if env -u LDFLAGS "${ARCH_RUN[@]}" make -s --no-print-directory "${MAKEVARS[@]}" --eval="$probe" koval-ldflags-probe >/dev/null && [ -f "$P".value ]; then
             project=$(<"$P".value)
             project=${project//$'\n'/ }
             # A simple (:=) value is already expanded: keep its dollar signs.
@@ -109,9 +129,9 @@ make)
             echo "koval: warning: cannot read the Makefile's LDFLAGS; Koval's link flags are only in the environment"
         fi
     fi
-    make -j "$JOBS" "${MAKEVARS[@]}" "${GOALS[@]}"
-    if make -n install "${MAKEVARS[@]}" >/dev/null 2>&1; then
-        make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX" "${MAKEVARS[@]}"
+    "${ARCH_RUN[@]}" make -j "$JOBS" "${MAKEVARS[@]}" "${GOALS[@]}"
+    if "${ARCH_RUN[@]}" make -n install "${MAKEVARS[@]}" >/dev/null 2>&1; then
+        "${ARCH_RUN[@]}" make install DESTDIR="$STAGE" prefix="$PREFIX" PREFIX="$PREFIX" "${MAKEVARS[@]}"
     else
         # No install target: take executables the build just produced in the root.
         mkdir -p "$STAGE$PREFIX/bin"
@@ -178,7 +198,7 @@ needed() {
     local lib d
     while IFS= read -r lib; do
         case "$lib" in ''|*/*) continue ;; esac
-        for d in lib lib64 lib/x86_64-linux-gnu; do
+        for d in lib lib64 lib/x86_64-linux-gnu lib/i386-linux-gnu; do
             if [ -f "$tree/$d/$lib" ] && [ -z "${TAKEN[$d/$lib]:-}" ]; then
                 take "$d/$lib"
                 needed "$tree/$d/$lib"

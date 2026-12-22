@@ -53,7 +53,8 @@ enum Commands {
         /// Hardware profile of the target machine (JSON written by koval-probe). Without it the plan is for a machine with no known CPU features
         #[arg(long, value_name = "FILE")]
         profile: Option<String>,
-        /// Compilation target triple (default: the build host's architecture)
+        /// Compilation target triple. Default: the build host's; C/C++ builds take
+        /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
         #[arg(long)]
         target: Option<String>,
         /// Build only this binary

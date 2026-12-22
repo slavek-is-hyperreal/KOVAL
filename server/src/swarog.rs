@@ -51,7 +51,7 @@ const REPORT_MAX_FILES: usize = 20_000;
 const REPORT_MAX_FILE_BYTES: u64 = 4 << 20;
 const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
 /// Largest file the scanner reads.
-const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
+pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
 const SCAN_LIST_MAX: usize = 20;
 
@@ -520,6 +520,9 @@ pub struct Plan {
     /// The project sets `CC`/`CXX` itself; SWARog cannot be applied.
     pub compiler_overridden: Option<String>,
     pub plugin: Option<PluginIdentity>,
+    /// `-mcpu` of the pass, and the guest's compiler wrappers (`ctarget`).
+    pub target_cpu: &'static str,
+    pub compilers: (&'static str, &'static str),
 }
 
 impl Plan {
@@ -547,7 +550,7 @@ impl Plan {
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
-        if self.features.is_empty() {
+        if self.features.is_empty() && self.target_cpu == "x86-64" {
             return Err("the target is not x86 or the hardware profile has no x86 features".to_string());
         }
         Ok(())
@@ -558,8 +561,8 @@ impl Plan {
     /// script sets `RUSTC_WRAPPER`.)
     pub fn guest_env(&self) -> Vec<(String, String)> {
         let mut e = self.pass_env();
-        e.push(("CC".to_string(), GUEST_CC.to_string()));
-        e.push(("CXX".to_string(), GUEST_CXX.to_string()));
+        e.push(("CC".to_string(), self.compilers.0.to_string()));
+        e.push(("CXX".to_string(), self.compilers.1.to_string()));
         e
     }
 
@@ -568,7 +571,7 @@ impl Plan {
     pub fn pass_env(&self) -> Vec<(String, String)> {
         let mut e = vec![
             ("KOVAL_SWAROG".to_string(), "1".to_string()),
-            ("SWAROG_TARGET_CPU".to_string(), "x86-64".to_string()),
+            ("SWAROG_TARGET_CPU".to_string(), self.target_cpu.to_string()),
             ("SWAROG_TARGET_FEATURES".to_string(), features_env(&self.features)),
         ];
         if !self.policy.allow.is_empty() {
@@ -591,8 +594,13 @@ pub fn plan(
 ) -> Plan {
     let features = target_features(profile, target);
     let compiler_overridden = ["CC", "CXX"].iter().find(|k| env.contains_key(**k)).map(|k| k.to_string());
-    let x86 = !features.is_empty();
+    // A target the C table does not know (another Rust target) keeps the baseline.
+    let ct = crate::ctarget::get(target).unwrap_or(&crate::ctarget::C_TARGETS[0]);
+    // A 32-bit build is scanned also when the profile names nothing above its baseline.
+    let x86 = !features.is_empty() || ct.is_32_bit();
     Plan {
+        target_cpu: ct.swarog_cpu(profile),
+        compilers: ct.swarog_compilers(),
         scan: policy.enable != Enable::Off && x86,
         first_with_swarog: policy.enable == Enable::On,
         features,

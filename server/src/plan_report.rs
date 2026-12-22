@@ -347,6 +347,8 @@ mod tests {
             plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
         };
         let base = Plan {
+            target_cpu: "x86-64",
+            compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
             first_with_swarog: false,
