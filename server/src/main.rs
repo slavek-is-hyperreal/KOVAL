@@ -1290,6 +1290,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_build_options_validated_and_carried() {
+        let (app, conn_mutex, _queue, mut rx) = build_test_router();
+        let post = |extra: Value| {
+            let mut body: Value = serde_json::from_str(&build_payload_with("[]")).unwrap();
+            for (k, v) in extra.as_object().unwrap() {
+                body[k] = v.clone();
+            }
+            Request::builder()
+                .method("POST")
+                .uri("/build")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let bad = app.clone().oneshot(post(serde_json::json!({ "make_args": ["SHELL=/x"] }))).await.unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(rx.try_recv().is_err(), "an invalid request must not enqueue a job");
+
+        let good = serde_json::json!({
+            "configure_args": ["--enable-a"], "make_args": ["V=1"], "submodules": true,
+            "binaries": ["a"], "swarog": { "enable": true },
+        });
+        let res = app.clone().oneshot(post(good.clone())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        let job = rx.recv().await.expect("job queued");
+        let expected: schema::BuildOptions = serde_json::from_value(good).unwrap();
+        assert_eq!(job.options, expected);
+        let conn = conn_mutex.lock().unwrap();
+        assert_eq!(db::get_job_options(&conn, &job.id).unwrap(), expected);
+    }
+
+    #[tokio::test]
     async fn test_build_cmake_args_validated_and_carried() {
         let (app, conn_mutex, _queue, mut rx) = build_test_router();
         let post = |body: String| {

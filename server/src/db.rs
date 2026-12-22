@@ -1371,6 +1371,17 @@ mod tests {
     }
 
     #[test]
+    fn test_job_options_roundtrip() {
+        let conn = setup_mem_db();
+        let t = insert_token(&conn, "$2b$12$op", "OP", "2026-05-17T16:53:00Z").unwrap();
+        insert_job(&conn, "j1", t, "p", "r", &HardwareProfile::default(), "2026-05-17T16:53:00Z", "standard", None).unwrap();
+        assert!(get_job_options(&conn, "j1").unwrap().is_empty());
+        let options = schema::BuildOptions { make_args: vec!["A=1".into()], submodules: Some(false), ..Default::default() };
+        set_job_options(&conn, "j1", &options).unwrap();
+        assert_eq!(get_job_options(&conn, "j1").unwrap(), options);
+    }
+
+    #[test]
     fn test_job_cmake_args_roundtrip_and_migration() {
         let conn = setup_mem_db();
         let t = insert_token(&conn, "$2b$12$cm", "CM", "2026-05-17T16:53:00Z").unwrap();
@@ -1393,6 +1404,7 @@ mod tests {
         }
         let migrated = init_db(&path).unwrap();
         assert_eq!(get_job_cmake_args(&migrated, "none").unwrap(), None);
+        assert!(get_job_options(&migrated, "none").unwrap().is_empty());
         drop(migrated);
         std::fs::remove_dir_all(&dir).ok();
     }

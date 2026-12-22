@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Part of the cache key: bump when what is accepted changes.
-pub const POLICY_VERSION: u32 = 1;
+pub const POLICY_VERSION: u32 = 2;
 /// First argument of the server binary that runs one analysis.
 pub const SUBCOMMAND: &str = "__isa-guard";
 

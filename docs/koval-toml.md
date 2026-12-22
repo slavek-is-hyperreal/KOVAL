@@ -336,7 +336,8 @@ settings from the request body of `POST /build` (`api.md`):
 | `binary`, `binaries`, `package`, `target` | none | |
 
 Only `koval.toml` can turn the ISA check off, set `on_violation = "warn"` or add
-exceptions. Everything the request sets is part of the cache key and of the
+exceptions. `swarog.allow` of a request is not about checking: it selects
+weaker lowerings, and some of them change results (`fma-unfused` rounds twice). Everything the request sets is part of the cache key and of the
 signed provenance, and `koval plan` shows it with its source.
 
 ### Cache parameters of the target: `[cache] defines`

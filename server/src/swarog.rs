@@ -1274,6 +1274,29 @@ mod tests {
     }
 
     #[test]
+    fn a_request_only_adds_checking() {
+        let request = |enable: Option<schema::SwarogEnable>, allow: &[&str]| schema::SwarogRequest {
+            enable,
+            allow: (!allow.is_empty()).then(|| allow.iter().map(|s| s.to_string()).collect()),
+        };
+        let auto = || Some(schema::SwarogEnable::Mode("auto".to_string()));
+        for toml in ["[swarog]\nenable = false\n", "[swarog]\nenable = \"scan\"\n"] {
+            let mut p = parse_policy(toml).unwrap();
+            apply_request(&mut p, &request(auto(), &[])).unwrap();
+            assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error), "{}", toml);
+            let mut p = parse_policy(toml).unwrap();
+            assert!(apply_request(&mut p, &request(None, &["fma-unfused"])).unwrap_err().contains("needs SWARog"));
+        }
+        let mut p = parse_policy("[swarog]\nenable = true\n").unwrap();
+        apply_request(&mut p, &request(auto(), &["fma-unfused", "fma-unfused"])).unwrap();
+        assert_eq!((p.enable, p.allow), (Enable::On, vec!["fma-unfused".to_string()]));
+        // The project's own `warn` stays.
+        let mut p = parse_policy("[swarog]\non_violation = \"warn\"\n").unwrap();
+        apply_request(&mut p, &request(Some(schema::SwarogEnable::Bool(true)), &[])).unwrap();
+        assert_eq!((p.enable, p.on_violation), (Enable::On, OnViolation::Warn));
+    }
+
+    #[test]
     fn policy_defaults_and_values() {
         let p = parse_policy("").unwrap();
         assert_eq!(p, Policy::default());

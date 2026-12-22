@@ -76,6 +76,12 @@ enum Commands {
         /// Return these binaries (repeatable; not with --binary)
         #[arg(long = "bin", value_name = "NAME")]
         binaries: Vec<String>,
+        /// Always build with SWARog ("true") or rebuild when needed ("auto")
+        #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
+        swarog: Option<String>,
+        /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
+        #[arg(long = "swarog-allow", value_name = "KEY")]
+        swarog_allow: Vec<String>,
         /// Plan the instrumented build of PGO
         #[arg(long)]
         pgo_instrument: bool,
@@ -269,6 +275,15 @@ fn resolve_issuer(config: &mut Config, use_: Use, accept_new: bool) -> Result<Op
         None => Ok(None),
     };
     issuer::resolve(env.as_deref(), &snapshot, use_, accept_new, &mut discover)
+}
+
+/// The `swarog` member of a request, when a flag asks for one.
+fn swarog_request(enable: Option<String>, allow: Vec<String>) -> Option<schema::SwarogRequest> {
+    if enable.is_none() && allow.is_empty() {
+        return None;
+    }
+    let enable = enable.map(|e| if e == "true" { schema::SwarogEnable::Bool(true) } else { schema::SwarogEnable::Mode(e) });
+    Some(schema::SwarogRequest { enable, allow: (!allow.is_empty()).then_some(allow) })
 }
 
 /// Token source that reports a configuration problem instead of being skipped.
@@ -690,7 +705,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, pgo_instrument } => {
+        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, swarog, swarog_allow, pgo_instrument } => {
             let hardware = match &profile {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
@@ -704,7 +719,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 target,
                 pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
                 cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
-                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: None },
+                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: swarog_request(swarog, swarog_allow) },
             };
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(|e| {

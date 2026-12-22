@@ -144,7 +144,7 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
         out.push_str("  none\n");
     }
     for f in &plan.flags {
-        out.push_str(&format!("  {:<10}{}\n            {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
+        out.push_str(&format!("  {:<15}{}\n                 {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
     }
     for w in &plan.warnings {
         out.push_str(&format!("{} {}\n", p.yellow("warning:"), printable(w)));
