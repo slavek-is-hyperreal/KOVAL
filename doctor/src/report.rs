@@ -121,6 +121,7 @@ pub struct Summary {
     /// Needs-action instructions per SWARog class.
     pub needs_action_by_class: BTreeMap<String, u64>,
     pub tzcnt_on_non_bmi: u64,
+    pub prefetchw_as_hint: u64,
     pub unresolved_libraries: usize,
     /// Files that could not be analysed, or only in part: finding nothing in
     /// them does not mean there is nothing.
@@ -273,6 +274,7 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         s.unguarded += a.counts.unguarded;
         s.unknown += a.counts.unknown;
         s.tzcnt_on_non_bmi += a.tzcnt_on_non_bmi;
+        s.prefetchw_as_hint += a.prefetchw_as_hint;
         if a.outside > 0 {
             s.files_with_findings += 1;
         }
@@ -601,6 +603,13 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 o,
                 "  note: {} tzcnt encodings (rep bsf on this target, not counted)",
                 a.tzcnt_on_non_bmi
+            );
+        }
+        if a.prefetchw_as_hint > 0 {
+            let _ = writeln!(
+                o,
+                "  note: {} prefetchw instructions (a hint, accepted in 64-bit code, not counted)",
+                a.prefetchw_as_hint
             );
         }
         for p in &a.not_analysed {

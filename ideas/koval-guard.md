@@ -25,11 +25,13 @@ that were not.
   judged, so it can only make the policy stricter. Exceptions belong to the person who builds
   (request, CLI, panel) or to the administrator.
 - **Order of strictness:** the administrator sets a floor, the user and the project may go above it.
-- **An old database is not a clean result.** Every verdict has the date of the database. Under
+- **An old database is not good news.** Every verdict has the date of the database. Under
   `deny`, a database older than the limit (default 3 days) stops the build.
 - **Cache hits are judged again** with today's database. The verdict is not part of the cache key.
-- **An exception** names one advisory and one package, has a reason and an end date, and is recorded
-  in the provenance.
+- **An exception** names one advisory and one package version in one program, has a reason and an end
+  date at most 90 days ahead, and is recorded in the provenance. The person who builds may grant it for
+  their own programs; under an administrator's `deny` only the administrator may. A malicious package can
+  never be allowed, by anybody.
 - **Text from advisories is untrusted input** in the panel, the CLI and logs, as project names are.
 
 ## Policy
@@ -40,6 +42,8 @@ that were not.
 | `warn` (default) | builds, warning with the fixed version | builds, warning |
 | `deny` | refused, with the fixed version | builds only with an exception |
 
+A verdict is never worded "clean", "safe" or "secure": it says what was identified and compared.
+
 Withdrawn advisories are ignored. Notices such as "unmaintained" only ever warn. A package that a
 database lists as malicious is refused under `warn` too.
 
@@ -49,7 +53,7 @@ database lists as malicious is refused under `warn` too.
 |---|---|---|
 | Rust crates | `Cargo.lock`: name, version, checksum | exact, but it also lists packages this build does not use (other systems, optional features); those are marked, when the resolved graph shows it |
 | Git submodules, and the project itself | commit, against the commit ranges in OSV | good where OSV has ranges |
-| C and C++ code copied into a repository | file hashes or version macros | poor: reported as "not identified", never as clean |
+| C and C++ code copied into a repository | file hashes or version macros | poor: reported as "not identified", never as free of known problems |
 | Packages of the guest image (libc, compiler runtime) that end up in the program | the image's package list against the Debian data | stage G3 |
 
 ## Data
@@ -67,13 +71,14 @@ the rights of a build. A failed update keeps the old copy with its date.
   the job, the provenance and the log; an error code of its own; `koval plan` shows the verdict without
   building; `POST /build` takes the policy and exceptions.
 - CLI: `koval guard check <project>`, `koval guard status` (age of the database), `--json`.
-- Panel: a **Guard** column in the build list (clean, warning, refused, not checked); in one build the
+- Panel: a **Guard** column in the build list (found, allowed, none known, parts unknown, refused, not checked; words in [panel-ux.md](panel-ux.md)); in one build the
   list of findings with package, version, fixed version, advisory and date of the database; an
   **Allow until** form (reason and date required).
 
 **G2: watching what was built.**
-- After every database update all stored builds are compared again. New findings become alerts, once
-  per build and advisory; an alert closes when a newer build replaces the old one, or by an exception.
+- After every database update all stored builds are compared again. New findings become alerts, one per
+  program (project, package, binary) and advisory, with the affected builds listed inside; an alert closes
+  when the newest build for every listed machine and target no longer has the component, or by an exception.
 - Webhook event `guard.alert`, signed like the others.
 - Panel: a **Guard** screen: a count at the top, alerts by severity, the affected programs, **Build
   again** (same project and options at the newest commit, first as a plan), and for administrators the
@@ -93,7 +98,7 @@ packages that were replaced by an attacker.
   entries; version ranges at their edges, pre-releases, several ranges in one advisory.
 - A project with a known vulnerable crate is refused, the same project with the fixed one builds.
 - `koval.toml` that tries to switch the policy off changes nothing.
-- Cache: a build that was clean yesterday is reported after the database changes.
+- Cache: a build with no known advisory yesterday is reported after the database changes.
 - A damaged, oversized or old database; an update interrupted half way.
 - The real case of 2026-12-22: `fips204` 0.5.1 and RUSTSEC-2026-0707, found in KOVAL itself.
 - Comparison of the findings with `cargo deny` and `osv-scanner` on real lock files.

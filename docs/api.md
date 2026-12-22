@@ -152,6 +152,10 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `wasm32-unknown-unknown` (Rust projects)
   If omitted or `null`, Koval compiles natively for the host architecture.
 - **cmake_args** (Array of Strings, Optional): Extra CMake cache definitions for C/C++ projects built with CMake, for upstream projects that have no `koval.toml` (e.g. `["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF"]`). They come after the `[c] cmake_args` of `koval.toml`. Each entry must be `-DNAME[:TYPE]=VALUE` (`TYPE` is `BOOL`, `STRING`, `PATH` or `FILEPATH`; the value may only contain `A-Z a-z 0-9 . _ + , / : = @ -`), at most 256 bytes, at most 64 entries, no `CMAKE_*` variables and no variable defined twice (also not twice across the request and `koval.toml`). An invalid list is rejected with **400**. A request that carries arguments for a project that is not built with CMake (Rust, autotools, Makefile) is accepted, then the job fails with an error before the build starts. See `docs/koval-toml.md`.
+- **configure_args**, **make_args** (Arrays of Strings, Optional): arguments of `./configure`, and variables and goals of `make`, for C/C++ projects built that way. Limits, allowed forms and precedence over `koval.toml`: [koval-toml.md](koval-toml.md#configure-and-make-arguments-c-configure_args-c-make_args). An invalid entry is rejected with **400**; a list for the wrong build system fails the job before the build starts.
+- **binaries** (Array of Strings, Optional): the programs to return, instead of the single `binary` (not both). Names use `A-Z a-z 0-9 _ . + -`, at most 64 characters and 64 names. C/C++ projects are built as a whole and these programs returned, with the shared libraries they load; Rust projects build these `--bin` targets (of `package` if given, else of the workspace).
+- **submodules** (Boolean, Optional): fetch git submodules or not, whatever `koval.toml` says.
+- **swarog** (Object, Optional): `enable` (`true` or `"auto"`) and `allow` (opt-ins), over the `[swarog]` table of `koval.toml`. A request cannot turn the check off.
 - **pgo_phase** (String, Optional): `"instrument"` builds an instrumented binary. Any other value is rejected with **400**. The optimization build is not requested here: it is created by uploading profiles (see section 9). If omitted or `null`, a standard build is performed.
 
 #### Response Schema
@@ -234,7 +238,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 }
 ```
 
-- `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`. `source` is text for people. Host paths of PGO instrumentation are not shown.
+- `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means an artifact is stored under the key; the job verifies its digest before serving it.
@@ -336,6 +340,46 @@ Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **404 Not Found**: No artifact for this job: the job does not exist, belongs to another token (administrators can download every job), is not finished, failed, or the archive is missing from storage.
 
+#### What is in the archive
+
+One `tar.gz`. **Programs are at the top**, as before; a project that installs
+only programs gets exactly that. A C/C++ project that installs libraries also
+gets them, under the paths they have below the install prefix `/usr`:
+
+```
+prog                          programs (from bin/)
+include/...                   headers
+lib/libfoo.so  -> libfoo.so.1 -> libfoo.so.1.2    shared libraries with their links
+lib/libfoo.a                  static libraries
+lib/pkgconfig/foo.pc          pkg-config files (also share/pkgconfig/)
+lib/cmake/...                 CMake package files (lib64/ likewise)
+```
+
+- Other files a project installs (manual pages, data, plugins with other
+  names, links in `bin/`) are not returned.
+- With `binary` set, the archive holds that program and only the shared
+  libraries of the build that it loads (and the ones those load): no headers,
+  no static libraries.
+- pkg-config files name `/usr` paths, as installed. Unpacked somewhere else,
+  rewrite them (the install script does). `pkg-config --define-prefix` helps
+  only for files that write their directories as `${prefix}/...`; some (for
+  example OpenBLAS's) name `/usr/lib` directly.
+- CMake builds install libraries into `lib/` and give installed programs the
+  run path `$ORIGIN/../lib:$ORIGIN/lib`, so they find their libraries both in
+  an unpacked archive and under a prefix. Makefile and autotools programs may
+  need `LD_LIBRARY_PATH`.
+- Symbolic links are only the library and header links described above, each to
+  a name in its own directory. The server checks every one; the build cannot
+  send links itself.
+- A static library that fails the check is left out of the archive and named in
+  the job's warnings (`koval-toml.md`); a program or shared library that fails it
+  fails the job.
+- Every ELF file and every member of a static library is checked against the
+  target CPU (see `[swarog]` in `koval-toml.md`). A CPUID guard can be proven
+  in programs and shared libraries, not in static libraries.
+
+The signed provenance covers the digest of the whole archive.
+
 #### Verification Protocol
 When integrating with this endpoint, your deployment script must calculate the SHA-256 checksum of the downloaded file and compare it against the value returned in the `x-sha256` header to ensure absolute file integrity before extracting:
 
@@ -357,7 +401,7 @@ built the file, verify its signed provenance (section 3c): `koval verify`.
 ### 3b. Build Log
 `GET /build/{id}/log`
 
-Returns the full build log of a sandboxed job as `text/plain` (at most the last 8 MiB). Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
+Returns the build log of a sandboxed job as `text/plain` (at most the last 8 MiB). A log of one build that is longer than 4 MiB is cut in the middle: its first 1 MiB and its last part stay, with a line saying how many bytes were cut. Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
 
 ```bash
 curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
@@ -897,7 +941,7 @@ Serves the web UI dashboard directly from the server.
 #### Serve Web Dashboard Page
 `GET /ui` (also `GET /`)
 
-Serves the standalone HTML/JS single-page application dashboard interface, together with its static scripts (`/koval-browser-probe.js`, `/bend2-in-browser-compiler.js`, `/bend2-webgpu-engine.js`, `/bend2-official-kernel.js`). The main panel is planned to become an OxiUI application (see [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server) and [roadmap.md](roadmap.md)); this page stays until then.
+Serves the standalone HTML/JS single-page application dashboard interface. The panel of KOVAL is the OxiUI application ([panel.md](panel.md)); this older page goes away once the panel has webhooks and tokens ([roadmap.md](roadmap.md#panel)).
 
 ##### Request Headers
 *No authentication headers required to load the static interface.*
@@ -929,6 +973,8 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
 - **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
 
+- **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`.
+
 ##### Input validation
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
 - **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`.
@@ -954,7 +1000,7 @@ curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproj
 #### Download Static Hardware Probe
 `GET /probe/static/{arch}`
 
-Public endpoint. Serves a pre-built static `musl` build of the hardware profiling probe for client architectures.
+Public endpoint. Serves a pre-built static `musl` build of the hardware profiling probe for client architectures (built by `scripts/build-probes.sh`).
 
 ##### Path Parameters
 - **arch** (String, Required): Target CPU architecture, one of `"x86_64"`, `"aarch64"`, `"i686"` or `"armv6"`.

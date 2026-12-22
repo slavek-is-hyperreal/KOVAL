@@ -29,6 +29,8 @@ pub struct BuildFacts {
     pub binary: Option<String>,
     pub package: Option<String>,
     pub cmake_args: Vec<String>,
+    /// The other build options of the request, when it has any.
+    pub options: Option<Value>,
     pub builder_id: String,
     pub builder_version: String,
     /// Guest image name -> digest set (kernel, rootfs).
@@ -107,7 +109,7 @@ pub fn build(f: &BuildFacts) -> Value {
     if let Some(m) = &f.build_metadata {
         byproducts.push(json!({ "name": "koval:build-metadata", "annotations": crate::jcs::with_large_numbers_as_text(m.clone()) }));
     }
-    json!({
+    let mut statement = json!({
         "_type": STATEMENT_V1,
         "subject": [{ "name": f.artifact_name, "digest": f.artifact_digests }],
         "predicateType": SLSA_PROVENANCE_V1,
@@ -131,7 +133,12 @@ pub fn build(f: &BuildFacts) -> Value {
                 "byproducts": byproducts,
             },
         },
-    })
+    });
+    // Only when given, so that other statements keep their shape.
+    if let Some(o) = &f.options {
+        statement["predicate"]["buildDefinition"]["externalParameters"]["options"] = o.clone();
+    }
+    statement
 }
 
 /// The first subject's digest set, as a verifier reads it.
@@ -149,6 +156,14 @@ pub fn signed_signers(statement: &Value) -> Option<Vec<(String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_are_external_parameters_only_when_given() {
+        let at = "/predicate/buildDefinition/externalParameters/options";
+        assert_eq!(build(&BuildFacts::default()).pointer(at), None);
+        let f = BuildFacts { options: Some(json!({ "make_args": ["A=1"] })), ..Default::default() };
+        assert_eq!(build(&f).pointer(at), Some(&json!({ "make_args": ["A=1"] })));
+    }
 
     #[test]
     fn credentials_never_reach_the_statement() {

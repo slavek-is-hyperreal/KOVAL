@@ -19,6 +19,9 @@ pub mod cache;
 pub mod cachedefs;
 pub mod targets;
 pub mod pgo;
+pub mod leftout;
+pub mod options;
+pub mod outputs;
 pub mod planning;
 pub mod plan_report;
 pub mod sandbox;
@@ -253,10 +256,6 @@ async fn main() {
         .route("/auth/config", get(routes::auth_config::auth_config_handler))
         .route("/ui", get(routes::ui::ui_handler))
         .route("/", get(routes::ui::ui_handler))
-        .route("/koval-browser-probe.js", get(routes::ui::probe_js_handler))
-        .route("/bend2-in-browser-compiler.js", get(routes::ui::compiler_js_handler))
-        .route("/bend2-webgpu-engine.js", get(routes::ui::webgpu_js_handler))
-        .route("/bend2-official-kernel.js", get(routes::ui::official_kernel_js_handler))
         .route("/jobs", get(routes::jobs::list_jobs_handler))
         .route("/whoami", get(routes::whoami::whoami_handler))
         .route("/install/:project", get(routes::install::install_script_handler))
@@ -1285,6 +1284,39 @@ mod tests {
         }}"#,
             cmake_args
         )
+    }
+
+    #[tokio::test]
+    async fn test_build_options_validated_and_carried() {
+        let (app, conn_mutex, _queue, mut rx) = build_test_router();
+        let post = |extra: Value| {
+            let mut body: Value = serde_json::from_str(&build_payload_with("[]")).unwrap();
+            for (k, v) in extra.as_object().unwrap() {
+                body[k] = v.clone();
+            }
+            Request::builder()
+                .method("POST")
+                .uri("/build")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let bad = app.clone().oneshot(post(serde_json::json!({ "make_args": ["SHELL=/x"] }))).await.unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(rx.try_recv().is_err(), "an invalid request must not enqueue a job");
+
+        let good = serde_json::json!({
+            "configure_args": ["--enable-a"], "make_args": ["V=1"], "submodules": true,
+            "binaries": ["a"], "swarog": { "enable": true },
+        });
+        let res = app.clone().oneshot(post(good.clone())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        let job = rx.recv().await.expect("job queued");
+        let expected: schema::BuildOptions = serde_json::from_value(good).unwrap();
+        assert_eq!(job.options, expected);
+        let conn = conn_mutex.lock().unwrap();
+        assert_eq!(db::get_job_options(&conn, &job.id).unwrap(), expected);
     }
 
     #[tokio::test]

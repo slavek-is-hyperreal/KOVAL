@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod meta;
 mod mode;
+mod probecmd;
 mod render;
 
 use mode::{ColorArg, EnvSnapshot, Mode};
@@ -64,9 +65,42 @@ enum Commands {
         /// Extra CMake cache definition -DNAME=VALUE (repeatable)
         #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
         cmake_args: Vec<String>,
+        /// Argument of ./configure, such as --enable-avx (repeatable)
+        #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
+        configure_args: Vec<String>,
+        /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
+        #[arg(long = "make-arg", value_name = "VAR=VALUE")]
+        make_args: Vec<String>,
+        /// Fetch git submodules, or not (default: what koval.toml says)
+        #[arg(long)]
+        submodules: Option<bool>,
+        /// Return these binaries (repeatable; not with --binary)
+        #[arg(long = "bin", value_name = "NAME")]
+        binaries: Vec<String>,
+        /// Always build with SWARog ("true") or rebuild when needed ("auto")
+        #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
+        swarog: Option<String>,
+        /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
+        #[arg(long = "swarog-allow", value_name = "KEY")]
+        swarog_allow: Vec<String>,
         /// Plan the instrumented build of PGO
         #[arg(long)]
         pgo_instrument: bool,
+    },
+    /// Hardware profile of this machine (measured now), or of a saved profile file
+    Probe {
+        /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
+        #[arg(long, default_value = "quick", value_parser = ["quick", "standard", "full"])]
+        level: String,
+        /// Show this profile file instead of measuring
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["level", "cache"])]
+        read: Option<String>,
+        /// Keep the result in this file and use it again while the machine stays the same
+        #[arg(long, value_name = "FILE")]
+        cache: Option<String>,
+        /// Also write the profile to this file, for `koval plan --profile`
+        #[arg(long, value_name = "FILE")]
+        save: Option<String>,
     },
     /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
     Verify {
@@ -257,6 +291,15 @@ fn resolve_issuer(config: &mut Config, use_: Use, accept_new: bool) -> Result<Op
         None => Ok(None),
     };
     issuer::resolve(env.as_deref(), &snapshot, use_, accept_new, &mut discover)
+}
+
+/// The `swarog` member of a request, when a flag asks for one.
+fn swarog_request(enable: Option<String>, allow: Vec<String>) -> Option<schema::SwarogRequest> {
+    if enable.is_none() && allow.is_empty() {
+        return None;
+    }
+    let enable = enable.map(|e| if e == "true" { schema::SwarogEnable::Bool(true) } else { schema::SwarogEnable::Mode(e) });
+    Some(schema::SwarogRequest { enable, allow: (!allow.is_empty()).then_some(allow) })
 }
 
 /// Token source that reports a configuration problem instead of being skipped.
@@ -665,6 +708,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                         target,
                         pgo_phase: Some("instrument".to_string()),
                         cmake_args: None,
+                        options: Default::default(),
                     };
                     Output::PgoSubmitted { job: api.submit_job(&req)?.id }
                 }
@@ -677,7 +721,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, pgo_instrument } => {
+        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, swarog, swarog_allow, pgo_instrument } => {
             let hardware = match &profile {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
@@ -691,6 +735,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 target,
                 pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
                 cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
+                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: swarog_request(swarog, swarog_allow) },
             };
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(|e| {
@@ -704,6 +749,16 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ".to_string());
             }
             Output::Plan(Box::new(plan))
+        }
+        Commands::Probe { level, read, cache, save } => {
+            let profile = match read {
+                Some(path) => read_profile(&path)?,
+                None => probecmd::measure(&level, cache, r.mode.progress)?,
+            };
+            if let Some(path) = save {
+                probecmd::save(&path, &profile)?;
+            }
+            Output::Profile(Box::new(profile))
         }
         Commands::Verify { artifact, bundle, job, keys, fetch_keys } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys)?,
         Commands::Schema { commands, errors, output } => {

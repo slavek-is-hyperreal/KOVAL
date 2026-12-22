@@ -180,12 +180,19 @@ The current version of each decision; the date is when it was last changed.
 **Order of work** (2026-12-22). The sections below describe the items; this list is the order.
 
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
+   C and C++ builds for 32-bit x86 (in progress, owner, 2026-12-22);
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R4; plugins P2 to P4; the catalogue of
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
+   The four packages of SWARog stage 5B that are in progress (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
+   floating point) are finished first; after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
+   A small experiment beside it: one replacement proved equal for every input
+   ([building blocks](../ideas/swarog-building-blocks.md)).
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
+5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
+   64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
 
 ### Popular projects build as they are
 
@@ -328,6 +335,11 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
+**One panel only** (owner, 2026-12-22). The web page the server still serves at `/` and `/ui` (`server/static/index.html`)
+is older than the OxiUI panel and will be removed. Before that the panel gets what only the old page has: webhooks (add,
+list, delete) and API tokens (create, revoke, restore; administrators). Then `/` and `/ui` no longer serve a page. The Bend 2
+playground that lived in the old page left the project on 2026-12-22.
+
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
 The names (owner, 2026-12-22):
@@ -391,6 +403,21 @@ times with four copies at once) and 1.5 to 4 times on an EPYC server. Values tak
 than a fixed 32 KB there, because all three CPUs have a 32 KB L1. For a matrix product with good defaults, fitted sizes brought nothing on the Celeron M.
 That is why the measurement (CP3, CP4) has to prove its worth, and a CPU with another L1 size is still missing.
 
+**How long the probe measures** (owner, 2026-12-22) is a choice with a hard limit of five minutes (CP4):
+
+| Level | Time, about | Content |
+|---|---|---|
+| `quick` (default) | a few seconds | what the probe measures today |
+| `standard` | 30 seconds | also the bandwidth of every level, one core and all cores, and the best piece per kind of job |
+| `full` | at most 5 minutes | more rounds and sizes, disk reads of several sizes, the spread of every value |
+
+- **Installer:** the author of an installer can fix the level (in the address, in `koval.toml`, later in the installer creator). If the author does not,
+  the user is asked, with the expected time next to each choice. Without a terminal nobody is asked and `quick` is used.
+- **The user has the last word:** `KOVAL_PROBE_LEVEL` overrides both, because it is the user's machine. Ctrl+C ends the measuring and continues with `quick`.
+- **Command line:** `probe --level quick|standard|full`, with the remaining time on stderr and only JSON on stdout.
+- A result is kept on the machine and used again by later installations until the CPU, the RAM or the level asked for changes, so five minutes are paid once.
+- A level is offered only when a build uses its values; until CP3 and CP4 work, longer measuring would bring nothing.
+
 Reused with credit, permissive licences only: the block-size model of BLIS, ideas from ATLAS, OpenTuner, Pluto and the published method of latency
 based tiling. No code from GPL projects such as FFTW.
 
@@ -444,6 +471,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
    and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
+   **5A (matrix and test generator, no new lowering) is on the branch `swarog-stage5a`**
+   (2026-12-22), not merged and not deployed: `swarog/docs/stage5-matrix.md` (generated) and
+   `swarog/docs/stage5-generator.md`. Stage 5B (lowerings) starts from the bugs it found.
 
 
 Verification additions (2026-12-18):
@@ -530,12 +560,14 @@ Stages:
 Each stage is a separate piece of work with its own tests and merge (owner,
 2026-12-22). The order follows the dependencies, not the numbers:
 
-1. **R2** done (2026-12-22, `swarog/docs/runtime.md`), not deployed yet.
+1. **R2** done and deployed (2026-12-22, `swarog/docs/runtime.md`).
 2. **R3** after R2: small, and it needs no state.
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
 4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
-5. **R5** (virtual `CPUID`) last, and only after a separate decision.
+5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses (owner, 2026-12-22).
+6. **R7** (Key Locker without its protection, only on request) after R6 (owner, 2026-12-22).
+7. **R5** (virtual `CPUID`) last, and only after a separate decision.
 
 A small runtime linked into the
 program, as LLVM bitcode like the helper library (one build per LLVM major,
@@ -609,6 +641,39 @@ today's behaviour, because the runtime needs the OS.
   `lzcnt` on older CPUs, silently computes something else.
 - Limits: this changes what the program believes about the hardware, so it is
   never the default, and the lowered fast path is not always the faster one.
+
+**Stage R6: AMX tiles**
+
+- The eight tiles (1 KB each) and their configuration live in memory of the
+  thread; loading, storing, zeroing and releasing a tile work on that memory.
+  The multiplications become the dot products of stage 5B (INT8 first, then
+  BF16, FP16 and the newer forms).
+- Goal: programs that need AMX run on older CPUs with the same results. It is
+  not a speed-up: real AMX has a multiplier of its own.
+- A program first asks Linux for permission to use the tiles (`arch_prctl`),
+  and a CPU without AMX refuses. How the runtime answers is part of the design
+  and must be visible to the user, because programs with a runtime check
+  (llama.cpp, oneDNN) otherwise choose another path by themselves, which is
+  often the faster one.
+- Until then the refusal message should say "not written yet" and not, as
+  today, that no software equivalent exists.
+- Tests: tile operations compared under Intel SDE (Sapphire Rapids), tile
+  shapes with partial rows and columns, several threads, and a real program.
+
+**Stage R7: Key Locker without its protection (opt-in only)**
+
+- Key Locker lets a program hand an AES key to the processor and keep only a
+  handle. The runtime can give the same encryption results, but the key then
+  lies in ordinary memory: **it works, it does not protect**. Meant for tests
+  and for running a program at all, not for guarding secrets.
+- Never the default. The opt-in key says so in its name (`keylocker-insecure`),
+  and the warning appears everywhere: in the build log, in `koval plan`, in the
+  panel, in the signed description of the result and on standard error when the
+  program starts. The support tables say "on request, no protection", never "works".
+- Handles from real hardware do not work with the runtime, nor the other way
+  round. The AES itself uses the constant-time lowering.
+- Not for SGX, TDX, SEV and other technologies that prove to somebody else that
+  a program runs protected: an imitated proof would be a deception.
 
 **Never in the runtime**
 

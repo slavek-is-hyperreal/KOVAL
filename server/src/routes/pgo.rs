@@ -117,22 +117,14 @@ pub async fn upload_profiles_handler(
 
     // 6. Merge raw profiles using llvm-profdata
     let merged_path = profiles_dir.join("merged.profdata");
-    let mut cmd = match crate::pgo::merge_command(&profiles_dir, &merged_path) {
-        Ok(c) => c,
-        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to build merge command: {}", e)),
+    let merged = {
+        let (dir, out) = (profiles_dir.clone(), merged_path.clone());
+        tokio::task::spawn_blocking(move || crate::pgo::merge(&dir, &out)).await
     };
-
-    let output_result = tokio::task::spawn_blocking(move || cmd.output()).await;
-
-    let output = match output_result {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to execute llvm-profdata: {}", e)),
+    match merged {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(join_err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Internal task join error: {}", join_err)),
-    };
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("llvm-profdata merge failed: {}", stderr));
     }
 
     // 7. Update merged path in DB
@@ -147,9 +139,10 @@ pub async fn upload_profiles_handler(
     let opt_job_id = uuid::Uuid::new_v4().to_string();
     // The optimized build must be configured exactly like the instrumented
     // one, or the profile would not match the code: inherit its CMake args.
-    let inherited_cmake_args = {
-        let conn = state.conn.lock().unwrap();
-        db::get_job_cmake_args(&conn, &instrument_job_id).ok().flatten()
+    let settings = inherited_settings(&state.conn.lock().unwrap(), &instrument_job_id);
+    let (inherited_cmake_args, inherited_options) = match settings {
+        Ok(s) => s,
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read the instrumented job's options: {}", e)),
     };
     let opt_job = Job {
         id: opt_job_id.clone(),
@@ -163,6 +156,7 @@ pub async fn upload_profiles_handler(
         job_type: "pgo_optimize".to_string(),
         pgo_source_job_id: Some(instrument_job_id.clone()),
         cmake_args: inherited_cmake_args.clone(),
+        options: inherited_options.clone(),
     };
 
     {
@@ -182,6 +176,9 @@ pub async fn upload_profiles_handler(
         }
         if let Some(args) = &inherited_cmake_args {
             db::set_job_cmake_args(&conn, &opt_job.id, args).ok();
+        }
+        if let Err(e) = db::set_job_options(&conn, &opt_job.id, &inherited_options) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
     }
 
@@ -278,9 +275,26 @@ pub async fn get_merged_profile_handler(
     }
 }
 
+/// What the optimization build takes from its instrumented job, so that the
+/// profile matches the code.
+fn inherited_settings(conn: &rusqlite::Connection, job: &str) -> Result<(Option<Vec<String>>, schema::BuildOptions), rusqlite::Error> {
+    Ok((db::get_job_cmake_args(conn, job)?, db::get_job_options(conn, job)?))
+}
+
 #[cfg(test)]
 mod tests {
     
+
+    #[test]
+    fn the_optimization_build_inherits_arguments_and_options() {
+        let conn = crate::db::init_db(":memory:").unwrap();
+        let t = crate::db::insert_token(&conn, "h", "n", "2026-05-17T16:53:00Z").unwrap();
+        crate::db::insert_job(&conn, "i", t, "p", "r", &Default::default(), "2026-05-17T16:53:00Z", "pgo_instrument", None).unwrap();
+        let options = schema::BuildOptions { make_args: vec!["A=1".into()], binaries: vec!["a".into()], ..Default::default() };
+        crate::db::set_job_cmake_args(&conn, "i", &["-DA=1".to_string()]).unwrap();
+        crate::db::set_job_options(&conn, "i", &options).unwrap();
+        assert_eq!(super::inherited_settings(&conn, "i").unwrap(), (Some(vec!["-DA=1".to_string()]), options));
+    }
 
     #[tokio::test]
     async fn test_pgo_spawn_blocking_merge_case_30() {

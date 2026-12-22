@@ -264,7 +264,11 @@ mod tests {
         assert_eq!(c(&["rdrnd"]).class, Class::Lowerable);
         assert_eq!(c(&["rdseed"]).class, Class::OptIn);
         assert_eq!(c(&["rtm"]).class, Class::OptIn);
-        assert_eq!(c(&["avx512f", "avx512vl"]).class, Class::NoLowering);
+        assert_eq!(c(&["avx512bw", "avx512vl"]).class, Class::NoLowering);
+        // vpternlog and psraiq of AVX512F+VL are lowered, the rest is not: no verdict.
+        let vl = c(&["avx512f", "avx512vl"]);
+        assert_eq!(vl.class, Class::Unknown);
+        assert!(vl.note.unwrap().contains("disagree"));
         let lz = c(&["lzcnt"]);
         assert_eq!(lz.class, Class::Unknown);
         assert!(lz.note.unwrap().contains("no SWARog rule"));

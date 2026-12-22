@@ -89,6 +89,23 @@ Reports keep "nothing found" apart from "could not check" (`unknown`), so
 "no AVX2 in this library" never silently means "this library was not
 scanned".
 
+## 6. Threads and the data they share (owner, 2026-12-22)
+
+The same graph can also hold **data objects** (global variables, heap
+allocations by their allocation site) and two more kinds of edges: `starts`
+(a function starts a thread that runs another function) and `reads`/`writes`
+(a function uses an object). An object that functions of two threads reach is
+*shared*. Each such answer is one of three: proven private, shared, unknown;
+unknown counts as shared.
+
+Uses: [SWARog Emu64](swarog-emu64.md) (only shared 64-bit data needs indivisible
+accesses, private data can use the cheap pair of registers), Runtime stage R4
+(missing atomic operations), and "which data do these threads share" as a
+question a person or an agent may ask.
+
+Limit: two pointers often cannot be proven to differ, so the graph will say
+"unknown" often. How often, on real programs, is the first thing to measure.
+
 ## Not taken over
 
 - Heavy infrastructure (separate graph and vector databases, a model in the

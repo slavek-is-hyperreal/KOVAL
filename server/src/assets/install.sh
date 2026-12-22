@@ -68,10 +68,52 @@ fi
 
 chmod +x "$PROBE_PATH"
 
-echo "--> Profiling host hardware..."
+# >>> probe level
+# How long the hardware may be measured: quick (seconds), standard (about 30 s) or full (at most 5 minutes).
+# KOVAL_PROBE_LEVEL (the user's machine, the user's choice) goes before what the author of the installer
+# fixed with ?probe=. Without either the user is asked, when the server is set to and there is a terminal.
+PROBE_LEVEL={{PROBE_LEVEL}}
+PROBE_ASK={{PROBE_ASK}}
+if [ -n "${KOVAL_PROBE_LEVEL:-}" ]; then
+    PROBE_LEVEL="$KOVAL_PROBE_LEVEL"
+elif [ -z "$PROBE_LEVEL" ] && [ "$PROBE_ASK" = "1" ] && (: < /dev/tty) 2>/dev/null; then
+    printf 'How long may this machine be measured for a better build?\n  1) quick     a few seconds (default)\n  2) standard  about 30 seconds\n  3) full      at most 5 minutes\nChoice [1]: ' > /dev/tty
+    read -r CHOICE < /dev/tty || CHOICE=""
+    case "$CHOICE" in
+        2|standard) PROBE_LEVEL="standard" ;;
+        3|full) PROBE_LEVEL="full" ;;
+    esac
+fi
+PROBE_LEVEL="${PROBE_LEVEL:-quick}"
+case "$PROBE_LEVEL" in
+    quick|standard|full) ;;
+    *)
+        echo "Error: KOVAL_PROBE_LEVEL must be quick, standard or full." >&2
+        exit 1
+        ;;
+esac
+set -- --level "$PROBE_LEVEL"
+# The result is kept on this machine, so that a long measurement is made once.
+case "${XDG_CACHE_HOME:-}" in
+    /*) set -- "$@" --cache "${XDG_CACHE_HOME}/koval/probe.json" ;;
+    *)
+        case "${HOME:-}" in
+            /?*) set -- "$@" --cache "${HOME}/.cache/koval/probe.json" ;;
+        esac
+        ;;
+esac
+# <<< probe level
+
+echo "--> Profiling host hardware (${PROBE_LEVEL})..."
 # Run the probe and save the profile
 PROFILE_PATH="${TMP_DIR}/profile.json"
-"$PROBE_PATH" > "$PROFILE_PATH"
+if [ "$PROBE_LEVEL" != "quick" ]; then
+    echo "    Ctrl+C ends the longer measurements and continues with the quick ones."
+    # The signal also reaches this shell: it must wait for the probe, not stop.
+    trap : INT
+fi
+"$PROBE_PATH" "$@" > "$PROFILE_PATH"
+trap - INT
 
 # Send the profile to Koval server and get build status
 echo "--> Requesting optimal build from Koval Server..."
@@ -206,6 +248,39 @@ for f in "$EXTRACT_DIR"/*; do
         echo "--> Successfully installed: ${INSTALL_DIR}/${fname}"
     fi
 done
+
+# Libraries, headers and pkg-config files, when the project installs any: they
+# go next to the programs, into lib/, include/ and share/ of the same prefix.
+PREFIX_DIR=$(dirname "$INSTALL_DIR")
+as_user() {
+    if [ "$USE_SUDO" = "true" ]; then sudo "$@"; else "$@"; fi
+}
+HAS_LIBS=""
+for d in lib lib64 include share; do
+    [ -d "$EXTRACT_DIR/$d" ] || continue
+    HAS_LIBS="yes"
+    echo "--> Installing ${d}/ to ${PREFIX_DIR}/${d}..."
+    # pkg-config files name the build prefix /usr: point them at this one.
+    repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
+    find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
+        sed "s|=/usr/|=${repl}/|; s|=/usr\$|=${repl}|" "$pc" > "$pc.new" && mv "$pc.new" "$pc"
+    done
+    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) | while IFS= read -r f; do
+        as_user mkdir -p "$PREFIX_DIR/$(dirname "$f")"
+        # Remove first: never write through a link that is already there.
+        as_user rm -f "$PREFIX_DIR/$f"
+        as_user cp -P "$EXTRACT_DIR/$f" "$PREFIX_DIR/$f"
+    done
+done
+if [ -n "$HAS_LIBS" ]; then
+    if [ "$USE_SUDO" = "true" ]; then
+        if command -v ldconfig >/dev/null 2>&1; then sudo ldconfig || true; fi
+    else
+        echo "--> Libraries are in ${PREFIX_DIR}/lib. A program that does not find them needs:"
+        echo "  export LD_LIBRARY_PATH=\"${PREFIX_DIR}/lib\""
+        echo "  export PKG_CONFIG_PATH=\"${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/share/pkgconfig\""
+    fi
+fi
 
 # Check if INSTALL_DIR is in PATH
 if [ "$USE_SUDO" = "false" ]; then

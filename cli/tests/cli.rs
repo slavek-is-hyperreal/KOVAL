@@ -515,3 +515,20 @@ fn plan_reads_the_profile_and_sends_the_request() {
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(json(&o)["warnings"], serde_json::json!(["w1"]));
 }
+
+/// `koval probe` in both forms, on a profile file (measuring is the probe's own tests' job).
+#[test]
+fn probe_shows_a_saved_profile() {
+    let path = std::env::temp_dir().join(format!("koval-cli-profile-{}.json", std::process::id()));
+    std::fs::write(&path, r#"{"cpu":{"flags":["sse2"],"cache_topology":"","core_count":1},"memory":{"total_bytes":1073741824,"available_bytes":0,"bandwidth_mbs":0},"storage":{"io_uring":false,"o_direct":false,"read_speed_mbs":0,"write_speed_mbs":0},"gpu":{"devices":[]}}"#).unwrap();
+    let file = path.to_str().unwrap();
+    let o = koval(&["probe", "--read", file, "--json"], &[]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = json(&o);
+    assert_eq!((v["type"].as_str(), v["profile"]["cpu"]["core_count"].as_i64()), (Some("hardware_profile"), Some(1)));
+    let o = koval(&["probe", "--read", file], &[]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(text.contains("1.0 GiB total") && text.contains("Copy speed:  unknown"), "{text}");
+    assert_eq!(koval(&["probe", "--level", "max"], &[]).status.code(), Some(2));
+    std::fs::remove_file(path).ok();
+}

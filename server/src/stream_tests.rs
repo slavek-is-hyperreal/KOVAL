@@ -386,7 +386,7 @@ async fn cancel_during_fetch_ends_the_job_cancelled() {
     db::insert_job(&t.conn.lock().unwrap(), &id, t.alice, &project, "main", &Default::default(), "t", "standard", None).unwrap();
     let job = crate::queue::Job {
         id: id.clone(), token_id: t.alice, project, git_ref: "main".into(), hardware: Default::default(), binary: None, package: None,
-        target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None,
+        target: None, job_type: "standard".into(), pgo_source_job_id: None, cmake_args: None, options: Default::default(),
     };
     let (conn, dir) = (t.conn.clone(), t.dir.clone());
     let worker = tokio::task::spawn_blocking(move || crate::worker::process_job(&conn, job, &dir).unwrap());
@@ -516,6 +516,7 @@ async fn cancel_queued_job_never_starts_and_is_idempotent() {
         job_type: "standard".into(),
         pgo_source_job_id: None,
         cmake_args: None,
+        options: Default::default(),
     };
     let conn = t.conn.clone();
     let dir = t.dir.clone();

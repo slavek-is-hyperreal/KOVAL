@@ -32,6 +32,16 @@ TT=/run/in/koval-time-travel
 mkdir -p "$TT/bin"
 # A private copy: the runs cannot modify the returned artifact.
 cp -- "$src" "$TT/bin/$name" && chmod 0755 "$TT/bin/$name" || { log "cannot copy $name"; exit 0; }
+# The program's own shared libraries, with the links the host will make.
+if [ -d "$OUT/lib" ]; then
+    cp -a -- "$OUT/lib" "$TT/lib"
+    if [ -f "$OUT/.koval-links" ]; then
+        while IFS= read -r -d '' path && IFS= read -r -d '' to; do
+            case "$path" in lib/*) mkdir -p "$TT/${path%/*}" && ln -sfn -- "$to" "$TT/$path" ;; esac
+        done < "$OUT/.koval-links"
+    fi
+    export LD_LIBRARY_PATH="$TT/lib"
+fi
 R="$OUT/.koval-time-travel"
 mkdir -p "$R"
 : > "$R/results"

@@ -162,15 +162,15 @@ koval job wait <job-id>
 
 ## Status
 
-**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (4faacba, 2026-12-22). There is no release and no public service.
+**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (52be10c, 2026-12-22). There is no release and no public service.
 
 | Area | State |
 |---|---|
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt and unsigned, and older than the source |
+| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
-| C/C++ backend (CMake, autotools, make) | Partial: x86_64 programs only; [limits below](#what-builds-today). Deployed |
+| C/C++ backend (CMake, autotools, make) | Partial: x86_64 only; [limits below](#what-builds-today). Deployed |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
 | Default hardware rules for projects without `koval.toml` | Works, deployed |
 | Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
@@ -178,7 +178,7 @@ koval job wait <job-id>
 | Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
 | Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
 | SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
-| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven. Deployed without proofs through `ifunc` resolvers, which are not deployed yet |
+| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven. Deployed |
 | Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`). Deployed |
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
@@ -187,7 +187,7 @@ koval job wait <job-id>
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
-| Popular projects building unchanged (libraries, `configure` options, submodules in the request, recipes, compatibility suite) | Planned ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
+| Popular projects building unchanged | Partial, deployed: libraries as results, `configure`, `make` and CMake options and submodules in the request. Planned: recipes and a compatibility suite ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
 | Build images from blocks (meson and other tools) | Planned ([roadmap](docs/roadmap.md#build-images-from-blocks)) |
 | Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
 | Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([docs/roadmap.md](docs/roadmap.md)) |
@@ -198,20 +198,21 @@ koval job wait <job-id>
 
 Limits a new user meets first:
 
-- **Programs only.** The result holds executables: Cargo binaries, or what a C/C++ project installs into `usr/bin` (a Makefile without `install`: top-level executables). Libraries are not returned.
-- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` asks for them.
-- **C/C++ build systems:** CMake (options through `cmake_args`), autotools (`configure --prefix=/usr`, no other options), plain Makefiles. No meson. x86_64 only.
+- **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [docs/api.md](docs/api.md). Static libraries with instructions the target lacks are left out of the result, with a warning (no guard can be proven in them).
+- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` or the request asks for them.
+- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`) and plain Makefiles; their options come from `koval.toml` or the request (`cmake_args`, `configure_args`, `make_args`). No meson. x86_64 only.
 - **Compiler flags in Makefile and autotools projects:** the `CFLAGS` Koval sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
-- A build log over 4 MiB rejects the job.
+- A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
 
-Trials of 2026-12-21/22 (some on an earlier server commit, so individual results may have changed):
+Trials of 2026-12-21/22 for an Ivy Bridge CPU, on a test server with the current code; the failures partly on an earlier commit:
 
 | Result | Projects |
 |---|---|
-| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`, `whisper-cli`), lz4 1.10.0 |
-| Failed, ISA scan | llama.cpp with all tools, zstd 1.5.7, xxHash 0.8.3 |
-| Failed, other | OpenBLAS 0.3.34 (libraries; log too large), BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
+| Built with default options | llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0 |
+| Built with options in the request | zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries) |
+| Failed, ISA scan | zstd 1.5.7 with default options, xxHash 0.8.3 |
+| Failed, other | BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---
 

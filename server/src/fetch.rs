@@ -221,23 +221,29 @@ fn host_sysroot() -> Result<PathBuf, String> {
         .clone()
 }
 
-/// bwrap arguments up to, but not including, the command to run.
-/// `src` and `out_dir` must be absolute.
-pub fn bwrap_args(sysroot: &Path, src: &Path, out_dir: &Path) -> Vec<String> {
-    let mut a: Vec<String> = Vec::new();
-    let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
-    push(&["--unshare-all", "--share-net", "--die-with-parent", "--clearenv", "--new-session"]);
+/// The system directories a sandboxed tool needs, read-only.
+pub fn system_dirs() -> Vec<String> {
+    let mut a = Vec::new();
     for d in ["/usr", "/lib", "/lib64", "/bin", "/sbin"] {
         match std::fs::symlink_metadata(d) {
             Ok(m) if m.file_type().is_symlink() => {
                 if let Ok(t) = std::fs::read_link(d) {
-                    push(&["--symlink", &t.to_string_lossy(), d]);
+                    a.extend(["--symlink".to_string(), t.to_string_lossy().into_owned(), d.to_string()]);
                 }
             }
-            Ok(_) => push(&["--ro-bind", d, d]),
+            Ok(_) => a.extend(["--ro-bind", d, d].map(String::from)),
             Err(_) => {}
         }
     }
+    a
+}
+
+/// bwrap arguments up to, but not including, the command to run.
+/// `src` and `out_dir` must be absolute.
+pub fn bwrap_args(sysroot: &Path, src: &Path, out_dir: &Path) -> Vec<String> {
+    let mut a: Vec<String> = ["--unshare-all", "--share-net", "--die-with-parent", "--clearenv", "--new-session"].map(String::from).to_vec();
+    a.extend(system_dirs());
+    let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
     for f in ["/etc/ssl", "/etc/resolv.conf", "/etc/hosts"] {
         if Path::new(f).exists() {
             push(&["--ro-bind", f, f]);

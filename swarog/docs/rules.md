@@ -120,6 +120,21 @@ directly on half (`llvm.floor.f16`).
 A new opt-in key also goes into `OPT_INS` (`server/src/swarog.rs`) and
 `docs/koval-toml.md`; `cargo test` fails until it does.
 
+## AVX-512: ternary logic and shifts by an immediate
+
+Most of AVX-512 has no lowering. Lowered, for targets without the feature:
+
+| Instructions | Needs natively | Lowering |
+|---|---|---|
+| `vpternlogd/q`, 512 bit | AVX512F | the truth table as and/or/xor/not of the three operands |
+| `vpternlogd/q`, 128 and 256 bit | AVX512F + VL | the same |
+| `pslli`, `psrli`, `psrai` of dwords and qwords, 512 bit | AVX512F | generic shifts; a count of the element width or more gives 0, or the sign for `psrai` |
+| the same of words, 512 bit | AVX512BW | the same |
+| `psraiq`, 128 and 256 bit | AVX512F + VL | the same |
+
+Their oracle is `equiv/avx512logic` (every `vpternlog` immediate at every width;
+run-time and constant counts) against SDE Skylake-X; mutations 70 to 72.
+
 ## Support matrix
 
 [support-matrix.md](support-matrix.md) says what SWARog does with every x86

@@ -63,7 +63,7 @@ impl BuildBackend for RustBackend {
         let job_target = req.target;
 
         match build_mode {
-            BuildMode::Workspace | BuildMode::PackageInWorkspace(_) | BuildMode::MultiBin => {
+            BuildMode::Workspace | BuildMode::PackageInWorkspace(_) | BuildMode::MultiBin | BuildMode::Binaries(..) => {
                 let mut binaries = Vec::new();
                 let dir_entries = match std::fs::read_dir(&release_dir) {
                     Ok(entries) => entries,
@@ -213,6 +213,8 @@ pub enum BuildMode {
     SpecificBinary(String),
     MultiBin,
     SinglePackage(String),
+    /// Several named binaries, of one package or of the workspace.
+    Binaries(Vec<String>, Option<String>),
 }
 
 pub fn detect_build_mode(
@@ -278,6 +280,15 @@ pub fn prepare_cargo_args<'a>(
         BuildMode::SpecificBinary(name) => {
             cargo_args.push("--bin");
             cargo_args.push(name);
+        }
+        BuildMode::Binaries(names, package) => {
+            match package {
+                Some(p) => cargo_args.extend(["-p", p.as_str()]),
+                None => cargo_args.push("--workspace"),
+            }
+            for name in names {
+                cargo_args.extend(["--bin", name.as_str()]);
+            }
         }
         BuildMode::MultiBin | BuildMode::SinglePackage(_) => {
             // default build

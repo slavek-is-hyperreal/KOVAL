@@ -113,6 +113,7 @@ fn job(project: &str) -> Job {
         job_type: "standard".to_string(),
         pgo_source_job_id: None,
         cmake_args: None,
+        options: Default::default(),
     }
 }
 
@@ -176,6 +177,7 @@ fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String
         submodules: "",
         time_travel: "",
         swarog_ext: "",
+        options: "",
     })
 }
 
@@ -233,6 +235,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
         submodules: "",
         time_travel: "",
         swarog_ext: "",
+        options: "",
     });
     assert_job_uses_key(&d.0, vm_sandbox(&d.0), job(&url), &key);
 }
@@ -300,6 +303,89 @@ async fn send(s: &Server, bearer: Option<&str>, body: String) -> (StatusCode, Va
     let status = r.status();
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn with_fields(url: &str, fields: Value) -> Value {
+    let mut r = request(url);
+    for (k, v) in fields.as_object().unwrap() {
+        r[k] = v.clone();
+    }
+    r
+}
+
+/// The `(value, source)` of every flag of a kind.
+fn of_kind(plan: &BuildPlan, kind: &str) -> Vec<(String, String)> {
+    plan.flags.iter().filter(|f| f.kind == kind).map(|f| (f.value.clone(), f.source.clone())).collect()
+}
+
+fn pair(a: &str, b: &str) -> (String, String) {
+    (a.to_string(), b.to_string())
+}
+
+#[tokio::test]
+async fn the_plan_shows_the_options_of_the_request_and_their_source() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n"), ("koval.toml", "[c]\nmake_args = [\"V=1\"]\n")]);
+    let bare = plan_of(&s, &request(&url)).await;
+    let options = json!({
+        "make_args": ["libs"],
+        "binaries": ["a", "b"],
+        "submodules": false,
+        "swarog": { "enable": "auto", "allow": ["fma-unfused"] },
+    });
+    let plan = plan_of(&s, &with_fields(&url, options)).await;
+    assert_eq!(of_kind(&plan, "make_arg"), [pair("V=1", "koval.toml [c] make_args"), pair("libs", "build request (make_args)")]);
+    assert_eq!(of_kind(&plan, "binary"), [pair("a", "build request (binaries)"), pair("b", "build request (binaries)")]);
+    let requested = of_kind(&plan, "request");
+    assert!(requested.iter().any(|(v, _)| v == "submodules=false"), "{requested:?}");
+    assert!(requested.iter().any(|(v, _)| v.starts_with("swarog=") && v.contains("fma-unfused")), "{requested:?}");
+    assert_eq!(plan.swarog.allow, ["fma-unfused"]);
+    assert_ne!(plan.cache.key, bare.cache.key);
+    // Each option that changes the build changes the key on its own.
+    let mut keys = vec![bare.cache.key.clone()];
+    for one in [json!({ "make_args": ["libs"] }), json!({ "binaries": ["a"] }), json!({ "swarog": { "allow": ["fma-unfused"] } })] {
+        let key = plan_of(&s, &with_fields(&url, one.clone())).await.cache.key;
+        assert!(!keys.contains(&key), "{one}");
+        keys.push(key);
+    }
+
+    let (url, _) = remote(&d.0, &[("configure", "#!/bin/sh\n")]);
+    let plan = plan_of(&s, &with_fields(&url, json!({ "configure_args": ["--enable-avx", "auto"] }))).await;
+    assert_eq!(
+        of_kind(&plan, "configure_arg"),
+        [pair("--enable-avx", "build request (configure_args)"), pair("auto", "build request (configure_args)")]
+    );
+}
+
+#[tokio::test]
+async fn the_request_chooses_submodules_over_koval_toml() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    // A submodule with a refused URL: the plan fails exactly when it is fetched.
+    for (toml, request_says, fetched) in [
+        ("", None, false),
+        ("", Some(true), true),
+        ("[source]\nsubmodules = true\n", None, true),
+        ("[source]\nsubmodules = true\n", Some(false), false),
+    ] {
+        let (url, commit) = remote(
+            &d.0,
+            &[("Makefile", "all:\n"), ("koval.toml", toml), (".gitmodules", "[submodule \"x\"]\n\tpath = x\n\turl = http://example.invalid/x\n")],
+        );
+        let repo = PathBuf::from(crate::worker::test_remotes::resolve(&url).trim_start_matches("file://"));
+        git(&repo, &["update-index", "--add", "--cacheinfo", &format!("160000,{commit},x")]);
+        git(&repo, &["commit", "-q", "-m", "submodule"]);
+        let mut body = request(&url);
+        if let Some(v) = request_says {
+            body["submodules"] = json!(v);
+        }
+        let (status, answer) = send(&s, Some("alice"), body.to_string()).await;
+        assert_eq!(status != StatusCode::OK, fetched, "{toml:?} {request_says:?}: {answer}");
+        if fetched {
+            assert!(answer["message"].as_str().unwrap().starts_with("KV-B0005"), "{answer}");
+        }
+    }
 }
 
 async fn plan_of(s: &Server, request: &Value) -> BuildPlan {
@@ -459,6 +545,10 @@ async fn plan_refuses_bad_requests() {
         with("binary", json!("-x")),
         with("package", json!("a b")),
         with("cmake_args", json!(["-DCMAKE_C_COMPILER=gcc"])),
+        with("configure_args", json!(["--prefix=/x"])),
+        with("make_args", json!(["SHELL=/bin/x"])),
+        with("binaries", json!(["../x"])),
+        with("swarog", json!({ "enable": false })),
         with("pgo_phase", json!("optimize")),
         with("project", json!("file:///etc")),
         with("project", json!("http://example.com/r")),

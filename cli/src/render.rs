@@ -38,6 +38,7 @@ pub enum Output {
     LoggedOut { had_session: bool },
     Verified(koval_core::verify::Verified),
     Plan(Box<schema::plan::BuildPlan>),
+    Profile(Box<schema::HardwareProfile>),
     Document(Value),
 }
 
@@ -94,7 +95,7 @@ fn status_json(job: &str, s: &JobStatusView) -> Value {
 
 /// Text from the project (flags, names, messages) without control characters,
 /// so that it cannot drive the terminal.
-fn printable(s: &str) -> String {
+pub(crate) fn printable(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
 }
 
@@ -144,7 +145,7 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
         out.push_str("  none\n");
     }
     for f in &plan.flags {
-        out.push_str(&format!("  {:<10}{}\n            {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
+        out.push_str(&format!("  {:<15}{}\n                 {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
     }
     for w in &plan.warnings {
         out.push_str(&format!("{} {}\n", p.yellow("warning:"), printable(w)));
@@ -181,6 +182,7 @@ impl Output {
             Output::LoggedIn { .. } => "logged_in",
             Output::LoggedOut { .. } => "logged_out",
             Output::Plan(_) => "build_plan",
+            Output::Profile(_) => "hardware_profile",
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
@@ -222,6 +224,7 @@ impl Output {
                 "statement": v.report.statement,
             }),
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
+            Output::Profile(profile) => json!({ "profile": profile }),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -303,6 +306,7 @@ impl Output {
             }
             Output::WebhookDeleted { .. } => "Webhook successfully deleted/deactivated.\n".to_string(),
             Output::Plan(plan) => plan_human(plan, p),
+            Output::Profile(profile) => crate::probecmd::human(profile),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
                 format!("{bar}\n  {}\n  Job ID: {job}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"))

@@ -117,6 +117,13 @@ from inline assembly (never lowered). `lowerable` therefore means "SWARog's
 rules lower every intrinsic of this feature", not a promise for the exact
 site. `tzcnt` on a target without BMI1 is counted separately
 (`tzcnt_on_non_bmi`), as in the server's scan: LLVM emits it as `rep bsf`.
+`prefetchw` in 64-bit code on a target without it is counted separately too
+(`prefetchw_as_hint`): it is only a hint. AMD APM volume 3 lists it as supported
+whenever long mode is; the Intel SDM (volume 3B, undefined opcodes) says that
+`0F 0D` opcodes not otherwise defined behave as NOP, from which we infer the
+same for Intel processors that predate the instruction. It is accepted only for a
+target with SSSE3 (Core 2 or newer) or AMD's `3dnow`/`3dnowprefetch`. For a plain
+x86-64 target, and in 32-bit code, it stays a violation.
 
 ## Guard detection
 

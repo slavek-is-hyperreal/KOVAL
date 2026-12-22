@@ -979,6 +979,7 @@ dependencies = [
  "indicatif",
  "koval-core",
  "koval-provenance",
+ "probe",
  "schema",
  "serde",
  "serde_json",
@@ -1240,9 +1241,10 @@ dependencies = [
 
 [[package]]
 name = "probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ash",
+ "libc",
  "schema",
  "serde",
  "serde_json",

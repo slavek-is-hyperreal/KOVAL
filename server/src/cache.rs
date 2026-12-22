@@ -56,6 +56,10 @@ pub struct CacheKeyInput<'a> {
     /// Left out when empty, like `time_travel`.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub swarog_ext: &'a str,
+    /// Effective `configure` and `make` arguments and the request's list of
+    /// binaries, as JSON; left out when empty, like `time_travel`.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub options: &'a str,
 }
 
 #[derive(Serialize)]
@@ -81,6 +85,14 @@ pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
     // Structured caches reach the build only through `[cache] defines`, which
     // puts the values into the flags / env (and so into the key) when on.
     p.cpu.caches = None;
+    // What the probe says about its run and measures beyond the members above (bandwidths, piece sizes,
+    // uncertain values) differs between runs. A build that is to use one of these values gets it through
+    // its flags or environment, which are part of the key, as for `caches`.
+    p.probe = None;
+    // The speed and width of a PCIe link drop when the card saves power.
+    for d in &mut p.gpu.devices {
+        d.pcie_info = None;
+    }
     p
 }
 
@@ -164,6 +176,7 @@ mod tests {
             submodules: "",
             time_travel: "",
             swarog_ext: "",
+            options: "",
         }
     }
 
@@ -227,6 +240,29 @@ mod tests {
     }
 
     #[test]
+    fn test_cache_key_ignores_what_the_probe_says_about_its_run() {
+        let mut p = hw(&[], 0.0);
+        p.probe = Some(schema::ProbeReport {
+            version: 2,
+            level: "full".into(),
+            piece_sizes: vec![schema::PieceSize { job: "seq".into(), threads: 1, bytes: 32768, worst_ratio: None }],
+            bandwidth: vec![schema::LevelBandwidth { level: "l1".into(), threads: 1, read_mbs: 1.0, ..Default::default() }],
+            ..Default::default()
+        });
+        assert_eq!(compute_cache_key(&base(hw(&[], 0.0))), compute_cache_key(&base(p)));
+    }
+
+    #[test]
+    fn test_cache_key_ignores_the_current_pcie_link() {
+        let gpu = |link: &str| {
+            let mut p = hw(&[], 0.0);
+            p.gpu.devices = vec![schema::VulkanDeviceProfile { name: "g".into(), pcie_info: Some(link.into()), ..Default::default() }];
+            base(p)
+        };
+        assert_eq!(compute_cache_key(&gpu("PCIe Link: x16 @ 8.0 GT/s PCIe")), compute_cache_key(&gpu("PCIe Link: x16 @ 2.5 GT/s PCIe")));
+    }
+
+    #[test]
     fn test_cache_key_covers_cache_sizes_only_with_the_option_on() {
         let mut with_caches = hw(&[], 0.0);
         with_caches.cpu.caches = Some(vec![schema::CacheInfo { level: 1, kind: "data".into(), size_bytes: 32768, ..Default::default() }]);
@@ -241,6 +277,14 @@ mod tests {
         let mut d = base(hw(&[], 0.0));
         d.env = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert_ne!(compute_cache_key(&a), compute_cache_key(&d));
+    }
+
+    #[test]
+    fn test_cache_key_depends_on_build_options() {
+        let base = base(hw(&["avx2"], 1.0));
+        let mut with = base.clone();
+        with.options = "{\"make\":[\"A=1\"]}";
+        assert_ne!(compute_cache_key(&base), compute_cache_key(&with));
     }
 
     #[test]

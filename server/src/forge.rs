@@ -382,6 +382,7 @@ mod tests {
                 ],
             },
             browser: None,
+            probe: None,
         }
     }
 
@@ -832,6 +833,7 @@ mod tests {
                 submodules: "",
                 time_travel: "",
                 swarog_ext: "",
+                options: "",
             })
         };
         let cfg = project_rule();
