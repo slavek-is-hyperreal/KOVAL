@@ -7,7 +7,13 @@
 import os, sys, tarfile, stat
 
 MAX_TOTAL = 512 * 1024 * 1024      # total regular-file bytes under koval-out/
-MAX_META = 4 * 1024 * 1024         # each of exit_code / log
+MAX_META = 4 * 1024 * 1024         # exit_code
+# A longer log is cut, not rejected: its beginning and its end are kept. Two
+# logs of this size and their headers fit the job log (8 MiB).
+MAX_LOG = MAX_META - 4096
+LOG_HEAD = 1024 * 1024
+LOG_TAIL = MAX_LOG - LOG_HEAD - 256   # room for the line that says what was cut
+MAX_LOG_MEMBER = 1 << 30           # the size of the output disk
 MAX_MEMBERS = 100000
 MAX_PATH = 4096
 MAX_NAME = 255
@@ -55,7 +61,7 @@ def validate(tf):
                     raise Reject("total size cap exceeded (%d bytes)" % MAX_TOTAL)
         elif len(parts) == 1 and parts[0] in META and m.isreg():
             kind = "meta"
-            if m.size > MAX_META:
+            if m.size > (MAX_LOG_MEMBER if parts[0] == "log" else MAX_META):
                 raise Reject("meta file too large: %s" % parts[0])
         else:
             raise Reject("member outside allowed set: %r" % m.name)
@@ -84,8 +90,29 @@ def write_all(tf, m, dfd, name):
         while left:
             b = src.read(min(left, 1 << 20))
             if not b: raise Reject("truncated member %r" % m.name)
-            os.write(fd, b); left -= len(b)
+            left -= len(b)
+            while b:
+                b = b[os.write(fd, b):]
         os.fchmod(fd, 0o755 if m.mode & 0o111 else 0o644)
+    finally:
+        os.close(fd)
+
+def write_log(tf, m, dfd, name):
+    if m.size <= MAX_LOG:
+        return write_all(tf, m, dfd, name)
+    src = tf.extractfile(m)
+    head = src.read(LOG_HEAD)
+    src.seek(m.size - LOG_TAIL)
+    tail = src.read(LOG_TAIL)
+    if len(head) != LOG_HEAD or len(tail) != LOG_TAIL:
+        raise Reject("truncated member %r" % m.name)
+    note = "\n[koval: %d bytes cut from the middle of this log; it was %d bytes long]\n" % (
+        m.size - LOG_HEAD - LOG_TAIL, m.size)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+    try:
+        for part in (head, note.encode(), tail):
+            while part:
+                part = part[os.write(fd, part):]
     finally:
         os.close(fd)
 
@@ -105,7 +132,7 @@ def main():
             files = 0
             for m, parts, kind in plan:
                 if kind == "meta":
-                    write_all(tf, m, mfd, parts[0]); continue
+                    (write_log if parts[0] == "log" else write_all)(tf, m, mfd, parts[0]); continue
                 rel = parts[1:]
                 if not rel:      # the koval-out directory itself
                     continue

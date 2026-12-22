@@ -193,12 +193,12 @@ koval job wait <job-id>
 
 Limits a new user meets first:
 
-- **Programs only.** The result holds executables: Cargo binaries, or what a C/C++ project installs into `usr/bin` (a Makefile without `install`: top-level executables). Libraries are not returned.
+- **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [docs/api.md](docs/api.md). Static libraries with instructions the target lacks are refused, also when guarded at run time.
 - **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` asks for them.
 - **C/C++ build systems:** CMake (options through `cmake_args`), autotools (`configure --prefix=/usr`, no other options), plain Makefiles. No meson. x86_64 only.
 - **Compiler flags in Makefile and autotools projects:** the `CFLAGS` Koval sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
-- A build log over 4 MiB rejects the job.
+- A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
 
 Trials of 2026-12-21/22 (some on an earlier server commit, so individual results may have changed):
 

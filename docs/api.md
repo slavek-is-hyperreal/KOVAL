@@ -336,6 +336,45 @@ Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **404 Not Found**: No artifact for this job: the job does not exist, belongs to another token (administrators can download every job), is not finished, failed, or the archive is missing from storage.
 
+#### What is in the archive
+
+One `tar.gz`. **Programs are at the top**, as before; a project that installs
+only programs gets exactly that. A C/C++ project that installs libraries also
+gets them, under the paths they have below the install prefix `/usr`:
+
+```
+prog                          programs (from bin/)
+include/...                   headers
+lib/libfoo.so  -> libfoo.so.1 -> libfoo.so.1.2    shared libraries with their links
+lib/libfoo.a                  static libraries
+lib/pkgconfig/foo.pc          pkg-config files (also share/pkgconfig/)
+lib/cmake/...                 CMake package files (lib64/ likewise)
+```
+
+- Other files a project installs (manual pages, data, plugins with other
+  names, links in `bin/`) are not returned.
+- With `binary` set, the archive holds that program and only the shared
+  libraries of the build that it loads (and the ones those load): no headers,
+  no static libraries.
+- pkg-config files say `prefix=/usr`, as installed. Unpacked somewhere else,
+  change that (the install script does), or use
+  `pkg-config --define-prefix`.
+- CMake builds install libraries into `lib/` and give installed programs the
+  run path `$ORIGIN/../lib:$ORIGIN/lib`, so they find their libraries both in
+  an unpacked archive and under a prefix. Makefile and autotools programs may
+  need `LD_LIBRARY_PATH`.
+- Symbolic links are only the library and header links described above, each to
+  a name in its own directory. The server checks every one; the build cannot
+  send links itself.
+- Every ELF file and every member of a static library is checked against the
+  target CPU (see `[swarog]` in `koval-toml.md`). A CPUID guard can be proven
+  in programs and shared libraries, **not in static libraries**: a `.a` with
+  instructions the target lacks fails the job even when the code is guarded at
+  run time. Build the project without its static library, or ask for one
+  `binary`.
+
+The signed provenance covers the digest of the whole archive.
+
 #### Verification Protocol
 When integrating with this endpoint, your deployment script must calculate the SHA-256 checksum of the downloaded file and compare it against the value returned in the `x-sha256` header to ensure absolute file integrity before extracting:
 
@@ -357,7 +396,7 @@ built the file, verify its signed provenance (section 3c): `koval verify`.
 ### 3b. Build Log
 `GET /build/{id}/log`
 
-Returns the full build log of a sandboxed job as `text/plain` (at most the last 8 MiB). Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
+Returns the build log of a sandboxed job as `text/plain` (at most the last 8 MiB). A log of one build that is longer than 4 MiB is cut in the middle: its first 1 MiB and its last part stay, with a line saying how many bytes were cut. Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
 
 ```bash
 curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
