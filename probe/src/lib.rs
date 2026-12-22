@@ -220,8 +220,11 @@ impl Probe {
         self.stage("memory latency and bandwidth");
         let others = sys::Others::start();
         warm_up();
-        let lat = memory::latencies(&caches, available, line, 5, &quick_stop);
+        let first = memory::latencies(&caches, available, line, 5, &quick_stop);
         let bw = bandwidth::copy_mbs(cpu, bandwidth::last_level(&caches), available, 8, &quick_stop);
+        // Once more, later: a short disturbance can last through all five rounds of a small working set.
+        sys::pin(&[cpu]);
+        let lat = faster(first, memory::latencies(&caches, available, line, 5, &quick_stop));
         self.update(|p| {
             p.memory.latency_ns_l1 = lat[0].map(round2);
             p.memory.latency_ns_l2 = lat[1].map(round2);
@@ -298,18 +301,11 @@ impl Probe {
         sys::pin(&one);
         let others = sys::Others::start();
         let lat = memory::latencies(caches, available, line, 25, &stop);
-        // Only faster results replace the first ones: disturbances only add time.
-        let best = |old: Option<f64>, new: Option<f64>| match (old, new) {
-            (Some(a), Some(b)) => Some(a.min(round2(b))),
-            (a, _) => a,
-        };
         let busy = others.busy();
         self.update(|p| {
             let m = &mut p.memory;
-            m.latency_ns_l1 = best(m.latency_ns_l1, lat[0]);
-            m.latency_ns_l2 = best(m.latency_ns_l2, lat[1]);
-            m.latency_ns_l3 = best(m.latency_ns_l3, lat[2]);
-            m.latency_ns_ram = best(m.latency_ns_ram, lat[3]);
+            let [l1, l2, l3, ram] = faster([m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram], lat.map(|x| x.map(round2)));
+            (m.latency_ns_l1, m.latency_ns_l2, m.latency_ns_l3, m.latency_ns_ram) = (l1, l2, l3, ram);
         });
         if busy {
             self.doubt(&["memory.latency_ns_l3", "memory.latency_ns_ram"], BUSY);
@@ -321,6 +317,14 @@ impl Probe {
         let disk = storage::measure(self.options.disk_dir.as_deref(), 256 << 20, true, &stop);
         self.report(|r| r.disk_reads = disk.reads);
     }
+}
+
+/// The faster of two measurements of each level: disturbances only add time.
+fn faster(a: [Option<f64>; 4], b: [Option<f64>; 4]) -> [Option<f64>; 4] {
+    std::array::from_fn(|i| match (a[i], b[i]) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    })
 }
 
 fn round2(x: f64) -> f64 {
@@ -350,6 +354,11 @@ mod tests {
         }
         assert_eq!(Level::parse("Full"), None);
         assert_eq!(Level::parse(""), None);
+    }
+
+    #[test]
+    fn the_faster_measurement_wins() {
+        assert_eq!(faster([Some(2.0), Some(1.0), None, None], [Some(1.0), Some(3.0), Some(4.0), None]), [Some(1.0), Some(1.0), Some(4.0), None]);
     }
 
     #[test]
