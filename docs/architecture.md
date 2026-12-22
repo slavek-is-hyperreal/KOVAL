@@ -31,10 +31,10 @@ This document describes the current design. Parts that are designed but not impl
 | Part | Directory | Uses | Used by |
 |---|---|---|---|
 | Hardware profile and request types | `schema/` | | probe, core, server, cli, doctor, panel |
-| Probe | `probe/` | schema | the install script on the target device; its static builds are embedded in the server |
+| Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
 | Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
 | API client | `core/` | schema, provenance | cli, panel |
-| CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance | |
+| CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
 | Older web page at `/` and `/ui` | `server/static/` | the API directly | browsers; not the panel, new screens do not go here |
 | Signatures and transparency log | `provenance/` | | server, core, cli |
@@ -55,7 +55,7 @@ CLI decide nothing themselves.
 Koval is a Cargo workspace:
 
 - **schema** (library): logic-free shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
-- **probe** (binary): runs on the target device, inspects the local machine (CPU flags, RAM, `O_DIRECT` disk throughput, memory latency by pointer chasing, NUMA, cache topology, Vulkan devices through dynamic `ash` bindings) and prints a JSON hardware profile.
+- **probe** (library and binary): runs on the target device, inspects the local machine (CPU flags, RAM, disk, memory latency and bandwidth, NUMA, cache topology, graphics cards; three levels of measuring) and prints a JSON hardware profile (`probe.md`).
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
 - **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the human and agent renderers. The CLI is a thin layer over it, and so can other clients be.
 - **cli** (binary `koval`): command line for configuration, login, tokens, jobs (including `job wait`, `job log`, `job cancel`), webhooks, PGO, `plan` (dry run), `verify` and the machine-readable `schema` and `explain` commands. See `cli.md`.
