@@ -1,0 +1,356 @@
+//! Everything a job decides before it builds: the fetched commit, the build
+//! configuration, backend, flags, SWARog plan, guest image and cache key.
+//!
+//! Both the worker (`worker::run_job`) and `POST /plan` use these functions, so
+//! a plan cannot drift from the build. Nothing here runs code of the project.
+
+use crate::backend::{BuildBackend, Detection};
+use crate::db;
+use crate::forge::{self, KovalToml};
+use crate::queue::Job;
+use crate::worker::{
+    c_default_flags, commit_epoch, ext_link_plan, fetch_source, fetch_timeout_secs, read_project_file,
+    resolve_cmake_args, sha256_file, swarog_plan, validate_git_ref, validate_project_url,
+};
+use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Why planning stopped. The worker records the message whatever the kind; the
+/// plan endpoint uses the kind to choose the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    /// The project URL or git ref is not acceptable.
+    Request(String),
+    /// The build would fail because of the project or the request.
+    Project(String),
+    /// A problem of this server; the message may name host paths.
+    Server(String),
+}
+
+impl PlanError {
+    pub fn message(&self) -> &str {
+        match self {
+            PlanError::Request(m) | PlanError::Project(m) | PlanError::Server(m) => m,
+        }
+    }
+}
+
+use PlanError::{Project, Request, Server};
+
+/// The fetched source and its `koval.toml`.
+pub struct Checkout {
+    pub resolved_sha: String,
+    pub submodules: Vec<crate::submodules::SubmoduleInfo>,
+    /// Committer time of the commit (`SOURCE_DATE_EPOCH`).
+    pub source_date_epoch: String,
+    pub config: KovalToml,
+    /// The effective rule configuration, before `[cache] defines`.
+    pub build_config: forge::BuildConfig,
+}
+
+/// Fetches the job's commit (and submodules) into `build_dir` and evaluates
+/// `koval.toml`.
+pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
+    validate_project_url(&job.project).map_err(Request)?;
+    // Before any network access.
+    validate_git_ref(&job.git_ref).map_err(Request)?;
+
+    // The requested branch/tag/commit, resolved to a commit SHA.
+    let resolved_sha = fetch_source(&job.project, &job.git_ref, build_dir).map_err(|e| {
+        if e.starts_with("Failed to fetch git ref") || e.starts_with("Failed to checkout git ref") {
+            Project(e)
+        } else {
+            Server(e)
+        }
+    })?;
+
+    // Git submodules, only with `[source] submodules = true`: fetched here on
+    // the host at the commits the parent pins, so the build VM needs no
+    // network. Recorded in the job metadata and in the cache key.
+    let submodules = {
+        let raw = read_toml(build_dir)?;
+        let cfg = crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()).map_err(Project)?;
+        crate::submodules::fetch_submodules(build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production())
+            .map_err(Project)?
+    };
+
+    // The commit's committer time, for reproducible timestamps in the build.
+    // Deterministic per commit, so it is covered by the commit in the cache key.
+    let source_date_epoch = commit_epoch(build_dir).map_err(Server)?;
+
+    let config = match read_project_file(&build_dir.join("koval.toml")).map_err(Project)? {
+        Some(content) => toml::from_str::<KovalToml>(&content)
+            .map_err(|e| Project(format!("Failed to parse koval.toml: {}", e.message())))?,
+        None => KovalToml::default(),
+    };
+
+    let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
+    Ok(Checkout { resolved_sha, submodules, source_date_epoch, config, build_config })
+}
+
+fn read_toml(build_dir: &Path) -> Result<String, PlanError> {
+    Ok(read_project_file(&build_dir.join("koval.toml")).map_err(Project)?.unwrap_or_default())
+}
+
+/// What [`plan`] needs besides the job.
+pub struct Context<'a> {
+    pub conn: &'a Arc<Mutex<Connection>>,
+    pub build_dir: &'a Path,
+    pub artifacts_dir: &'a Path,
+    /// `false` (plan endpoint): without a VM, do not run `rustc`/`cargo` in a
+    /// checkout that selects its own toolchain or cargo configuration; the
+    /// cache key is then unknown.
+    pub run_project_toolchain: bool,
+}
+
+/// The decisions of one job.
+pub struct Plan {
+    pub resolved_sha: String,
+    pub submodules: Vec<crate::submodules::SubmoduleInfo>,
+    pub source_date_epoch: String,
+    pub config: KovalToml,
+    pub build_config: forge::BuildConfig,
+    pub in_vm: bool,
+    pub time_travel: Option<crate::timetravel::Policy>,
+    pub cache_defines: bool,
+    pub backend: &'static dyn BuildBackend,
+    pub detection: Detection,
+    pub vm_cfg: crate::sandbox::Config,
+    pub is_c: bool,
+    pub c_flags: crate::backend::c::CFlags,
+    pub swarog: Option<crate::swarog::Plan>,
+    pub ext_link: Option<crate::extlink::Plan>,
+    pub cmake_args: Vec<String>,
+    /// Rust flags including the PGO ones.
+    pub rustflags: String,
+    pub pgo_profile_sha256: Option<String>,
+    pub pgo_merged: Option<PathBuf>,
+    /// Guest image digests (VM) or host toolchain versions; `None` only when
+    /// they would need running the project's own toolchain.
+    pub tool_versions: Option<String>,
+    /// `None` exactly when `tool_versions` is.
+    pub cache_key: Option<String>,
+    pub cacheable: bool,
+}
+
+/// Decides how `checkout` would be built.
+pub fn plan(
+    job: &Job,
+    checkout: Checkout,
+    ctx: &Context,
+    sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
+) -> Result<Plan, PlanError> {
+    let Checkout { resolved_sha, submodules, source_date_epoch, config, mut build_config } = checkout;
+    let build_dir = ctx.build_dir;
+    let submodules_cache = crate::submodules::cache_string(&submodules);
+
+    // Where untrusted code runs. Misconfiguration fails the job; there is
+    // never a fallback from the VM to a host build.
+    let sandbox_cfg = sandbox().map_err(Server)?;
+    let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
+
+    // Time-travel test (`[time_travel]`): validated here, before any VM
+    // starts. It needs the VM (the guest clock is set, never the host's) and
+    // a target the VM can execute. Instrumented PGO builds are not run.
+    let time_travel = match crate::timetravel::parse_policy(&read_toml(build_dir)?) {
+        Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
+        Ok(Some(p)) => {
+            if !in_vm {
+                return Err(Project(format!(
+                    "{}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev",
+                    crate::timetravel::CODE_FAILED
+                )));
+            }
+            crate::timetravel::check_runnable(job.target.as_deref()).map_err(Project)?;
+            Some(p)
+        }
+        Ok(None) => None,
+        Err(e) => return Err(Project(e)),
+    };
+    let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+
+    // `[cache] defines = true`: cache sizes of the target as env for Rust builds
+    // (C/C++ get -D flags below). Part of the env, so part of the cache key.
+    let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
+
+    // Detect the project and determine build mode.
+    let (backend, detection) =
+        crate::backend::select(build_dir, job.binary.as_deref(), job.package.as_deref()).map_err(Project)?;
+    // Each backend boots its own root filesystem; the cache key below must
+    // name the same image, so both use this configuration.
+    let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
+    let is_c = matches!(detection, Detection::C(_));
+    if cache_defines && !is_c {
+        for (k, v) in crate::cachedefs::rust_env(&job.hardware.cpu) {
+            build_config.env.insert(k, v);
+        }
+    }
+    if is_c {
+        if !in_vm {
+            return Err(Project("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev".to_string()));
+        }
+        crate::backend::c::check_target(job.target.as_deref()).map_err(Project)?;
+    }
+    // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
+    // Default hardware rules first (the same CPU features as for Rust), then
+    // the project's own rules. TODO: move cflags/ldflags into forge.
+    let mut c_flags = crate::backend::c::CFlags::default();
+    let mut c_flags_rules = String::new();
+    let raw = read_toml(build_dir)?;
+    let swarog = swarog_plan(&raw, job, &build_config.env, is_c, in_vm, &vm_cfg.rootfs).map_err(|e| {
+        // Messages of the project's policy start with its file or a KV code;
+        // the others come from reading the build image.
+        if e.starts_with("KV-") || e.starts_with("koval.toml") {
+            Project(e)
+        } else {
+            Server(e)
+        }
+    })?;
+    // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
+    let ext_link = ext_link_plan(&raw, is_c, job.target.as_deref(), in_vm).map_err(Project)?;
+    let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+    if is_c {
+        c_flags = crate::backend::c::rule_flags(&job.hardware, &config, &raw).map_err(Project)?;
+        let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
+        c_flags.cflags.splice(0..0, defaults);
+        if cache_defines {
+            let pgo = job.job_type.starts_with("pgo_");
+            crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
+        }
+        c_flags.finalize();
+        // The guest script decides how the flags reach the build.
+        c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
+    }
+
+    // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
+    // Refused host-side, before any VM starts, when the project is not built
+    // with CMake (Rust, autotools, make).
+    let cmake_args = resolve_cmake_args(&detection, build_dir, job.cmake_args.as_deref().unwrap_or_default()).map_err(Project)?;
+
+    // Compiler flags of PGO jobs.
+    let mut rustflags = build_config.rustflags.clone();
+    let mut pgo_profile_sha256: Option<String> = None;
+    let mut pgo_merged: Option<PathBuf> = None;
+    if job.job_type == "pgo_instrument" {
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_instrument_flags(&ctx.artifacts_dir.join("pgo").join(&job.id)));
+        } else {
+            let inst_flags = crate::pgo::instrument_flags(&job.id, ctx.artifacts_dir);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&inst_flags.join(" "));
+        }
+    } else if job.job_type == "pgo_optimize" {
+        let pgo_source_id = match &job.pgo_source_job_id {
+            Some(id) => id,
+            None => return Err(Project("PGO optimize job missing source instrumentation job ID".to_string())),
+        };
+
+        let profile = {
+            let conn = ctx.conn.lock().unwrap();
+            db::get_pgo_profile(&conn, pgo_source_id)
+        };
+
+        let profile = match profile {
+            Ok(Some(p)) => p,
+            Ok(None) => return Err(Project(format!("No PGO profile record found for source job ID: {}", pgo_source_id))),
+            Err(e) => return Err(Server(format!("Database error querying PGO profile: {}", e))),
+        };
+
+        let merged_path_str = match &profile.merged_path {
+            Some(path) => path,
+            None => return Err(Project(format!("PGO source job {} profile data has not been merged", pgo_source_id))),
+        };
+
+        let merged_path = PathBuf::from(merged_path_str);
+        pgo_merged = Some(merged_path.clone());
+        if !merged_path.exists() {
+            return Err(Server(format!("Merged profile data at {} does not exist", merged_path.display())));
+        }
+
+        pgo_profile_sha256 = Some(sha256_file(&merged_path).map_err(|e| Server(format!("Failed to hash merged PGO profile: {}", e)))?);
+
+        if is_c {
+            c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
+        } else {
+            let opt_flags = crate::pgo::optimize_flags(&merged_path);
+            if !rustflags.is_empty() {
+                rustflags.push(' ');
+            }
+            rustflags.push_str(&opt_flags.join(" "));
+        }
+    }
+
+    // The cache key: the resolved commit and the effective build
+    // configuration (not mutable request fields).
+    // In the VM the toolchain is part of the guest image: identify it by the
+    // image digests, never by running rustc inside the untrusted checkout.
+    let tool_versions = if in_vm {
+        Some(crate::sandbox::image_identity(&vm_cfg).map_err(Server)?)
+    } else if ctx.run_project_toolchain || !selects_toolchain(build_dir) {
+        Some(backend.tool_versions(build_dir))
+    } else {
+        None
+    };
+    let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+    let cache_key = tool_versions.as_ref().map(|tool_versions| {
+        let input = crate::cache::CacheKeyInput {
+            backend: backend.id(),
+            tool_versions,
+            job_type: &job.job_type,
+            pgo_profile_sha256: pgo_profile_sha256.as_deref(),
+            project: &job.project,
+            resolved_commit: &resolved_sha,
+            rustflags: if is_c { &c_flags_rules } else { &build_config.rustflags },
+            swarog: swarog_cache.as_str(),
+            features: build_config.features.iter().map(|s| s.as_str()).collect(),
+            env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
+            hardware: crate::cache::normalize_hardware(&job.hardware),
+            target: job.target.as_deref(),
+            binary: job.binary.as_deref(),
+            package: job.package.as_deref(),
+            cmake_args: cmake_args.iter().map(|s| s.as_str()).collect(),
+            submodules: submodules_cache.as_str(),
+            time_travel: time_travel_cache.as_str(),
+            swarog_ext: ext_link_cache.as_str(),
+        };
+        crate::cache::compute_cache_key(&input)
+    });
+    let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
+
+    Ok(Plan {
+        resolved_sha,
+        submodules,
+        source_date_epoch,
+        config,
+        build_config,
+        in_vm,
+        time_travel,
+        cache_defines,
+        backend,
+        detection,
+        vm_cfg,
+        is_c,
+        c_flags,
+        swarog,
+        ext_link,
+        cmake_args,
+        rustflags,
+        pgo_profile_sha256,
+        pgo_merged,
+        tool_versions,
+        cache_key,
+        cacheable,
+    })
+}
+
+/// Whether the checkout chooses the toolchain (`rust-toolchain`) or configures
+/// cargo (`.cargo/config`), so that `rustc -vV` there may run a program of the
+/// project. A symlink counts too.
+fn selects_toolchain(build_dir: &Path) -> bool {
+    ["rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml", ".cargo"]
+        .iter()
+        .any(|f| std::fs::symlink_metadata(build_dir.join(f)).is_ok_and(|m| !m.is_dir()))
+}

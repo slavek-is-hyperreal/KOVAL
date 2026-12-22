@@ -19,6 +19,7 @@ pub mod cache;
 pub mod cachedefs;
 pub mod targets;
 pub mod pgo;
+pub mod planning;
 pub mod sandbox;
 pub mod swarog;
 pub mod isaguard;
