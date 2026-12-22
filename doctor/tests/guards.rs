@@ -449,7 +449,9 @@ fn constructor_is_not_guarded_by_a_guarded_call() {
     unknown(
         "constructor",
         r#"static int w[8];
-        NI __attribute__((constructor)) static void early(void) { avx2(w); }
+        // Read at run time: clang would else run the constructor itself.
+        static volatile int seed;
+        NI __attribute__((constructor)) static void early(void) { w[0] = seed; avx2(w); }
         int main(int argc, char **argv) { ARRAY
             if (has_avx2()) early(); printf("%d\n", a[3]); return 0; }"#,
         ALL,
