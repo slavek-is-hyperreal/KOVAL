@@ -9,7 +9,7 @@ CFLAGS ?= -O2 -Wall
 CXXFLAGS = -O2 -Wall -std=c++17
 prefix ?= /usr/local
 
-all: numbers words
+all: numbers words words-gcc
 
 gen: gen.c
 	$(HOSTCC) -o $@ gen.c
@@ -26,11 +26,16 @@ numbers: main.c table.h answer.o
 words: words.cpp
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -pthread -o $@ words.cpp
 
+# C++ compiled through "gcc", beside a C file in the same call, as some Makefiles do.
+words-gcc: words.cpp
+	$(CC) -std=gnu17 $(LDFLAGS) -c -o answer-c.o gen.c
+	$(CC) -O2 -pthread $(LDFLAGS) -o $@ words.cpp -lstdc++
+
 install: all
 	install -d $(DESTDIR)$(prefix)/bin
-	install -m 0755 numbers words $(DESTDIR)$(prefix)/bin/
+	install -m 0755 numbers words words-gcc $(DESTDIR)$(prefix)/bin/
 
 clean:
-	rm -f gen table.h answer.o numbers words
+	rm -f gen table.h answer.o answer-c.o numbers words words-gcc
 
 .PHONY: all install clean

@@ -147,7 +147,7 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
-  - `i686-unknown-linux-musl` (Rust projects)
+  - `i686-unknown-linux-musl` (Rust projects; a Rust project asked for `i686-unknown-linux-gnu` is built for it too)
   - `i686-unknown-linux-gnu` (C/C++ projects; chosen without `target` when the profile is of a 32-bit x86 CPU, see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu))
   - `arm-unknown-linux-gnueabihf` (ARMv6, Raspberry Pi 1 and Zero class)
   - `wasm32-unknown-unknown` (Rust projects)

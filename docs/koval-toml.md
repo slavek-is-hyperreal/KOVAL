@@ -273,6 +273,10 @@ with an older one. C++ uses the headers of GCC 12's library: newer library
 features (`<format>`, `<print>`, ...) are not there, although the compiler is
 gcc 14.
 
+**Rust projects** asked for `i686-unknown-linux-gnu` (the installer does not
+know the language) are built for `i686-unknown-linux-musl`: a static program.
+The plan, the cache and the provenance name the musl target.
+
 **Compiler flags.** The image's wrappers put these in front of every compiler
 call, so they hold also when a Makefile assigns `CFLAGS`; the project's own
 flags come later and win.
@@ -298,8 +302,7 @@ built during the build run. `gcc`, `g++`, `cc`, `c++`, `clang`, `as`, `ld` on
 `PATH` are 32-bit, so a hard-coded `CC = gcc` is fine. CMake looks for
 libraries and packages in the sysroot and in the project only, and
 `pkg-config` in the sysroot. Only the C and C++ libraries are in the sysroot
-(no zlib or other system libraries: vendor them). Compile C++ with `g++` (or
-`clang++`): `gcc file.cpp` does not get the sysroot's C++ headers.
+(no zlib or other system libraries: vendor them).
 
 **What fails.** x86-64 assembly (the assembler refuses it, and the log says
 that this was a 32-bit build), `-m64`, a compiler named by a full path outside

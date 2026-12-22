@@ -177,13 +177,10 @@ pub fn plan(
     let job: &Job = if is_c {
         effective = Job { target: crate::ctarget::effective(job.target.as_deref(), &job.hardware), ..job.clone() };
         &effective
-    } else if job.target.as_deref() == Some(crate::ctarget::I686) {
-        return Err(Project(format!(
-            "{} is for C/C++ projects in this release; for a Rust project use i686-unknown-linux-musl",
-            crate::ctarget::I686
-        )));
     } else {
-        job
+        let target = crate::backend::rust::effective_target(job.target.as_deref()).map(str::to_string);
+        effective = Job { target, ..job.clone() };
+        &effective
     };
     // Time-travel test (`[time_travel]`): validated here, before any VM
     // starts. It needs the VM (the guest clock is set, never the host's) and

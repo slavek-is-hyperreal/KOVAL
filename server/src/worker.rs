@@ -2639,6 +2639,9 @@ fn main() {
             assert!(numbers.starts_with("optimized=1\n"), "{}: {}", fixture, numbers);
             assert!(numbers.contains("ptr=4 off_t=8 time_t=4 sse2_math=1 answer=42 table=5050\n"), "{}: {}", fixture, numbers);
             assert_eq!(run(&x.join("words")), "caught sum=12 ptr=4\n", "{}", fixture);
+            if fixture == "i686-make" {
+                assert_eq!(run(&x.join("words-gcc")), "caught sum=12 ptr=4\n");
+            }
             eprintln!("[{}] {}", fixture, numbers.trim().replace('\n', "; "));
             sums.push(sum_line(&numbers));
         }

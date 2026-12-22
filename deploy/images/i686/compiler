@@ -16,5 +16,8 @@ case "${0##*/}" in
     clang++*) exec /usr/bin/clang++-19 --target=i686-linux-gnu --sysroot="$S" $KOVAL_CC_FLAGS "$@" ;;
     clang*) exec /usr/bin/clang-19 --target=i686-linux-gnu --sysroot="$S" $KOVAL_CC_FLAGS "$@" ;;
     cpp*) exec /usr/bin/cpp-14 --sysroot="$S" -m32 $KOVAL_CC_FLAGS "$@" ;;
-    *) exec /usr/bin/gcc-14 --sysroot="$S" -m32 "$START" "$LIBDIR" $KOVAL_CC_FLAGS "$@" ;;
+    # "gcc file.cpp" compiles C++ too: the variable is read by C++ compilations only, so the headers of
+    # the sysroot's C++ library (GCC 12) do not get in the way of C files in the same call.
+    *) CPLUS_INCLUDE_PATH=$S/usr/include/c++/12:$S/usr/include/i386-linux-gnu/c++/12:$S/usr/include/c++/12/backward \
+           exec /usr/bin/gcc-14 --sysroot="$S" -m32 "$START" "$LIBDIR" $KOVAL_CC_FLAGS "$@" ;;
 esac

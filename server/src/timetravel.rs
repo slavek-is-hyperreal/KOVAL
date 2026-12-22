@@ -212,7 +212,7 @@ pub fn check_runnable(target: Option<&str>) -> Result<(), String> {
         None => Ok(()),
         Some(t) if t.starts_with(&format!("{}-", std::env::consts::ARCH)) && t.contains("-linux") => Ok(()),
         // The x86-64 VM runs 32-bit programs, and its C image has the libraries.
-        Some(crate::ctarget::I686) if std::env::consts::ARCH == "x86_64" => Ok(()),
+        Some(crate::ctarget::I686 | "i686-unknown-linux-musl") if std::env::consts::ARCH == "x86_64" => Ok(()),
         Some(t) => Err(format!(
             "{}: [time_travel] runs the built program in the build VM, which cannot execute target {}",
             CODE_FAILED, t

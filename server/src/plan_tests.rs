@@ -487,6 +487,24 @@ fn plan_of_a_rust_project_on_the_host_has_the_jobs_key() {
     assert_job_uses_key(&d.0, host_sandbox(), job(&url), plan.cache.key.as_deref().unwrap());
 }
 
+/// The installer of a 32-bit userland asks for i686-unknown-linux-gnu whatever
+/// the language; a Rust project gets the musl target, and a C project keeps it.
+#[tokio::test]
+async fn the_32_bit_target_of_the_installer_is_musl_for_rust() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let gnu = plan_of(&s, &with_fields(&url, json!({ "target": "i686-unknown-linux-gnu" }))).await;
+    assert_eq!(gnu.target.as_deref(), Some("i686-unknown-linux-musl"));
+    let musl = plan_of(&s, &with_fields(&url, json!({ "target": "i686-unknown-linux-musl" }))).await;
+    assert_eq!(gnu.cache.key, musl.cache.key);
+    let c = Dir::new();
+    let (url, _) = remote(&c.0, &[("Makefile", "all:\n")]);
+    let plan = plan_of(&s, &with_fields(&url, json!({ "target": "i686-unknown-linux-gnu" }))).await;
+    assert_eq!(plan.target.as_deref(), Some("i686-unknown-linux-gnu"));
+    assert!(of_kind(&plan, "cflags").iter().any(|(v, _)| v == "-march=i686"), "{:?}", plan.flags);
+}
+
 const C_KOVAL: &str = "[[rules]]\ncpu_flags = [\"avx\"]\ncflags = [\"-O3\"]\ncxxflags = [\"-fno-rtti\"]\nldflags = [\"-s\"]\nrustflags = [\"-g\"]\n\n[[rules]]\nmin_cores = 64\ncflags = [\"-DNEVER\"]\n\n[cache]\ndefines = true\n\n[swarog]\nenable = \"auto\"\n\n[[swarog.exception]]\nfile = \"a.so\"\nfeatures = [\"lzcnt\"]\nreason = \"r\"\nuntil = \"roadmap item\"\n";
 
 #[test]
