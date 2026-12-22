@@ -23,7 +23,6 @@
   <nav><a href="/blog/">Blog</a><a href="/compat/" aria-current="page">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/compat/" hreflang="pl" lang="pl">Polski</a></nav>
 </header>
 <main>
-
 <h1>Compatibility</h1>
 <p class="lead">What KOVAL and SWARog support for Rust, C and C++: build systems, processors, instruction sets and projects tried.</p>
 <p class="dim">As of 22 December 2026. There is no release yet.</p>
@@ -33,37 +32,21 @@
 <tr><th>Build system</th><td><b class="mark mark-ok">yes</b><br><span class="dim">Cargo</span></td><td colspan="2"><b class="mark mark-part">partly</b><br><span class="dim">CMake, autotools, Makefile; no Meson yet</span></td></tr>
 <tr><th>Dependencies</th><td><b class="mark mark-part">partly</b><br><span class="dim">crates.io, with a Cargo.lock</span></td><td colspan="2"><b class="mark mark-part">partly</b><br><span class="dim">must be in the source tree or be git submodules named in koval.toml</span></td></tr>
 <tr><th>Programs as a result</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
-<tr><th>Libraries as a result</th><td><b class="mark mark-no">not yet</b></td><td colspan="2"><b class="mark mark-no">not yet</b></td></tr>
+<tr><th>Libraries as a result</th><td><b class="mark mark-no">not yet</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>Builds for x86-64</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>Builds for other CPUs</th><td><b class="mark mark-ok">yes</b><br><span class="dim">ARM 64-bit, ARMv7, ARMv6, 32-bit x86, WebAssembly</span></td><td colspan="2"><b class="mark mark-no">not yet</b></td></tr>
 <tr><th>Tuning with a profile (PGO)</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>SWARog replaces missing x86 instructions</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>SWARog in inline assembly and .S files</th><td><b class="mark mark-no">not yet</b></td><td colspan="2"><b class="mark mark-no">not yet</b></td></tr>
 </table></div>
-<h2>x86 instructions, for all three languages</h2>
-<p>The rows are what a program uses, the columns are the CPU it should run on. <b>Built in</b>: the CPU has the instructions. <b>Yes</b>: SWARog replaces them, and tests compare the result with the real instruction. <b>On request</b>: only a weaker replacement exists, and you have to switch it on. <b>Not yet</b>: the build stops with an error that names the instruction.</p>
+<h2>x86 instructions</h2>
+<p>Each language has its own page with every x86 function and its state on five processors. The percentage says how many of the functions that exist for a processor, and were checked, a program can use there.</p>
 <div class="table-scroll"><table class="compat">
-<tr><th></th><th>Pentium M</th><th>any x86-64</th><th>Core 2</th><th>Ivy Bridge</th><th>Haswell</th></tr>
-<tr><th>SSE3</th><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>SSSE3</th><td><b class="mark mark-part">partly</b><br><span class="dim">12 / 27</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">12 / 27</span></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>SSE4.1, SSE4.2, CRC32</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>AVX</th><td><b class="mark mark-part">partly</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">9 / 56</span></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>AVX2</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>FMA</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>F16C</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>BMI1, BMI2</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>AES</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>PCLMULQDQ</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>SHA-1, SHA-256</th><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td></tr>
-<tr><th>VAES, VPCLMULQDQ (256 bit)</th><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td><td><b class="mark mark-ok">yes</b></td></tr>
-<tr><th>RDTSCP</th><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>CLWB, CLFLUSHOPT</th><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td></tr>
-<tr><th>RDRAND</th><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-part">not tested</b></td><td><b class="mark mark-own">built in</b></td><td><b class="mark mark-own">built in</b></td></tr>
-<tr><th>RDSEED</th><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td><td><b class="mark mark-part">on request</b></td></tr>
-<tr><th>GFNI</th><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-no">not yet</b></td></tr>
-<tr><th>AVX-512</th><td><b class="mark mark-no">not yet</b></td><td><b class="mark mark-part">partly</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">6 / 747</span></td><td><b class="mark mark-part">partly</b><br><span class="dim">6 / 747</span></td></tr>
+<tr><th>Language</th><th>Functions</th><th>Pentium M</th><th>any x86-64</th><th>Core 2</th><th>Ivy Bridge</th><th>Haswell</th></tr>
+<tr><th><a href="/compat/rust/">Rust</a></th><td>6317</td><td class="pct"><b class="mark mark-part">59%</b><a class="why" href="/compat/rust/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">58%</b><a class="why" href="/compat/rust/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">58%</b><a class="why" href="/compat/rust/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">59%</b><a class="why" href="/compat/rust/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">61%</b><a class="why" href="/compat/rust/#w-all-4" aria-label="why not 100%">*</a></td></tr>
+<tr><th><a href="/compat/c/">C</a></th><td>6775</td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/c/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">62%</b><a class="why" href="/compat/c/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/c/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">64%</b><a class="why" href="/compat/c/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">65%</b><a class="why" href="/compat/c/#w-all-4" aria-label="why not 100%">*</a></td></tr>
+<tr><th><a href="/compat/cpp/">C++</a></th><td>6775</td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/cpp/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">62%</b><a class="why" href="/compat/cpp/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/cpp/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">64%</b><a class="why" href="/compat/cpp/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">65%</b><a class="why" href="/compat/cpp/#w-all-4" aria-label="why not 100%">*</a></td></tr>
 </table></div>
-<p class="dim">The table counts the special operations that SWARog has to replace itself. Ordinary arithmetic, for example adding two vectors, is split by the compiler and works on every CPU here, so about half of the basic AVX-512 functions work in spite of the last row. The tests use samples of input values; they are not a proof.</p>
 <h2>Projects tried</h2>
 <p>Built without changes to their source, mostly on 21 and 22 December 2026, partly with an earlier version of the server.</p>
 <div class="table-scroll"><table class="compat">
@@ -71,13 +54,13 @@
 <tr><th>hexyl 0.17.0</th><td>Rust</td><td><b class="mark mark-ok">yes</b><br><span class="dim">built and installed with one command, in a test</span></td></tr>
 <tr><th>regex, memchr, sha2, crc32fast</th><td>Rust</td><td><b class="mark mark-ok">yes</b><br><span class="dim">libraries built with SWARog inside a test program</span></td></tr>
 <tr><th>lz4 1.10.0</th><td>C</td><td><b class="mark mark-ok">yes</b></td></tr>
-<tr><th>llama.cpp b13418</th><td>C++</td><td><b class="mark mark-part">partly</b><br><span class="dim"><code>llama-bench</code> and <code>llama-completion</code>; the full set of tools failed the scan</span></td></tr>
-<tr><th>whisper.cpp 1.9.6</th><td>C++</td><td><b class="mark mark-ok">yes</b><br><span class="dim"><code>whisper-cli</code> and <code>whisper-bench</code></span></td></tr>
+<tr><th>llama.cpp b13418</th><td>C++</td><td><b class="mark mark-ok">yes</b></td></tr>
+<tr><th>whisper.cpp 1.9.6</th><td>C++</td><td><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>BitNet</th><td>C++</td><td><b class="mark mark-part">partly</b><br><span class="dim">works with SWARog when built by hand; not through the server yet</span></td></tr>
-<tr><th>zstd 1.5.7</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">the scan cannot prove that its BMI2 code is guarded</span></td></tr>
+<tr><th>zstd 1.5.7</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">with one build option; without it the scan cannot prove that its BMI2 code is guarded</span></td></tr>
 <tr><th>xxHash 0.8.3</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">SWARog lacks three AVX-512 replacements</span></td></tr>
-<tr><th>OpenBLAS 0.3.34</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">a library, and its build log is too long</span></td></tr>
-<tr><th>BLIS 2.0, FFTW</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">need options the request cannot carry, or generated files</span></td></tr>
+<tr><th>OpenBLAS 0.3.34</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">as a library, with options that name the CPU family</span></td></tr>
+<tr><th>BLIS 2.0, FFTW</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">BLIS needs the name of a configuration, FFTW from git lacks generated files; not tried again since</span></td></tr>
 <tr><th>dav1d 1.5.5</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">needs Meson</span></td></tr>
 </table></div>
 <p>What comes next is on the <a href="/roadmap/">roadmap</a>. Every single operation is in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/swarog/docs/support-matrix.md">full support matrix</a>.</p>
