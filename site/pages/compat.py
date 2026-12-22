@@ -52,7 +52,7 @@ RUNGS = [("pentium-m-m32", "Pentium M"), ("x86-64", ("any x86-64", "każdy x86-6
          ("ivybridge", "Ivy Bridge"), ("haswell", "Haswell")]
 
 PROJECTS = [  # name, language, mark, English, Polish
-    ("hexyl 0.17.0", "Rust", "yes", "built and installed with one command, on the development version", "zbudowany i zainstalowany jednym poleceniem, na wersji rozwojowej"),
+    ("hexyl 0.17.0", "Rust", "yes", "built and installed with one command, in a test", "zbudowany i zainstalowany jednym poleceniem, w teście"),
     ("regex, memchr, sha2, crc32fast", "Rust", "yes", "libraries built with SWARog inside a test program", "biblioteki zbudowane ze SWARogiem w programie testowym"),
     ("lz4 1.10.0", "C", "yes", "", ""),
     ("llama.cpp b13418", "C++", "part", "<code>llama-bench</code> and <code>llama-completion</code>; the full set of tools failed the scan", "<code>llama-bench</code> i <code>llama-completion</code>; pełny zestaw narzędzi nie przeszedł skanu"),

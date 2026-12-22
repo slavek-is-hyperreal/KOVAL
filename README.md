@@ -204,8 +204,8 @@ Trials of 2026-12-21/22 (some on an earlier server commit, so individual results
 
 | Result | Projects |
 |---|---|
-| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`), lz4 1.10.0 |
-| Failed, ISA scan | llama.cpp with all tools, whisper.cpp `whisper-cli`, zstd 1.5.7, xxHash 0.8.3 |
+| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`, `whisper-cli`), lz4 1.10.0 |
+| Failed, ISA scan | llama.cpp with all tools, zstd 1.5.7, xxHash 0.8.3 |
 | Failed, other | OpenBLAS 0.3.34 (libraries; log too large), BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---
