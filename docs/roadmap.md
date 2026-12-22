@@ -330,7 +330,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    provenance record follow on the same format.
 4. **Rust integration** (route decided 2026-12-18). The "now" part is
    **implemented (2026-12-19) and deployed**, with a Rust guest image that
-      carries the plugin. Design, limits and results: `swarog/docs/koval-integration.md`,
+   carries the plugin. Design, limits and results: `swarog/docs/koval-integration.md`,
    section 8.
    - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
