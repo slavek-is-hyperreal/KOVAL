@@ -221,13 +221,14 @@ static Value *lowerF512FmaHalf(Ctx &X) {
 // infinite above 65519 either way).
 // On a 32-bit target LLVM converts 64-bit integers with the x87 unit, which does not follow
 // MXCSR.RC: there they are converted in integers, rounded by MXCSR.RC.
-static void f512FixIntToFP(Function &F, bool Is32) {
+// Scalar casts only in a wrapper of an intrinsic (Wrapper); vector casts everywhere.
+static void f512FixIntToFP(Function &F, bool Is32, bool Wrapper) {
   SmallVector<CastInst *, 8> Ops;
   for (Instruction &I : instructions(F))
     if (isa<UIToFPInst, SIToFPInst>(I)) {
       unsigned S = I.getOperand(0)->getType()->getScalarSizeInBits();
       Type *D = I.getType()->getScalarType();
-      if (D->isFloatingPointTy() && D->getPrimitiveSizeInBits() <= 64 &&
+      if ((Wrapper || I.getType()->isVectorTy()) && D->isFloatingPointTy() && D->getPrimitiveSizeInBits() <= 64 &&
           ((Is32 && S == 64) || (isa<UIToFPInst>(I) && S > 16 && OptDbgF512Mut != 131)))
         Ops.push_back(cast<CastInst>(&I));
     }
