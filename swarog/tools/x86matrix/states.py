@@ -331,12 +331,14 @@ def main():
     ap.add_argument("--plugin")
     ap.add_argument("--work")
     ap.add_argument("--merge", nargs="+", help="join the outputs of runs over different rungs")
+    ap.add_argument("--patch", nargs="+", default=[],
+                    help="with --merge: outputs over some intrinsics whose rows replace those merged")
     ap.add_argument("--rungs", default=",".join(RUNGS))
     ap.add_argument("--catalog")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
     if a.merge:
-        merge(a.merge, a.output)
+        merge(a.merge, a.output, a.patch)
         return
     if not a.plugin or not a.work:
         ap.error("--plugin and --work are required")
@@ -384,9 +386,22 @@ def main():
         print(r, " ".join("%s=%d" % (obj["codes"][k], v) for k, v in sorted(count.items())))
 
 
-def merge(files, output):
+def merge(files, output, patches=()):
     parts = [common.load(p) for p in files]
+    for path in patches:
+        patch = common.load(path)
+        names = [r["name"] for r in patch["rungs"]]
+        for part in parts:
+            at = [names.index(r["name"]) for r in part["rungs"]]
+            for n, row in patch["intrinsics"].items():
+                why = []
+                for k in row.get("why", []):
+                    if patch["reasons"][k] not in part["reasons"]:
+                        part["reasons"].append(patch["reasons"][k])
+                    why.append(part["reasons"].index(patch["reasons"][k]))
+                part["intrinsics"][n] = {"s": "".join(row["s"][j] for j in at), **({"why": why} if why else {})}
     reasons, index, rows = [], {}, {}
+    # only the reasons that a row refers to are kept
     for name in parts[0]["intrinsics"]:
         codes, why = "", set()
         for part in parts:
