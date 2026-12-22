@@ -166,7 +166,7 @@ A Node object:
 
 ### 6.6 Browser (`browser`)
 
-Written by the browser probe (`server/static/koval-browser-probe.js`, used by the WebGPU playground), never by `koval-probe`, which writes `"browser": null`. Rule matching does not use it today. The members, from `schema::BrowserProfile`:
+For a profile taken in a browser. Nothing in this repository writes it since the browser probe left it (2026-12-22); `koval-probe` writes `"browser": null`. Rule matching does not use it today. The members, from `schema::BrowserProfile`:
 
 | Member | Type | Required | Meaning |
 |---|---|---|---|

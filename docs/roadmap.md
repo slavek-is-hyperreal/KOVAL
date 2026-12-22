@@ -330,8 +330,8 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **One panel only** (owner, 2026-12-22). The web page the server still serves at `/` and `/ui` (`server/static/index.html`)
 is older than the OxiUI panel and will be removed. Before that the panel gets what only the old page has: webhooks (add,
-list, delete) and API tokens (create, revoke, restore; administrators). The Bend 2 playground that lives in the old
-page is not part of a panel: it moves to an address of its own. Then `/` and `/ui` no longer serve a page.
+list, delete) and API tokens (create, revoke, restore; administrators). Then `/` and `/ui` no longer serve a page. The Bend 2
+playground that lived in the old page left the project on 2026-12-22.
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
