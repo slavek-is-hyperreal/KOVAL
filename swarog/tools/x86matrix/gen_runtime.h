@@ -114,6 +114,16 @@ static void operand(u8 *out, u32 bytes, int cls, int param, u32 k) {
   int width = cls == C_F32 ? 4 : cls == C_F64 ? 8 : 2;
   if (k < (u32)(P * P)) {
     lanes(out, bytes, width, pool, P, param, k);
+  } else if (cls == C_F32 && k % 6 == 4) {
+    // directed triples for a * b + c: the product lies exactly half way between two floats (normal
+    // and denormal results) and c is far below, or zero, so that c alone decides the rounding
+    static const u32 A[] = {0x3f800800, 0x1a000000, 0x1a000001, 0x3f800800};
+    static const u32 B[] = {0x3f800800, 0x1a000000, 0x1a000000, 0xbf800800};
+    static const u32 C[] = {0x17800000, 0x97800000, 0x00000000, 0x00000001};
+    for (u32 l = 0; l * 4 < bytes; l++) {
+      u32 i = (u32)(k / 6 + l);
+      put(out, l * 4, 4, param == 0 ? A[i % 4] : param == 1 ? B[i % 4] : C[(i / 4) % 4]);
+    }
   } else if (k % 3 != 2) { // moderate magnitudes: rounding and conversions stay in range
     int frac = width == 4 ? 23 : width == 8 ? 52 : cls == C_F16 ? 10 : 7;
     int bias = width == 4 ? 127 : width == 8 ? 1023 : cls == C_F16 ? 15 : 127;
