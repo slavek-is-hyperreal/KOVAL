@@ -2,6 +2,23 @@
 # Copyright (c) 2026 Koval contributors
 #
 # Test group float512: floating point: FP16 and half fixes, AVX-512 arithmetic, conversions and special functions. Sourced by run-tests.sh.
+# The packed compares with a predicate come from IR (clang writes fcmp for them).
+float512_cmpp() {
+  if [ $HAVE_SDE = 0 ]; then skip "float512/cmpp" "SDE unset"; return; fi
+  $CLANG -O2 -c "$HERE/float512_cmpp.c" -o cmpp_main.o && $LLC -O2 -mcpu=skylake-avx512 -filetype=obj -relocation-model=pic "$HERE/float512_cmpp.ll" -o cmpp.native.o &&
+    $CLANG cmpp_main.o cmpp.native.o -o cmpp.oracle || { bad "float512/cmpp oracle build"; return; }
+  if grep -qw avx512vl /proc/cpuinfo; then ./cmpp.oracle > cmpp.oracle.out; else sde -skx ./cmpp.oracle > cmpp.oracle.out; fi || { bad "float512/cmpp oracle"; return; }
+  local cpu
+  local chip
+  for cpu in core2 ivybridge; do
+    [ $cpu = core2 ] && chip=-mrm || chip=-ivb
+    if ! SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$HERE/float512_cmpp.ll" -o "cmpp.$cpu.bc" 2> "cmpp.$cpu.err" ||
+       ! $LLC -O2 -mcpu=$cpu -filetype=obj -relocation-model=pic "cmpp.$cpu.bc" -o "cmpp.$cpu.o" || ! $CLANG cmpp_main.o "cmpp.$cpu.o" -o "cmpp.$cpu.bin"; then
+      bad "float512/cmpp $cpu build" "$(head -c 200 cmpp.$cpu.err)"; continue; fi
+    sde $chip "./cmpp.$cpu.bin" > "cmpp.$cpu.out" 2> /dev/null
+    check "float512/cmpp on $cpu: $(wc -l < cmpp.oracle.out) lines equal the oracle" cmp cmpp.oracle.out "cmpp.$cpu.out"
+  done
+}
 run_float512() {
   echo "== float512"
   local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
@@ -16,6 +33,17 @@ run_float512() {
   ORACLE_FE="-DORACLE_FMA3 -mfma -mno-fma4" group_equiv fma4 "$HERE/float512_fma4.c" "-mfma4 $W" -hsw \
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "x86-64-O2|x86-64|-O2|-p4p" \
     "ivb-O2|ivybridge|-O2|-ivb" "pentium-m-m32|pentium-m|-O2 $M32|-p4"
+
+  # real hardware as the oracle where this processor has the instructions (else SDE Skylake-X)
+  local SKX=-skx; grep -qw avx512dq /proc/cpuinfo && grep -qw avx512vl /proc/cpuinfo && SKX=native
+  local AFE="-mavx512f -mavx512vl -mavx512dq $W"
+  local R64=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "x86-64-O2|x86-64|-O2|-p4p" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw")
+  local R32=("pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|native")
+  group_equiv arith "$HERE/float512_arith.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
+  group_equiv cvt "$HERE/float512_cvt.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
+  group_equiv cvt64 "$HERE/float512_cvt64.c" "$AFE" "$SKX" "${R64[@]}"
+  group_equiv special "$HERE/float512_special.c" "$AFE" "$SKX" "${R64[@]}" "${R32[@]}"
+  float512_cmpp
 
   # femms: only LLVM up to 18 has the intrinsic
   if [ "$LLVM_MAJOR" -le 18 ]; then

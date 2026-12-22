@@ -200,7 +200,10 @@ static cl::opt<int> OptDbgFpMut(
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (stage 5B float512): 130 vcvtps2ph ignores DAZ with a directed immediate, "
-             "131 unsigned to fp keeps -0, 132 half fma ignores MXCSR.RC"),
+             "131 unsigned to fp keeps -0 and embedded rounding of int to fp is nearest, 132 half fma ignores MXCSR.RC, 133 embedded rounding not set, "
+             "134 MXCSR not restored, 135 float to integer range off by one and compare predicate reduced to 3 bits, 136 rndscale ignores the "
+             "scale, 137 scalef ignores FTZ, 138 range -0/+0 order, fpclass denormal, fixupimm +1 token, "
+             "139 getmant exponent parity and getexp of zero"),
     cl::init(0));
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
@@ -3317,6 +3320,11 @@ const Rule *classify(StringRef Name) {
   const Rule *E = llvm::lower_bound(ExactRules, Name, [](const Rule &R, StringRef N) { return StringRef(R.Match) < N; });
   if (E != std::end(ExactRules) && Name == E->Match && !Dropped(*E))
     return E;
+  // overloaded names with one rule for their float and double results (not FP16 ones)
+  for (StringRef Base : {"llvm.x86.avx512.sitofp.round", "llvm.x86.avx512.uitofp.round"})
+    if (Name.size() > Base.size() && Name.starts_with(Base) && !Name.contains("f16.") &&
+        (Name.ends_with(".v8i64") || Name.ends_with(".v16i32")))
+      return classify(Base);
   for (const Rule &R : PrefixRules)
     if (Name.starts_with(R.Match) && !Dropped(R))
       return &R;

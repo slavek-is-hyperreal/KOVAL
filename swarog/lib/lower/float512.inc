@@ -284,6 +284,11 @@ static Value *lowerF512Femms(Ctx &X) {
   return nullptr;
 }
 
+// The forms with embedded rounding of int64 sources need AVX512DQ, those of int32 AVX512F.
+static const char *f512IntSource(const CallInst *CI) {
+  return CI && CI->getArgOperand(0)->getType()->getScalarSizeInBits() == 32 ? "" : "avx512dq";
+}
+
 // ---- intrinsics that exist only in 64-bit mode ------------------------------
 // Those the headers of clang 18, 19 and 23 do not offer under -m32 (matrix/x86: state "n/a"
 // on the 32-bit rung for every C name that becomes them), and rdrand.64 (under -m32 the C
@@ -310,4 +315,542 @@ static bool f512Only64(StringRef Name) {
       "rdgsbase.64", "wrfsbase.32", "wrfsbase.64", "wrgsbase.32", "wrgsbase.64", "rdrand.64", "rdseed.64",
       "urdmsr", "uwrmsr", "wrssq", "wrussq"};
   return llvm::is_contained(Exact, Name);
+}
+
+// ---- AVX-512: the pieces the lowerings share --------------------------------
+// Embedded rounding operand: 4 = MXCSR ("current direction"), else suppress all
+// exceptions, with the rounding in bits 1:0.
+static bool f512Imm(Ctx &X, unsigned Idx, uint64_t &V) { return constImm(X, Idx, "AVX-512 floating point", V); }
+
+// Mode (i32, MXCSR.RC encoding) of an operation: from the operand at RcIdx, or from the
+// MXCSR value Csr when there is none or it says "current direction".
+static Value *f512Mode(Ctx &X, int RcIdx, Value *Csr) {
+  if (RcIdx >= 0) {
+    uint64_t Rc;
+    if (!f512Imm(X, RcIdx, Rc))
+      return nullptr;
+    if (Rc != 4)
+      return X.B.getInt32(Rc & 3);
+  }
+  return f512Rc(X.B, Csr);
+}
+
+// Mask operand (an iK or <K x i1>) as <N x i1>: the low N bits.
+static Value *f512Mask(IRBuilder<> &B, Value *M, unsigned N) {
+  unsigned K = M->getType()->isVectorTy() ? asVec(M->getType())->getNumElements()
+                                          : M->getType()->getIntegerBitWidth();
+  if (!M->getType()->isVectorTy())
+    M = B.CreateBitCast(M, vty(B.getInt1Ty(), K));
+  if (K == N)
+    return M;
+  SmallVector<int, 16> Ix;
+  for (unsigned I = 0; I < N; ++I)
+    Ix.push_back(I);
+  return shuf(B, M, M, Ix);
+}
+
+// Lanes of an FP or integer vector (or one element of it) as <N x i64>, zero extended.
+static Value *f512Bits(F512L &L, Value *V) {
+  IRBuilder<> &B = L.B;
+  unsigned W = V->getType()->getScalarSizeInBits();
+  if (!V->getType()->isVectorTy())
+    V = B.CreateInsertElement(PoisonValue::get(vty(V->getType(), 1)), V, B.getInt32(0));
+  V = B.CreateBitCast(V, vty(B.getIntNTy(W), L.N));
+  return B.CreateZExt(V, L.I64);
+}
+static Value *f512Lane0(IRBuilder<> &B, Value *V) { return B.CreateExtractElement(V, B.getInt32(0)); }
+// <N x i64> lanes back to a vector of element type Elt.
+static Value *f512Pack(F512L &L, Value *R, Type *Elt) {
+  unsigned W = Elt->getScalarSizeInBits();
+  Value *T = L.B.CreateTrunc(R, vty(L.B.getIntNTy(W), L.N));
+  return L.B.CreateBitCast(T, vty(Elt, L.N));
+}
+// R (of Res's first Active elements) under the mask, the rest of those from Src (zero if
+// null), elements above Active are zero.
+static Value *f512Merge(IRBuilder<> &B, Type *ResTy, Value *R, Value *Src, Value *Mask) {
+  unsigned Active = nelts(R), N = asVec(ResTy)->getNumElements();
+  Value *Zero = Constant::getNullValue(ResTy);
+  if (Active < N) { // narrowing forms: widen R with zeros
+    SmallVector<int, 16> Ix;
+    for (unsigned I = 0; I < N; ++I)
+      Ix.push_back(I < Active ? I : Active);
+    R = shuf(B, R, Constant::getNullValue(R->getType()), Ix);
+  }
+  if (!Mask)
+    return R;
+  Value *M = f512Mask(B, Mask, Active);
+  if (Active < N) {
+    SmallVector<int, 16> Ix;
+    for (unsigned I = 0; I < N; ++I)
+      Ix.push_back(I < Active ? I : Active);
+    M = shuf(B, M, Constant::getNullValue(M->getType()), Ix);
+    Value *Low = shuf(B, ConstantInt::getTrue(vty(B.getInt1Ty(), Active)),
+                      ConstantInt::getFalse(vty(B.getInt1Ty(), Active)), Ix);
+    Value *Keep = Src ? Src : Zero;
+    return B.CreateSelect(Low, B.CreateSelect(M, R, Keep), Zero);
+  }
+  return B.CreateSelect(M, R, Src ? Src : Zero);
+}
+// Scalar result: element 0 is R or Src under mask bit 0, the others come from Upper.
+static Value *f512Scalar(IRBuilder<> &B, Value *R, Value *Upper, Value *Src, Value *Mask) {
+  if (Mask)
+    R = B.CreateSelect(f512Lane0(B, f512Mask(B, Mask, 1)), R,
+                       Src ? f512Lane0(B, Src) : Constant::getNullValue(R->getType()));
+  return B.CreateInsertElement(Upper, R, B.getInt32(0));
+}
+
+// ---- SSE instructions under a chosen MXCSR ----------------------------------
+// Embedded rounding cannot be a plain "set MXCSR, fadd, restore": nothing orders an fadd
+// against ldmxcsr. So the loads, the instructions and both ldmxcsr are one inline asm.
+struct F512Asm {
+  const char *Op;    // the SSE mnemonic (legacy form)
+  unsigned Chunks;   // 128-bit pieces
+  unsigned InStep;   // bytes per chunk of the operands
+  unsigned OutStep;  // bytes per chunk of the result
+  const char *Load;  // how one chunk of an operand is loaded
+  const char *Store; // and of the result stored
+  bool Unary;        // one operand (the second, B)
+};
+// A and Bv are the operands (A may be null for a unary one); RcImm as the operand says.
+static Value *f512RunAsm(Ctx &X, const F512Asm &Op, Value *A, Value *Bv, Type *ResTy, uint64_t RcImm) {
+  IRBuilder<> &B = X.B;
+  Function *F = X.CI.getFunction();
+  IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+  Type *Buf = ArrayType::get(B.getInt8Ty(), 64 * 3 + 8);
+  AllocaInst *S = EB.CreateAlloca(Buf, nullptr, "swarog.f512");
+  S->setAlignment(Align(16));
+  auto At = [&](unsigned Off) { return B.CreateConstInBoundsGEP2_32(Buf, S, 0, Off); };
+  if (A)
+    B.CreateAlignedStore(A, At(0), Align(16));
+  B.CreateAlignedStore(Bv, At(64), Align(16));
+  bool Switch = RcImm != 4 && OptDbgF512Mut != 133;
+  if (Switch) {
+    Value *Old = readMxcsr(X);
+    Value *New = B.CreateOr(B.CreateAnd(Old, B.getInt32(~0x6000u)), B.getInt32(((RcImm & 3) << 13) | 0x1F80));
+    B.CreateStore(New, At(192));
+    B.CreateStore(OptDbgF512Mut == 134 ? New : Old, At(196));
+  }
+  bool Vex = X.T.has("avx");
+  std::string V = Vex ? "v" : "";
+  std::string Code;
+  if (Switch)
+    Code += V + "ldmxcsr 192($0)\n";
+  for (unsigned K = 0; K < Op.Chunks; ++K) {
+    std::string IA = std::to_string(K * Op.InStep), IB = std::to_string(64 + K * Op.InStep),
+                IR = std::to_string(128 + K * Op.OutStep);
+    if (A)
+      Code += V + Op.Load + " " + IA + "($0), %xmm0\n";
+    Code += V + Op.Load + " " + IB + "($0), %xmm1\n";
+    // VEX has a third operand (the source of the upper elements) for the binary and the scalar forms
+    bool Three = Vex && (!Op.Unary || StringRef(Op.Op).starts_with("sqrts") || StringRef(Op.Op).starts_with("cvts"));
+    Code += V + Op.Op + (Three ? " %xmm1, %xmm0, %xmm0\n" : " %xmm1, %xmm0\n");
+    Code += V + Op.Store + " %xmm0, " + IR + "($0)\n";
+  }
+  if (Switch)
+    Code += V + "ldmxcsr 196($0)\n";
+  InlineAsm *Asm = InlineAsm::get(FunctionType::get(B.getVoidTy(), {S->getType()}, false), Code,
+                                  "r,~{xmm0},~{xmm1},~{memory},~{dirflag},~{fpsr},~{flags}",
+                                  /*hasSideEffects=*/true);
+  B.CreateCall(Asm, {S});
+  return B.CreateAlignedLoad(ResTy, At(128), Align(16));
+}
+
+// ---- add, sub, mul, div, sqrt, min, max with embedded rounding / SAE --------
+static Value *lowerF512Arith(Ctx &X) {
+  if (!f512NeedsSSE2(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  StringRef Name = cast<CallInst>(X.CI).getCalledFunction()->getName();
+  Name.consume_front("llvm.x86.avx512.");
+  bool Scalar = Name.consume_front("mask.");
+  StringRef OpName = Name.take_until([](char C) { return C == '.'; });
+  bool F64 = Name.contains(".sd") || Name.contains(".pd");
+  bool Sqrt = OpName == "sqrt";
+  std::string Mn = OpName.str() + (Scalar ? "s" : "p") + (F64 ? "d" : "s");
+  Type *Ty = X.CI.getType();
+  unsigned Elt = F64 ? 8 : 4, Bytes = Ty->getPrimitiveSizeInBits() / 8;
+  unsigned N = cast<CallInst>(X.CI).arg_size();
+  uint64_t Rc;
+  if (!f512Imm(X, N - 1, Rc))
+    return nullptr;
+  const char *Move = !Scalar ? "movups" : F64 ? "movsd" : "movss";
+  F512Asm Op{Mn.c_str(), Scalar ? 1 : Bytes / 16, Scalar ? Elt : 16u, Scalar ? Elt : 16u, Move, Move, Sqrt};
+  if (!Scalar) { // (a, rc) or (a, b, rc), unmasked
+    Value *A = Sqrt ? nullptr : X.arg(0), *Bv = X.arg(Sqrt ? 0 : 1);
+    return f512RunAsm(X, Op, A, Bv, Ty, Rc);
+  }
+  // (a, b, src, mask, rc): only element 0 is computed
+  Value *R = f512RunAsm(X, Op, Sqrt ? nullptr : X.arg(0), X.arg(1), Ty, Rc);
+  return f512Scalar(B, f512Lane0(B, R), X.arg(0), X.arg(2), X.arg(3));
+}
+
+// ---- compares with a predicate (masked and comi) ----------------------------
+// Predicates as cmpps (CmpPred); DAZ is the compare instruction's. Exceptions (SAE) are
+// not modelled, as elsewhere.
+static Value *lowerF512Cmp(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  StringRef Name = cast<CallInst>(X.CI).getCalledFunction()->getName();
+  uint64_t Imm;
+  if (!f512Imm(X, 2, Imm))
+    return nullptr;
+  CmpInst::Predicate P = CmpPred[Imm & (OptDbgF512Mut == 135 ? 7 : 15)];
+  Value *A = X.arg(0), *Bv = X.arg(1);
+  if (Name.contains("vcomi")) // (a, b, predicate, sae) -> i32
+    return B.CreateZExt(B.CreateFCmp(P, f512Lane0(B, A), f512Lane0(B, Bv)), X.CI.getType());
+  if (Name.contains(".ss") || Name.contains(".sd")) { // (a, b, predicate, mask, sae) -> i8
+    Value *C = B.CreateAnd(B.CreateFCmp(P, f512Lane0(B, A), f512Lane0(B, Bv)),
+                           f512Lane0(B, f512Mask(B, X.arg(3), 1)));
+    return B.CreateZExt(C, X.CI.getType());
+  }
+  return B.CreateAnd(B.CreateFCmp(P, A, Bv), X.arg(3)); // (a, b, predicate, <n x i1> mask[, sae])
+}
+
+// ---- conversions -------------------------------------------------------------
+// Float to integer of W bits: out of range, NaN and infinity give the "integer
+// indefinite" value (0x80..0 signed, all ones unsigned). Returns <N x i64>.
+static Value *f512ToInt(F512L &L, const F512Val &V, unsigned W, bool Unsigned, Value *Mode) {
+  IRBuilder<> &B = L.B;
+  // Exp >= 0: an integer already
+  Value *Len = B.CreateSub(L.C(64), L.lz(V.Mag));
+  Value *Big = B.CreateICmpSGT(B.CreateAdd(Len, V.Exp), L.C(64));
+  Value *Up = B.CreateShl(V.Mag, B.CreateAnd(V.Exp, L.C(63)));
+  Value *Neg = B.CreateSub(L.C(0), V.Exp);
+  Value *Over = B.CreateICmpSGT(Neg, L.C(63));
+  Value *Sh = L.sel(Over, L.C(63), Neg);
+  Value *Q = L.sel(Over, L.C(0), B.CreateLShr(V.Mag, Sh));
+  Value *Rem = L.sel(Over, L.sel(L.eq(V.Mag, 0), L.C(0), L.C(1)), B.CreateAnd(V.Mag, L.lowMask(Sh)));
+  Value *Half = L.sel(Over, L.C(2), B.CreateShl(L.C(1), B.CreateSub(Sh, L.C(1))));
+  Value *Frac = B.CreateAdd(Q, B.CreateZExt(f512RoundUp(L, Mode, V.Sign, Q, Rem, Half), L.I64));
+  Value *Int = B.CreateICmpSGE(V.Exp, L.C(0));
+  Value *Mag = L.sel(Int, Up, Frac);
+  Value *Bad = B.CreateOr(B.CreateOr(V.IsNaN, V.IsInf), B.CreateAnd(Int, Big));
+  uint64_t Max = Unsigned ? (W == 64 ? ~0ull : (1ull << W) - 1) : (1ull << (W - 1)) - 1;
+  if (OptDbgF512Mut == 135)
+    Max -= 1;
+  Value *Limit = L.C(Max);
+  if (Unsigned) // a negative value that rounds to zero is zero
+    Bad = B.CreateOr(Bad, B.CreateOr(B.CreateICmpUGT(Mag, Limit), B.CreateAnd(V.Sign, L.ne(Mag, 0))));
+  else
+    Bad = B.CreateOr(Bad, B.CreateICmpUGT(Mag, L.sel(V.Sign, B.CreateAdd(Limit, L.C(1)), Limit)));
+  Value *R = L.sel(V.Sign, B.CreateSub(L.C(0), Mag), Mag);
+  return L.sel(Bad, L.C(Unsigned ? ~0ull : 1ull << (W - 1)), R);
+}
+
+// Integer lanes (<N x i64>, sign or zero extended) to F, rounded by Mode.
+static Value *f512FromInt(F512L &L, Value *V, bool Unsigned, const F512Fmt &F, Value *Mode) {
+  IRBuilder<> &B = L.B;
+  Value *Sign = Unsigned ? L.no() : B.CreateICmpSLT(V, L.C(0));
+  Value *Mag = L.sel(Sign, B.CreateSub(L.C(0), V), V);
+  return f512Round(L, Sign, Mag, L.C(0), F, OptDbgF512Mut == 131 ? (Value *)B.getInt32(0) : Mode);
+}
+
+static Value *lowerF512Cvt(Ctx &X) {
+  if (!f512NeedsSSE2(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  CallInst &CI = cast<CallInst>(X.CI);
+  StringRef Name = CI.getCalledFunction()->getName();
+  Name.consume_front("llvm.x86.avx512.");
+  Type *ResTy = CI.getType();
+  unsigned NA = CI.arg_size();
+  bool Masked = Name.consume_front("mask.");
+
+  // double <-> float: the SSE instruction itself (DAZ, FTZ, NaN and rounding are its own)
+  bool Narrow = Name.starts_with("cvtpd2ps") || Name.starts_with("cvtsd2ss");
+  if (Narrow || Name.starts_with("cvtps2pd") || Name.starts_with("cvtss2sd")) {
+    if (Name.starts_with("cvtsd2ss") || Name.starts_with("cvtss2sd")) { // (a, b, src, mask, rc)
+      uint64_t Rc;
+      if (!f512Imm(X, 4, Rc))
+        return nullptr;
+      F512Asm Op{Narrow ? "cvtsd2ss" : "cvtss2sd", 1, Narrow ? 8u : 4u, Narrow ? 4u : 8u,
+                 Narrow ? "movsd" : "movss", Narrow ? "movss" : "movsd", true};
+      Value *R = f512RunAsm(X, Op, nullptr, X.arg(1), ResTy, Rc);
+      return f512Scalar(B, f512Lane0(B, R), X.arg(0), X.arg(2), X.arg(3));
+    }
+    uint64_t Rc = 4; // (a, src, mask[, rc])
+    if (NA == 4 && !f512Imm(X, 3, Rc))
+      return nullptr;
+    Value *A = X.arg(0);
+    unsigned N = nelts(A); // 2, 8 doubles or 8 floats
+    F512Asm Op{Narrow ? "cvtpd2ps" : "cvtps2pd", N / 2, Narrow ? 16u : 8u, Narrow ? 8u : 16u,
+               Narrow ? "movupd" : "movsd", Narrow ? "movsd" : "movupd", true};
+    Type *RT = vty(Narrow ? B.getFloatTy() : B.getDoubleTy(), N);
+    Value *R = f512RunAsm(X, Op, nullptr, A, RT, Rc);
+    return f512Merge(B, ResTy, R, X.arg(1), X.arg(2));
+  }
+
+  // integer -> float
+  bool SInt = Name.starts_with("sitofp.round") || Name.starts_with("cvtsi2") || Name.starts_with("cvtqq2ps");
+  bool UInt = Name.starts_with("uitofp.round") || Name.starts_with("cvtusi") || Name.starts_with("cvtuqq2ps");
+  if (SInt || UInt) {
+    bool Scalar = Name.starts_with("cvtsi2") || Name.starts_with("cvtusi");
+    Value *Src = X.arg(Scalar ? 1 : 0);
+    unsigned N = Scalar ? 1 : nelts(Src);
+    Type *Elt = ResTy->getScalarType();
+    const F512Fmt &F = Elt->isFloatTy() ? F512Single : F512Double;
+    int RcIdx = Name.starts_with("cvtqq") || Name.starts_with("cvtuqq") ? -1 : int(NA) - 1;
+    Value *Csr = readMxcsr(X);
+    Value *Mode = f512Mode(X, RcIdx, Csr);
+    if (!Mode)
+      return nullptr;
+    F512L L(B, N);
+    if (Scalar)
+      Src = B.CreateInsertElement(PoisonValue::get(vty(Src->getType(), 1)), Src, B.getInt32(0));
+    Value *V = UInt ? B.CreateZExt(Src, L.I64) : B.CreateSExt(Src, L.I64);
+    Value *R = f512Pack(L, f512FromInt(L, V, UInt, F, Mode), Elt);
+    if (Scalar)
+      return B.CreateInsertElement(X.arg(0), f512Lane0(B, R), B.getInt32(0));
+    if (RcIdx < 0) // (a, src, mask)
+      return f512Merge(B, ResTy, R, X.arg(1), X.arg(2));
+    return R;
+  }
+
+  // float -> integer
+  bool Trunc = Name.starts_with("cvtt");
+  bool Scalar = !Masked;
+  bool Unsigned = Name.contains("2usi") || Name.contains("2udq") || Name.contains("2uqq");
+  Value *Src = X.arg(0);
+  unsigned SrcElt = Src->getType()->getScalarSizeInBits();
+  const F512Fmt &F = SrcElt == 32 ? F512Single : F512Double;
+  unsigned W = ResTy->getScalarSizeInBits();
+  unsigned N = Scalar ? 1 : std::min(nelts(Src), asVec(ResTy)->getNumElements());
+  // scalar: (a, rc); masked: (a, src, mask[, rc])
+  int RcIdx = Scalar ? 1 : NA == 4 ? 3 : -1;
+  Value *Csr = readMxcsr(X);
+  Value *Mode = B.getInt32(3);
+  if (!Trunc && !(Mode = f512Mode(X, RcIdx, Csr)))
+    return nullptr;
+  if (Scalar)
+    Src = B.CreateInsertElement(PoisonValue::get(vty(Src->getType()->getScalarType(), 1)), f512Lane0(B, Src),
+                                B.getInt32(0));
+  else if (nelts(Src) != N) {
+    SmallVector<int, 16> Ix;
+    for (unsigned I = 0; I < N; ++I)
+      Ix.push_back(I);
+    Src = shuf(B, Src, Src, Ix);
+  }
+  F512L L(B, N);
+  F512Val V = f512Decode(L, f512Bits(L, Src), F, f512Daz(B, Csr));
+  Value *R = B.CreateTrunc(f512ToInt(L, V, W, Unsigned, Mode), vty(B.getIntNTy(W), N));
+  if (Scalar)
+    return f512Lane0(B, R);
+  return f512Merge(B, ResTy, R, X.arg(1), X.arg(2));
+}
+
+// ---- rndscale, reduce, range, getexp, getmant, scalef, fixupimm, fpclass ----
+// round(x * 2^M) * 2^-M for finite x (other x unchanged): returns the bit pattern and
+// the result's (Sign, Mag, Exp).
+struct F512Rounded {
+  Value *Bits, *Mag, *Exp;
+};
+static F512Rounded f512Scaled(F512L &L, const F512Val &V, const F512Fmt &F, unsigned M, Value *Mode) {
+  IRBuilder<> &B = L.B;
+  Value *Neg = B.CreateSub(L.C(0), B.CreateAdd(V.Exp, L.C(M)));
+  Value *Exact = B.CreateOr(B.CreateICmpSLE(Neg, L.C(0)), B.CreateOr(V.IsNaN, V.IsInf));
+  Value *Over = B.CreateICmpSGT(Neg, L.C(63));
+  Value *Sh = L.sel(Over, L.C(63), B.CreateAnd(Neg, L.C(63)));
+  Value *Q = L.sel(Over, L.C(0), B.CreateLShr(V.Mag, Sh));
+  Value *Rem = L.sel(Over, L.sel(L.eq(V.Mag, 0), L.C(0), L.C(1)), B.CreateAnd(V.Mag, L.lowMask(Sh)));
+  Value *Half = L.sel(Over, L.C(2), B.CreateShl(L.C(1), B.CreateSub(Sh, L.C(1))));
+  Value *K = B.CreateAdd(Q, B.CreateZExt(f512RoundUp(L, Mode, V.Sign, Q, Rem, Half), L.I64));
+  Value *KExp = L.C((uint64_t)-(int64_t)M);
+  Value *R = f512Round(L, V.Sign, K, KExp, F, Mode); // exact
+  return {L.sel(Exact, V.Bits, R), L.sel(Exact, V.Mag, K), L.sel(Exact, V.Exp, KExp)};
+}
+
+static Value *lowerF512Special(Ctx &X) {
+  if (!f512NeedsSSE2(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  CallInst &CI = cast<CallInst>(X.CI);
+  StringRef Name = CI.getCalledFunction()->getName();
+  Name.consume_front("llvm.x86.avx512.");
+  bool Maskz = Name.consume_front("maskz.");
+  Name.consume_front("mask.");
+  StringRef Op = Name.take_until([](char C) { return C == '.'; });
+  bool Scalar = Name.ends_with(".ss") || Name.ends_with(".sd");
+  Value *A0 = X.arg(0);
+  Type *Elt = A0->getType()->getScalarType();
+  const F512Fmt &F = Elt->isFloatTy() ? F512Single : F512Double;
+  unsigned N = Scalar ? 1 : nelts(A0);
+  F512L L(B, N);
+  Value *Csr = readMxcsr(X);
+  Value *Daz = f512Daz(B, Csr), *Ftz = B.CreateICmpNE(B.CreateAnd(Csr, 0x8000), B.getInt32(0));
+  auto Lanes = [&](Value *V) { return f512Bits(L, Scalar ? f512Lane0(B, V) : V); };
+  auto Quiet = [&](const F512Val &V) { return B.CreateOr(V.Bits, L.C(F.quiet())); };
+  auto SignBit = [&](Value *S) { return L.sel(S, L.C(F.sign()), L.C(0)); };
+  auto Finish = [&](Value *R, Value *Upper, Value *Src, Value *Mask) -> Value * {
+    Value *V = f512Pack(L, R, Elt);
+    if (Scalar)
+      return f512Scalar(B, f512Lane0(B, V), Upper, Src, Mask);
+    return f512Merge(B, CI.getType(), V, Src, Mask);
+  };
+  uint64_t Imm = 0;
+
+  if (Op == "fpclass") { // (a, imm[, mask])
+    if (!f512Imm(X, 1, Imm))
+      return nullptr;
+    F512Val V = f512Decode(L, Lanes(A0), F, Daz);
+    Value *QNaN = B.CreateAnd(V.IsNaN, B.CreateNot(V.IsSNaN));
+    Value *Parts[8] = {QNaN, B.CreateAnd(V.IsZero, B.CreateNot(V.Sign)), B.CreateAnd(V.IsZero, V.Sign),
+                       B.CreateAnd(V.IsInf, B.CreateNot(V.Sign)), B.CreateAnd(V.IsInf, V.Sign),
+                       OptDbgF512Mut == 138 ? L.no() : V.IsDen,
+                       B.CreateAnd(V.Sign, B.CreateNot(B.CreateOr(V.IsZero, B.CreateOr(V.IsInf, V.IsNaN)))),
+                       V.IsSNaN};
+    Value *R = L.no();
+    for (unsigned I = 0; I < 8; ++I)
+      if (Imm >> I & 1)
+        R = B.CreateOr(R, Parts[I]);
+    if (!Scalar)
+      return R;
+    R = B.CreateAnd(R, f512Mask(B, X.arg(2), 1));
+    return B.CreateZExt(f512Lane0(B, R), CI.getType());
+  }
+
+  if (Op == "rndscale" || Op == "reduce") {
+    // packed (a, imm, src, mask[, sae]); scalar (a, b, src, mask, imm, sae)
+    if (!f512Imm(X, Scalar ? 4 : 1, Imm))
+      return nullptr;
+    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    Value *Mode = Imm & 4 ? f512Rc(B, Csr) : (Value *)B.getInt32(Imm & 3);
+    unsigned M = OptDbgF512Mut == 136 ? 0 : (Imm >> 4) & 15;
+    F512Rounded Rd = f512Scaled(L, V, F, M, Mode);
+    Value *R = Rd.Bits;
+    if (Op == "reduce") { // x - rndscale(x)
+      // the subtraction rounds with the immediate's mode too (it decides the sign of a zero)
+      F512Sum S = f512Add(L, V.Sign, V.Mag, V.Exp, B.CreateNot(V.Sign), Rd.Mag, Rd.Exp, Mode);
+      R = f512Round(L, S.Sign, S.Mag, S.Exp, F, Mode, Ftz);
+      R = L.sel(V.IsInf, L.C(0), R);
+    }
+    R = L.sel(V.IsNaN, Quiet(V), R);
+    return Finish(R, A0, X.arg(2), X.arg(3));
+  }
+
+  if (Op == "getexp") { // packed (a, src, mask[, sae]); scalar (a, b, src, mask, sae)
+    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    Value *E = B.CreateAdd(V.Exp, B.CreateSub(L.C(63), L.lz(V.Mag)));
+    Value *R = f512FromInt(L, E, false, F, B.getInt32(0));
+    R = L.sel(V.IsZero, L.C(OptDbgF512Mut == 139 ? F.inf() : F.sign() | F.inf()), R);
+    R = L.sel(V.IsInf, L.C(F.inf()), R);
+    R = L.sel(V.IsNaN, Quiet(V), R);
+    return Finish(R, A0, X.arg(Scalar ? 2 : 1), X.arg(Scalar ? 3 : 2));
+  }
+
+  if (Op == "getmant") { // packed (a, imm, src, mask[, sae]); scalar (a, b, imm, src, mask, sae)
+    if (!f512Imm(X, Scalar ? 2 : 1, Imm))
+      return nullptr;
+    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    // normalise: leading bit at P-1; E = unbiased exponent
+    Value *Sh = B.CreateSub(L.lz(B.CreateOr(V.Mag, L.C(1))), L.C(64 - F.P));
+    Value *M = B.CreateShl(V.Mag, Sh);
+    Value *Frac = B.CreateAnd(M, L.C((1ull << (F.P - 1)) - 1));
+    Value *E = B.CreateSub(B.CreateAdd(V.Exp, L.C(F.P - 1)), Sh);
+    Value *Down; // the result is in [1/2, 1), else [1, 2)
+    switch (Imm & 3) {
+    case 0: Down = L.no(); break;
+    case 1: Down = L.ne(B.CreateAnd(E, L.C(1)), OptDbgF512Mut == 139 ? 1 : 0); break;
+    case 2: Down = ConstantInt::getTrue(L.I1); break;
+    default: Down = L.ne(B.CreateAnd(Frac, L.C(1ull << (F.P - 2))), 0); break;
+    }
+    Value *Exp = L.sel(Down, L.C(F.bias() - 1), L.C(F.bias()));
+    Value *Sign = Imm & 4 ? L.no() : V.Sign;
+    Value *One = B.CreateOr(SignBit(Sign), L.C(F.bias() << (F.P - 1)));
+    Value *R = B.CreateOr(SignBit(Sign), B.CreateOr(B.CreateShl(Exp, L.C(F.P - 1)), Frac));
+    R = L.sel(V.IsInf, One, R);
+    if (Imm & 8)
+      R = L.sel(V.Sign, L.C(F.defaultNaN()), R);
+    R = L.sel(V.IsZero, One, R);
+    R = L.sel(V.IsNaN, Quiet(V), R);
+    return Finish(R, A0, X.arg(Scalar ? 3 : 2), X.arg(Scalar ? 4 : 3));
+  }
+
+  if (Op == "scalef") { // (a, b, src, mask[, rc])
+    F512Val V = f512Decode(L, Lanes(A0), F, Daz), Y = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+    Value *Mode = f512Mode(X, CI.arg_size() == 5 ? 4 : -1, Csr);
+    if (!Mode)
+      return nullptr;
+    // n = floor(y), clamped far beyond any exponent range
+    Value *Fl = f512ToInt(L, Y, 32, false, B.getInt32(1));
+    Value *Sh = B.CreateSExt(B.CreateTrunc(Fl, vty(B.getInt32Ty(), N)), L.I64);
+    Value *Huge = B.CreateICmpSGT(B.CreateAdd(Y.Exp, B.CreateSub(L.C(64), L.lz(Y.Mag))), L.C(20));
+    Sh = L.sel(Huge, L.sel(Y.Sign, L.C((uint64_t)-100000), L.C(100000)), Sh);
+    Value *R = f512Round(L, V.Sign, V.Mag, B.CreateAdd(V.Exp, Sh), F, Mode, OptDbgF512Mut == 137 ? nullptr : Ftz);
+    Value *PInf = B.CreateAnd(Y.IsInf, B.CreateNot(Y.Sign)), *NInf = B.CreateAnd(Y.IsInf, Y.Sign);
+    Value *Inf = B.CreateOr(SignBit(V.Sign), L.C(F.inf()));
+    R = L.sel(B.CreateOr(V.IsInf, V.IsZero), V.Bits, R);
+    R = L.sel(PInf, L.sel(V.IsZero, L.C(F.defaultNaN()), Inf), R);
+    R = L.sel(NInf, L.sel(V.IsInf, L.C(F.defaultNaN()), SignBit(V.Sign)), R);
+    R = L.sel(Y.IsNaN, Quiet(Y), R);
+    Value *QofA = L.sel(PInf, L.C(F.inf()), L.sel(NInf, L.C(0), V.Bits));
+    R = L.sel(V.IsNaN, L.sel(V.IsSNaN, Quiet(V), QofA), R);
+    return Finish(R, A0, X.arg(2), X.arg(3));
+  }
+
+  if (Op == "range") { // packed (a, b, imm, src, mask[, sae]); scalar (a, b, src, mask, imm, sae)
+    if (!f512Imm(X, Scalar ? 4 : 2, Imm))
+      return nullptr;
+    F512Val V = f512Decode(L, Lanes(A0), F, Daz), W = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+    Value *MagA = B.CreateAnd(V.Bits, L.C(F.sign() - 1)), *MagB = B.CreateAnd(W.Bits, L.C(F.sign() - 1));
+    auto Order = [&](const F512Val &U, Value *Mag) { // signed order with -0 below +0
+      Value *Neg = B.CreateSub(B.CreateSub(L.C(0), Mag), L.C(OptDbgF512Mut == 138 ? 0 : 1));
+      return L.sel(U.Sign, Neg, Mag);
+    };
+    bool Max = Imm & 1, Abs = Imm & 2;
+    Value *TakeB;
+    if (!Abs) {
+      Value *Ka = Order(V, MagA), *Kb = Order(W, MagB);
+      TakeB = Max ? B.CreateICmpSGT(Kb, Ka) : B.CreateICmpSLT(Kb, Ka);
+    } else {
+      // equal magnitudes: the minimum is the negative one, the maximum the positive one
+      Value *Tie = B.CreateAnd(B.CreateICmpEQ(MagA, MagB), Max ? V.Sign : B.CreateNot(V.Sign));
+      TakeB = B.CreateOr(Max ? B.CreateICmpUGT(MagB, MagA) : B.CreateICmpULT(MagB, MagA), Tie);
+    }
+    Value *R = L.sel(TakeB, W.Bits, V.Bits);
+    auto Signed = [&](Value *Res) -> Value * {
+      Value *Mag = B.CreateAnd(Res, L.C(F.sign() - 1));
+      switch ((Imm >> 2) & 3) {
+      case 0: return B.CreateOr(Mag, B.CreateAnd(V.Bits, L.C(F.sign())));
+      case 1: return Res;
+      case 2: return Mag;
+      default: return B.CreateOr(Mag, L.C(F.sign()));
+      }
+    };
+    // one quiet NaN: the other operand; two quiet ones: the first, with the sign control (SDE);
+    // signalling NaNs are returned quiet
+    R = L.sel(V.IsNaN, W.Bits, L.sel(W.IsNaN, V.Bits, R));
+    R = Signed(R);
+    Value *Both = B.CreateAnd(V.IsNaN, W.IsNaN);
+    R = L.sel(Both, Signed(V.Bits), R);
+    R = L.sel(W.IsSNaN, Quiet(W), R);
+    R = L.sel(V.IsSNaN, Quiet(V), R);
+    return Finish(R, A0, X.arg(Scalar ? 2 : 3), X.arg(Scalar ? 3 : 4));
+  }
+
+  // fixupimm: (a, b, table, imm, mask[, sae]); a is what response 0 and a merge mask keep, b is classified
+  F512Val V = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+  Value *AB = Lanes(A0);
+  Value *Table = B.CreateBitCast(X.arg(2), vty(B.getIntNTy(Elt->getScalarSizeInBits()), nelts(A0)));
+  if (Scalar)
+    Table = B.CreateInsertElement(PoisonValue::get(vty(Table->getType()->getScalarType(), 1)), f512Lane0(B, Table),
+                                  B.getInt32(0));
+  Table = B.CreateZExt(Table, L.I64);
+  uint64_t One = F.bias() << (F.P - 1);
+  Value *Tok = L.sel(V.Sign, L.C(6), L.C(7));
+  if (OptDbgF512Mut != 138)
+    Tok = L.sel(B.CreateICmpEQ(V.Bits, L.C(One)), L.C(3), Tok);
+  Tok = L.sel(V.IsInf, L.sel(V.Sign, L.C(4), L.C(5)), Tok);
+  Tok = L.sel(V.IsZero, L.C(2), Tok);
+  Tok = L.sel(V.IsNaN, L.sel(V.IsSNaN, L.C(1), L.C(0)), Tok);
+  Value *Resp = B.CreateAnd(B.CreateLShr(Table, B.CreateShl(Tok, L.C(2))), L.C(15));
+  uint64_t Sg = F.sign(), Inf = F.inf(), MaxF = F.inf() - 1;
+  uint64_t Deg90 = Elt->isFloatTy() ? 0x42B40000ull : 0x4056800000000000ull;
+  uint64_t Pio2 = Elt->isFloatTy() ? 0x3FC90FDBull : 0x3FF921FB54442D18ull;
+  Value *Vals[16] = {AB, V.Bits, B.CreateOr(V.Bits, L.C(Inf | F.quiet())), L.C(F.defaultNaN()), L.C(Sg | Inf),
+                     L.C(Inf), B.CreateOr(SignBit(V.Sign), L.C(Inf)), L.C(Sg), L.C(0), L.C(Sg | One), L.C(One),
+                     L.C((F.bias() - 1) << (F.P - 1)), L.C(Deg90), L.C(Pio2), L.C(MaxF), L.C(Sg | MaxF)};
+  Value *R = Vals[0];
+  for (unsigned I = 1; I < 16; ++I)
+    R = L.sel(L.eq(Resp, I), Vals[I], R);
+  // the scalar forms take the upper elements from the second operand
+  return Finish(R, X.arg(1), Maskz ? nullptr : A0, X.arg(4));
 }

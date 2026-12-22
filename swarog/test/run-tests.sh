@@ -103,7 +103,8 @@ group_equiv() {
   if [ $HAVE_SDE = 0 ]; then skip "equiv/$gname" "SDE unset"; return; fi
   echo "== equiv/$gname: native oracle under sde $oracle"
   $CLANG -O2 $FE ${ORACLE_FE:-} "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
-  sde "$oracle" ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err" || { bad "equiv/$gname oracle run"; return; }
+  if [ "$oracle" = native ]; then prlimit --core=0 ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err" # this CPU has it
+  else sde "$oracle" ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err"; fi || { bad "equiv/$gname oracle run"; return; }
   wc -l < "$gname.oracle.out"
   # the front end must leave intrinsic calls for the pass: a newer clang that folds
   # them (constant operands) or turns them into generic IR would make the group
@@ -748,8 +749,7 @@ run_table() {
   check "table/crc32 on nehalem stays native" bash -c "SWAROG_TARGET_CPU=nehalem $CLANG -fpass-plugin=$PLUGIN -O2 -msse4.2 -c $WORK/crc_feat.c -o $WORK/crc_nhm.o && objdump -d $WORK/crc_nhm.o | grep -q -w crc32"
   # AVX512F-only target: a DQ+VL intrinsic is not "native" any more (before: kept, llc aborted)
   printf '#include <immintrin.h>\n__m256i f(__m256d a) { return _mm256_cvtpd_epi64(a); }\n' > "$WORK/dq.c"
-  expect_error table-avx512dq-on-knl knl "" "-mavx512dq -mavx512vl -O2" "$WORK/dq.c" \
-    "cannot lower llvm.x86.avx512.mask.cvtpd2qq.256 in function f .*: target lacks avx512dq\+avx512vl"
+  check "table/avx512dq-on-knl: lowered, no vcvtpd2qq left" bash -c "SWAROG_TARGET_CPU=knl $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512dq -mavx512vl -c $WORK/dq.c -o $WORK/dq.o && ! objdump -d $WORK/dq.o | grep -q vcvtpd2qq"
   # doc cross-check: zero FEATURE-MISMATCH, every non-exact name justified (needs the Intel guide file)
   local DC=${SWAROG_DOC_CACHE:-}
   if [ -n "$DC" ] && [ -f "$DC/data-latest.xml" ]; then
