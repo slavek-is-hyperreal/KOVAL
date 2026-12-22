@@ -42,7 +42,7 @@ PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 
   lowerMovmsk lowerPsad lowerPmulhrsw lowerMpsadbw lowerPblendvb lowerMaskLoad lowerMaskStore lowerGather
   lowerRound lowerRoundScalar lowerRoundGeneric lowerFpExtHalf lowerFpTruncHalf lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
   lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
-  lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
+  lowerPternlog lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
   lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerClflush lowerZero lowerNop""".split()
 FUNCTIONS = {f: {} for f in PLAIN}
 FUNCTIONS.update({

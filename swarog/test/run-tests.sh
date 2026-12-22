@@ -192,6 +192,10 @@ run_equiv() {
     "x86-64-O0|x86-64|-O0|-p4p" \
     "pentium-m-m32|pentium-m|-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H|-p4" \
     "pentium-m-m32-nat|pentium-m|-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H|native"
+  # vpternlog (all immediates, all widths) and the AVX-512 shifts by an immediate
+  group_equiv avx512logic "$HERE/avx512logic_equiv.c" "-mavx512f -mavx512bw -mavx512vl -Wall -Wno-unused-function" -skx \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|native" \
+    "ivb-O2|ivybridge|-O2|-ivb" "hsw-O2|haswell|-O2|-hsw"
   # Stages 2-5 add groups here, e.g.:
   #   group_equiv crc32 $HERE/crc32_equiv.c "-msse4.2" -nhm "core2|core2|-O2|-mrm" ...
 }
