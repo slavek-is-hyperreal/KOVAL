@@ -25,7 +25,7 @@ pub fn parse_ttl(s: &str) -> Result<Duration, String> {
     let n: i64 = s[..s.len() - 1].parse().map_err(|_| bad())?;
     // Range-checked as a number, so that no input can overflow a duration.
     match n.checked_mul(unit) {
-        Some(v) if v >= 1 && v <= MAX_TTL_HOURS * 3600 => Ok(secs(v)),
+        Some(v) if (1..=MAX_TTL_HOURS * 3600).contains(&v) => Ok(secs(v)),
         _ => Err(format!("--ttl must be between 1 second and {MAX_TTL_HOURS} hours")),
     }
 }
