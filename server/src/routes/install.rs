@@ -299,6 +299,34 @@ pub async fn forge_install_handler(
 
 #[cfg(test)]
 mod tests {
+    /// The contract between the two halves of the installer: the probe this
+    /// server hands out writes a profile this server accepts. Runs the embedded
+    /// probe itself, so a stale binary cannot go unnoticed again.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn served_probe_writes_a_profile_the_server_accepts() {
+        use std::os::unix::fs::PermissionsExt;
+        let probes: [(&str, &[u8]); 2] =
+            [("x86_64", include_bytes!("../assets/probe_x86_64")), ("i686", include_bytes!("../assets/probe_i686"))];
+        for (arch, bytes) in probes {
+            let dir = std::env::temp_dir().join(format!("koval_served_probe_{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("probe");
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // Through a shell: another test's fork may still hold the file open for writing (ETXTBSY).
+            let out = std::process::Command::new("sh")
+                .args(["-c", "for i in 1 2 3 4 5; do \"$0\" && exit 0; [ $? = 126 ] || exit 1; sleep 0.2; done; exit 1"])
+                .arg(&file)
+                .output()
+                .unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            assert!(out.status.success(), "{arch}: {}", String::from_utf8_lossy(&out.stderr));
+            let p: schema::HardwareProfile = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{arch}: {e}"));
+            assert!(!p.cpu.flags.is_empty() && p.memory.total_bytes > 0, "{arch}");
+        }
+    }
+
     use super::*;
     use axum::{
         body::Body,

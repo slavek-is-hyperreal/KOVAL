@@ -173,9 +173,14 @@ tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR"
 
 # Ask user where to install
 INSTALL_DIR=""
+CONFIRM=""
 echo ""
-printf "Install system-wide to /usr/local/bin (requires sudo)? [y/N]: "
-read -r CONFIRM
+# With "curl ... | sh" standard input is this script, so the answer comes from
+# the terminal; without one the default (no) applies.
+if (: < /dev/tty) 2>/dev/null; then
+    printf "Install system-wide to /usr/local/bin (requires sudo)? [y/N]: "
+    read -r CONFIRM < /dev/tty || CONFIRM=""
+fi
 
 USE_SUDO="false"
 if [ "$CONFIRM" = "y" ] || [ "$CONFIRM" = "Y" ]; then
