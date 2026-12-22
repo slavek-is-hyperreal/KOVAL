@@ -117,22 +117,14 @@ pub async fn upload_profiles_handler(
 
     // 6. Merge raw profiles using llvm-profdata
     let merged_path = profiles_dir.join("merged.profdata");
-    let mut cmd = match crate::pgo::merge_command(&profiles_dir, &merged_path) {
-        Ok(c) => c,
-        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to build merge command: {}", e)),
+    let merged = {
+        let (dir, out) = (profiles_dir.clone(), merged_path.clone());
+        tokio::task::spawn_blocking(move || crate::pgo::merge(&dir, &out)).await
     };
-
-    let output_result = tokio::task::spawn_blocking(move || cmd.output()).await;
-
-    let output = match output_result {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to execute llvm-profdata: {}", e)),
+    match merged {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(join_err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Internal task join error: {}", join_err)),
-    };
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("llvm-profdata merge failed: {}", stderr));
     }
 
     // 7. Update merged path in DB
