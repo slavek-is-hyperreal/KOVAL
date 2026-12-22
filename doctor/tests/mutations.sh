@@ -71,7 +71,7 @@ mutate section-limit code.rs 'v.problem("too many segments or sections".into());
 # What cannot be read.
 mutate stray-only-branches code.rs 'let a = near(x).then(|| x.near_branch_target())?;' 'let a = x.near_branch_target();'
 mutate loaded-bytes-win code.rs 'if size > 0 && !replaced {' 'if size > 0 {'
-mutate section-mapping code.rs 'if !loaded_as_said(&loads, s) {' 'if !loaded_as_said(&loads, s) && len == 0 {'
+mutate section-mapping code.rs '!loaded_as_said(&loads, s) {' '!loaded_as_said(&loads, s) && len == 0 {'
 mutate uncovered-bytes code.rs 'if !e.sections.is_empty() {' 'if e.sections.is_empty() {'
 mutate data-as-code code.rs 'if a != 0 && exec_load(a) && !v.contains(a) {' 'if a == 1 && exec_load(a) && !v.contains(a) {'
 mutate problems-prove-nothing analyze.rs '} else if !view.problems.is_empty() {' '} else if view.problems.len() > 99 {'

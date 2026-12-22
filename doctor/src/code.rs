@@ -134,11 +134,9 @@ pub fn view(e: &Elf, b: &[u8]) -> CodeView {
         // Where the header is wrong about what is loaded at its address, the
         // loaded bytes are read (below), not the ones it shows.
         let mut replaced = false;
-        if s.flags & elf::SHF_ALLOC != 0 && !loads.is_empty() {
-            if !loaded_as_said(&loads, s) {
-                v.problem(format!("section {name} is not where the program headers load it"));
-                replaced = v.exec.iter().any(|(a, z)| s.addr >= *a && s.addr < *z);
-            }
+        if s.flags & elf::SHF_ALLOC != 0 && !loads.is_empty() && !loaded_as_said(&loads, s) {
+            v.problem(format!("section {name} is not where the program headers load it"));
+            replaced = v.exec.iter().any(|(a, z)| s.addr >= *a && s.addr < *z);
         }
         if size > 0 && !replaced {
             let addr = if v.relocatable { off } else { s.addr };
