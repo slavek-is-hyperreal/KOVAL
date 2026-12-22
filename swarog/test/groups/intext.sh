@@ -36,7 +36,7 @@ run_intext() {
     t=${g%%:*}; need=1
     for flag in ${g#*:}; do grep -q -w "$flag" /proc/cpuinfo || need=0; done
     [ $HAVE_SDE = 1 ] && [ -s "$t.oracle.out" ] || continue
-    if [ $need = 1 ]; then check "intext/$t: the real processor prints what the SDE oracle prints" bash -c "prlimit --core=0 ./$t.oracle | cmp - $t.oracle.out"
+    if [ $need = 1 ]; then check "intext/$t: the real processor prints what the SDE oracle prints" bash -c "./$t.oracle | cmp - $t.oracle.out"
     else skip "intext/$t on the real processor" "it lacks ${g#*:}"; fi
   done
   if [ $HAVE_SDE = 1 ]; then

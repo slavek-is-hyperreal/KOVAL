@@ -46,6 +46,23 @@ case "$ARCH" in
         ;;
 esac
 
+# A 32-bit userland (also on a 64-bit CPU and kernel) needs 32-bit programs:
+# neither "uname -m" nor the CPU flags show it, so the server is told.
+TARGET_QUERY=""
+if [ "$TARGET_ARCH" = "x86_64" ] || [ "$TARGET_ARCH" = "i686" ]; then
+    USERLAND_BITS=$(getconf LONG_BIT 2>/dev/null || true)
+    if [ -z "$USERLAND_BITS" ]; then
+        # The class byte of an ELF program: 1 is 32-bit.
+        case "$(od -An -tu1 -j4 -N1 /bin/sh 2>/dev/null | tr -d ' ')" in
+            1) USERLAND_BITS=32 ;;
+        esac
+    fi
+    if [ "$USERLAND_BITS" = "32" ]; then
+        TARGET_ARCH="i686"
+        TARGET_QUERY="&target=i686-unknown-linux-gnu"
+    fi
+fi
+
 # Create a secure temp directory
 TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
 cleanup() {
@@ -122,12 +139,12 @@ if command -v curl >/dev/null 2>&1; then
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer ${TOKEN}" \
         -d @"$PROFILE_PATH" \
-        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}")
+        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}")
 else
     RESPONSE=$(wget -qO- --post-file="$PROFILE_PATH" \
         --header="Content-Type: application/json" \
         --header="Authorization: Bearer ${TOKEN}" \
-        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}")
+        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}")
 fi
 
 STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
@@ -155,10 +172,12 @@ elif [ "$STATUS" = "building" ]; then
             DOWNLOAD_URL="/build/${JOB_ID}/binary"
             # Get expected SHA from status response
             EXPECTED_SHA=$(echo "$STATUS_RESP" | grep -o '"artifact_sha256":"[^"]*' | grep -o '[^"]*$')
+            GLIBC_REQUIRED=$(echo "$STATUS_RESP" | grep -o '"glibc_required":"[0-9.]*' | grep -o '[0-9.]*$' || true)
             echo "--> Build completed successfully!"
             break
         elif [ "$JOB_STATUS" = "failed" ]; then
-            echo "Error: Compilation job failed. Check server logs." >&2
+            echo "Error: Compilation job failed:" >&2
+            echo "$STATUS_RESP" | grep -o '"error_msg":"\(\\.\|[^"\\]\)*' | sed 's/^"error_msg":"//; s/\\n/ /g' | cut -c1-600 >&2
             exit 1
         elif [ "$JOB_STATUS" = "cancelled" ]; then
             echo "Error: The build job ${JOB_ID} was cancelled." >&2
@@ -173,6 +192,21 @@ elif [ "$STATUS" = "building" ]; then
 else
     echo "Error: Unexpected response from server: ${RESPONSE}" >&2
     exit 1
+fi
+
+# A 32-bit result says which glibc it needs: refuse before installing
+# anything that would not start here.
+if [ -n "${GLIBC_REQUIRED:-}" ]; then
+    GLIBC_HERE=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)
+    if [ -z "$GLIBC_HERE" ]; then
+        echo "Error: these programs need glibc ${GLIBC_REQUIRED} or newer, and this system has no glibc." >&2
+        exit 1
+    fi
+    if [ "$(printf '%s\n%s\n' "$GLIBC_REQUIRED" "$GLIBC_HERE" | sort -V | head -n 1)" != "$GLIBC_REQUIRED" ]; then
+        echo "Error: these programs need glibc ${GLIBC_REQUIRED} or newer; this system has ${GLIBC_HERE}." >&2
+        echo "Nothing was installed. 32-bit builds are made for Debian 12 (glibc 2.36) and newer." >&2
+        exit 1
+    fi
 fi
 
 # Ensure DOWNLOAD_URL is full URL

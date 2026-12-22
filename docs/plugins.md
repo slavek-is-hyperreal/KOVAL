@@ -271,18 +271,28 @@ not store the backend yet), a server that builds only C should set
 (`-fprofile-generate` / `-fprofile-use`, `.gcda` files) is a different
 format and is out of scope for phase 1.
 
-**Targets.** Only the native `x86_64-unknown-linux-gnu`; any other `target`
-fails the job. `i686` (Eee PC) would need `gcc-multilib`/`libc6-dev-i386`
-(or a dedicated i686 image) in the C image, `-m32` in the flags and, for
-cmake, a toolchain file; the test binary must then run on a 32-bit userland.
-Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are refused for C.
+**Targets.** `x86_64-unknown-linux-gnu` and `i686-unknown-linux-gnu`; any
+other `target` fails the job. What a C target is, is written in one place,
+`server/src/ctarget.rs` (the planner, the worker and the SWARog plan ask it).
+The 32-bit toolchain is part of the C image (it adds about 70 MB to the
+squashfs, 342 to 412 MB; `/usr/lib/koval/i686`, from `deploy/images/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
+Debian 12 i386 sysroot, wrappers under the usual compiler names, a CMake
+toolchain file and SWARog wrappers. The sysroot exists because plain `gcc -m32`
+of Debian 13 makes programs that need `GLIBC_2.38` and, for C++,
+`GLIBCXX_3.4.32`, which Debian 12 does not have. After the build every returned
+file must be 32-bit and within Debian 12's symbol versions. Flags and limits:
+[koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu). Rust jobs use
+`i686-unknown-linux-musl`. Host builds (`KOVAL_SANDBOX=host-unsafe-dev`) are
+refused for C.
 
 **SWARog mode.** After an x86 build the host scans the returned binaries
 against the profile. With `[swarog] enable = "auto"` (default) an
 out-of-target build is rebuilt once with `KOVAL_SWAROG=1`. In that mode:
 
 - `CC`/`CXX` are the image's wrappers (`clang-19 -fpass-plugin=...`), with
-  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile.
+  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile. A
+  32-bit build uses `/usr/lib/koval/i686/swarog/cc` and `c++` with
+  `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2).
 - The guest script checks that the plugin exists and passes `CC`/`CXX` on
   make's command line for plain Makefiles.
 - It returns the pass's reports in `$OUT/.koval-swarog/`, which are not part
@@ -293,7 +303,10 @@ The worker decides and records the result (`build_metadata`). See
 
 **Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
 tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd`, `make-cpp` and
-`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), all 0BSD.
+`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), and for 32-bit x86
+`i686-make`, `i686-cmake`, `i686-autotools`, `i686-asm64` (x86-64 assembly, must
+fail) and `i686-dispatch` (run-time dispatch to AVX2), all 0BSD except the generated
+`i686-autotools/configure`, which carries autoconf's notice.
 
 ## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
 

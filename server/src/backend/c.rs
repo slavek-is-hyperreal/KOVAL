@@ -1,4 +1,4 @@
-//! The C/C++ backend (phase 1: x86_64, build in the microVM only).
+//! The C/C++ backend (x86_64 and i686, see `ctarget`; builds in the microVM only).
 //!
 //! Supported build systems: CMake, GNU make (a plain `Makefile`) and an
 //! autotools-style `./configure`. Meson is recognised but unsupported, because
@@ -302,6 +302,12 @@ pub fn pgo_optimize_flags(profdata: &Path) -> CFlags {
 pub fn guest_env(base: &HashMap<String, String>, flags: &CFlags, pgo: bool) -> Result<HashMap<String, String>, String> {
     let mut env = base.clone();
     for (k, v) in flags.env_pairs()? {
+        // A set but empty CFLAGS would take the place of a Makefile's
+        // `CFLAGS ?= -O2` and of configure's `-g -O2`: then nothing is
+        // optimised. (A profile with nothing above the baseline gives none.)
+        if v.is_empty() && k != "LDFLAGS" {
+            continue;
+        }
         // Flags from the rules win over CFLAGS-style variables set by `env`.
         env.insert(k, v);
     }
@@ -416,14 +422,6 @@ pub fn effective_cmake_args(system: CBuildSystem, raw_toml: &str, from_request: 
         ));
     }
     Ok(merged)
-}
-
-/// The C backend builds the native x86_64 target only (phase 1).
-pub fn check_target(target: Option<&str>) -> Result<(), String> {
-    match target {
-        None | Some("x86_64-unknown-linux-gnu") => Ok(()),
-        Some(t) => Err(format!("C/C++ backend supports only the native x86_64-unknown-linux-gnu target in this release, not {}", t)),
-    }
 }
 
 #[cfg(test)]
@@ -552,6 +550,15 @@ mod tests {
         // `$(...)` without whitespace is data: it reaches the guest as bytes.
         let f = CFlags { cflags: vec!["-DX=$(id)".into()], ..Default::default() };
         assert_eq!(f.env_pairs().unwrap()[0].1, "-DX=$(id)");
+    }
+
+    #[test]
+    fn empty_cflags_leave_the_projects_default() {
+        let e = guest_env(&HashMap::new(), &CFlags::default(), false).unwrap();
+        assert!(!e.contains_key("CFLAGS") && !e.contains_key("CXXFLAGS"), "{:?}", e);
+        let mut base = HashMap::new();
+        base.insert("CFLAGS".to_string(), "-O1".to_string());
+        assert_eq!(guest_env(&base, &CFlags::default(), false).unwrap()["CFLAGS"], "-O1");
     }
 
     #[test]
@@ -699,13 +706,12 @@ rustflags = ["-C", "x"]
     }
 
     #[test]
-    fn test_pgo_flags_and_target() {
+    fn test_pgo_flags() {
         let i = pgo_instrument_flags(Path::new("/srv/pgo/j1"));
         assert_eq!(i.cflags, ["-fprofile-instr-generate=/srv/pgo/j1/koval_%m.profraw"]);
         assert_eq!(i.ldflags, i.cflags);
         let o = pgo_optimize_flags(Path::new("/m/x.profdata"));
         assert_eq!(o.cflags, ["-fprofile-instr-use=/m/x.profdata"]);
-        assert!(check_target(None).is_ok());
-        assert!(check_target(Some("aarch64-unknown-linux-gnu")).is_err());
+
     }
 }

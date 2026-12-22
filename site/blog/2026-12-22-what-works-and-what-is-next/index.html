@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What works, what is in progress, and what comes next - KOVAL</title>
+<meta name="description" content="KOVAL and SWARog in late December: four well-known projects, a silent calculation bug, a report to LLVM, and work on 32-bit computers.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-22-what-works-and-what-is-next/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-what-works-and-what-is-next/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-what-works-and-what-is-next/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-22-what-works-and-what-is-next/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>What works, what is in progress, and what comes next</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22T23:40:00+01:00">22 December 2026, 23:40</time></p>
+<article class="post-body">
+<p>This is a short overview of the current state. There is no release yet. Everything under &quot;What works&quot; is in the <code>main</code> branch. The rest is being built and may change.</p>
+<h2>What works</h2>
+<ul>
+<li><strong>Larger projects.</strong> The server builds llama.cpp, whisper.cpp, zstd and OpenBLAS without changes to their source. The last two need options in the build settings. The result can also be a C or C++ library, not only a program.</li>
+<li><strong>Instruction tables.</strong> The <a href="/compat/">Compatibility</a> page lists the x86 functions for Rust, C and C++ and their state on five processors. C has 6775 of them. Depending on the processor, 62% to 65% can be used.</li>
+<li><strong>Cache measurement.</strong> The probe can measure on the target machine how fast each level of memory is.</li>
+</ul>
+<h2>A bug that reported nothing</h2>
+<p>SWARog splits wide vectors into pieces, computes each one and joins the results. With four or more pieces, the join used the wrong length. The program built and ran, but some of the numbers were wrong. One example was the addition of 32 half-precision numbers on a Core 2.</p>
+<p>The bug is fixed. There is a new test that detects it, and the code is now checked for validity after every replacement. Such a bug is worse than a crash, because it does not show itself. This is why replacements are compared with the real instruction, and why the tests are themselves tested with deliberately broken code.</p>
+<h2>A report to LLVM</h2>
+<p>The tests showed that LLVM's <code>llc</code> tool crashes or uses up all memory when a program for 32-bit x86 contains a function that exists only in 64-bit mode. The report is public: <a href="https://github.com/llvm/llvm-project/issues/255421">llvm-project#255421</a>. It is labelled <code>confirmed</code>, so the bug has been reproduced. A fix is still to come.</p>
+<h2>In progress</h2>
+<ul>
+<li><strong>More replacements.</strong> Four packages are being written: SSE3, SSSE3 and AVX; 512-bit integer operations; 512-bit floating point; and instructions for neural networks and ciphers. The first and the last are written and pass their tests on their own. They are now being tested together.</li>
+<li><strong>C and C++ for 32-bit x86.</strong> The first small program has been built in a virtual machine. Larger projects have not been tried yet.</li>
+<li><strong>BitNet on an Eee PC.</strong> This is an attempt to run a language model on a netbook with a 900 MHz Celeron M and 1 GB of memory. It is not known yet whether it will work, or how slow it will be.</li>
+</ul>
+<h2>What comes next</h2>
+<p>KOVAL Guard follows. It is meant to compare the exact versions of dependencies with public databases of known vulnerabilities. It will warn before a build, and also later, when a new vulnerability concerns something that was already built. It will not be a promise that a program is safe. After that come more projects to check and the first release, <code>v0.1.0</code>. There is no date. The full list is on the <a href="/roadmap/">roadmap</a>, and the code is in the <a href="https://github.com/slavek-is-hyperreal/KOVAL">repository</a>.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

@@ -17,6 +17,7 @@ pub mod webhook;
 pub mod worker;
 pub mod cache;
 pub mod cachedefs;
+pub mod ctarget;
 pub mod targets;
 pub mod pgo;
 pub mod leftout;

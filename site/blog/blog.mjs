@@ -155,11 +155,11 @@ const ATOM_ICON = icon('<g fill="none" stroke="currentColor"><ellipse cx="8" cy=
 const RSS_ICON = icon('<g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/>');
 const feedLinks = (lang) => `<a class="feed" href="${feedUrl(lang)}">${ATOM_ICON}${T[lang].feed}</a> / <a class="feed" href="${rssUrl(lang)}">${RSS_ICON}${T[lang].rss}</a>`;
 
-const dateHtml = (lang, date) => {
+const dateHtml = (lang, date, time) => {
   const [y, m, d] = date.split('-').map(Number);
-  return `<time datetime="${date}">${d} ${T[lang].months[m - 1]} ${y}</time>`;
+  return `<time datetime="${warsawIso(date, time)}">${d} ${T[lang].months[m - 1]} ${y}, ${time}</time>`;
 };
-const byline = (lang, date) => `<p class="byline">${esc(AUTHOR)} &middot; ${dateHtml(lang, date)}</p>`;
+const byline = (lang, date, time) => `<p class="byline">${esc(AUTHOR)} &middot; ${dateHtml(lang, date, time)}</p>`;
 
 function layout(lang, slug, title, desc, main) {
   const t = T[lang];
@@ -280,7 +280,7 @@ export function build(siteDir = SITE_DIR) {
     const t = T[lang];
     const items = posts.map((p) => {
       const v = p.text[lang];
-      return `<article class="post-item"><h2><a href="${blogUrl(lang, p.slug)}">${esc(v.title)}</a></h2>${byline(lang, p.date)}<p>${esc(v.summary)}</p></article>`;
+      return `<article class="post-item"><h2><a href="${blogUrl(lang, p.slug)}">${esc(v.title)}</a></h2>${byline(lang, p.date, p.time)}<p>${esc(v.summary)}</p></article>`;
     });
     out.set(`${rel(blogUrl(lang))}index.html`, layout(lang, '', `${t.feedTitle}`, t.desc,
       `<h1>${t.title}</h1>\n<p class="lead">${esc(t.desc)}</p>\n<p class="feeds">${feedLinks(lang)}</p>\n${items.join('\n')}`));
@@ -291,7 +291,7 @@ export function build(siteDir = SITE_DIR) {
       links.push(...found.map((url) => ({ url, where: `${p.slug}/${lang}.md` })));
       bodies.set(`${lang}/${p.slug}`, body);
       out.set(`${rel(blogUrl(lang, p.slug))}index.html`, layout(lang, p.slug, `${v.title} - KOVAL`, v.summary,
-        `<p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date)}\n<article class="post-body">\n${body}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; ${feedLinks(lang)}</p>`));
+        `<p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date, p.time)}\n<article class="post-body">\n${body}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; ${feedLinks(lang)}</p>`));
     }
     out.set(rel(feedUrl(lang)), feed(lang, posts, bodies));
     out.set(rel(rssUrl(lang)), rss(lang, posts, bodies));

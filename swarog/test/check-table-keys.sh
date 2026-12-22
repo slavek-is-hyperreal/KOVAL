@@ -9,5 +9,7 @@
 exec awk 'NR==FNR{td[$1]=1;next}
   !/^swarog-table: /{next}
   {k=$0; sub(/^swarog-table: /,"",k); gsub(/\./,"_",k);
+   # overloaded names with a type suffix of their own (mask.compress.v16i32)
+   sub(/_v[0-9]+[if][0-9]+$/,"",k)
    if(!(("x86_" k) in td)){print "dead key: " $0; n++}}
   END{exit n>0}' "$1" "$2"
