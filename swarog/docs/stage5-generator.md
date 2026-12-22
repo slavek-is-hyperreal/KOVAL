@@ -161,6 +161,68 @@ int main(void) {
 }
 ```
 
+## Mutation sample
+
+The output-changing mutations of `test/run-mutation.sh` (hidden options of the pass), run with `mutation.py` on
+the generated tests of the intrinsics they touch: 33 of 36 detected.
+
+| Mutation | Result | Intrinsics that differ / compared |
+|---|---|---|
+| crc zlib polynomial | detected | 8 / 8 |
+| crc one bit | detected | 8 / 8 |
+| pcmpstr aggregation 0 | detected | 9 / 14 |
+| pcmpstr aggregation 1 | detected | 5 / 14 |
+| pcmpstr aggregation 2 | detected | 5 / 14 |
+| pcmpstr aggregation 3 | detected | 5 / 14 |
+| bextr length off by one | detected | 4 / 6 |
+| bzhi index >= width | detected | 2 / 2 |
+| pdep bit order | detected | 2 / 2 |
+| pdep/pext constant mask shift | MISSED | 0 / 5 |
+| pext result position | detected | 2 / 3 |
+| aes S-box bit | detected | 3 / 6 |
+| aes ShiftRows direction | detected | 4 / 6 |
+| aes RCON | detected | 1 / 1 |
+| sha rotate | detected | 2 / 7 |
+| pclmul imm halves | detected | 3 / 3 |
+| cmp predicate imm[2:0] | detected | 2 / 6 |
+| cmp feature ignores imm | detected | 2 / 6 |
+| vcvtps2ph ignores MXCSR.RC | detected | 2 / 2 |
+| vcvtps2ph directed rounding | detected | 2 / 2 |
+| floor/ceil under FTZ | detected | 12 / 12 |
+| f32 rounding via cvtps2dq | detected | 3 / 9 |
+| half to float keeps sNaN | detected | 8 / 8 |
+| float to half ignores DAZ | MISSED | 0 / 2 |
+| half to float -0 under RC down | detected | 7 / 7 |
+| fma no NaN fix-up | detected | 32 / 32 |
+| fma NaN priority | detected | 24 / 32 |
+| fma no fneg look-through | detected | 6 / 32 |
+| fma default NaN sign | detected | 32 / 32 |
+| fma round-to-odd fix-up | detected | 12 / 12 |
+| fma TwoSum term | detected | 12 / 12 |
+| fma odd step | detected | 12 / 12 |
+| fma fast path midpoint | detected | 12 / 12 |
+| fma fast path denormal | MISSED | 0 / 12 |
+| permd half selector bit | detected | 2 / 2 |
+| permd halves swapped | detected | 2 / 2 |
+
+Why the three are missed: no operand is a compile-time constant, so the straight-line `pdep`/`pext` code for a
+constant mask is never built; the `vcvtps2ph` DAZ mutation needs DAZ together with a directed rounding mode, and
+the MXCSR modes do not combine them; the FMA fast-path denormal mutation needs a denormal result next to a
+rounding boundary, which neither the random nor the directed operands reach (the hand-written FMA tests do).
+
+Mutations of the feature rewrite, of diagnostics, of rule files and of the constant-time checker change no
+result of a correct program; an output comparison cannot see them and they are not in the sample.
+
+## Generic IR: differences that are not SWARog rules
+
+On core2, intrinsics that clang writes as generic IR differ from the native instruction in these classes
+(`"origin": "generic"` in `tested-llvm18.json`):
+
+- add and multiply of packed floats (split 256 and 512-bit forms, and the masked forms): NaN payloads only;
+- floating point reductions (`_mm512_reduce_add_ps` and similar): order of the operations, NaN payloads;
+  `_mm*_reduce_min_ph` returns -infinity where native returns a NaN, for inputs that contain NaNs;
+- unsigned 32 and 64-bit to float conversions under round-down: -0 for 0 (LLVM's expansion; same effect as R4).
+
 ## Regenerating
 
 ```bash
