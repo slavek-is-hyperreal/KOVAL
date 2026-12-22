@@ -332,6 +332,273 @@ Instructions with no intrinsic, by reason:
 
 `llvm.x86.*` intrinsics of the support matrix that no C intrinsic reaches: 122 of 1481 (list: `unreached` in `matrix/x86/instructions-llvm18.json`).
 
+## LLVM 19: intrinsics
+
+6786 C intrinsics that can be called (1897 of them clang macros with immediates or not); 15 names of the headers could not be called (`dropped` in the catalogue).
+
+| rung | native | lowered | helper | generic | opt-in | refused | crash | not covered | n/a | builds |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pentium-m-m32 | 543 | 518 | 71 | 2902 | 7 | 96 | 160 | 2293 | 196 | 61.2% |
+| x86-64 | 566 | 532 | 71 | 2964 | 7 | 159 | 160 | 2327 | 0 | 60.9% |
+| core2 | 610 | 514 | 71 | 2963 | 7 | 159 | 160 | 2302 | 0 | 61.3% |
+| ivybridge | 916 | 380 | 70 | 2943 | 6 | 133 | 94 | 2244 | 0 | 63.5% |
+| haswell | 1196 | 18 | 30 | 3152 | 6 | 132 | 0 | 2252 | 0 | 64.8% |
+| skylake-avx512 | 5125 | 18 | 2 | 627 | 4 | 97 | 0 | 913 | 0 | 85.1% |
+| sapphirerapids | 6482 | 1 | 0 | 144 | 4 | 41 | 0 | 114 | 0 | 97.7% |
+
+"builds": share of the callable intrinsics that a program for the rung can use (native, lowered,
+helper or generic). It says nothing about results.
+
+### By required feature
+
+Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR, `ir`).
+
+| features | intrinsics | pentium-m-m32 | x86-64 | core2 | ivybridge | haswell | skylake-avx512 | sapphirerapids |
+|---|---|---|---|---|---|---|---|---|
+| (baseline) | 578 | 550/551 (ir 7) | 577/578 (ir 11) | 577/578 (ir 11) | 578/578 (ir 11) | native | native | native |
+| adx | 2 | 1/1 (ir 1) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
+| aes | 6 | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | native | native | native | native |
+| amx-bf16 | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native |
+| amx-complex | 4 | n/a | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| amx-fp16 | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| amx-int8 | 11 | n/a | 0/11 | 0/11 | 0/11 | 0/11 | 0/11 | native |
+| amx-tile | 8 | n/a | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | native |
+| avx | 223 | 157/212 (rule 13, ir 144) | 168/223 (rule 13, ir 155) | 168/223 (rule 13, ir 155) | 215/223 (ir 24) | 215/223 (ir 24) | native | native |
+| avx+avx2 | 9 | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (ir 3) | native | native |
+| avx+avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
+| avx+avx512bw | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native | native |
+| avx+avx512bw+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
+| avx+avx512bw+gfni | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | native |
+| avx+avx512dq | 18 | 8/18 (ir 8) | 8/18 (ir 8) | 8/18 (ir 8) | 8/18 (ir 8) | 8/18 (ir 8) | native | native |
+| avx+avx512f | 20 | 4/20 (ir 4) | 4/20 (ir 4) | 4/20 (ir 4) | 4/20 (ir 4) | 4/20 (ir 4) | native | native |
+| avx+avx512vbmi2 | 4 | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | native |
+| avx+gfni | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | native |
+| avx2 | 192 | 190/190 (rule 89, ir 101) | 192/192 (rule 89, ir 103) | 192/192 (rule 89, ir 103) | 192/192 (rule 89, ir 103) | 192/192 (ir 3) | native | native |
+| avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
+| avx512bf16 | 38 | 7/38 (rule 3, ir 4) | 7/38 (rule 3, ir 4) | 7/38 (rule 3, ir 4) | 7/38 (rule 3, ir 4) | 7/38 (ir 7) | 10/38 (ir 10) | 36/38 |
+| avx512bitalg | 24 | 18/24 (ir 18) | 18/24 (ir 18) | 18/24 (ir 18) | 18/24 (ir 18) | 18/24 (ir 18) | 18/24 (ir 18) | native |
+| avx512bw | 815 | 664/811 (rule 44, ir 620) | 668/815 (rule 44, ir 624) | 668/815 (rule 38, ir 630) | 668/815 (rule 36, ir 632) | 668/815 (ir 668) | native | native |
+| avx512bw+avx512f | 4 | 3/4 (ir 3) | 3/4 (ir 3) | 3/4 (ir 3) | 3/4 (ir 3) | 3/4 (ir 3) | native | native |
+| avx512bw+avx512f+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
+| avx512bw+avx512f+gfni | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | native |
+| avx512bw+avx512vbmi2 | 8 | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | native |
+| avx512bw+gfni | 10 | 0/10 | 0/10 | 0/10 | 0/10 | 0/10 | 0/10 | native |
+| avx512bw+ssse3 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
+| avx512cd | 42 | 24/42 (ir 24) | 24/42 (ir 24) | 24/42 (ir 24) | 24/42 (ir 24) | 24/42 (ir 24) | native | native |
+| avx512dq | 339 | 178/336 (ir 178) | 181/339 (ir 181) | 181/339 (ir 181) | 181/339 (ir 181) | 181/339 (ir 181) | native | native |
+| avx512dq+avx512f | 44 | 10/44 (ir 10) | 10/44 (ir 10) | 10/44 (ir 10) | 10/44 (ir 10) | 10/44 (ir 10) | native | native |
+| avx512f | 1401 | 799/1375 (rule 128, ir 671) | 801/1401 (rule 128, ir 673) | 801/1401 (rule 128, ir 673) | 806/1401 (rule 128, ir 678) | 806/1401 (rule 28, ir 778) | 1397/1401 | 1397/1401 |
+| avx512f+avx512fp16 | 28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | native |
+| avx512f+avx512vbmi2 | 8 | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | native |
+| avx512f+gfni | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | native |
+| avx512f+vaes | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
+| avx512f+vpclmulqdq | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native |
+| avx512fp16 | 910 | 164/898 (rule 50, ir 114) | 166/910 (rule 52, ir 114) | 166/910 (rule 52, ir 114) | 222/910 (ir 222) | 308/910 (ir 308) | 314/910 (ir 314) | 906/910 |
+| avx512ifma | 18 | 0/18 | 0/18 | 0/18 | 0/18 | 0/18 | 0/18 | native |
+| avx512vbmi | 30 | 0/30 | 0/30 | 0/30 | 0/30 | 0/30 | 0/30 | native |
+| avx512vbmi2 | 126 | 102/126 (ir 102) | 102/126 (ir 102) | 102/126 (ir 102) | 102/126 (ir 102) | 102/126 (ir 102) | 102/126 (ir 102) | native |
+| avx512vl | 1188 | 793/1179 (rule 130, ir 663) | 802/1188 (rule 130, ir 672) | 802/1188 (rule 130, ir 672) | 818/1188 (rule 116, ir 702) | 818/1188 (ir 818) | native | native |
+| avx512vnni | 36 | 0/36 | 0/36 | 0/36 | 0/36 | 0/36 | 0/36 | native |
+| avx512vp2intersect | 6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| avx512vpopcntdq | 18 | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | native |
+| avxifma | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 4/4 (ir 4) |
+| avxneconvert | 14 | 0/14 | 0/14 | 0/14 | 0/14 | 0/14 | 0/14 | 0/14 |
+| avxvnni | 8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | native |
+| avxvnniint16 | 12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 |
+| avxvnniint8 | 12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 | 0/12 |
+| bmi | 22 | 11/11 (rule 3, ir 8) | 22/22 (rule 6, ir 16) | 22/22 (rule 6, ir 16) | 22/22 (rule 6, ir 16) | native | native | native |
+| bmi2 | 8 | 4/4 (rule 3, ir 1) | 8/8 (rule 6, ir 2) | 8/8 (rule 6, ir 2) | 8/8 (rule 6, ir 2) | native | native | native |
+| cldemote | 2 | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (rule 2) | native |
+| clflushopt | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native | native |
+| clwb | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native | native |
+| clzero | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| cmpccxadd | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| crc32 | 8 | 6/6 (rule 6) | 8/8 (rule 8) | 8/8 (rule 8) | native | native | native | native |
+| enqcmd | 2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native |
+| f16c | 6 | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | native | native | native | native |
+| fma | 32 | 32/32 (rule 32) | 32/32 (rule 32) | 32/32 (rule 32) | 32/32 (rule 32) | native | native | native |
+| fma4 | 32 | 32/32 (rule 8, ir 24) | 32/32 (rule 8, ir 24) | 32/32 (rule 8, ir 24) | 32/32 (rule 8, ir 24) | 32/32 (ir 32) | 32/32 (ir 32) | 32/32 (ir 32) |
+| fsgsbase | 8 | n/a | 0/8 | 0/8 | native | native | native | native |
+| gfni | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | native |
+| hreset | 1 | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) |
+| invpcid | 1 | 0/1 | 0/1 | 0/1 | 0/1 | native | native | native |
+| kl | 7 | 0/7 | 0/7 | 0/7 | 0/7 | 0/7 | 0/7 | 0/7 |
+| kl+widekl | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| lwp | 6 | 0/4 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| lzcnt | 5 | 3/3 (ir 3) | 5/5 (ir 5) | 5/5 (ir 5) | 5/5 (ir 5) | native | native | native |
+| mmx+ssse3 | 1 | 0/1 | 0/1 | native | native | native | native | native |
+| movbe | 6 | 4/4 (ir 4) | 6/6 (ir 6) | 6/6 (ir 6) | 6/6 (ir 6) | native | native | native |
+| movdir64b | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native |
+| movdiri | 2 | 0/1 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native |
+| mwaitx | 2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| pclmul | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native | native | native | native |
+| pconfig | 1 | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | 1/1 (ir 1) | native |
+| pku | 2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native | native |
+| popcnt | 2 | 1/1 (ir 1) | 2/2 (ir 2) | 2/2 (ir 2) | native | native | native | native |
+| prefetchi | 2 | n/a | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) |
+| ptwrite | 2 | 0/1 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native |
+| raoint | 8 | 0/4 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 |
+| rdpid | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native |
+| rdpru | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| rdrnd | 3 | 0/3 | 0/3 | 0/3 | native | native | native | native |
+| rdseed | 3 | 0/2 | 0/3 | 0/3 | 0/3 | 0/3 | native | native |
+| rtm | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| serialize | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native |
+| sgx | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) |
+| sha | 7 | 7/7 (rule 7) | 7/7 (rule 7) | 7/7 (rule 7) | 7/7 (rule 7) | 7/7 (rule 7) | 7/7 (rule 7) | native |
+| sha512 | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| shstk | 16 | 0/11 | 0/16 | 0/16 | 0/16 | 0/16 | 0/16 | native |
+| sm3 | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| sm4 | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| sse3 | 12 | 3/12 (ir 3) | 3/12 (ir 3) | native | native | native | native | native |
+| sse4.1 | 57 | 52/52 (rule 22, ir 30) | 57/57 (rule 26, ir 31) | 57/57 (rule 26, ir 31) | native | native | native | native |
+| sse4.2 | 15 | 8/15 (rule 7, ir 1) | 8/15 (rule 7, ir 1) | 8/15 (rule 7, ir 1) | native | native | native | native |
+| sse4a | 6 | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) |
+| ssse3 | 31 | 16/31 (rule 12, ir 4) | 16/31 (rule 12, ir 4) | native | native | native | native | native |
+| tbm | 19 | 10/10 (rule 1, ir 9) | 19/19 (rule 1, ir 18) | 19/19 (rule 1, ir 18) | 19/19 (rule 1, ir 18) | 19/19 (rule 1, ir 18) | 19/19 (rule 1, ir 18) | 19/19 (rule 1, ir 18) |
+| tsxldtrk | 2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | native |
+| uintr | 4 | n/a | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | native |
+| usermsr | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| vaes | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
+| vpclmulqdq | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native |
+| waitpkg | 3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | native |
+| wbnoinvd | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | native |
+| xop | 128 | 82/128 (ir 82) | 82/128 (ir 82) | 82/128 (ir 82) | 82/128 (ir 82) | 82/128 (ir 82) | 82/128 (ir 82) | 82/128 (ir 82) |
+| xsave | 6 | 0/4 | 0/6 | 0/6 | native | native | native | native |
+| xsavec | 2 | 0/1 | 0/2 | 0/2 | 0/2 | 0/2 | native | native |
+| xsaveopt | 2 | 0/1 | 0/2 | 0/2 | native | native | native | native |
+| xsaves | 4 | 0/2 | 0/4 | 0/4 | 0/4 | 0/4 | native | native |
+
+Rust: `core::arch` of rustc 1.100.1 has a function of the same name for 6229 of the 6786 intrinsics (names only; not tested here).
+
+## LLVM 19: instructions by XED extension
+
+Cells: native/through intrinsics/**missing** where "missing" is: some intrinsic selects the
+instruction but none builds on the rung, plus the instructions that no intrinsic selects.
+
+| extension | instructions | with an intrinsic | pentium-m-m32 | x86-64 | core2 | ivybridge | haswell | skylake-avx512 | sapphirerapids |
+|---|---|---|---|---|---|---|---|---|---|
+| 3DNOW | 25 | 0 | 0/0/25 | 0/0/25 | 0/0/25 | 0/0/25 | 0/0/25 | 0/0/25 | 0/0/25 |
+| 3DNOW_PREFETCH | 4 | 0 | native | native | native | native | native | native | native |
+| ACE | 27 | 0 | 0/0/27 | 0/0/27 | 0/0/27 | 0/0/27 | 0/0/27 | 0/0/27 | 0/0/27 |
+| ADOX_ADCX | 6 | 0 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 2/0/4 | 2/0/4 |
+| AES | 6 | 6 | 0/6/0 | 0/6/0 | 0/6/0 | native | native | native | native |
+| AMD_INVLPGB | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| AMX_TILE | 34 | 15 | 0/0/34 | 0/0/34 | 0/0/34 | 0/0/34 | 0/0/34 | 0/0/34 | 12/0/22 |
+| APXEVEX | 160 | 0 | 0/0/160 | 0/0/160 | 0/0/160 | 0/0/160 | 0/0/160 | 0/0/160 | 0/0/160 |
+| AVX | 256 | 147 | 0/111/145 | 0/112/144 | 0/112/144 | native | native | native | native |
+| AVX2 | 130 | 121 | 0/121/9 | 0/121/9 | 0/121/9 | 0/121/9 | native | native | native |
+| AVX2GATHER | 8 | 8 | 0/8/0 | 0/8/0 | 0/8/0 | 0/8/0 | native | native | native |
+| AVX512EVEX | 2065 | 1380 | 0/813/1252 | 0/813/1252 | 0/813/1252 | 0/834/1231 | 0/874/1191 | 1220/141/704 | 1572/0/493 |
+| AVX512VEX | 51 | 23 | 0/12/39 | 0/12/39 | 0/12/39 | 0/12/39 | 0/12/39 | native | native |
+| AVXAES | 6 | 0 | 0/0/6 | 0/0/6 | 0/0/6 | native | native | native | native |
+| AVX_IFMA | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/2/0 |
+| AVX_NE_CONVERT | 7 | 7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 |
+| AVX_VNNI | 4 | 4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | native |
+| AVX_VNNI_INT16 | 6 | 6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 |
+| AVX_VNNI_INT8 | 6 | 6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 |
+| BASE | 292 | 25 | 268/0/24 | 268/0/24 | 289/0/3 | 289/0/3 | 289/0/3 | 289/0/3 | 289/0/3 |
+| BMI1 | 18 | 6 | 0/6/12 | 0/6/12 | 0/6/12 | 0/6/12 | 6/0/12 | 6/0/12 | 6/0/12 |
+| BMI2 | 17 | 4 | 0/3/14 | 0/4/13 | 0/4/13 | 0/4/13 | 8/0/9 | 8/0/9 | 8/0/9 |
+| CET | 18 | 10 | 0/0/18 | 0/0/18 | 0/0/18 | 0/0/18 | 0/0/18 | 0/0/18 | 14/0/4 |
+| CLDEMOTE | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native |
+| CLFLUSHOPT | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native |
+| CLFSH | 1 | 1 | native | native | native | native | native | native | native |
+| CLWB | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native |
+| CLZERO | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| CMPCCXADD | 16 | 2 | 0/0/16 | 0/0/16 | 0/0/16 | 0/0/16 | 0/0/16 | 0/0/16 | 0/0/16 |
+| ENQCMD | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | native |
+| F16C | 2 | 2 | 0/2/0 | 0/2/0 | 0/2/0 | native | native | native | native |
+| FMA | 60 | 24 | 0/24/36 | 0/24/36 | 0/24/36 | 0/24/36 | native | native | native |
+| FMA4 | 20 | 20 | 0/20/0 | 0/20/0 | 0/20/0 | 0/20/0 | 0/20/0 | 0/20/0 | 0/20/0 |
+| FRED | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| GFNI | 6 | 6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | 0/0/6 | native |
+| HRESET | 1 | 1 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 |
+| IBHF | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| ICACHE_PREFETCH | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| INVPCID | 2 | 1 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 1/0/1 | 1/0/1 | 1/0/1 |
+| KEYLOCKER | 7 | 7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 |
+| KEYLOCKER_WIDE | 4 | 4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 |
+| LKGS | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| LONGMODE | 2 | 0 | 0/0/2 | 0/0/2 | native | native | native | native | native |
+| LZCNT | 3 | 1 | 0/1/2 | 0/1/2 | 0/1/2 | 0/1/2 | 1/0/2 | 1/0/2 | 1/0/2 |
+| MCOMMIT | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| MMX | 63 | 63 | native | native | native | native | native | native | native |
+| MONITOR | 2 | 2 | 0/0/2 | 0/0/2 | native | native | native | native | native |
+| MONITORX | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| MOVBE | 2 | 1 | 0/1/1 | 0/1/1 | 0/1/1 | 0/1/1 | 1/0/1 | 1/0/1 | 1/0/1 |
+| MOVDIR | 4 | 2 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 2/0/2 |
+| MOVRS | 3 | 0 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 |
+| MPX | 7 | 0 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | 0/0/7 | native | 0/0/7 |
+| MSRLIST | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| MSR_IMM | 4 | 0 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 |
+| PAUSE | 1 | 1 | native | native | native | native | native | native | native |
+| PBNDKB | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| PCLMULQDQ | 1 | 1 | 0/1/0 | 0/1/0 | 0/1/0 | native | native | native | native |
+| PCONFIG | 1 | 1 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | native |
+| PKU | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | native | native |
+| PREFETCHWT1 | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| PTWRITE | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native |
+| RAO | 8 | 4 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 |
+| RDPID | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native |
+| RDPRU | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| RDRAND | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native | native | native |
+| RDSEED | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native |
+| RDTSCP | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native | native | native |
+| RDWRFSGS | 4 | 4 | 0/0/4 | 0/0/4 | 0/0/4 | native | native | native | native |
+| RTM | 4 | 4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | native | native | native |
+| SERIALIZE | 1 | 1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native |
+| SGX | 2 | 2 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | native | native |
+| SGX_ENCLV | 1 | 1 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | native |
+| SHA | 7 | 7 | 0/7/0 | 0/7/0 | 0/7/0 | 0/7/0 | 0/7/0 | 0/7/0 | native |
+| SHA512 | 3 | 3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 |
+| SM3 | 3 | 3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 |
+| SM4 | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| SMAP | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | native | native |
+| SMX | 1 | 0 | 0/0/1 | 0/0/1 | native | native | native | native | native |
+| SNP | 4 | 0 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 |
+| SSE | 56 | 54 | 54/0/2 | native | native | native | native | native | native |
+| SSE2 | 124 | 104 | native | native | native | native | native | native | native |
+| SSE3 | 11 | 10 | 0/3/8 | 0/3/8 | native | native | native | native | native |
+| SSE4 | 59 | 50 | 0/47/12 | 0/48/11 | 0/48/11 | native | native | native | native |
+| SSE4a | 4 | 4 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 |
+| SSSE3 | 32 | 32 | 0/16/16 | 0/16/16 | native | native | native | native | native |
+| SVM | 8 | 0 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 |
+| TBM | 10 | 9 | 0/9/1 | 0/9/1 | 0/9/1 | 0/9/1 | 0/9/1 | 0/9/1 | 0/9/1 |
+| TDX | 4 | 0 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 |
+| TSX_LDTRK | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | native |
+| UINTR | 5 | 4 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | native |
+| USER_MSR | 4 | 2 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 |
+| VAES | 4 | 4 | 0/4/0 | 0/4/0 | 0/4/0 | 0/4/0 | 0/4/0 | 0/4/0 | native |
+| VIA_PADLOCK_AES | 5 | 0 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 | 0/0/5 |
+| VIA_PADLOCK_MONTMUL | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| VIA_PADLOCK_RNG | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| VIA_PADLOCK_SHA | 2 | 0 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 |
+| VMFUNC | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native | native | native |
+| VPCLMULQDQ | 1 | 1 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | 0/1/0 | native |
+| VTX | 14 | 0 | 0/0/14 | 0/0/14 | 12/0/2 | 12/0/2 | 12/0/2 | 12/0/2 | 12/0/2 |
+| WAITPKG | 3 | 3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | 0/0/3 | native |
+| WBNOINVD | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | native |
+| WRMSRNS | 1 | 0 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 | 0/0/1 |
+| X87 | 91 | 0 | native | native | native | native | native | native | native |
+| XOP | 59 | 59 | 0/13/46 | 0/13/46 | 0/13/46 | 0/13/46 | 0/13/46 | 0/13/46 | 0/13/46 |
+| XSAVE | 6 | 6 | 0/0/6 | 0/0/6 | 0/0/6 | native | native | native | native |
+| XSAVEC | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | 0/0/2 | native | native |
+| XSAVEOPT | 2 | 2 | 0/0/2 | 0/0/2 | 0/0/2 | native | native | native | native |
+| XSAVES | 4 | 4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | 0/0/4 | native | native |
+
+Instructions with no intrinsic, by reason:
+
+| reason | instructions |
+|---|---|
+| no C intrinsic of this LLVM selects anything of its ISA set (newer than this LLVM, or no intrinsics) | 857 |
+| no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only) | 493 |
+| control flow, stack, string or segment: compiler only | 114 |
+| x87/MMX: no intrinsic used | 93 |
+| system instruction | 84 |
+
+`llvm.x86.*` intrinsics of the support matrix that no C intrinsic reaches: 114 of 1438 (list: `unreached` in `matrix/x86/instructions-llvm19.json`).
+
 ## LLVM 23: intrinsics
 
 7695 C intrinsics that can be called (2207 of them clang macros with immediates or not); 16 names of the headers could not be called (`dropped` in the catalogue).
@@ -856,6 +1123,8 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+
+LLVM 19: not run.
 
 LLVM 23: not run.
 
