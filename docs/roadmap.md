@@ -197,6 +197,10 @@ of the C and C++ projects tried, for a few shared reasons. In this order:
 7. **Compatibility suite**: about 20 projects, built before every release; the
    result is published as a table, failures included.
 
+**Gate for `v0.1.0`** (owner, 2026-12-22): the installer works, and at least 15
+of the 20 projects of the suite build and pass their check, among them zstd,
+llama.cpp, whisper.cpp and OpenBLAS.
+
 Builds that need the network while compiling stay out of scope.
 
 ### Build images from blocks
