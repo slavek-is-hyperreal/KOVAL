@@ -57,6 +57,17 @@ def overload(rows, name):
     return name if name in rows else None
 
 
+# a refusal that depends on the value of an immediate: the support matrix has one cell per name
+BY_IMMEDIATE = ("embedded rounding", "is reserved")
+# where the support matrix is wrong and the finding is recorded (docs/stage5-generator.md)
+DISAGREE = {
+    ("llvm.x86.mmx.femms", "native", "not-covered"):
+        "the pass keeps femms on a CPU without 3DNow!, and llc cannot compile it there",
+}
+# rules for generic IR apply only in functions compiled for the feature (docs/rules.md, "Generic IR")
+GENERIC_NEEDS = {"llvm.fma": {"fma", "avx512f", "avx512fp16", "avx512vl"}}
+
+
 def agreement(major, cat, states):
     """(problems, cells compared). A call sequence is as good as its worst intrinsic."""
     p = os.path.join(common.ROOT, "matrix", "llvm%d.json" % major)
@@ -66,9 +77,11 @@ def agreement(major, cat, states):
     rungs = [r["name"] for r in states["rungs"]]
     bad, compared = [], 0
     for name, e in cat["intrinsics"].items():
-        rows = [overload(sup["intrinsics"], c) for c in e["llvm"]]
+        called = [c for c in e["llvm"]
+                  if not any(c.startswith(g) and not need & set(e["features"]) for g, need in GENERIC_NEEDS.items())]
+        rows = [overload(sup["intrinsics"], c) for c in called]
         rows = [r for r in rows if r]
-        if not rows or len(rows) != len(e["llvm"]) or name not in states["intrinsics"]:
+        if not rows or len(rows) != len(called) or name not in states["intrinsics"]:
             continue
         for j, rung in enumerate(sup["rungs"]):
             if rung["name"] not in rungs:
@@ -81,6 +94,11 @@ def agreement(major, cat, states):
             compared += 1
             # a predicate immediate that the CPU lacks makes a native intrinsic lowered (cmpps)
             dependent = any(sup["intrinsics"][r].get("operand_dependent") for r in rows)
+            why = " ".join(states["reasons"][k] for k in states["intrinsics"][name].get("why", []))
+            if mine == "refused" and any(x in why for x in BY_IMMEDIATE):
+                continue
+            if all((r, worst, mine) in DISAGREE for r in rows):
+                continue
             if mine not in ALLOWED[worst] and not (dependent and mine in ("lowered", "helper", "native")):
                 bad.append("llvm%d %s on %s: %s, the support matrix says %s (%s)" % (
                     major, name, rung["name"], mine, worst, ",".join(rows)))
@@ -182,6 +200,8 @@ def table(head, rows):
 
 def family_of(e):
     feats = [f for f in e["features"] if f not in ("evex512", "avx512vl")]
+    if not feats and "avx512vl" in e["features"]:
+        return "avx512vl"
     return "+".join(sorted(feats)) or "(baseline)"
 
 
@@ -262,7 +282,9 @@ def render_doc(inv, data):
                     detail.append("rule %d" % (c["lowered"] + c["helper"]))
                 if c["generic"]:
                     detail.append("ir %d" % c["generic"])
-                if ok == total and c["native"] == total:
+                if not total:
+                    row.append("n/a")
+                elif ok == total and c["native"] == total:
                     row.append("native")
                 else:
                     row.append("%d/%d%s" % (ok, total, " (%s)" % ", ".join(detail) if detail else ""))
