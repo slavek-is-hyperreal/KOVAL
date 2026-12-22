@@ -10,10 +10,12 @@ if [ -n "${SDE:-}" ]; then
     prlimit --core=0 "$SDE" -skx -- ./w5$t.oracle > w5$t.oracle.out 2>/dev/null
     $CLANG -O2 $W5FE -S -emit-llvm "$HERE/wide512_$t.c" -o w5$t.ll
   done
+  # 1 also stops a core dump handler that reads from a pipe; 0 where the limit is already 0
+  W5CORE=1; prlimit --core=1 true 2>/dev/null || W5CORE=0
   mutate_w5() { # <test program> <mutation number; 0 none>
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-debug-wide512-mutation=$2 w5$1.ll -o w5$1.bc 2> w5.err &&
     $CLANG -O2 -march=core2 w5$1.bc -o w5$1.bin 2>> w5.err || return 2
-    { prlimit --core=1 ./w5$1.bin > w5$1.out; } 2>/dev/null # a mutant store may fault
+    { prlimit --core=$W5CORE ./w5$1.bin > w5$1.out; } 2>/dev/null # a mutant store may fault
     DIFFS=$(diff w5$1.oracle.out w5$1.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s w5$1.oracle.out ] && cmp -s w5$1.oracle.out w5$1.out
   }
