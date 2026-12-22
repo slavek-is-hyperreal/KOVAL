@@ -1033,7 +1033,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     }
     debug_assert!(plan.policy.enable != Enable::Off);
     meta.exceptions = swarog::applied_exceptions(&final_judged.remaining, excs);
-    meta.warnings.extend(swarog::exception_warnings(excs, &meta.exceptions));
+    meta.warnings.extend(swarog::exception_warnings(excs, &final_judged.remaining));
     for a in &meta.exceptions {
         meta.warnings.push(format!(
             "{}: {} instruction(s) outside the target accepted by [[swarog.exception]] {:?} (features {}; reason: {}; until: {})",

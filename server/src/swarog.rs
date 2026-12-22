@@ -897,7 +897,7 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
                 continue;
             }
             let Some(e) = matching.iter().find(|e| key.split('+').any(|f| e.features.iter().any(|x| x == f))) else { continue };
-            match out.iter_mut().find(|a| a.file == r.file && a.pattern == e.file) {
+            match out.iter_mut().find(|a| a.file == r.file && a.pattern == e.file && a.features == e.features) {
                 Some(a) => a.instructions += n,
                 None => out.push(AppliedException {
                     file: r.file.clone(),
@@ -913,27 +913,40 @@ pub fn applied_exceptions(scans: &[ScanResult], exceptions: &[Exception]) -> Vec
     out
 }
 
+/// Whether `e` takes part in accepting anything in `scans`: a finding of a file
+/// it matches, covered by all matching entries together, needs one of its
+/// features. (Not read from `applied_exceptions`, which credits each finding to
+/// one entry only.)
+fn exception_used(e: &Exception, exceptions: &[Exception], scans: &[ScanResult]) -> bool {
+    scans.iter().filter(|r| glob_match(&e.file, &r.file)).any(|r| {
+        let allowed: BTreeSet<&str> = exceptions
+            .iter()
+            .filter(|x| glob_match(&x.file, &r.file))
+            .flat_map(|x| x.features.iter().map(|f| f.as_str()))
+            .collect();
+        r.by_needs.keys().any(|k| needs_covered(k, &allowed) && k.split('+').any(|f| e.features.iter().any(|x| x == f)))
+    })
+}
+
 /// Warnings about `[[swarog.exception]]` itself: it is deprecated (CPUID
-/// guards are proven now), and an entry that accepts nothing should go.
-pub fn exception_warnings(exceptions: &[Exception], applied: &[AppliedException]) -> Vec<String> {
+/// guards are proven now), and an entry that accepts nothing here is named.
+/// `scans`: the findings that are left after the guard proofs.
+pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec<String> {
     if exceptions.is_empty() {
         return Vec::new();
     }
-    let used = |e: &Exception| applied.iter().any(|a| a.pattern == e.file && a.features == e.features);
     let mut w = vec![format!(
         "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
          is accepted without it. It is still honoured for code that cannot be proven; {} of {} entries accepted something in this build.",
-        exceptions.iter().filter(|e| used(e)).count(),
+        exceptions.iter().filter(|e| exception_used(e, exceptions, scans)).count(),
         exceptions.len()
     )];
-    for e in exceptions {
-        if !used(e) {
-            w.push(format!(
-                "[[swarog.exception]] {:?} (features {}) is not needed for this target and build; remove it if no other target needs it",
-                e.file,
-                e.features.join("+")
-            ));
-        }
+    for e in exceptions.iter().filter(|e| !exception_used(e, exceptions, scans)) {
+        w.push(format!(
+            "[[swarog.exception]] {:?} (features {}) is not needed for this target and build; remove it if no other target needs it",
+            e.file,
+            e.features.join("+")
+        ));
     }
     w
 }
@@ -1344,6 +1357,38 @@ mod tests {
         std::fs::write(&d, &e).unwrap();
         assert!(scan_elf(&d, &[]).unwrap().is_none());
         std::fs::remove_file(&d).ok();
+    }
+
+    #[test]
+    fn stale_exceptions_are_named_and_used_ones_are_not() {
+        let entry = |features: &[&str]| Exception {
+            file: "p*".to_string(),
+            features: features.iter().map(|f| f.to_string()).collect(),
+            reason: "r".to_string(),
+            until: "roadmap".to_string(),
+        };
+        let scan = |needs: &[&str]| {
+            vec![ScanResult {
+                file: "prog".to_string(),
+                outside: needs.len() as u64,
+                by_needs: needs.iter().map(|k| (k.to_string(), 1)).collect(),
+                ..Default::default()
+            }]
+        };
+        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<String> {
+            exception_warnings(e, s).into_iter().filter(|w| w.contains("not needed")).collect()
+        };
+        let two = [entry(&["lzcnt"]), entry(&["avx2"])];
+        // Same glob, both used: nothing to remove, and each gets its record.
+        assert!(stale(&two, &scan(&["lzcnt", "avx2"])).is_empty());
+        assert_eq!(applied_exceptions(&scan(&["lzcnt", "avx2"]), &two).len(), 2);
+        // One used: only the other is named.
+        let w = stale(&two, &scan(&["avx2"]));
+        assert!(w.len() == 1 && w[0].contains("lzcnt"), "{:?}", w);
+        // One finding that needs both entries together.
+        assert!(stale(&[entry(&["avx2"]), entry(&["fma"])], &scan(&["avx2+fma"])).is_empty());
+        // Half a cover accepts nothing.
+        assert_eq!(stale(&[entry(&["avx2"])], &scan(&["avx2+fma"])).len(), 1);
     }
 
     #[test]
