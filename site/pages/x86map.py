@@ -16,6 +16,7 @@ import os
 import re
 
 import x86desc
+import x86why
 
 REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "swarog", "matrix", "x86"))
 
@@ -152,26 +153,35 @@ def kinds_of(states, name, built):
     return [kind.get(s[rungs.index(r)], "no") if r in rungs else "unk" for r, _ in RUNGS]
 
 
+def reasons_of(states, name):
+    """Why the function is missing, per processor: a key of x86why, or None."""
+    if states is None or name not in states["intrinsics"]:
+        return [None] * len(RUNGS)
+    rungs = [r["name"] for r in states["rungs"]]
+    row = states["intrinsics"][name]
+    texts = [states["reasons"][k] for k in row.get("why", [])]
+    return [x86why.reason(row["s"][rungs.index(r)], texts) if r in rungs and row["s"][rungs.index(r)] in "-ROX" else None
+            for r, _ in RUNGS]
+
+
 def public(names):
     return (n for n in names if not n.endswith("_internal"))
 
 
 def load_c(data):
-    """{name: (features, cells, catalogue entry)}"""
+    """{name: (features, cells, catalogue entry, reasons)}"""
     states, tested = need(data, "states-llvm19.json"), tested_results(data)
     cat = need(data, "intrinsics-llvm19.json")["intrinsics"]
-    # random numbers and the processor number: states.py compiles freestanding, where SWARog Runtime
-    # refuses; these rows are from an ordinary Linux program (hosted_states.py)
-    hosted = read(data, "states-hosted-llvm19.json") or {"intrinsics": {}}
-    return {n: (cat[n]["features"], kinds_of(hosted if n in hosted["intrinsics"] else states, n, verdict(tested.get(n, set()))), cat[n]) for n in public(cat)}
+    return {n: (cat[n]["features"], kinds_of(states, n, verdict(tested.get(n, set()))), cat[n], reasons_of(states, n))
+            for n in public(cat)}
 
 
 def load_cpp(data):
     """The C states, but only for what the C++ comparison (cpp_check.py) found to be the same."""
     out, cmp = load_c(data), read(data, "cpp-llvm19.json")
-    for name, (feats, cells, entry) in out.items():
+    for name, (feats, cells, entry, why) in out.items():
         if cmp is None:
-            out[name] = (feats, ["unk"] * len(RUNGS), entry)
+            out[name] = (feats, ["unk"] * len(RUNGS), entry, why)
             continue
         for i, (rung, _) in enumerate(RUNGS):
             r = cmp["bits"]["32" if rung.endswith("m32") else "64"]
@@ -194,7 +204,7 @@ def load_rust(data):
         # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
         same = cat[n]["llvm"] and n in c18 and sorted(cat[n]["llvm"]) == sorted(c18[n]["llvm"])
         feats = c[n]["features"] if n in c else cat[n]["features"]
-        out[n] = (feats, kinds_of(states, n, verdict(tested.get(n, set()) if same else set())), c.get(n, {}))
+        out[n] = (feats, kinds_of(states, n, verdict(tested.get(n, set()) if same else set())), c.get(n, {}), reasons_of(states, n))
     return out
 
 
@@ -274,7 +284,7 @@ LANGUAGES = [
 # ---- HTML ------------------------------------------------------------------------------------
 def tree_of(functions):
     tree = collections.defaultdict(lambda: collections.defaultdict(list))  # (g, i) -> cells -> names
-    for name, (feats, cells_, entry) in functions.items():
+    for name, (feats, cells_, entry, _) in functions.items():
         tree[feature_of(name, feats, entry)][tuple(cells_)].append(name)
     return tree
 
@@ -296,13 +306,19 @@ def share(vectors, i, l):
 
 
 def totals(functions, l):
-    """For the summary: the share of each processor over all functions of a language."""
+    """For the summary: per processor (class, text, is something missing)."""
     vectors = [(tuple(x[1]), [n]) for n, x in functions.items()]
-    return [share(vectors, i, l) for i in range(len(RUNGS))]
+    return [share(vectors, i, l) + (bool(x86why.missing(functions, functions, i)[1]),) for i in range(len(RUNGS))]
 
 
-def cells(values, l):
-    return "".join('<span class="cell"><i>%s</i> <b class="mark mark-%s">%s</b></span>' % (RUNGS[i][1][l], c, w) for i, (c, w) in enumerate(values))
+def mark(href, l):
+    """The footnote mark that opens the explanation."""
+    return '<a class="why" href="%s" aria-label="%s">*</a>' % (href, ("why not 100%", "dlaczego nie 100%")[l])
+
+
+def cells(values, l, marks=("",) * len(RUNGS)):
+    return "".join('<span class="cell"><i>%s</i> <b class="mark mark-%s">%s</b>%s</span>' % (RUNGS[i][1][l], c, w, marks[i])
+                   for i, (c, w) in enumerate(values))
 
 
 def count(n, l):
@@ -312,9 +328,11 @@ def count(n, l):
     return "%d %s" % (n, word)
 
 
-def summary(name, vectors, l):
-    n = sum(len(x) for _, x in vectors)
-    return '<summary><span class="name">%s <small>%s</small></span>%s</summary>' % (name, count(n, l), cells([share(vectors, i, l) for i in range(len(RUNGS))], l))
+def summary(name, vectors, l, prefix, functions):
+    names = [x for _, got in vectors for x in got]
+    marks = [mark("#w-%s-%d" % (prefix, i), l) if x86why.missing(names, functions, i)[1] else "" for i in range(len(RUNGS))]
+    return '<summary><span class="name">%s <small>%s</small></span>%s</summary>' % (
+        name, count(len(names), l), cells([share(vectors, i, l) for i in range(len(RUNGS))], l, marks))
 
 
 def function_row(data, lang, name, feats, vector, l):
@@ -332,26 +350,33 @@ def function_row(data, lang, name, feats, vector, l):
 
 def render(data, lang, functions, l):
     tree = tree_of(functions)
-    out = ['<div class="x86map">', '<div class="head"><span></span>%s</div>' % "".join("<span>%s</span>" % r[1][l] for r in RUNGS)]
+    cpus = [r[1][l] for r in RUNGS]
+    order = list(x86desc.CATEGORIES)
+    families, everything = [], []
     for g, (title, subs) in enumerate(GROUPS):
-        parts = [(sub if isinstance(sub, str) else sub[l], sorted(tree.pop((g, i), {}).items(), key=lambda x: -len(x[1]))) for i, (sub, _) in enumerate(subs)]
-        parts = [p for p in parts if p[1]]
+        parts = [(sub if isinstance(sub, str) else sub[l], "%d-%d" % (g, i),
+                  sorted(tree.pop((g, i), {}).items(), key=lambda x: -len(x[1]))) for i, (sub, _) in enumerate(subs)]
+        parts = [p for p in parts if p[2]]
         if not parts:
             continue
-        out += ["<details>", summary(title[l], [v for _, vs in parts for v in vs], l)]
-        for sub, vectors in parts:
-            out += ['<details class="sub">', summary(sub, vectors, l)]
-            # one row per function, one column per processor
-            order = list(x86desc.CATEGORIES)
-            rows = sorted((order.index(x86desc.category(n)), n, v) for v, names in vectors for n in names)
-            out.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % r[1][l] for r in RUNGS))
+        named = [(sub, prefix, [n for _, got in vectors for n in got]) for sub, prefix, vectors in parts]
+        everything.append((title[l], str(g), [n for _, _, got in named for n in got]))
+        families += ["<details>", summary(title[l], [v for _, _, vs in parts for v in vs], l, g, functions),
+                     x86why.parts_note(g, named, functions, cpus, l)]
+        for (sub, prefix, vectors), (_, _, names) in zip(parts, named):
+            families += ['<details class="sub">', summary(sub, vectors, l, prefix, functions),
+                         x86why.functions_note(prefix, names, functions, cpus, l)]
+            # one row per function, one column per processor, under the headings of the categories
+            rows = sorted((order.index(x86desc.category(n)), n, v) for v, got in vectors for n in got)
+            families.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % c for c in cpus))
             last = None
             for c, n, v in rows:
                 if c != last:
-                    out.append("<h4>%s</h4>" % x86desc.CATEGORIES[order[c]][l])
+                    families.append("<h4>%s</h4>" % x86desc.CATEGORIES[order[c]][l])
                     last = c
-                out.append(function_row(data, lang, n, functions[n][0], v, l))
-            out.append("</div></details>")
-        out.append("</details>")
+                families.append(function_row(data, lang, n, functions[n][0], v, l))
+            families.append("</div></details>")
+        families.append("</details>")
     assert not tree, tree.keys()
-    return "\n".join(out + ["</div>"])
+    head = '<div class="head"><span></span>%s</div>' % "".join("<span>%s</span>" % c for c in cpus)
+    return "\n".join(['<div class="x86map">', x86why.parts_note("all", everything, functions, cpus, l), head] + families + ["</div>"])

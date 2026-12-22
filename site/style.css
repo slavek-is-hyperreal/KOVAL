@@ -5,6 +5,7 @@ body { margin: 0 auto; max-width: 54rem; padding: 2rem 1.25rem 4rem; }
 a { color: var(--link); }
 header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .brand { font: 700 1.6rem/1 ui-monospace, "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; letter-spacing: .05em; }
+header nav { display: flex; flex-wrap: wrap; }
 nav a { margin-left: 1rem; color: var(--dim); text-decoration: none; }
 nav a:hover, nav a[aria-current] { color: var(--text); }
 h1 { font-size: 2.1rem; line-height: 1.2; margin: 2.5rem 0 1rem; }
@@ -84,7 +85,14 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .x86map .list p > span small { margin: 0; font-size: .78rem; line-height: 1.35; }
 .x86map .list small a { white-space: nowrap; }
 .x86map .list p:not(.cpus) > span { display: block; min-width: 0; }
+a.why { display: inline-block; min-width: 1.5rem; margin: -.3rem 0; padding: .3rem .35rem; text-align: center; text-decoration: none; font-weight: 700; }
+.x86map .gap { background: none; border: 0; border-radius: 0; margin: 0; border-top: 1px solid var(--line); font-size: .86rem; }
+.x86map .gap > summary { display: list-item; list-style: disclosure-closed inside; padding: .4rem 1rem; color: var(--dim); }
+.x86map .gap[open] > summary { list-style-type: disclosure-open; }
+.x86map .gap p { margin: 0; padding: .45rem 1rem; overflow-wrap: anywhere; }
+.x86map .gap p:has(span:target) { background: #ffb45426; box-shadow: inset 3px 0 0 var(--accent); }
 @media (max-width: 40rem) {
+  a.why { min-width: 2rem; margin: -.5rem 0; padding: .5rem .5rem; }
   .x86map .head { display: none; }
   .x86map summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .x86map .name { grid-column: 1 / -1; }
