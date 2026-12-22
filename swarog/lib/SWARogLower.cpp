@@ -3287,6 +3287,11 @@ Value *lowerClflush(Ctx &X) {
   return nullptr;
 }
 
+#include "lower/sse3avx.inc"
+#include "lower/wide512.inc"
+#include "lower/intext.inc"
+#include "lower/float512.inc"
+
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
 // ---------------------------------------------------------------------------

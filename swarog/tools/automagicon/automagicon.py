@@ -20,6 +20,7 @@ a rule file is an error (exit 1) that names the file and the rule.
 """
 import argparse
 import hashlib
+import glob
 import json
 import os
 import re
@@ -60,6 +61,17 @@ FUNCTIONS.update({
                                 "sf": "'s'", "zf": "'z'"}},
     "lowerPdepPext": {"op": {"pdep": "true", "pext": "false"}},
     "lowerAesRound": {"round": {"enc": "0", "enclast": "1", "dec": "2", "declast": "3"}},
+    # lib/lower/sse3avx.inc
+    "lowerAddSub": {}, "lowerLddqu": {}, "lowerDp256": {}, "lowerMovmskFp": {}, "lowerPermilVar": {},
+    "lowerAvxMaskLoad": {}, "lowerAvxMaskStore": {},
+    "lowerHorizFp": {"op": {"add": "false", "sub": "true"}},
+    "lowerRcpHalves": {"op": {"rcp": "false", "rsqrt": "true"}},
+    "lowerCvt256": {"op": {"pd2ps": "Cvt256::PdPs", "pd2dq": "Cvt256::PdDq", "tpd2dq": "Cvt256::TPdDq",
+                           "tps2dq": "Cvt256::TPsDq"}},
+    "lowerTest": {"flag": {"z": "0", "c": "1", "nzc": "2"}, "bits": {"sign": "true", "all": "false"}},
+    "lowerMmx": {"op": {"abs": "Mmx::Abs", "add": "Mmx::Add", "sub": "Mmx::Sub", "add_sat": "Mmx::AddSat",
+                        "sub_sat": "Mmx::SubSat", "maddubs": "Mmx::MaddUbSw", "mulhrs": "Mmx::MulHrSw",
+                        "sign": "Mmx::Sign", "shuf": "Mmx::Shuf", "alignr": "Mmx::Alignr"}},
 })
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
@@ -388,10 +400,14 @@ def generate(rules, major):
 
 # ---- oracles -----------------------------------------------------------------------------
 def test_names(script):
-    """Test groups of run-tests.sh ('bmi') and their equivalence tests ('bmi/tbm32')."""
+    """Test groups of run-tests.sh ('bmi') and groups/*.sh, and their equivalence tests ('bmi/tbm32')."""
     names, group = set(), None
-    with open(script, encoding="utf-8") as f:
-        for line in f:
+    directory = os.path.join(os.path.dirname(os.path.abspath(script)), "groups")
+    own = sorted(glob.glob(os.path.join(directory, "*.sh")))
+    for path in [script] + [p for p in own if not p.endswith("-mutation.sh")]:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+        for line in lines:
             m = re.match(r"run_(\w+)\(\) \{", line)
             if m:
                 group = m.group(1)
