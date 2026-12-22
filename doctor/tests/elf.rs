@@ -290,7 +290,9 @@ fn damaged_files_never_panic() {
         ("fuzz-static-small", IFUNC, small),
         ("fuzz-object", PROGRAM, &["-c"][..]),
     ] {
+        let t = std::time::Instant::now();
         damage(name, &compile_source(name, source, args).1, 60);
+        eprintln!("{name}: {:?}", t.elapsed());
     }
 }
 

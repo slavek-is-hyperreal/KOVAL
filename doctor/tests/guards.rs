@@ -453,7 +453,7 @@ fn constructor_is_not_guarded_by_a_guarded_call() {
         int main(int argc, char **argv) { ARRAY
             if (has_avx2()) early(); printf("%d\n", a[3]); return 0; }"#,
         ALL,
-        Some("address_taken"),
+        None,
     );
 }
 

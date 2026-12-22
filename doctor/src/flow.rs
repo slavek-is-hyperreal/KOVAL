@@ -440,6 +440,21 @@ impl<'a, W: World> Flow<'a, W> {
             leaked: true,
             ..State::entry()
         };
+        // An entry that is not an instruction (a damaged file: no bytes for a
+        // function, or a landing pad inside an instruction): code runs from
+        // there that is not seen, so nothing here is analysed.
+        let entries = starts.iter().map(|s| s.0).chain(u.pads.iter().copied());
+        for a in entries {
+            if u.index(a).is_none() {
+                return Ok(Run {
+                    out: Outcome {
+                        fail: Some(format!("no instruction starts at the entry {a:#x}")),
+                        ..Default::default()
+                    },
+                    exit: None,
+                });
+            }
+        }
         for (a, s) in starts {
             ins.insert(*a, s.clone());
             work.insert(*a);
@@ -2322,4 +2337,67 @@ pub fn unsaved(u: &Unit) -> u16 {
         }
     }
     written & keeps & !saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_x86::{Decoder, DecoderOptions};
+
+    struct Nothing;
+    impl World for Nothing {
+        fn region(&self, _: u64) -> Region {
+            Region::No
+        }
+        fn resolver(&self, _: &Unit) -> bool {
+            false
+        }
+        fn constant(&self, _: u64, size: u32) -> V {
+            V::unk(size * 8)
+        }
+        fn callee(&self, _: u64) -> Option<Rc<Unit>> {
+            None
+        }
+        fn reads(&self, _: u64) -> u16 {
+            !0
+        }
+        fn breaks(&self, _: u64) -> u16 {
+            0
+        }
+        fn no_pointer(&self, _: u64) -> bool {
+            false
+        }
+        fn referenced(&self, _: u64) -> bool {
+            false
+        }
+        fn noreturn(&self, _: u64) -> bool {
+            false
+        }
+    }
+
+    /// Entries a damaged file can name: a function without bytes, a landing
+    /// pad inside an instruction.
+    #[test]
+    fn an_entry_that_is_no_instruction_fails_the_function() {
+        // mov eax, 1; ret
+        let bytes = [0xb8, 1, 0, 0, 0, 0xc3];
+        let code: Vec<Instruction> = Decoder::with_ip(64, &bytes, 0x10, DecoderOptions::NONE)
+            .iter()
+            .collect();
+        let unit = |code: Vec<Instruction>, pads: Vec<u64>| Unit {
+            ranges: vec![(0x10, 0x16)],
+            code,
+            starts: vec![0x10],
+            pads,
+        };
+        for (u, fails) in [
+            (unit(code.clone(), Vec::new()), false),
+            (unit(code, vec![0x12]), true),
+            (unit(Vec::new(), Vec::new()), true),
+        ] {
+            let (mem, mut events, mut memo) = Default::default();
+            let o = Flow::new(&Nothing, &mem, &mut events, &mut memo).unit(&u);
+            assert_eq!(o.fail.is_some(), fails);
+        }
+    }
 }

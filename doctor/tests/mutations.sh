@@ -69,6 +69,7 @@ mutate scratch-rdx flow.rs 'self.one_result = u.ranges.len() == 1 && self.world.
 mutate stray-branch analyze.rs 'if aligned && fi.is_some() {' 'if aligned && fi.is_none() {'
 mutate section-limit code.rs 'v.problem("too many segments or sections".into());' ''
 # What cannot be read.
+mutate entry-not-decoded flow.rs 'if u.index(a).is_none() {' 'if u.index(a).is_none() && a == 0 {'
 mutate stray-only-branches code.rs 'let a = near(x).then(|| x.near_branch_target())?;' 'let a = x.near_branch_target();'
 mutate loaded-bytes-win code.rs 'if size > 0 && !replaced {' 'if size > 0 {'
 mutate section-mapping code.rs '!loaded_as_said(&loads, s) {' '!loaded_as_said(&loads, s) && len == 0 {'
