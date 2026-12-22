@@ -131,7 +131,7 @@ pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
         let i = plt_jumps.partition_point(|(ip, _)| *ip < t);
         plt_jumps.get(i).filter(|(ip, _)| ip - t < 16).map(|(_, k)| *k)
     };
-    let funcs = analyze::functions(&e, b);
+    let funcs = analyze::functions(&e, b, &swarog_doctor::code::view(&e, b).ranges);
     let name_at = |a: u64| -> Option<String> {
         let i = funcs.partition_point(|f| f.start <= a);
         (i > 0 && a < funcs[i - 1].end).then(|| funcs[i - 1].names.first().map(|n| analyze::demangle(n))).flatten()

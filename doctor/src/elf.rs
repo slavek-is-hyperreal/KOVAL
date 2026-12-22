@@ -671,6 +671,17 @@ impl Elf {
         self.sections.iter().find(|s| s.name == name)
     }
 
+    /// Executable sections that lie inside the file, with their data.
+    pub fn exec_sections<'a>(
+        &'a self,
+        b: &'a [u8],
+    ) -> impl Iterator<Item = (&'a Section, &'a [u8])> + 'a {
+        self.sections
+            .iter()
+            .filter(|s| s.typ == SHT_PROGBITS && s.flags & SHF_EXECINSTR != 0)
+            .filter_map(move |s| Some((s, b.get(s.off..s.off.checked_add(s.size)?)?)))
+    }
+
     /// The symbol a relocation names, if any.
     pub fn reloc_symbol(&self, r: &Reloc) -> Option<&Symbol> {
         let i = r.sym?;
