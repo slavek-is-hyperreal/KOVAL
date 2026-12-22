@@ -59,6 +59,8 @@ curl -sSfL http://localhost:8080/probe/static/x86_64 -o koval-probe
 chmod +x koval-probe
 ```
 
+**Known issue:** the prebuilt binaries are committed to the repository and can be older than the server. If the server answers `422` (a missing field in the profile), build the probe from source (option A).
+
 The server's `GET /install/{project}` endpoint returns a shell script that does this, runs the probe and requests a build in one step (`POST /forge/install`).
 
 ---

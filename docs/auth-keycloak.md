@@ -2,7 +2,8 @@
 
 Status: server verifier, CLI device flow, service accounts, break-glass,
 issuer discovery and the Keycloak deployment files are implemented (2026-12).
-**Planned, not implemented:** the SSE log stream (the panel exists: `panel.md`), Google
+The panel (`panel.md`) and the live log stream (`api.md`) exist.
+**Planned, not implemented:** Google
 login (needs an operator-registered OAuth client and a public hostname), a
 production-grade Keycloak setup (the shipped deployment uses `start-dev`),
 and ML-DSA token signatures (Keycloak does not offer them yet). Owner decision
@@ -60,7 +61,7 @@ Keycloak client roles on the `koval-api` client (read from the token's
 | `koval-admin`   | read any job by id, manage tokens and blocked users (implies build) |
 
 Planned for `koval-admin`: users' quotas, sandbox health, images, cache
-management, and provenance reads (not implemented yet).
+management (not implemented yet).
 
 Rate limits stay in KOVAL, keyed by the principal row of the `sub`. A token
 without any KOVAL role gets `403` `KV-A0003`; a bad token gets `401`. The
@@ -219,7 +220,7 @@ mode 0600. The token is printed only with `--print`. It is admin through
 
 ## Migration
 
-1. `KOVAL_AUTH_MODE=legacy` (today): KOVAL API tokens only.
+1. `KOVAL_AUTH_MODE=legacy` (default): KOVAL API tokens only.
 2. `both`: JWTs accepted; legacy tokens still work, mapped to a synthetic
    `sub` (`legacy:<token id>`) with their current admin flag.
 3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens

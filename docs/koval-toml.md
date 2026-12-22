@@ -82,7 +82,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_MAX_SUBMODULE_DEPTH`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below).
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, which it uses for link flags.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
@@ -224,7 +224,10 @@ Each flag must be one token without whitespace. `-ffp-contract=off` is added
 automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
 `-ffp-contract=` yourself; Koval never adds `-ffast-math`. Build tools read
 `CFLAGS` from the environment, so a plain `Makefile` must use `CFLAGS ?=` or
-`CFLAGS +=` for them to take effect. There is no network in the build:
+`CFLAGS +=` for them to take effect. Koval's `CFLAGS` carry machine flags and
+no optimisation level, so they also replace a `CFLAGS ?= -O2` in a Makefile and
+the `-g -O2` default of `configure`: put `-O2` or `-O3` into `cflags`. CMake
+builds are `Release` builds and are not affected. There is no network in the build:
 vendor your dependencies. See `docs/plugins.md` for the whole flow.
 
 **Link flags in a plain Makefile.** When Koval has link flags (`ldflags` of a

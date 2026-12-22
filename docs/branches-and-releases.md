@@ -59,4 +59,4 @@ finished changes:
    CHANGELOG entry.
 4. The tag is signed; the GitHub release carries the notes and the checksums of the published files.
 
-First releases (planned after the next batch deployment): KOVAL `v0.1.0`, SWARog `0.6.0`.
+First releases (planned; see [roadmap.md](roadmap.md#popular-projects-build-as-they-are) for what comes first): KOVAL `v0.1.0`, SWARog `0.6.0`.

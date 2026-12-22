@@ -1,5 +1,7 @@
 # Idea → decision: SWARog helpers written in Rust, shipped as LLVM bitcode
 
+> Built since: the helper mechanism with a first helper (integer FMA) and the support matrix ([swarog/docs/helpers.md](../swarog/docs/helpers.md), [swarog/docs/support-matrix.md](../swarog/docs/support-matrix.md)).
+
 Status: owner decisions 2026-12-18 (see `docs/roadmap.md`, which is binding).
 
 ## What
