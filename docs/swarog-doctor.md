@@ -81,13 +81,16 @@ A file is **not fully analysed** when something above cannot be trusted:
 - a dynamic table (symbols, relocations) that the section headers do not show;
 - truncated or oversized tables (limits: 4 million symbols, 8 million
   relocations, 4 KiB per name);
-- more than 512 MiB, a static library, an x32 ELF file.
+- more than 512 MiB, a static library.
 
 Such a file is listed with its reasons (`files[].not_analysed` or
 `files[].error`), what could be decoded is still reported, **nothing in it is
 `guarded`**, and the exit code is 3. Finding nothing in it proves nothing.
 When the sections are missing, the segments are swept as they are, so data in
 an executable segment can show up as sites that are not real.
+
+An x32 ELF file, or one for another machine, is not read at all: exit code 2
+when it is the file asked about.
 
 An object file (`.o`) is read, but its branches are not relocated: its sites
 are listed as `unknown` (`relocatable_object`).
@@ -185,6 +188,20 @@ A function is not analysed when an indirect jump cannot be bounded: a jump
 table whose entries leave the function, or whose end is not certain. A jump
 through a value the analysis lost is taken to go to every target of every jump
 table the function refers to, or to another function.
+
+### Other ways code is reached
+
+| Way | What the analysis does |
+|---|---|
+| `.init_array`, `.fini_array`, constructors | a function named there is `address_taken`: a guarded call elsewhere does not count |
+| entry point, `DT_INIT`, `DT_FINI` | entered with nothing proven |
+| PLT, GOT, `IRELATIVE` | calls through a slot go to what it holds; a slot filled by a resolver is followed through the resolver |
+| jump tables, tail calls, `.cold` parts | followed; a table that cannot be bounded makes the function `not_analysable` |
+| AVX state without `XGETBV` | finding `missing_os_check` |
+| a branch into the middle of an instruction | both decodings are listed; the hidden one is `overlapping_instructions` |
+| static and static-pie, stripped files | as other files; stripped fixed-address files have the misses listed below |
+| 32-bit code, object files | listed, never proven |
+| static libraries | `not_analysed` |
 
 ### Ifunc resolvers
 

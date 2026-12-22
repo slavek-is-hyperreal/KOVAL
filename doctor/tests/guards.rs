@@ -442,6 +442,21 @@ fn ifunc_resolver_also_jumped_to() {
     unknown("ifunc-jumped", src, ALL, None);
 }
 
+/// A constructor in `.init_array` runs before any test, whatever guarded
+/// calls it also has.
+#[test]
+fn constructor_is_not_guarded_by_a_guarded_call() {
+    unknown(
+        "constructor",
+        r#"static int w[8];
+        NI __attribute__((constructor)) static void early(void) { avx2(w); }
+        int main(int argc, char **argv) { ARRAY
+            if (has_avx2()) early(); printf("%d\n", a[3]); return 0; }"#,
+        ALL,
+        Some("address_taken"),
+    );
+}
+
 /// Code a branch reaches in the middle of an instruction.
 #[test]
 fn instruction_inside_another() {

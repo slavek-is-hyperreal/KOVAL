@@ -356,8 +356,8 @@ pub fn analyze(
         a.instructions += 1;
         let ip = ins.ip();
         let fi = func_at(&fs, ip);
-        if aligned && fi.is_some() && view.stray(ins.near_branch_target()) {
-            stray.get_or_insert(ins.near_branch_target());
+        if aligned && fi.is_some() {
+            stray = stray.or_else(|| view.stray(ins));
         }
         if let Some(r) = &mut refs {
             // Code entered in the middle of an instruction calls and takes

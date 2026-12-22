@@ -353,3 +353,24 @@ fn branch_into_data_of_an_executable_segment() {
         a.not_analysed
     );
 }
+
+/// Code from address 0 (the ELF header in the executable segment): no
+/// instruction that is not a branch may count as a branch to it.
+#[test]
+fn an_executable_segment_at_address_zero() {
+    for (name, args) in [
+        ("zero-pie", &["-fPIE", "-pie", "-Wl,-z,noseparate-code"][..]),
+        (
+            "zero-so",
+            &["-fPIC", "-shared", "-Wl,-z,noseparate-code"][..],
+        ),
+        ("static-pie", &["-fPIE", "-static-pie"][..]),
+    ] {
+        let (_, b) = compile(name, args);
+        let a = analysis(&b).unwrap();
+        assert!(a.not_analysed.is_empty(), "{name}: {:?}", a.not_analysed);
+    }
+    let (_, b) = compile_source("static-pie-ifunc", IFUNC, &["-fPIE", "-static-pie"]);
+    let a = analysis(&b).unwrap();
+    assert!(a.not_analysed.is_empty(), "{:?}", a.not_analysed);
+}

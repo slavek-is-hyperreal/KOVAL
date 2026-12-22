@@ -50,10 +50,11 @@ impl CodeView {
         }
     }
 
-    /// An address the processor can execute that is in no range: a branch
-    /// there reaches code that was not decoded.
-    pub fn stray(&self, a: u64) -> bool {
-        self.exec.iter().any(|(s, e)| a >= *s && a < *e) && !self.contains(a)
+    /// The target of a direct branch or call that the processor can execute
+    /// but that is in no range: code that was not decoded.
+    pub fn stray(&self, x: &Instruction) -> Option<u64> {
+        let a = near(x).then(|| x.near_branch_target())?;
+        (self.exec.iter().any(|(s, e)| a >= *s && a < *e) && !self.contains(a)).then_some(a)
     }
 
     pub fn contains(&self, a: u64) -> bool {

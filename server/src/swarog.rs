@@ -665,9 +665,12 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], r: &mut ScanResult) -> 
     let mut text = String::new();
     let mut stray = None;
     code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, aligned| {
-        let t = ins.near_branch_target();
-        if aligned && view.stray(t) && { let i = functions.partition_point(|f| f.start <= ins.ip()); i > 0 && ins.ip() < functions[i - 1].end } {
-            stray = Some(t);
+        let known = || {
+            let i = functions.partition_point(|f| f.start <= ins.ip());
+            i > 0 && ins.ip() < functions[i - 1].end
+        };
+        if aligned && known() {
+            stray = stray.or_else(|| view.stray(ins));
         }
         if ins.is_invalid() {
             r.undecodable += 1;

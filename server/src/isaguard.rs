@@ -583,6 +583,24 @@ mod tests {
         assert!(run_command(&["/nonexistent".to_string()], Duration::from_secs(1)).is_err());
     }
 
+    /// Code loaded from address 0: the scan reads it in full.
+    #[test]
+    fn a_file_whose_code_segment_starts_at_zero_is_scanned() {
+        let d = dir("zero");
+        let src = d.join("z.c");
+        std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+        let st = std::process::Command::new(cc)
+            .args(["-O2", "-fPIE", "-pie", "-Wl,-z,noseparate-code", "-o"])
+            .arg(d.join("z"))
+            .arg(&src)
+            .status()
+            .expect("a C compiler");
+        assert!(st.success());
+        assert_eq!(scan_dir(&d, &ivy()).unwrap()[0].outside, 0);
+        std::fs::remove_dir_all(d).ok();
+    }
+
     #[test]
     fn malformed_files_fail_closed() {
         let d = dir("malformed");
