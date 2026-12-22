@@ -44,6 +44,7 @@ G=[
  ('next','A1: inline assembly','A1: wstawki asemblera','Simple blocks inside C, C++ and Rust replaced automatically.','Proste wstawki w C, C++ i Ruście zamieniane automatycznie.'),
  ('later','R1: rounding modes','R1: tryby zaokrąglania','Exact results also when a program changes how the CPU rounds.','Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.'),
  ('later','A2: assembly files','A2: pliki asemblera','Each missing instruction in a <code>.S</code> file replaced by a tested one.','Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.'),
+ ('later','R6: AMX','R6: AMX','Matrix instructions of the newest server CPUs, kept in ordinary memory. Older CPUs can run such programs, but not faster.','Instrukcje macierzowe najnowszych procesorów serwerowych, trzymane w zwykłej pamięci. Starsze procesory uruchomią takie programy, ale nie przyspieszą.'),
  ('later','R4: missing atomic operations','R4: brakujące operacje atomowe','Only on request, because the guarantee is weaker than the hardware\'s.','Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.'),
  ('later','Experiment: Emu64','Eksperyment: Emu64','64-bit code on a 32-bit CPU: first single operations, then whole programs. It runs on the side and holds nothing up.','64-bitowy kod na 32-bitowym procesorze: najpierw pojedyncze operacje, potem całe programy. Idzie z boku i niczego nie wstrzymuje.'),
  ]),
