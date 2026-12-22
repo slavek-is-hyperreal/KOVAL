@@ -119,7 +119,7 @@ These values describe the file system holding `/tmp` on the target machine, whic
 |---|---|---|---|
 | `devices` | array of Device | yes | The GPUs found. Empty array: none found. |
 
-A Device object. The reference deserializer (`schema::VulkanDeviceProfile`) has no defaults: every member below marked "yes" MUST be present, otherwise the server rejects the request. Members that are `Option` in Rust (`driver_name`, `driver_info`, `pcie_info`) may be absent or null.
+A Device object. The reference deserializer (`schema::VulkanDeviceProfile`) requires only `name`. A producer following this document writes every member marked "yes"; a consumer MUST accept a device without them and read a missing member as unknown (`0`, empty, `false`, null), because probes released before 2026-12-18 write only `name`, `vram_bytes` and `pcie_info`.
 
 | Member | Type | Required | Unit | Meaning, source |
 |---|---|---|---|---|
@@ -299,3 +299,4 @@ These are properties of the current implementation that this document describes 
 | 2026-12-03 | `730e2dd` | First specification of format version 0, describing the implementation at `e6a669b`. |
 | 2026-12-18 | (this revision) | Extended GPU device members (6.4), `browser` member (6.6), `vram_bytes` is the largest device-local heap, PCIe lookup by vendor and device id. |
 | 2026-12-21 | (this revision) | Additive: optional structured `cpu.caches` (6.1.1), no version change. |
+| 2026-12-22 | (this revision) | Consumers accept GPU devices of older probes: only `name` is required (6.4), no version change. |

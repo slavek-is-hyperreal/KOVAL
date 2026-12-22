@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Five faster replacements for missing instructions - KOVAL</title>
+<meta name="description" content="SWARog's replacements were correct but some were slow. What got faster, how it was checked, and why exact BitNet did not speed up.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-22-faster-replacements/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>Five faster replacements for missing instructions</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
+<article class="post-body">
+<p>SWARog replaces instructions that a CPU lacks. The first goal was the same bits as the real instruction. Some of those replacements were slow, so five of them were rewritten. All of them are in the <code>main</code> branch. There is no release yet.</p>
+<h2>The five steps</h2>
+<ol>
+<li>Rounding and half-precision conversions no longer call library functions on CPUs without SSE4.1 or F16C. They are done inline with SSE2.</li>
+<li>Half to float became one multiplication: 5.7 ns down to 4.5 ns for 8 values. Two other 256-bit operations became two SSE2 instructions each.</li>
+<li><code>vpermd</code> and <code>vpermps</code> on AVX-only CPUs: nine instructions instead of a trip through the stack.</li>
+<li><code>pclmulqdq</code>, used in cryptography, without the PCLMUL extension: ordinary integer multiplications instead of a 64-step loop, with no branches or tables, following a method from the BearSSL library.</li>
+<li>Fused multiply-add on floats: a short path for almost all inputs, the slow exact path only in rare cases.</li>
+</ol>
+<p>All times come from one Ivy Bridge i5-3450 with LLVM 19. The rows for Core 2 are code built for that CPU and run on the i5, not measurements of a real Core 2.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Operation, ns per instruction</th><th>Built for</th><th>Before</th><th>After</th></tr>
+<tr><td><code>vpermd</code>, 256 bit</td><td>Ivy Bridge</td><td>3.72</td><td>1.91</td></tr>
+<tr><td><code>psadbw</code>, 256 bit</td><td>Core 2</td><td>6.16</td><td>0.97</td></tr>
+<tr><td><code>pclmulqdq</code>, independent products</td><td>Core 2</td><td>90.5</td><td>21.4</td></tr>
+<tr><td>float fused multiply-add, 256 bit</td><td>Core 2</td><td>27.3</td><td>12.8</td></tr>
+</table></div>
+<p>The new multiply-add has a worst case: when every result is a denormal number, it can be up to 7% slower than before.</p>
+<h2>How exactness is checked</h2>
+<p>Test programs run each replacement and the real instruction on the same data and compare the bits. Where the input space is small enough, every case is tried: all 65,536 half values in 8 floating-point modes, and all index patterns of <code>vpermd</code>. Deliberately broken versions must make the tests fail.</p>
+<p>There are limits. Exception flags are not reproduced. The multiply-add is exact in the default rounding mode, round to nearest; other rounding modes and the denormals-are-zero setting are not covered.</p>
+<h2>Where nothing got faster</h2>
+<p>The test case was Microsoft's BitNet b1.58 2B-4T model, generating 32 tokens, five alternating rounds.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Build, tokens per second (median)</th><th>Before</th><th>After</th></tr>
+<tr><td>exact fused multiply-add</td><td>1.92 (1.85 to 1.93)</td><td>1.88 (1.86 to 1.90)</td></tr>
+<tr><td><code>fma-unfused</code> option</td><td>10.62 (10.32 to 11.71)</td><td>12.39 (11.43 to 12.52)</td></tr>
+</table></div>
+<p>The gain in the second row does not come from the multiply-add work. It comes from the 256-bit <code>pmaddwd</code> change in step 2.</p>
+<p>The <code>fma-unfused</code> option rounds twice instead of once, so its results are not the same as on a CPU with that instruction. It has to be switched on by hand. With exact arithmetic the model did not get faster, although the changed functions are 1.6 to 1.7 times faster when measured alone. The reason is not known yet.</p>
+<p>Full tables are in <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md">fast-lowerings.md</a>.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

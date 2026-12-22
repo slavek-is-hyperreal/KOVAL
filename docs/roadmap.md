@@ -206,6 +206,21 @@ llama.cpp, whisper.cpp and OpenBLAS.
 
 Builds that need the network while compiling stay out of scope.
 
+### KOVAL Guard: known vulnerabilities
+
+Priority of the owner (2026-12-22). KOVAL compares the exact versions that go into a program with
+public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../ideas/koval-guard.md).
+
+- **G1:** the check before a build (`off`, `warn`, `deny`), with the findings in the panel, the CLI and
+  the provenance. A project's own `koval.toml` can only make the policy stricter.
+- **G2:** new advisories are compared with everything built earlier: alerts, a webhook, and a Guard
+  screen in the panel with "Build again".
+- **G3:** `swarog doctor` for finished files; the packages of the guest images.
+- **G4:** help with updating a vulnerable dependency; a minimum age for new versions.
+
+G1 and G2 come right after "Popular projects build as they are", items 1 to 4, and before the tools below.
+It is not a promise that a program is safe: only published problems in identified components are found.
+
 ### Build images from blocks
 
 A build environment put together from ready parts (2026-12-22): a common base
@@ -303,6 +318,30 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
+**The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
+
+1. Before the work: who needs to see or decide something here, when, and what they do next. The result is a short design: screens, every state (empty, loading, error, no permission, old data), the texts, and how it looks in an 80x24 terminal and in a browser.
+2. The panel change is merged with the feature, or directly after it as a named step.
+3. A feature that needs no panel change says so, with the reason, in its merge.
+4. The screen is tried with the real server before the merge, by keyboard alone too.
+5. The CLI gets the same function in the same merge. For people: a short answer first, then what to do next. For agents: the same facts with `--json`, stable field names, documented exit codes and error codes, never a question that waits for an answer, and the command in `koval schema`. Both come from the same typed data (`koval-core`), and tests cover both.
+
+Features that already exist without a panel are caught up in this order: KOVAL Guard, starting a build with its options and the dry run (`koval plan`), libraries and files of a result, provenance (`koval verify`), SWARog's report and the time-travel results of a build.
+
+### Installer creator
+
+Owner, 2026-12-22. A form in the panel, and `koval installer create` (with `--json`), that makes an
+installer for a project: name, icon, description, licence text, project and version. The user gets one
+command or one file that measures the machine and installs the program built for it. After KOVAL Guard
+and after builds can be started from the panel; Linux first, Windows only when KOVAL builds for Windows.
+
+- It is free and under the MIT licence like everything else. Installers show a small "Built with KOVAL"
+  mark by default, and the mark can be switched off. No licence condition enforces it.
+- The name and the logo of KOVAL are not covered by the code licence: an installer must not look as if the
+  KOVAL project published the program.
+- A created installer shows who made it and from which source, and `koval verify` can check what it
+  installs when the server signs its builds.
+
 ### Keycloak in production
 
 Run the deployment against a real realm with Google login configured by the operator, a public hostname with TLS, and an opt-in integration test against a disposable Keycloak.
@@ -365,7 +404,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    AVX10, compared bit for bit with the lowered program on every rung, with the Eee PC (Pentium M, no
    SSE3) as the real-hardware floor; AVX-512 family by family, masked forms described once in the rule
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
-   and `.S` files are out of reach (see Binary insight). Speed is secondary: the goal is the principle
+   and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
 
 
@@ -450,7 +489,17 @@ Stages:
 
 ### SWARog Runtime
 
-After the SWARog integration steps above. A small runtime linked into the
+Each stage is a separate piece of work with its own tests and merge (owner,
+2026-12-22). The order follows the dependencies, not the numbers:
+
+1. **R2** now, next to the work for v0.1.0, which does not wait for it.
+2. **R3** after R2: small, and it needs no state.
+3. **R1** after stage 5A and before the AVX-512 families (5B), because many
+   AVX-512 forms carry their own rounding mode.
+4. **R4** after R1, because it also needs state shared by the whole program.
+5. **R5** (virtual `CPUID`) last, and only after a separate decision.
+
+A small runtime linked into the
 program, as LLVM bitcode like the helper library (one build per LLVM major,
 `no_std` core, no panics, no allocation), that holds state the processor
 would hold and calls the operating system where the processor would ask the
@@ -479,18 +528,16 @@ today's behaviour, because the runtime needs the OS.
 
 - `RDRAND`/`RDSEED` → `getrandom()` (the instruction's contract is "a
   cryptographically secure random value or a failure flag", which the
-  kernel's generator meets; failure maps to the flag). Default instead of the
-  current hard error.
-- `RDTSCP` → `lfence; rdtsc` plus the processor number from `getcpu()`
-  (Linux stores the CPU number in `IA32_TSC_AUX`, which `RDTSCP` returns).
-  Replaces today's opt-in that returns processor 0.
+  kernel's generator meets; failure maps to the flag). `RDRAND` by default
+  instead of the current hard error; `RDSEED` as an opt-in, because its "raw
+  entropy" contract is stronger than what `getrandom()` promises.
+- `RDTSCP` → `lfence; rdtsc` plus the processor and node number from
+  `getcpu()` (Linux stores `node << 12 | cpu` in `IA32_TSC_AUX`, which
+  `RDTSCP` returns). Replaces today's opt-in that returns processor 0.
+  `RDPID` returns the same value and is lowered the same way.
 - Limits: needs Linux (or another OS with these calls); one system call per
-  instruction is slower than the instruction; `RDSEED`'s "raw entropy"
-  distinction is weaker than hardware and is documented as such.
-- Possible later, as a separate decision: a virtual `CPUID` that reports
-  features SWARog lowers, so a program picks its faster path (for example
-  AVX2) that SWARog then lowers. This changes what the program believes
-  about the hardware, so it is never the default.
+  instruction is slower than the instruction, and it lengthens the time a
+  program measures with `RDTSCP`.
 
 **Stage R3: memory ordering and cache control**
 
@@ -498,7 +545,8 @@ today's behaviour, because the runtime needs the OS.
   read-modify-write on the stack (`lock or [esp], 0`), which is a full
   barrier. Exact.
 - `CLWB`/`CLFLUSHOPT` → `CLFLUSH`: a stronger, correct guarantee, only
-  slower. Default instead of today's `clflush-nop` opt-in.
+  slower. Default instead of today's `clflush-nop` opt-in. A target without
+  `CLFLUSH` keeps the opt-in, because there the instruction would be dropped.
 - Limits: persistence ordering on non-volatile memory follows the stronger
   instruction's rules; performance differs.
 
@@ -513,6 +561,17 @@ today's behaviour, because the runtime needs the OS.
 - `RTM` keeps today's behaviour (every transaction aborts, which the
   documentation allows and every correct program handles).
 
+**Stage R5: virtual `CPUID` (opt-in only, needs a separate decision)**
+
+- Reports features that SWARog lowers, so a program picks its faster path (for
+  example AVX2) that SWARog then lowers.
+- Condition: a feature may be reported only when every use of it in the whole
+  program, with its libraries and assembly, was lowered; the scan of the
+  finished binary has to prove it. Otherwise the program crashes or, as with
+  `lzcnt` on older CPUs, silently computes something else.
+- Limits: this changes what the program believes about the hardware, so it is
+  never the default, and the lowered fast path is not always the faster one.
+
 **Never in the runtime**
 
 - Privileged and system instructions (page tables, interrupts, MSRs): they
@@ -526,6 +585,33 @@ scans), plus per stage: R1 rounding-mode and DAZ/FTZ matrices; R2
 statistical sanity of `getrandom` results and correct failure flags, CPU
 number checks under `taskset`; R3 litmus tests for ordering; R4 stress tests
 with many threads.
+
+### Assembly: automatic replacement
+
+The pass sees LLVM IR, so inline assembly and `.S` files are out of its reach
+today. Part of the work can be automated (owner, 2026-12-22), in separate
+stages. In every stage the replacement is one that SWARog already tests
+against the real instruction, and the scan of the finished binary checks that
+nothing was left.
+
+- **Stage A1, inline assembly in C, C++ and Rust** (after Runtime R3; starts as
+  a trial): blocks made only of instructions from an allow-list (for example
+  `lzcnt`, `shlx`, `pdep`) become the matching intrinsic or plain IR, and
+  SWARog lowers that. The block itself names its operands and the registers it
+  changes. A block with anything else stays as it is and is reported.
+- **Stage A2, `.S` files** (after Runtime R1): LLVM's assembler parser reads
+  the file; each instruction the target lacks is replaced by code that saves
+  the registers and flags in use, calls a function with the lowered
+  instruction, and restores them. The rest of the file is not interpreted.
+- **Hot loops** stay with "Binary insight", item 7: a person or an AI agent
+  proposes a version, and the comparison with the original decides.
+
+Limits: A2 can be very slow inside a loop, slower than the project's plain C
+version. Registers the CPU does not have (`ymm` without AVX, `zmm` and masks
+without AVX-512) have to live in memory, which needs the per-thread state of
+Runtime R1. Code for cryptography also needs the constant-time check. The red
+zone, unwind information, macros and self-modifying code need their own rules
+or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
 ### Languages: Zig and a Linux kernel plugin
 

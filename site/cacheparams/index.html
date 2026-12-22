@@ -7,13 +7,14 @@
 <meta name="description" content="A small convention that lets one source tree build with sensible defaults everywhere, and with the measured cache sizes of the target when a build tool provides them.">
 <link rel="canonical" href="https://koval.slavekm.pl/cacheparams/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/cacheparams/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
 <header>
   <a class="brand" href="/">KOVAL</a>
-  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/cacheparams/" hreflang="pl" lang="pl">Polski</a></nav>
+  <nav><a href="/blog/">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/cacheparams/" hreflang="pl" lang="pl">Polski</a></nav>
 </header>
 <main>
 <p class="draft">Draft 1, 2026-12-21. Comments welcome on GitHub.</p>
@@ -62,7 +63,7 @@ type P = Panel&lt;KC&gt;;</pre>
 </ol>
 
 <h2>Status</h2>
-<p>Draft 1. The reference header and Rust crate, with a conformance test, are being written in the KOVAL repository, under MIT or Apache-2.0, so that anyone can copy them. Before the convention is called stable we want one honest measurement: a blocked matrix product built with fitted values, with defaults, and with another machine's values, on two CPUs. Memory bandwidth and latency are left out of version 1: nothing uses them yet, and they are noisy.</p>
+<p>Still Draft 1. The specification, the C and C++ header, the Rust crate and a conformance test are ready in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">KOVAL repository</a>, under MIT or Apache-2.0, so that anyone can copy them. KOVAL gives these values to builds when a project asks for them. Before the convention is called stable we want one honest measurement: a blocked matrix product built with fitted values, with defaults, and with another machine's values, on two CPUs. Memory bandwidth and latency are left out of version 1: nothing uses them yet, and they are noisy.</p>
 </main>
 <footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
 </body>

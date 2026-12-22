@@ -60,3 +60,7 @@ finished changes:
 4. The tag is signed; the GitHub release carries the notes and the checksums of the published files.
 
 First releases (planned; see [roadmap.md](roadmap.md#popular-projects-build-as-they-are) for what comes first): KOVAL `v0.1.0`, SWARog `0.6.0`.
+
+## After `main` moves
+
+Check the website (`site/`: home page, compatibility, roadmap) and the README status against what changed, and run `site/pages/*.py`. Blog posts keep their date and are not rewritten; a correction is added as a dated note.

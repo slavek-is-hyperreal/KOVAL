@@ -161,27 +161,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": [
-              "name",
-              "vram_bytes",
-              "vendor_id",
-              "device_id",
-              "device_type",
-              "api_version",
-              "visible_vram_bytes",
-              "max_compute_shared_memory_bytes",
-              "max_workgroup_invocations",
-              "max_workgroup_size",
-              "subgroup_size",
-              "supported_subgroup_operations",
-              "has_shader_int64",
-              "has_buffer_int64_atomics",
-              "has_shared_int64_atomics",
-              "has_vulkan_memory_model",
-              "has_timeline_semaphores",
-              "has_buffer_device_address",
-              "max_storage_buffer_range"
-            ],
+            "required": ["name"],
             "properties": {
               "name": {
                 "type": "string"

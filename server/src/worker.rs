@@ -2394,6 +2394,7 @@ fn main() {
         let build_config = forge::BuildConfig::default();
         let mut flags = crate::backend::c::CFlags::default();
         crate::cachedefs::apply_c(&hardware.cpu, &build_config.env, false, &mut flags.cflags);
+        flags.finalize();
         let archive = root.join("cache.tar.gz");
         let v = VmJob {
             job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
@@ -2406,7 +2407,7 @@ fn main() {
         Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap();
         let out = Command::new(x.join("cachedemo")).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).to_string();
-        assert_eq!(text, "CACHEPARAMS_L1D_BYTES=49152 CACHEPARAMS_LINE_BYTES=64\n");
+        assert_eq!(text, "CACHEPARAMS_L1D_BYTES=49152 CACHEPARAMS_LINE_BYTES=64\noptimised\n", "values and an optimisation level reach the compiler");
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -7,23 +7,25 @@
 <meta name="description" content="KOVAL builds programs for the exact CPU of your machine. SWARog makes AVX2 code run on older CPUs, with every replaced instruction checked bit for bit.">
 <link rel="canonical" href="https://koval.slavekm.pl/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
 <header>
   <a class="brand" href="/">KOVAL</a>
-  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/" hreflang="pl" lang="pl">Polski</a></nav>
+  <nav><a href="/blog/">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/" hreflang="pl" lang="pl">Polski</a></nav>
 </header>
 <main>
 <h1>Builds for the machine you have, not the one the release was made for.</h1>
-<p class="lead"><b>KOVAL</b> is a build server. A small probe measures your machine: CPU features, caches, memory, storage, GPU. KOVAL then builds the program from source for exactly that machine, in an isolated virtual machine, and signs the result.</p>
+<p class="lead"><b>KOVAL</b> is a build server. A small probe measures your machine: CPU features, caches, memory, storage, GPU. KOVAL then builds the program from source for exactly that machine, in an isolated virtual machine, and can sign the result.</p>
 <p class="lead"><b>SWARog</b> is its compiler plugin. When code needs instructions your CPU does not have, such as AVX2 on an older Intel Core, SWARog replaces each one with code your CPU can run, and checks that every replacement gives the same bits as the real instruction.</p>
 
 <div class="cards">
-  <div class="card"><b>2&times;</b><span>llama.cpp built by KOVAL ran about twice as fast as the official release on an Ivy Bridge desktop, with identical output (mostly thanks to a newer compiler).</span></div>
-  <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly at 11.3 tokens/s.</span></div>
-  <div class="card"><b>84 / 84</b><span>SWARog's test programs on a real Pentium M (2004, no SSE3) gave byte-identical results to the native instructions.</span></div>
+  <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly. It reaches 11.3 tokens/s in the faster opt-in mode that rounds twice (<code>fma-unfused</code>), about 2 with exact arithmetic.</span></div>
+  <div class="card"><b>84 / 84</b><span>SWARog's test programs on a real Celeron M (Pentium M family, no SSE3) gave results byte-identical to the original instructions under Intel's emulator.</span></div>
+  <div class="card"><b>2&times;</b><span>llama.cpp built by KOVAL ran about twice as fast as the official release on an Ivy Bridge desktop, with identical output (mostly thanks to a newer compiler). This is not the rule: other programs measured differed by a few percent, and one was slower.</span></div>
 </div>
 
 <h2>How you know it is right</h2>
@@ -31,9 +33,10 @@
   <tr><th>Check</th><th>What it proves</th></tr>
   <tr><td>Intel SDE</td><td>Every replacement is run against the real instruction in Intel's emulator, on random and edge inputs, for LLVM 18, 19 and 23.</td></tr>
   <tr><td>Mutation tests</td><td>Deliberately broken replacements must make the tests fail, so the tests can see a wrong result.</td></tr>
+  <tr><td>Constant time</td><td>Replacements for instructions used in cryptography (AES, PCLMULQDQ, SHA, byte shuffles) by default have no branches and no addresses that depend on the data.</td></tr>
   <tr><td>Real hardware</td><td>The same programs on old physical CPUs that lack the instructions.</td></tr>
-  <tr><td>Scan of the result</td><td>The finished binary is scanned: nothing your CPU cannot run may be left.</td></tr>
-  <tr><td>Signed provenance</td><td>Each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
+  <tr><td>Scan of the result</td><td>The finished binary is scanned: if it finds instructions your CPU cannot run, the build fails by default.</td></tr>
+  <tr><td>Signed provenance</td><td>On a server with signing keys, each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
 </table>
 
 <h2>What else is inside</h2>
@@ -49,7 +52,7 @@
 <p>A draft convention for cache-aware builds that any build tool can provide and any project can read: <a href="/cacheparams/">CACHEPARAMS, draft 1</a>.</p>
 
 <h2>Status</h2>
-<p>Working and tested on the author's machines; not yet offered as a public service. The core is free software under the MIT licence.</p>
+<p>Working and tested on the author's machines. There is no release yet: first come the one-command installer, which has passed its tests, and a set of popular projects. What works today is on the <a href="/compat/">Compatibility</a> page, what comes next on the <a href="/roadmap/">roadmap</a>. KOVAL is not yet offered as a public service. The core is free software under the MIT licence.</p>
 <pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
 </main>
 <footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>

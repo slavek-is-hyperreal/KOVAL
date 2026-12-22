@@ -8,7 +8,7 @@ description = "Build provenance for Koval: in-toto statements, canonical JSON, M
 [dependencies]
 # FIPS 204 / FIPS 205, pure Rust, no unsafe code, no heap allocation;
 # only the parameter sets Koval uses (see docs/provenance.md, "Libraries").
-fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-87", "default-rng"] }
+fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-87", "default-rng"] }
 fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-256s", "default-rng"] }
 sha2 = "0.10"
 serde = { version = "1.0", features = ["derive"] }

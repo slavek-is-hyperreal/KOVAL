@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOVAL dev blog</title>
+<meta name="description" content="Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="/blog/" aria-current="page">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<h1>Dev blog</h1>
+<p class="lead">Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.</p>
+<p class="feeds"><a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+<article class="post-item"><h2><a href="/blog/2026-12-22-koval-and-swarog/">What KOVAL and SWARog are, and why</a></h2><p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p><p>A build server that compiles for the machine that will run the program, and a compiler pass that replaces instructions an older CPU does not have.</p></article>
+<article class="post-item"><h2><a href="/blog/2026-12-22-faster-replacements/">Five faster replacements for missing instructions</a></h2><p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p><p>SWARog's replacements were correct but some were slow. What got faster, how it was checked, and why exact BitNet did not speed up.</p></article>
+<article class="post-item"><h2><a href="/blog/2026-12-22-packed-data-bigger-cache/">Packed data as a bigger cache: what the measurement said</a></h2><p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p><p>Storing numbers in fewer bits lets more of them fit in the cache. It helps in some cases, and ordinary loop tiling gives much of the same effect.</p></article>
+<article class="post-item"><h2><a href="/blog/2026-12-22-plan-cache-time-travel/">koval plan, cache sizes and a test in the year 2038</a></h2><p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p><p>See what a build would do before running it, pass the target's cache sizes to your code, and run your program with the clock set to 2038.</p></article>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

@@ -7,24 +7,25 @@
 <meta name="description" content="KOVAL buduje programy pod konkretny procesor Twojej maszyny. SWARog sprawia, że kod z AVX2 działa na starszych procesorach, a każda zamieniona instrukcja jest sprawdzona bit w bit.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
 <header>
   <a class="brand" href="/pl/">KOVAL</a>
-  <nav><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/" hreflang="en" lang="en">English</a></nav>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/" hreflang="en" lang="en">English</a></nav>
 </header>
 <main>
-<p class="draft">Tłumaczenie robocze, czeka na przegląd.</p>
 <h1>Programy budowane pod komputer, który masz, a nie pod ten, dla którego zrobiono wydanie.</h1>
-<p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i podpisuje wynik.</p>
+<p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i może podpisać wynik.</p>
 <p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona, i sprawdza, że każda zamiana daje te same bity co prawdziwa instrukcja.</p>
 
 <div class="cards">
-  <div class="card"><b>2&times;</b><span>llama.cpp zbudowany przez KOVAL działał na komputerze z Ivy Bridge mniej więcej dwa razy szybciej niż oficjalne wydanie, z identycznym wynikiem (głównie dzięki nowszemu kompilatorowi).</span></div>
-  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie, 11,3 tokenu na sekundę.</span></div>
-  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Pentium M (2004, bez SSE3) dały wynik identyczny co do bajtu z prawdziwymi instrukcjami.</span></div>
+  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie. 11,3 tokenu na sekundę osiąga w szybszym, włączanym ręcznie trybie z podwójnym zaokrąglaniem (<code>fma-unfused</code>), a około 2 przy dokładnych obliczeniach.</span></div>
+  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Celeronie M (rodzina Pentium M, bez SSE3) dały wynik identyczny co do bajtu z oryginalnymi instrukcjami w emulatorze Intela.</span></div>
+  <div class="card"><b>2&times;</b><span>llama.cpp zbudowany przez KOVAL działał na komputerze z Ivy Bridge mniej więcej dwa razy szybciej niż oficjalne wydanie, z identycznym wynikiem (głównie dzięki nowszemu kompilatorowi). To nie jest reguła: inne zmierzone programy różniły się o kilka procent, a jeden był wolniejszy.</span></div>
 </div>
 
 <h2>Skąd wiadomo, że to działa</h2>
@@ -32,9 +33,10 @@
   <tr><th>Sprawdzenie</th><th>Co dowodzi</th></tr>
   <tr><td>Intel SDE</td><td>Każda zamiana jest porównywana z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
   <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
+  <tr><td>Stały czas</td><td>Zamiany instrukcji używanych w kryptografii (AES, PCLMULQDQ, SHA, tasowanie bajtów) domyślnie nie mają skoków ani adresów zależnych od danych.</td></tr>
   <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>
-  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: nie może w nim zostać nic, czego procesor nie wykona.</td></tr>
-  <tr><td>Podpisane pochodzenie</td><td>Każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
+  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: jeśli są w nim instrukcje, których procesor nie wykona, build domyślnie kończy się błędem.</td></tr>
+  <tr><td>Podpisane pochodzenie</td><td>Na serwerze z kluczami do podpisu każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
 </table>
 
 <h2>Co jeszcze jest w środku</h2>
@@ -50,7 +52,7 @@
 <p>Szkic konwencji buildów dopasowanych do pamięci podręcznej, którą może podawać każde narzędzie budujące i czytać każdy projekt: <a href="/pl/cacheparams/">CACHEPARAMS, szkic 1</a>.</p>
 
 <h2>Stan</h2>
-<p>Działa i jest przetestowany na maszynach autora; nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
+<p>Działa i jest przetestowany na maszynach autora. Wydania jeszcze nie ma: najpierw instalator jednym poleceniem, który przeszedł już testy, i zestaw popularnych projektów. Co działa dziś, pokazuje strona <a href="/pl/compat/">Zgodność</a>, a co dalej, <a href="/pl/roadmap/">roadmapa</a>. KOVAL nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
 <pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
 </main>
 <footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>

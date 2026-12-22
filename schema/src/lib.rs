@@ -68,29 +68,53 @@ pub struct StorageProfile {
     pub write_speed_mbs: f64,
 }
 
+/// Only `name` is required: probes older than 2026-12-18 write just `name`,
+/// `vram_bytes` and `pcie_info`, and copies of them stay in use. A missing
+/// value reads as the "unknown" of the DRM fallback (0, empty, false).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct VulkanDeviceProfile {
     pub name: String,
+    #[serde(default)]
     pub vendor_id: u32,
+    #[serde(default)]
     pub device_id: u32,
+    #[serde(default)]
     pub device_type: String,
+    #[serde(default)]
     pub driver_name: Option<String>,
+    #[serde(default)]
     pub driver_info: Option<String>,
+    #[serde(default)]
     pub api_version: String,
+    #[serde(default)]
     pub vram_bytes: u64,
+    #[serde(default)]
     pub visible_vram_bytes: u64,
+    #[serde(default)]
     pub pcie_info: Option<String>,
+    #[serde(default)]
     pub max_compute_shared_memory_bytes: u32,
+    #[serde(default)]
     pub max_workgroup_invocations: u32,
+    #[serde(default)]
     pub max_workgroup_size: [u32; 3],
+    #[serde(default)]
     pub subgroup_size: u32,
+    #[serde(default)]
     pub supported_subgroup_operations: Vec<String>,
+    #[serde(default)]
     pub has_shader_int64: bool,
+    #[serde(default)]
     pub has_buffer_int64_atomics: bool,
+    #[serde(default)]
     pub has_shared_int64_atomics: bool,
+    #[serde(default)]
     pub has_vulkan_memory_model: bool,
+    #[serde(default)]
     pub has_timeline_semaphores: bool,
+    #[serde(default)]
     pub has_buffer_device_address: bool,
+    #[serde(default)]
     pub max_storage_buffer_range: u64,
 }
 
@@ -324,6 +348,19 @@ mod tests {
         assert_eq!(c.data_cache(1).unwrap().size_bytes, 32768);
         assert_eq!(c.data_cache(2).unwrap().shared_cpus, Some(2));
         assert!(c.data_cache(3).is_none());
+    }
+
+    /// The GPU entry as probes of 2026-05 wrote it.
+    #[test]
+    fn gpu_entry_of_an_old_probe_parses() {
+        let old = r#"{"devices":[{"name":"DRM Graphics Device (card1)","vram_bytes":0,"pcie_info":"PCIe Link: x16 @ 8.0 GT/s PCIe"}]}"#;
+        let g: GpuProfile = serde_json::from_str(old).unwrap();
+        assert_eq!(g.devices[0], VulkanDeviceProfile {
+            name: "DRM Graphics Device (card1)".into(),
+            pcie_info: Some("PCIe Link: x16 @ 8.0 GT/s PCIe".into()),
+            ..Default::default()
+        });
+        assert!(serde_json::from_str::<GpuProfile>(r#"{"devices":[{"vram_bytes":1}]}"#).is_err(), "a device needs a name");
     }
 
     #[test]

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packed data as a bigger cache: what the measurement said - KOVAL</title>
+<meta name="description" content="Storing numbers in fewer bits lets more of them fit in the cache. It helps in some cases, and ordinary loop tiling gives much of the same effect.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-22-packed-data-bigger-cache/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/">KOVAL</a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-22-packed-data-bigger-cache/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>Packed data as a bigger cache: what the measurement said</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22">22 December 2026</time></p>
+<article class="post-body">
+<p>Many programs keep small numbers in 32-bit integers. Stored in 8, 10 or 16 bits, plus a common base for each block of 1024 values, two to four times as many of them fit in the same cache. The question was whether this makes computation faster. This is an experiment: KOVAL and SWARog contain no code for it. The idea itself is old; database research described it in 2006, and projects such as FastLanes have measured it since.</p>
+<h2>Setup</h2>
+<p>One Intel i5-3450 (32 KB L1, 256 KB L2, 6 MB L3), sums and dot products on generated data that always fits its width. Every result was compared with the result on unpacked data, and none differed.</p>
+<h2>What helped</h2>
+<p>Computing directly on the narrow values, in one pass over data in L3 or in RAM, was 1.55 to 4.3 times faster than the faster unpacked version. The multi-thread figures in RAM look better than they are, because the unpacked code slows down with four threads.</p>
+<p>The other variant, unpacking to 32 bits and keeping the old arithmetic, would be easier to use. In L3 it was mostly slower than the faster unpacked version: 0.3 to 0.84 times its speed. Against the same 32-bit arithmetic on unpacked data it reached 1.07 at best. In RAM it was 1.88 to 3.4 times faster with four threads, and mixed with one thread: 0.76 to 1.86.</p>
+<h2>Loop tiling</h2>
+<p>Tiling means working on one piece that fits the cache, for several passes, before moving on. It needs no packing. The table shows the first variant, computing directly on narrow values, with 12 MB of raw data, 16 passes, 3 threads, AVX.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Width</th><th>Loop cannot be tiled</th><th>Against tiled unpacked data</th></tr>
+<tr><td>8 bit</td><td>8.9 times faster</td><td>3.3 times faster</td></tr>
+<tr><td>10 bit</td><td>3.6 times faster</td><td>1.17 times faster</td></tr>
+<tr><td>16 bit</td><td>4.4 times faster</td><td>2.05 times faster</td></tr>
+</table></div>
+<p>So the large numbers apply to loops that cannot be tiled, for example when each pass needs the previous one. Against tiled data, much of the advantage disappears. What remains for 8 and 16 bits comes from narrower arithmetic and fewer bytes to move.</p>
+<h2>The threshold</h2>
+<p>Before the measurement, the bar for &quot;worth doing&quot; was set at 1.3 times. After seeing the results, it was lowered to 1.1 times. That change should be known when reading the verdict. For 10 bits against tiled data the range was 1.06 to 1.23 times with three threads and 1.02 to 1.08 with one, so part of it stays below even the lower bar.</p>
+<h2>Where packing loses</h2>
+<ul>
+<li>10-bit packed data already in L1: 0.78 times the speed for sums and 0.87 for dot products.</li>
+<li>A calculation limited by arithmetic, a degree-8 polynomial in L1: 0.90, 0.77 and 0.70 times for 8, 10 and 16 bits.</li>
+<li>Packing costs time: about 1 to 2 ns per value. Data read only once should not be packed while the program runs.</li>
+</ul>
+<p>This is one machine and two kernels that suit the method well. A real program still has to show the same.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>
