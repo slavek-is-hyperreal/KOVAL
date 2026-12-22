@@ -389,6 +389,11 @@ def run_rung(a, tools, cat, rung, names, work):
             elif n in lb:
                 row = {"r": "crash", "why": lb[n]}
             else:
+                absent = [v for v in ran if (n, v, 0) not in refs[0][0] or (n, v, 0) not in refs[1][0]]
+                if len(absent) == len(ran):
+                    res[n] = {"r": "no-oracle", "why": "the reference does not compile"}
+                    continue
+                ran = [v for v in ran if v not in absent]
                 row = compare(n, ran, refs, lh)
                 if row["r"] == "mismatch" or row["r"] == "mismatch-mxcsr":
                     row.update(of=len(ran), tag=tag, index=part.index(n))

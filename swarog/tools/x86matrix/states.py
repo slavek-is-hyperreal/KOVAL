@@ -152,7 +152,7 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail):
     # llc names one function at a time
     cur = out
     triple = "i686-unknown-linux-gnu" if bits == 32 else "x86_64-unknown-linux-gnu"
-    for attempt in range(200):
+    for attempt in range(1500):
         r = common.run([tools["llc"], "-mcpu=" + cpu, "-mtriple=" + triple, "-filetype=null", cur])
         if not r.returncode:
             break
@@ -251,12 +251,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--llvm", type=int, required=True)
     ap.add_argument("--llvm-bin")
-    ap.add_argument("--plugin", required=True)
-    ap.add_argument("--work", required=True)
+    ap.add_argument("--plugin")
+    ap.add_argument("--work")
+    ap.add_argument("--merge", nargs="+", help="join the outputs of runs over different rungs")
     ap.add_argument("--rungs", default=",".join(RUNGS))
     ap.add_argument("--catalog")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args()
+    if a.merge:
+        merge(a.merge, a.output)
+        return
+    if not a.plugin or not a.work:
+        ap.error("--plugin and --work are required")
+    common.limit()
     path = a.catalog or os.path.join(common.MATRIXDIR, "intrinsics-llvm%d.json" % a.llvm)
     cat = load_catalog(path)
     tools = tools_of(a.llvm_bin, a.llvm)
@@ -298,6 +305,27 @@ def main():
         for row in rows.values():
             count[row["s"][i]] = count.get(row["s"][i], 0) + 1
         print(r, " ".join("%s=%d" % (obj["codes"][k], v) for k, v in sorted(count.items())))
+
+
+def merge(files, output):
+    parts = [common.load(p) for p in files]
+    reasons, index, rows = [], {}, {}
+    for name in parts[0]["intrinsics"]:
+        codes, why = "", set()
+        for part in parts:
+            row = part["intrinsics"][name]
+            codes += row["s"]
+            for k in row.get("why", []):
+                text = part["reasons"][k]
+                if text not in index:
+                    index[text] = len(reasons)
+                    reasons.append(text)
+                why.add(index[text])
+        rows[name] = {"s": codes, **({"why": sorted(why)} if why else {})}
+    obj = dict(parts[0], rungs=[r for p in parts for r in p["rungs"]], reasons=reasons, intrinsics=rows)
+    with open(output, "w", encoding="utf-8") as f:
+        f.write(common.dump_lines(obj, "intrinsics"))
+    print("merged: %d rungs, %d intrinsics" % (len(obj["rungs"]), len(rows)))
 
 
 def load_catalog(path):

@@ -12,6 +12,7 @@ read from the front-end IR. Intel's documentation is not used. Python standard l
 """
 import argparse
 import concurrent.futures
+import json
 import itertools
 import os
 import re
@@ -350,28 +351,44 @@ def drop_boilerplate(items):
 
 def instructions(clang, xed, work, entries, names):
     """{name: [[mnemonic, isa set], ...]} selected by LLVM for the wrapper, decoded by XED."""
-    src, obj = os.path.join(work, "isa.c"), os.path.join(work, "isa.o")
-    with open(src, "w") as f:
-        f.write(common.PRELUDE)
-        for i, n in enumerate(names):
-            imms = entries[n].get("imms", [[]])
-            f.write(value_wrapper(symbol(i), entries[n], imms[min(len(imms) - 1, 5)]) + "\n")
-    r = common.run([clang, "-O2", "-c", *common.FRONT, src, "-o", obj])
-    if r.returncode:
-        sys.exit("isa build: %s" % r.stderr[:2000])
-    r = common.run([xed, "-i", obj, "-isa-set"])
-    out, cur = {}, None
-    for line in r.stdout.splitlines():
-        if line.startswith("SYM "):
-            m = re.match(r"SYM t(\d+):", line)
-            cur = names[int(m.group(1))] if m else None
-        elif line.startswith("XDIS") and cur:
-            w = line.split()
-            # XDIS <addr>: <category> <extension> <isa set> <bytes> <mnemonic> ...
-            item = [w[6].upper(), w[4]]
-            out.setdefault(cur, [])
-            if item[0] not in NOT_THE_INSTRUCTION and item not in out[cur]:
-                out[cur].append(item)
+    def decode(chunk, tag):
+        src, obj = os.path.join(work, tag + ".c"), os.path.join(work, tag + ".o")
+        with open(src, "w") as f:
+            f.write(common.PRELUDE)
+            for i, n in enumerate(chunk):
+                imms = entries[n].get("imms", [[]])
+                f.write(value_wrapper(symbol(i), entries[n], imms[min(len(imms) - 1, 5)]) + "\n")
+        r = common.run([clang, "-O2", "-c", *common.FRONT, src, "-o", obj])
+        if r.returncode:
+            if len(chunk) == 1:
+                return {}  # the backend cannot compile the lone call: no instruction known
+            out = {}
+            for i, n in enumerate(chunk):
+                out.update(decode([n], "%s_%d" % (tag, i)))
+            return out
+        r = common.run([xed, "-i", obj, "-isa-set"])
+        out, cur = {}, None
+        for line in r.stdout.splitlines():
+            if line.startswith("SYM "):
+                m = re.match(r"SYM t(\d+):", line)
+                cur = chunk[int(m.group(1))] if m else None
+                if cur:
+                    out.setdefault(cur, [])
+            elif line.startswith("XDIS") and cur:
+                w = line.split()
+                # XDIS <addr>: <category> <extension> <isa set> <bytes> <mnemonic> ...
+                item = [w[6].upper(), w[4]]
+                if item[0] not in NOT_THE_INSTRUCTION and item not in out[cur]:
+                    out[cur].append(item)
+        for p in (src, obj):
+            os.unlink(p)
+        return out
+
+    chunks = [names[i:i + 100] for i in range(0, len(names), 100)]
+    out = {}
+    with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
+        for part in pool.map(lambda k: decode(chunks[k], "isa%d" % k), range(len(chunks))):
+            out.update(part)
     return {n: drop_boilerplate(v) for n, v in out.items()}
 
 
@@ -380,6 +397,7 @@ def main():
     ap.add_argument("--llvm", type=int, required=True)
     ap.add_argument("--llvm-bin")
     ap.add_argument("--work", required=True)
+    ap.add_argument("--resume", action="store_true", help="reuse stage.json of --work")
     ap.add_argument("--only", help="regular expression of names (for debugging)")
     ap.add_argument("--xed64", help="xed64 of the Intel SDE kit (instruction column)")
     ap.add_argument("-o", "--output", required=True)
@@ -387,48 +405,55 @@ def main():
     common.limit()
     clang = common.tool(a.llvm_bin, a.llvm, "clang")
     os.makedirs(a.work, exist_ok=True)
-    functions = functions_from_ast(clang, a.work)
-    entries = dict(functions)
-    entries.update(macro_entries(clang, a.work, functions))
-    entries.update(aliases_of(clang, a.work, entries))
-    print("functions %d, macros %d" % (len(functions), len(entries) - len(functions)), flush=True)
-    if a.only:
-        entries = {n: e for n, e in entries.items() if re.search(a.only, n)}
-    dropped = classify(clang, a.work, entries)
-    for n in dropped:
-        entries.pop(n)
-    print("classified, not callable: %d" % len(dropped), flush=True)
-    bad = immediates(clang, a.work, entries)
-    for n, why in bad.items():
-        dropped[n] = why
-        entries.pop(n)
-    print("immediates done, failed: %d" % len(bad), flush=True)
-    names = sorted(entries)
-    pch = precompiled(clang, a.work)
+    stage = os.path.join(a.work, "stage.json")
+    if a.resume and os.path.exists(stage):
+        entries, dropped, x86, bad32 = common.load(stage)
+        names = sorted(entries)
+    else:
+        functions = functions_from_ast(clang, a.work)
+        entries = dict(functions)
+        entries.update(macro_entries(clang, a.work, functions))
+        entries.update(aliases_of(clang, a.work, entries))
+        print("functions %d, macros %d" % (len(functions), len(entries) - len(functions)), flush=True)
+        if a.only:
+            entries = {n: e for n, e in entries.items() if re.search(a.only, n)}
+        dropped = classify(clang, a.work, entries)
+        for n in dropped:
+            entries.pop(n)
+        print("classified, not callable: %d" % len(dropped), flush=True)
+        bad = immediates(clang, a.work, entries)
+        for n, why in bad.items():
+            dropped[n] = why
+            entries.pop(n)
+        print("immediates done, failed: %d" % len(bad), flush=True)
+        names = sorted(entries)
+        pch = precompiled(clang, a.work)
 
-    def check(n):
-        e = entries[n]
-        for _ in range(8):
-            msgs = compile_one(clang, pch, common.wrapper("w", e, e.get("imms", [[]])[0]))
-            if not msgs or not adjust(e, msgs):
-                return msgs[0] if msgs else None
-        return "does not converge"
+        def check(n):
+            e = entries[n]
+            for _ in range(8):
+                msgs = compile_one(clang, pch, common.wrapper("w", e, e.get("imms", [[]])[0]))
+                if not msgs or not adjust(e, msgs):
+                    return msgs[0] if msgs else None
+            return "does not converge"
 
-    with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
-        for n, why in zip(names, list(pool.map(check, names))):
-            if why:
-                dropped[n] = why
-                entries.pop(n)
-    names = sorted(entries)
-    x86 = {}
-    for i in range(0, len(names), 500):
-        x86.update(callees(clang, a.work, entries, names[i:i + 500]))
-    pch32 = precompiled(clang, a.work, m32=True)
-    with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
-        res = list(pool.map(lambda n: compile_one(clang, pch32, common.wrapper(
-            "w", entries[n], entries[n].get("imms", [[]])[0]), m32=True), names))
-    bad32 = {n: m[0] for n, m in zip(names, res) if m}
-    print("IR done, 64-bit only: %d" % len(bad32), flush=True)
+        with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
+            for n, why in zip(names, list(pool.map(check, names))):
+                if why:
+                    dropped[n] = why
+                    entries.pop(n)
+        names = sorted(entries)
+        x86 = {}
+        for i in range(0, len(names), 500):
+            x86.update(callees(clang, a.work, entries, names[i:i + 500]))
+        pch32 = precompiled(clang, a.work, m32=True)
+        with concurrent.futures.ThreadPoolExecutor(common.jobs()) as pool:
+            res = list(pool.map(lambda n: compile_one(clang, pch32, common.wrapper(
+                "w", entries[n], entries[n].get("imms", [[]])[0]), m32=True), names))
+        bad32 = {n: m[0] for n, m in zip(names, res) if m}
+        print("IR done, 64-bit only: %d" % len(bad32), flush=True)
+        with open(stage, "w") as f:
+            json.dump([entries, dropped, x86, bad32], f)
     isa = instructions(clang, a.xed64, a.work, entries, names) if a.xed64 else {}
     out = {}
     for n in names:
