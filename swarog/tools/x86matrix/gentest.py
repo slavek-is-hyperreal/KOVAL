@@ -162,8 +162,10 @@ def source(cat, names, excluded, bits):
             out.append(common.wrapper(sym, e, combo))
             fns.append(sym)
         out.append("static const fn_t f%d[] = {%s};" % (i, ",".join(fns)))
-        cls = operands(n, e)[:6]
-        cls = cls + [("C_NONE", 0)] * (6 - len(cls))
+        cls = operands(n, e)
+        if len(cls) > 64:
+            raise ValueError("%s: more operands than gen_runtime.h holds" % n)
+        cls = cls + [("C_NONE", 0)] * (64 - len(cls))
         roles, data, other = [], 0, 2
         for c, _ in cls:
             if c in ("C_INT", "C_F32", "C_F64", "C_F16", "C_BF16"):

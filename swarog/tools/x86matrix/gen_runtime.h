@@ -146,11 +146,13 @@ static void operand(u8 *out, u32 bytes, int cls, int param, u32 k) {
 #define MEMBYTES 768
 typedef void (*fn_t)(const u8 *, u8 *, u8 *);
 
+#define NPAR 64 // _mm512_set_epi8 has 64 operands
+
 struct test {
   const char *name;
   int nparam;
-  u8 cls[6], bytes[6];
-  u8 role[6];          // position among the data operands (masks and pointers not counted)
+  u8 cls[NPAR], bytes[NPAR];
+  u8 role[NPAR];         // position among the data operands (masks and pointers not counted)
   int nimm;            // immediate variants, 1 without immediates
   const fn_t *fn;      // nimm functions
   const short *imms;   // immediate values for the dump, nimm * nimmparam
@@ -166,7 +168,7 @@ struct test {
 #define MODES 7
 static const u32 MXCSR[MODES] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9fc0, 0x9f80, 0x1fc0};
 
-static u8 g_in[6 * 64] __attribute__((aligned(64)));
+static u8 g_in[NPAR * 64] __attribute__((aligned(64)));
 static u8 g_out[OUTBYTES] __attribute__((aligned(64)));
 static u8 g_mem[MEMBYTES] __attribute__((aligned(64)));
 
