@@ -266,7 +266,13 @@ pub fn sweep(
     mut f: impl FnMut(&Instruction, bool),
 ) {
     let mut seen: Vec<Vec<u64>> = ranges.iter().map(|r| vec![0; r.size / 64 + 1]).collect();
-    let mut targets: Vec<u64> = Vec::new();
+    // Branch targets, one bit per executable byte: a file made of branches
+    // must not make this (it runs inside the server) grow with their number.
+    let mut targets: Vec<Vec<u64>> = seen.clone();
+    let range_of = |a: u64| {
+        let i = ranges.partition_point(|r| r.addr <= a).checked_sub(1)?;
+        (a < ranges[i].bounds().1).then(|| (i, (a - ranges[i].addr) as usize))
+    };
     let mut ins = Instruction::default();
     let code = |r: &Range| b.get(r.off..r.off.saturating_add(r.size)).unwrap_or(&[]);
     for (r, seen) in ranges.iter().zip(&mut seen) {
@@ -277,7 +283,9 @@ pub fn sweep(
             d.decode_out(&mut ins);
             seen[at / 64] |= 1 << (at % 64);
             if !ins.is_invalid() && near(&ins) {
-                targets.push(ins.near_branch_target());
+                if let Some((i, at)) = range_of(ins.near_branch_target()) {
+                    targets[i][at / 64] |= 1 << (at % 64);
+                }
             }
             f(&ins, true);
             let end = at as u64 + ins.len() as u64;
@@ -292,29 +300,31 @@ pub fn sweep(
             }
         }
     }
-    for t in targets {
-        let i = ranges.partition_point(|r| r.addr <= t);
-        let Some(i) = i.checked_sub(1).filter(|i| t < ranges[*i].bounds().1) else {
-            continue;
-        };
-        let r = &ranges[i];
+    for ((r, seen), targets) in ranges.iter().zip(&mut seen).zip(&targets) {
         let mut d = Decoder::with_ip(bitness, code(r), r.addr, DecoderOptions::NONE);
-        let from = (t - r.addr) as usize;
-        if d.set_position(from).is_err() {
-            continue;
-        }
-        d.set_ip(t);
-        while d.can_decode() {
-            let at = d.position();
-            if seen[i][at / 64] >> (at % 64) & 1 == 1 {
-                break;
+        for (word, bits) in targets.iter().enumerate() {
+            // Targets that the pass above did not decode at.
+            let mut left = bits & !seen[word];
+            while left != 0 {
+                let from = word * 64 + left.trailing_zeros() as usize;
+                left &= left - 1;
+                if d.set_position(from).is_err() {
+                    continue;
+                }
+                d.set_ip(r.addr + from as u64);
+                while d.can_decode() {
+                    let at = d.position();
+                    if seen[at / 64] >> (at % 64) & 1 == 1 {
+                        break;
+                    }
+                    d.decode_out(&mut ins);
+                    seen[at / 64] |= 1 << (at % 64);
+                    if ins.is_invalid() {
+                        break;
+                    }
+                    f(&ins, false);
+                }
             }
-            d.decode_out(&mut ins);
-            seen[i][at / 64] |= 1 << (at % 64);
-            if ins.is_invalid() {
-                break;
-            }
-            f(&ins, false);
         }
     }
 }
@@ -460,4 +470,37 @@ pub fn functions(e: &Elf, b: &[u8], ranges: &[Range]) -> Vec<Func> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every instruction once, also among millions of branches, and the ones
+    /// a branch reaches in the middle of another.
+    #[test]
+    fn a_file_of_branches() {
+        const N: usize = 2_000_000;
+        // `jmp` to the next instruction, many times.
+        let mut b = [0xeb, 0x00].repeat(N);
+        // `jmp` into the middle of a `mov eax, imm32`: ret, nop, nop, nop.
+        b.extend([0xeb, 0x01, 0xb8, 0xc3, 0x90, 0x90, 0x90]);
+        // A branch out of the range.
+        b.extend([0xeb, 0x7f]);
+        let ranges = [Range {
+            addr: 0x1000,
+            off: 0,
+            size: b.len(),
+        }];
+        let (mut aligned, mut inside) = (0, Vec::new());
+        sweep(64, &b, &ranges, &[], |x, linear| {
+            if linear {
+                aligned += 1;
+            } else {
+                inside.push(x.ip() - 0x1000 - 2 * N as u64);
+            }
+        });
+        assert_eq!(aligned, N + 3);
+        assert_eq!(inside, [3, 4, 5, 6]);
+    }
 }

@@ -35,6 +35,9 @@ jobs:
           gcc -O2 -mno-avx2 -o t/unguarded t/unguarded.c
           gcc -O2 -mno-avx2 -o t/guarded t/guarded.c
           objcopy --strip-section-headers t/guarded t/blind
+          sed 's/__builtin_cpu_supports("avx2")/__builtin_cpu_supports("sse4.2")/' t/guarded.c > t/wrong.c
+          grep -q 'sse4.2' t/wrong.c
+          gcc -O2 -mno-avx2 -o t/wrong t/wrong.c
           # the AVX2 function must really contain a VEX instruction
           objdump -d t/unguarded | grep -Eq 'vmovd|vpbroadcast|vpadd|vmovdqa|vzeroupper'
       - name: Unguarded AVX2 above x86-64-v2 must fail
@@ -59,6 +62,14 @@ jobs:
           binaries: t/unguarded
           fail-on: never
           doctor-path: target/release/swarog
+      - name: A test of the wrong feature must fail
+        id: wrong
+        uses: ./action/doctor
+        continue-on-error: true
+        with:
+          binaries: t/wrong
+          min-cpu: x86-64-v2
+          doctor-path: target/release/swarog
       - name: A file without section headers must not pass
         id: blind
         uses: ./action/doctor
@@ -74,10 +85,13 @@ jobs:
           BAD_N: ${{ steps.bad.outputs.unguarded }}
           GOOD_RESULT: ${{ steps.good.outputs.result }}
           NEVER_RESULT: ${{ steps.never.outputs.result }}
+          WRONG: ${{ steps.wrong.outcome }}
+          WRONG_RESULT: ${{ steps.wrong.outputs.result }}
           BLIND: ${{ steps.blind.outcome }}
           BLIND_RESULT: ${{ steps.blind.outputs.result }}
         run: |
           [ "$BAD" = failure ] && [ "$BAD_RESULT" = fail ] && [ "$BAD_N" -gt 0 ]
           [ "$GOOD_RESULT" = pass ]
           [ "$NEVER_RESULT" = warn ]
+          [ "$WRONG" = failure ] && [ "$WRONG_RESULT" = fail ]
           [ "$BLIND" = failure ] && [ "$BLIND_RESULT" = incomplete ]

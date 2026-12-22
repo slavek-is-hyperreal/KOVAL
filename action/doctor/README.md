@@ -32,7 +32,7 @@ proven.
 |---|---|---|
 | `binaries` | required | glob(s) of ELF files, relative to the workspace; `**` works; several globs separated by spaces |
 | `min-cpu` | `x86-64-v2` | lowest CPU you support: `x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or a name like `nehalem`, `ivybridge`, `haswell`, `skylake-avx512` (see [swarog-doctor.md](../../docs/swarog-doctor.md)) |
-| `fail-on` | `unguarded` | `unguarded`: fail when a site has no guard mechanism in its file; `unknown`: also fail when a guard is not proven; `never`: report only |
+| `fail-on` | `unguarded` | `unguarded`: fail when a site has no guard mechanism in its file, or sits behind a test of the wrong CPU feature that `min-cpu` passes (for example SSE4.2 tested, AVX2 used); `unknown`: also fail when a guard is not proven; `never`: report only |
 | `closure` | `false` | also check the shared libraries the binary needs. Off because system libraries are not yours to fix |
 | `doctor-version` | the ref the action is used at | tag or commit of this repository to build the doctor from |
 | `doctor-path` | none | use this `swarog` binary, install nothing |
@@ -40,7 +40,11 @@ proven.
 ## Outputs
 
 `result` (`pass`, `warn`, `fail` or `incomplete`), `checked` (files),
-`not-analysed` (files), `guarded`, `unguarded`, `unknown` (site counts).
+`not-analysed` (files), `guarded`, `unguarded`, `unknown`, `wrong-test` (site
+counts; `wrong-test` sites are also counted in `unknown`). A wrong test is
+listed by name in the summary. If your program checks the needed feature in a
+way the doctor cannot follow, on top of a test it can, this is a false alarm:
+use `fail-on: never` for that file, or make the test direct.
 
 `incomplete` (exit status 3, whatever `fail-on` says) means some file, or
 some library with `closure`, could not be read in full: no section headers, a

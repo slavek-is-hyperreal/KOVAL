@@ -23,7 +23,8 @@ args=(--target "$MIN_CPU" --json)
 # Names come from the build: no control characters (they would start workflow
 # commands) and nothing Markdown or HTML reads in the summary.
 safe() { printf '%s' "$1" | tr '\000-\037\177`|<>%' '?' | head -c 300; }
-tg=0 tu=0 tk=0 checked=0 bad=0 partial=0
+tg=0 tu=0 tk=0 tw=0 checked=0 bad=0 partial=0
+wrong=""
 skipped=""
 detail=""
 rows=""
@@ -49,6 +50,16 @@ for f in "${files[@]}"; do
     echo "::error::$name was not fully analysed: ${why//$'\n'/; }"
   fi
   checked=$((checked+1))
+  # A CPU test of another feature than the code uses, which min-cpu passes:
+  # the instructions can run there. Not only "not proven".
+  read -r w < <(jq -r '[.files[].findings[]? | select(.code=="wrong_feature_test" and .target_passes) | .count] | add // 0' <<<"$json")
+  if [ "$w" -gt 0 ]; then
+    tw=$((tw+w))
+    what=$(jq -r '[.files[].findings[]? | select(.code=="wrong_feature_test" and .target_passes)
+      | "\(.function // "(no function)"): \(.text)"] | .[:3][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json")
+    wrong+="- \`$name\`: ${what//$'\n'/; }"$'\n'
+    echo "::$([ "$FAIL_ON" = never ] && echo warning || echo error)::$name: a CPU test of the wrong feature: ${what//$'\n'/; }"
+  fi
   # Counts of every analysed file (the binary, plus libraries when closure is on).
   read -r g u k < <(jq -r '[.files[].counts] | "\(map(.guarded)|add) \(map(.unguarded)|add) \(map(.unknown)|add)"' <<<"$json")
   tg=$((tg+g)); tu=$((tu+u)); tk=$((tk+k))
@@ -77,6 +88,8 @@ case "$FAIL_ON" in
   unguarded) [ $tu -gt 0 ] && result=fail ;;
   unknown) [ $((tu+tk)) -gt 0 ] && result=fail ;;
 esac
+[ $tw -gt 0 ] && [ "$FAIL_ON" != never ] && result=fail
+[ $tw -gt 0 ] && [ "$result" = pass ] && result=warn
 [ $partial -gt 0 ] && result=incomplete
 {
   echo "## KOVAL doctor: instructions above \`$MIN_CPU\`"
@@ -87,9 +100,10 @@ esac
   echo "|---|---:|---:|---:|"
   printf '%s' "$rows"
   [ -z "$skipped" ] || { echo; echo "**Not fully analysed** (missing findings here do not mean there are none):"; echo; printf '%s' "$skipped"; }
+  [ -z "$wrong" ] || { echo; echo "**Wrong CPU test** (\`$MIN_CPU\` passes the test, then meets an instruction it cannot run):"; echo; printf '%s' "$wrong"; }
   [ -z "$detail" ] || { echo; echo "First sites (at most 5 per file):"; printf '%s\n' "$detail"; }
 } >> "$SUMMARY"
-{ echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "guarded=$tg"; } >> "$OUT"
+{ echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "wrong-test=$tw"; echo "guarded=$tg"; } >> "$OUT"
 [ $tu -gt 0 ] && echo "::$([ "$FAIL_ON" != never ] && echo error || echo warning)::$tu instruction site(s) above $MIN_CPU have no CPUID guard"
 [ $tk -gt 0 ] && echo "::$([ "$FAIL_ON" = unknown ] && echo error || echo warning)::$tk instruction site(s) above $MIN_CPU have a guard that could not be proven"
 [ "$result" = incomplete ] && exit 3
