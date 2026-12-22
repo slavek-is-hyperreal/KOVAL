@@ -79,6 +79,11 @@ def representative(entry):
     return [tuple(imms[i]) for i in pick]
 
 
+# An ordinary Linux program, not freestanding: there SWARog Runtime may ask the system (docs/runtime.md).
+# The macro keeps immintrin.h from including mm_malloc.h, which needs a C library.
+HOSTED = ["-D__MM_MALLOC_H" if f == "-ffreestanding" else f for f in common.FRONT]
+
+
 def front_end(clang, opt, work, cat, units, bits):
     """One bitcode file per chunk; {symbol: name} and the symbols clang cannot compile."""
     files, missing = [], set()
@@ -92,7 +97,7 @@ def front_end(clang, opt, work, cat, units, bits):
                     f.write(common.wrapper(sym, cat[name], imms) + "\n")
             bc = src[:-2] + ".bc"
             r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-emit-llvm", "-c",
-                            *common.FRONT, *(common.M32 if bits == 32 else []), src, "-o", bc])
+                            *HOSTED, *(common.M32 if bits == 32 else []), src, "-o", bc])
             if not r.returncode:
                 # inline the header functions now: llvm-extract later makes internal functions
                 # external, and an orphan of a removed wrapper would still be lowered

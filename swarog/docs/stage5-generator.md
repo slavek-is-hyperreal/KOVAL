@@ -94,7 +94,7 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 
 | What | Where | Reproducer |
 |---|---|---|
-| **Silent wrong results: `inChunks` builds invalid shuffles with four or more chunks** (LLVM 18, 19, 23) | 16-wide or wider half and float, 8-wide double: half conversions and arithmetic, rounding. Targets where these are lowered (wrong values seen on core2 without F16C) | R5 |
+| **Fixed 2026-12-22** (`fp/wide vectors in pieces`, mutation 83): silent wrong results, `inChunks` built invalid shuffles with four or more chunks (LLVM 18, 19, 23) | 16-wide or wider half and float, 8-wide double: half conversions and arithmetic, rounding | R5 |
 | `llvm.fma` on FP16 (`_mm_fmadd_ph` and the family): the pass emits a call with `half` arguments to a `double` helper; `clang` then stops with "Cannot select" (hand programs with a runtime mask and without one, LLVM 18, 19, 23) | targets without FMA or AVX512-FP16 (core2, Ivy Bridge seen) | R1 |
 | Invalid IR for a 16-wide `fpext` from half (`_mm512_mask_cvtph_ps` family): the same bug as the first row | targets without F16C | R2 |
 | `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23) | targets without F16C | R3 |
@@ -103,7 +103,7 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 | FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |
 | `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
 
-**The invalid-IR bug does not stop a build.** `opt` verifies the module and aborts, which is why the states say
+**Until 2026-12-22 the invalid-IR bug did not stop a build** (the pass now verifies its result and stops it). `opt` verifies the module and aborts, which is why the states say
 `crash`; `clang -fpass-plugin` does not verify here and compiles the invalid IR. In R5 the program builds without a
 message and lanes 24 to 31 are wrong, with a Release build of the plugin (as the C guest image builds it) on LLVM 18,
 19 and 23. `llvm.floor.v16f32` and `llvm.floor.v8f64` give the same invalid IR; in the one sample run their values
@@ -304,6 +304,9 @@ On core2, intrinsics that clang writes as generic IR differ from the native inst
 - unsigned 32 and 64-bit to float conversions under round-down: -0 for 0 (LLVM's expansion; same effect as R4).
 
 ## Regenerating
+
+The states are those of an ordinary Linux program (since 2026-12-22): in freestanding code the operations of
+SWARog Runtime (RDRAND, RDSEED, RDPID, RDTSCP) are refused.
 
 ```bash
 python3 -I tools/x86matrix/xed_inventory.py --xed <clean XED checkout> -o matrix/x86/inventory.json

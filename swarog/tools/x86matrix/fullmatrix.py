@@ -95,6 +95,10 @@ def agreement(major, cat, states, exempt=None):
                 continue
             cells = [sup["intrinsics"][r]["states"][j] for r in rows]
             worst = min(cells, key=RANK.index)
+            if worst == "n/a" and mine != "refused":
+                # _rdrand64_step: the 32-bit header calls rdrand.32 twice, not the 64-bit intrinsic
+                exempt["another call in 32-bit programs"] += 1
+                continue
             compared += 1
             # a predicate immediate that the CPU lacks makes a native intrinsic lowered (cmpps)
             dependent = any(sup["intrinsics"][r].get("operand_dependent") for r in rows)
