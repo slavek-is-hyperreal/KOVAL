@@ -324,10 +324,11 @@ Instructions with no intrinsic, by reason:
 
 | reason | instructions |
 |---|---|
-| no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only) | 1093 |
-| system instruction | 271 |
-| control flow, stack, string or segment: compiler only | 151 |
+| no C intrinsic of this LLVM selects anything of its ISA set (newer than this LLVM, or no intrinsics) | 823 |
+| no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only) | 494 |
+| control flow, stack, string or segment: compiler only | 114 |
 | x87/MMX: no intrinsic used | 92 |
+| system instruction | 84 |
 
 `llvm.x86.*` intrinsics of the support matrix that no C intrinsic reaches: 122 of 1481 (list: `unreached` in `matrix/x86/instructions-llvm18.json`).
 
@@ -607,10 +608,11 @@ Instructions with no intrinsic, by reason:
 
 | reason | instructions |
 |---|---|
-| no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only) | 845 |
-| system instruction | 270 |
-| x87/MMX: no intrinsic used | 199 |
-| control flow, stack, string or segment: compiler only | 151 |
+| no C intrinsic of this LLVM selects anything of its ISA set (newer than this LLVM, or no intrinsics) | 575 |
+| no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only) | 528 |
+| x87/MMX: no intrinsic used | 164 |
+| control flow, stack, string or segment: compiler only | 114 |
+| system instruction | 84 |
 
 `llvm.x86.*` intrinsics of the support matrix that no C intrinsic reaches: 266 of 1722 (list: `unreached` in `matrix/x86/instructions-llvm23.json`).
 

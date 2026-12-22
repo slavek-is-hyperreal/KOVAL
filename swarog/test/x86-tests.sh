@@ -34,8 +34,11 @@ for t in "$CLANG" "$OPT" "$LLC"; do
 done
 SDE=${SDE:-}; [ -n "$SDE" ] && [ ! -x "$SDE" ] && SDE=
 [ -n "$SDE" ] || echo "SKIP (partly): SDE unset; intrinsics the host CPU cannot run are not compared"
+# the known differences were recorded with LLVM 18; another major without its own list uses it
+KNOWN=$ROOT/matrix/x86/known-mismatches-llvm$LLVM_MAJOR.json
+[ -f "$KNOWN" ] || KNOWN=$ROOT/matrix/x86/known-mismatches-llvm18.json
 args=(--llvm "$LLVM_MAJOR" ${LLVM_BIN:+--llvm-bin "$LLVM_BIN"} --plugin "$PLUGIN" --work "$WORK"
-      --native-rung --known "$ROOT/matrix/x86/known-mismatches-llvm$LLVM_MAJOR.json")
+      --native-rung --known "$KNOWN")
 [ -n "$SDE" ] && args+=(--sde "$SDE")
 if [ "${SWAROG_X86_FULL:-0}" = 1 ]; then
   [ -n "$SDE" ] || { echo "SKIP: the full run needs SDE"; exit $fail; }

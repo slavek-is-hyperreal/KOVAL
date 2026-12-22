@@ -68,7 +68,7 @@ DISAGREE = {
 GENERIC_NEEDS = {"llvm.fma": {"fma", "avx512f", "avx512fp16", "avx512vl"}}
 
 
-def agreement(major, cat, states):
+def agreement(major, cat, states, exempt=None):
     """(problems, cells compared). A call sequence is as good as its worst intrinsic."""
     p = os.path.join(common.ROOT, "matrix", "llvm%d.json" % major)
     if not os.path.exists(p):
@@ -79,6 +79,8 @@ def agreement(major, cat, states):
     for name, e in cat["intrinsics"].items():
         called = [c for c in e["llvm"]
                   if not any(c.startswith(g) and not need & set(e["features"]) for g, need in GENERIC_NEEDS.items())]
+        if len(called) != len(e["llvm"]):
+            exempt["generic IR outside the rule's functions (FMA4)"] += len(sup["rungs"])
         rows = [overload(sup["intrinsics"], c) for c in called]
         rows = [r for r in rows if r]
         if not rows or len(rows) != len(called) or name not in states["intrinsics"]:
@@ -87,6 +89,8 @@ def agreement(major, cat, states):
             if rung["name"] not in rungs:
                 continue
             mine = state_of(states, name, rungs.index(rung["name"]))
+            if mine == "crash":
+                exempt["the pass crashes"] += 1
             if mine in ("n/a", "crash"):
                 continue
             cells = [sup["intrinsics"][r]["states"][j] for r in rows]
@@ -96,8 +100,10 @@ def agreement(major, cat, states):
             dependent = any(sup["intrinsics"][r].get("operand_dependent") for r in rows)
             why = " ".join(states["reasons"][k] for k in states["intrinsics"][name].get("why", []))
             if mine == "refused" and any(x in why for x in BY_IMMEDIATE):
+                exempt["refused for some immediates only"] += 1
                 continue
             if all((r, worst, mine) in DISAGREE for r in rows):
+                exempt["recorded disagreement: femms"] += 1
                 continue
             if mine not in ALLOWED[worst] and not (dependent and mine in ("lowered", "helper", "native")):
                 bad.append("llvm%d %s on %s: %s, the support matrix says %s (%s)" % (
@@ -154,7 +160,11 @@ def unmapped_reason(category):
         return "control flow, stack, string or segment: compiler only"
     if any(x.startswith("X87") or x in ("FCMOV", "MMX") for x in c):
         return "x87/MMX: no intrinsic used"
-    return "no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only)"
+    return GENERIC_OR_ASM
+
+
+GENERIC_OR_ASM = "no C intrinsic of this LLVM selects it (compiler selects it from generic IR, or assembly only)"
+UNKNOWN_SET = "no C intrinsic of this LLVM selects anything of its ISA set (newer than this LLVM, or no intrinsics)"
 
 
 def instruction_rows(inv, cat, states):
@@ -164,6 +174,7 @@ def instruction_rows(inv, cat, states):
     chips = [set(c for c, v in inv["isa_sets"].items() if r["xed_chip"] in v["chips"]) for r in rungs]
     order = ("crash", "not-covered", "refused", "opt-in", "lowered", "helper", "generic", "native")
     rows, reasons = {}, collections.Counter()
+    mapped_sets = {s for s, _ in maps}
     for s, v in inv["isa_sets"].items():
         for c in v["iclasses"]:
             names = maps.get((s, c), [])
@@ -181,7 +192,11 @@ def instruction_rows(inv, cat, states):
                 codes += states_code(states, best or "none")
             rows["%s/%s" % (s, c)] = {"s": codes, "n": len(names)}
             if not names:
-                reasons[unmapped_reason(v["category"])] += 1
+                why = unmapped_reason(v.get("iclass_category", {}).get(c, v["category"]))
+                if why == GENERIC_OR_ASM and s not in mapped_sets:
+                    why = UNKNOWN_SET
+                rows["%s/%s" % (s, c)]["why"] = why
+                reasons[why] += 1
     return rows, reasons, unknown
 
 
@@ -435,17 +450,18 @@ def main():
     for p, text in files.items():
         if not os.path.exists(p) or open(p, encoding="utf-8").read() != text:
             bad.append("%s is not what the data gives: fullmatrix.py render" % os.path.relpath(p, common.ROOT))
-    total = 0
+    total, exempt = 0, collections.Counter()
     for m, (cat, states) in data.items():
         if set(states["intrinsics"]) != set(cat["intrinsics"]):
             bad.append("states-llvm%d.json and the catalogue list different intrinsics" % m)
-        problems, n = agreement(m, cat, states)
+        problems, n = agreement(m, cat, states, exempt)
         bad += problems
         total += n
     for line in bad[:40]:
         print(line)
     print("%d problems; %d cells compared with the support matrix, LLVM %s" % (
         len(bad), total, ",".join(map(str, data))))
+    print("not compared or excused (cells): %s" % ", ".join("%s %d" % kv for kv in sorted(exempt.items())))
     sys.exit(1 if bad or not total else 0)
 
 

@@ -174,9 +174,10 @@ def build(xed):
     sets = {}
     for r in recs:
         s = sets.setdefault(r["ISA_SET"], {"extension": set(), "category": set(), "iclasses": set(),
-                                           "amd_files": set()})
+                                           "amd_files": set(), "by_iclass": {}})
         s["extension"].add(r["EXTENSION"])
         s["category"].add(r.get("CATEGORY", "?"))
+        s["by_iclass"].setdefault(r["ICLASS"], set()).add(r.get("CATEGORY", "?"))
         s["iclasses"].add(r["ICLASS"])
         s["amd_files"].add(os.sep + "amd" + os.sep in r["file"])
     out_sets = {}
@@ -192,6 +193,9 @@ def build(xed):
             "amd_only": s["amd_files"] == {True},
             "iclasses": sorted(s["iclasses"]),
         }
+        if len(s["category"]) > 1:
+            # the set mixes categories: each instruction class keeps its own
+            out_sets[name]["iclass_category"] = {c: sorted(v) for c, v in sorted(s["by_iclass"].items())}
     return {
         "format": "swarog-x86-inventory", "version": 0,
         "source": {"repo": REPO, "tag": PINNED_TAG, "commit": PINNED_COMMIT, "licence": "Apache-2.0"},
