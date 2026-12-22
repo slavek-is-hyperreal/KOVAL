@@ -23,8 +23,8 @@ const both = (over, body) => fixture({ 'en.md': post(over, body), 'pl.md': post(
 test('a valid post gives pages and feeds in both languages', () => {
   const out = build(both());
   assert.deepEqual([...out.keys()].sort(), [
-    'blog/2026-12-22-a/index.html', 'blog/feed.xml', 'blog/index.html',
-    'pl/blog/2026-12-22-a/index.html', 'pl/blog/feed.xml', 'pl/blog/index.html',
+    'blog/2026-12-22-a/index.html', 'blog/feed.xml', 'blog/index.html', 'blog/rss.xml',
+    'pl/blog/2026-12-22-a/index.html', 'pl/blog/feed.xml', 'pl/blog/index.html', 'pl/blog/rss.xml',
   ]);
 });
 

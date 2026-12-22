@@ -19,14 +19,14 @@ const SLUG = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const T = {
   en: {
-    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', other: 'Polski', nav: 'Projects',
+    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', rss: 'RSS', other: 'Polski', nav: 'Projects',
     desc: 'Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.',
     back: 'All posts', home: '/', slavekm: 'https://slavekm.pl/', oxiui: 'https://oxiui.slavekm.pl/', oxiscript: 'https://oxiscript.slavekm.pl/',
     footer: 'KOVAL and SWARog, MIT licence. No cookies, no trackers.',
     months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   },
   pl: {
-    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', other: 'English', nav: 'Projekty',
+    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', rss: 'Kanał RSS', other: 'English', nav: 'Projekty',
     desc: 'Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.',
     back: 'Wszystkie wpisy', home: '/pl/', slavekm: 'https://slavekm.pl/pl/', oxiui: 'https://oxiui.slavekm.pl/pl/', oxiscript: 'https://oxiscript.slavekm.pl/pl/',
     footer: 'KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.',
@@ -147,6 +147,13 @@ export function loadPosts(dir) {
 
 const blogUrl = (lang, slug = '') => `${T[lang].prefix}/blog/${slug ? `${slug}/` : ''}`;
 const feedUrl = (lang) => `${blogUrl(lang)}feed.xml`;
+const rssUrl = (lang) => `${blogUrl(lang)}rss.xml`;
+
+// Inline SVG: the site's CSP allows no scripts or inline styles, and these need neither.
+const icon = (body) => `<svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+const ATOM_ICON = icon('<g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/>');
+const RSS_ICON = icon('<g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/>');
+const feedLinks = (lang) => `<a class="feed" href="${feedUrl(lang)}">${ATOM_ICON}${T[lang].feed}</a> / <a class="feed" href="${rssUrl(lang)}">${RSS_ICON}${T[lang].rss}</a>`;
 
 const dateHtml = (lang, date) => {
   const [y, m, d] = date.split('-').map(Number);
@@ -167,6 +174,7 @@ function layout(lang, slug, title, desc, main) {
 <link rel="canonical" href="${ORIGIN}${blogUrl(lang, slug)}">
 ${LANGS.map((l) => `<link rel="alternate" hreflang="${l}" href="${ORIGIN}${blogUrl(l, slug)}">`).join('\n')}
 <link rel="alternate" type="application/atom+xml" title="${esc(t.feedTitle)}" href="${feedUrl(lang)}">
+<link rel="alternate" type="application/rss+xml" title="${esc(t.feedTitle)} (RSS)" href="${rssUrl(lang)}">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -222,6 +230,37 @@ ${entries.join('\n')}
 `;
 }
 
+/** The same posts as RSS 2.0, for readers and people who know feeds under that name. */
+function rss(lang, posts, bodies) {
+  const t = T[lang];
+  const utc = (p) => new Date(warsawIso(p.date, p.time)).toUTCString();
+  const items = posts.map((p) => {
+    const v = p.text[lang];
+    const content = bodies.get(`${lang}/${p.slug}`).replace(/href="\//g, `href="${ORIGIN}/`);
+    return `<item>
+<title>${esc(v.title)}</title>
+<link>${ORIGIN}${blogUrl(lang, p.slug)}</link>
+<guid isPermaLink="false">tag:koval.slavekm.pl,${p.date}:${lang}/${p.slug}</guid>
+<pubDate>${utc(p)}</pubDate>
+<dc:creator>${esc(AUTHOR)}</dc:creator>
+${v.tags.map((tag) => `<category>${tag}</category>\n`).join('')}<description>${esc(v.summary)}</description>
+<content:encoded>${esc(content)}</content:encoded>
+</item>`;
+  });
+  return `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+<title>${esc(t.feedTitle)}</title>
+<link>${ORIGIN}${blogUrl(lang)}</link>
+<description>${esc(t.desc)}</description>
+<language>${lang}</language>
+<atom:link rel="self" type="application/rss+xml" href="${ORIGIN}${rssUrl(lang)}"/>
+${posts.length ? `<lastBuildDate>${utc(posts[0])}</lastBuildDate>\n` : ''}${items.join('\n')}
+</channel>
+</rss>
+`;
+}
+
 /** Sources that site/.assetsignore keeps off the web; a post must not link to them. */
 const isSource = (rel) => /^(blog\/posts(\/|$)|blog\/[^/]+\.mjs$|deploy(\/|$)|_headers$|\.assetsignore$)/.test(rel);
 
@@ -239,7 +278,7 @@ export function build(siteDir = SITE_DIR) {
       return `<article class="post-item"><h2><a href="${blogUrl(lang, p.slug)}">${esc(v.title)}</a></h2>${byline(lang, p.date)}<p>${esc(v.summary)}</p></article>`;
     });
     out.set(`${rel(blogUrl(lang))}index.html`, layout(lang, '', `${t.feedTitle}`, t.desc,
-      `<h1>${t.title}</h1>\n<p class="lead">${esc(t.desc)} <a href="${feedUrl(lang)}">${t.feed}</a></p>\n${items.join('\n')}`));
+      `<h1>${t.title}</h1>\n<p class="lead">${esc(t.desc)}</p>\n<p class="feeds">${feedLinks(lang)}</p>\n${items.join('\n')}`));
     for (const p of posts) {
       const v = p.text[lang];
       const found = [];
@@ -247,9 +286,10 @@ export function build(siteDir = SITE_DIR) {
       links.push(...found.map((url) => ({ url, where: `${p.slug}/${lang}.md` })));
       bodies.set(`${lang}/${p.slug}`, body);
       out.set(`${rel(blogUrl(lang, p.slug))}index.html`, layout(lang, p.slug, `${v.title} - KOVAL`, v.summary,
-        `<p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date)}\n<article class="post-body">\n${body}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; <a href="${feedUrl(lang)}">${t.feed}</a></p>`));
+        `<p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date)}\n<article class="post-body">\n${body}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; ${feedLinks(lang)}</p>`));
     }
     out.set(rel(feedUrl(lang)), feed(lang, posts, bodies));
+    out.set(rel(rssUrl(lang)), rss(lang, posts, bodies));
   }
   for (const { url, where } of links) {
     if (!url.startsWith('/')) continue;
