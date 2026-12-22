@@ -231,7 +231,7 @@ provenance records.
 
 ### Observability and agent workflow
 
-- A server **plan endpoint** so that `koval plan` can show the flags, backend and cache status of a build without running it (the command exists and returns `KV-U0003` until then).
+- **Done (2026-12-22, merged, not deployed): plan endpoint** (`POST /plan`, `koval plan`): flags with their origin, backend, SWARog mode, guest image and cache status of a build without running it (see [api.md](api.md)). The panel does not use it yet.
 - **Done (2026-12-20): SSE stream of build logs** (`GET /build/{id}/log/stream`,
   `koval job log --follow`). Live lines come from the build VM's serial port,
   rate-limited in the guest (about 32 KiB/s); the stored log stays the

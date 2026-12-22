@@ -198,6 +198,58 @@ curl -X POST http://localhost:8080/build \
 
 ---
 
+### 1b. Dry Run of a Build (`POST /plan`)
+
+Says what `POST /build` with the same body would do, without building. It is what `koval plan` calls.
+
+- **Request**: exactly the body of `POST /build` (section 1).
+- **Who may call it**: the same as `POST /build`: a legacy token, or a Keycloak token with `koval-build`. It counts against the same rate limit. No job, webhook, cache entry, log or provenance record is written.
+- **What it does**: the server applies the same checks to the request, project URL and git ref, fetches the source (and submodules, when `[source] submodules = true`) the same way a job does, and runs the same planning code as the worker. No code of the project runs: no `configure`, `cmake`, `make` or `cargo` command that builds, and no dependency fetch.
+- **Synchronous**: the answer comes when the fetch is done. Nothing has to be stored or cleaned up later, so there is no plan job. One plan per user and `KOVAL_MAX_CONCURRENT_PLANS` (default 2) in total run at once; the whole plan must finish within `KOVAL_PLAN_TIMEOUT_SECS` (default 120, at most 600). On the deadline, and when the client disconnects, `git` is stopped and the checkout removed. A reverse proxy with a shorter time limit ends the request earlier.
+
+**200 OK**:
+
+```json
+{
+  "schema": 1, "type": "build_plan",
+  "project": "https://github.com/user/project", "git_ref": "main",
+  "commit": "<40 hex digits>", "submodules": [],
+  "backend": "rust", "build_system": "cargo, all binaries", "job_type": "standard", "target": null,
+  "sandbox": "firecracker", "image": {"kernel": "<sha256>", "rootfs": "<sha256>"}, "toolchain": null,
+  "source_date_epoch": "1766000000",
+  "flags": [
+    {"kind": "rustflags", "value": "-C target-feature=+sse3,+avx", "source": "default hardware rules (...)"},
+    {"kind": "rustflags", "value": "-C opt-level=3", "source": "koval.toml [[rules]] #1 (cpu_flags=[\"avx\"])"}
+  ],
+  "cache_defines": false,
+  "swarog": {"mode": "auto", "applied": "unknown", "reason": "...", "isa_scan": "after_build",
+             "target_features": ["+sse2"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
+  "link_rules": [], "time_travel": null,
+  "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "no artifact is stored under this key"},
+  "warnings": []
+}
+```
+
+- `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`. `source` is text for people. Host paths of PGO instrumentation are not shown.
+- `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
+- What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
+- `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means an artifact is stored under the key; the job verifies its digest before serving it.
+- **Cache visibility** is that of builds: the cache is shared by all users and keyed on all inputs, so a job of yours with the same inputs would be served from it. The plan says no more than that: it looks the key up only after your own request fetched the source, and returns no job id, owner, time or digest of the stored entry.
+
+**Errors**:
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `KV-U0004` | Invalid request field, project URL (only `https://`) or git ref. |
+| 401, 403 | `KV-A0002`, `KV-A0003` | As for `POST /build`. |
+| 422 | `KV-U0004` | The body is not valid JSON for this schema. |
+| 422 | `KV-B0001`, or the `KV-B` code of the cause | The build would fail: fetch failed, unsupported project, unreadable or invalid `koval.toml`, and so on. `message` is what the job's `error_msg` would say. |
+| 429 | `KV-R0001` | Rate limit, or too many plans running; with `Retry-After`. |
+| 500 | `KV-I0001` | Server problem (generic message with a reference id). |
+| 504 | `KV-I0004` | The deadline passed. This 5xx keeps its message. |
+
+---
+
 ### 2. Query Build Job Status
 `GET /build/{id}/status`
 

@@ -51,6 +51,8 @@ Build-related settings:
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
 | `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
+| `KOVAL_MAX_CONCURRENT_PLANS` | `2` | Dry runs (`POST /plan`) that may run at the same time, at most one per user. |
+| `KOVAL_PLAN_TIMEOUT_SECS` | `120` | Deadline of one dry run, fetch included (at most 600). |
 | `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
@@ -235,7 +237,7 @@ koval config show
 * **pgo**: Profile-Guided Optimization workflow.
   * `instrument <project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` — Submit a PGO instrumentation build job.
   * `upload <instrument_job_id> <profiles_dir>` — Upload raw `.profraw` profiling traces and trigger optimized recompilation.
-* **login**, **logout**, **schema**, **explain**, **version**, **plan** (planned; fails with `KV-U0003`): see [cli.md](cli.md).
+* **login**, **logout**, **schema**, **explain**, **version**, **plan** (dry run of a build): see [cli.md](cli.md).
 
 ## 6. Adding a New Cross-Compilation Target
 
