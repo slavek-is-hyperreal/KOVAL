@@ -356,6 +356,9 @@ fn branch_into_data_of_an_executable_segment() {
     );
 }
 
+/// Without the C library: a debug build takes minutes to analyse a whole one.
+const STATIC_PIE: &[&str] = &["-fPIE", "-static-pie", "-nostartfiles", "-Wl,-e,main"];
+
 /// Code from address 0 (the ELF header in the executable segment): no
 /// instruction that is not a branch may count as a branch to it.
 #[test]
@@ -366,13 +369,13 @@ fn an_executable_segment_at_address_zero() {
             "zero-so",
             &["-fPIC", "-shared", "-Wl,-z,noseparate-code"][..],
         ),
-        ("static-pie", &["-fPIE", "-static-pie"][..]),
+        ("static-pie", STATIC_PIE),
     ] {
         let (_, b) = compile(name, args);
         let a = analysis(&b).unwrap();
         assert!(a.not_analysed.is_empty(), "{name}: {:?}", a.not_analysed);
     }
-    let (_, b) = compile_source("static-pie-ifunc", IFUNC, &["-fPIE", "-static-pie"]);
+    let (_, b) = compile_source("static-pie-ifunc", IFUNC, STATIC_PIE);
     let a = analysis(&b).unwrap();
     assert!(a.not_analysed.is_empty(), "{:?}", a.not_analysed);
 }
