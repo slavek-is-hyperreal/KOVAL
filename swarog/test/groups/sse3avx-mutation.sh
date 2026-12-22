@@ -9,10 +9,10 @@ s3a_run() { # options of the pass...: 0 if the lowered x86-64 program equals the
   for a in "$@"; do args+=(-mllvm "$a"); done
   SWAROG_TARGET_CPU=x86-64 $CLANG -O2 -mavx -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "${args[@]}" \
     "$HERE/sse3avx_equiv.c" -o s3a.bin 2> s3a.err || return 2
-  prlimit --core=0 timeout 300 ./s3a.bin > s3a.out 2> /dev/null
+  prlimit --core=1 timeout 300 ./s3a.bin > s3a.out 2> /dev/null
   cmp -s s3a.oracle.out s3a.out
 }
-if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then s3a_oracle() { prlimit --core=0 "$SDE" -hsw -- ./s3a.oracle; }
+if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then s3a_oracle() { prlimit --core=1 "$SDE" -hsw -- ./s3a.oracle; }
 elif grep -q -w avx /proc/cpuinfo 2> /dev/null; then s3a_oracle() { ./s3a.oracle; }
 else s3a_oracle() { return 99; }; fi
 if $CLANG -O2 -mavx "$HERE/sse3avx_equiv.c" -o s3a.oracle 2> s3a.err && s3a_oracle > s3a.oracle.out; then

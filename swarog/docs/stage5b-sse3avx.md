@@ -60,8 +60,8 @@ Instructions per function (load operands, operate, store, return), LLVM 18, -O2:
 `rcpps` and `rsqrtps` are approximations whose bits differ between CPU models. A native AVX build
 gives the bits of the CPU it runs on; so does the lowered build: the result is `rcpps` of the target
 CPU, lane by lane. It is not the bits of any other machine. Tested: the 256-bit result equals two
-128-bit instructions of the same machine, bit for bit, under all MXCSR modes, and the relative error
-of normal inputs is within 1.5 * 2^-12.
+128-bit instructions of the same machine, bit for bit, under all MXCSR modes, and for normal positive inputs
+under the default MXCSR `x*y` (rcp) is within 1.5 * 2^-12 of 1 and `x*y*y` (rsqrt) within 3 * 2^-12, plus 1e-6.
 
 ## MMX from LLVM 20
 
@@ -87,6 +87,9 @@ host (LLVM 18) and an AMD host with AVX (LLVM 19 and 23).
 
 ## Limits
 
+- `hadd`, `hsub` and `addsub` become plain LLVM floating point operations, which LLVM may simplify when
+  an operand is a constant (`x - 0.0` to `x`: a signalling NaN is then not quieted, DAZ and FTZ not
+  applied). The tests load every floating point operand from memory.
 - MXCSR exception flags are not compared, and the lowering may raise others (elements computed and
   then dropped).
 - Generic-IR intrinsics of AVX (no rule) are outside this package.
