@@ -1,10 +1,28 @@
+#[cfg(not(target_env = "musl"))]
 use std::ffi::CStr;
 use std::fs;
 use std::path::Path;
 use schema::{GpuProfile, VulkanDeviceProfile};
+#[cfg(not(target_env = "musl"))]
 use ash::vk;
 
 pub fn collect() -> GpuProfile {
+    let mut devices = vulkan_devices();
+
+    if devices.is_empty() {
+        devices = drm_devices("/sys/class/drm");
+    }
+
+    GpuProfile { devices }
+}
+
+#[cfg(target_env = "musl")]
+fn vulkan_devices() -> Vec<VulkanDeviceProfile> {
+    Vec::new()
+}
+
+#[cfg(not(target_env = "musl"))]
+fn vulkan_devices() -> Vec<VulkanDeviceProfile> {
     let mut devices = Vec::new();
 
     unsafe {
@@ -150,13 +168,10 @@ pub fn collect() -> GpuProfile {
         }
     }
 
-    if devices.is_empty() {
-        devices = drm_devices("/sys/class/drm");
-    }
-
-    GpuProfile { devices }
+    devices
 }
 
+#[cfg(not(target_env = "musl"))]
 fn find_pcie_info_for_device(vendor_id: u32, device_id: u32) -> Option<String> {
     let pci_dir = Path::new("/sys/bus/pci/devices");
     if let Ok(entries) = fs::read_dir(pci_dir) {

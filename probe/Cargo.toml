@@ -8,8 +8,12 @@ license = "MIT"
 schema = { path = "../schema" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-ash = "0.38"
 libc = "0.2"
+
+# Vulkan is loaded at run time. A static musl binary (the served probes) cannot load a library, so those
+# report the graphics cards from sysfs only.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+ash = "0.38"
 
 [features]
 live_gpu_tests = []
