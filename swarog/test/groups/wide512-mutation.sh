@@ -28,13 +28,14 @@ if [ -n "${SDE:-}" ]; then
     else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
   }
   expect_w5 110 1 perm '^(perm|expand)' "variable shuffles take the neighbouring 128-bit piece of the table"
-  expect_w5 111 2 perm '^perm2' "vpermi2var ignores the index bit that picks the second table"
+  expect_w5 111 2 perm '^perm(2|ilpd)' "vpermi2var ignores the second-table bit; vpermilpd takes index bit 0"
   expect_w5 112 3 shift '^s(llv|rlv|rav)_' "variable shift counts are reduced modulo the width"
   expect_w5 113 4 lanes '^(pack|pmadd|pmulh|psadbw)' "native 128-bit pieces are joined in reverse order"
+  expect_w5 113 4 shift '^s(ll|rl|ra)_[wdq](128|256|512)$' "the same for the shifts by an xmm count"
   expect_w5 114 5 narrow '^[rzum]_cvtus' "vpmovus reads its source as signed"
   expect_w5 115 6 narrow '^m_' "narrowing stores ignore the mask"
   expect_w5 116 7 perm '^compress' "compress leaves stale copies selected"
   expect_w5 117 8 lanes '^dbsad' "dbpsadbw uses wrong offsets in the shuffled operand"
-  expect_w5 118 9 lanes '^ktestc' "ktestc inverts the wrong operand"
+  expect_w5 118 9 lanes '^(ktestc|kadd)' "ktestc inverts the wrong operand; kadd drops the carry"
   expect_w5 119 10 lanes '^conflict' "conflict detection misses the largest distance"
 else echo "== mutations 110-119 SKIPPED (no SDE: Skylake-X oracle needs it)"; fi

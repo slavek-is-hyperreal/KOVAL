@@ -210,6 +210,8 @@ Value *lowerW5Xshift(Ctx &X, ShKind K) {
   SmallVector<Value *, 4> R;
   for (Value *P : w5Split(B, A, (Ymm ? 256 : 128) / W))
     R.push_back(B.CreateCall(F, {P, C}));
+  if (OptDbgW512Mut == 4)
+    std::reverse(R.begin(), R.end());
   return concat128(B, R);
 }
 
@@ -361,7 +363,7 @@ Value *lowerW5Permil(Ctx &X) {
     return concat128(B, {L, H});
   }
   Value *Ai = w5Int(B, A);
-  if (Pd)
+  if (Pd && OptDbgW512Mut != 2)
     Idx = B.CreateLShr(Idx, ConstantInt::get(Idx->getType(), 1));
   unsigned E = 128 / eltBits(A);
   auto PA = w5Split(B, Ai, E), PI = w5Split(B, Idx, E);
@@ -499,7 +501,8 @@ Value *lowerW5Expand(Ctx &X) {
 Value *lowerW5Kadd(Ctx &X) {
   IRBuilder<> &B = X.B;
   Type *I = B.getIntNTy(nelts(X.arg(0)));
-  Value *S = B.CreateAdd(B.CreateBitCast(X.arg(0), I), B.CreateBitCast(X.arg(1), I));
+  Value *A = B.CreateBitCast(X.arg(0), I), *Bv = B.CreateBitCast(X.arg(1), I);
+  Value *S = OptDbgW512Mut == 9 ? B.CreateXor(A, Bv) : B.CreateAdd(A, Bv);
   return B.CreateBitCast(S, X.CI.getType());
 }
 
