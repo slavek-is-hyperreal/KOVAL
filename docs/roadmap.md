@@ -174,6 +174,52 @@ The current version of each decision; the date is when it was last changed.
 
 ## Next
 
+### Popular projects build as they are
+
+The first priority before the first release (2026-12-22). Goal: a widely used
+C, C++ or Rust project builds without changes to its source, and where that is
+impossible the error says why and what to do. A trial on 2026-12-21/22 failed for most
+of the C and C++ projects tried, for a few shared reasons. In this order:
+
+1. **Installer end to end**: the probe the server hands out and the server
+   agree on the profile, tested with the very binary that is served, and
+   `curl ... | sh` installs a real program in a test.
+2. **Requests carry what upstream has no `koval.toml` for**: git submodules,
+   `configure` options, the choice of the build system.
+3. **Libraries are results too**, not only programs in `bin/`; a build log
+   over the limit is cut, never a reason to reject the build.
+4. **CPU-dispatched code** (zstd, whisper.cpp, xxHash): more guard proofs, and
+   build options that leave out versions the target cannot run. The ISA scan
+   is not relaxed to make a project pass.
+5. **Missing tools**: build images from blocks (next section).
+6. **Recipes** for known projects (for example the configuration name BLIS
+   asks for), as reviewed data in this repository.
+7. **Compatibility suite**: about 20 projects, built before every release; the
+   result is published as a table, failures included.
+
+Builds that need the network while compiling stay out of scope.
+
+### Build images from blocks
+
+A build environment put together from ready parts (2026-12-22): a common base
+image and **blocks**, for example `meson`, `nasm` or a Fortran compiler. A
+block is a prebuilt, read-only squashfs file attached to the build VM and laid
+over the base with overlayfs, so choosing blocks builds no image and one block
+serves many projects.
+
+- `koval.toml`: `[image] blocks = ["meson", "nasm"]`, the same in a build
+  request; detected from the project where that is certain (`meson.build`).
+- Blocks and base come from one Debian snapshot, so their libraries match.
+  Conflicting blocks are refused, not merged silently.
+- The digest of every block is part of the cache key and the provenance;
+  `koval plan` lists them.
+- Only blocks from Koval's own catalogue at first, without user scripts.
+
+Steps: (1) one block (meson, ninja, nasm), proven by a dav1d build; (2) a
+catalogue of about ten with detection; (3) choosing blocks in the panel and
+saving them as a set; (4) blocks from others, only after block files are signed
+and checked.
+
 ### Provenance and signatures
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
@@ -249,7 +295,7 @@ provenance records.
 
 A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
 
-**First slice done (2026-12-19, branch `koval-panel`):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
+**First slice done (2026-12-19, branch `koval-panel`):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
 ### Keycloak in production
 
