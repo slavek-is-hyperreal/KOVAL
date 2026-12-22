@@ -21,6 +21,7 @@ a rule file is an error (exit 1) that names the file and the rule.
 import argparse
 import hashlib
 import json
+import glob
 import os
 import re
 import sys
@@ -60,7 +61,14 @@ FUNCTIONS.update({
                                 "sf": "'s'", "zf": "'z'"}},
     "lowerPdepPext": {"op": {"pdep": "true", "pext": "false"}},
     "lowerAesRound": {"round": {"enc": "0", "enclast": "1", "dec": "2", "declast": "3"}},
+    "lowerVpdp": {"elements": {"byte": "false", "word": "true"}, "left": {"signed": "true", "unsigned": "false"},
+                  "right": {"signed": "true", "unsigned": "false"}, "result": {"wrapping": "false", "saturating": "true"}},
+    "lowerIfma": {"half": {"low": "false", "high": "true"}},
+    "lowerGfni": {"op": {"mul": "GfOp::Mul", "affine": "GfOp::Affine", "affine_inverse": "GfOp::AffineInv"}},
+    "lowerSm4": {"kind": {"key": "true", "rounds": "false"}},
 })
+FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
+                  lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
@@ -422,6 +430,8 @@ def check_helpers(rules, directory):
 
 def check_oracles(rules, script):
     known = test_names(script)
+    for group in glob.glob(os.path.join(os.path.dirname(script), "groups", "*.sh")):
+        known |= test_names(group)
     for r in rules:
         for o in r.get("oracle", []) if r["layer"] == "ir" else []:
             if o not in known:

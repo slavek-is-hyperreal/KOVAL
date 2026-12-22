@@ -239,12 +239,6 @@
     { "id": "avxneconvert", "layer": "ir",
       "match": { "prefix": ["llvm.x86.vcvtne", "llvm.x86.vbcstne"] },
       "requires": "avxneconvert", "action": "native" },
-    { "id": "avxvnniint8", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.avx2.vpdpbs", "llvm.x86.avx2.vpdpbuu"] },
-      "requires": "avxvnniint8", "action": "native" },
-    { "id": "avxvnniint16", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.avx2.vpdpwsu", "llvm.x86.avx2.vpdpwus", "llvm.x86.avx2.vpdpwuu"] },
-      "requires": "avxvnniint16", "action": "native" },
     { "id": "avx", "layer": "ir",
       "match": { "prefix": ["llvm.x86.avx."] },
       "requires": "avx", "action": "native" }

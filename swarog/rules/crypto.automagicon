@@ -160,32 +160,6 @@
     { "id": "key-locker-wide", "layer": "ir",
       "match": { "prefix": ["llvm.x86.aesencwide", "llvm.x86.aesdecwide"] },
       "requires": "widekl", "action": "error",
-      "reason": "Key Locker (wrapped keys); no software equivalent" },
-    { "id": "vsha512", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vsha512"] },
-      "requires": "sha512", "action": "native" },
-    { "id": "vsm3", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vsm3"] },
-      "requires": "sm3", "action": "native" },
-    { "id": "sm4-512", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vsm4key4512", "llvm.x86.vsm4rnds4512"] }, "llvm": { "min": 23 },
-      "requires": "sm4+avx10.2", "action": "native" },
-    { "id": "vsm4", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vsm4"] },
-      "requires": "sm4", "action": "native" },
-    { "id": "gfni-256", "layer": "ir",
-      "match": { "prefix": [
-          "llvm.x86.vgf2p8affineinvqb.256", "llvm.x86.vgf2p8affineqb.256",
-          "llvm.x86.vgf2p8mulb.256"] },
-      "requires": "gfni+avx", "action": "native",
-      "note": "One LLVM intrinsic per width serves the legacy/VEX and the masked EVEX forms (the mask is a separate select), so the unmasked encoding decides." },
-    { "id": "gfni-512", "layer": "ir",
-      "match": { "prefix": [
-          "llvm.x86.vgf2p8affineinvqb.512", "llvm.x86.vgf2p8affineqb.512",
-          "llvm.x86.vgf2p8mulb.512"] },
-      "requires": "gfni+avx512f", "action": "native" },
-    { "id": "vgf2p8", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vgf2p8"] },
-      "requires": "gfni", "action": "native" }
+      "reason": "Key Locker (wrapped keys); no software equivalent" }
   ]
 }

@@ -982,6 +982,7 @@ run_ct() {
     objdump -d --no-show-raw-insn -M intel "$B/sh.$cpu.o" > "$B/sh.$cpu.s"
     check "ct/shuffle $cpu machine code: 5 functions, no conditional jump, no indexed memory operand" bash -c "[ \$(grep -c '^[0-9a-f]* <swarog_ct_probe_' $B/sh.$cpu.s) = 5 ] && ! grep -v -w -E 'lea|nop[wl]?|jmp' $B/sh.$cpu.s | grep -E '\\sj[a-z]+\\s|\\[[a-z0-9]+\\+[a-z0-9]+\\*[1248]'"
   done
+  ct_intext # groups/intext.sh: GFNI and IFMA
 }
 
 # ---------------------------------------------------------------- fp group

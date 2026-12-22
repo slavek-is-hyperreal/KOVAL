@@ -3,3 +3,610 @@
 //
 // Lowerings: dot products, IFMA, VBMI, GFNI and other integer extensions.
 // Included by SWARogLower.cpp inside its anonymous namespace; rules: rules/intext.automagicon.
+// Nothing here uses an address or a branch that depends on operand data, and no table in
+// memory: the native instructions are constant time and crypto code relies on that.
+
+static cl::opt<int> OptDbgIntMut(
+    "swarog-debug-intext-mutation", cl::init(0), cl::Hidden,
+    cl::desc("120: vpdpbusd by one pmaddubsw; 121: vpdpwssds without the 0x80000000 case; 122: two saturating adds "
+             "for signed x unsigned words; 123: arithmetic of IFMA/SHA-512/SM3/SM4 wrong; 124: GF(2^8) polynomial; "
+             "125: affine matrix row order; 126: byte permutes ignore the top index bit; 127: multishift does not "
+             "take the next byte; 128: vp2intersect skips one rotation; 129: GFNI/IFMA read an element chosen by data"));
+
+// ---- chunking ----------------------------------------------------------------
+// The widest integer vector the target has (SSE2 width without AVX2).
+unsigned intWidth(Ctx &X) { return X.T.has("avx2") && !genericOnly() ? 256 : 128; }
+
+Value *bitsAs(IRBuilder<> &B, Value *V, unsigned EltBits) {
+  unsigned Bits = nelts(V) * eltBits(V);
+  return B.CreateBitCast(V, vty(B.getIntNTy(EltBits), Bits / EltBits));
+}
+
+Value *piece(IRBuilder<> &B, Value *V, unsigned First, unsigned Count) {
+  SmallVector<int, 64> M;
+  for (unsigned I = 0; I < Count; ++I)
+    M.push_back(First + I);
+  return B.CreateShuffleVector(V, M);
+}
+
+// Apply Fn to every ChunkBits-wide piece of the operands (all of the same total width) and
+// join the results.
+Value *chunked(IRBuilder<> &B, ArrayRef<Value *> Ops, unsigned ChunkBits,
+               function_ref<Value *(ArrayRef<Value *>)> Fn) {
+  unsigned Bits = nelts(Ops[0]) * eltBits(Ops[0]);
+  if (Bits <= ChunkBits)
+    return Fn(Ops);
+  unsigned K = Bits / ChunkBits;
+  SmallVector<Value *, 4> R;
+  for (unsigned P = 0; P < K; ++P) {
+    SmallVector<Value *, 4> Part;
+    for (Value *V : Ops) {
+      unsigned N = nelts(V) / K;
+      Part.push_back(piece(B, V, P * N, N));
+    }
+    R.push_back(Fn(Part));
+  }
+  return concat128(B, R);
+}
+
+Value *callX86(Ctx &X, Intrinsic::ID ID, ArrayRef<Value *> Args) {
+  return X.B.CreateCall(swarog_compat::intrinsicDecl(&X.M, ID), Args);
+}
+
+Constant *splatOf(Value *Like, uint64_t V) { return ConstantInt::get(Like->getType(), V); }
+
+// ---- dot products (AVX512-VNNI, AVX-VNNI, VNNI-INT8, VNNI-INT16, AVX10.2) ----
+// pmaddwd: adjacent signed 16-bit products added into 32 bits (wraps only for four 0x8000).
+Value *maddWords(Ctx &X, Value *A, Value *Bv) {
+  IRBuilder<> &B = X.B;
+  unsigned Bits = nelts(A) * eltBits(A);
+  if (X.T.has("avx2") && Bits == 256)
+    return callX86(X, Intrinsic::x86_avx2_pmadd_wd, {A, Bv});
+  if (X.T.has("sse2") && Bits == 128)
+    return callX86(X, Intrinsic::x86_sse2_pmadd_wd, {A, Bv});
+  Type *I32 = vty(B.getInt32Ty(), nelts(A));
+  Value *P = B.CreateMul(B.CreateSExt(A, I32), B.CreateSExt(Bv, I32));
+  auto [Ev, Od] = pairSplit(B, P);
+  return B.CreateAdd(Ev, Od);
+}
+
+// The exact sum of the four byte products of each 32-bit lane.
+Value *byteDot(Ctx &X, Value *A, Value *Bv, bool ASigned, bool BSigned) {
+  IRBuilder<> &B = X.B;
+  unsigned Bits = nelts(A) * eltBits(A);
+  A = bitsAs(B, A, 8);
+  Bv = bitsAs(B, Bv, 8);
+  // u8 x s8 with SSSE3: pmaddubsw saturates its 16-bit sum, so the unsigned operand is split
+  // into its low seven bits and bit 7; both partial sums are exact (at most 32258, -32768).
+  if (!ASigned && BSigned && ((Bits == 128 && X.T.has("ssse3")) || (Bits == 256 && X.T.has("avx2")))) {
+    Intrinsic::ID Ub = Bits == 128 ? Intrinsic::x86_ssse3_pmadd_ub_sw_128 : Intrinsic::x86_avx2_pmadd_ub_sw;
+    Value *Ones = ConstantInt::get(vty(B.getInt16Ty(), Bits / 16), 1);
+    if (OptDbgIntMut == 120)
+      return maddWords(X, callX86(X, Ub, {A, Bv}), Ones);
+    Value *Lo = callX86(X, Ub, {B.CreateAnd(A, splatOf(A, 0x7f)), Bv});
+    Value *Hi = callX86(X, Ub, {B.CreateAnd(A, splatOf(A, 0x80)), Bv});
+    return B.CreateAdd(maddWords(X, Lo, Ones), maddWords(X, Hi, Ones));
+  }
+  auto Halves = [&](Value *V, bool Signed) -> std::pair<Value *, Value *> {
+    Value *W = bitsAs(B, V, 16);
+    if (Signed)
+      return {B.CreateAShr(B.CreateShl(W, splatOf(W, 8)), splatOf(W, 8)), B.CreateAShr(W, splatOf(W, 8))};
+    return {B.CreateAnd(W, splatOf(W, 0xff)), B.CreateLShr(W, splatOf(W, 8))};
+  };
+  auto [AE, AO] = Halves(A, ASigned);
+  auto [BE, BO] = Halves(Bv, BSigned);
+  return B.CreateAdd(maddWords(X, AE, BE), maddWords(X, AO, BO));
+}
+
+// vpdp{b,w}{ss,su,us,uu}d[s]: src + the products of the lane, wrapping or saturated once
+// (signed unless both operands are unsigned). Operand names: A is the first source.
+Value *lowerVpdp(Ctx &X, bool Words, bool ASigned, bool BSigned, bool Sat) {
+  IRBuilder<> &B = X.B;
+  Value *Src = bitsAs(B, X.arg(0), 32), *A = bitsAs(B, X.arg(1), 32), *Bv = bitsAs(B, X.arg(2), 32);
+  Intrinsic::ID SatAdd = ASigned || BSigned ? Intrinsic::sadd_sat : Intrinsic::uadd_sat;
+  Value *R = chunked(B, {Src, A, Bv}, intWidth(X), [&](ArrayRef<Value *> P) -> Value * {
+    Value *S = P[0];
+    if (!Words) {
+      Value *Sum = byteDot(X, P[1], P[2], ASigned, BSigned);
+      return Sat ? B.CreateBinaryIntrinsic(SatAdd, S, Sum) : B.CreateAdd(S, Sum);
+    }
+    if (ASigned && BSigned) {
+      Value *M = maddWords(X, bitsAs(B, P[1], 16), bitsAs(B, P[2], 16));
+      if (!Sat)
+        return B.CreateAdd(S, M);
+      // The exact sum is in [-2147418112, 2^31]; pmaddwd gives INT_MIN only for +2^31.
+      Value *Normal = B.CreateBinaryIntrinsic(Intrinsic::sadd_sat, S, M);
+      if (OptDbgIntMut == 121)
+        return Normal;
+      Value *Min = splatOf(S, 0x80000000u);
+      Value *Neg = B.CreateICmpSLT(S, Constant::getNullValue(S->getType()));
+      Value *Big = B.CreateSelect(Neg, B.CreateXor(S, Min), splatOf(S, 0x7fffffffu));
+      return B.CreateSelect(B.CreateICmpEQ(M, Min), Big, Normal);
+    }
+    auto Halves = [&](Value *V, bool Signed) -> std::pair<Value *, Value *> {
+      if (Signed)
+        return {B.CreateAShr(B.CreateShl(V, splatOf(V, 16)), splatOf(V, 16)), B.CreateAShr(V, splatOf(V, 16))};
+      return {B.CreateAnd(V, splatOf(V, 0xffff)), B.CreateLShr(V, splatOf(V, 16))};
+    };
+    auto [AE, AO] = Halves(P[1], ASigned);
+    auto [BE, BO] = Halves(P[2], BSigned);
+    Value *P0 = B.CreateMul(AE, BE), *P1 = B.CreateMul(AO, BO);
+    if (!Sat)
+      return B.CreateAdd(B.CreateAdd(S, P0), P1);
+    if (!ASigned && !BSigned) // every term is non-negative: saturating twice is exact
+      return B.CreateBinaryIntrinsic(SatAdd, B.CreateBinaryIntrinsic(SatAdd, S, P0), P1);
+    // signed x unsigned: each product fits i32, their sum does not. Products of opposite
+    // signs are added first (cannot overflow), else two saturating steps are exact.
+    Value *Zero = Constant::getNullValue(S->getType());
+    Value *Opp = B.CreateICmpSLT(B.CreateXor(P0, P1), Zero);
+    if (OptDbgIntMut == 122)
+      Opp = B.CreateICmpSLT(Zero, Zero);
+    Value *First = B.CreateSelect(Opp, B.CreateAdd(P0, P1), P0);
+    Value *Then = B.CreateSelect(Opp, Zero, P1);
+    return B.CreateBinaryIntrinsic(SatAdd, B.CreateBinaryIntrinsic(SatAdd, S, First), Then);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// Mutation 129 (tests only): a data-chosen element read, which the constant-time check must reject.
+Value *leakElement(IRBuilder<> &B, Value *V, Value *By) {
+  Value *I = B.CreateAnd(B.CreateExtractElement(By, B.getInt32(0)),
+                         ConstantInt::get(elt(By), nelts(V) - 1));
+  Value *E = B.CreateExtractElement(V, B.CreateZExtOrTrunc(I, B.getInt32Ty()));
+  return B.CreateInsertElement(V, E, B.getInt32(0));
+}
+
+// ---- IFMA (AVX512-IFMA, AVX-IFMA) ---------------------------------------------
+// acc + the low or high 52 bits of the 104-bit product of the low 52 bits of b and c.
+// Four 32 x 32 multiplies (pmuludq); the parts cannot overflow 64 bits.
+Value *lowerIfma(Ctx &X, bool High) {
+  IRBuilder<> &B = X.B;
+  Value *Acc = bitsAs(B, X.arg(0), 64), *Y = bitsAs(B, X.arg(1), 64), *Z = bitsAs(B, X.arg(2), 64);
+  Value *R = chunked(B, {Acc, Y, Z}, intWidth(X), [&](ArrayRef<Value *> P) -> Value * {
+    Value *M52 = splatOf(P[0], (1ull << 52) - 1), *M32 = splatOf(P[0], 0xffffffffull);
+    Value *C32 = splatOf(P[0], 32);
+    Value *Yv = B.CreateAnd(P[1], M52), *Zv = B.CreateAnd(P[2], M52);
+    if (OptDbgIntMut == 129)
+      Yv = leakElement(B, Yv, Zv);
+    Value *YL = B.CreateAnd(Yv, M32), *YH = B.CreateLShr(Yv, C32);
+    Value *ZL = B.CreateAnd(Zv, M32), *ZH = B.CreateLShr(Zv, C32);
+    Value *LL = B.CreateMul(YL, ZL);
+    Value *Mid = B.CreateAdd(B.CreateMul(YH, ZL), B.CreateMul(YL, ZH));
+    Value *V;
+    if (!High)
+      V = B.CreateAnd(B.CreateAdd(LL, B.CreateShl(Mid, C32)), M52);
+    else {
+      Value *Carried = OptDbgIntMut == 123 ? Mid : B.CreateAdd(Mid, B.CreateLShr(LL, C32));
+      V = B.CreateAdd(B.CreateShl(B.CreateMul(YH, ZH), splatOf(P[0], 12)),
+                      B.CreateLShr(Carried, splatOf(P[0], 20)));
+    }
+    return B.CreateAdd(P[0], V);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// ---- GFNI ----------------------------------------------------------------------
+// GF(2^8) product of bytes modulo x^8+x^4+x^3+x+1: Horner over the bits of b.
+Value *gfMul(IRBuilder<> &B, Value *A, Value *Bv) {
+  Value *Zero = Constant::getNullValue(A->getType());
+  Value *Poly = splatOf(A, OptDbgIntMut == 124 ? 0x1d : 0x1b);
+  Value *R = Zero;
+  for (int I = 7; I >= 0; --I) {
+    Value *Carry = B.CreateSExt(B.CreateICmpSLT(R, Zero), A->getType());
+    R = B.CreateXor(B.CreateAdd(R, R), B.CreateAnd(Carry, Poly));
+    Value *Bit = splatOf(A, 1u << I);
+    Value *Set = B.CreateSExt(B.CreateICmpEQ(B.CreateAnd(Bv, Bit), Bit), A->getType());
+    R = B.CreateXor(R, B.CreateAnd(Set, A));
+  }
+  return R;
+}
+
+// Affine transform over GF(2) with the 8 x 8 matrix of each 64-bit lane: bit i of an output
+// byte is parity(matrix byte 7-i & x) ^ imm bit i. It is evaluated by columns: the matrix is
+// transposed once (constant matrices fold away) and column j is added where bit j of x is set.
+Value *gfAffine(IRBuilder<> &B, Value *XV, Value *Matrix, unsigned Imm) {
+  unsigned N = nelts(XV);
+  Type *BT = XV->getType();
+  Value *M = bitsAs(B, Matrix, 8);
+  SmallVector<int, 32> Rev;
+  for (unsigned I = 0; I < N; ++I)
+    Rev.push_back(OptDbgIntMut == 125 ? (int)I : (int)((I & ~7u) | (7 - (I & 7))));
+  Value *T = bitsAs(B, B.CreateShuffleVector(M, Rev), 64);
+  auto Swap = [&](unsigned S, uint64_t Mask) {
+    Value *D = B.CreateAnd(B.CreateXor(T, B.CreateLShr(T, splatOf(T, S))), splatOf(T, Mask));
+    T = B.CreateXor(T, B.CreateXor(D, B.CreateShl(D, splatOf(T, S))));
+  };
+  Swap(7, 0x00AA00AA00AA00AAull);
+  Swap(14, 0x0000CCCC0000CCCCull);
+  Swap(28, 0x00000000F0F0F0F0ull);
+  Value *Tb = bitsAs(B, T, 8);
+  Value *R = splatOf(XV, Imm);
+  for (unsigned J = 0; J < 8; ++J) {
+    SmallVector<int, 32> Bc;
+    for (unsigned I = 0; I < N; ++I)
+      Bc.push_back((I & ~7u) | J);
+    Value *Col = B.CreateShuffleVector(Tb, Bc);
+    Value *Bit = splatOf(XV, 1u << J);
+    Value *Set = B.CreateSExt(B.CreateICmpEQ(B.CreateAnd(XV, Bit), Bit), BT);
+    R = B.CreateXor(R, B.CreateAnd(Set, Col));
+  }
+  return R;
+}
+
+// Was the calling function compiled with AES-NI, and does the target have it? (The backend
+// selects aesenclast only in a function with the feature.)
+bool mayUseAes(Ctx &X) {
+  if (!X.T.has("aes") || genericOnly())
+    return false;
+  SmallVector<StringRef, 32> F;
+  X.CI.getFunction()->getFnAttribute("target-features").getValueAsString().split(F, ',');
+  return llvm::is_contained(F, "+aes");
+}
+
+// Multiplicative inverse in GF(2^8) (0 -> 0) of 16 bytes: the inverse AES affine map of the
+// AES S-box (aesenclast after undoing ShiftRows where AES-NI may be used, else the
+// Boyar-Peralta circuit).
+Value *gfInv16(Ctx &X, Value *V) {
+  IRBuilder<> &B = X.B;
+  Value *Q = bitsAs(B, V, 64), *S;
+  if (mayUseAes(X)) {
+    int Fwd[16], Inv[16];
+    shiftRowsMask(true, Fwd);
+    for (int I = 0; I < 16; ++I)
+      Inv[Fwd[I]] = I;
+    Value *In = bytePerm(B, Q, Inv);
+    S = callX86(X, Intrinsic::x86_aesni_aesenclast, {In, Constant::getNullValue(In->getType())});
+  } else
+    S = sboxBP(B, Q, 0);
+  return bitsAs(B, affine16(B, S, false), 8);
+}
+
+enum class GfOp { Mul, Affine, AffineInv };
+
+Value *lowerGfni(Ctx &X, GfOp Op) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm = 0;
+  if (Op != GfOp::Mul && !constImm(X, 2, "immediate", Imm))
+    return nullptr;
+  Value *A = bitsAs(B, X.arg(0), 8), *Bv = bitsAs(B, X.arg(1), 8);
+  // The inverse works on 16 bytes at a time (aesenclast and the S-box circuit).
+  unsigned Width = Op == GfOp::AffineInv ? 128 : intWidth(X);
+  Value *R = chunked(B, {A, Bv}, Width, [&](ArrayRef<Value *> P) -> Value * {
+    Value *In = P[0];
+    if (OptDbgIntMut == 129)
+      In = leakElement(B, In, P[1]);
+    if (Op == GfOp::Mul)
+      return gfMul(B, In, P[1]);
+    if (Op == GfOp::AffineInv)
+      In = gfInv16(X, In);
+    return gfAffine(B, In, P[1], Imm & 0xff);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// ---- AVX512-VBMI, BITALG, VP2INTERSECT ------------------------------------------
+// vpermb (one source) and vpermi2b / vpermt2b (two): element J is byte idx[J] of the table
+// made of the sources. 16-byte piece K of the table is selected by pshufb with the index
+// (idx ^ K*16) +sat 0x70, which has bit 7 set unless the index points into that piece.
+Value *permuteBytes(Ctx &X, ArrayRef<Value *> Sources, Value *Idx) {
+  IRBuilder<> &B = X.B;
+  unsigned N = nelts(Idx), Total = N * Sources.size();
+  unsigned Top = Total - 1;
+  if (OptDbgIntMut == 126)
+    Top >>= 1;
+  // constant indices: a plain shuffle
+  if (auto *C = dyn_cast<Constant>(Idx)) {
+    Value *All = Sources.size() == 1 ? Sources[0] : concat128(B, Sources);
+    SmallVector<int, 128> M;
+    for (unsigned I = 0; I < N; ++I)
+      if (auto *E = dyn_cast_or_null<ConstantInt>(C->getAggregateElement(I)))
+        M.push_back(E->getZExtValue() & Top);
+    if (M.size() == N)
+      return B.CreateShuffleVector(All, M);
+  }
+  SmallVector<Value *, 8> Table;
+  for (Value *S : Sources)
+    for (unsigned K = 0; K < N / 16; ++K)
+      Table.push_back(piece(B, S, 16 * K, 16));
+  unsigned Width = intWidth(X);
+  return chunked(B, {Idx}, Width, [&](ArrayRef<Value *> P) -> Value * {
+    Value *I = B.CreateAnd(P[0], splatOf(P[0], Top));
+    unsigned Len = nelts(I);
+    Value *R = nullptr;
+    for (unsigned K = 0; K < Table.size(); ++K) {
+      Value *Sel = B.CreateBinaryIntrinsic(Intrinsic::uadd_sat, B.CreateXor(I, splatOf(I, 16 * K)), splatOf(I, 0x70));
+      Value *Part;
+      if (Len == 32) {
+        SmallVector<int, 32> Twice;
+        for (unsigned J = 0; J < 32; ++J)
+          Twice.push_back(J & 15);
+        Part = callX86(X, Intrinsic::x86_avx2_pshuf_b, {B.CreateShuffleVector(Table[K], Twice), Sel});
+      } else
+        Part = pshufb128(X, Table[K], Sel);
+      R = R ? B.CreateOr(R, Part) : Part;
+    }
+    return R;
+  });
+}
+
+Value *lowerPermb(Ctx &X) { return permuteBytes(X, {X.arg(0)}, X.arg(1)); }
+// llvm.x86.avx512.vpermi2var.qi(a, idx, b)
+Value *lowerPermb2(Ctx &X) { return permuteBytes(X, {X.arg(0), X.arg(2)}, X.arg(1)); }
+
+// Bytes (index & 7) of the own 64-bit lane: pshufb index for 16 bytes.
+Value *laneByteIndex(IRBuilder<> &B, Value *Index) {
+  SmallVector<Constant *, 16> Base;
+  for (unsigned I = 0; I < 16; ++I)
+    Base.push_back(B.getInt8(I & 8));
+  return B.CreateOr(B.CreateAnd(Index, splatOf(Index, 7)), ConstantVector::get(Base));
+}
+
+// vpmultishiftqb(ctrl, data): byte J is the 8 bits of its quadword of data that start at bit
+// ctrl[J] & 63, wrapping around.
+Value *lowerMultishift(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *C = bitsAs(B, X.arg(0), 8), *D = bitsAs(B, X.arg(1), 8);
+  Value *R = chunked(B, {C, D}, 128, [&](ArrayRef<Value *> P) -> Value * {
+    Value *Ctl = B.CreateAnd(P[0], splatOf(P[0], 63));
+    if (X.T.has("ssse3") && !genericOnly()) {
+      Type *W = vty(B.getInt16Ty(), 8), *Half = vty(B.getInt8Ty(), 8);
+      // byte s = ctrl >> 3 and the next one of the lane make a 16-bit window
+      Value *Sh = bitsAs(B, B.CreateLShr(bitsAs(B, Ctl, 16), ConstantInt::get(W, 3)), 8);
+      Value *Lo = pshufb128(X, P[1], laneByteIndex(B, Sh));
+      Value *Next = OptDbgIntMut == 127 ? Sh : B.CreateAdd(Sh, splatOf(Sh, 1));
+      Value *Hi = pshufb128(X, P[1], laneByteIndex(B, Next));
+      // (window * 2^(7 - (ctrl & 7))) >> 7: a per-lane shift right by multiplication
+      SmallVector<Constant *, 16> Pow;
+      for (unsigned I = 0; I < 16; ++I)
+        Pow.push_back(B.getInt8(I < 8 ? 0x80 >> I : 0));
+      Value *Mul = pshufb128(X, ConstantVector::get(Pow), B.CreateAnd(Ctl, splatOf(Ctl, 7)));
+      Value *Zero = Constant::getNullValue(Mul->getType());
+      SmallVector<Value *, 2> Out;
+      for (unsigned H = 0; H < 2; ++H) {
+        SmallVector<int, 16> Il;
+        for (unsigned I = 0; I < 8; ++I) {
+          Il.push_back(8 * H + I);
+          Il.push_back(16 + 8 * H + I);
+        }
+        Value *Win = B.CreateBitCast(B.CreateShuffleVector(Lo, Hi, Il), W);
+        Value *M = B.CreateBitCast(B.CreateShuffleVector(Mul, Zero, Il), W);
+        Value *V = B.CreateLShr(B.CreateMul(Win, M), ConstantInt::get(W, 7));
+        Out.push_back(B.CreateTrunc(V, Half));
+      }
+      return concat128(B, Out);
+    }
+    // without pshufb: one variable rotate of both quadwords per byte position
+    Value *Cq = bitsAs(B, Ctl, 64), *Dq = bitsAs(B, P[1], 64);
+    Value *R = Constant::getNullValue(Dq->getType());
+    for (unsigned J = 0; J < 8; ++J) {
+      Value *Amt = B.CreateAnd(B.CreateLShr(Cq, splatOf(Cq, 8 * J)), splatOf(Cq, 63));
+      Value *Rot = B.CreateIntrinsic(Intrinsic::fshr, {Dq->getType()}, {Dq, Dq, Amt});
+      if (OptDbgIntMut == 127)
+        Rot = B.CreateLShr(Dq, Amt);
+      R = B.CreateOr(R, B.CreateShl(B.CreateAnd(Rot, splatOf(Cq, 0xff)), splatOf(Cq, 8 * J)));
+    }
+    return bitsAs(B, R, 8);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// vpshufbitqmb(data, ctrl): mask bit J is bit ctrl[J] & 63 of the quadword of data of byte J.
+Value *lowerShufBitQMB(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *D = bitsAs(B, X.arg(0), 8), *C = bitsAs(B, X.arg(1), 8);
+  Value *R = chunked(B, {D, C}, 128, [&](ArrayRef<Value *> P) -> Value * {
+    Value *Ctl = B.CreateAnd(P[1], splatOf(P[1], 63));
+    Value *Bytes;
+    if (X.T.has("ssse3") && !genericOnly()) {
+      Value *Sh = bitsAs(B, B.CreateLShr(bitsAs(B, Ctl, 16), splatOf(bitsAs(B, Ctl, 16), 3)), 8);
+      Value *Byte = pshufb128(X, P[0], laneByteIndex(B, Sh));
+      SmallVector<Constant *, 16> Pow;
+      for (unsigned I = 0; I < 16; ++I)
+        Pow.push_back(B.getInt8(I < 8 ? 1u << I : 0));
+      Value *Bit = pshufb128(X, ConstantVector::get(Pow), B.CreateAnd(Ctl, splatOf(Ctl, 7)));
+      Bytes = B.CreateAnd(Byte, Bit);
+    } else {
+      Value *Cq = bitsAs(B, Ctl, 64), *Dq = bitsAs(B, P[0], 64);
+      Value *Acc = Constant::getNullValue(Dq->getType());
+      for (unsigned J = 0; J < 8; ++J) {
+        Value *Amt = B.CreateAnd(B.CreateLShr(Cq, splatOf(Cq, 8 * J)), splatOf(Cq, 63));
+        Value *Bit = B.CreateAnd(B.CreateLShr(Dq, Amt), splatOf(Cq, 1));
+        Acc = B.CreateOr(Acc, B.CreateShl(Bit, splatOf(Cq, 8 * J)));
+      }
+      Bytes = bitsAs(B, Acc, 8);
+    }
+    return B.CreateICmpNE(Bytes, Constant::getNullValue(Bytes->getType()));
+  });
+  return R;
+}
+
+// vp2intersect{d,q}(a, b): bit i of k1 = a[i] occurs in b; bit j of k2 = b[j] occurs in a.
+Value *lowerVp2Intersect(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  auto *RT = cast<StructType>(X.CI.getType());
+  unsigned N = cast<FixedVectorType>(RT->getElementType(0))->getNumElements();
+  unsigned EB = nelts(X.arg(0)) * eltBits(X.arg(0)) / N;
+  Value *A = bitsAs(B, X.arg(0), EB), *Bv = bitsAs(B, X.arg(1), EB);
+  Value *Res = PoisonValue::get(RT);
+  for (unsigned Side = 0; Side < 2; ++Side) {
+    Value *K = Constant::getNullValue(RT->getElementType(0));
+    for (unsigned Rot = 0; Rot < N - (OptDbgIntMut == 128); ++Rot) {
+      SmallVector<int, 16> M;
+      for (unsigned I = 0; I < N; ++I)
+        M.push_back((I + Rot) % N);
+      Value *Other = Side ? A : Bv;
+      K = B.CreateOr(K, B.CreateICmpEQ(Side ? Bv : A, B.CreateShuffleVector(Other, M)));
+    }
+    Res = B.CreateInsertValue(Res, K, Side);
+  }
+  return Res;
+}
+
+// ---- SHA-512, SM3, SM4 --------------------------------------------------------
+// Constant time: adds, xors, rotates by constants; the SM4 S-box is computed, not looked up.
+Value *rotlV(IRBuilder<> &B, Value *V, unsigned N) {
+  return B.CreateIntrinsic(Intrinsic::fshl, {V->getType()}, {V, V, splatOf(V, N)});
+}
+Value *rotrV(IRBuilder<> &B, Value *V, unsigned N) {
+  return B.CreateIntrinsic(Intrinsic::fshr, {V->getType()}, {V, V, splatOf(V, N)});
+}
+// rotr(x, a) ^ rotr(x, b) ^ (rotr(x, c) or x >> c)
+Value *sigma64(IRBuilder<> &B, Value *X, unsigned A, unsigned Bv, unsigned C, bool Shift) {
+  if (OptDbgIntMut == 123)
+    A = A + 1;
+  Value *Third = Shift ? B.CreateLShr(X, splatOf(X, C)) : rotrV(B, X, C);
+  return B.CreateXor(B.CreateXor(rotrV(B, X, A), rotrV(B, X, Bv)), Third);
+}
+
+// dst[i] = w[i] + sigma0(w[i + 1]), i = 0..3; w[4] is the low quadword of the second operand.
+Value *lowerSha512Msg1(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *W = bitsAs(B, X.arg(0), 64), *V = bitsAs(B, X.arg(1), 64);
+  Value *Ext = B.CreateShuffleVector(V, {0, 1, 0, 1});
+  Value *Next = B.CreateShuffleVector(W, Ext, {1, 2, 3, 4});
+  return B.CreateBitCast(B.CreateAdd(W, sigma64(B, Next, 1, 8, 7, true)), X.CI.getType());
+}
+
+// W16..W19 = a[0..3] + sigma1(W14, W15, W16, W17); W14, W15 are the high half of b.
+Value *lowerSha512Msg2(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *A = bitsAs(B, X.arg(0), 64), *Bv = bitsAs(B, X.arg(1), 64);
+  Value *Lo = B.CreateAdd(B.CreateShuffleVector(A, {0, 1}), sigma64(B, B.CreateShuffleVector(Bv, {2, 3}), 19, 61, 6, true));
+  Value *Hi = B.CreateAdd(B.CreateShuffleVector(A, {2, 3}), sigma64(B, Lo, 19, 61, 6, true));
+  return B.CreateBitCast(B.CreateShuffleVector(Lo, Hi, {0, 1, 2, 3}), X.CI.getType());
+}
+
+// Two rounds. a = {H, G, D, C} (low to high), b = {F, E, B, A}, k = two words W + K.
+Value *lowerSha512Rnds2(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *Av = bitsAs(B, X.arg(0), 64), *Bv = bitsAs(B, X.arg(1), 64), *K = bitsAs(B, X.arg(2), 64);
+  Value *A = lane(B, Bv, 3), *Bb = lane(B, Bv, 2), *C = lane(B, Av, 3), *D = lane(B, Av, 2);
+  Value *E = lane(B, Bv, 1), *F = lane(B, Bv, 0), *G = lane(B, Av, 1), *H = lane(B, Av, 0);
+  for (unsigned I = 0; I < 2; ++I) {
+    Value *Ch = B.CreateXor(B.CreateAnd(E, F), B.CreateAnd(B.CreateNot(E), G));
+    Value *Maj = B.CreateXor(B.CreateAnd(A, B.CreateXor(Bb, C)), B.CreateAnd(Bb, C));
+    Value *T1 = B.CreateAdd(B.CreateAdd(Ch, sigma64(B, E, 14, 18, 41, false)), B.CreateAdd(lane(B, K, I), H));
+    Value *T2 = B.CreateAdd(Maj, sigma64(B, A, 28, 34, 39, false));
+    H = G;
+    G = F;
+    F = E;
+    E = B.CreateAdd(D, T1);
+    D = C;
+    C = Bb;
+    Bb = A;
+    A = B.CreateAdd(T1, T2);
+  }
+  Value *R = PoisonValue::get(Av->getType());
+  Value *Out[4] = {F, E, Bb, A};
+  for (unsigned I = 0; I < 4; ++I)
+    R = B.CreateInsertElement(R, Out[I], B.getInt32(I));
+  return B.CreateBitCast(R, X.CI.getType());
+}
+
+// P1(x) = x ^ rol(x, 15) ^ rol(x, 23); P0(x) = x ^ rol(x, 9) ^ rol(x, 17) (GB/T 32905).
+Value *sm3P(IRBuilder<> &B, Value *V, unsigned A, unsigned Bv) {
+  return B.CreateXor(V, B.CreateXor(rotlV(B, V, A), rotlV(B, V, Bv)));
+}
+
+// (w7..w10, w13..w15, w0..w3): P1(w[j+7] ^ w[j] ^ rol(w[j+13], 15)) for j = 0..2; the last
+// lane has no w16 yet and lacks that term.
+Value *lowerSm3Msg1(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *A = bitsAs(B, X.arg(0), 32), *Bv = bitsAs(B, X.arg(1), 32), *C = bitsAs(B, X.arg(2), 32);
+  Value *Hi = B.CreateShuffleVector(Bv, Constant::getNullValue(Bv->getType()), {0, 1, 2, 4});
+  Value *T = B.CreateXor(B.CreateXor(A, C), rotlV(B, Hi, 15));
+  return B.CreateBitCast(sm3P(B, T, 15, 23), X.CI.getType());
+}
+
+// (the result of msg1, w3..w6, w10..w13) -> w16..w19
+Value *lowerSm3Msg2(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  Value *A = bitsAs(B, X.arg(0), 32), *Bv = bitsAs(B, X.arg(1), 32), *C = bitsAs(B, X.arg(2), 32);
+  Value *R = B.CreateXor(B.CreateXor(rotlV(B, Bv, OptDbgIntMut == 123 ? 8 : 7), C), A);
+  // w19 also takes P1(rol(w16, 15)) = rol(w16, 6) ^ rol(w16, 15) ^ rol(w16, 30)
+  Value *Zero = Constant::getNullValue(R->getType());
+  Value *W16 = B.CreateShuffleVector(Zero, R, {0, 1, 2, 4});
+  Value *Extra = B.CreateXor(rotlV(B, W16, 6), B.CreateXor(rotlV(B, W16, 15), rotlV(B, W16, 30)));
+  return B.CreateBitCast(B.CreateXor(R, Extra), X.CI.getType());
+}
+
+// Two SM3 rounds, the first one imm[5:0] & ~1. a = {H, G, D, C} (rotated, low to high),
+// b = {F, E, B, A}, c = {w0, w1, w4, w5}.
+Value *lowerSm3Rnds2(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  if (!constImm(X, 3, "round", Imm))
+    return nullptr;
+  Value *Av = bitsAs(B, X.arg(0), 32), *Bv = bitsAs(B, X.arg(1), 32), *W = bitsAs(B, X.arg(2), 32);
+  unsigned Round = Imm & 0x3e;
+  auto Rol = [&](Value *V, unsigned N) { return N ? rotl32(B, V, N) : V; };
+  Value *A = lane(B, Bv, 3), *Bb = lane(B, Bv, 2), *E = lane(B, Bv, 1), *F = lane(B, Bv, 0);
+  Value *C = Rol(lane(B, Av, 3), 9), *D = Rol(lane(B, Av, 2), 9);
+  Value *G = Rol(lane(B, Av, 1), 19), *H = Rol(lane(B, Av, 0), 19);
+  uint32_t Base = Round < 16 ? 0x79cc4519u : 0x7a879d8au;
+  auto R32 = [](uint32_t V, unsigned N) { N &= 31; return N ? (V << N) | (V >> (32 - N)) : V; };
+  for (unsigned I = 0; I < 2; ++I) {
+    Value *T = B.getInt32(R32(Base, Round % 32 + I));
+    Value *A12 = Rol(A, 12);
+    Value *S1 = Rol(B.CreateAdd(B.CreateAdd(A12, E), T), 7);
+    Value *S2 = B.CreateXor(S1, A12);
+    Value *FF, *GG;
+    if (Round < 16) {
+      FF = B.CreateXor(A, B.CreateXor(Bb, C));
+      GG = B.CreateXor(E, B.CreateXor(F, G));
+    } else {
+      FF = B.CreateOr(B.CreateAnd(A, B.CreateOr(Bb, C)), B.CreateAnd(Bb, C));
+      GG = B.CreateOr(B.CreateAnd(E, F), B.CreateAnd(B.CreateNot(E), G));
+    }
+    Value *T1 = B.CreateAdd(B.CreateAdd(FF, D), B.CreateAdd(S2, B.CreateXor(lane(B, W, I), lane(B, W, I + 2))));
+    Value *T2 = B.CreateAdd(B.CreateAdd(GG, H), B.CreateAdd(S1, lane(B, W, I)));
+    D = C;
+    C = Rol(Bb, 9);
+    Bb = A;
+    A = T1;
+    H = G;
+    G = Rol(F, 19);
+    F = E;
+    E = B.CreateXor(T2, B.CreateXor(Rol(T2, 9), Rol(T2, 17)));
+  }
+  return B.CreateBitCast(mk4(B, A, Bb, E, F), X.CI.getType());
+}
+
+// The SM4 S-box on the four bytes of a word: affine, inverse in the AES field (which is
+// isomorphic to SM4's), affine. The two matrices and constants follow from the S-box of
+// GB/T 32907 and an isomorphism of the two fields; the tests compare all 256 inputs.
+Value *sm4Sub(Ctx &X, Value *Word) {
+  IRBuilder<> &B = X.B;
+  Value *V = B.CreateVectorSplat(4, Word);
+  V = bitsAs(B, V, 8);
+  Value *M1 = B.CreateVectorSplat(2, B.getInt64(0x4C287DB91A22505Dull));
+  Value *M2 = B.CreateVectorSplat(2, B.getInt64(0xF3AB34A974A6B589ull));
+  V = gfInv16(X, gfAffine(B, V, M1, 0x3e));
+  V = gfAffine(B, V, M2, 0xd3);
+  return lane(B, bitsAs(B, V, 32), 0);
+}
+
+// Four rounds of the key schedule (Key) or of the cipher in every 128-bit lane:
+// x[i + 4] = x[i] ^ L(S(x[i+1] ^ x[i+2] ^ x[i+3] ^ k[i])).
+Value *lowerSm4(Ctx &X, bool Key) {
+  IRBuilder<> &B = X.B;
+  Value *A = bitsAs(B, X.arg(0), 32), *K = bitsAs(B, X.arg(1), 32);
+  Value *R = chunked(B, {A, K}, 128, [&](ArrayRef<Value *> P) -> Value * {
+    Value *W[8];
+    for (unsigned I = 0; I < 4; ++I)
+      W[I] = lane(B, P[0], I);
+    for (unsigned I = 0; I < 4; ++I) {
+      Value *T = B.CreateXor(B.CreateXor(W[I + 1], W[I + 2]), B.CreateXor(W[I + 3], lane(B, P[1], I)));
+      T = sm4Sub(X, T);
+      Value *L = T;
+      if (Key)
+        L = B.CreateXor(L, B.CreateXor(rotl32(B, T, OptDbgIntMut == 123 ? 14 : 13), rotl32(B, T, 23)));
+      else
+        for (unsigned N : {OptDbgIntMut == 123 ? 3u : 2u, 10u, 18u, 24u})
+          L = B.CreateXor(L, rotl32(B, T, N));
+      W[I + 4] = B.CreateXor(W[I], L);
+    }
+    return mk4(B, W[7], W[6], W[5], W[4]);
+  });
+  return B.CreateBitCast(R, X.CI.getType());
+}
