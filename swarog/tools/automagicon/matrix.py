@@ -101,7 +101,7 @@ def parse_cells(text, probes=None):
 
 def selects(argv):
     """Does llc compile this? Limited, because some versions do not fail but loop and take all memory:
-    llc 23 does so on the 64-bit rdrand and rdseed for a 32-bit target (it stopped CI runners)."""
+    llc 20 to 23 do so on the 64-bit rdrand for a 32-bit target (older ones crash; it stopped CI runners)."""
     def limit():
         resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
