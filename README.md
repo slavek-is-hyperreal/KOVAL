@@ -4,7 +4,7 @@
 
 **Koval is a hardware-aware build server.** A small probe (the `probe` crate; the install script names the binary `koval-probe`) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
 
-Status: early development. The core loop works end to end; several designed parts are not implemented yet. See the [status table](#status).
+Status: early development, no release yet. The core loop works end to end; several designed parts are only partly done or not started. See the [status table](#status) and [what builds today](#what-builds-today).
 
 ---
 
@@ -67,9 +67,9 @@ The `koval` CLI has two renderers over the same typed data (`koval-core`):
 
 Full reference: [docs/cli.md](docs/cli.md).
 
-### Provenance and trust levels (planned)
+### Provenance and trust levels
 
-The design calls for an in-toto / SLSA provenance attestation for every artifact, signed with a **post-quantum composite** (ML-DSA-87 plus SLH-DSA-SHA2-256s, LMS on an HSM for CNSA 2.0 strict deployments), SHA-384/512 digests, and a published key list. Downloaded inputs get a **trust level** (`strong`, `pinned`, `weak`, `none`): 256-bit elliptic-curve signatures are treated as broken for our threat model, checked but never the only basis, and every tool or image is pinned by hash on first fetch. **None of the signing is implemented yet**; guest images and artifacts are hashed, not signed. See [docs/provenance.md](docs/provenance.md) and [docs/crypto-inventory.md](docs/crypto-inventory.md).
+A server with signing keys signs an in-toto / SLSA statement for every finished build with two **post-quantum** signatures (ML-DSA-87 and SLH-DSA-SHA2-256s, both required), records it in its own append-only transparency log and serves it with the public keys; `koval verify` checks the signatures, the SHA-384/512 digests of the artifact and the log inclusion proof. Keys are created by an explicit admin command; without them builds finish unsigned. **Not done:** input trust levels in the statement, signed guest images, consistency proofs, a cryptographic bill of materials. See [docs/provenance.md](docs/provenance.md) and [docs/crypto-inventory.md](docs/crypto-inventory.md).
 
 ---
 
@@ -88,7 +88,7 @@ Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 d
 
 ## SWARog
 
-Koval's neighbour project in this repository, in [swarog/](swarog/README.md): a deterministic LLVM pass that lowers SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is a build-time tool that Koval can apply for targets below a project's ISA; **integrating it into Koval's build pipeline is planned, not done**. See [swarog/README.md](swarog/README.md).
+Koval's neighbour project in this repository, in [swarog/](swarog/README.md): a deterministic LLVM pass that lowers x86 SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is part of Koval's build pipeline for C/C++ and Rust on x86: the server scans the returned binaries against the target CPU and, depending on the `[swarog]` table, rebuilds with SWARog, fails the job or only warns. See [docs/koval-toml.md](docs/koval-toml.md) and [swarog/docs/koval-integration.md](swarog/docs/koval-integration.md).
 
 ---
 
@@ -157,27 +157,56 @@ koval job wait <job-id>
 
 ## Status
 
+**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (4faacba, 2026-12-22). There is no release and no public service.
+
 | Area | State |
 |---|---|
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works |
-| Rust backend with vendored dependencies, cross targets, PGO, workspaces | Works |
-| C/C++ backend (CMake, autotools, make), x86_64 | Works; other targets and meson are not supported |
-| Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works; selftest and end-to-end builds pass on the development host |
-| Default hardware rules for projects without `koval.toml` | Works |
-| Legacy bearer tokens, break-glass admin | Works |
-| Keycloak/OIDC resource server (ES384 only), roles, per-user principals | Works; needs integration against a real Keycloak in more setups |
-| CLI: human and agent modes, `login`/`logout`, `schema`, `explain`, `job wait` | Works |
-| Keycloak deployment files (compose, realm, key rotation, systemd) | Provided; Google login is configured by the operator |
-| `koval plan` (dry run) | Done; not yet on the deployed server |
-| SSE build-log stream | Planned |
-| [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm) panel (per-user web/terminal panel) | Planned |
-| Post-quantum provenance signatures, `koval verify`, signed images | Planned (design in `docs/provenance.md`) |
-| Cryptographic bill of materials | Planned |
-| Reproducible guest images (snapshot pin) | Planned |
-| SWARog (separate tool) | Stages 1 to 4 done for x86; integration with Koval planned |
-| [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
-| Cache-aware builds (cache sizes as compile-time constants), BOLT, incremental builds, GitHub Action | Planned, see [docs/roadmap.md](docs/roadmap.md) |
+| One-command installer (`/install/{project}`, `/forge/install`) | Partial: the prebuilt probes served by the server can be older than the server; on a machine with a discrete GPU the server rejected their profile (HTTP 422). Build the probe from source instead ([docs/probe.md](docs/probe.md)) |
+| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
+| Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
+| C/C++ backend (CMake, autotools, make) | Partial: x86_64 programs only; [limits below](#what-builds-today). Deployed |
+| Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
+| Default hardware rules for projects without `koval.toml` | Works, deployed |
+| Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
+| CLI: human and agent modes, `login`/`logout`, `schema`, `explain`, jobs, `verify` | Works. There is no general `build` command: submit builds through the API |
+| Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
+| Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
+| SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
+| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; `ifunc` resolvers, dispatch tables and some flags cannot be proven. Deployed |
+| Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`). Deployed |
+| Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
+| Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
+| Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys; no input trust levels, signed images or consistency proofs. Deployed |
+| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one; no starting builds, no admin screens ([docs/panel.md](docs/panel.md)) |
+| `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
+| GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
+| Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
+| Popular projects building unchanged (libraries, `configure` options, submodules in the request, recipes, compatibility suite) | Planned ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
+| Build images from blocks (meson and other tools) | Planned ([roadmap](docs/roadmap.md#build-images-from-blocks)) |
+| Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
+| Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([docs/roadmap.md](docs/roadmap.md)) |
+
+---
+
+## What builds today
+
+Limits a new user meets first:
+
+- **Programs only.** The result holds executables: Cargo binaries, or what a C/C++ project installs into `usr/bin` (a Makefile without `install`: top-level executables). Libraries are not returned.
+- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` asks for them.
+- **C/C++ build systems:** CMake (options through `cmake_args`), autotools (`configure --prefix=/usr`, no other options), plain Makefiles. No meson. x86_64 only.
+- **No optimisation level for Makefile and autotools projects:** the `CFLAGS` Koval sets hold machine flags only and replace a `CFLAGS ?= -O2` or `configure`'s default. Add `cflags = ["-O2"]` to a `[[rules]]` table in `koval.toml`. CMake builds are `Release` and are not affected.
+- **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
+- A build log over 4 MiB rejects the job.
+
+Trials of 2026-12-21/22 (some on an earlier server commit, so individual results may have changed):
+
+| Result | Projects |
+|---|---|
+| Built | llama.cpp `b13418` (`llama-bench`, `llama-completion`), whisper.cpp 1.9.6 (`whisper-bench`), lz4 1.10.0 |
+| Failed, ISA scan | llama.cpp with all tools, whisper.cpp `whisper-cli`, zstd 1.5.7, xxHash 0.8.3 |
+| Failed, other | OpenBLAS 0.3.34 (libraries; log too large), BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---
 
@@ -185,15 +214,22 @@ koval job wait <job-id>
 
 ```
 koval/
-├── probe/    runs on the target device, collects the hardware profile
-├── schema/   shared types between probe and server (no logic)
-├── server/   HTTP API, queue, worker, sandbox, auth, SQLite
-├── core/     koval-core: typed client, token sources, renderers
-├── cli/      the koval command-line tool
-├── deploy/   firecracker helper, guest image scripts, systemd, keycloak
-├── swarog/   SIMD laddering LLVM pass and its tests
-├── docs/     documentation
-└── ideas/    research notes (not commitments)
+├── probe/        runs on the target device, collects the hardware profile
+├── schema/       shared types between probe and server, and the profile JSON Schema
+├── server/       HTTP API, queue, worker, sandbox, auth, SQLite
+├── core/         koval-core: typed client, token sources, renderers
+├── cli/          the koval command-line tool
+├── provenance/   statements, post-quantum signatures, transparency log proofs
+├── panel/        koval-panel, the App Server of the OxiUI panel
+├── doctor/       swarog doctor
+├── swarog/       SIMD laddering LLVM pass, its rules and tests
+├── cacheparams/  cache-parameters convention (CPC-1) and reference code
+├── action/       GitHub Action built on swarog doctor
+├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
+├── scripts/      repository checks used by CI
+├── site/         the project's static website
+├── docs/         documentation
+└── ideas/        research notes (not commitments)
 ```
 
 ---
@@ -206,7 +242,7 @@ side by side and use each other:
 | Direction | What | Where |
 |---|---|---|
 | Koval → OxiUI | Koval's main panel is an OxiUI application (an App Server over Koval's JSON API, Keycloak device-flow login). Koval depends on OxiUI here. | [docs/auth-keycloak.md](docs/auth-keycloak.md), [OxiUI App Server guide](https://github.com/slavek-is-hyperreal/oxiterm/blob/main/docs/app-server-guide.md) |
-| OxiScript → Koval | OxiScript builds can run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). Koval calls the `oxi` tool as an external program; OxiScript itself never depends on Koval's code, it only reads the published hardware profile format. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
+| OxiScript → Koval | Planned: OxiScript builds run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). Koval will call the `oxi` tool as an external program; OxiScript itself never depends on Koval's code, it only reads the published hardware profile format. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
 | OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [swarog/README.md](swarog/README.md) |
 
 ## Documentation
@@ -220,7 +256,12 @@ side by side and use each other:
 - Build backends and plugins: [docs/plugins.md](docs/plugins.md)
 - Deploying the Firecracker sandbox and guest images: [docs/deployment-firecracker.md](docs/deployment-firecracker.md)
 - Authentication and roles with Keycloak: [docs/auth-keycloak.md](docs/auth-keycloak.md)
-- Provenance and signatures (design): [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
+- Provenance and signatures: [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
+- Panel: [docs/panel.md](docs/panel.md)
+- `swarog doctor`: [docs/swarog-doctor.md](docs/swarog-doctor.md), GitHub Action [action/doctor](action/doctor/README.md)
+- Cache parameters convention: [cacheparams/SPEC.md](cacheparams/SPEC.md)
+- CI, branches and versions: [docs/ci.md](docs/ci.md), [docs/branches-and-releases.md](docs/branches-and-releases.md)
+- Measured results: [llama.cpp](docs/results-llama-cpp-2026-12.md), [bitnet.cpp](docs/results-bitnet-2026-12.md)
 - Security review: [docs/security-review-2026-12.md](docs/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
