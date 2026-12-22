@@ -162,7 +162,7 @@ koval job wait <job-id>
 | Area | State |
 |---|---|
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| One-command installer (`/install/{project}`, `/forge/install`) | Partial: the prebuilt probes served by the server can be older than the server; on a machine with a discrete GPU the server rejected their profile (HTTP 422). Build the probe from source instead ([docs/probe.md](docs/probe.md)) |
+| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt and unsigned, and older than the source |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
 | C/C++ backend (CMake, autotools, make) | Partial: x86_64 programs only; [limits below](#what-builds-today). Deployed |
@@ -196,7 +196,7 @@ Limits a new user meets first:
 - **Programs only.** The result holds executables: Cargo binaries, or what a C/C++ project installs into `usr/bin` (a Makefile without `install`: top-level executables). Libraries are not returned.
 - **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` asks for them.
 - **C/C++ build systems:** CMake (options through `cmake_args`), autotools (`configure --prefix=/usr`, no other options), plain Makefiles. No meson. x86_64 only.
-- **No optimisation level for Makefile and autotools projects:** the `CFLAGS` Koval sets hold machine flags only and replace a `CFLAGS ?= -O2` or `configure`'s default. Add `cflags = ["-O2"]` to a `[[rules]]` table in `koval.toml`. CMake builds are `Release` and are not affected.
+- **Compiler flags in Makefile and autotools projects:** the `CFLAGS` Koval sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
 - A build log over 4 MiB rejects the job.
 
