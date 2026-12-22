@@ -299,6 +299,8 @@ LIB32 = ["/usr/lib32/libc.so.6", "/usr/lib32/libm.so.6", "/usr/lib32/libgcc_s.so
 
 
 def have_lib32():
+    if os.environ.get("SWAROG_NO_LIB32"):
+        return False  # test aid: behave as on a system without the 32-bit C library
     return all(os.path.exists(p) for p in LIB32 + ["/lib32/ld-linux.so.2"]) and shutil.which("ld") is not None
 
 
@@ -701,9 +703,11 @@ def main():
         known = common.load(a.known)["mismatches"] if a.known and os.path.exists(a.known) else {}
         bad = {n for n, row in rows.items() if row["r"] in ("mismatch", "mismatch-mxcsr", "crash", "build-failed")}
         expected = {n for n, k in known.items() if rung in k["rungs"]}
+        # LLVM legalises generic IR for the default FP environment: listed, but not a failure
+        fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "G"}
         for n in sorted(bad):
-            tag = "KNOWN-MISMATCH" if n in expected else "MISMATCH"
-            failed |= n not in expected
+            tag = "KNOWN-MISMATCH" if n in expected else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
+            failed |= n not in expected and n not in fpenv
             row = rows[n]
             print("  %s %s %s %s" % (tag, rung, n, row["why"][:200] if "variants" not in row else
                                    "%s: immediates %s (%d of %d), MXCSR modes %s" % (
