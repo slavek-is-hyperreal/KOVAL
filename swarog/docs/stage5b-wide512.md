@@ -26,6 +26,11 @@ Not here: byte permutes and `vpmultishiftqb` (VBMI), compress and expand of byte
 words (VBMI2). `llvm.x86.avx512.broadcastm*` stays native-only: clang does not emit it
 (the C functions are generic IR). Compress stores and expand loads do not reach the pass as `llvm.x86.*`.
 
+Rust (stdarch of rustc 1.100.1, LLVM 23): the only integer `llvm.x86.avx512.*` link
+names of F, BW, VL, DQ, CD still refused on core2 are the VBMI ones above. The old
+compress and expand names are upgraded by LLVM; compress stores and expand loads become
+`llvm.masked.compressstore` / `expandload`, which LLVM expands itself.
+
 ## How
 
 - **Per-lane operations** are split into the widest native pieces: AVX2, else SSE2,
