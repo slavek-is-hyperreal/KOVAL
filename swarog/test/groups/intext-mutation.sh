@@ -20,7 +20,7 @@ ix_run() { # test program, extra clang options...; 0 when the output equals the 
   local t=$1; shift
   $CLANG -O2 ${IXF[$t]} -c "$HERE/intext_$t.c" -o "ix.$t.o" -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "$@" 2> ix.err || return 2
   $CLANG "ix.$t.o" -o "ix.$t.bin" || return 2
-  prlimit --core=0 "./ix.$t.bin" > "ix.$t.out" && cmp -s "ix.$t.out" "ix.$t.oracle.out"
+  "./ix.$t.bin" > "ix.$t.out" && cmp -s "ix.$t.out" "ix.$t.oracle.out"
 }
 declare -A IXF IXC
 IXF[vnni]="-mavx512f -mavx512bw -mavx512vl -mavx512vnni"; IXC[vnni]=-icl
@@ -33,7 +33,7 @@ IXF[int8]="-mavx2 -mavxvnniint8"; IXC[int8]=-lnl
 IXF[hash]="-mavx2 -msha512 -msm3 -msm4 -maes"; IXC[hash]=-lnl
 ix_tests="vnni ifma gfni vbmi vp2 int8"; [ "$LLVM_MAJOR" -ge 17 ] && ix_tests="$ix_tests int16 hash"
 for t in $ix_tests; do
-  $CLANG -O2 ${IXF[$t]} "$HERE/intext_$t.c" -o "ix.$t.oracle" && prlimit --core=0 "$SDE" ${IXC[$t]} -- "./ix.$t.oracle" > "ix.$t.oracle.out" &&
+  $CLANG -O2 ${IXF[$t]} "$HERE/intext_$t.c" -o "ix.$t.oracle" && "$SDE" ${IXC[$t]} -- "./ix.$t.oracle" > "ix.$t.oracle.out" &&
     SWAROG_TARGET_CPU=core2 ix_run "$t" && echo "control: intext_$t on core2 equals the instructions (ok)" || { echo "control FAILED (intext_$t)"; fail=1; }
 done
 ix_mut() { # number, test program, what, lines (regex of their names), how many of them must differ
