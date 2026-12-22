@@ -330,6 +330,16 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
+The names (owner, 2026-12-22):
+
+| Name | For | What it is |
+|---|---|---|
+| **GUI** | people | the panel, one OxiUI page with two appearances: graphical in a browser or a window, and in a terminal over SSH |
+| **CLI** | people | `koval ...`: type a command, read a short answer |
+| **CLI for agents** | AI agents, CI, scripts | the same commands with `--json`: stable fields and exit codes, never a question |
+
+The GUI in a terminal is still the GUI (screens, buttons, focus), not a CLI. A design shows both appearances of the GUI.
+
 1. Before the work: who needs to see or decide something here, when, and what they do next. The result is a short design: screens, every state (empty, loading, error, no permission, old data), the texts, and how it looks in an 80x24 terminal and in a browser.
 2. The panel change is merged with the feature, or directly after it as a named step.
 3. A feature that needs no panel change says so, with the reason, in its merge.
