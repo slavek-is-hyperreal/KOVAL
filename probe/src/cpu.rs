@@ -87,21 +87,33 @@ fn mhz_in_brand(brand: &str) -> Option<u64> {
 
 /// CPUs that differ in cache sizes or maximum frequency. Empty when all are alike or sysfs cannot tell.
 pub fn core_kinds(allowed: &[usize]) -> Vec<CoreKind> {
-    let mut kinds: Vec<CoreKind> = Vec::new();
-    for c in allowed {
+    group_kinds(allowed.iter().map(|c| {
         let caches = read_sysfs_caches(&format!("{SYS_CPU}/cpu{c}/cache"));
         let size = |level| caches.iter().find(|x| x.level == level && x.kind != "instruction").map(|x| x.size_bytes);
-        let k = CoreKind {
+        CoreKind {
             cpus: 1,
             l1d_bytes: size(1),
             l2_bytes: size(2),
-            // Favoured cores differ by little: round to 500 MHz steps.
-            max_freq_mhz: read_khz_as_mhz(&format!("{SYS_CPU}/cpu{c}/cpufreq/cpuinfo_max_freq"))
-                .map(|f| (f + 250) / 500 * 500),
-        };
-        match kinds.iter_mut().find(|o| (o.l1d_bytes, o.l2_bytes, o.max_freq_mhz) == (k.l1d_bytes, k.l2_bytes, k.max_freq_mhz)) {
-            Some(o) => o.cpus += 1,
-            None => kinds.push(k),
+            max_freq_mhz: read_khz_as_mhz(&format!("{SYS_CPU}/cpu{c}/cpufreq/cpuinfo_max_freq")),
+        }
+    }))
+}
+
+/// Same caches and a maximum frequency within a tenth: one kind (favoured cores differ by a few percent).
+/// The kind carries the highest frequency of its CPUs.
+fn group_kinds(cpus: impl Iterator<Item = CoreKind>) -> Vec<CoreKind> {
+    let close = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (Some(a), Some(b)) => a.min(b) * 10 >= a.max(b) * 9,
+        (a, b) => a == b,
+    };
+    let mut kinds: Vec<CoreKind> = Vec::new();
+    for c in cpus {
+        match kinds.iter_mut().find(|k| (k.l1d_bytes, k.l2_bytes) == (c.l1d_bytes, c.l2_bytes) && close(k.max_freq_mhz, c.max_freq_mhz)) {
+            Some(k) => {
+                k.cpus += 1;
+                k.max_freq_mhz = k.max_freq_mhz.max(c.max_freq_mhz);
+            }
+            None => kinds.push(c),
         }
     }
     if kinds.len() > 1 { kinds } else { Vec::new() }
@@ -355,6 +367,15 @@ mod tests {
         assert_eq!(parse_flags("processor : 0\nflags : sse sse2\nflags : avx\n"), ["sse", "sse2"]);
         assert_eq!(parse_flags("Features\t: half thumb\n"), ["half", "thumb"]);
         assert!(parse_flags("").is_empty());
+    }
+
+    #[test]
+    fn favoured_cores_are_one_kind_and_small_cores_another() {
+        let cpu = |l2: u64, mhz| CoreKind { cpus: 1, l1d_bytes: Some(32 << 10), l2_bytes: Some(l2), max_freq_mhz: Some(mhz) };
+        assert!(group_kinds([cpu(1 << 20, 4700), cpu(1 << 20, 4800), cpu(1 << 20, 4700)].into_iter()).is_empty());
+        let hybrid = group_kinds([cpu(2 << 20, 5200), cpu(2 << 20, 5100), cpu(4 << 20, 3900), cpu(4 << 20, 3900)].into_iter());
+        assert_eq!(hybrid.iter().map(|k| (k.cpus, k.max_freq_mhz)).collect::<Vec<_>>(), [(2, Some(5200)), (2, Some(3900))]);
+        assert_eq!(group_kinds([cpu(1, 3000), cpu(1, 2000)].into_iter()).len(), 2);
     }
 
     #[test]

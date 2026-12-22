@@ -85,6 +85,10 @@ pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
     // uncertain values) differs between runs. A build that is to use one of these values gets it through
     // its flags or environment, which are part of the key, as for `caches`.
     p.probe = None;
+    // The speed and width of a PCIe link drop when the card saves power.
+    for d in &mut p.gpu.devices {
+        d.pcie_info = None;
+    }
     p
 }
 
@@ -241,6 +245,16 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(compute_cache_key(&base(hw(&[], 0.0))), compute_cache_key(&base(p)));
+    }
+
+    #[test]
+    fn test_cache_key_ignores_the_current_pcie_link() {
+        let gpu = |link: &str| {
+            let mut p = hw(&[], 0.0);
+            p.gpu.devices = vec![schema::VulkanDeviceProfile { name: "g".into(), pcie_info: Some(link.into()), ..Default::default() }];
+            base(p)
+        };
+        assert_eq!(compute_cache_key(&gpu("PCIe Link: x16 @ 8.0 GT/s PCIe")), compute_cache_key(&gpu("PCIe Link: x16 @ 2.5 GT/s PCIe")));
     }
 
     #[test]

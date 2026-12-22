@@ -158,7 +158,7 @@ impl Probe {
     fn doubt(&self, fields: &[&str], reason: &str) {
         self.report(|r| {
             for f in fields {
-                if !r.uncertain.iter().any(|u| u.field == *f) {
+                if !r.uncertain.iter().any(|u| u.field == *f && u.reason == reason) {
                     r.uncertain.push(Uncertain { field: f.to_string(), reason: reason.to_string() });
                 }
             }
