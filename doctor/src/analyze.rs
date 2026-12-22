@@ -2,14 +2,15 @@
 //! instructions the target lacks, attribute them to functions, build the
 //! reference graph for guard detection, and locate sites through DWARF.
 
+pub use crate::code::{functions, Func};
+use crate::code;
 use crate::cpu;
 use crate::elf::{self, Elf};
-use crate::guard::{self, Edge, Graph, RefKind};
 use crate::image::Image;
 use crate::isa;
 use crate::level2::{self, FeatureFlag, Need, Reason, Verdict};
 use crate::rules::{self, Class, Classification, Rule};
-use iced_x86::{Decoder, DecoderOptions, EncodingKind, Instruction, Mnemonic, OpKind};
+use iced_x86::{EncodingKind, Instruction, Mnemonic, OpKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -33,21 +34,6 @@ fn is_cpu_model_symbol(n: &str) -> bool {
     CPU_MODEL_SYMBOLS.contains(&n) || n.contains("std_detect")
 }
 
-/// Functions known in glibc to take the address of every ifunc variant
-/// without calling it: `__libc_ifunc_impl_list` (GLIBC_PRIVATE) fills a
-/// table for glibc's own tests, each entry with the CPU condition under
-/// which it may be used. Its address-takes are not counted as references.
-/// Only in `libc.so.6` itself (by soname). A named exception, listed in the report when used.
-pub const IMPL_LIST_FUNCTIONS: &[&str] = &["__libc_ifunc_impl_list"];
-
-#[derive(Debug, Clone)]
-pub struct Func {
-    pub start: u64,
-    pub end: u64,
-    /// Raw names (all symbols at `start`), global first.
-    pub names: Vec<String>,
-}
-
 /// Demangles C++ (Itanium) and Rust names; others are returned unchanged.
 pub fn demangle(n: &str) -> String {
     if let Ok(d) = rustc_demangle::try_demangle(n) {
@@ -63,101 +49,6 @@ pub fn demangle(n: &str) -> String {
     n.to_string()
 }
 
-/// FDE ranges from `.eh_frame` (function extents in stripped files).
-fn fde_ranges(e: &Elf, b: &[u8]) -> Vec<(u64, u64)> {
-    use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, UnwindSection};
-    let Some(s) = e.section(".eh_frame") else {
-        return Vec::new();
-    };
-    let data = e.data(b, s);
-    let mut eh = EhFrame::new(data, LittleEndian);
-    eh.set_address_size(if e.bitness == 64 { 8 } else { 4 });
-    let mut bases = BaseAddresses::default().set_eh_frame(s.addr);
-    if let Some(t) = e.section(".text") {
-        bases = bases.set_text(t.addr);
-    }
-    if let Some(g) = e.section(".got") {
-        bases = bases.set_got(g.addr);
-    }
-    let mut out = Vec::new();
-    let mut entries = eh.entries(&bases);
-    let mut n = 0usize;
-    while let Ok(Some(entry)) = entries.next() {
-        n += 1;
-        if n > 2_000_000 {
-            break;
-        }
-        if let CieOrFde::Fde(p) = entry {
-            if let Ok(fde) = p.parse(|sec, b, o| sec.cie_from_offset(b, o)) {
-                if fde.len() > 0 {
-                    out.push((
-                        fde.initial_address(),
-                        fde.initial_address().saturating_add(fde.len()),
-                    ));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Function extents from `.symtab`, `.dynsym` and `.eh_frame`.
-pub fn functions(e: &Elf, b: &[u8]) -> Vec<Func> {
-    let exec: Vec<(u64, u64)> = e
-        .exec_sections(b)
-        .map(|(s, _)| (s.addr, s.addr + s.size as u64))
-        .collect();
-    let in_exec = |a: u64| exec.iter().any(|(s, t)| a >= *s && a < *t);
-    let mut starts: BTreeMap<u64, StartInfo> = BTreeMap::new();
-    for s in e.symtab.iter().chain(e.dynsym.iter()) {
-        if !(s.typ == elf::STT_FUNC || s.typ == elf::STT_GNU_IFUNC)
-            || !s.defined
-            || s.value == 0
-            || !in_exec(s.value)
-        {
-            continue;
-        }
-        let ent = starts.entry(s.value).or_insert((None, Vec::new()));
-        if s.size > 0 {
-            ent.0 = Some(ent.0.unwrap_or(0).max(s.value + s.size));
-        }
-        if !s.name.is_empty() && !ent.1.iter().any(|(_, n)| *n == s.name) {
-            ent.1.push((s.bind != 0, s.name.clone()));
-        }
-    }
-    for (a, z) in fde_ranges(e, b) {
-        if !in_exec(a) {
-            continue;
-        }
-        let ent = starts.entry(a).or_insert((None, Vec::new()));
-        if ent.0.is_none() {
-            ent.0 = Some(z);
-        }
-    }
-    let keys: Vec<u64> = starts.keys().copied().collect();
-    let mut out = Vec::with_capacity(keys.len());
-    for (i, a) in keys.iter().enumerate() {
-        let (end, names) = &starts[a];
-        let sec_end = exec
-            .iter()
-            .find(|(s, t)| a >= s && a < t)
-            .map(|(_, t)| *t)
-            .unwrap_or(*a + 1);
-        let next = keys.get(i + 1).copied().unwrap_or(u64::MAX);
-        let end = end.unwrap_or(next).min(next).min(sec_end).max(a + 1);
-        let mut names = names.clone();
-        names.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
-        out.push(Func {
-            start: *a,
-            end,
-            names: names.into_iter().map(|(_, n)| n).collect(),
-        });
-    }
-    out
-}
-
-/// End (when known) and (is global, name) of the symbols at one start address.
-type StartInfo = (Option<u64>, Vec<(bool, String)>);
 /// Missing feature names, count and first addresses of one site group.
 type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>);
 /// Mnemonic, missing feature set, state, reason code.
@@ -192,7 +83,8 @@ impl GuardState {
 pub struct GuardEvidence {
     /// `ifunc`: the function is an ifunc implementation, or reached only
     /// from one. `cpuid_branch`: every path to the instruction passes a
-    /// successful test of the features it needs.
+    /// successful test of the features it needs. `ifunc`: the same proof,
+    /// through the implementation an ifunc resolver returns.
     pub kind: &'static str,
     /// `ifunc` only.
     pub resolver: Option<String>,
@@ -209,7 +101,7 @@ pub struct GuardEvidence {
     /// Calls the proof goes through, at most 4.
     pub callers: Vec<String>,
     /// Whether operating-system support for the AVX or AVX-512 registers is
-    /// tested too; `null`: not needed, or not checked (`ifunc`).
+    /// tested too; `null`: not needed.
     pub os_support_checked: Option<bool>,
 }
 
@@ -283,8 +175,6 @@ pub struct Mechanisms {
     pub cpuid_functions: usize,
     /// Symbols of CPU-feature libraries the file defines or imports.
     pub cpu_feature_symbols: Vec<String>,
-    /// Named exceptions applied (`IMPL_LIST_FUNCTIONS`).
-    pub ignored_address_takers: Vec<String>,
     /// Globals that hold CPU features, with the features they were seen to
     /// hold (level 2).
     pub feature_flags: Vec<FeatureFlag>,
@@ -313,6 +203,9 @@ pub struct GuardCounts {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FileAnalysis {
+    /// Why the file is not fully analysed (then nothing in it is `guarded`,
+    /// and finding nothing does not mean there is nothing); empty otherwise.
+    pub not_analysed: Vec<String>,
     pub instructions: u64,
     pub outside: u64,
     /// `tzcnt` encodings on a target without BMI1 (`rep bsf`): a note, not
@@ -396,6 +289,7 @@ fn need(ins: &Instruction, f: Option<usize>, miss: &[isa::Missing]) -> Need {
         facts: miss
             .iter()
             .try_fold(0, |a, m| Some(a | cpu::of(m.feature)?)),
+        overlap: false,
         os: match ins.encoding() {
             EncodingKind::EVEX => cpu::os_need(true),
             EncodingKind::VEX | EncodingKind::XOP if vector => cpu::os_need(false),
@@ -413,7 +307,8 @@ pub fn analyze(
     rules: &[Rule],
     classes: &mut Classes,
 ) -> FileAnalysis {
-    let fs = functions(e, b);
+    let view = code::view(e, b);
+    let fs = functions(e, b, &view.ranges);
     let mut a = FileAnalysis {
         symbols: if e.symtab.iter().any(|s| s.typ == elf::STT_FUNC) {
             "symtab"
@@ -423,256 +318,154 @@ pub fn analyze(
             "none"
         },
         functions_known: fs.len(),
-        ..Default::default()
-    };
-    let exec: Vec<(u64, u64)> = e
-        .exec_sections(b)
-        .map(|(s, _)| (s.addr, s.addr + s.size as u64))
-        .collect();
-    let in_exec = |x: u64| exec.iter().any(|(s, t)| x >= *s && x < *t);
-
-    let mut g = Graph {
-        functions: fs.len(),
+        not_analysed: view.problems.clone(),
         ..Default::default()
     };
     let mut cpuid_fns: BTreeSet<usize> = BTreeSet::new();
     let mut writes: Vec<(Option<usize>, u64)> = Vec::new();
     let mut reads: Vec<(Option<usize>, u64)> = Vec::new();
     let mut sites: Vec<(Option<usize>, Site)> = Vec::new();
-    let is_libc = e.soname.as_deref() == Some("libc.so.6");
-    let impl_list: BTreeSet<usize> = (0..if is_libc { fs.len() } else { 0 })
-        .filter(|i| {
-            fs[*i]
-                .names
-                .iter()
-                .any(|n| IMPL_LIST_FUNCTIONS.contains(&n.as_str()))
-        })
-        .collect();
     let image = Image::new(e, b);
-    let mut refs = (e.bitness == 64).then(|| level2::Collector::new(&image, e, fs.len()));
-    let mut ins = Instruction::default();
-    for (s, code) in e.exec_sections(b) {
-        let mut d = Decoder::with_ip(e.bitness, code, s.addr, DecoderOptions::NONE);
-        while d.can_decode() {
-            d.decode_out(&mut ins);
-            if ins.is_invalid() {
-                a.undecodable += 1;
-                continue;
-            }
-            a.instructions += 1;
-            let ip = ins.ip();
-            let fi = func_at(&fs, ip);
-            if let Some(r) = &mut refs {
-                r.visit(&ins, fi, &fs);
-            }
-            let mut add_ref = |t: u64, kind: RefKind| {
-                if let Some(to) = func_at(&fs, t) {
-                    g.edges.push(Edge {
-                        from: fi,
-                        to,
-                        kind,
-                        to_start: fs[to].start == t,
-                    });
-                }
-            };
-            let t = ins.near_branch_target();
-            if t != 0
-                && matches!(
-                    ins.op0_kind(),
-                    OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64
-                )
-            {
-                add_ref(t, RefKind::Branch);
-            }
-            if ins.is_ip_rel_memory_operand() {
-                let m = ins.ip_rel_memory_address();
-                if ins.mnemonic() == Mnemonic::Lea {
-                    if !fi.is_some_and(|f| impl_list.contains(&f)) {
-                        add_ref(m, RefKind::AddrOf);
-                    }
-                } else {
-                    add_ref(m, RefKind::Memory);
-                    if ins.op_count() > 0 && ins.op0_kind() == OpKind::Memory {
-                        writes.push((fi, m));
-                    } else {
-                        reads.push((fi, m));
-                    }
-                }
-            }
-            for i in 0..ins.op_count() {
-                if matches!(
-                    ins.op_kind(i),
-                    OpKind::Immediate32 | OpKind::Immediate32to64 | OpKind::Immediate64
-                ) {
-                    let v = ins.immediate(i);
-                    if v != 0 && in_exec(v) {
-                        add_ref(v, RefKind::AddrOf);
-                    }
-                }
-            }
-            if matches!(ins.mnemonic(), Mnemonic::Cpuid | Mnemonic::Xgetbv) {
-                if let Some(f) = fi {
-                    cpuid_fns.insert(f);
-                } else {
-                    a.mechanisms.cpuid_functions += 1;
-                }
-            }
-            let miss = isa::missing(&ins, flags);
-            if miss.is_empty() {
-                continue;
-            }
-            if isa::is_tzcnt_on_non_bmi(&ins, &miss, flags) {
-                a.tzcnt_on_non_bmi += 1;
-                continue;
-            }
-            a.outside += 1;
-            let mut names: Vec<String> = miss.iter().map(|m| m.name.clone()).collect();
-            names.sort();
-            names.dedup();
-            let key = names.join("+");
-            if !classes.contains_key(&key) {
-                let llvm: Vec<Option<&str>> = miss.iter().map(|m| m.llvm).collect();
-                let mut ll = llvm.clone();
-                ll.sort();
-                ll.dedup();
-                classes.insert(key.clone(), rules::classify(rules, &ll));
-            }
-            sites.push((
-                fi,
-                Site {
-                    ip,
-                    mnemonic: format!("{:?}", ins.mnemonic()).to_ascii_lowercase(),
-                    key,
-                    names,
-                    need: need(&ins, fi, &miss),
-                },
-            ));
+    // Why nothing of this file can be proven, when it cannot.
+    let unprovable: Option<(&'static str, &str)> = if view.relocatable {
+        Some((
+            "relocatable_object",
+            "an object file is not linked: its branches lead nowhere yet",
+        ))
+    } else if !view.problems.is_empty() {
+        Some((
+            "not_fully_analysed",
+            "parts of this file could not be read, so no proof covers all of it",
+        ))
+    } else if e.bitness != 64 {
+        Some(("not_x86_64", "CPUID tests are proven for x86-64 code only"))
+    } else {
+        None
+    };
+    let mut refs = unprovable
+        .is_none()
+        .then(|| level2::Collector::new(&image, e, fs.len()));
+    let starts: Vec<u64> = fs.iter().map(|f| f.start).collect();
+    // A branch of a known function into executable bytes nothing describes.
+    let mut stray: Option<u64> = None;
+    code::sweep(e.bitness, b, &view.ranges, &starts, |ins, aligned| {
+        if ins.is_invalid() {
+            a.undecodable += 1;
+            return;
         }
-    }
+        a.instructions += 1;
+        let ip = ins.ip();
+        let fi = func_at(&fs, ip);
+        if aligned && fi.is_some() {
+            stray = stray.or_else(|| view.stray(ins));
+        }
+        if let Some(r) = &mut refs {
+            // Code entered in the middle of an instruction calls and takes
+            // addresses as code of no known function.
+            r.visit(ins, fi.filter(|_| aligned), &fs, aligned);
+        }
+        if ins.is_ip_rel_memory_operand() && ins.mnemonic() != Mnemonic::Lea {
+            let m = ins.ip_rel_memory_address();
+            if ins.op_count() > 0 && ins.op0_kind() == OpKind::Memory {
+                writes.push((fi, m));
+            } else {
+                reads.push((fi, m));
+            }
+        }
+        if matches!(ins.mnemonic(), Mnemonic::Cpuid | Mnemonic::Xgetbv) {
+            if let Some(f) = fi {
+                cpuid_fns.insert(f);
+            } else {
+                a.mechanisms.cpuid_functions += 1;
+            }
+        }
+        let miss = isa::missing(ins, flags);
+        if miss.is_empty() {
+            return;
+        }
+        if isa::is_tzcnt_on_non_bmi(ins, &miss, flags) {
+            a.tzcnt_on_non_bmi += 1;
+            return;
+        }
+        a.outside += 1;
+        let mut names: Vec<String> = miss.iter().map(|m| m.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        let key = names.join("+");
+        if !classes.contains_key(&key) {
+            let llvm: Vec<Option<&str>> = miss.iter().map(|m| m.llvm).collect();
+            let mut ll = llvm.clone();
+            ll.sort();
+            ll.dedup();
+            classes.insert(key.clone(), rules::classify(rules, &ll));
+        }
+        let mut need = need(ins, fi, &miss);
+        need.overlap = !aligned;
+        sites.push((
+            fi,
+            Site {
+                ip,
+                mnemonic: format!("{:?}", ins.mnemonic()).to_ascii_lowercase(),
+                key,
+                names,
+                need,
+            },
+        ));
+    });
     a.mechanisms.cpuid_functions += cpuid_fns.len();
-    if !impl_list.is_empty() {
-        a.mechanisms.ignored_address_takers =
-            impl_list.iter().map(|i| fs[*i].names[0].clone()).collect();
+    let mut unprovable = unprovable;
+    if let Some(t) = stray {
+        a.not_analysed.push(format!(
+            "code branches to {t:#x}, in an area not marked executable"
+        ));
+        refs = None;
+        unprovable = Some((
+            "not_fully_analysed",
+            "parts of this file could not be read, so no proof covers all of it",
+        ));
     }
 
-    // References from outside the code.
-    let mut ext = |x: u64| {
-        if let Some(f) = func_at(&fs, x) {
-            g.external.insert(f);
-        }
-    };
-    if e.entry != 0 {
-        ext(e.entry);
-    }
-    for x in &e.init_fini {
-        ext(*x);
-    }
-    let mut irelative: BTreeMap<usize, BTreeSet<&'static str>> = BTreeMap::new();
+    // Ifunc resolvers, and the CPU-feature symbols.
+    let mut resolvers: BTreeMap<usize, BTreeSet<&'static str>> = BTreeMap::new();
+    let resolver_at = |x: u64| func_at(&fs, x).filter(|f| fs[*f].start == x);
     let mut got_names: BTreeMap<u64, String> = BTreeMap::new();
     for r in &e.relocs {
         if e.is_irelative(r.typ) {
             a.mechanisms.irelative_relocations += 1;
-            if let Some(f) = func_at(&fs, r.addend as u64) {
-                irelative
+            if let Some(f) = resolver_at(r.addend as u64) {
+                resolvers
                     .entry(f)
                     .or_default()
                     .insert("IRELATIVE relocation");
             }
-        } else if e.is_relative(r.typ) {
-            ext(r.addend as u64);
         } else if e.is_symbol_address(r.typ) {
-            if let Some(s) = e.reloc_symbol(r) {
-                if s.defined && s.typ == elf::STT_FUNC {
-                    ext(s.value.wrapping_add(r.addend as u64));
-                }
-                if !s.name.is_empty() {
-                    got_names.insert(r.offset, s.name.clone());
-                }
+            if let Some(s) = e.reloc_symbol(r).filter(|s| !s.name.is_empty()) {
+                got_names.insert(r.offset, s.name.clone());
             }
         }
     }
-    // Pointers in data sections (also catches non-PIC tables without relocations).
-    let word = if e.bitness == 64 { 8 } else { 4 };
-    for s in &e.sections {
-        let data_like = matches!(
-            s.typ,
-            elf::SHT_PROGBITS
-                | elf::SHT_INIT_ARRAY
-                | elf::SHT_FINI_ARRAY
-                | elf::SHT_PREINIT_ARRAY
-                | 6
-        );
-        if !data_like || s.flags & elf::SHF_ALLOC == 0 || s.flags & elf::SHF_EXECINSTR != 0 {
-            continue;
-        }
-        if s.name.starts_with(".eh_frame")
-            || s.name == ".gcc_except_table"
-            || s.name == ".interp"
-            || s.name.starts_with(".note")
-        {
-            continue;
-        }
-        let d = e.data(b, s);
-        let skew = (word - (s.addr as usize % word)) % word;
-        let mut o = skew;
-        while o + word <= d.len() {
-            let v = if word == 8 {
-                u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
-            } else {
-                u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as u64
-            };
-            if v != 0 && in_exec(v) {
-                ext(v);
-            }
-            o += word;
-        }
-    }
+    let mut ifuncs = BTreeSet::new();
     for s in e.symtab.iter().chain(e.dynsym.iter()) {
         if s.defined && s.typ == elf::STT_GNU_IFUNC {
-            a.mechanisms.ifunc_symbols += 1;
-            if let Some(f) = func_at(&fs, s.value) {
-                irelative
+            ifuncs.insert(s.value);
+            if let Some(f) = resolver_at(s.value) {
+                resolvers
                     .entry(f)
                     .or_default()
                     .insert("STT_GNU_IFUNC symbol");
-            }
-        }
-        if s.exported() && (s.typ == elf::STT_FUNC || s.typ == elf::STT_GNU_IFUNC) {
-            if let Some(f) = func_at(&fs, s.value) {
-                g.exported.insert(f);
             }
         }
         if is_cpu_model_symbol(&s.name) && !a.mechanisms.cpu_feature_symbols.contains(&s.name) {
             a.mechanisms.cpu_feature_symbols.push(s.name.clone());
         }
     }
-    // The ifunc symbol of a dynsym is counted once even when also in symtab.
-    a.mechanisms.ifunc_symbols = {
-        let mut v: Vec<u64> = e
-            .symtab
-            .iter()
-            .chain(e.dynsym.iter())
-            .filter(|s| s.defined && s.typ == elf::STT_GNU_IFUNC)
-            .map(|s| s.value)
-            .collect();
-        v.sort();
-        v.dedup();
-        v.len()
-    };
+    a.mechanisms.ifunc_symbols = ifuncs.len();
     a.mechanisms.cpu_feature_symbols.sort();
-    g.resolvers = irelative.keys().copied().collect();
-    let guarded = guard::guarded(&g);
     let no_mechanism = a.mechanisms.none();
 
-    // Level 2 for what level 1 leaves open.
-    let level1 = |f: &Option<usize>| f.is_some_and(|f| guarded.contains_key(&f));
-    let needs: Vec<Need> = sites
-        .iter()
-        .filter(|(f, _)| !level1(f))
-        .map(|(_, s)| s.need)
-        .collect();
+    let needs: Vec<Need> = sites.iter().map(|(_, s)| s.need).collect();
     let proof = match refs {
-        Some(r) => level2::solve(r, e, b, &fs, &needs),
+        Some(r) => level2::solve(r, e, b, &fs, &needs, &resolvers.keys().copied().collect()),
         None => level2::Result2::default(),
     };
     let mut verdicts = proof.verdicts.into_iter();
@@ -734,14 +527,19 @@ pub fn analyze(
     // Group the sites per function, mnemonic, feature set and guard.
     let mut per_fn: BTreeMap<Option<usize>, BTreeMap<GroupKey, GroupAcc>> = BTreeMap::new();
     let mut findings: BTreeMap<FindingKey, (u64, u64)> = BTreeMap::new();
+    let unproven = |(code, text): (&'static str, &str)| {
+        Rc::new(Verdict::Unproven {
+            tested: Vec::new(),
+            reason: Reason {
+                code,
+                text: text.to_string(),
+            },
+        })
+    };
+    let fallback = unproven(unprovable.unwrap_or(("not_analysable", "no proof was made")));
     for (f, s) in sites {
-        let verdict = if level1(&f) {
-            None
-        } else {
-            verdicts.next().flatten()
-        };
+        let verdict = Some(verdicts.next().flatten().unwrap_or_else(|| fallback.clone()));
         let (state, code) = match verdict.as_deref() {
-            _ if level1(&f) => (GuardState::Guarded, ""),
             Some(Verdict::Guarded { .. }) => (GuardState::Guarded, ""),
             _ if no_mechanism => (GuardState::Unguarded, ""),
             Some(Verdict::Unproven { reason, .. }) => (GuardState::Unknown, reason.code),
@@ -775,16 +573,6 @@ pub fn analyze(
         }
     }
     for (f, groups) in per_fn {
-        let ifunc = f.and_then(|f| guarded.get(&f)).map(|ev| GuardEvidence {
-            kind: "ifunc",
-            resolver: Some(fname(ev.resolver)),
-            dispatched: Some(fname(ev.dispatched)),
-            via: irelative
-                .get(&ev.resolver)
-                .map(|s| s.iter().copied().collect())
-                .unwrap_or_default(),
-            ..Default::default()
-        });
         let mut fr = FunctionReport {
             name: f.and_then(|f| fs[f].names.first().cloned()),
             demangled: f.and_then(|f| fs[f].names.first().map(|n| demangle(n))),
@@ -833,21 +621,31 @@ pub fn analyze(
                     branches,
                     callers,
                     os_checked,
+                    ifunc,
                 }) => (
                     Some(GuardEvidence {
-                        kind: "cpuid_branch",
+                        kind: if ifunc.is_some() {
+                            "ifunc"
+                        } else {
+                            "cpuid_branch"
+                        },
+                        resolver: ifunc.map(|x| fname(x.0)),
+                        dispatched: ifunc.map(|x| fname(x.1)),
+                        via: ifunc
+                            .and_then(|x| resolvers.get(&x.0))
+                            .map(|s| s.iter().copied().collect())
+                            .unwrap_or_default(),
                         tests,
                         branches,
                         callers,
                         os_support_checked: os_checked,
-                        ..Default::default()
                     }),
                     None,
                 ),
                 Some(Verdict::Unproven { reason, .. }) if state == GuardState::Unknown => {
                     (None, Some(reason))
                 }
-                _ => (ifunc.clone(), None),
+                _ => (None, None),
             };
             fr.sites.push(SiteGroup {
                 mnemonic,

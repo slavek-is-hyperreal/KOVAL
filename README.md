@@ -178,7 +178,7 @@ koval job wait <job-id>
 | Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
 | Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
 | SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
-| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; `ifunc` resolvers, dispatch tables and some flags cannot be proven. Deployed |
+| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven. Deployed without proofs through `ifunc` resolvers, which are not deployed yet |
 | Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`). Deployed |
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |

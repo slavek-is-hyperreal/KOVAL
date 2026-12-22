@@ -3013,7 +3013,7 @@ fn main() {
         assert!(doc["guarded"][0]["instructions"].as_u64().unwrap() > 0, "{}", doc);
 
         // Not proven: KV-B0002 as before, and the message says which and why.
-        for (binary, want) in [(UNGUARDED, "UNGUARDED (no_guard"), (WRONG, "guard UNKNOWN (other_feature_tested"), (IFUNC_WRONG, "guard UNKNOWN (ifunc_condition_not_checked")] {
+        for (binary, want) in [(UNGUARDED, "UNGUARDED (no_guard"), (WRONG, "guard UNKNOWN (other_feature_tested"), (IFUNC_WRONG, "guard UNKNOWN (other_feature_tested")] {
             let (res, runs) = checked("", binary, Err("SWARog refused it"));
             let e = res.expect_err(want);
             assert!(e.starts_with("KV-B0002") && e.contains(want) && e.contains("SWARog refused it"), "{}", e);
