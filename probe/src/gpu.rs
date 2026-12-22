@@ -151,20 +151,7 @@ pub fn collect() -> GpuProfile {
     }
 
     if devices.is_empty() {
-        if let Ok(entries) = fs::read_dir("/sys/class/drm") {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("card") && !name.contains('-') {
-                    let pcie_info = read_pcie_info_from_drm_card(&name);
-                    devices.push(VulkanDeviceProfile {
-                        name: format!("DRM Graphics Device ({})", name),
-                        pcie_info,
-                        ..Default::default()
-                    });
-                    break;
-                }
-            }
-        }
+        devices = drm_devices("/sys/class/drm");
     }
 
     GpuProfile { devices }
@@ -193,22 +180,59 @@ fn find_pcie_info_for_device(vendor_id: u32, device_id: u32) -> Option<String> {
     None
 }
 
-fn read_pcie_info_from_drm_card(card_name: &str) -> Option<String> {
-    let device_dir = format!("/sys/class/drm/{}/device", card_name);
-    let path_width = format!("{}/current_link_width", device_dir);
-    let path_speed = format!("{}/current_link_speed", device_dir);
-
-    if Path::new(&path_width).exists() && Path::new(&path_speed).exists() {
-        if let (Ok(width), Ok(speed)) = (fs::read_to_string(path_width), fs::read_to_string(path_speed)) {
-            return Some(format!("PCIe Link: x{} @ {}", width.trim(), speed.trim()));
-        }
-    }
-    None
+/// Without Vulkan (the static probe binaries cannot load it): what the kernel says about every graphics card,
+/// that is the PCI ids, the driver and the PCIe link. Members only Vulkan knows stay unknown.
+fn drm_devices(drm: &str) -> Vec<VulkanDeviceProfile> {
+    let mut cards: Vec<(u32, String)> = fs::read_dir(drm)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            Some((name.strip_prefix("card")?.parse().ok()?, name))
+        })
+        .collect();
+    cards.sort_unstable();
+    cards
+        .into_iter()
+        .map(|(_, card)| {
+            let dir = format!("{drm}/{card}/device");
+            let read = |f: &str| fs::read_to_string(format!("{dir}/{f}")).ok().map(|s| s.trim().to_string());
+            let id = |f: &str| read(f).and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+            VulkanDeviceProfile {
+                name: format!("DRM Graphics Device ({card})"),
+                vendor_id: id("vendor"),
+                device_id: id("device"),
+                driver_name: fs::read_link(format!("{dir}/driver"))
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+                pcie_info: read("current_link_width")
+                    .zip(read("current_link_speed"))
+                    .map(|(w, s)| format!("PCIe Link: x{w} @ {s}")),
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drm_cards_carry_their_pci_ids() {
+        let root = std::env::temp_dir().join(format!("koval_drm_{}", std::process::id()));
+        for (card, vendor) in [("card1", "0x8086"), ("card0", "0x10de"), ("card0-HDMI-A-1", "x")] {
+            let d = root.join(card).join("device");
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("vendor"), format!("{vendor}\n")).unwrap();
+            fs::write(d.join("device"), "0x0152\n").unwrap();
+        }
+        let v = drm_devices(&root.to_string_lossy());
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(v.iter().map(|d| (d.vendor_id, d.device_id)).collect::<Vec<_>>(), [(0x10de, 0x152), (0x8086, 0x152)]);
+        assert!(drm_devices("/non/existing/drm").is_empty());
+    }
 
     #[test]
     fn test_collect_gpu_does_not_panic() {

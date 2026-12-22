@@ -1,89 +1,131 @@
 use std::fs;
-use std::thread;
-use schema::{CacheInfo, CpuProfile};
+use schema::{CacheInfo, CoreKind, CpuProfile};
 
-pub fn collect() -> CpuProfile {
-    let core_count = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
+const SYS_CPU: &str = "/sys/devices/system/cpu";
 
-    let flags = collect_cpu_flags();
-    let cache_topology = collect_cache_topology();
+fn read_khz_as_mhz(path: &str) -> Option<u64> {
+    let khz = fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()?;
+    (khz >= 1000).then_some(khz / 1000)
+}
 
-    let cache_line_size = read_cache_line_size("/sys/devices/system/cpu/cpu0/cache/index0/coherency_line_size");
-    let kernel_version = read_kernel_version("/proc/version");
-    let cpu_base_freq_mhz = read_cpu_base_freq(
-        "/sys/devices/system/cpu/cpu0/cpufreq/base_frequency",
-        "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq",
-    );
-    let cpu_max_freq_mhz = read_cpu_max_freq("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq");
+/// The CPU to measure on: the first of the allowed ones whose maximum frequency is within a tenth of the
+/// highest, so that a hybrid CPU is measured on a fast core. The first allowed CPU on an ordinary machine.
+pub fn measurement_cpu(allowed: &[usize]) -> usize {
+    let freq = |c: usize| read_khz_as_mhz(&format!("{SYS_CPU}/cpu{c}/cpufreq/cpuinfo_max_freq"));
+    let best = allowed.iter().filter_map(|&c| freq(c)).max();
+    allowed
+        .iter()
+        .find(|&&c| best.is_none_or(|b| freq(c).is_some_and(|f| f * 10 >= b * 9)))
+        .or(allowed.first())
+        .copied()
+        .unwrap_or(0)
+}
 
+/// Facts about `cpu`; the calling thread should already run on it (CPUID answers for the current CPU).
+/// `core_count` is read by the caller before it pins itself.
+pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let dir = format!("{SYS_CPU}/cpu{cpu}");
+    let caches = collect_caches(&format!("{dir}/cache"));
+    let cache_line_size = fs::read_to_string(format!("{dir}/cache/index0/coherency_line_size"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .or_else(|| caches.as_ref()?.iter().find_map(|c| c.line_size));
     CpuProfile {
-        flags,
-        cache_topology,
+        flags: parse_flags(&cpuinfo),
+        cache_topology: collect_cache_topology(&format!("{dir}/cache")),
         core_count,
         cache_line_size,
-        kernel_version,
-        cpu_base_freq_mhz,
-        cpu_max_freq_mhz,
-        caches: collect_caches(),
+        kernel_version: fs::read_to_string("/proc/version").ok().and_then(|s| kernel_release(&s)),
+        cpu_base_freq_mhz: read_khz_as_mhz(&format!("{dir}/cpufreq/base_frequency"))
+            .or_else(cpuid_base_mhz)
+            .or_else(|| brand_string().as_deref().and_then(mhz_in_brand)),
+        cpu_max_freq_mhz: read_khz_as_mhz(&format!("{dir}/cpufreq/cpuinfo_max_freq")),
+        caches,
     }
 }
 
-fn collect_cpu_flags() -> Vec<String> {
-    let mut flags = Vec::new();
-    if let Ok(content) = fs::read_to_string("/proc/cpuinfo") {
-        for line in content.lines() {
-            if line.starts_with("flags") || line.starts_with("Features") {
-                if let Some(pos) = line.find(':') {
-                    let parts = line[pos + 1..]
-                        .split_whitespace()
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>();
-                    flags = parts;
-                    break;
-                }
-            }
+fn parse_flags(cpuinfo: &str) -> Vec<String> {
+    cpuinfo
+        .lines()
+        .filter(|l| l.starts_with("flags") || l.starts_with("Features"))
+        .find_map(|l| l.split_once(':'))
+        .map(|(_, v)| v.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// `Linux version 6.1.0-18-686 (builder@host) (gcc ...) #1` -> `Linux version 6.1.0-18-686`: the rest names
+/// whoever built the kernel and their machine.
+fn kernel_release(proc_version: &str) -> Option<String> {
+    let words: Vec<&str> = proc_version.split_whitespace().take(3).collect();
+    (words.len() == 3).then(|| words.join(" "))
+}
+
+/// Name of the processor, for telling machines apart: the CPUID brand string, else what the kernel says.
+pub fn model_name() -> Option<String> {
+    if let Some(b) = brand_string() {
+        return Some(b);
+    }
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let field = |name: &str| {
+        cpuinfo.lines().filter(|l| l.starts_with(name)).find_map(|l| l.split_once(':')).map(|(_, v)| v.trim().to_string())
+    };
+    field("model name").or_else(|| {
+        let parts: Vec<String> = ["CPU implementer", "CPU part", "CPU revision"].iter().filter_map(|n| field(n)).collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    })
+}
+
+/// Frequency named in an Intel brand string (`... CPU @ 3.10GHz`, `... processor 900MHz`): the base frequency.
+fn mhz_in_brand(brand: &str) -> Option<u64> {
+    brand.split_whitespace().rev().find_map(|w| {
+        let (num, mul) = w.strip_suffix("GHz").map(|n| (n, 1000.0)).or_else(|| w.strip_suffix("MHz").map(|n| (n, 1.0)))?;
+        let mhz = num.parse::<f64>().ok()? * mul;
+        (100.0..20_000.0).contains(&mhz).then(|| mhz.round() as u64)
+    })
+}
+
+/// CPUs that differ in cache sizes or maximum frequency. Empty when all are alike or sysfs cannot tell.
+pub fn core_kinds(allowed: &[usize]) -> Vec<CoreKind> {
+    let mut kinds: Vec<CoreKind> = Vec::new();
+    for c in allowed {
+        let caches = read_sysfs_caches(&format!("{SYS_CPU}/cpu{c}/cache"));
+        let size = |level| caches.iter().find(|x| x.level == level && x.kind != "instruction").map(|x| x.size_bytes);
+        let k = CoreKind {
+            cpus: 1,
+            l1d_bytes: size(1),
+            l2_bytes: size(2),
+            // Favoured cores differ by little: round to 500 MHz steps.
+            max_freq_mhz: read_khz_as_mhz(&format!("{SYS_CPU}/cpu{c}/cpufreq/cpuinfo_max_freq"))
+                .map(|f| (f + 250) / 500 * 500),
+        };
+        match kinds.iter_mut().find(|o| (o.l1d_bytes, o.l2_bytes, o.max_freq_mhz) == (k.l1d_bytes, k.l2_bytes, k.max_freq_mhz)) {
+            Some(o) => o.cpus += 1,
+            None => kinds.push(k),
         }
     }
-    flags
+    if kinds.len() > 1 { kinds } else { Vec::new() }
 }
 
-fn collect_cache_topology() -> String {
+fn collect_cache_topology(cache_dir: &str) -> String {
     let mut topology = Vec::new();
-    for index in 0..4 {
-        let cache_dir = format!("/sys/devices/system/cpu/cpu0/cache/index{}", index);
-        let level_path = format!("{}/level", cache_dir);
-        let type_path = format!("{}/type", cache_dir);
-        let size_path = format!("{}/size", cache_dir);
-
-        if let (Ok(level), Ok(ty), Ok(size)) = (
-            fs::read_to_string(level_path),
-            fs::read_to_string(type_path),
-            fs::read_to_string(size_path),
-        ) {
-            let level = level.trim();
-            let ty = ty.trim();
-            let size = size.trim();
-            let ty_short = match ty {
+    for index in 0..8 {
+        let rd = |f: &str| fs::read_to_string(format!("{cache_dir}/index{index}/{f}")).ok();
+        if let (Some(level), Some(ty), Some(size)) = (rd("level"), rd("type"), rd("size")) {
+            let ty_short = match ty.trim() {
                 "Data" => "d",
                 "Instruction" => "i",
                 _ => "",
             };
-            topology.push(format!("L{}{}:{}", level, ty_short, size));
+            topology.push(format!("L{}{}:{}", level.trim(), ty_short, size.trim()));
         }
     }
-
-    if topology.is_empty() {
-        "Unknown".to_string()
-    } else {
-        topology.join(", ")
-    }
+    if topology.is_empty() { "Unknown".to_string() } else { topology.join(", ") }
 }
 
-/// Structured caches of CPU 0: sysfs first, CPUID (x86) when sysfs has none.
-fn collect_caches() -> Option<Vec<CacheInfo>> {
-    let v = read_sysfs_caches("/sys/devices/system/cpu/cpu0/cache");
+/// Structured caches: sysfs first, CPUID (x86) when sysfs has none.
+fn collect_caches(sysfs_dir: &str) -> Option<Vec<CacheInfo>> {
+    let v = read_sysfs_caches(sysfs_dir);
     if !v.is_empty() {
         return Some(v);
     }
@@ -163,71 +205,135 @@ fn decode_cpuid_cache(eax: u32, ebx: u32, ecx: u32) -> Option<CacheInfo> {
     })
 }
 
+/// L1 data cache named by a one-byte descriptor of CPUID leaf 2 (Intel SDM, "Encoding of CPUID Leaf 2
+/// Descriptors"): (KiB, ways, line). Only the L1 data descriptors; L2 is read from leaf 0x80000006.
+fn leaf2_l1d(descriptor: u8) -> Option<(u64, u32, u64)> {
+    match descriptor {
+        0x0a => Some((8, 2, 32)),
+        0x0c => Some((16, 4, 32)),
+        0x0d => Some((16, 4, 64)),
+        0x0e => Some((24, 6, 64)),
+        0x2c => Some((32, 8, 64)),
+        0x60 => Some((16, 8, 64)),
+        0x66 => Some((8, 4, 64)),
+        0x67 => Some((16, 4, 64)),
+        0x68 => Some((32, 4, 64)),
+        _ => None,
+    }
+}
+
+fn simple_cache(level: u8, kind: &str, kib: u64, ways: Option<u32>, line: u64) -> Option<CacheInfo> {
+    (kib > 0).then(|| CacheInfo {
+        level,
+        kind: kind.to_string(),
+        size_bytes: kib * 1024,
+        line_size: (line > 0).then_some(line),
+        associativity: ways,
+        shared_cpus: None,
+    })
+}
+
+/// Caches from the older leaves, for CPUs without leaf 4 / 0x8000001D. `leaf2` are the registers of leaf 2
+/// (Intel), `l1` is ECX of 0x80000005 (AMD), `l2` and `l3` ECX and EDX of 0x80000006.
+fn decode_old_caches(amd: bool, leaf2: [u32; 4], l1: u32, l2: u32, l3: u32) -> Vec<CacheInfo> {
+    let l1d = if amd {
+        let ways = Some((l1 >> 16) & 0xff).filter(|&w| w != 0 && w != 0xff);
+        simple_cache(1, "data", (l1 >> 24) as u64, ways, (l1 & 0xff) as u64)
+    } else {
+        leaf2
+            .iter()
+            .enumerate()
+            // A register with the top bit set holds nothing; the low byte of EAX is a count.
+            .filter(|(_, reg)| **reg & 0x8000_0000 == 0)
+            .flat_map(|(i, reg)| reg.to_le_bytes().into_iter().skip((i == 0) as usize))
+            .find_map(leaf2_l1d)
+            .and_then(|(kib, ways, line)| simple_cache(1, "data", kib, Some(ways), line))
+    };
+    let l2 = simple_cache(2, "unified", (l2 >> 16) as u64, None, (l2 & 0xff) as u64);
+    let l3 = if amd { simple_cache(3, "unified", (l3 >> 18) as u64 * 512, None, (l3 & 0xff) as u64) } else { None };
+    [l1d, l2, l3].into_iter().flatten().collect()
+}
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[allow(unused_unsafe)] // `__cpuid_count` is a safe function since newer Rust versions, unsafe before
-fn cpuid_caches() -> Vec<CacheInfo> {
+fn cpuid(leaf: u32, sub: u32) -> [u32; 4] {
     #[cfg(target_arch = "x86")]
-    use std::arch::x86::__cpuid_count as cpuid;
+    use std::arch::x86::__cpuid_count;
     #[cfg(target_arch = "x86_64")]
-    use std::arch::x86_64::__cpuid_count as cpuid;
+    use std::arch::x86_64::__cpuid_count;
     // SAFETY: CPUID exists on every x86 CPU Koval runs on (Pentium and later).
-    let (max, vendor) = unsafe {
-        let r = cpuid(0, 0);
-        (r.eax, [r.ebx, r.edx, r.ecx])
-    };
+    let r = unsafe { __cpuid_count(leaf, sub) };
+    [r.eax, r.ebx, r.ecx, r.edx]
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn cpuid(_: u32, _: u32) -> [u32; 4] {
+    [0; 4]
+}
+
+fn cpuid_caches() -> Vec<CacheInfo> {
+    let [max, b, c, d] = cpuid(0, 0);
+    if max == 0 {
+        return Vec::new();
+    }
+    let vendor = [b, d, c];
     let amd = vendor == [u32::from_le_bytes(*b"Auth"), u32::from_le_bytes(*b"enti"), u32::from_le_bytes(*b"cAMD")];
     let intel = vendor == [u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ineI"), u32::from_le_bytes(*b"ntel")];
+    let extended = cpuid(0x8000_0000, 0)[0];
     let leaf = if intel && max >= 4 {
-        4
-    } else if amd && unsafe { cpuid(0x8000_0000, 0).eax } >= 0x8000_001d {
-        0x8000_001d
+        Some(4)
+    } else if amd && extended >= 0x8000_001d {
+        Some(0x8000_001d)
     } else {
-        return Vec::new();
+        None
     };
     let mut out = Vec::new();
-    for sub in 0..16 {
-        let r = unsafe { cpuid(leaf, sub) };
-        match decode_cpuid_cache(r.eax, r.ebx, r.ecx) {
-            Some(c) => out.push(c),
-            None => break,
+    if let Some(leaf) = leaf {
+        for sub in 0..16 {
+            let [a, b, c, _] = cpuid(leaf, sub);
+            match decode_cpuid_cache(a, b, c) {
+                Some(c) => out.push(c),
+                None => break,
+            }
         }
+    }
+    if out.is_empty() && (amd || intel) {
+        let ext = |l: u32| if extended >= l { cpuid(l, 0) } else { [0; 4] };
+        let leaf2 = if intel && max >= 2 { cpuid(2, 0) } else { [0; 4] };
+        let six = ext(0x8000_0006);
+        out = decode_old_caches(amd, leaf2, ext(0x8000_0005)[2], six[2], six[3]);
+    }
+    // CPUID gives the largest number of IDs that could share; a machine has no more than it has CPUs.
+    // SAFETY: a plain query.
+    let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as u32;
+    for c in &mut out {
+        c.shared_cpus = c.shared_cpus.map(|n| n.min(online));
     }
     out
 }
 
-#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-fn cpuid_caches() -> Vec<CacheInfo> {
-    Vec::new()
-}
-
-fn read_cache_line_size(path: &str) -> Option<u64> {
-    let content = fs::read_to_string(path).ok()?;
-    content.trim().parse::<u64>().ok()
-}
-
-fn read_kernel_version(path: &str) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-    content.lines().next().map(|line| line.trim().to_string())
-}
-
-fn read_cpu_base_freq(base_path: &str, fallback_path: &str) -> Option<u64> {
-    if let Ok(content) = fs::read_to_string(base_path) {
-        if let Ok(khz) = content.trim().parse::<u64>() {
-            return Some(khz / 1000);
-        }
+/// Base frequency of leaf 0x16 (Intel since Skylake).
+fn cpuid_base_mhz() -> Option<u64> {
+    if cpuid(0, 0)[0] < 0x16 {
+        return None;
     }
-    if let Ok(content) = fs::read_to_string(fallback_path) {
-        if let Ok(khz) = content.trim().parse::<u64>() {
-            return Some(khz / 1000);
-        }
-    }
-    None
+    let mhz = (cpuid(0x16, 0)[0] & 0xffff) as u64;
+    (mhz > 0).then_some(mhz)
 }
 
-fn read_cpu_max_freq(path: &str) -> Option<u64> {
-    let content = fs::read_to_string(path).ok()?;
-    let khz = content.trim().parse::<u64>().ok()?;
-    Some(khz / 1000)
+fn brand_string() -> Option<String> {
+    if cpuid(0x8000_0000, 0)[0] < 0x8000_0004 {
+        return None;
+    }
+    let bytes: Vec<u8> = (0x8000_0002..=0x8000_0004).flat_map(|l| cpuid(l, 0)).flat_map(u32::to_le_bytes).collect();
+    let s = String::from_utf8_lossy(&bytes).replace('\0', " ");
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!s.is_empty()).then_some(s)
+}
+
+/// `true` when the CPU says it runs under a hypervisor; `None` where it cannot be asked.
+pub fn virtualized() -> Option<bool> {
+    (cpuid(0, 0)[0] >= 1).then(|| cpuid(1, 0)[2] & (1 << 31) != 0)
 }
 
 #[cfg(test)]
@@ -235,69 +341,41 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn write_temp_file(name: &str, content: &str) -> String {
-        let temp_dir = std::env::temp_dir().join("koval_tests");
-        let _ = fs::create_dir_all(&temp_dir);
-        let file_path = temp_dir.join(name);
-        fs::write(&file_path, content).unwrap();
-        file_path.to_string_lossy().to_string()
+    #[test]
+    fn kernel_version_keeps_the_release_only() {
+        assert_eq!(
+            kernel_release("Linux version 5.15.0-72-generic (someone@somehost) (gcc 11) #79 SMP\n"),
+            Some("Linux version 5.15.0-72-generic".to_string())
+        );
+        assert_eq!(kernel_release(""), None);
     }
 
     #[test]
-    fn test_read_cache_line_size() {
-        // Valid
-        let path = write_temp_file("coherency_line_size_valid", "64\n");
-        assert_eq!(read_cache_line_size(&path), Some(64));
-
-        // Invalid
-        let path_invalid = write_temp_file("coherency_line_size_invalid", "abc\n");
-        assert_eq!(read_cache_line_size(&path_invalid), None);
-
-        // Missing
-        assert_eq!(read_cache_line_size("/non/existing/path/cache_line"), None);
+    fn flags_of_x86_and_arm() {
+        assert_eq!(parse_flags("processor : 0\nflags : sse sse2\nflags : avx\n"), ["sse", "sse2"]);
+        assert_eq!(parse_flags("Features\t: half thumb\n"), ["half", "thumb"]);
+        assert!(parse_flags("").is_empty());
     }
 
     #[test]
-    fn test_read_kernel_version() {
-        // Valid
-        let path = write_temp_file("version_valid", "Linux version 5.15.0-72-generic (buildd@boszo) (gcc version 11.3.0) #79-Ubuntu SMP \nAnother line");
-        assert_eq!(read_kernel_version(&path), Some("Linux version 5.15.0-72-generic (buildd@boszo) (gcc version 11.3.0) #79-Ubuntu SMP".to_string()));
-
-        // Missing
-        assert_eq!(read_kernel_version("/non/existing/path/version"), None);
+    fn brand_string_frequencies() {
+        assert_eq!(mhz_in_brand("Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz"), Some(3100));
+        assert_eq!(mhz_in_brand("Intel(R) Celeron(R) M processor 900MHz"), Some(900));
+        assert_eq!(mhz_in_brand("AMD EPYC 9354P 32-Core Processor"), None);
     }
 
+    /// Registers as a Celeron M (Dothan) gives them: leaf 2 names a 32 KiB L1 data cache (0x2c).
     #[test]
-    fn test_read_cpu_base_freq() {
-        let path_base = write_temp_file("base_freq", "2400000\n");
-        let path_fallback = write_temp_file("min_freq", "1000000\n");
-
-        // Both present: uses base
-        assert_eq!(read_cpu_base_freq(&path_base, &path_fallback), Some(2400));
-
-        // Base missing, fallback present: uses fallback
-        assert_eq!(read_cpu_base_freq("/non/existing/base", &path_fallback), Some(1000));
-
-        // Base invalid, fallback present: uses fallback
-        let path_invalid_base = write_temp_file("invalid_base_freq", "invalid\n");
-        assert_eq!(read_cpu_base_freq(&path_invalid_base, &path_fallback), Some(1000));
-
-        // Both missing
-        assert_eq!(read_cpu_base_freq("/non/existing/base", "/non/existing/min"), None);
-    }
-
-    #[test]
-    fn test_read_cpu_max_freq() {
-        // Valid
-        let path = write_temp_file("max_freq_valid", "4200000\n");
-        assert_eq!(read_cpu_max_freq(&path), Some(4200));
-
-        // Invalid
-        let path_invalid = write_temp_file("max_freq_invalid", "xyz\n");
-        assert_eq!(read_cpu_max_freq(&path_invalid), None);
-
-        // Missing
-        assert_eq!(read_cpu_max_freq("/non/existing/path/max_freq"), None);
+    fn old_leaves_of_intel_and_amd() {
+        let v = decode_old_caches(false, [0x02b3_b001, 0x0000_00f0, 0, 0x2c04_307d], 0, 0x0200_8040, 0);
+        assert_eq!((v[0].level, v[0].size_bytes, v[0].line_size), (1, 32 << 10, Some(64)));
+        assert_eq!((v[1].level, v[1].size_bytes, v[1].line_size), (2, 512 << 10, Some(64)));
+        assert_eq!(v.len(), 2);
+        // AMD K8: L1d 64 KiB 2-way, L2 1 MiB, no L3.
+        let v = decode_old_caches(true, [0; 4], 0x4002_0140, 0x0400_8140, 0);
+        assert_eq!((v[0].size_bytes, v[0].associativity), (64 << 10, Some(2)));
+        assert_eq!(v[1].size_bytes, 1 << 20);
+        assert!(decode_old_caches(false, [0x8000_0000; 4], 0, 0, 0).is_empty());
     }
 
     fn fixture(name: &str, caches: &[(&str, &str, &str, &str, &str, &str)]) -> String {

@@ -1,13 +1,10 @@
 use std::fs;
 use std::hint::black_box;
 use std::time::Instant;
-use schema::{CacheInfo, MemoryProfile};
+use schema::CacheInfo;
 
-/// Loads per round; the fastest of [`ROUNDS`] counts, because every disturbance only adds time.
+/// Loads per round. The fastest round counts, because every disturbance only adds time.
 const STEPS: usize = 200_000;
-const ROUNDS: usize = 5;
-/// One load per cache line: with neighbours in the same line most loads would hit L1.
-const NODE_BYTES: usize = 64;
 
 /// Bytes to walk so that the loads are answered by the named level; `None`: the level is missing or unknown.
 #[derive(Debug, PartialEq, Default)]
@@ -38,81 +35,31 @@ fn working_sets(caches: &[CacheInfo], available_bytes: u64) -> WorkingSets {
     }
 }
 
-pub fn collect(caches: &[CacheInfo]) -> MemoryProfile {
-    let (total_bytes, available_bytes) = collect_ram_sizes();
-    let bandwidth_mbs = measure_ram_bandwidth();
+/// (`MemTotal`, memory a new program may take) in bytes; 0 when unknown. The second is `MemAvailable`
+/// (before Linux 3.14: free plus page cache), and never more than a container's limit leaves.
+pub fn ram_sizes() -> (u64, u64) {
+    let (total, available) = parse_meminfo(&fs::read_to_string("/proc/meminfo").unwrap_or_default());
+    (total, crate::sys::cgroup_free_bytes().map_or(available, |c| c.min(available)))
+}
 
+fn parse_meminfo(content: &str) -> (u64, u64) {
+    let field = |name: &str| {
+        content
+            .lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+            .map(|kib| kib * 1024)
+    };
+    let available = field("MemAvailable")
+        .or_else(|| Some(field("MemFree")? + field("Cached").unwrap_or(0)))
+        .unwrap_or(0);
+    (field("MemTotal").unwrap_or(0), available)
+}
+
+/// The four latencies, in the order L1, L2, L3, RAM.
+pub fn latencies(caches: &[CacheInfo], available_bytes: u64, line: usize, rounds: usize, stop: &dyn Fn() -> bool) -> [Option<f64>; 4] {
     let w = working_sets(caches, available_bytes);
-    let latency_ns_l1 = w.l1.and_then(|b| measure_latency_ns(b, STEPS));
-    let latency_ns_l2 = w.l2.and_then(|b| measure_latency_ns(b, STEPS));
-    let latency_ns_l3 = w.l3.and_then(|b| measure_latency_ns(b, STEPS));
-    let latency_ns_ram = w.ram.and_then(|b| measure_latency_ns(b, STEPS));
-
-    MemoryProfile {
-        total_bytes,
-        available_bytes,
-        bandwidth_mbs,
-        latency_ns_l1,
-        latency_ns_l2,
-        latency_ns_l3,
-        latency_ns_ram,
-    }
-}
-
-fn collect_ram_sizes() -> (u64, u64) {
-    let mut total = 0;
-    let mut available = 0;
-
-    if let Ok(content) = fs::read_to_string("/proc/meminfo") {
-        for line in content.lines() {
-            if line.starts_with("MemTotal:") {
-                total = parse_meminfo_line(line);
-            } else if line.starts_with("MemAvailable:") {
-                available = parse_meminfo_line(line);
-            }
-        }
-    }
-
-    (total, available)
-}
-
-fn parse_meminfo_line(line: &str) -> u64 {
-    // Format: "MemTotal:       32800364 kB"
-    let parts = line.split_whitespace().collect::<Vec<_>>();
-    if parts.len() >= 2 {
-        if let Ok(kb) = parts[1].parse::<u64>() {
-            return kb * 1024; // convert to bytes
-        }
-    }
-    0
-}
-
-fn measure_ram_bandwidth() -> f64 {
-    // Benchmark memory copy: allocate 32MB (4,194,304 of u64s)
-    let size = 4 * 1024 * 1024;
-    let src = vec![1u64; size];
-    let mut dest = vec![0u64; size];
-
-    let start = Instant::now();
-    let iterations = 50;
-
-    for _ in 0..iterations {
-        // Copy using std::hint::black_box to prevent compiler optimization
-        let s = black_box(&src[..]);
-        let d = black_box(&mut dest[..]);
-        d.copy_from_slice(s);
-    }
-
-    let elapsed = start.elapsed().as_secs_f64();
-    if elapsed == 0.0 {
-        return 0.0;
-    }
-
-    // Total bytes transferred: read 32MB + write 32MB = 64MB per iteration
-    let bytes_transferred = (size * 8 * 2 * iterations) as f64;
-    let mb_transferred = bytes_transferred / (1024.0 * 1024.0);
-
-    mb_transferred / elapsed
+    [w.l1, w.l2, w.l3, w.ram].map(|set| set.filter(|_| !stop()).and_then(|b| measure_latency_ns(b, line, STEPS, rounds)))
 }
 
 pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
@@ -128,26 +75,13 @@ pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
     // Create indices 1..n
     let mut indices: Vec<usize> = (1..n).collect();
 
-    // Shuffle indices using a simple LCG-based random generator
-    struct SimpleRng {
-        state: u64,
-    }
-    impl SimpleRng {
-        fn next_u64(&mut self) -> u64 {
-            self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            self.state
-        }
-        fn gen_range(&mut self, limit: usize) -> usize {
-            if limit == 0 {
-                return 0;
-            }
-            (self.next_u64() as usize) % limit
-        }
-    }
-
-    let mut rng = SimpleRng { state: 0x517cc1b727220a95u64 };
+    // Shuffle with xorshift64*; the upper bits are the good ones, on 32-bit targets too.
+    let mut state = 0x517c_c1b7_2722_0a95u64;
     for i in (1..indices.len()).rev() {
-        let j = rng.gen_range(i + 1);
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let j = ((state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % (i as u64 + 1)) as usize;
         indices.swap(i, j);
     }
 
@@ -161,17 +95,23 @@ pub fn build_pointer_chase_chain(buf: &mut [usize]) -> usize {
     n
 }
 
-/// Time of one dependent load while walking `working_set_bytes` in random order (mean of the fastest round).
-pub fn measure_latency_ns(working_set_bytes: usize, steps: usize) -> Option<f64> {
-    let nodes = working_set_bytes / NODE_BYTES;
-    if nodes == 0 || steps == 0 {
+/// Time of one dependent load while walking `working_set_bytes` in random order, one load per cache line
+/// (mean of the fastest round). `None` when the buffer cannot be had.
+pub fn measure_latency_ns(working_set_bytes: usize, line: usize, steps: usize, rounds: usize) -> Option<f64> {
+    let line = if (16..=512).contains(&line) { line } else { 64 };
+    let nodes = working_set_bytes / line;
+    if nodes == 0 || steps == 0 || rounds == 0 {
         return None;
     }
-    let mut order = vec![0; nodes];
+    // The chain of nodes, spread out to one per cache line. A large one may not fit: that is not a crash.
+    let stride = line / std::mem::size_of::<usize>();
+    let mut buf: Vec<usize> = Vec::new();
+    buf.try_reserve_exact(nodes * stride).ok()?;
+    buf.resize(nodes * stride, 0);
+    let mut order = Vec::new();
+    order.try_reserve_exact(nodes).ok()?;
+    order.resize(nodes, 0);
     build_pointer_chase_chain(&mut order);
-    // The chain of nodes, spread out to one per cache line.
-    let stride = NODE_BYTES / std::mem::size_of::<usize>();
-    let mut buf = vec![0usize; nodes * stride];
     for (node, next) in order.iter().enumerate() {
         buf[node * stride] = next * stride;
     }
@@ -183,7 +123,7 @@ pub fn measure_latency_ns(working_set_bytes: usize, steps: usize) -> Option<f64>
         curr = black_box(buf[curr]);
     }
     let mut best = f64::INFINITY;
-    for _ in 0..ROUNDS {
+    for _ in 0..rounds {
         let start = Instant::now();
         for _ in 0..steps {
             curr = buf[curr]; // each load needs the one before; black_box here would add a store to memory
@@ -197,6 +137,13 @@ pub fn measure_latency_ns(working_set_bytes: usize, steps: usize) -> Option<f64>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meminfo_of_new_and_old_kernels() {
+        assert_eq!(parse_meminfo("MemTotal:  1000 kB\nMemFree: 100 kB\nMemAvailable:  600 kB\n"), (1_024_000, 614_400));
+        assert_eq!(parse_meminfo("MemTotal:  1000 kB\nMemFree: 100 kB\nCached: 200 kB\n"), (1_024_000, 307_200));
+        assert_eq!(parse_meminfo(""), (0, 0));
+    }
 
     #[test]
     fn test_build_pointer_chase_chain_length_8() {
@@ -226,7 +173,7 @@ mod tests {
 
     #[test]
     fn test_measure_latency_ns_sanity() {
-        let latency = measure_latency_ns(4096, 10);
+        let latency = measure_latency_ns(4096, 64, 10, 2);
         assert!(latency.is_some());
         let val = latency.unwrap();
         assert!(val > 0.0, "Latency must be positive");
@@ -235,8 +182,8 @@ mod tests {
 
     #[test]
     fn test_measure_latency_ns_edge_case() {
-        assert_eq!(measure_latency_ns(8, 1), None);
-        assert_eq!(measure_latency_ns(4096, 0), None);
+        assert_eq!(measure_latency_ns(8, 64, 1, 1), None);
+        assert_eq!(measure_latency_ns(4096, 64, 0, 1), None);
     }
 
     fn cache(level: u8, kind: &str, size_bytes: u64) -> CacheInfo {
