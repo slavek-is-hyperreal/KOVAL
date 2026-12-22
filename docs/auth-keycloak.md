@@ -2,7 +2,8 @@
 
 Status: server verifier, CLI device flow, service accounts, break-glass,
 issuer discovery and the Keycloak deployment files are implemented (2026-12).
-**Planned, not implemented:** the SSE log stream (the panel exists: `panel.md`), Google
+The panel (`panel.md`) and the live log stream (`api.md`) exist.
+**Planned, not implemented:** Google
 login (needs an operator-registered OAuth client and a public hostname), a
 production-grade Keycloak setup (the shipped deployment uses `start-dev`),
 and ML-DSA token signatures (Keycloak does not offer them yet). Owner decision

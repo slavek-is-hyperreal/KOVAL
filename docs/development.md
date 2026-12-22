@@ -15,6 +15,7 @@ Koval is structured as a multi-package Cargo workspace. Here are the core develo
 * **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
 * **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
 * **cli** (`cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
+* **provenance**, **panel**, **doctor**, **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
 
 ---
 
@@ -44,10 +45,18 @@ KOVAL_SANDBOX="host-unsafe-dev" \
 cargo run -p server
 ```
 
-Build-related settings:
+Server settings:
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `KOVAL_DB` | `koval.db` | SQLite database. |
+| `KOVAL_ARTIFACTS_DIR` | `artifacts` | Artifacts, job logs, provenance bundles. |
+| `KOVAL_PORT` | `8080` | Listen port. |
+| `KOVAL_QUEUE_CAPACITY` | `10` | Jobs that may wait; more are refused with 503. |
+| `KOVAL_RATE_LIMIT` | `20` | Requests per token per 60 s ([api.md](api.md#rate-limiting)). |
+| `KOVAL_ADMIN_TOKEN` | unset | Value of the first admin token (see below). |
+| `KOVAL_BCRYPT_COST` | `12` | bcrypt cost, used only for tokens in the old format. |
+| `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
 | `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
@@ -86,7 +95,7 @@ Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an ac
 - If `KOVAL_ADMIN_TOKEN` is set (at least 16 characters), that value is stored (hashed) as the admin token. It is never printed.
 - Otherwise a random token is generated and written once to `admin_token` in the database directory (mode 0600). The startup log prints only the file path, never the token. Read it, store it safely, then delete the file.
 
-There is no fixed or default token value. The value `<admin-token>` that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
+There is no fixed or default token value. The fixed value that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
 
 ---
 
@@ -216,28 +225,7 @@ koval config set-token <admin-token>
 koval config show
 ```
 
-### Supported Subcommand Reference
-
-* **config**: Settings administration.
-  * `set-server <url>` — Save the target Koval server base URL.
-  * `set-token <token>` — Save the Bearer authentication token.
-  * `show` — Display current configuration paths and server settings.
-* **token**: Administrative token credentials. *Note: Requires default admin privileges.*
-  * `create --name <name>` — Create a new developer Bearer token.
-  * `list` — List all registered active tokens.
-  * `delete <id>` — Revoke and deactivate a token by ID.
-* **job**: Tracking and histories.
-  * `list` — List the last 50 jobs of the authenticated principal.
-  * `status <job_id>` — Inspect the detailed raw JSON status payload for a specific job.
-  * `wait <job_id> [--timeout <s>] [--interval <s>]` — Wait until the job finishes.
-* **webhook**: Integration notifications.
-  * `create --url <url> --secret <secret>` — Register a new webhook target endpoint with HMAC signing secret.
-  * `list` — List registered webhooks for the active token.
-  * `delete <id>` — Revoke and deactivate a webhook endpoint by ID.
-* **pgo**: Profile-Guided Optimization workflow.
-  * `instrument <project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` — Submit a PGO instrumentation build job.
-  * `upload <instrument_job_id> <profiles_dir>` — Upload raw `.profraw` profiling traces and trigger optimized recompilation.
-* **login**, **logout**, **schema**, **explain**, **version**, **plan** (dry run of a build): see [cli.md](cli.md).
+The full command list is in [cli.md](cli.md#10-complete-command-reference-table).
 
 ## 6. Adding a New Cross-Compilation Target
 

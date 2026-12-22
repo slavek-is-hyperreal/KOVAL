@@ -1,7 +1,7 @@
 # Build provenance and signatures
 
-Status (2026-12-19, branch `pq-provenance`): the first slice is implemented.
-Every finished build gets a signed statement, an entry in Koval's own
+Status (2026-12-22): the first slice is implemented and deployed.
+On a server with signing keys every finished build gets a signed statement, an entry in Koval's own
 transparency log and a detached bundle next to the artifact;
 `koval verify` checks it. What is not done yet is listed under
 [Deferred](#deferred).

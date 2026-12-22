@@ -1,12 +1,15 @@
 # Continuous integration
 
-GitHub Actions workflows live in `.github/workflows/`. All run on push to `dev` and on pull requests to `main`, use `permissions: contents: read`, need no secrets, and pin every third-party action by full commit SHA (the version is in a trailing comment). Downloaded tools (LLVM tarballs, gitleaks) are verified against a pinned sha256.
+GitHub Actions workflows live in `.github/workflows/`. All except `promote` run on push to `dev` and `test` and on pull requests to `main` (`cacheparams` and `doctor-action` on pull requests only when their paths change), use `permissions: contents: read` and need no secrets. All pin every third-party action by full commit SHA (the version is in a trailing comment). Downloaded tools (LLVM tarballs, gitleaks) are verified against a pinned sha256.
 
 | Workflow | Jobs | What it does |
 |---|---|---|
 | `rust.yml` | `fmt`, `clippy-test` | `cargo fmt --all --check` (non-blocking, see below); `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`. Firecracker and network tests skip unless `KOVAL_TEST_FC` / `KOVAL_TEST_NETWORK` are set. |
 | `swarog.yml` | `plugin` (LLVM 18, 19, 23) | Builds the SWARog plugin and runs `ctest` without Intel SDE (SDE-dependent checks skip). 18: Ubuntu 24.04 packages (18.1.3). 19.1.7 and 23.1.8: official release tarballs, sha256 pinned in the matrix. |
 | `supply-chain.yml` | `cargo-deny`, `local-paths`, `secrets` | cargo-deny (`deny.toml`: advisories, licenses, bans, sources); `scripts/check-local-paths.sh` rejects machine-specific paths in tracked files (placeholders such as `/home/developer/` are allowed); gitleaks over the full history. |
+| `cacheparams.yml` | `conformance` | `cacheparams/test.sh`: the CPC-1 matrix (gcc, clang, C, C++17, Rust). |
+| `doctor-action.yml` | `action` | Builds `swarog doctor` and runs `action/doctor` on a guarded and an unguarded test program. |
+| `promote.yml` | `promote` | After a push to `test`: moves `main` to the commit when every required workflow passed ([branches-and-releases.md](branches-and-releases.md)). Has `contents: write`. |
 | `docs.yml` | `links` | `scripts/check-md-links.py`: offline check of relative Markdown links. |
 | `kvm-probe.yml` | `probe` | Reports in the job summary whether `/dev/kvm` exists on the hosted runner. No Firecracker tests run. |
 
@@ -30,9 +33,7 @@ cargo deny check          # needs cargo-deny
 
 ## Recommended branch protection for `main`
 
-- Changes only through pull requests; no direct pushes, including by admins.
-- Required status checks (must pass, branch up to date): `clippy-test`, `plugin (18)`, `plugin (19)`, `plugin (23)`, `cargo-deny`, `local-paths`, `secrets`, `links`. Do not require `fmt` until the tree is formatted, and do not require `probe`.
-- At least one approving review, from the owner (CODEOWNERS); dismiss stale approvals on new commits; require conversation resolution.
+- `main` is moved only by `promote`, after the required workflows passed on `test` ([branches-and-releases.md](branches-and-releases.md)). Protection must let that fast-forward push through and refuse direct pushes by people.
 - Block force pushes and branch deletion; require linear history.
 - Require signed commits on `main`, and publish releases only as signed tags (`git tag -s`); protect `v*` tags with a tag ruleset so they cannot be moved or deleted.
 - Settings, Actions, General: default workflow token set to read-only; require approval for workflows from outside collaborators; allow only actions pinned by SHA where the setting is available.

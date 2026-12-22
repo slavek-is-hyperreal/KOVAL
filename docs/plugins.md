@@ -219,8 +219,8 @@ ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
 future image has it).
 
 **No network, no fetch phase.** Unlike Rust there is nothing to vendor
-automatically: the project must contain its dependencies (vendored sources,
-git submodules are not fetched). `FetchContent`, `git clone` in a build
+automatically: the project must contain its dependencies (vendored sources; git
+submodules are fetched only when `koval.toml` asks, see [koval-toml.md](koval-toml.md#git-submodules-source)). `FetchContent`, `git clone` in a build
 script and package downloads fail inside the VM.
 
 **Guest flow** (`guest-build-c.sh`; all inputs are NUL-separated files on
