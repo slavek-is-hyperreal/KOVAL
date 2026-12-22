@@ -183,7 +183,7 @@ The current version of each decision; the date is when it was last changed.
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R6 (AMX) and R4; plugins P2 to P4; the catalogue of
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; SWARog stage 5A, Runtime R1, assembly A2, AVX-512 (5B), Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
@@ -561,7 +561,8 @@ Each stage is a separate piece of work with its own tests and merge (owner,
    AVX-512 forms carry their own rounding mode.
 4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
 5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses (owner, 2026-12-22).
-6. **R5** (virtual `CPUID`) last, and only after a separate decision.
+6. **R7** (Key Locker without its protection, only on request) after R6 (owner, 2026-12-22).
+7. **R5** (virtual `CPUID`) last, and only after a separate decision.
 
 A small runtime linked into the
 program, as LLVM bitcode like the helper library (one build per LLVM major,
@@ -653,6 +654,21 @@ today's behaviour, because the runtime needs the OS.
   today, that no software equivalent exists.
 - Tests: tile operations compared under Intel SDE (Sapphire Rapids), tile
   shapes with partial rows and columns, several threads, and a real program.
+
+**Stage R7: Key Locker without its protection (opt-in only)**
+
+- Key Locker lets a program hand an AES key to the processor and keep only a
+  handle. The runtime can give the same encryption results, but the key then
+  lies in ordinary memory: **it works, it does not protect**. Meant for tests
+  and for running a program at all, not for guarding secrets.
+- Never the default. The opt-in key says so in its name (`keylocker-insecure`),
+  and the warning appears everywhere: in the build log, in `koval plan`, in the
+  panel, in the signed description of the result and on standard error when the
+  program starts. The support tables say "on request, no protection", never "works".
+- Handles from real hardware do not work with the runtime, nor the other way
+  round. The AES itself uses the constant-time lowering.
+- Not for SGX, TDX, SEV and other technologies that prove to somebody else that
+  a program runs protected: an imitated proof would be a deception.
 
 **Never in the runtime**
 
