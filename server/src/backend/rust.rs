@@ -308,6 +308,17 @@ pub fn prepare_cargo_args<'a>(
     cargo_args
 }
 
+/// The target a Rust job builds for. `i686-unknown-linux-gnu` is what the
+/// installer of a 32-bit x86 userland asks for, not knowing the project's
+/// language; a Rust program for it is built static with musl (its linker is
+/// in the Rust image), which also needs no glibc of any version.
+pub fn effective_target(job_target: Option<&str>) -> Option<&str> {
+    match job_target {
+        Some(crate::ctarget::I686) => Some("i686-unknown-linux-musl"),
+        other => other,
+    }
+}
+
 /// Target triple of a SWARog build. It is always given to cargo, also when the
 /// job names none (then it is the guest image's own triple): with `--target`
 /// cargo compiles build scripts and proc-macros separately from the target

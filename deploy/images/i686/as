@@ -1,0 +1,3 @@
+#!/bin/sh
+# KOVAL i686 toolchain: the assembler makes 32-bit objects.
+exec /usr/bin/as --32 "$@"

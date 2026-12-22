@@ -16,7 +16,8 @@ int main(int argc, char **argv) {
     int32_t stored = (int32_t)(uint32_t)(uint64_t)now;
     printf("now=%lld stored32=%ld args=%d\n", (long long)now, (long)stored, argc - 1);
     for (int i = 1; i < argc; i++) printf("arg%d=%s\n", i, argv[i]);
-    if ((time_t)stored != now) {
+    /* With a 32-bit time_t (i686) the clock itself wraps to before 1970. */
+    if (now < 0 || (time_t)stored != now) {
         fprintf(stderr, "y2038check: time does not fit in int32_t (overflowed to %ld)\n", (long)stored);
         return 1;
     }

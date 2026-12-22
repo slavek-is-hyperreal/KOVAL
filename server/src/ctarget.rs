@@ -1,0 +1,345 @@
+//! What a C/C++ target is: the one place that says it (docs/plugins.md, "Targets").
+//!
+//! The planner, the worker and the SWARog plan ask this table; the guest gets
+//! the answer as environment variables ([`CTarget::guest_env`]) and finds the
+//! 32-bit toolchain in its image under [`GUEST_I686_DIR`].
+
+use std::path::Path;
+
+use schema::HardwareProfile;
+use serde::Serialize;
+
+pub const X86_64: &str = "x86_64-unknown-linux-gnu";
+pub const I686: &str = "i686-unknown-linux-gnu";
+
+/// The 32-bit toolchain of the C guest image (`deploy/images/i686/`).
+pub const GUEST_I686_DIR: &str = "/usr/lib/koval/i686";
+
+/// `ELF` machine numbers.
+const EM_386: u16 = 3;
+const EM_X86_64: u16 = 62;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CTarget {
+    pub triple: &'static str,
+    /// ELF class and machine every returned binary must have.
+    pub bits: u32,
+    pub machine: u16,
+    /// The newest symbol versions a result may need (`GLIBC`, `GLIBCXX`,
+    /// `CXXABI`): those of the system it is built for. Empty: not checked.
+    pub ceilings: &'static [(&'static str, &'static str)],
+}
+
+pub const C_TARGETS: [CTarget; 2] = [
+    CTarget { triple: X86_64, bits: 64, machine: EM_X86_64, ceilings: &[] },
+    // Built against Debian 12's libraries (the image's sysroot), so the
+    // results need nothing newer than Debian 12 has.
+    CTarget {
+        triple: I686,
+        bits: 32,
+        machine: EM_386,
+        ceilings: &[("GLIBC", "2.36"), ("GLIBCXX", "3.4.30"), ("CXXABI", "1.3.13")],
+    },
+];
+
+/// The description of the target of a job; `None` as a triple is the build
+/// host's own.
+pub fn get(target: Option<&str>) -> Result<&'static CTarget, String> {
+    let triple = target.unwrap_or(X86_64);
+    C_TARGETS.iter().find(|t| t.triple == triple).ok_or_else(|| {
+        format!(
+            "C/C++ backend builds for {} only, not {}",
+            C_TARGETS.map(|t| t.triple).join(" and "),
+            triple
+        )
+    })
+}
+
+/// True when the profile is of an x86 CPU without long mode. A real
+/// `/proc/cpuinfo` list is asked for (`fpu`), so that a partial, hand-written
+/// profile does not silently change the target.
+fn is_32_bit_x86(profile: &HardwareProfile) -> bool {
+    let has = |n: &str| profile.cpu.flags.iter().any(|f| f == n);
+    has("fpu") && !has("lm")
+}
+
+/// The target of a C/C++ job: what it names, else the one its profile needs.
+/// A 64-bit CPU with a 32-bit userland cannot be seen in the flags: the
+/// installer names the target itself (`server/src/assets/install.sh`).
+pub fn effective(explicit: Option<&str>, profile: &HardwareProfile) -> Option<String> {
+    match explicit {
+        Some(t) => Some(t.to_string()),
+        None if is_32_bit_x86(profile) => Some(I686.to_string()),
+        None => None,
+    }
+}
+
+impl CTarget {
+    pub fn is_32_bit(&self) -> bool {
+        self.bits == 32
+    }
+
+    /// Flags every compiler call of the target gets, whatever the project's
+    /// build files do with `CFLAGS` (the guest's compiler wrappers add them in
+    /// front of the project's own, which therefore win). Reasons:
+    /// docs/koval-toml.md, "32-bit x86".
+    pub fn wrapper_flags(&self, profile: &HardwareProfile) -> Vec<&'static str> {
+        if !self.is_32_bit() {
+            return Vec::new();
+        }
+        let mut out = vec!["-march=i686"];
+        if profile.cpu.flags.iter().any(|f| f == "sse2") {
+            out.extend(["-msse2", "-mfpmath=sse"]);
+        }
+        out.push("-D_FILE_OFFSET_BITS=64");
+        out
+    }
+
+    /// `-mcpu` of the SWARog pass: the baseline its feature list adds to.
+    pub fn swarog_cpu(&self, profile: &HardwareProfile) -> &'static str {
+        match (self.bits, profile.cpu.flags.iter().any(|f| f == "sse2")) {
+            (64, _) => "x86-64",
+            (_, true) => "pentium-m",
+            (_, false) => "i686",
+        }
+    }
+
+    /// The compiler wrappers of a SWARog build in the guest.
+    pub fn swarog_compilers(&self) -> (&'static str, &'static str) {
+        if self.is_32_bit() {
+            ("/usr/lib/koval/i686/swarog/cc", "/usr/lib/koval/i686/swarog/c++")
+        } else {
+            (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX)
+        }
+    }
+
+    /// What `guest-build-c.sh` needs to know about the target.
+    pub fn guest_env(&self, profile: &HardwareProfile) -> Vec<(String, String)> {
+        if !self.is_32_bit() {
+            return Vec::new();
+        }
+        vec![
+            ("KOVAL_C_TARGET".to_string(), self.triple.to_string()),
+            ("KOVAL_CC_FLAGS".to_string(), self.wrapper_flags(profile).join(" ")),
+        ]
+    }
+}
+
+/// Added to a job error about instructions outside the target of a 32-bit build.
+pub const NOTE_32_BIT: &str = "This is a 32-bit (i686) build: Koval proves CPUID guards in x86-64 code only, so \
+    code chosen at run time for newer CPUs cannot be accepted. Either turn that dispatch off in the project (a \
+    configure or CMake option, or a -D definition), or keep [swarog] enable = \"auto\" so that SWARog lowers the \
+    intrinsics (hand-written assembly cannot be lowered). GCC's __builtin_cpu_supports and __builtin_cpu_init bring \
+    libgcc's detection code with an XGETBV, which is not proven either: test with <cpuid.h> instead.";
+
+/// What the returned binaries of a 32-bit build need from the system they run
+/// on; part of the job's build metadata and read by the installer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Requirements {
+    pub target: String,
+    /// Highest `GLIBC_x` version needed by any file; `None`: no file needs one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glibc_required: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glibcxx_required: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cxxabi_required: Option<String>,
+}
+
+fn version_key(v: &str) -> Vec<u64> {
+    v.split('.').map(|p| p.parse().unwrap_or(u64::MAX)).collect()
+}
+
+/// Checks the returned files of a 32-bit build before anything else looks at
+/// them: every ELF file and every member of a static library is 32-bit x86
+/// (a hard-coded compiler or a prebuilt 64-bit object does not pass), and no
+/// file needs a library version newer than the target system has.
+pub fn check_outputs(target: &CTarget, dir: &Path) -> Result<Option<Requirements>, String> {
+    if !target.is_32_bit() {
+        return Ok(None);
+    }
+    let mut needs = Requirements { target: target.triple.to_string(), ..Default::default() };
+    for name in crate::outputs::files(dir)? {
+        let path = dir.join(&name);
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{}: {}", name, e))?;
+        if !meta.is_file() {
+            continue;
+        }
+        if meta.len() > crate::swarog::SCAN_MAX_FILE_BYTES {
+            // Not read whole; the scan refuses oversized binaries itself.
+            let mut head = [0u8; 64];
+            std::fs::File::open(&path)
+                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+                .map_err(|e| format!("{}: {}", name, e))?;
+            check_machine(target, &name, &head)?;
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {}", name, e))?;
+        match swarog_doctor::code::archive(&bytes) {
+            Some(Ok(members)) => {
+                for (member, data) in members {
+                    check_machine(target, &format!("{}({})", name, member.trim_end_matches('/')), data)?;
+                }
+            }
+            // A library the scan cannot read either: it judges that.
+            Some(Err(_)) => {}
+            None => {
+                check_machine(target, &name, &bytes)?;
+                for v in needed_versions(&bytes).map_err(|e| format!("{}: {}", name, e))? {
+                    note(target, &name, &v, &mut needs)?;
+                }
+            }
+        }
+    }
+    Ok(Some(needs))
+}
+
+fn check_machine(target: &CTarget, name: &str, data: &[u8]) -> Result<(), String> {
+    match swarog_doctor::elf::ident(data) {
+        Some((machine, is64)) if machine != target.machine || is64 != (target.bits == 64) => Err(format!(
+            "{}: not a {}-bit x86 file (ELF machine {}, {}-bit) in a build for {}; something in the project \
+             compiled it for another machine (a compiler named by its full path, -m64, a prebuilt object)",
+            name,
+            target.bits,
+            machine,
+            if is64 { 64 } else { 32 },
+            target.triple
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Records version `v` (`GLIBC_2.34`) and refuses one above the ceiling.
+fn note(target: &CTarget, file: &str, v: &str, needs: &mut Requirements) -> Result<(), String> {
+    let Some((space, number)) = v.split_once('_') else { return Ok(()) };
+    let slot = match space {
+        "GLIBC" => &mut needs.glibc_required,
+        "GLIBCXX" => &mut needs.glibcxx_required,
+        "CXXABI" => &mut needs.cxxabi_required,
+        _ => return Ok(()),
+    };
+    // Names like GLIBC_PRIVATE or CXXABI_TM_1 are not versions.
+    if !number.chars().all(|c| c.is_ascii_digit() || c == '.') || number.is_empty() {
+        return Ok(());
+    }
+    if let Some((_, max)) = target.ceilings.iter().find(|(s, _)| *s == space) {
+        if version_key(number) > version_key(max) {
+            return Err(format!(
+                "{}: needs {} but the system {} builds are for has at most {}_{}; the build used libraries other than \
+                 the image's Debian 12 ones",
+                file, v, target.triple, space, max
+            ));
+        }
+    }
+    if slot.as_deref().is_none_or(|old| version_key(number) > version_key(old)) {
+        *slot = Some(number.to_string());
+    }
+    Ok(())
+}
+
+const SHT_GNU_VERNEED: u32 = 0x6fff_fffe;
+/// More than any real file has.
+const MAX_VERSIONS: usize = 4096;
+
+/// The version names in `.gnu.version_r` of an ELF file (none for another file).
+pub fn needed_versions(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let Some(e) = swarog_doctor::elf::Elf::parse(bytes) else { return Ok(Vec::new()) };
+    let bad = || "a malformed version table".to_string();
+    let u16at = |o: usize| bytes.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32at = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let mut out = Vec::new();
+    for s in e.sections.iter().filter(|s| s.typ == SHT_GNU_VERNEED) {
+        let strings = e.sections.get(s.link as usize).ok_or_else(bad)?;
+        let mut need = s.off;
+        let mut left = MAX_VERSIONS;
+        loop {
+            let count = u16at(need + 2).ok_or_else(bad)?;
+            let mut aux = need + u32at(need + 8).ok_or_else(bad)? as usize;
+            for _ in 0..count {
+                left = left.checked_sub(1).ok_or_else(bad)?;
+                let at = strings.off + u32at(aux + 8).ok_or_else(bad)? as usize;
+                let rest = bytes.get(at..).ok_or_else(bad)?;
+                let end = rest.iter().take(256).position(|c| *c == 0).ok_or_else(bad)?;
+                out.push(String::from_utf8_lossy(&rest[..end]).into_owned());
+                match u32at(aux + 12).ok_or_else(bad)? {
+                    0 => break,
+                    next => aux += next as usize,
+                }
+            }
+            left = left.checked_sub(1).ok_or_else(bad)?;
+            match u32at(need + 12).ok_or_else(bad)? {
+                0 => break,
+                next => need += next as usize,
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(flags: &[&str]) -> HardwareProfile {
+        crate::hwdefaults::tests::profile(flags)
+    }
+
+    const CELERON_M: &[&str] = &["fpu", "vme", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "nx"];
+
+    #[test]
+    fn the_profile_of_a_32_bit_cpu_chooses_i686() {
+        assert_eq!(effective(None, &profile(CELERON_M)).as_deref(), Some(I686));
+        assert_eq!(effective(None, &profile(&["fpu", "sse2", "lm"])), None);
+        // A partial or a non-x86 list does not choose anything.
+        assert_eq!(effective(None, &profile(&["sse2", "avx"])), None);
+        assert_eq!(effective(None, &profile(&["asimd"])), None);
+        assert_eq!(effective(None, &profile(&[])), None);
+        // What the job names wins, both ways.
+        assert_eq!(effective(Some(X86_64), &profile(CELERON_M)).as_deref(), Some(X86_64));
+        assert_eq!(effective(Some(I686), &profile(&["lm"])).as_deref(), Some(I686));
+    }
+
+    #[test]
+    fn unknown_targets_are_refused() {
+        assert_eq!(get(None).unwrap().triple, X86_64);
+        assert_eq!(get(Some(I686)).unwrap().bits, 32);
+        assert!(get(Some("aarch64-unknown-linux-gnu")).unwrap_err().contains(I686));
+    }
+
+    #[test]
+    fn flags_follow_sse2() {
+        let t = get(Some(I686)).unwrap();
+        assert_eq!(t.wrapper_flags(&profile(CELERON_M)), ["-march=i686", "-msse2", "-mfpmath=sse", "-D_FILE_OFFSET_BITS=64"]);
+        assert_eq!(t.wrapper_flags(&profile(&["fpu", "sse"])), ["-march=i686", "-D_FILE_OFFSET_BITS=64"]);
+        assert_eq!(t.swarog_cpu(&profile(CELERON_M)), "pentium-m");
+        assert_eq!(t.swarog_cpu(&profile(&["fpu"])), "i686");
+        let x = get(None).unwrap();
+        assert!(x.wrapper_flags(&profile(CELERON_M)).is_empty() && x.guest_env(&profile(CELERON_M)).is_empty());
+        assert_eq!(x.swarog_cpu(&profile(CELERON_M)), "x86-64");
+    }
+
+    #[test]
+    fn versions_above_the_ceiling_are_refused() {
+        let t = get(Some(I686)).unwrap();
+        let mut n = Requirements::default();
+        for v in ["GLIBC_2.1.3", "GLIBC_2.34", "GLIBC_2.4", "GCC_3.0", "GLIBC_PRIVATE", "CXXABI_TM_1", "GLIBCXX_3.4.30"] {
+            note(t, "f", v, &mut n).unwrap();
+        }
+        assert_eq!((n.glibc_required.as_deref(), n.glibcxx_required.as_deref()), (Some("2.34"), Some("3.4.30")));
+        for v in ["GLIBC_2.38", "GLIBCXX_3.4.32", "CXXABI_1.3.15"] {
+            assert!(note(t, "prog", v, &mut n).unwrap_err().contains(v));
+        }
+    }
+
+    /// The test program itself is 64-bit and needs glibc versions.
+    #[test]
+    fn reads_the_versions_of_a_real_binary_and_refuses_its_class() {
+        let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let versions = needed_versions(&exe).unwrap();
+        assert!(versions.iter().any(|v| v.starts_with("GLIBC_2.")), "{:?}", versions);
+        let t = get(Some(I686)).unwrap();
+        assert!(check_machine(t, "p", &exe).unwrap_err().contains("not a 32-bit x86 file"));
+        assert!(check_machine(t, "script", b"#!/bin/sh\n").is_ok());
+        assert!(needed_versions(b"text").unwrap().is_empty());
+    }
+}

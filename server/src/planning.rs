@@ -109,6 +109,9 @@ pub struct Context<'a> {
 
 /// The decisions of one job.
 pub struct Plan {
+    /// The target the job is built for: the job's own, or for C/C++ the one
+    /// its profile needs (`ctarget::effective`).
+    pub target: Option<String>,
     pub resolved_sha: String,
     pub submodules: Vec<crate::submodules::SubmoduleInfo>,
     pub source_date_epoch: String,
@@ -155,6 +158,30 @@ pub fn plan(
     let sandbox_cfg = sandbox().map_err(Server)?;
     let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
 
+    // `[cache] defines = true`: cache sizes of the target as env for Rust builds
+    // (C/C++ get -D flags below). Part of the env, so part of the cache key.
+    let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
+
+    // Detect the project and determine build mode.
+    let (backend, mut detection) =
+        crate::backend::select(build_dir, job.binary.as_deref(), job.package.as_deref()).map_err(Project)?;
+    if !job.options.binaries.is_empty() {
+        detection.select_binaries(&job.options.binaries, job.package.as_deref());
+    }
+    // Each backend boots its own root filesystem; the cache key below must
+    // name the same image, so both use this configuration.
+    let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
+    let is_c = matches!(detection, Detection::C(_));
+    // From here on `job.target` is the effective target.
+    let effective;
+    let job: &Job = if is_c {
+        effective = Job { target: crate::ctarget::effective(job.target.as_deref(), &job.hardware), ..job.clone() };
+        &effective
+    } else {
+        let target = crate::backend::rust::effective_target(job.target.as_deref()).map(str::to_string);
+        effective = Job { target, ..job.clone() };
+        &effective
+    };
     // Time-travel test (`[time_travel]`): validated here, before any VM
     // starts. It needs the VM (the guest clock is set, never the host's) and
     // a target the VM can execute. Instrumented PGO builds are not run.
@@ -175,20 +202,6 @@ pub fn plan(
     };
     let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
 
-    // `[cache] defines = true`: cache sizes of the target as env for Rust builds
-    // (C/C++ get -D flags below). Part of the env, so part of the cache key.
-    let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
-
-    // Detect the project and determine build mode.
-    let (backend, mut detection) =
-        crate::backend::select(build_dir, job.binary.as_deref(), job.package.as_deref()).map_err(Project)?;
-    if !job.options.binaries.is_empty() {
-        detection.select_binaries(&job.options.binaries, job.package.as_deref());
-    }
-    // Each backend boots its own root filesystem; the cache key below must
-    // name the same image, so both use this configuration.
-    let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
-    let is_c = matches!(detection, Detection::C(_));
     if cache_defines && !is_c {
         for (k, v) in crate::cachedefs::rust_env(&job.hardware.cpu) {
             build_config.env.insert(k, v);
@@ -198,7 +211,7 @@ pub fn plan(
         if !in_vm {
             return Err(Project("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev".to_string()));
         }
-        crate::backend::c::check_target(job.target.as_deref()).map_err(Project)?;
+        crate::ctarget::get(job.target.as_deref()).map_err(Project)?;
     }
     // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
     // Default hardware rules first (the same CPU features as for Rust), then
@@ -229,6 +242,10 @@ pub fn plan(
         c_flags.finalize();
         // The guest script decides how the flags reach the build.
         c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
+        let wrapper = crate::ctarget::get(job.target.as_deref()).map_err(Project)?.wrapper_flags(&job.hardware);
+        if !wrapper.is_empty() {
+            c_flags_rules.push_str(&format!(";wrapper={}", wrapper.join(" ")));
+        }
     }
 
     // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
@@ -343,6 +360,7 @@ pub fn plan(
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
     Ok(Plan {
+        target: job.target.clone(),
         resolved_sha,
         submodules,
         source_date_epoch,

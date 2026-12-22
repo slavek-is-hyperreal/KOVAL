@@ -36,6 +36,9 @@ pub struct ForgeInstallParams {
     pub git_ref: String,
     pub binary: Option<String>,
     pub package: Option<String>,
+    /// The installer names the target when the machine's programs are 32-bit
+    /// (`uname -m` and the CPU flags do not show a 32-bit userland).
+    pub target: Option<String>,
 }
 
 /// Wrap a value in single quotes for a POSIX shell, escaping embedded quotes.
@@ -255,6 +258,10 @@ pub async fn forge_install_handler(
         }
     }
 
+    if params.target.as_deref().is_some_and(|t| t != crate::ctarget::I686) {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, "Invalid target: only i686-unknown-linux-gnu");
+    }
+
     // 2. The build cache is consulted by the worker after the ref has been
     //    resolved, so a cached result shows up as a job that finishes at once.
 
@@ -268,7 +275,7 @@ pub async fn forge_install_handler(
         hardware,
         binary: params.binary.clone(),
         package: params.package.clone(),
-        target: None,
+        target: params.target.clone(),
         job_type: "standard".to_string(),
         pgo_source_job_id: None,
         cmake_args: None,
@@ -392,6 +399,7 @@ mod tests {
             .route("/build", post(crate::routes::build::build_handler))
             .route("/probe/static/:arch", get(super::static_probe_handler))
             .route("/install/:project", get(super::install_script_handler))
+            .route("/forge/install", post(super::forge_install_handler))
             .with_state(state);
 
         (router, rx)
@@ -460,6 +468,32 @@ mod tests {
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn forge_install_takes_the_installers_32_bit_target_only() {
+        let (app, mut rx) = build_test_router();
+        let hardware = r#"{"cpu": {"flags": ["fpu", "sse2", "lm"], "cache_topology": "", "core_count": 1},
+            "memory": {"total_bytes": 1, "available_bytes": 1, "bandwidth_mbs": 1.0},
+            "storage": {"io_uring": false, "o_direct": false, "read_speed_mbs": 1.0, "write_speed_mbs": 1.0},
+            "gpu": {"devices": []}}"#;
+        let request = |query: &str| {
+            Request::builder()
+                .method("POST")
+                .uri(format!("/forge/install?project=https://github.com/example/p&ref=main{}", query))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer test_bearer")
+                .body(Body::from(hardware))
+                .unwrap()
+        };
+        let res = app.clone().oneshot(request("&target=i686-unknown-linux-gnu")).await.unwrap();
+        assert!(res.status().is_success(), "{}", res.status());
+        assert_eq!(rx.recv().await.unwrap().target.as_deref(), Some("i686-unknown-linux-gnu"));
+        let res = app.clone().oneshot(request("")).await.unwrap();
+        assert!(res.status().is_success());
+        assert_eq!(rx.recv().await.unwrap().target, None);
+        let res = app.oneshot(request("&target=wasm32-unknown-unknown")).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
