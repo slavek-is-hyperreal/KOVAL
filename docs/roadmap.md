@@ -450,7 +450,17 @@ Stages:
 
 ### SWARog Runtime
 
-After the SWARog integration steps above. A small runtime linked into the
+Each stage is a separate piece of work with its own tests and merge (owner,
+2026-12-22). The order follows the dependencies, not the numbers:
+
+1. **R2** now, next to the work for v0.1.0, which does not wait for it.
+2. **R3** after R2: small, and it needs no state.
+3. **R1** after stage 5A and before the AVX-512 families (5B), because many
+   AVX-512 forms carry their own rounding mode.
+4. **R4** after R1, because it also needs state shared by the whole program.
+5. **R5** (virtual `CPUID`) last, and only after a separate decision.
+
+A small runtime linked into the
 program, as LLVM bitcode like the helper library (one build per LLVM major,
 `no_std` core, no panics, no allocation), that holds state the processor
 would hold and calls the operating system where the processor would ask the
@@ -479,18 +489,16 @@ today's behaviour, because the runtime needs the OS.
 
 - `RDRAND`/`RDSEED` → `getrandom()` (the instruction's contract is "a
   cryptographically secure random value or a failure flag", which the
-  kernel's generator meets; failure maps to the flag). Default instead of the
-  current hard error.
-- `RDTSCP` → `lfence; rdtsc` plus the processor number from `getcpu()`
-  (Linux stores the CPU number in `IA32_TSC_AUX`, which `RDTSCP` returns).
-  Replaces today's opt-in that returns processor 0.
+  kernel's generator meets; failure maps to the flag). `RDRAND` by default
+  instead of the current hard error; `RDSEED` as an opt-in, because its "raw
+  entropy" contract is stronger than what `getrandom()` promises.
+- `RDTSCP` → `lfence; rdtsc` plus the processor and node number from
+  `getcpu()` (Linux stores `node << 12 | cpu` in `IA32_TSC_AUX`, which
+  `RDTSCP` returns). Replaces today's opt-in that returns processor 0.
+  `RDPID` returns the same value and is lowered the same way.
 - Limits: needs Linux (or another OS with these calls); one system call per
-  instruction is slower than the instruction; `RDSEED`'s "raw entropy"
-  distinction is weaker than hardware and is documented as such.
-- Possible later, as a separate decision: a virtual `CPUID` that reports
-  features SWARog lowers, so a program picks its faster path (for example
-  AVX2) that SWARog then lowers. This changes what the program believes
-  about the hardware, so it is never the default.
+  instruction is slower than the instruction, and it lengthens the time a
+  program measures with `RDTSCP`.
 
 **Stage R3: memory ordering and cache control**
 
@@ -498,7 +506,8 @@ today's behaviour, because the runtime needs the OS.
   read-modify-write on the stack (`lock or [esp], 0`), which is a full
   barrier. Exact.
 - `CLWB`/`CLFLUSHOPT` → `CLFLUSH`: a stronger, correct guarantee, only
-  slower. Default instead of today's `clflush-nop` opt-in.
+  slower. Default instead of today's `clflush-nop` opt-in. A target without
+  `CLFLUSH` keeps the opt-in, because there the instruction would be dropped.
 - Limits: persistence ordering on non-volatile memory follows the stronger
   instruction's rules; performance differs.
 
@@ -512,6 +521,17 @@ today's behaviour, because the runtime needs the OS.
   signal handlers and for real-time code.
 - `RTM` keeps today's behaviour (every transaction aborts, which the
   documentation allows and every correct program handles).
+
+**Stage R5: virtual `CPUID` (opt-in only, needs a separate decision)**
+
+- Reports features that SWARog lowers, so a program picks its faster path (for
+  example AVX2) that SWARog then lowers.
+- Condition: a feature may be reported only when every use of it in the whole
+  program, with its libraries and assembly, was lowered; the scan of the
+  finished binary has to prove it. Otherwise the program crashes or, as with
+  `lzcnt` on older CPUs, silently computes something else.
+- Limits: this changes what the program believes about the hardware, so it is
+  never the default, and the lowered fast path is not always the faster one.
 
 **Never in the runtime**
 
