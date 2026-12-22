@@ -551,7 +551,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
         if a.prefetchw_as_hint > 0 {
             let _ = writeln!(
                 o,
-                "  note: {} prefetchw instructions (a hint that runs on any x86-64 processor, not counted)",
+                "  note: {} prefetchw instructions (a hint, accepted in 64-bit code, not counted)",
                 a.prefetchw_as_hint
             );
         }

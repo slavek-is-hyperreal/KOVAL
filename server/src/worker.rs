@@ -839,7 +839,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
     // Named in the report, so that nothing outside the profile passes unsaid.
     for r in meta.scan.iter().filter(|r| r.prefetchw_as_hint > 0) {
         meta.warnings.push(format!(
-            "{}: {} prefetchw instruction(s) the target profile does not list, accepted as a hint that runs on any x86-64 processor",
+            "{}: {} prefetchw instruction(s) the target profile does not list, accepted as a hint in 64-bit code (see docs/koval-toml.md)",
             r.file, r.prefetchw_as_hint
         ));
     }

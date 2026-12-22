@@ -189,16 +189,18 @@ pub fn is_tzcnt_on_non_bmi(ins: &Instruction, missing: &[Missing], flags: &[Stri
 }
 
 /// `prefetchw` (0F 0D /1, a memory operand) in 64-bit code on a target whose
-/// profile lacks it: a hint that runs there, not a violation.
+/// profile lacks it: accepted as a hint, not a violation.
 ///
 /// * AMD64 Architecture Programmer's Manual (publication 40332), volume 3,
 ///   "PREFETCH/PREFETCHW": supported when CPUID reports 3DNowPrefetch, **or
-///   long mode**, or 3DNow!. So every AMD processor that runs 64-bit code has
-///   it.
-/// * Intel 64 and IA-32 SDM (order number 325462), volume 3B, "Undefined
-///   Opcodes": opcodes 0F 0D not otherwise defined behave as NOP; volume 2B,
-///   PREFETCHW: "merely a hint and does not affect program behavior", `#UD`
-///   only with a LOCK prefix.
+///   long mode**, or 3DNow!. That covers every AMD processor in 64-bit code.
+/// * Intel 64 and IA-32 SDM (order number 325462): volume 2B, PREFETCHW is
+///   "merely a hint and does not affect program behavior", `#UD` only with a
+///   LOCK prefix; volume 3B, "Undefined Opcodes": the `0F 0D` opcodes that are
+///   not otherwise defined behave as NOP. Reading this as "a processor from
+///   before PREFETCHW runs it as NOP" is an inference: the text does not say
+///   it for this instruction by name, and it was not tested on the earliest
+///   Intel 64 processors.
 ///
 /// Only 64-bit code: a 32-bit AMD processor without 3DNow! raises `#UD`, and
 /// old 32-bit processors are not covered by the text above.
