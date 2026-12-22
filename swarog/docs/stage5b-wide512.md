@@ -76,7 +76,7 @@ loads of constants and the return):
 |---|---|---|---|
 | packs, madd, psadbw | 5 | 5 | 3 |
 | pmaddubsw / pmulhrsw / pshufb | 83 / 62 / 375 | 5 | 3 |
-| sll by xmm (dword) | 16 | 16 | 12 |
+| sll by xmm (dword) | 5 | 5 | 3 |
 | sllv dword / word | 62 / 80 | 62 / 80 | 3 / 28 |
 | permutexvar w / d / q | 671 / 327 / 247 | 117 | 49 / 13 / 21 |
 | permutex2var w / d | 1370 / 652 | 219 | 89 / 30 |
