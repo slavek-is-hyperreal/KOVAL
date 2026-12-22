@@ -301,7 +301,9 @@ The worker decides and records the result (`build_metadata`). See
 
 **Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
 tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd`, `make-cpp` and
-`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), all 0BSD.
+`cmake-avx2` (an AVX2 kernel with no fallback, for SWARog), and for 32-bit x86
+`i686-make`, `i686-cmake`, `i686-autotools`, `i686-asm64` (x86-64 assembly, must
+fail) and `i686-dispatch` (run-time dispatch to AVX2), all 0BSD.
 
 ## Planned: OxiScript plugin (agreed with the OxiScript project, 2026-12-17)
 
