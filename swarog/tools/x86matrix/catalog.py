@@ -27,6 +27,21 @@ FIRST_PROBE = 1000000
 MAX_COMBOS = 256
 
 
+def top_level(path):
+    """The declarations of a JSON AST one at a time: the whole tree does not fit the memory limit."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    os.unlink(path)
+    pos = text.index('"inner": [') + len('"inner": [')
+    decoder, space = json.JSONDecoder(), re.compile(r"[\s,]*")
+    while True:
+        pos = space.match(text, pos).end()
+        if text[pos] == "]":
+            return
+        item, pos = decoder.raw_decode(text, pos)
+        yield item
+
+
 def functions_from_ast(clang, work):
     src = os.path.join(work, "all.c")
     with open(src, "w") as f:
@@ -36,10 +51,8 @@ def functions_from_ast(clang, work):
         import subprocess
         subprocess.run([clang, "-fsyntax-only", "-w", "-ffreestanding", "-Xclang", "-ast-dump=json", src],
                        stdout=out, check=True, preexec_fn=common.limit)
-    tree = common.load(ast)
-    os.unlink(ast)
     out = {}
-    for d in tree["inner"]:
+    for d in top_level(ast):
         name = d.get("name", "")
         if d.get("kind") != "FunctionDecl" or not name.startswith("_") or name.startswith("__builtin"):
             continue

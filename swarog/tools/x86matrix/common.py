@@ -24,7 +24,10 @@ def limit():
     hard = resource.getrlimit(resource.RLIMIT_AS)[1]
     soft = MEM_LIMIT if hard == resource.RLIM_INFINITY else min(MEM_LIMIT, hard)
     resource.setrlimit(resource.RLIMIT_AS, (soft, hard))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+    # 1 byte, not 0: the kernel honours 0 for core files but still starts a piped core handler,
+    # which costs seconds per crashing compiler; 1 is its "do not dump" value
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    resource.setrlimit(resource.RLIMIT_CORE, (1 if hard else 0, hard))
 
 
 def run(cmd, timeout=900, env=None, **kw):

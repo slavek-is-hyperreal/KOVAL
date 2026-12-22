@@ -78,7 +78,7 @@ def representative(entry):
     return [tuple(imms[i]) for i in pick]
 
 
-def front_end(clang, work, cat, units, bits):
+def front_end(clang, opt, work, cat, units, bits):
     """One bitcode file per chunk; {symbol: name} and the symbols clang cannot compile."""
     files, missing = [], set()
     for c, chunk in enumerate(units):
@@ -93,6 +93,11 @@ def front_end(clang, work, cat, units, bits):
             r = common.run([clang, "-O2", "-Xclang", "-disable-llvm-passes", "-emit-llvm", "-c",
                             *common.FRONT, *(common.M32 if bits == 32 else []), src, "-o", bc])
             if not r.returncode:
+                # inline the header functions now: llvm-extract later makes internal functions
+                # external, and an orphan of a removed wrapper would still be lowered
+                r = common.run([opt, "-passes=always-inline,globaldce", bc, "-o", bc])
+                if r.returncode:
+                    sys.exit("inlining: %s" % r.stderr[:500])
                 break
             errs, other = common.errors_by_line(r.stderr, os.path.basename(src))
             if other or not errs:
@@ -121,7 +126,8 @@ def crashing(tools, plugin, cpu, bc, work, syms):
     part = os.path.join(work, "part.bc")
     extract(tools, bc, part, syms, work)
     env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
-    r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=always-inline,swarog-lower",
+    env["LLVM_DISABLE_SYMBOLIZATION"] = "1"
+    r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=swarog-lower",
                     "-swarog-target-cpu=" + cpu, "-disable-output", part], env=env)
     if not r.returncode or any(DIAG.match(line) for line in r.stderr.splitlines()):
         return {}
@@ -153,7 +159,8 @@ def lower_rung(tools, plugin, rung, bc, work, state, detail, syms):
         shutil.rmtree(report, ignore_errors=True)
         os.makedirs(report)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SWAROG_")}
-        r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=always-inline,swarog-lower",
+        env["LLVM_DISABLE_SYMBOLIZATION"] = "1"
+        r = common.run([tools["opt"], "-load-pass-plugin=" + plugin, "-passes=swarog-lower",
                         "-swarog-target-cpu=" + cpu, "-swarog-report=" + report, cur, "-o", out], env=env)
         if not r.returncode:
             break
@@ -236,7 +243,7 @@ def compute(tools, plugin, major, cat, rungs, work, names=None):
     for rung in rungs:
         cpu, bits, _ = RUNGS[rung]
         if bits not in compiled:
-            compiled[bits] = front_end(tools["clang"], work, cat, units, bits)
+            compiled[bits] = front_end(tools["clang"], tools["opt"], work, cat, units, bits)
         files, missing = compiled[bits]
         feats, _cells, _na = support.list_cells(tools["opt"], plugin, cpu, bits)
         features[rung] = feats
