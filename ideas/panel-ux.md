@@ -1,7 +1,20 @@
-# Panel and CLI: UX design
+# Panel (GUI) and CLI: UX design
 
 Design, 2026-12-22. Nothing here is implemented. It is a proposal until [roadmap.md](../docs/roadmap.md)
 takes it over. Guard comes first (see [koval-guard.md](koval-guard.md)); the other features are shorter.
+
+**Names.** **GUI** is the panel, in both of its appearances: graphical (browser, native window) and in a
+terminal (over SSH); it is one page drawn by OxiUI (formerly OxiTerm). **CLI** is the commands for people.
+**CLI for agents** is the same commands with `--json`. The panel in a terminal is not a CLI.
+Sections 5 and 8 draw the terminal appearance; section 12 is the graphical one.
+
+## Decisions of the owner (2026-12-22)
+
+1. The first screen is the build list with one attention line, not a separate dashboard.
+2. One alert per program and advisory, not per build.
+3. Exceptions last at most 90 days; the builder grants them for their own programs, only the administrator
+   under `deny`.
+4. A malicious package can never be allowed.
 
 **[A]** marks an assumption. There were no user interviews. Package names, programs, dates and counts in
 the mock-ups are examples; only `fips204` 0.5.1 / RUSTSEC-2026-0707 is a real case (title, alias, severity
@@ -72,7 +85,7 @@ One name everywhere: panel, CLI, JSON, webhook, log.
 | `not_checked` | not checked / niesprawdz. | policy off, no database, or built before Guard |
 
 `database.stale: true` adds `old data` / `stare dane` after the value and on top of the screen. Never write
-"safe", "secure", "clean" or a green tick. `koval-guard.md` says "clean" for a column value: change it.
+"safe", "secure", "clean" or a green tick. 
 
 - **Severity:** `critical`, `high`, `medium`, `low`, `unrated` ("not rated" / "bez oceny"). A missing rating
   is never "low". Sort: malicious, critical, high, not rated, medium, low.
@@ -82,18 +95,28 @@ One name everywhere: panel, CLI, JSON, webhook, log.
 - **Program:** project + package + binary. **Alert:** one per program and advisory, id `GA-` + 8 hex digits
   made from both, so it stays the same after updates. Its builds per machine and target are listed inside.
   It closes when the newest build of **every** listed machine and target no longer has the component.
-  (`koval-guard.md` says "per build and advisory": that would repeat one problem for every old build.)
+  (Never per build: that would repeat one problem for every old build.)
 - **The screen groups alerts** by (program, component, version to go to): one row, one action.
 
 ## 5. Guard screens
 
-Every screen is 80x24 and uses ASCII words. Keys today: **Tab / Shift-Tab / arrows** move, **Enter** acts,
-**PgUp / PgDn** scroll, `q` leaves an SSH session. OxiTerm has no page shortcuts and no Esc (see gaps), so
-every action is a focusable control. `>[ x ]<` is the focus ring OxiTerm draws. Focus starts on the first
-focusable control in document order (there is no other way to choose it), so the order on screen is the
-focus order: put the safest useful thing first.
+Every screen is 80x24 and uses ASCII words. **OxiUI takes keyboard and mouse in all three places**
+(terminal with SGR mouse, browser, native window), and touch on a phone. Every function must work completely
+by keyboard alone and completely by mouse or touch alone; nothing may need hover.
 
-In a browser the same cell grid is drawn. Rows and controls can be clicked; next to an address the browser
+- **Keyboard:** Tab / Shift-Tab / arrows move, Enter acts, Space and `b` scroll when no input has the focus,
+  `q` leaves an SSH session. There are no page shortcuts and no Esc, so every action is a focusable control.
+  PgUp / PgDn scroll in a browser; over SSH they are not read (see gaps).
+- **Mouse:** click acts, the wheel scrolls, hover only highlights. **A click target is a whole row or a whole
+  button** (border and padding included), never just its words.
+- **Focus** is the `>[ x ]<` ring OxiTerm draws; **hover** changes the border or background. Focus starts on
+  the first focusable control in document order, so that order is chosen: the safest useful thing first.
+- **A terminal without a mouse** (old terminals, archaic levels A3 to A5, or mouse reporting switched off in
+  tmux and the like [A]): nothing is lost, the keyboard does everything.
+- **Selecting text:** while the panel asks for mouse events, dragging selects nothing in most terminals;
+  holding Shift while dragging does [A]. Screens with a command to copy say so: `Shift+drag to copy`.
+
+In a browser without `?gui=1` the same cell grid is drawn; next to an address the browser
 also shows `[ Open advisory ]` (`open:`, `bind-show="_is_web=true"`); over SSH the address is text. Addresses are built from the advisory id, never from
 advisory text. Advisory titles are untrusted: cleaned, one line, cut, in quotes.
 
@@ -117,7 +140,7 @@ advisory text. Advisory titles are untrusted: cleaned, one line, cut, in quotes.
 |                                                                              |
 | [ New build ]  [ Guard ]  [ Refresh ]  [ Log out ]                           |
 |                                                                              |
-| Tab/arrows: move   Enter: open   PgUp/PgDn: scroll                           |
+| Click or Enter: open   Tab/arrows: move   Wheel or Space: scroll             |
 +------------------------------------------------------------------------------+
 ```
 
@@ -233,9 +256,9 @@ The controls stay above the version input, so focus lands on them.
 - Scope: one advisory (with its aliases), one package **and version**, one program. A new version or a new
   advisory is not covered. It is stored on the server per program; a build
   request may add one under the same rules, and every build records in its provenance which were applied.
-- Reason: required, 10 to 200 characters. End date: required, at most 90 days ahead [A].
+- Reason: required, 10 to 200 characters. End date: required, at most 90 days ahead.
 - Who: the person who builds, for their own programs. Under an administrator's `deny` floor only the
-  administrator (proposal, owner decision). Malicious: nobody.
+  administrator. Malicious: nobody.
 - At the end date the alert opens again and the next build is judged without it. 7 days before, the row
   says `allowed, ends in 7 days`. Removing an exception needs a second Enter.
 - Form errors: `Write why (at least 10 characters).` / `Pick an end date.` /
@@ -381,8 +404,8 @@ Saving a stricter floor asks once more and says how many open alerts exist.
 | advisory withdrawn | `Withdrawn by its source on 23 Dec.` (history) | `Wycofane przez źródło 23 XII.` | - |
 | session ended | the login screen with the reason | ekran logowania z powodem | `[ Log in ]` |
 
-Keyboard path, login to fix: Enter (attention line) - Enter (first row) - Enter (check newest commit) -
-Enter (build). Back is the last control of its action row; focus wraps, so Shift-Tab from the first item reaches the
+Path from login to fix, by mouse: attention line, row, `Check newest commit`, `Build main`. By keyboard:
+Enter, Enter (or Tab to another row first), Enter, Enter. Back is the last control of its action row; focus wraps, so Shift-Tab from the first item reaches the
 last control of the screen.
 
 ## 6. CLI
@@ -639,12 +662,15 @@ CLI output and error messages stay English.
 
 ## 10. Gaps in OxiUI
 
-Read in the public OxiTerm repository on 2026-12-22 (`main` ca74cce, `dev` 92394fb); not run.
+Read in the public OxiTerm repository on 2026-12-22 (`main` ca74cce, `dev` 92394fb); the prototype of
+section 12 ran on a build from `dev` of 18 December. Gaps of the graphical appearance: section 12.6.
 
 1. `<table>` (used by the panel today) is documented on `dev`, not on `main`.
 2. No page key bindings, no Esc, no letter shortcuts, no key help. `q` quits an SSH session when no input has
-   the focus: with a form on screen that is one Tab away from losing typed text.
-3. No way to choose the initially focused control.
+   the focus: with a form on screen that is one Tab away from losing typed text. **PgUp / PgDn do nothing
+   over SSH**: the input decoder reads arrows and Shift-Tab but no `ESC [ n ~` keys (read and tried).
+3. No way to choose the initially focused control; it follows document order. The prototype draws the
+   navigation first and puts it last in the document with `position: absolute`.
 4. No radio, checkbox, select or date field: built from buttons with `*marks*` and a text input.
 5. No multi-line input (the reason is one line).
 6. No links in a terminal (`open:` is web only) and no clipboard action found: commands and addresses must
@@ -654,7 +680,7 @@ Read in the public OxiTerm repository on 2026-12-22 (`main` ca74cce, `dev` 92394
    information in borders.
 9. Severity colour works for table cells through data classes; plain `<text>` needs one `bind-show` per value.
 10. U.PatchOps (append to lists) is planned: tables are re-sent whole. At most 1000 rows: page the alerts.
-11. A cell grid on a 390 px phone browser: not checked. Test before calling the panel usable on a phone.
+11. On a phone the cell grid is 40 columns wide: a page needs its own `_mobile.thtml` (section 12).
 
 Also in KOVAL's panel: the empty list says `Start one with: koval build`, a command that does not exist.
 
@@ -665,3 +691,86 @@ Also in KOVAL's panel: the empty list says `Start one with: koval build`, a comm
 3. What does "no known advisory, 3 parts not identified" mean to you? Would you install that program?
 4. You cannot update today. Who should be able to silence the warning, and for how long?
 5. Where would you want to hear about a new problem: the panel, a message, your CI, or nowhere until you build?
+
+## 12. Graphical interface
+
+The same GUI as a real graphical page: `?gui=1` in the browser (display list, proportional text, rounded
+cards, SVG icons). A prototype with invented data and no server code was run on an OxiTerm server and
+photographed in headless Chrome at 1280x800 and at 390x844; the same pages were used over SSH at 80x24.
+Screens: builds, alerts, one alert, check before a build, exception, refusal, nothing known.
+
+### 12.1 One page, two appearances
+
+Terminal style is the default; `@media (render: gui)` adds the sans font, sizes, corner radius and filled
+buttons. Markup, order and words are the same. Differences:
+
+| | In a terminal | Graphical |
+|---|---|---|
+| Severity | ASCII mark + word + colour: `X` `!` `?` `i` `-` | SVG shape + word + colour: octagon, triangle, square, circle, ring |
+| Buttons | bordered, 3 rows | rounded; one filled amber button per screen |
+| Titles | bold | 24 px; card titles 16 px bold; facts 14 px grey; commands monospace |
+| Cards and rows | box-drawing borders | 1 px border, 10 to 12 px radius |
+| Hover / focus | border turns amber / `>` `<` | border and background / `>` `<` |
+
+Icons become unreadable blocks in a terminal, so SSH shows the ASCII mark instead (`bind-show="_is_web"`).
+Colours are the site's: background `#0f151d`, panel `#16202b`, text `#d7dde5`, accent `#ffb454`,
+blue `#79c0ff`, red `#ff7b72`, grey `#8492a3`.
+
+### 12.2 Layout and sizes
+
+The unit is the cell, 9.6 x 20 px. Desktop page: 80 x 24 cells (the smallest terminal), 768 x 480 px,
+centred. Side navigation of 18 cells (logo, Builds, Guard with its count, New build; user and database date
+under them), content beside it. Buttons and navigation entries are 3 rows (60 px) high, rows of the build
+list the same: large targets for mouse and finger. Line heights are whole rows (20 or 40 px), otherwise
+images, placed in whole cells, drift away from their text.
+
+One main action per screen: see what to do; open the alert; check the newest commit; check again; allow
+until; older builds; files.
+
+### 12.3 Phone
+
+OxiTerm treats a browser narrower than 800 px as a phone and loads `name_mobile.thtml` if it exists. Ours is
+40 cells wide: the navigation becomes three tabs under the logo, cards stack, main buttons take the whole
+width, the list row shows the time under the name. At 390x844 every prototype screen fits or scrolls by
+swipe. SSH clients always get the desktop file.
+
+### 12.4 States
+
+Those of 5.11, with the same words. Graphical form: loading, empty, old data, no permission and errors are a
+card in place of the content, with its one button; old data is a red-bordered card above the content.
+An old or unknown result never gets the grey "nothing known" look: it has its own shape and word.
+These states are designed, **not built in the prototype**.
+
+### 12.5 What was tried
+
+The path alert, check, exception:
+
+| | Result |
+|---|---|
+| graphical, mouse | worked; a click at the right edge of a row opens it; hover highlights |
+| graphical, keyboard | worked with Tab and Enter; typing into the reason field worked |
+| graphical, touch (emulated phone) | taps worked; swipe scrolled a page longer than the screen |
+| SSH, mouse (SGR) | worked; clicks on a button's border and at a row's end count; hover and wheel work |
+| SSH, keyboard | worked with Tab and Enter; Space and `b` scroll; **PgUp / PgDn did not** |
+
+Not tried: the native window (`oxiterm-gui` was not built), a real phone and its on-screen keyboard, a real
+terminal emulator (SSH was driven by a script that speaks its mouse codes), Shift+drag, a screen reader.
+The prototype only navigates: the 7 / 30 / 90 day buttons do not move the selection, the reason is not
+checked, and nothing is sent to a server.
+
+### 12.6 What OxiUI cannot do yet
+
+| Need | What happens today |
+|---|---|
+| A web page without the client's own window: no "OxiTerm Console" title bar with its dead buttons, full viewport | the canvas is capped at 1000 x 700 px in a frame; on a phone the bar takes 48 px |
+| A page that knows the window size (width conditions in `@media`, or a root that fills the viewport) | fixed cell widths; two files for phone and desktop; a wide window stays 80 cells of content |
+| Spacing and sizes finer than a cell, for graphical mode | gaps are 9.6 or 20 px steps |
+| Show or hide by render mode (cells or graphical) | only `_is_web`, which is wrong for a browser in cell mode |
+| `:focus` styling | the focus is two characters, `>` and `<`, in both appearances |
+| An input field with a placeholder, the page font, no underline filling | monospace underscores, the placeholder is not drawn |
+| `ESC [ n ~` keys over SSH (PgUp, PgDn, Home, End) | ignored |
+| Images placed at fractional positions | icons drift when a row height is fractional |
+| Text never clipped when the font is larger than the row | descenders are cut unless `line-height` is set |
+| A choice control (radio) with its selected state | buttons and a `*` |
+| The scroll bar line `PgDn line 1/3` switched off or replaced on a phone | shown over the content |
+
