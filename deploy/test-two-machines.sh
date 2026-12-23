@@ -205,8 +205,9 @@ tar -C "$RUST" -cf - . | on $PORT1 'tar -xf - -C in/rust'
 on $PORT1 'sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1 && docker compose version'
 fi
 if [ $HAND = 1 ]; then
-    # Only what a visitor cannot know: where the prepared files are. Everything else is asked.
-    printf '%s\n' images_dir="$GUEST_HOME/in/images" rust_toolchain="$GUEST_HOME/in/rust" server_binary="$GUEST_HOME/in/koval-server" \
+    # Only what a visitor cannot know: where the prepared files are, and the address the second machine can reach,
+    # which is only offered. Everything is asked.
+    printf '%s\n' listen="$SERVER_IP:8090" images_dir="$GUEST_HOME/in/images" rust_toolchain="$GUEST_HOME/in/rust" server_binary="$GUEST_HOME/in/koval-server" \
         cli_binary="$GUEST_HOME/in/koval" | on $PORT1 'cat > answers'
     # The login page lives inside the machine at 127.0.0.1:8180. A browser window of its own sees it there, through
     # ssh, even when this computer has a KOVAL and a Keycloak at the same addresses.
@@ -221,11 +222,9 @@ if [ $HAND = 1 ]; then
               --proxy-server="socks5://127.0.0.1:$PORT_WEB" --proxy-bypass-list='<-loopback>' "$url" >/dev/null 2>&1 &
       done ) & WATCH_PID=$!
     step "Machine 1 is yours: the installation wizard" "Maszyna 1 jest Twoja: kreator instalacji"
-    say "Type what you like, or Enter for the value in brackets. One hint: as the server address type
-  $SERVER_IP:8090   so that the second machine can reach it.
+    say "Type what you like, or Enter for the value in brackets. Keep the server address, so that the second machine can reach it.
 The login page opens by itself in a separate browser window. Have the phone with your code app ready." \
-        "Wpisuj, co chcesz, albo Enter, żeby przyjąć wartość z nawiasu. Jedna podpowiedź: jako adres serwera wpisz
-  $SERVER_IP:8090   żeby widziała go druga maszyna.
+        "Wpisuj, co chcesz, albo Enter, żeby przyjąć wartość z nawiasu. Adres serwera zostaw, żeby widziała go druga maszyna.
 Strona logowania otworzy się sama w osobnym oknie przeglądarki. Przygotuj telefon z aplikacją do kodów."
     remote="export LANG=C.UTF-8 LC_MESSAGES=$([ $PL = 1 ] && echo pl_PL.UTF-8 || echo C.UTF-8) PATH=\$HOME/.local/bin:\$PATH; KOVAL/deploy/setup.sh --answers answers; echo; echo '$(
         say "You are inside machine 1. Try:  koval build https://github.com/lz4/lz4 --output result  (the programs are in result/*.tar.gz),  koval --help,  koval job list.  The wizard again:  KOVAL/deploy/setup.sh --answers answers.  Go on to machine 2:  exit" \
