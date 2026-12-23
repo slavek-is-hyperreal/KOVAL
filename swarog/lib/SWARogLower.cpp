@@ -3536,17 +3536,38 @@ std::vector<std::string> otherAlternatives(const TargetInfo &Had, const TargetIn
 // and the sign of a zero as the instruction does, so a function that holds one loses the attributes that
 // let the backend ignore them (the fast-math flags of the user's own operations stay). Inlining keeps such
 // an attribute only if both functions have it.
+void dropNoFPClass(Function &F) {
+#if LLVM_VERSION_MAJOR >= 17
+  F.removeRetAttr(Attribute::NoFPClass);
+  for (unsigned I = 0; I < F.arg_size(); ++I)
+    F.removeParamAttr(I, Attribute::NoFPClass);
+#endif
+}
+
 void keepFPSemantics(Function &F) {
   if (OptDbgBaMut == 153)
     return;
   for (const char *A : {"unsafe-fp-math", "no-nans-fp-math", "no-infs-fp-math", "no-signed-zeros-fp-math",
                         "approx-func-fp-math"})
     F.removeFnAttr(A);
+  // "Never a NaN" also stands on the function, on every call, and on the header functions they name
+  // (_mm_loadu_ps; those are done after the last lowering, see run()).
+  dropNoFPClass(F);
+  for (Instruction &I : instructions(F)) {
+    auto *CB = dyn_cast<CallBase>(&I);
+    if (!CB)
+      continue;
 #if LLVM_VERSION_MAJOR >= 17
-  F.removeRetAttr(Attribute::NoFPClass);
-  for (unsigned I = 0; I < F.arg_size(); ++I)
-    F.removeParamAttr(I, Attribute::NoFPClass);
+    CB->removeRetAttr(Attribute::NoFPClass);
+    for (unsigned A = 0; A < CB->arg_size(); ++A)
+      CB->removeParamAttr(A, Attribute::NoFPClass);
 #endif
+    if (isa<FPMathOperator>(CB) && !isa<IntrinsicInst>(CB)) {
+      CB->setHasNoNaNs(false);
+      CB->setHasNoInfs(false);
+      CB->setHasNoSignedZeros(false);
+    }
+  }
 }
 
 void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) {
@@ -3984,6 +4005,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     };
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
+    bool LoweredFP = false;
 
     auto Fail = [&](StringRef Intr, const Function &F, const Twine &Why) {
       std::vector<Site> Sites;
@@ -4105,7 +4127,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
         auto IsFP = [](Type *Ty) { return Ty->getScalarType()->isFloatingPointTy(); };
         if (IsFP(CI->getType()) || llvm::any_of(CI->operands(), [&](const Use &U) { return IsFP(U->getType()); }))
-          keepFPSemantics(F);
+          keepFPSemantics(F), LoweredFP = true;
         Ctx X{B, *CI, TF, M, *R};
         Value *Res = R->Fn(X);
         if (!X.Err.empty()) {
@@ -4130,6 +4152,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         Changed = true;
       }
     }
+    if (LoweredFP && OptDbgBaMut != 153)
+      for (Function &F : M)
+        if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
+          dropNoFPClass(F);
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {

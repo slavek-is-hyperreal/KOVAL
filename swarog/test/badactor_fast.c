@@ -36,7 +36,7 @@ int main(void) {
     }
     memcpy(p, a, sizeof p);
     memcpy(q, b, sizeof q);
-    printf("masks_%d %d %d\n", k, cmp_unord(p), comi(p, q));
+    printf("masks_%d %d%d\n", k, cmp_unord(p), comi(p, q));
     min256(p, q, o), show("min", k, o, 8);
     max256(p, q, o), show("max", k, o, 8);
     round256(p, o), show("round", k, o, 8);
