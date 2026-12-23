@@ -29,6 +29,9 @@ env-set)
         own "root:koval" "$f"; chmod 0640 "$f"
     fi
     for kv in "$@"; do
+        [[ $kv =~ ^[A-Z][A-Z0-9_]*=[^\|\&\\[:cntrl:]]*$ ]] || { echo "not a setting this script writes: ${kv%%=*}" >&2; exit 2; }
+    done
+    for kv in "$@"; do
         key=${kv%%=*}
         if ! grep -q "^${key}=" "$f"; then
             printf '%s\n' "$kv" >> "$f"; echo "server.env: added $key"
