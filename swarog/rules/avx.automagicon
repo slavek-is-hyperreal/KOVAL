@@ -235,9 +235,6 @@
       "requires": "f16c", "action": "lower",
       "replace": { "function": "lowerFpTruncHalf" },
       "oracle": ["fp/round"],
-      "note": "The instruction fptrunc float to half (vcvtps2ph with the rounding of MXCSR). Only in functions compiled for F16C." },
-    { "id": "avxneconvert", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.vcvtne", "llvm.x86.vbcstne"] },
-      "requires": "avxneconvert", "action": "native" }
+      "note": "The instruction fptrunc float to half (vcvtps2ph with the rounding of MXCSR). Only in functions compiled for F16C." }
   ]
 }
