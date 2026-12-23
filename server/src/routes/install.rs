@@ -665,10 +665,13 @@ mod tests {
     /// Runs the level selection of the rendered script and returns the probe's arguments.
     fn probe_arguments(choice: ProbeChoice<'_>, env: &[(&str, &str)]) -> Result<String, String> {
         let script = render_install_script(include_str!("../assets/install.sh"), "https://h", "p", "main", "", choice)?;
-        let from = script.find("# >>> probe level").unwrap();
-        let to = script.find("# <<< probe level").unwrap();
+        let part = |from: &str, to: &str| &script[script.find(from).unwrap()..script.find(to).unwrap()];
+        // The selection speaks through the script's own message functions.
+        let texts = part("KOVAL_L=", "# A line that replaces itself");
+        let level = part("# >>> probe level", "# <<< probe level");
         let out = std::process::Command::new("sh")
-            .args(["-ec", &format!("{}\necho \"$@\"", &script[from..to])])
+            .args(["-ec", &format!("{texts}\n{level}\necho \"$@\"")])
+            .env("KOVAL_LANG", "en")
             .env_remove("KOVAL_PROBE_LEVEL")
             .env_remove("XDG_CACHE_HOME")
             .env("HOME", "/h")
@@ -691,7 +694,7 @@ mod tests {
         assert_eq!(probe_arguments(fixed("full"), &[]).unwrap(), format!("--level full {cache}"));
         assert_eq!(probe_arguments(fixed("full"), &[("KOVAL_PROBE_LEVEL", "quick")]).unwrap(), format!("--level quick {cache}"));
         assert_eq!(probe_arguments(fixed("standard"), &[("XDG_CACHE_HOME", "/x y")]).unwrap(), "--level standard --cache /x y/koval/probe.json");
-        assert!(probe_arguments(ProbeChoice::default(), &[("KOVAL_PROBE_LEVEL", "full; id")]).unwrap_err().contains("KOVAL_PROBE_LEVEL"));
+        assert!(probe_arguments(ProbeChoice::default(), &[("KOVAL_PROBE_LEVEL", "full; id")]).unwrap_err().contains("must be quick, standard or full"));
     }
 
     /// Every text of the script in Polish, through the script's own functions.
