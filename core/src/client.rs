@@ -147,6 +147,16 @@ fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
 impl ApiClient {
     /// Build a client. The token is resolved once, from `tokens`.
     pub fn new(server_url: Option<String>, tokens: &dyn TokenSource) -> Result<Self, KovalError> {
+        Self::build(server_url, tokens, true)
+    }
+
+    /// Like [`ApiClient::new`], but no request follows a redirect: for a caller that sends other people's
+    /// tokens and secrets and wants them to reach the configured server only (the panel).
+    pub fn without_redirects(server_url: Option<String>, tokens: &dyn TokenSource) -> Result<Self, KovalError> {
+        Self::build(server_url, tokens, false)
+    }
+
+    fn build(server_url: Option<String>, tokens: &dyn TokenSource, follow: bool) -> Result<Self, KovalError> {
         let server_url = server_url.ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, "server URL is not set"))?;
         let token = tokens.token()?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
@@ -154,12 +164,15 @@ impl ApiClient {
         auth.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, auth);
+        let redirects = || if follow { reqwest::redirect::Policy::default() } else { reqwest::redirect::Policy::none() };
         let client = Client::builder()
+            .redirect(redirects())
             .default_headers(headers.clone())
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
         let stream_client = Client::builder()
+            .redirect(redirects())
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(10))
             .timeout(None)
