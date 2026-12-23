@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Koval contributors
 #
 # Test group badactor: findings of the adversarial reviews (docs/development.md). A test here fails until its
-# finding is fixed. Sourced by run-tests.sh.
+# finding is fixed. Mutations: badactor-mutation.sh. Sourced by run-tests.sh.
 run_badactor() {
   echo "== badactor: findings of the adversarial reviews"
   local B="$WORK/badactor" cpu o
@@ -17,4 +17,7 @@ run_badactor() {
   check "badactor/1.2 AVX512-VNNI code on x86-64 +avxvnni compiles" bash -c "SWAROG_TARGET_CPU=x86-64 SWAROG_TARGET_FEATURES=+avx,+avx2,+avxvnni $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512vnni -mavx512vl -c $HERE/badactor_vnni.c -o $B/vnni.o"
   # 1.3 a feature taken away from a named CPU must not come back
   check "badactor/1.3 haswell with -avx2: no AVX2 instruction" bash -c "SWAROG_TARGET_CPU=haswell SWAROG_TARGET_FEATURES=-avx2 $CLANG -fpass-plugin=$PLUGIN -O2 -mavx2 -c $HERE/badactor_minus.c -o $B/minus.o && $CHECKISA $B/minus.o ivb"
+  # 1.4 -ffast-math must not take NaN and -0 away from a lowered instruction
+  group_equiv fast "$HERE/badactor_fast.c" "-ffast-math -mavx512f -mavx512vl -mavx512dq -Wall" -skx \
+    "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "x86-64-O2|x86-64|-O2|-p4p" "ivb-O3|ivybridge|-O3|-ivb" "hsw-O2|haswell|-O2|-hsw"
 }
