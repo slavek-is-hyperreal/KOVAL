@@ -9,14 +9,14 @@
 #      SDE            Intel SDE; used where this processor lacks AVX512_BF16 (all three builds then run on it)
 #      M32=1          i386 programs too (needs the 32-bit runtime libraries of the other -m32 tests)
 #      JOBS           parallel seeds (default 2)   WORK   scratch directory   RUNGS   "cpu:-O2 cpu:-O3 ..."
-# The CPUs with AVX-NE-CONVERT are not in RUNGS while finding 3.4 of group badactor is open.
+# The sierraforest rung (AVX-NE-CONVERT) needs SDE on a processor without those instructions.
 # Prints one line per problem and a tally. Exit 1: a difference, a crash, a hang or a failed build.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); export ROOT=$(cd "$HERE/../.." && pwd); . "$HERE/../llvm-env.sh"; llvm_env_check || exit 2
 export HERE CLANG PLUGIN ORACLE_CLANG=${ORACLE_CLANG:-$CLANG} M32=${M32:-0} IT=${3:-150} NK=40 L32=/usr/lib32
 export WORK=${WORK:-${TMPDIR:-/tmp}/swarog-fuzz}; mkdir -p "$WORK"; ulimit -c 0
 export F="-mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512bf16 -mavx2 -mfma -mf16c -ffp-contract=off -w"
-export RUNGS=${RUNGS:-"core2:-O2 haswell:-O2 ivybridge:-O3 skylake-avx512:-O2 x86-64:-O1"} RUN=""
+export RUNGS=${RUNGS:-"core2:-O2 haswell:-O2 ivybridge:-O3 skylake-avx512:-O2 x86-64:-O1 sierraforest:-O2"} RUN=""
 if ! grep -qw avx512_bf16 /proc/cpuinfo; then
   [ -x "${SDE:-}" ] || { echo "no AVX512_BF16 on this processor and no SDE"; exit 2; }
   RUN="$SDE -future --"; [ "$M32" = 0 ] || { echo "M32=1 needs AVX512_BF16 hardware"; exit 2; }
@@ -44,7 +44,13 @@ one() {
       for md in 0 1; do
         # even seeds hold constants, which a compiler may fold in round to nearest: default MXCSR only
         [ $md = 1 ] && [ $((seed % 2)) = 0 ] && continue
-        timeout 300 $RUN ./x "$NK" "$IT" $md > out 2>&1; q=$?
+        # sierraforest code holds AVX-NE-CONVERT instructions: under SDE where the processor lacks them
+        local R=$RUN
+        if [ $cpu = sierraforest ] && [ -z "$R" ] && ! grep -qw avx_ne_convert /proc/cpuinfo; then
+          [ -x "${SDE:-}" ] || continue
+          R="$SDE -future --"
+        fi
+        timeout 300 $R ./x "$NK" "$IT" $md > out 2>&1; q=$?
         if [ $q = 0 ]; then echo "ok"; else echo "seed $seed m$m $r mode $md: PROBLEM exit $q"; grep -E "DIFF|CSR" out | head -5; fi
       done
     done

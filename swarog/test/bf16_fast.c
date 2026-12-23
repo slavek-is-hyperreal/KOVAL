@@ -9,16 +9,20 @@
 #include "bf16_common.h"
 
 typedef __bf16 V8 __attribute__((vector_size(16)));
-NI static __bf16 pass(__bf16 a, int k, __bf16 b) { return k ? a : b; }
-NI static V8 vpass(V8 a, int k, V8 b) { return k ? a : b; }
-NI static __bf16 last(const __bf16 *p, int n, int k) {
+// group bf16's mutation 202 builds them as external functions: only there half is in a signature
+#ifndef LINK
+#define LINK static
+#endif
+NI LINK __bf16 pass(__bf16 a, int k, __bf16 b) { return k ? a : b; }
+NI LINK V8 vpass(V8 a, int k, V8 b) { return k ? a : b; }
+NI LINK __bf16 last(const __bf16 *p, int n, int k) {
   __bf16 r = p[0];
   for (int i = 1; i < n; i++)
     if ((k >> i) & 1) r = p[i];
   return r;
 }
 
-NI static int top(__bf16 a) {
+NI LINK int top(__bf16 a) {
   uint16_t u;
   memcpy(&u, &a, 2);
   return (u & 0x7c00) == 0x7c00;

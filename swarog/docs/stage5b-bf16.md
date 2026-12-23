@@ -1,7 +1,7 @@
 # Stage 5B, package bf16: AVX512_BF16 and AVX-NE-CONVERT
 
 Code: `lib/lower/bf16.inc`. Rules: `rules/bf16.automagicon`. Tests: group `bf16`
-(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 190 to 206.
+(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 190 to 210.
 
 ## What is lowered
 
@@ -80,15 +80,26 @@ instructions:
   it InstCombine writes a sign mask as `fabs half`, which the backend computes through
   float (finite bf16 numbers that read as signalling NaNs change), and a bit test as a
   class test of a half.
+- A function whose calls are all in the module (internal, or an inline function or template
+  of C++, its address not taken, no `musttail`, not named by assembly text) takes and returns
+  `i16`: no `half` and no asm. Small inlined helpers therefore cost nothing and their loops
+  vectorize (`bf16_loops.c`). An inline C++ function becomes internal; every object that
+  uses it has its own copy. Helpers that other objects can call keep `half` in their
+  signature, and after inlining into a loop the asm still stops the vectorizer there.
+- The asm reads and writes no memory, so it is merged, hoisted and dropped like any pure
+  operation. Under MemorySanitizer it is not instrumented: a struct with an unset member
+  may cross it, and an unset `__bf16` passed through a call is not reported later.
 - Overloaded intrinsics (masked moves, vector insert and extract) get their `i16` form.
-  Vector operands of inline asm are vectors of `i16`, scalar ones `half`.
+  Vector operands of inline asm are vectors of `i16`, scalar ones `half`,
+  also for the members of a struct result (several outputs).
 
 Operations that compute with a `bfloat` are first written the way the backend does them:
 operands become floats, the operation is done in float, the result is converted back with
 `__truncsfbf2` (`__truncdfbf2`, `__truncxfbf2`, `__trunctfbf2` from the wider types), or
 with `vcvtneps2bf16` in functions compiled for bf16 and on targets with AVX-NE-CONVERT.
-`fneg`, `fabs` and `copysign` are bit operations. Strict conversions
-(`-ffp-model=strict`), `atomicrmw` `xchg`, `fadd`, `fsub`, `fmax`, `fmin`,
+`fneg`, `fabs` and `copysign` are bit operations. Strict operations
+(`-ffp-model=strict`: conversions from and to float, double and integers, arithmetic,
+compares; integers go to `bf16` through `float`, as in the native build of LLVM 23), `atomicrmw` `xchg`, `fadd`, `fsub`, `fmax`, `fmin`,
 `__builtin_constant_p` and `__arithmetic_fence` are accepted. Refused, with a message: an
 intrinsic on `bfloat` that is not in that list (reductions, for example), other atomic
 operations, a `bfloat` result of `callbr`.

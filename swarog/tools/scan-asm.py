@@ -34,7 +34,7 @@ CPU2CHIP = {
     "cascadelake": "CASCADE_LAKE", "cooperlake": "COOPER_LAKE",
     "bonnell": "BONNELL", "atom": "BONNELL", "silvermont": "SILVERMONT",
     "slm": "SILVERMONT", "goldmont": "GOLDMONT", "goldmont-plus": "GOLDMONT_PLUS",
-    "tremont": "TREMONT", "knl": "KNL", "k8": "PENTIUM4", "btver2": "AMD_K10",
+    "tremont": "TREMONT", "sierraforest": "SIERRA_FOREST", "knl": "KNL", "k8": "PENTIUM4", "btver2": "AMD_K10",
     "bdver1": "AMD_BULLDOZER", "bdver2": "AMD_PILEDRIVER", "znver1": "AMD_ZEN",
     "znver2": "AMD_ZEN2",
 }

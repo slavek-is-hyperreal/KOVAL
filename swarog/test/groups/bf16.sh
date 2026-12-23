@@ -10,7 +10,9 @@ run_bf16() {
   local W="-Wall -Wno-unused-function -Wno-unused-variable"
   local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
   local R=("core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" "x86-64-O2|x86-64|-O2|-p4p" "ivb-O2|ivybridge|-O2|-ivb"
-    "hsw-O2|haswell|-O2|-hsw" "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O0 $M32|native")
+    "hsw-O2|haswell|-O2|-hsw" "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-nat|pentium-m|-O0 $M32|native"
+    # AVX-NE-CONVERT without AVX512_BF16: bfloat is rewritten there too, vcvtneps2bf16 stays
+    "srf-O2|sierraforest|-O2|-srf")
   group_equiv dp "$HERE/bf16_dp.c" "$BF16_DP_F $W" -spr "${R[@]}"
   group_equiv cvt "$HERE/bf16_cvt.c" "$BF16_DP_F $W" -spr "${R[@]}"
   group_equiv ir "$HERE/bf16_ir.c" "$BF16_DP_F $W" -spr "${R[@]}"
@@ -55,6 +57,10 @@ run_bf16() {
         else skip "bf16/$s $f on $name" "SDE unset"; fi
       done
     done
+  done
+  # loops with inlined __bf16 helpers vectorize (no empty asm left behind)
+  for name in core2 haswell; do
+    check "bf16/loops with inlined __bf16 helpers vectorize on $name" bash -c "[ \$(SWAROG_TARGET_CPU=$name $HERE/bf16-loops.sh $CLANG -fpass-plugin=$PLUGIN) = 3 ]"
   done
   # without SSE2 every operation is refused (no MXCSR, no XMM registers)
   cat > "$WORK/neg_bf16.c" <<'EOS'

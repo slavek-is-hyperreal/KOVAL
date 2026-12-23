@@ -19,6 +19,10 @@
 #  204. bfloat kept on a target with AVX-NE-CONVERT: the backend of LLVM has no blend for it
 #  205. overloaded intrinsics keep their bfloat form
 #  206. vector operands of inline asm as vectors of half
+#  207. functions whose calls are all in the module keep half in their signature
+#  208. MemorySanitizer checks the empty asm between half and i16
+#  209. x86 instructions on bfloat taken for unknown operations
+#  210. asm outputs that come as a struct become vectors of half
 # The control builds every program for core2 and compares it with the native instructions: on
 # SDE, or without SDE on a processor that has AVX512_BF16 (NE-CONVERT needs SDE there).
 # 200 to 206 compare with a native build, or look at the IR or the build, and need neither.
@@ -58,7 +62,7 @@ bf_mut() { # number, test program, cpu, what, lines (regex of their names), how 
   if [ "$n" = "$6" ]; then echo "detected ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3"
   else echo "MUTATION NOT DETECTED ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3, rc=$rc"; fail=1; fi
 }
-echo "== mutations 190-206: bf16"
+echo "== mutations 190-210: bf16"
 BFDP="(mask_|maskz_)?dpbf16_(128|256|512)"
 bf_mut 190 dp core2 "pair order" "$BFDP" 9
 bf_mut 191 dp core2 "not fused, double" "$BFDP|dpbf16_named" 10
@@ -79,7 +83,7 @@ else echo "MUTATION NOT DETECTED (200, bfloat not rewritten): no __truncsfbf2 in
 # 202 is checked in the IR: whether the optimizer uses a kept promise depends on the major
 # (LLVM 19 and 23 do in bf16_fast, LLVM 18 does not). LLVM 16 has no nofpclass.
 bf_promises() { # extra clang options...; the promises that remain on half values
-  SWAROG_TARGET_CPU=core2 $CLANG -O2 -ffast-math -S -emit-llvm "$HERE/bf16_fast.c" -o bf.fast.ll -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "$@" 2> bf.err || { echo build; return; }
+  SWAROG_TARGET_CPU=core2 $CLANG -O2 -ffast-math -DLINK= -S -emit-llvm "$HERE/bf16_fast.c" -o bf.fast.ll -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "$@" 2> bf.err || { echo build; return; }
   grep -c -E 'half [^,()]*nofpclass\(|nofpclass\([a-z ]*\) half' bf.fast.ll
 }
 if [ "$LLVM_MAJOR" -ge 17 ]; then
@@ -90,7 +94,7 @@ fi
 # the programs of the second adversarial review
 bf_sw() { local cpu=$1; shift; SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -w "$@"; }
 bf_sees_half() { # extra options; uses of a half as a value in the IR of the sign tests
-  bf_sw core2 -O2 -S -emit-llvm "$HERE/badactor2_sign.c" -o bf.sign.ll "$@" 2> bf.err || { echo build; return; }
+  bf_sw core2 -O2 -Dstatic= -S -emit-llvm "$HERE/badactor2_sign.c" -o bf.sign.ll "$@" 2> bf.err || { echo build; return; }
   grep -c -E 'fabs\.(v[0-9]+)?f16|fneg [a-z ]*half|fpext half|fpext <[0-9]+ x half>' bf.sign.ll
 }
 n0=$(bf_sees_half); n1=$(bf_sees_half -mllvm -swarog-debug-bf16-mutation=203)
@@ -108,3 +112,15 @@ if $CLANG -O2 -march=skylake-avx512 -mavx512bf16 -emit-llvm -c "$HERE/badactor2_
   bf_build 205 "intrinsics not remapped" core2 -O2 -c bf.masked.bc
 else echo "control FAILED (205 bitcode)"; fail=1; fi
 bf_build 206 "asm operands as half" core2 -O2 -mavx512bf16 -mavx512vl -c "$HERE/badactor2_asm.c"
+n0=$(SWAROG_TARGET_CPU=core2 "$HERE/bf16-loops.sh" $CLANG -fpass-plugin="$PLUGIN")
+n1=$(SWAROG_TARGET_CPU=core2 "$HERE/bf16-loops.sh" $CLANG -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=207)
+if [ "$n0" = 3 ] && [ "$n1" -lt 3 ]; then echo "detected (207, half kept in local functions): $n1 of 3 loops vectorize"
+else echo "MUTATION NOT DETECTED (207, half kept in local functions): $n0 loops without, $n1 with"; fail=1; fi
+if $CLANG -O0 -w -fsanitize=memory "$HERE/badactor3_msan.c" -o bf.msan.n 2> /dev/null && ./bf.msan.n 2> /dev/null; then
+  if bf_sw core2 -O0 -fsanitize=memory "$HERE/badactor3_msan.c" -o bf.msan 2> bf.err && ./bf.msan 2> /dev/null &&
+     bf_sw core2 -O0 -fsanitize=memory "$HERE/badactor3_msan.c" -o bf.msan.m -mllvm -swarog-debug-bf16-mutation=208 2> bf.err && ! ./bf.msan.m 2> /dev/null; then
+    echo "detected (208, asm checked by MemorySanitizer): a report"
+  else echo "MUTATION NOT DETECTED (208, asm checked by MemorySanitizer)"; fail=1; fi
+else echo "note: bf16 mutation 208 skipped: no MemorySanitizer runtime"; fi
+bf_build 209 "native x86 instruction refused" sierraforest -O2 -mavx2 -mavxneconvert -c "$HERE/badactor3_ne.c"
+bf_build 210 "asm struct result as half" core2 -O2 -mavx512bf16 -mavx512vl -DCASE=1 -c "$HERE/badactor3_asm.c"
