@@ -6,6 +6,24 @@ This document describes the current design. Parts that are designed but not impl
 
 ---
 
+## The principle: knowledge at the edges, checking in the middle
+
+Each part describes itself, and the middle only knows how to ask (owner, 2026-12-23). A new language, machine or
+block of data then brings its own knowledge, and the middle does not change. Trust is the exception: nothing vouches
+for itself.
+
+| At the edges: a part says about itself | In the middle: somebody checks |
+|---|---|
+| a language: how to build me (plugins, step P1) | the sandbox: the build cannot reach anything else |
+| the probe: which hardware I have | the scan of the finished program against that hardware |
+| a block of data: what can be done with me now (CACHEPARAMS CP6, planned) | it is ready, whole and not taken by another worker (planned) |
+| a build: how I was made | the signature and the transparency log |
+
+Two costs follow. No part sees the whole, so every decision leaves a trace that can be read later (`koval plan`,
+provenance). And asking costs time, so the parts must not be too small. Of every new piece of code we ask: on which side
+of this table does it stand? The question "is it C?", still spread over the server, is the main place that does not
+follow the principle yet; P1 removes it.
+
 ## The Whole System on One Page
 
 ```text
