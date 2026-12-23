@@ -13,6 +13,7 @@
 set -euo pipefail
 umask 022
 
+FROM=$PWD   # paths the person gives are meant from here
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only: prefix of the system files the wizard looks at
@@ -41,8 +42,8 @@ while [ $# -gt 0 ]; do
         --check) MODE=check ;;
         --account) MODE=account ;;
         --yes) YES=1 ;;
-        --answers) [ $# -ge 2 ] || die "--answers needs a file" "--answers wymaga pliku"; ANSWERS=$2; shift ;;
-        -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --answers) [ $# -ge 2 ] || die "--answers needs a file" "--answers wymaga pliku"; ANSWERS=$2; [[ $ANSWERS = /* ]] || ANSWERS=$FROM/$ANSWERS; shift ;;
+        -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$REPO/deploy/setup.sh"; exit 0 ;;
         *) die "unknown option $1 (see --help)" "nieznana opcja $1 (zobacz --help)" ;;
     esac
     shift

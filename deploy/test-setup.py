@@ -163,8 +163,8 @@ class System:
         if "--yes" in args:
             path = self.dir + "/answers"
             write(path, "".join("%s=%s\n" % kv for kv in self.answers.items()), 0o600)
-            args = args + ("--answers", path)
-        p = subprocess.run([shutil.which("bash"), REPO + "/deploy/setup.sh", *args], env=env, input=stdin,
+            args = args + ("--answers", "answers")   # as people type it: from the directory they are in
+        p = subprocess.run([shutil.which("bash"), REPO + "/deploy/setup.sh", *args], env=env, input=stdin, cwd=self.dir,
                            capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout + p.stderr
 
