@@ -61,11 +61,14 @@ badactor_round2() {
       [ $HAVE_SDE = 1 ] || { skip "$label" "SDE unset"; return; }
       run="$SDE $chip -- $x"
     fi
-    check "$label" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $3 -w $4 $5 -o $x && $run"
+    check "$label" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $3 -w $4 $5 -o $x && timeout 120 $run"
   }
   for cpu in core2 x86-64 haswell; do for o in -O0 -O1 -O2; do
     ba2_run "badactor/2.1 sign operations on the bits of a __bf16" $cpu $o "" "$HERE/badactor2_sign.c"
     ba2_run "badactor/2.2 gather and scatter from one object into another" $cpu $o "-mavx512f" "$HERE/badactor2_gather.c"
+  done; done
+  for cpu in core2 haswell; do for o in -O0 -O2; do
+    ba2_run "badactor/2.10 gather and scatter with a null base" $cpu $o "-mavx512f" "$HERE/badactor2_null.c"
   done; done
   for cpu in core2 haswell; do
     ba2_run "badactor/2.8 integer tests on the bits of a __bf16, -ffinite-math-only" $cpu -O2 "-ffinite-math-only" "$HERE/badactor2_class.c"
