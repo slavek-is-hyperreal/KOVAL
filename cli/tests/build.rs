@@ -91,7 +91,7 @@ fn command(server: &str, args: &[&str]) -> Command {
     for k in ["KOVAL_OIDC_ISSUER", "KOVAL_OIDC_CLIENT_ID", "KOVAL_OIDC_CLIENT_SECRET_FILE", "KOVAL_OUTPUT", "NO_COLOR"] {
         c.env_remove(k);
     }
-    c.env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json").env("KOVAL_SERVER", server).env("KOVAL_TOKEN", "t");
+    c.env("KOVAL_LANG", "en").env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json").env("KOVAL_SERVER", server).env("KOVAL_TOKEN", "t");
     c
 }
 

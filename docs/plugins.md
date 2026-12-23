@@ -75,6 +75,20 @@ min_memory_mb = 2048
 default_timeout_secs = 3600
 ```
 
+### Translations (every plugin brings its own)
+
+A plugin is translatable from its first version, and Koval itself needs no
+change for it: next to the manifest stands `lang/<code>.po`, one gettext file
+per language. This is the same rule as inside Koval, where every crate with
+texts for people has its own `lang/` directory (see
+[translations.md](translations.md)). In the protocol a message for people is
+`{ "text": "cannot find {file}", "args": { "file": "Cargo.lock" } }`: the
+English text with named arguments. Core looks the text up in the files of that
+plugin only, in the reader's language, and shows it in English when there is no
+translation. The files are data from the plugin: control characters are removed
+before anything is shown. Reading them from a plugin image is part of step P1
+**(planned)**; crates inside the repository work this way today.
+
 ### Protocol
 
 `koval-plugin <command>` reads one JSON object on stdin and writes one JSON

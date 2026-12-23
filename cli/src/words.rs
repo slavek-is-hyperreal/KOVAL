@@ -1,0 +1,61 @@
+//! Words of the server that people read: job states and what SWARog decided.
+//! `--json` carries the server's own text.
+
+use koval_core::{tr, word};
+
+/// A job state (`done`, `failed`, ...) in the chosen language.
+pub fn state(s: &str) -> &str {
+    match s {
+        "done" => word!("done"),
+        "failed" => word!("failed"),
+        "queued" => word!("queued"),
+        "building" => word!("building"),
+        "cancelling" => word!("cancelling"),
+        "cancelled" => word!("cancelled"),
+        other => other,
+    }
+}
+
+/// The server's reason for using SWARog or not, for a reader who does not
+/// know what an ISA scan is. A text this version does not know is shown as is.
+pub fn swarog(decision: &str) -> String {
+    const NOT_APPLIED: &str = "auto: instructions outside the target, SWARog not applied: ";
+    if let Some(why) = decision.strip_prefix(NOT_APPLIED) {
+        return tr!("not used, although the program has instructions the target processor does not know: {why}", why);
+    }
+    match decision {
+        "enable = true: built with SWARog" => word!("used, because the settings ask for it: newer instructions were replaced"),
+        "scan only: no verdict" => word!("not used; it is not clear whether the target processor knows every instruction of the program"),
+        "every instruction outside the target is guarded by CPUID: SWARog not needed" => word!("not needed: the program uses newer instructions only after asking the processor"),
+        "scan clean: SWARog not needed" => word!("not needed: the target processor knows every instruction of the program"),
+        "scan only: instructions outside the target, SWARog not enabled" => word!("not used, although the program has instructions the target processor does not know"),
+        "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean" => word!("used: the target processor did not know some instructions; they were replaced and none are left"),
+        "auto: only static libraries had instructions outside the target; SWARog not applied" => word!("not needed: only static libraries, which were left out, had instructions the target processor does not know"),
+        "auto: rebuilt with SWARog; only static libraries still have instructions outside the target" => word!("used: unknown instructions were replaced; static libraries that still have some were left out"),
+        other => other,
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts matched here are written by the server; a changed text there
+    /// would silently bring the raw one back.
+    #[test]
+    fn the_server_still_uses_these_texts() {
+        let server = include_str!("../../server/src/worker.rs");
+        let here = include_str!("words.rs").split("#[cfg(test)]").next().unwrap().split("pub fn swarog").nth(1).unwrap();
+        let mut seen = 0;
+        for line in here.lines().map(str::trim) {
+            let Some((text, _)) = line.strip_prefix('"').and_then(|l| l.split_once("\" => word!(")) else { continue };
+            assert!(server.contains(text), "not in the server: {text}");
+            assert_ne!(swarog(text), text);
+            seen += 1;
+        }
+        assert_eq!(seen, 8);
+        assert!(server.contains("auto: instructions outside the target, SWARog not applied: "));
+        assert_eq!(swarog("something new"), "something new");
+    }
+}

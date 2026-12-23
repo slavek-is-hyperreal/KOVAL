@@ -1,0 +1,6 @@
+[package]
+name = "koval-lang"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Texts for people in every language there is a .po file for. No dependencies."

@@ -43,3 +43,5 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests (VM and network tests skip unless KOVAL_TEST_FC / KOVAL_TEST_NETWORK are set)
         run: cargo test --workspace
+      - name: Translation files are up to date and complete in Polish (docs/translations.md)
+        run: cargo build -p koval-cli && scripts/lang.py check

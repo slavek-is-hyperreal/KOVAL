@@ -1,0 +1,1553 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: cli/src/archive.rs
+msgid "archive not unpacked: {what}"
+msgstr "nie rozpakowano archiwum: {what}"
+
+#: cli/src/archive.rs
+msgid "Nothing of the archive was kept unpacked."
+msgstr "Nic z archiwum nie zostało rozpakowane."
+
+#: cli/src/archive.rs
+msgid "it cannot be read ({e})"
+msgstr "nie da się go odczytać ({e})"
+
+#: cli/src/archive.rs
+msgid "cannot run gzip, which unpacking needs: {e}"
+msgstr "nie da się uruchomić programu gzip, potrzebnego do rozpakowania: {e}"
+
+#: cli/src/archive.rs
+msgid "there is data after its end"
+msgstr "są dane za jego końcem"
+
+#: cli/src/archive.rs
+msgid "the compressed data is damaged"
+msgstr "skompresowane dane są uszkodzone"
+
+#: cli/src/archive.rs
+msgid "a name is not UTF-8"
+msgstr "jedna z nazw nie jest zapisana w UTF-8"
+
+#: cli/src/archive.rs
+msgid "'{shown}' is an absolute path"
+msgstr "„{shown}” to ścieżka bezwzględna"
+
+#: cli/src/archive.rs
+msgid "'{shown}' leaves the target directory"
+msgstr "„{shown}” wychodzi poza katalog docelowy"
+
+#: cli/src/archive.rs
+msgid "an entry is too large"
+msgstr "jeden z plików jest za duży"
+
+#: cli/src/archive.rs
+msgid "it is cut short"
+msgstr "jest ucięte"
+
+#: cli/src/archive.rs
+msgid "a name record is too large"
+msgstr "jedna z nazw jest za długa"
+
+#: cli/src/archive.rs
+msgid "a pax header is malformed"
+msgstr "nagłówek pax jest błędny"
+
+#: cli/src/archive.rs
+msgid "an entry's path passes through the link '{path}'"
+msgstr "ścieżka jednego z plików prowadzi przez dowiązanie „{path}”"
+
+#: cli/src/archive.rs
+msgid "the link '{path}' is part of a cycle"
+msgstr "dowiązanie „{path}” prowadzi w kółko"
+
+#: cli/src/archive.rs
+msgid "the link '{path}' goes through more than {limit} other links"
+msgstr "dowiązanie „{path}” prowadzi przez więcej niż {limit} innych"
+
+#: cli/src/archive.rs
+msgid "the link '{path}' does not end at a file of the archive"
+msgstr "dowiązanie „{path}” nie prowadzi do pliku z archiwum"
+
+#: cli/src/archive.rs
+msgid "'{path}' cannot be written ({e})"
+msgstr "nie da się zapisać „{path}” ({e})"
+
+#: cli/src/archive.rs
+msgid "a header has a wrong checksum"
+msgstr "nagłówek ma złą sumę kontrolną"
+
+#: cli/src/archive.rs
+msgid "a header has a bad size"
+msgstr "nagłówek ma zły rozmiar"
+
+#: cli/src/archive.rs
+msgid "it has too many name records in a row"
+msgstr "ma za dużo zapisów nazw pod rząd"
+
+#: cli/src/archive.rs
+msgid "it has more than {entries} entries"
+msgstr "ma więcej niż {entries} plików"
+
+#: cli/src/archive.rs
+msgid "Raise the limit with --max-entries N --force (the archive is already downloaded)."
+msgstr "Zwiększ limit: --max-entries N --force (archiwum jest już pobrane)."
+
+#: cli/src/archive.rs
+msgid "a hard link"
+msgstr "twarde dowiązanie"
+
+#: cli/src/archive.rs
+msgid "neither a file nor a directory"
+msgstr "ani plik, ani katalog"
+
+#: cli/src/archive.rs
+msgid "'{shown}' is {what}"
+msgstr "„{shown}” to {what}"
+
+#: cli/src/archive.rs
+msgid "'{shown}' is a directory or link with data"
+msgstr "„{shown}” to katalog albo dowiązanie, a ma dane"
+
+#: cli/src/archive.rs
+msgid "'{shown}' cannot be written ({e})"
+msgstr "nie da się zapisać „{shown}” ({e})"
+
+#: cli/src/archive.rs
+msgid "'{shown}' is not a file name"
+msgstr "„{shown}” nie jest nazwą pliku"
+
+#: cli/src/archive.rs
+msgid "a link target is not UTF-8"
+msgstr "cel dowiązania nie jest zapisany w UTF-8"
+
+#: cli/src/archive.rs
+msgid "the link '{shown}' points to '{to}', not to a file name in its directory"
+msgstr "dowiązanie „{shown}” prowadzi do „{to}”, a nie do pliku w swoim katalogu"
+
+#: cli/src/archive.rs
+msgid "'{shown}' is named twice"
+msgstr "„{shown}” występuje dwa razy"
+
+#: cli/src/archive.rs
+msgid "its files are larger than {size_mib} MiB in total"
+msgstr "pliki mają razem ponad {size_mib} MiB"
+
+#: cli/src/archive.rs
+msgid "Raise the limit with --max-size MIB --force (the archive is already downloaded)."
+msgstr "Zwiększ limit: --max-size MIB --force (archiwum jest już pobrane)."
+
+#: cli/src/archive.rs
+msgid "a header has a bad mode"
+msgstr "nagłówek ma złe uprawnienia"
+
+#: cli/src/download.rs
+msgid "matches the server's"
+msgstr "zgodna z serwerem"
+
+#: cli/src/download.rs
+msgid "not checked: the server stated none"
+msgstr "nie sprawdzono: serwer jej nie podał"
+
+#: cli/src/download.rs
+msgid ""
+"Downloaded {file} ({bytes} bytes)\n"
+"  SHA-256: {sha256} ({check})\n"
+msgstr ""
+"Pobrano {file} (bajtów: {bytes})\n"
+"  SHA-256: {sha256} ({check})\n"
+
+#: cli/src/download.rs
+msgid "  Unpacked into {dir}\n"
+msgstr "  Rozpakowano do {dir}\n"
+
+#: cli/src/download.rs
+msgid "Signed; verify with:"
+msgstr "Podpisane; sprawdzisz tak:"
+
+#: cli/src/download.rs
+msgid "cannot create {path}: {e}"
+msgstr "nie da się utworzyć {path}: {e}"
+
+#: cli/src/download.rs
+msgid "cannot make the directory {path}: {e}"
+msgstr "nie da się utworzyć katalogu {path}: {e}"
+
+#: cli/src/download.rs
+msgid "cannot write {path}: {e}"
+msgstr "nie da się zapisać {path}: {e}"
+
+#: cli/src/download.rs
+msgid "{path} already exists"
+msgstr "{path} już istnieje"
+
+#: cli/src/download.rs
+msgid "Pass --force to replace it, or choose another --output."
+msgstr "Dodaj --force, żeby zastąpić, albo wybierz inny --output."
+
+#: cli/src/download.rs
+msgid "job {job} failed, there is nothing to download: {why}"
+msgstr "zlecenie {job} się nie udało, nie ma czego pobrać: {why}"
+
+#: cli/src/download.rs
+msgid "job {job} was cancelled, there is nothing to download"
+msgstr "zlecenie {job} anulowano, nie ma czego pobrać"
+
+#: cli/src/download.rs
+msgid "job {job} is still '{other}'"
+msgstr "zlecenie {job} jeszcze się nie skończyło (stan: {other})"
+
+#: cli/src/download.rs
+msgid "Wait for it: koval job wait {job}"
+msgstr "Poczekaj na nie: koval job wait {job}"
+
+#: cli/src/download.rs
+msgid "download interrupted: {bytes} of {length} bytes"
+msgstr "pobieranie przerwane: {bytes} z {length} bajtów"
+
+#: cli/src/download.rs
+msgid "the downloaded file has SHA-256 {got}, the server states {want}; the file was removed"
+msgstr "pobrany plik ma SHA-256 {got}, a serwer podaje {want}; plik usunięto"
+
+#: cli/src/download.rs
+msgid "Do not use the artifact. Try the download again."
+msgstr "Spróbuj pobrać jeszcze raz."
+
+#: cli/src/download.rs
+msgid "{message_text} (the checked archive is kept: {target})"
+msgstr "{message_text} (sprawdzone archiwum zostaje: {target})"
+
+#: cli/src/help.rs
+msgid "Arguments"
+msgstr "Argumenty"
+
+#: cli/src/help.rs
+msgid "Options"
+msgstr "Opcje"
+
+#: cli/src/help.rs
+msgid "default: {values}"
+msgstr "domyślnie: {values}"
+
+#: cli/src/help.rs
+msgid "possible values: {values}"
+msgstr "możliwe wartości: {values}"
+
+#: cli/src/help.rs
+msgid "Commands"
+msgstr "Polecenia"
+
+#: cli/src/help.rs
+msgid "COMMAND"
+msgstr "POLECENIE"
+
+#: cli/src/help.rs
+msgid "[OPTIONS]"
+msgstr "[OPCJE]"
+
+#: cli/src/help.rs
+msgid "[COMMAND]"
+msgstr "[POLECENIE]"
+
+#: cli/src/help.rs
+msgid "Usage:"
+msgstr "Użycie:"
+
+#: cli/src/help.rs
+msgid "there is no option {argument}; did you mean {suggestion}?"
+msgstr "nie ma opcji {argument}; może chodzi o {suggestion}?"
+
+#: cli/src/help.rs
+msgid "there is no option {argument}"
+msgstr "nie ma opcji {argument}"
+
+#: cli/src/help.rs
+msgid "missing: {argument}"
+msgstr "brakuje: {argument}"
+
+#: cli/src/help.rs
+msgid "{argument} cannot be used with {other}"
+msgstr "nie można użyć {argument} razem z {other}"
+
+#: cli/src/help.rs
+msgid "{argument} cannot be used here"
+msgstr "nie można tu użyć {argument}"
+
+#: cli/src/help.rs
+msgid "'{value}' is not a value of {argument}; possible: {valid}"
+msgstr "„{value}” nie pasuje do {argument}; możliwe: {valid}"
+
+#: cli/src/help.rs
+msgid "{argument} needs a value; possible: {valid}"
+msgstr "{argument} wymaga wartości; możliwe: {valid}"
+
+#: cli/src/help.rs
+msgid "{argument} needs a value"
+msgstr "{argument} wymaga wartości"
+
+#: cli/src/help.rs
+msgid "'{value}' is not a value of {argument}"
+msgstr "„{value}” nie pasuje do {argument}"
+
+#: cli/src/help.rs
+msgid "there is no command {name}; did you mean {suggestion}?"
+msgstr "nie ma polecenia {name}; może chodzi o {suggestion}?"
+
+#: cli/src/help.rs
+msgid "there is no command {name}"
+msgstr "nie ma polecenia {name}"
+
+#: cli/src/interrupt.rs
+msgid "interrupted; job {job} goes on on the server"
+msgstr "przerwano; zlecenie {job} trwa dalej na serwerze"
+
+#: cli/src/interrupt.rs
+msgid "To cancel it: koval job cancel {job}. To follow it again: koval job log {job} --follow"
+msgstr "Żeby je anulować: koval job cancel {job}. Żeby znów patrzeć: koval job log {job} --follow"
+
+#: cli/src/interrupt.rs
+msgid "interrupted; the download of job {job} is not complete"
+msgstr "przerwano; pobieranie zlecenia {job} nie jest skończone"
+
+#: cli/src/interrupt.rs
+msgid "Download again with: koval job download {job}"
+msgstr "Pobierz jeszcze raz: koval job download {job}"
+
+#: cli/src/main.rs
+msgid "cannot read the profile '{path}': {e}"
+msgstr "nie da się odczytać profilu „{path}”: {e}"
+
+#: cli/src/main.rs
+msgid "the profile '{path}' is larger than 1 MiB"
+msgstr "profil „{path}” ma ponad 1 MiB"
+
+#: cli/src/main.rs
+msgid "'{path}' is not a hardware profile: {e}"
+msgstr "„{path}” nie jest profilem sprzętu: {e}"
+
+#: cli/src/main.rs
+msgid "directory '{dir}' does not exist or is not a directory"
+msgstr "„{dir}” nie istnieje albo nie jest katalogiem"
+
+#: cli/src/main.rs
+msgid "failed to read directory '{dir}': {e}"
+msgstr "nie da się odczytać katalogu „{dir}”: {e}"
+
+#: cli/src/main.rs
+msgid "failed to read file '{title}': {e}"
+msgstr "nie da się odczytać pliku „{title}”: {e}"
+
+#: cli/src/main.rs
+msgid "no .profraw files found in directory '{dir}'"
+msgstr "w katalogu „{dir}” nie ma plików .profraw"
+
+#: cli/src/main.rs
+msgid "job {job} still not finished after {timeout}s (rate limited by the server)"
+msgstr "zlecenie {job} nie skończyło się przez {timeout} s (serwer ogranicza liczbę zapytań)"
+
+#: cli/src/main.rs
+msgid "The job keeps running. Resume with: koval job wait {job}"
+msgstr "Zlecenie trwa dalej. Wróć do czekania: koval job wait {job}"
+
+#: cli/src/main.rs
+msgid "Rate limited by the server; retrying in {seconds} s"
+msgstr "Serwer ogranicza liczbę zapytań; następna próba za {seconds} s"
+
+#: cli/src/main.rs
+msgid "job {job} failed: {msg}"
+msgstr "zlecenie {job} się nie udało: {msg}"
+
+#: cli/src/main.rs
+msgid "job {job} was cancelled"
+msgstr "zlecenie {job} anulowano"
+
+#: cli/src/main.rs
+msgid "job {job} still '{st}' after {timeout}s"
+msgstr "zlecenie {job} po {timeout} s nadal trwa (stan: {st})"
+
+#: cli/src/main.rs
+msgid "job {job} failed"
+msgstr "zlecenie {job} się nie udało"
+
+#: cli/src/main.rs
+msgid "Read the error with: koval job status {job}"
+msgstr "Przeczytaj błąd: koval job status {job}"
+
+#: cli/src/main.rs
+msgid "job {job} ended with an unknown status '{other}'"
+msgstr "zlecenie {job} skończyło się nieznanym stanem „{other}”"
+
+#: cli/src/main.rs
+msgid "cannot write the log: {e}"
+msgstr "nie da się wypisać logu: {e}"
+
+#: cli/src/main.rs
+msgid "log stream: bad event data: {e}"
+msgstr "log na żywo: niezrozumiałe dane: {e}"
+
+#: cli/src/main.rs
+msgid "log stream of job {job} ended without its end event"
+msgstr "log zlecenia {job} urwał się przed końcem"
+
+#: cli/src/main.rs
+msgid "Resume with: koval job log {job} --follow"
+msgstr "Wróć do podglądu: koval job log {job} --follow"
+
+#: cli/src/main.rs
+msgid "Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built)."
+msgstr "Sprawdź adres projektu oraz to, czy gałąź, tag albo commit istnieje. Podaje się je przez --ref (bez tego buduje się domyślna gałąź projektu)."
+
+#: cli/src/main.rs
+msgid "'{id}' is not a job id"
+msgstr "„{id}” nie jest numerem zlecenia"
+
+#: cli/src/main.rs
+msgid "cannot use the output directory '{dir}': {e}"
+msgstr "nie da się użyć katalogu „{dir}”: {e}"
+
+#: cli/src/main.rs
+msgid "Measuring this machine (for another machine use --profile)..."
+msgstr "Mierzę ten komputer (dla innego użyj --profile)..."
+
+#: cli/src/main.rs
+msgid "The build may have been queued: look at `koval job list` before you send it again."
+msgstr "Zlecenie mogło już trafić do kolejki: zanim wyślesz je drugi raz, sprawdź `koval job list`."
+
+#: cli/src/main.rs
+msgid "the server answered with a bad job id: {message}"
+msgstr "serwer podał zły numer zlecenia: {message}"
+
+#: cli/src/main.rs
+msgid "Build queued: job {job}"
+msgstr "Zlecono budowanie: {job}"
+
+#: cli/src/main.rs
+msgid "{hint} The job is {job}: koval job wait {job}, then koval job download {job}."
+msgstr "{hint} Zlecenie to {job}: koval job wait {job}, potem koval job download {job}."
+
+#: cli/src/main.rs
+msgid "The live log is not available ({message}); waiting for the status."
+msgstr "Nie ma podglądu na żywo ({message}); czekam na wynik."
+
+#: cli/src/main.rs
+msgid "no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces none"
+msgstr "nie wiadomo, gdzie się zalogować: nie ustawiono KOVAL_OIDC_ISSUER, a serwer niczego nie podał"
+
+#: cli/src/main.rs
+msgid "Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at a server running with KOVAL_AUTH_MODE=both|oidc."
+msgstr "Ustaw KOVAL_OIDC_ISSUER albo uruchom `koval config set-issuer <adres>`, np. http://127.0.0.1:8180/realms/koval; albo wskaż serwer uruchomiony z KOVAL_AUTH_MODE=both|oidc."
+
+#: cli/src/main.rs
+msgid "device login needs a human and is disabled in agent mode"
+msgstr "logowanie w przeglądarce wymaga człowieka i nie działa w trybie dla programów"
+
+#: cli/src/main.rs
+msgid "Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."
+msgstr "Ustaw KOVAL_OIDC_CLIENT_ID i KOVAL_OIDC_CLIENT_SECRET_FILE dla konta usługi albo uruchom `koval login` w terminalu."
+
+#: cli/src/main.rs
+msgid "Identity provider: {issuer} (from {label})"
+msgstr "Serwer logowania: {issuer} (źródło: {label})"
+
+#: cli/src/main.rs
+msgid ""
+"To sign in, open:\n"
+"  {u}\n"
+"and confirm the code {user_code}."
+msgstr ""
+"Żeby się zalogować, otwórz:\n"
+"  {u}\n"
+"i potwierdź kod {user_code}."
+
+#: cli/src/main.rs
+msgid ""
+"To sign in, open:\n"
+"  {verification_uri}\n"
+"and enter the code {user_code}."
+msgstr ""
+"Żeby się zalogować, otwórz:\n"
+"  {verification_uri}\n"
+"i wpisz kod {user_code}."
+
+#: cli/src/main.rs
+msgid "Waiting for approval (the code expires in {expires_in} s)..."
+msgstr "Czekam na potwierdzenie (kod jest ważny {expires_in} s)..."
+
+#: cli/src/main.rs
+msgid "artifact '{artifact}' does not exist or is not a file"
+msgstr "„{artifact}” nie istnieje albo nie jest plikiem"
+
+#: cli/src/main.rs
+msgid "--fetch-keys needs a server URL"
+msgstr "--fetch-keys wymaga adresu serwera"
+
+#: cli/src/main.rs
+msgid "no --keys given and no pinned key file at {title}"
+msgstr "nie podano --keys i nie ma zapisanych kluczy w {title}"
+
+#: cli/src/main.rs
+msgid "the command line"
+msgstr "wiersz poleceń"
+
+#: cli/src/main.rs
+msgid "Uploading {count} .profraw files..."
+msgstr "Wysyłam pliki .profraw: {count}..."
+
+#: cli/src/main.rs
+msgid "The server has no plan endpoint; it is older than this CLI."
+msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
+
+#: cli/src/main.rs
+msgid "KOVAL_OIDC_ISSUER is not set and the server announces no issuer"
+msgstr "nie ustawiono KOVAL_OIDC_ISSUER, a serwer nie podał adresu logowania"
+
+#: cli/src/meta.rs
+msgid "unknown output type '{t}'"
+msgstr "nieznany rodzaj wyniku „{t}”"
+
+#: cli/src/meta.rs
+msgid "Run: koval schema (lists output_types)."
+msgstr "Listę pokaże: koval schema (output_types)."
+
+#: cli/src/meta.rs
+msgid "unknown error code '{code}'"
+msgstr "nieznany kod błędu „{code}”"
+
+#: cli/src/meta.rs
+msgid "Run: koval schema --errors"
+msgstr "Listę pokaże: koval schema --errors"
+
+#: cli/src/probecmd.rs
+msgid "unknown level '{level}' (quick, standard or full)"
+msgstr "nieznany poziom „{level}” (quick, standard albo full)"
+
+#: cli/src/probecmd.rs
+msgid "cannot write '{path}': {e}"
+msgstr "nie da się zapisać „{path}”: {e}"
+
+#: cli/src/probecmd.rs cli/src/render.rs
+msgid "unknown"
+msgstr "nieznane"
+
+#: cli/src/probecmd.rs cli/src/render.rs
+msgid "yes"
+msgstr "tak"
+
+#: cli/src/probecmd.rs cli/src/render.rs
+msgid "no"
+msgstr "nie"
+
+#: cli/src/probecmd.rs
+msgid "Processor:"
+msgstr "Procesor:"
+
+#: cli/src/probecmd.rs
+msgid "CPUs:"
+msgstr "Rdzenie:"
+
+#: cli/src/probecmd.rs
+msgid "{core_count} logical, {count} feature flags"
+msgstr "logicznych: {core_count}, cech procesora: {count}"
+
+#: cli/src/probecmd.rs
+msgid "Frequency:"
+msgstr "Zegar:"
+
+#: cli/src/probecmd.rs
+msgid "base {cpu_base_freq_mhz}, maximum {cpu_max_freq_mhz}"
+msgstr "podstawowy {cpu_base_freq_mhz}, najwyższy {cpu_max_freq_mhz}"
+
+#: cli/src/probecmd.rs
+msgid ", shared by {n}"
+msgstr ", wspólny dla {n}"
+
+#: cli/src/probecmd.rs cli/src/render.rs
+msgid "Cache:"
+msgstr "Cache:"
+
+#: cli/src/probecmd.rs
+msgid "Kernel:"
+msgstr "Jądro:"
+
+#: cli/src/probecmd.rs
+msgid "Memory:"
+msgstr "Pamięć:"
+
+#: cli/src/probecmd.rs
+msgid "{total_bytes} total, {available_bytes} free"
+msgstr "razem {total_bytes}, wolne {available_bytes}"
+
+#: cli/src/probecmd.rs
+msgid "Copy speed:"
+msgstr "Kopiowanie:"
+
+#: cli/src/probecmd.rs
+msgid "Latency:"
+msgstr "Opóźnienia:"
+
+#: cli/src/probecmd.rs
+msgid "Disk:"
+msgstr "Dysk:"
+
+#: cli/src/probecmd.rs
+msgid "read {read_speed_mbs}, write {write_speed_mbs}{fs}"
+msgstr "odczyt {read_speed_mbs}, zapis {write_speed_mbs}{fs}"
+
+#: cli/src/probecmd.rs
+msgid "GPU:"
+msgstr "Grafika:"
+
+#: cli/src/probecmd.rs
+msgid "NUMA nodes:"
+msgstr "Węzły NUMA:"
+
+#: cli/src/probecmd.rs
+msgid "Core kind:"
+msgstr "Rdzeń:"
+
+#: cli/src/probecmd.rs
+msgid "{cpus} CPUs, L1d {l1d_bytes}, L2 {l2_bytes}"
+msgstr "sztuk: {cpus}, L1d {l1d_bytes}, L2 {l2_bytes}"
+
+#: cli/src/probecmd.rs
+msgid "Bandwidth:"
+msgstr "Przepustow.:"
+
+#: cli/src/probecmd.rs
+msgid "{level} {threads} thread(s): read {read_mbs} MiB/s, write {write_mbs} MiB/s"
+msgstr "{level} wątków {threads}: odczyt {read_mbs} MiB/s, zapis {write_mbs} MiB/s"
+
+#: cli/src/probecmd.rs
+msgid "Best piece:"
+msgstr "Porcja:"
+
+#: cli/src/probecmd.rs
+msgid "{job} {threads} thread(s): {bytes}"
+msgstr "{job} wątków {threads}: {bytes}"
+
+#: cli/src/probecmd.rs
+msgid "Disk reads:"
+msgstr "Odczyt:"
+
+#: cli/src/probecmd.rs
+msgid "in {request_bytes} requests: {read_mbs} MiB/s"
+msgstr "porcjami po {request_bytes}: {read_mbs} MiB/s"
+
+#: cli/src/probecmd.rs
+msgid "Measured:"
+msgstr "Pomiar:"
+
+#: cli/src/probecmd.rs
+msgid "level {level}{title}"
+msgstr "poziom {level}{title}"
+
+#: cli/src/probecmd.rs
+msgid ", not complete"
+msgstr ", niepełny"
+
+#: cli/src/probecmd.rs
+msgid "Spread:"
+msgstr "Rozrzut:"
+
+#: cli/src/probecmd.rs
+msgid "Uncertain:"
+msgstr "Niepewne:"
+
+#: cli/src/render.rs
+msgid "hit"
+msgstr "jest"
+
+#: cli/src/render.rs
+msgid "miss"
+msgstr "nie ma"
+
+#: cli/src/render.rs
+msgid "pass"
+msgstr "przeszedł"
+
+#: cli/src/render.rs
+msgid "fail"
+msgstr "nie przeszedł"
+
+#: cli/src/render.rs
+msgid "config file"
+msgstr "plik ustawień"
+
+#: cli/src/render.rs
+msgid "announced by the server"
+msgstr "podał go serwer"
+
+#: cli/src/render.rs
+msgid "set by you"
+msgstr "ustawiony przez Ciebie"
+
+#: cli/src/render.rs
+msgid "device flow"
+msgstr "w przeglądarce"
+
+#: cli/src/render.rs
+msgid "service account"
+msgstr "konto usługi"
+
+#: cli/src/render.rs
+msgid "applied"
+msgstr "użyty"
+
+#: cli/src/render.rs
+msgid "not applied"
+msgstr "nieużyty"
+
+#: cli/src/render.rs
+msgid "no reason given"
+msgstr "nie podano powodu"
+
+#: cli/src/render.rs
+msgid "Project:"
+msgstr "Projekt:"
+
+#: cli/src/render.rs
+msgid "Commit:"
+msgstr "Commit:"
+
+#: cli/src/render.rs
+msgid "Submodule:"
+msgstr "Podmoduł:"
+
+#: cli/src/render.rs
+msgid "Build:"
+msgstr "Budowanie:"
+
+#: cli/src/render.rs
+msgid "Target:"
+msgstr "Cel:"
+
+#: cli/src/render.rs
+msgid "the build host's architecture"
+msgstr "taki jak serwer"
+
+#: cli/src/render.rs
+msgid "Image:"
+msgstr "Obraz:"
+
+#: cli/src/render.rs
+msgid "Sandbox:"
+msgstr "Piaskownica:"
+
+#: cli/src/render.rs
+msgid "Epoch:"
+msgstr "Data:"
+
+#: cli/src/render.rs
+msgid "mode {mode}, applied: {applied} - {reason}"
+msgstr "tryb {mode}, użyty: {applied} - {reason}"
+
+#: cli/src/render.rs
+msgid "ISA scan:"
+msgstr "Kontrola:"
+
+#: cli/src/render.rs
+msgid "runs after the build; its result is unknown until then"
+msgstr "po zbudowaniu; wyniku jeszcze nie znamy"
+
+#: cli/src/render.rs
+msgid "Plugin:"
+msgstr "Wtyczka:"
+
+#: cli/src/render.rs
+msgid "Features:"
+msgstr "Cechy:"
+
+#: cli/src/render.rs
+msgid "Allowed:"
+msgstr "Zgody:"
+
+#: cli/src/render.rs
+msgid "Defines:"
+msgstr "Definicje:"
+
+#: cli/src/render.rs
+msgid "off"
+msgstr "wyłączone"
+
+#: cli/src/render.rs
+msgid "Link rules:"
+msgstr "Łączenie:"
+
+#: cli/src/render.rs
+msgid "Time travel:"
+msgstr "Test dat:"
+
+#: cli/src/render.rs
+msgid "{program} at {times} (on failure: {on_failure}, limit {limit} s)"
+msgstr "{program} w chwilach {times} (gdy się nie uda: {on_failure}, limit {limit} s)"
+
+#: cli/src/render.rs
+msgid "Cache key:"
+msgstr "Klucz:"
+
+#: cli/src/render.rs
+msgid "Flags, environment and arguments:"
+msgstr "Flagi, zmienne i argumenty:"
+
+#: cli/src/render.rs
+msgid "  none\n"
+msgstr "  brak\n"
+
+#: cli/src/render.rs
+msgid "warning:"
+msgstr "uwaga:"
+
+#: cli/src/render.rs
+msgid "Server URL successfully saved: {value}\n"
+msgstr "Zapisano adres serwera: {value}\n"
+
+#: cli/src/render.rs
+msgid "OIDC issuer successfully saved: {value}\n"
+msgstr "Zapisano adres serwera logowania: {value}\n"
+
+#: cli/src/render.rs
+msgid "Bearer token successfully saved.\n"
+msgstr "Zapisano token.\n"
+
+#: cli/src/render.rs
+msgid ""
+"Config file: {path}\n"
+"Server URL:  {server_url}\n"
+"Token:       {title}\n"
+"OIDC issuer: {say}\n"
+msgstr ""
+"Plik ustawień:     {path}\n"
+"Adres serwera:     {server_url}\n"
+"Logowanie/token:   {title}\n"
+"Serwer logowania:  {say}\n"
+
+#: cli/src/render.rs
+msgid "<not set>"
+msgstr "<nie ustawiono>"
+
+#: cli/src/render.rs
+msgid "<not set; discovered from the server on login>"
+msgstr "<nie ustawiono; przy logowaniu poda go serwer>"
+
+#: cli/src/render.rs
+msgid ""
+"{bar}\n"
+"  {title}\n"
+"  Name:      {name}\n"
+"  ID:        {id}\n"
+"  Token:     {token}\n"
+"{bar}\n"
+"  {warning}\n"
+"{bar}\n"
+msgstr ""
+"{bar}\n"
+"  {title}\n"
+"  Nazwa:     {name}\n"
+"  Numer:     {id}\n"
+"  Token:     {token}\n"
+"{bar}\n"
+"  {warning}\n"
+"{bar}\n"
+
+#: cli/src/render.rs
+msgid "TOKEN CREATED"
+msgstr "UTWORZONO TOKEN"
+
+#: cli/src/render.rs
+msgid "Copy this token now: it is never shown again."
+msgstr "Skopiuj ten token teraz: nie zobaczysz go drugi raz."
+
+#: cli/src/render.rs
+msgid "No active tokens found.\n"
+msgstr "Nie ma aktywnych tokenów.\n"
+
+#: cli/src/render.rs
+msgid "active"
+msgstr "aktywny"
+
+#: cli/src/render.rs
+msgid "blocked"
+msgstr "zablokowany"
+
+#: cli/src/render.rs
+msgid "NAME"
+msgstr "NAZWA"
+
+#: cli/src/render.rs
+msgid "TYPE"
+msgstr "RODZAJ"
+
+#: cli/src/render.rs
+msgid "STATE"
+msgstr "STAN"
+
+#: cli/src/render.rs
+msgid "CREATED AT"
+msgstr "UTWORZONO"
+
+#: cli/src/render.rs
+msgid "Token successfully revoked/deactivated.\n"
+msgstr "Token cofnięto.\n"
+
+#: cli/src/render.rs
+msgid "Principal {id} restored: it can use Koval again.\n"
+msgstr "Odblokowano konto {id}: znów może używać Kovala.\n"
+
+#: cli/src/render.rs
+msgid "No compilation jobs found.\n"
+msgstr "Nie ma jeszcze żadnych zleceń.\n"
+
+#: cli/src/render.rs
+msgid "JOB ID"
+msgstr "ZLECENIE"
+
+#: cli/src/render.rs
+msgid "PROJECT"
+msgstr "PROJEKT"
+
+#: cli/src/render.rs
+msgid "GIT REF"
+msgstr "WERSJA"
+
+#: cli/src/render.rs
+msgid "STATUS"
+msgstr "STAN"
+
+#: cli/src/render.rs
+msgid "QUEUED AT"
+msgstr "ZLECONO"
+
+#: cli/src/render.rs
+msgid "{job}: {status} (position {pos})\n"
+msgstr "{job}: {status} (miejsce {pos})\n"
+
+#: cli/src/render.rs
+msgid "Job {job}: cancel requested; it is being stopped and will end {title}.\n"
+msgstr "Zlecenie {job}: trwa zatrzymywanie, skończy jako {title}.\n"
+
+#: cli/src/render.rs
+msgid "Job {job}: {title}.\n"
+msgstr "Zlecenie {job}: {title}.\n"
+
+#: cli/src/render.rs
+msgid ""
+"Build queued: job {job}\n"
+"  Project: {project} @ {git_ref}\n"
+"  Follow:  koval job log {job} --follow\n"
+"  Result:  koval job download {job}\n"
+msgstr ""
+"Zlecono budowanie: {job}\n"
+"  Projekt:  {project} @ {git_ref}\n"
+"  Podgląd:  koval job log {job} --follow\n"
+"  Wynik:    koval job download {job}\n"
+
+#: cli/src/render.rs
+msgid "[koval: lines {from} to {to} were skipped: the client fell behind the server's buffer]\n"
+msgstr "[koval: pominięto wiersze od {from} do {to}: podgląd nie nadążył za serwerem]\n"
+
+#: cli/src/render.rs
+msgid "[koval: the project is built a second time; the log starts again with both builds]\n"
+msgstr "[koval: projekt buduje się drugi raz; log zaczyna się od nowa i pokaże oba budowania]\n"
+
+#: cli/src/render.rs
+msgid "[koval: the live view was incomplete; the full log follows from line 1]\n"
+msgstr "[koval: podgląd był niepełny; dalej cały log od pierwszego wiersza]\n"
+
+#: cli/src/render.rs
+msgid "[koval: job {job} ended: {status}]\n"
+msgstr "[koval: zlecenie {job} skończone: {status}]\n"
+
+#: cli/src/render.rs
+msgid "Webhook registered successfully.\n"
+msgstr "Dodano webhook.\n"
+
+#: cli/src/render.rs
+msgid "No webhooks registered.\n"
+msgstr "Nie ma żadnych webhooków.\n"
+
+#: cli/src/render.rs
+msgid "TARGET URL"
+msgstr "ADRES"
+
+#: cli/src/render.rs
+msgid "Webhook successfully deleted/deactivated.\n"
+msgstr "Webhook usunięto.\n"
+
+#: cli/src/render.rs
+msgid ""
+"{bar}\n"
+"  {title}\n"
+"  Job ID: {job}\n"
+"{bar}\n"
+msgstr ""
+"{bar}\n"
+"  {title}\n"
+"  Zlecenie: {job}\n"
+"{bar}\n"
+
+#: cli/src/render.rs
+msgid "PGO INSTRUMENTATION JOB SUBMITTED"
+msgstr "ZLECONO BUDOWANIE POMIAROWE (PGO)"
+
+#: cli/src/render.rs
+msgid ""
+"{bar}\n"
+"  {title}\n"
+"  Merged Profile URL:   {merged_profile_url}\n"
+"  Optimization Job ID:  {optimization_job_id}\n"
+"{bar}\n"
+msgstr ""
+"{bar}\n"
+"  {title}\n"
+"  Połączony profil:     {merged_profile_url}\n"
+"  Zlecenie końcowe:     {optimization_job_id}\n"
+"{bar}\n"
+
+#: cli/src/render.rs
+msgid "PGO PROFILES UPLOADED & MERGED"
+msgstr "WYSŁANO I POŁĄCZONO PROFILE PGO"
+
+#: cli/src/render.rs
+msgid "Logged in via {source} ({issuer}).\n"
+msgstr "Zalogowano ({source}; {issuer}).\n"
+
+#: cli/src/render.rs
+msgid "Logged out; the refresh token was revoked.\n"
+msgstr "Wylogowano; logowanie zostało unieważnione na serwerze.\n"
+
+#: cli/src/render.rs
+msgid "No stored login to remove.\n"
+msgstr "Nie było zapisanego logowania.\n"
+
+#: cli/src/render.rs
+msgid "koval {cli} (output schema {version})\n"
+msgstr "koval {cli} (wersja formatu wyników: {version})\n"
+
+#: cli/src/render.rs
+msgid "pinned ({f})"
+msgstr "zapisane u Ciebie ({f})"
+
+#: cli/src/render.rs
+msgid "fetched from {u}, not pinned"
+msgstr "pobrane z {u}, nie zapisane u Ciebie"
+
+#: cli/src/render.rs
+msgid ""
+"{title} {artifact}\n"
+"  Bundle: {bundle}\n"
+"  Keys:   {keys}\n"
+msgstr ""
+"{title} {artifact}\n"
+"  Poświadczenie: {bundle}\n"
+"  Klucze:        {keys}\n"
+
+#: cli/src/render.rs
+msgid "VERIFIED"
+msgstr "ZGADZA SIĘ"
+
+#: cli/src/render.rs
+msgid "FAIL"
+msgstr "ŹLE"
+
+#: cli/src/render.rs
+msgid ""
+"{job_word} {job}\n"
+"  Status:    {state}\n"
+"  Type:      {job_type}\n"
+"  Queued at: {queued_at}\n"
+msgstr ""
+"{job_word} {job}\n"
+"  Stan:       {state}\n"
+"  Rodzaj:     {job_type}\n"
+"  Zlecono:    {queued_at}\n"
+
+#: cli/src/render.rs
+msgid "Job"
+msgstr "Zlecenie"
+
+#: cli/src/render.rs
+msgid "  Started:   {x}\n"
+msgstr "  Początek:   {x}\n"
+
+#: cli/src/render.rs
+msgid "  Finished:  {x}\n"
+msgstr "  Koniec:     {x}\n"
+
+#: cli/src/render.rs
+msgid "  Position:  {x}\n"
+msgstr "  W kolejce:  {x}\n"
+
+#: cli/src/render.rs
+msgid "  Error:     {title}\n"
+msgstr "  Błąd:       {title}\n"
+
+#: cli/src/render.rs
+msgid "  SHA-256:   {x}\n"
+msgstr "  SHA-256:    {x}\n"
+
+#: cli/src/render.rs
+msgid "{count} file(s), {outside} instruction(s) outside the target CPU"
+msgstr "plików: {count}, instrukcji nieznanych procesorowi: {outside}"
+
+#: cli/src/render.rs
+msgid "behind a CPUID test"
+msgstr "za sprawdzeniem procesora"
+
+#: cli/src/render.rs
+msgid "not proven guarded"
+msgstr "bez dowodu takiego sprawdzenia"
+
+#: cli/src/render.rs
+msgid ", {count} file(s) with some {what}"
+msgstr ", plików z instrukcjami {what}: {count}"
+
+#: cli/src/render.rs
+msgid "Scan:"
+msgstr "Kontrola:"
+
+#: cli/src/render.rs
+msgid "Exception:"
+msgstr "Wyjątek:"
+
+#: cli/src/render.rs
+msgid "{file} until {date}: {reason}"
+msgstr "{file} do {date}: {reason}"
+
+#: cli/src/render.rs
+msgid "Time test:"
+msgstr "Test dat:"
+
+#: cli/src/render.rs
+msgid "{verdict} (real time and {count} other instant(s))"
+msgstr "{verdict} (prawdziwa data i innych chwil: {count})"
+
+#: cli/src/render.rs
+msgid "Submodules:"
+msgstr "Podmoduły:"
+
+#: cli/src/render.rs
+msgid "Needs:"
+msgstr "Wymaga:"
+
+#: cli/src/render.rs
+msgid "glibc {v} or newer"
+msgstr "glibc {v} albo nowszego"
+
+#: cli/src/render.rs
+msgid "Exit code"
+msgstr "Kod wyjścia"
+
+#: cli/src/render.rs
+msgid "Fix"
+msgstr "Co zrobić"
+
+#: cli/src/render.rs
+msgid "Error"
+msgstr "Błąd"
+
+#: cli/src/render.rs
+msgid "Hint:"
+msgstr "Co zrobić:"
+
+#: cli/src/render.rs
+msgid "Retry after:"
+msgstr "Spróbuj za:"
+
+#: cli/src/words.rs
+msgid "done"
+msgstr "gotowe"
+
+#: cli/src/words.rs
+msgid "failed"
+msgstr "nieudane"
+
+#: cli/src/words.rs
+msgid "queued"
+msgstr "w kolejce"
+
+#: cli/src/words.rs
+msgid "building"
+msgstr "buduje się"
+
+#: cli/src/words.rs
+msgid "cancelling"
+msgstr "zatrzymywane"
+
+#: cli/src/words.rs
+msgid "cancelled"
+msgstr "anulowane"
+
+#: cli/src/words.rs
+msgid "not used, although the program has instructions the target processor does not know: {why}"
+msgstr "nieużyty, choć program ma instrukcje, których docelowy procesor nie zna: {why}"
+
+#: cli/src/words.rs
+msgid "used, because the settings ask for it: newer instructions were replaced"
+msgstr "użyty, bo tak ustawiono: nowsze instrukcje zostały zamienione"
+
+#: cli/src/words.rs
+msgid "not used; it is not clear whether the target processor knows every instruction of the program"
+msgstr "nieużyty; nie wiadomo na pewno, czy docelowy procesor zna wszystkie instrukcje programu"
+
+#: cli/src/words.rs
+msgid "not needed: the program uses newer instructions only after asking the processor"
+msgstr "niepotrzebny: program używa nowszych instrukcji dopiero po zapytaniu procesora"
+
+#: cli/src/words.rs
+msgid "not needed: the target processor knows every instruction of the program"
+msgstr "niepotrzebny: docelowy procesor zna wszystkie instrukcje programu"
+
+#: cli/src/words.rs
+msgid "not used, although the program has instructions the target processor does not know"
+msgstr "nieużyty, choć program ma instrukcje, których docelowy procesor nie zna"
+
+#: cli/src/words.rs
+msgid "used: the target processor did not know some instructions; they were replaced and none are left"
+msgstr "użyty: docelowy procesor nie znał części instrukcji; zostały zamienione i żadna nie została"
+
+#: cli/src/words.rs
+msgid "not needed: only static libraries, which were left out, had instructions the target processor does not know"
+msgstr "niepotrzebny: nieznane instrukcje miały tylko biblioteki statyczne, które pominięto"
+
+#: cli/src/words.rs
+msgid "used: unknown instructions were replaced; static libraries that still have some were left out"
+msgstr "użyty: nieznane instrukcje zostały zamienione; pominięto biblioteki statyczne, które nadal je mają"
+
+#: koval --help
+msgid "Koval High-Performance Compiler Sandbox CLI"
+msgstr "KOVAL: buduje programy dokładnie pod Twój sprzęt, w bezpiecznej piaskownicy"
+
+#: koval --help
+msgid "Machine-readable output: one JSON document (NDJSON for streams)"
+msgstr "Wynik dla programów: jeden dokument JSON (przy podglądzie na żywo NDJSON)"
+
+#: koval --help
+msgid "When to use color in human output"
+msgstr "Kiedy kolorować wynik dla ludzi"
+
+#: koval --help
+msgid "Never prompt (koval never prompts; accepted for script compatibility)"
+msgstr "Nigdy nie pytaj (koval i tak nie pyta; opcja dla zgodności ze skryptami)"
+
+#: koval --help
+msgid "Print help"
+msgstr "Pokaż pomoc"
+
+#: koval --help
+msgid "Print version"
+msgstr "Pokaż wersję"
+
+#: koval --help
+msgid "Print this message or the help of the given subcommand(s)"
+msgstr "Pokaż tę pomoc albo pomoc podanego polecenia"
+
+#: koval --help
+msgid "Manage CLI configuration settings"
+msgstr "Ustawienia programu"
+
+#: koval --help
+msgid "Save the target Koval server API base URL"
+msgstr "Zapisz adres serwera Koval"
+
+#: koval --help
+msgid "Save the developer/admin Bearer token"
+msgstr "Zapisz token (użytkownika albo administratora)"
+
+#: koval --help
+msgid "Save the OIDC issuer (Keycloak realm URL); it wins over server discovery"
+msgstr "Zapisz adres serwera logowania (realm Keycloaka); ma pierwszeństwo przed tym, co podaje serwer"
+
+#: koval --help
+msgid "View the current active CLI configuration"
+msgstr "Pokaż obecne ustawienia"
+
+#: koval --help
+msgid "Administrative Developer Token management"
+msgstr "Tokeny użytkowników (dla administratora)"
+
+#: koval --help
+msgid "Create a new developer Bearer token"
+msgstr "Utwórz nowy token"
+
+#: koval --help
+msgid "List all currently active tokens (Admin only)"
+msgstr "Pokaż wszystkie aktywne tokeny (tylko administrator)"
+
+#: koval --help
+msgid "Also list Keycloak users and service accounts, including blocked ones"
+msgstr "Pokaż też konta z Keycloaka i konta usług, również zablokowane"
+
+#: koval --help
+msgid "Revoke/Deactivate a token by ID"
+msgstr "Cofnij token o podanym numerze"
+
+#: koval --help
+msgid "Unblock a Keycloak user or service account that was revoked (Admin only; legacy tokens stay revoked)"
+msgstr "Odblokuj konto z Keycloaka albo konto usługi (tylko administrator; cofnięte zwykłe tokeny pozostają cofnięte)"
+
+#: koval --help
+msgid "Track and inspect compilation job histories"
+msgstr "Zlecenia budowania: lista, stan, log, wynik"
+
+#: koval --help
+msgid "List last 50 jobs for the active developer token"
+msgstr "Pokaż 50 ostatnich zleceń"
+
+#: koval --help
+msgid "Jobs of every user (administrators only)"
+msgstr "Zlecenia wszystkich użytkowników (tylko administrator)"
+
+#: koval --help
+msgid "Inspect the detailed status of a specific job"
+msgstr "Pokaż dokładny stan zlecenia"
+
+#: koval --help
+msgid "Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished"
+msgstr "Anuluj zlecenie: czekające nigdy nie ruszy, trwające zostanie zatrzymane i skończy ze stanem `cancelled`. KV-C0002, jeśli już się skończyło"
+
+#: koval --help
+msgid "Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 14 cancelled"
+msgstr "Pokaż log budowania; --follow pokazuje go na żywo do końca zlecenia (z --json jako NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 14 anulowane"
+
+#: koval --help
+msgid "Stream the log live (Server-Sent Events) until the job ends"
+msgstr "Pokazuj log na żywo (Server-Sent Events) do końca zlecenia"
+
+#: koval --help
+msgid "Write the log bytes as the build produced them, control characters included"
+msgstr "Wypisz log dokładnie tak, jak powstał, razem ze znakami sterującymi"
+
+#: koval --help
+msgid "Download the result of a finished job as <DIR>/<job_id>.tar.gz, checking its SHA-256"
+msgstr "Pobierz wynik skończonego zlecenia jako <DIR>/<job_id>.tar.gz i sprawdź jego SHA-256"
+
+#: koval --help
+msgid "Directory to write into (made if missing)"
+msgstr "Katalog na wynik (powstanie, jeśli go nie ma)"
+
+#: koval --help
+msgid "Also unpack the archive into <DIR>/<job_id>/"
+msgstr "Rozpakuj też archiwum do <DIR>/<job_id>/"
+
+#: koval --help
+msgid "Largest total size of the unpacked files, in MiB"
+msgstr "Największy łączny rozmiar rozpakowanych plików, w MiB"
+
+#: koval --help
+msgid "Largest number of files, directories and links unpacked"
+msgstr "Największa liczba rozpakowanych plików, katalogów i dowiązań"
+
+#: koval --help
+msgid "Replace the file and the unpacked directory if they exist"
+msgstr "Zastąp plik i rozpakowany katalog, jeśli już są"
+
+#: koval --help
+msgid "Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled"
+msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 12 minął czas, 14 anulowane"
+
+#: koval --help
+msgid "Give up after this many seconds (job keeps running on the server)"
+msgstr "Przestań czekać po tylu sekundach (zlecenie na serwerze trwa dalej)"
+
+#: koval --help
+msgid "Poll interval in seconds (default 4 stays under the default server rate limit)"
+msgstr "Co ile sekund pytać serwer (4 mieści się w zwykłym limicie serwera)"
+
+#: koval --help
+msgid "Manage active webhook notification endpoints"
+msgstr "Webhooki: powiadomienia o zleceniach pod wskazany adres"
+
+#: koval --help
+msgid "Register a new webhook target endpoint with HMAC signing secret"
+msgstr "Dodaj webhook z sekretem do podpisu HMAC"
+
+#: koval --help
+msgid "List registered webhooks for the active token"
+msgstr "Pokaż swoje webhooki"
+
+#: koval --help
+msgid "Deactivate a webhook endpoint by ID"
+msgstr "Usuń webhook o podanym numerze"
+
+#: koval --help
+msgid "Profile-Guided Optimization (PGO) operations"
+msgstr "Optymalizacja według pomiaru prawdziwego działania (PGO)"
+
+#: koval --help
+msgid "Submit a new job with PGO phase set to 'instrument'"
+msgstr "Zleć budowanie pomiarowe (faza PGO „instrument”)"
+
+#: koval --help
+msgid "Project git URL"
+msgstr "Adres gita projektu"
+
+#: koval --help
+msgid "Git reference (branch, tag, or commit SHA). HEAD is the project's default branch"
+msgstr "Wersja: gałąź, tag albo SHA commita. HEAD to domyślna gałąź projektu"
+
+#: koval --help
+msgid "target architecture target triple"
+msgstr "Docelowa architektura (target triple)"
+
+#: koval --help
+msgid "cpu profile flag (e.g. native, x86-64-v3)"
+msgstr "Procesor (np. native, x86-64-v3)"
+
+#: koval --help
+msgid "Upload profraw files and trigger optimization phase"
+msgstr "Wyślij pliki profraw i zleć budowanie zoptymalizowane"
+
+#: koval --help
+msgid "Instrumented job ID"
+msgstr "Numer zlecenia pomiarowego"
+
+#: koval --help
+msgid "Directory containing .profraw files"
+msgstr "Katalog z plikami .profraw"
+
+#: koval --help
+msgid "Build a project for a machine. Without --profile the machine is this one, measured now"
+msgstr "Zbuduj projekt dla konkretnego komputera. Bez --profile jest to ten komputer, zmierzony teraz"
+
+#: koval --help
+msgid "Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it `build` measures this machine and `plan` assumes a machine with no known CPU features"
+msgstr "Profil sprzętu docelowego komputera (JSON z `koval probe --save` albo koval-probe). Bez niego `build` mierzy ten komputer, a `plan` zakłada procesor o nieznanych cechach"
+
+#: koval --help
+msgid "Compilation target triple. Default: the build host's; C/C++ builds take i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU"
+msgstr "Docelowa architektura (target triple). Domyślnie taka jak serwera; dla C/C++ i 32-bitowego procesora x86 w profilu jest to i686-unknown-linux-gnu"
+
+#: koval --help
+msgid "Build only this binary"
+msgstr "Zbuduj tylko ten program"
+
+#: koval --help
+msgid "Build only this package"
+msgstr "Zbuduj tylko ten pakiet"
+
+#: koval --help
+msgid "Extra CMake cache definition -DNAME=VALUE (repeatable)"
+msgstr "Dodatkowa definicja CMake -DNAME=VALUE (można powtarzać)"
+
+#: koval --help
+msgid "Argument of ./configure, such as --enable-avx (repeatable)"
+msgstr "Argument dla ./configure, np. --enable-avx (można powtarzać)"
+
+#: koval --help
+msgid "Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)"
+msgstr "Zmienna albo cel make, np. TARGET=SANDYBRIDGE (można powtarzać)"
+
+#: koval --help
+msgid "Fetch git submodules, or not (default: what koval.toml says)"
+msgstr "Czy pobierać podmoduły gita (domyślnie: jak w koval.toml)"
+
+#: koval --help
+msgid "Return these binaries (repeatable; not with --binary)"
+msgstr "Zwróć te programy (można powtarzać; nie razem z --binary)"
+
+#: koval --help
+msgid "Always build with SWARog (\"true\") or rebuild when needed (\"auto\")"
+msgstr "Zawsze buduj ze SWARogiem (\"true\") albo przebuduj, gdy trzeba (\"auto\")"
+
+#: koval --help
+msgid "SWARog opt-in, such as fma-unfused (repeatable; some change results)"
+msgstr "Zgoda dla SWARoga, np. fma-unfused (można powtarzać; niektóre zmieniają wyniki)"
+
+#: koval --help
+msgid "The instrumented build of PGO"
+msgstr "Budowanie pomiarowe dla PGO"
+
+#: koval --help
+msgid "Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled"
+msgstr "Pokazuj log na żywo, a na końcu stan. Kod wyjścia: 0 gotowe, 1 nieudane, 14 anulowane"
+
+#: koval --help
+msgid "Download the result into this directory when the build is done (implies --wait)"
+msgstr "Po zbudowaniu pobierz wynik do tego katalogu (włącza też --wait)"
+
+#: koval --help
+msgid "Show what a build would do, without building: commit, flags and their origin, SWARog, cache"
+msgstr "Pokaż, co zrobiłoby budowanie, bez budowania: commit, flagi i ich źródło, SWARog, gotowe wyniki"
+
+#: koval --help
+msgid "Hardware profile of this machine (measured now), or of a saved profile file"
+msgstr "Profil sprzętu tego komputera (zmierzony teraz) albo z zapisanego pliku"
+
+#: koval --help
+msgid "How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)"
+msgstr "Jak długo mierzyć: quick (sekundy), standard (ok. 30 s), full (najwyżej 5 minut)"
+
+#: koval --help
+msgid "Show this profile file instead of measuring"
+msgstr "Pokaż ten plik z profilem zamiast mierzyć"
+
+#: koval --help
+msgid "Keep the result in this file and use it again while the machine stays the same"
+msgstr "Zapisz wynik w tym pliku i używaj go, dopóki komputer się nie zmieni"
+
+#: koval --help
+msgid "Also write the profile to this file, for `koval plan --profile`"
+msgstr "Zapisz też profil do tego pliku, dla `koval plan --profile`"
+
+#: koval --help
+msgid "Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure"
+msgstr "Sprawdź, czy plik naprawdę pochodzi z serwera: oba podpisy postkwantowe (ML-DSA-87 i SLH-DSA), suma kontrolna i wpis w publicznym dzienniku. Kod wyjścia 20, gdy coś się nie zgadza"
+
+#: koval --help
+msgid "The artifact file, e.g. <job>.tar.gz"
+msgstr "Sprawdzany plik, np. <job>.tar.gz"
+
+#: koval --help
+msgid "Provenance bundle (default: <name>.provenance.json next to <name>.tar.gz, else <artifact>.provenance.json)"
+msgstr "Plik z poświadczeniem (domyślnie: <name>.provenance.json obok <name>.tar.gz, inaczej <artifact>.provenance.json)"
+
+#: koval --help
+msgid "Download the bundle of this job from the server instead of reading a file"
+msgstr "Pobierz poświadczenie tego zlecenia z serwera zamiast czytać plik"
+
+#: koval --help
+msgid "Pinned public keys: a saved GET /keys document (default: trusted-keys.json next to the config file, if present)"
+msgstr "Zaufane klucze publiczne: zapisany dokument GET /keys (domyślnie trusted-keys.json obok pliku ustawień, jeśli jest)"
+
+#: koval --help
+msgid "Fetch the public keys from the configured server (trusted for this run only; reported as \"fetched\")"
+msgstr "Pobierz klucze publiczne z ustawionego serwera (zaufanie tylko na ten raz; w wyniku jako \"fetched\")"
+
+#: koval --help
+msgid "Print the machine-readable description of commands, exit codes, errors and output types"
+msgstr "Opis poleceń, kodów wyjścia, błędów i wyników w postaci dla programów"
+
+#: koval --help
+msgid "Only the command tree"
+msgstr "Tylko drzewo poleceń"
+
+#: koval --help
+msgid "Only exit codes and error codes"
+msgstr "Tylko kody wyjścia i kody błędów"
+
+#: koval --help
+msgid "Field contract of one output document type (e.g. jobs)"
+msgstr "Pola jednego rodzaju wyniku (np. jobs)"
+
+#: koval --help
+msgid "Explain a stable error code, e.g. KV-A0002"
+msgstr "Wyjaśnij kod błędu, np. KV-A0002"
+
+#: koval --help
+msgid "Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)"
+msgstr "Zaloguj się w przeglądarce (Keycloak). W trybie dla programów (--json albo --no-input) nigdy nie czeka na człowieka"
+
+#: koval --help
+msgid "Accept an issuer that differs from the cached one (use only when the change is expected)"
+msgstr "Przyjmij inny serwer logowania niż zapamiętany (tylko gdy ta zmiana była planowana)"
+
+#: koval --help
+msgid "Revoke the stored Keycloak login and delete it"
+msgstr "Wyloguj się: unieważnij zapisane logowanie i usuń je"
+
+#: koval --help
+msgid "Print CLI and output-contract versions"
+msgstr "Pokaż wersję programu i formatu wyników"

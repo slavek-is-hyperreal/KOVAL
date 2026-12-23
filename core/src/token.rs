@@ -18,7 +18,7 @@ pub trait TokenSource {
 }
 
 fn no_token(source: &str) -> KovalError {
-    KovalError::new(ErrorCode::NoToken, text!("no bearer token from {source}", "brak tokenu; źródło: {source}"))
+    KovalError::new(ErrorCode::NoToken, text!("no bearer token from {source}", source))
 }
 
 /// Reads the token from an environment variable (default `KOVAL_TOKEN`).
@@ -137,7 +137,7 @@ impl TokenSource for ServiceAccount {
     fn token(&self) -> Result<String, KovalError> {
         let Some(client_id) = &self.client_id else { return Err(no_token("a service account (KOVAL_OIDC_CLIENT_ID is not set)")) };
         let (Some(issuer), Some(file)) = (&self.issuer, &self.secret_file) else {
-            return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, text!("service account needs KOVAL_OIDC_ISSUER and KOVAL_OIDC_CLIENT_SECRET_FILE", "konto usługi wymaga KOVAL_OIDC_ISSUER i KOVAL_OIDC_CLIENT_SECRET_FILE")));
+            return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, text!("service account needs KOVAL_OIDC_ISSUER and KOVAL_OIDC_CLIENT_SECRET_FILE")));
         };
         if let Some(c) = self.cache.lock().unwrap().as_ref() {
             if oidc::cached_is_fresh(c) {
@@ -169,7 +169,7 @@ impl TokenSource for ChainTokenSource {
                 Err(e) => return Err(e),
             }
         }
-        Err(KovalError::new(ErrorCode::NoToken, text!("no bearer token found", "brak logowania i brak tokenu")))
+        Err(KovalError::new(ErrorCode::NoToken, text!("no bearer token found")))
     }
 }
 

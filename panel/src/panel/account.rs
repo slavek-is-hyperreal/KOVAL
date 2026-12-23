@@ -285,9 +285,9 @@ impl Panel {
         }
         match got {
             Ok(_) => self.open_webhooks(s, "Webhook added. The secret is not shown again.").await,
-            Err(mut e) => {
+            Err(e) => {
                 // whatever answered must not be able to put the secret on screen
-                e.message = e.message.replace(secret, "***");
+                let e = e.without_secret(secret);
                 let mut p = if e.code == ErrorCode::Forbidden {
                     patch! { "error" => "Your login may look, not change webhooks: adding one needs the build role." }
                 } else {

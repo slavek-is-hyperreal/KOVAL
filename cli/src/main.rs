@@ -1,23 +1,28 @@
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
 use koval_core::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_core::oidc::{self, OidcSettings};
 use koval_core::text::one_line;
 use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
-use koval_core::{ApiClient, Config};
+use koval_core::lang::{self, Text};
+use koval_core::{text, tr, ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 mod archive;
 mod download;
+mod help;
 mod interrupt;
 mod meta;
 mod mode;
 mod probecmd;
 mod render;
+mod words;
 
 use mode::{ColorArg, EnvSnapshot, Mode};
 use render::{Output, Renderer};
+
+koval_core::lang::languages!("pl");
 
 #[derive(Parser, Debug)]
 #[command(name = "koval", version, about = "Koval High-Performance Compiler Sandbox CLI")]
@@ -417,34 +422,34 @@ const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
 
 fn read_profile(path: &str) -> Result<schema::HardwareProfile, KovalError> {
     use std::io::Read;
-    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, format!("cannot read the profile '{path}': {e}"));
+    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, text!("cannot read the profile '{path}': {e}", path, e = lang::io(&e)));
     let mut text = String::new();
     std::fs::File::open(path).map_err(io)?.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut text).map_err(io)?;
     if text.len() as u64 > MAX_PROFILE_BYTES {
-        return Err(KovalError::new(ErrorCode::UsageGeneric, format!("the profile '{path}' is larger than 1 MiB")));
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the profile '{path}' is larger than 1 MiB", path)));
     }
     serde_json::from_str(&text)
-        .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, format!("'{path}' is not a hardware profile: {e}")))
+        .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("'{path}' is not a hardware profile: {e}", path, e)))
 }
 
 fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
-    let io = |m: String| KovalError::new(ErrorCode::LocalIo, m);
+    let io = |m: Text| KovalError::new(ErrorCode::LocalIo, m);
     let path = std::path::Path::new(dir);
     if !path.is_dir() {
-        return Err(io(format!("directory '{dir}' does not exist or is not a directory")));
+        return Err(io(text!("directory '{dir}' does not exist or is not a directory", dir)));
     }
-    let entries = std::fs::read_dir(path).map_err(|e| io(format!("failed to read directory '{dir}': {e}")))?;
+    let entries = std::fs::read_dir(path).map_err(|e| io(text!("failed to read directory '{dir}': {e}", dir, e = lang::io(&e))))?;
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("profraw") {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let content = std::fs::read(&p).map_err(|e| io(format!("failed to read file '{}': {e}", p.display())))?;
+            let content = std::fs::read(&p).map_err(|e| io(text!("failed to read file '{title}': {e}", title = p.display(), e = lang::io(&e))))?;
             files.push((name, content));
         }
     }
     if files.is_empty() {
-        return Err(io(format!("no .profraw files found in directory '{dir}'")));
+        return Err(io(text!("no .profraw files found in directory '{dir}'", dir)));
     }
     Ok(files)
 }
@@ -488,12 +493,12 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
                 let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
                 if remaining.is_zero() {
                     finish(&spinner);
-                    return Err(KovalError::new(ErrorCode::Timeout, format!("job {job} still not finished after {timeout}s (rate limited by the server)"))
-                        .with_hint(format!("The job keeps running. Resume with: koval job wait {job}")));
+                    return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still not finished after {timeout}s (rate limited by the server)", job, timeout))
+                        .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
                 }
                 let pause = Duration::from_secs(e.retry_after_s.unwrap_or_else(|| interval.max(1) * 2).clamp(1, 60));
                 if spinner.is_none() && !r.mode.json {
-                    eprintln!("Rate limited by the server; retrying in {} s", pause.as_secs());
+                    eprintln!("{}", tr!("Rate limited by the server; retrying in {seconds} s", seconds = pause.as_secs()));
                 }
                 std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
                 continue;
@@ -522,18 +527,18 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             "failed" => {
                 finish(&spinner);
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                return Err(ref_hint(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}"))));
+                return Err(ref_hint(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed: {msg}", job, msg))));
             }
             "cancelled" => {
                 finish(&spinner);
-                return Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled")));
+                return Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job)));
             }
             _ => {}
         }
         if start.elapsed() >= Duration::from_secs(timeout) {
             finish(&spinner);
-            return Err(KovalError::new(ErrorCode::Timeout, format!("job {job} still '{st}' after {timeout}s"))
-                .with_hint(format!("The job keeps running. Resume with: koval job wait {job}")));
+            return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still '{st}' after {timeout}s", job, st, timeout))
+                .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
         }
         std::thread::sleep(Duration::from_secs(interval.max(1)));
     }
@@ -543,9 +548,9 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
 fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
     match status {
         "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
-        "failed" => Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed")).with_hint(format!("Read the error with: koval job status {job}"))),
-        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled"))),
-        other => Err(KovalError::new(ErrorCode::BadResponse, format!("job {job} ended with an unknown status '{other}'"))),
+        "failed" => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job))),
+        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job))),
+        other => Err(KovalError::new(ErrorCode::BadResponse, text!("job {job} ended with an unknown status '{other}'", job, other))),
     }
 }
 
@@ -564,7 +569,7 @@ fn write_raw(text: &str) -> Result<(), KovalError> {
     let mut out = std::io::stdout();
     out.write_all(text.as_bytes())
         .and_then(|_| out.flush())
-        .map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot write the log: {e}")))
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot write the log: {e}", e = lang::io(&e))))
 }
 
 /// Streams the log until the job ends and returns its final status.
@@ -594,7 +599,7 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
                 last = ev.id.clone();
             }
             let data: serde_json::Value = serde_json::from_str(&ev.data)
-                .map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("log stream: bad event data: {e}")))?;
+                .map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("log stream: bad event data: {e}", e)))?;
             let num = |k: &str| data.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
             let text = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
             match ev.name.as_str() {
@@ -624,8 +629,8 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
         }
         failures += 1;
         if failures > 5 {
-            return Err(KovalError::new(ErrorCode::Network, format!("log stream of job {job} ended without its end event"))
-                .with_hint(format!("Resume with: koval job log {job} --follow")));
+            return Err(KovalError::new(ErrorCode::Network, text!("log stream of job {job} ended without its end event", job))
+                .with_hint(text!("Resume with: koval job log {job} --follow", job)));
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -634,7 +639,7 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
 /// Points at `--ref` when the server could not fetch what was asked for.
 fn ref_hint(e: KovalError) -> KovalError {
     if e.message.contains("Failed to fetch git ref") || e.message.contains("Failed to checkout git ref") {
-        e.with_hint("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built).")
+        e.with_hint(text!("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built)."))
     } else {
         e
     }
@@ -645,7 +650,7 @@ fn check_job_id(id: &str) -> Result<(), KovalError> {
     if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         Ok(())
     } else {
-        Err(KovalError::new(ErrorCode::UsageGeneric, format!("'{id}' is not a job id")))
+        Err(KovalError::new(ErrorCode::UsageGeneric, text!("'{id}' is not a job id", id)))
     }
 }
 
@@ -656,13 +661,13 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     let api = client(config, tokens)?;
     // A directory that cannot be made must not cost a build.
     if let Some(dir) = &output {
-        std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot use the output directory '{dir}': {e}")))?;
+        std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot use the output directory '{dir}': {e}", dir, e = lang::io(&e))))?;
     }
     let hardware = match saved {
         Some(p) => p,
         None => {
             if !r.mode.json {
-                eprintln!("Measuring this machine (for another machine use --profile)...");
+                eprintln!("{}", tr!("Measuring this machine (for another machine use --profile)..."));
             }
             probecmd::measure("quick", None, r.mode.progress)?
         }
@@ -672,11 +677,11 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         .submit_job(&req)
         .map_err(|e| match e.code {
             ErrorCode::RateLimited => e,
-            _ if e.exit().retryable() => e.with_hint("The build may have been queued: look at `koval job list` before you send it again."),
+            _ if e.exit().retryable() => e.with_hint(text!("The build may have been queued: look at `koval job list` before you send it again.")),
             _ => e,
         })?
         .id;
-    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("the server answered with a bad job id: {}", e.message)))?;
+    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
     let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
     if !wait && output.is_none() {
         return Ok(submitted);
@@ -686,12 +691,12 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     if r.mode.json {
         r.emit(&submitted);
     } else {
-        eprintln!("Build queued: job {job}");
+        eprintln!("{}", tr!("Build queued: job {job}", job));
     }
     follow_and_fetch(&api, config, tokens, r, &job, output).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
         _ => {
-            let hint = format!("{} The job is {job}: koval job wait {job}, then koval job download {job}.", e.effective_hint());
+            let hint = text!("{hint} The job is {job}: koval job wait {job}, then koval job download {job}.", hint = e.effective_hint_text(), job);
             e.with_hint(hint)
         }
     })
@@ -703,7 +708,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
     // the job ends.
     if let Err(e) = follow_log(api, r, job, false) {
         if !r.mode.json {
-            eprintln!("The live log is not available ({}); waiting for the status.", one_line(&e.message));
+            eprintln!("{}", tr!("The live log is not available ({message}); waiting for the status.", message = one_line(&e.message)));
         }
     }
     let connect = || client(config, tokens);
@@ -718,8 +723,8 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
 /// succeeds only through a non-interactive source (service account).
 fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, KovalError> {
     let resolved = resolve_issuer(config, Use::Verify, accept_new)?.ok_or_else(|| {
-        KovalError::new(ErrorCode::UsageGeneric, "no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces none")
-            .with_hint("Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at a server running with KOVAL_AUTH_MODE=both|oidc.")
+        KovalError::new(ErrorCode::UsageGeneric, text!("no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces none"))
+            .with_hint(text!("Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at a server running with KOVAL_AUTH_MODE=both|oidc."))
     })?;
     let settings = OidcSettings::for_issuer(&resolved.issuer);
     let remember = |config: &mut Config| {
@@ -735,18 +740,18 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
         return Ok(Output::LoggedIn { source: "service account", issuer: settings.issuer });
     }
     if agent {
-        return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, "device login needs a human and is disabled in agent mode")
-            .with_hint("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."));
+        return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, text!("device login needs a human and is disabled in agent mode"))
+            .with_hint(text!("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal.")));
     }
     // Show where the user is about to authenticate before anything is sent.
-    eprintln!("Identity provider: {} (from {})", one_line(&settings.issuer), resolved.source.label());
+    eprintln!("{}", tr!("Identity provider: {issuer} (from {label})", issuer = one_line(&settings.issuer), label = render::source_word(resolved.source.label())));
     let http = oidc::http_client()?;
     let auth = oidc::start_device_authorization(&http, &settings)?;
     match &auth.verification_uri_complete {
-        Some(u) => eprintln!("To sign in, open:\n  {}\nand confirm the code {}.", one_line(u), one_line(&auth.user_code)),
-        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", one_line(&auth.verification_uri), one_line(&auth.user_code)),
+        Some(u) => eprintln!("{}", tr!("To sign in, open:\n  {u}\nand confirm the code {user_code}.", u = one_line(u), user_code = one_line(&auth.user_code))),
+        None => eprintln!("{}", tr!("To sign in, open:\n  {verification_uri}\nand enter the code {user_code}.", verification_uri = one_line(&auth.verification_uri), user_code = one_line(&auth.user_code))),
     }
-    eprintln!("Waiting for approval (the code expires in {} s)...", auth.expires_in);
+    eprintln!("{}", tr!("Waiting for approval (the code expires in {expires_in} s)...", expires_in = auth.expires_in));
     let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
     oidc::save_session(&oidc::session_path(), &sess)?;
     remember(config);
@@ -764,17 +769,17 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
     use koval_core::verify::{self as kv, KeySource};
     let artifact = std::path::Path::new(artifact);
     if !artifact.is_file() {
-        return Err(KovalError::new(ErrorCode::LocalIo, format!("artifact '{}' does not exist or is not a file", artifact.display())));
+        return Err(KovalError::new(ErrorCode::LocalIo, text!("artifact '{artifact}' does not exist or is not a file", artifact = artifact.display())));
     }
     let (key_list, source) = if let Some(k) = keys {
         (kv::read_key_list(std::path::Path::new(&k))?, KeySource::Pinned(k))
     } else if fetch_keys {
-        let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, "--fetch-keys needs a server URL"))?;
+        let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("--fetch-keys needs a server URL")))?;
         (kv::fetch_key_list(&server)?, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))
     } else {
         let p = default_pinned_keys();
         if !p.is_file() {
-            return Err(KovalError::new(ErrorCode::NoTrustedKeys, format!("no --keys given and no pinned key file at {}", p.display())));
+            return Err(KovalError::new(ErrorCode::NoTrustedKeys, text!("no --keys given and no pinned key file at {title}", title = p.display())));
         }
         (kv::read_key_list(&p)?, KeySource::Pinned(p.display().to_string()))
     };
@@ -805,7 +810,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 Output::ConfigSaved { key: "token", value: "********".to_string() }
             }
             ConfigSubcommands::SetIssuer { url } => {
-                let url = issuer::validate_issuer(&url, "the command line")?;
+                let url = issuer::validate_issuer(&url, text!("the command line"))?;
                 config.oidc_issuer = Some(url.clone());
                 config.oidc_issuer_source = Some(issuer::SOURCE_MANUAL.to_string());
                 config.save()?;
@@ -910,7 +915,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 PgoSubcommands::Upload { instrument_job_id, profiles_dir } => {
                     let files = read_profraw_dir(&profiles_dir)?;
                     if !r.mode.json {
-                        eprintln!("Uploading {} .profraw files...", files.len());
+                        eprintln!("{}", tr!("Uploading {count} .profraw files...", count = files.len()));
                     }
                     Output::PgoUploaded(api.upload_pgo_profiles(&instrument_job_id, files)?)
                 }
@@ -926,7 +931,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
                 if e.http_status == Some(404) {
-                    e.with_hint("The server has no plan endpoint; it is older than this CLI.")
+                    e.with_hint(text!("The server has no plan endpoint; it is older than this CLI."))
                 } else {
                     e
                 }
@@ -956,7 +961,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
             let resolved = resolve_issuer(&mut config, Use::Cached, false)?
-                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, "KOVAL_OIDC_ISSUER is not set and the server announces no issuer"))?;
+                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, text!("KOVAL_OIDC_ISSUER is not set and the server announces no issuer")))?;
             let settings = OidcSettings::for_issuer(&resolved.issuer);
             let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
@@ -971,7 +976,9 @@ fn main() {
     let stdout_tty = std::io::stdout().is_terminal();
     let stderr_tty = std::io::stderr().is_terminal();
 
-    let cli = match Cli::try_parse() {
+    lang::set(lang::Lang::from_env());
+    let parsed = help::localized(Cli::command()).try_get_matches().and_then(|m| Cli::from_arg_matches(&m));
+    let cli = match parsed {
         Ok(c) => c,
         Err(e) => {
             use clap::error::ErrorKind;
@@ -981,7 +988,7 @@ fn main() {
             // Parse failure: honour --json even though clap could not finish parsing.
             let wants_json = env.output_json || std::env::args().any(|a| a == "--json");
             let mode = Mode::resolve(wants_json, ColorArg::Auto, &env, stdout_tty, stderr_tty);
-            let err = render::usage_error(&e.render().to_string());
+            let err = help::usage_error(&e);
             Renderer { mode }.emit_error(&err);
             std::process::exit(ExitCode::Usage.code());
         }

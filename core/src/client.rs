@@ -124,9 +124,9 @@ impl ArtifactStream {
     pub fn next_chunk(&mut self, silence: Duration) -> Result<Option<Vec<u8>>, KovalError> {
         match self.rx.recv_timeout(silence) {
             Ok(Ok(chunk)) => Ok(Some(chunk)),
-            Ok(Err(e)) => Err(KovalError::new(ErrorCode::Network, text!("download interrupted: {e}", "pobieranie przerwane: {e}"))),
+            Ok(Err(e)) => Err(KovalError::new(ErrorCode::Network, text!("download interrupted: {e}", e))),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                Err(KovalError::new(ErrorCode::Network, text!("download interrupted: no data for {} s", "pobieranie przerwane: przez {} s nic nie przyszło", silence.as_secs())))
+                Err(KovalError::new(ErrorCode::Network, text!("download interrupted: no data for {seconds} s", seconds = silence.as_secs())))
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
         }
@@ -157,13 +157,13 @@ impl LogStream {
                 return Ok(None);
             }
             if self.buf.len() > MAX_EVENT_BYTES {
-                return Err(KovalError::new(ErrorCode::BadResponse, text!("log stream: event too large", "log na żywo: za duży kawałek danych")));
+                return Err(KovalError::new(ErrorCode::BadResponse, text!("log stream: event too large")));
             }
             match self.rx.recv_timeout(silence) {
                 Ok(Ok(chunk)) => self.buf.extend(chunk.into_iter().filter(|b| *b != b'\r')),
-                Ok(Err(e)) => return Err(KovalError::new(ErrorCode::Network, text!("log stream: {e}", "log na żywo: {e}"))),
+                Ok(Err(e)) => return Err(KovalError::new(ErrorCode::Network, text!("log stream: {e}", e))),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    return Err(KovalError::new(ErrorCode::Timeout, text!("log stream: no data for {} s", "log na żywo: przez {} s nic nie przyszło", silence.as_secs())))
+                    return Err(KovalError::new(ErrorCode::Timeout, text!("log stream: no data for {seconds} s", seconds = silence.as_secs())))
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.closed = true,
             }
@@ -173,9 +173,9 @@ impl LogStream {
 
 fn net_err(e: reqwest::Error) -> KovalError {
     if e.is_timeout() {
-        KovalError::new(ErrorCode::Timeout, text!("request timed out: {e}", "serwer nie odpowiedział na czas: {e}"))
+        KovalError::new(ErrorCode::Timeout, text!("request timed out: {e}", e))
     } else {
-        KovalError::new(ErrorCode::Network, text!("network request failed: {e}", "nie udało się połączyć z serwerem: {e}"))
+        KovalError::new(ErrorCode::Network, text!("network request failed: {e}", e))
     }
 }
 
@@ -195,7 +195,7 @@ fn check(resp: Response) -> Result<Response, KovalError> {
 }
 
 fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
-    resp.json::<R>().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", "nie rozumiem odpowiedzi serwera: {e}")))
+    resp.json::<R>().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
 impl ApiClient {
@@ -211,10 +211,10 @@ impl ApiClient {
     }
 
     fn build(server_url: Option<String>, tokens: &dyn TokenSource, follow: bool) -> Result<Self, KovalError> {
-        let server_url = server_url.ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("server URL is not set", "nie ustawiono adresu serwera")))?;
+        let server_url = server_url.ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("server URL is not set")))?;
         let token = tokens.token()?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("invalid token characters: {e}", "token ma niedozwolone znaki: {e}")))?;
+            .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("invalid token characters: {e}", e)))?;
         auth.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, auth);
@@ -224,14 +224,14 @@ impl ApiClient {
             .default_headers(headers.clone())
             .timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", "nie udało się przygotować połączenia HTTP: {e}")))?;
+            .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
         let stream_client = Client::builder()
             .redirect(redirects())
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(10))
             .timeout(None)
             .build()
-            .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", "nie udało się przygotować połączenia HTTP: {e}")))?;
+            .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
         Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string() })
     }
 
@@ -310,7 +310,7 @@ impl ApiClient {
         });
         let resp = rx
             .recv_timeout(Duration::from_secs(120))
-            .map_err(|_| KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s", "pobieranie: serwer nie odpowiedział przez 120 s")))?
+            .map_err(|_| KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s")))?
             .map_err(net_err)?;
         let resp = check(resp)?;
         let sha256 = resp.headers().get("x-sha256").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());

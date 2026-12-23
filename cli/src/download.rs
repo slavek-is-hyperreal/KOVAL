@@ -4,6 +4,8 @@
 use crate::render::{Output, Painter, Renderer};
 use crate::{archive, interrupt};
 use koval_core::error::{ErrorCode, KovalError};
+use koval_core::lang;
+use koval_core::{text, tr, word};
 use koval_core::text::one_line;
 use koval_core::ApiClient;
 use serde::Serialize;
@@ -30,13 +32,13 @@ pub struct Downloaded {
 
 impl Downloaded {
     pub fn human(&self, p: Painter) -> String {
-        let check = if self.checked { "matches the server's" } else { "not checked: the server stated none" };
-        let mut out = format!("Downloaded {} ({} bytes)\n  SHA-256: {} ({check})\n", one_line(&self.file), self.bytes, self.sha256);
+        let check = if self.checked { word!("matches the server's") } else { word!("not checked: the server stated none") };
+        let mut out = tr!("Downloaded {file} ({bytes} bytes)\n  SHA-256: {sha256} ({check})\n", file = one_line(&self.file), bytes = self.bytes, sha256 = self.sha256, check);
         if let Some(dir) = &self.extracted {
-            out += &format!("  Unpacked into {}\n", one_line(dir));
+            out += &tr!("  Unpacked into {dir}\n", dir = one_line(dir));
         }
         if let Some(c) = &self.verify_command {
-            out += &format!("  {} {}\n", p.bold("Signed; verify with:"), one_line(c));
+            out += &format!("  {} {}\n", p.bold(word!("Signed; verify with:")), one_line(c));
         }
         out
     }
@@ -46,7 +48,13 @@ impl Downloaded {
 const SILENCE: Duration = Duration::from_secs(60);
 
 fn local(what: &str, path: &Path, e: std::io::Error) -> KovalError {
-    KovalError::new(ErrorCode::LocalIo, format!("cannot {what} {}: {e}", path.display()))
+    let (path, e) = (path.display(), lang::io(&e));
+    let what = match what {
+        "create" => text!("cannot create {path}: {e}", path, e),
+        "make the directory" => text!("cannot make the directory {path}: {e}", path, e),
+        _ => text!("cannot write {path}: {e}", path, e),
+    };
+    KovalError::new(ErrorCode::LocalIo, what)
 }
 
 fn exists(path: &Path) -> bool {
@@ -55,8 +63,8 @@ fn exists(path: &Path) -> bool {
 
 fn refuse_existing(path: &Path, force: bool) -> Result<(), KovalError> {
     if !force && exists(path) {
-        return Err(KovalError::new(ErrorCode::LocalIo, format!("{} already exists", path.display()))
-            .with_hint("Pass --force to replace it, or choose another --output."));
+        return Err(KovalError::new(ErrorCode::LocalIo, text!("{path} already exists", path = path.display()))
+            .with_hint(text!("Pass --force to replace it, or choose another --output.")));
     }
     Ok(())
 }
@@ -78,11 +86,11 @@ fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError
         "done" => Ok(view.artifact_sha256),
         "failed" => {
             let why = view.status.error_msg.unwrap_or_else(|| "build failed".to_string());
-            Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed, there is nothing to download: {why}")))
+            Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed, there is nothing to download: {why}", job, why)))
         }
-        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, format!("job {job} was cancelled, there is nothing to download"))),
-        other => Err(KovalError::new(ErrorCode::NotFinished, format!("job {job} is still '{other}'"))
-            .with_hint(format!("Wait for it: koval job wait {job}"))),
+        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled, there is nothing to download", job))),
+        other => Err(KovalError::new(ErrorCode::NotFinished, text!("job {job} is still '{other}'", job, other))
+            .with_hint(text!("Wait for it: koval job wait {job}", job))),
     }
 }
 
@@ -101,13 +109,13 @@ fn fetch(api: &ApiClient, job: &str, part: &Path, status_sha: Option<String>) ->
     }
     file.sync_all().map_err(|e| local("write", part, e))?;
     if let Some(length) = stream.length.filter(|l| *l != bytes) {
-        return Err(KovalError::new(ErrorCode::Network, format!("download interrupted: {bytes} of {length} bytes")));
+        return Err(KovalError::new(ErrorCode::Network, text!("download interrupted: {bytes} of {length} bytes", bytes, length)));
     }
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let stated: Vec<String> = [stream.sha256.take(), status_sha].into_iter().flatten().collect();
     if let Some(want) = stated.iter().find(|w| !w.eq_ignore_ascii_case(&got)) {
-        return Err(KovalError::new(ErrorCode::VerifyFailed, format!("the downloaded file has SHA-256 {got}, the server states {want}; the file was removed"))
-            .with_hint("Do not use the artifact. Try the download again."));
+        return Err(KovalError::new(ErrorCode::VerifyFailed, text!("the downloaded file has SHA-256 {got}, the server states {want}; the file was removed", got, want))
+            .with_hint(text!("Do not use the artifact. Try the download again.")));
     }
     Ok((bytes, got, !stated.is_empty()))
 }
@@ -164,9 +172,9 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
             std::fs::rename(&temp, &unpacked).map_err(|e| local("write", &unpacked, e))
         });
         interrupt::remove(&temp);
-        done.map_err(|mut e| {
-            e.message = format!("{} (the checked archive is kept: {})", e.message, target.display());
-            e
+        done.map_err(|e| {
+            let m = text!("{message_text} (the checked archive is kept: {target})", message_text = e.message_text(), target = target.display());
+            e.with_message(m)
         })?;
         Some(unpacked.to_string_lossy().into_owned())
     } else {

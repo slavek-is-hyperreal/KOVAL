@@ -5,6 +5,7 @@
 //! 3 and 4 are reserved and never used.
 
 use crate::lang::Text;
+use crate::text;
 use serde::Serialize;
 use std::fmt;
 
@@ -233,13 +234,13 @@ impl ErrorCode {
     pub fn exit(self) -> ExitCode {
         self.info().exit
     }
-    /// What the code means, in Polish.
-    pub fn summary_pl(self) -> &'static str {
-        crate::error_pl::polish(self).0
+    /// What the code means.
+    pub fn summary(self) -> Text {
+        Text::new(&crate::LANGUAGES, self.info().summary, Vec::new())
     }
-    /// What to do about it, in Polish.
-    pub fn hint_pl(self) -> &'static str {
-        crate::error_pl::polish(self).1
+    /// What to do about it.
+    pub fn hint(self) -> Text {
+        Text::new(&crate::LANGUAGES, self.info().hint, Vec::new())
     }
     /// Every code in the catalogue.
     pub fn all() -> impl Iterator<Item = &'static CodeInfo> {
@@ -255,6 +256,12 @@ impl ErrorCode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    message: Text,
+    hint: Option<Text>,
+}
+
 /// Error returned by every fallible `koval-core` operation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KovalError {
@@ -262,9 +269,8 @@ pub struct KovalError {
     /// English; the text of machine output.
     pub message: String,
     pub hint: Option<String>,
-    /// The same for a person who reads Polish, where there is such a text.
-    pub message_pl: Option<String>,
-    pub hint_pl: Option<String>,
+    /// The same in a form that can be translated, for people.
+    shown: Box<Shown>,
     pub retry_after_s: Option<u64>,
     pub http_status: Option<u16>,
     /// Structured detail for the JSON error document (`details`), e.g. the
@@ -274,43 +280,51 @@ pub struct KovalError {
 
 impl KovalError {
     pub fn new(code: ErrorCode, message: impl Into<Text>) -> Self {
-        let Text { en, pl } = message.into();
-        KovalError { code, message: en, hint: None, message_pl: pl, hint_pl: None, retry_after_s: None, http_status: None, details: None }
+        let text = message.into();
+        KovalError { code, message: text.english(), shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s: None, http_status: None, details: None }
     }
 
     pub fn with_hint(mut self, hint: impl Into<Text>) -> Self {
-        let Text { en, pl } = hint.into();
-        self.hint = Some(en);
-        self.hint_pl = pl;
+        let hint = hint.into();
+        self.hint = Some(hint.english());
+        self.shown.hint = Some(hint);
         self
     }
 
-    /// The message for a person, in the chosen language.
-    pub fn shown_message(&self) -> &str {
-        match &self.message_pl {
-            Some(pl) if crate::lang::polish() => pl,
-            _ => &self.message,
+    /// The same error with another message.
+    pub fn with_message(mut self, message: impl Into<Text>) -> Self {
+        self.shown.message = message.into();
+        self.message = self.shown.message.english();
+        self
+    }
+
+    /// People see this text; `message` stays as it is.
+    pub fn shown_as(mut self, text: Text) -> Self {
+        self.shown.message = text;
+        self
+    }
+
+    /// Takes a secret out of everything the error can show.
+    pub fn without_secret(mut self, secret: &str) -> Self {
+        if !secret.is_empty() {
+            self.message = self.message.replace(secret, "***");
+            self.hint = self.hint.map(|h| h.replace(secret, "***"));
+            self.shown.message.remove(secret);
+            if let Some(h) = &mut self.shown.hint {
+                h.remove(secret);
+            }
         }
+        self
     }
 
-    /// The hint for a person, in the chosen language.
-    pub fn shown_hint(&self) -> &str {
-        if crate::lang::polish() {
-            self.effective_hint_pl()
-        } else {
-            self.effective_hint()
-        }
+    /// The message, to be shown in the reader's language.
+    pub fn message_text(&self) -> Text {
+        self.shown.message.clone()
     }
 
-    /// The Polish message, else the English one.
-    pub fn message_or_en(&self) -> &str {
-        self.message_pl.as_deref().unwrap_or(&self.message)
-    }
-
-    /// The Polish hint; a hint that exists only in English wins over the
-    /// general Polish one, because it is about this very error.
-    pub fn effective_hint_pl(&self) -> &str {
-        self.hint_pl.as_deref().or(self.hint.as_deref()).unwrap_or(self.code.hint_pl())
+    /// The hint, to be shown in the reader's language.
+    pub fn effective_hint_text(&self) -> Text {
+        self.shown.hint.clone().unwrap_or_else(|| self.code.hint())
     }
 
     pub fn exit(&self) -> ExitCode {
@@ -351,11 +365,11 @@ impl KovalError {
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
         // The server speaks English; the catalogue says what its answer means.
-        let message_pl = Some(match (code.summary_pl(), body.is_empty()) {
-            (what, true) => format!("{what} (HTTP {status})"),
-            (what, false) => format!("{what} Odpowiedź serwera: {body}"),
-        });
-        KovalError { code, message, hint: None, message_pl, hint_pl: None, retry_after_s, http_status: Some(status), details: None }
+        let text = match body.is_empty() {
+            true => text!("{what} (HTTP {status})", what = code.summary(), status),
+            false => text!("{what} The server says: {body}", what = code.summary(), body),
+        };
+        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details: None }
     }
 }
 
@@ -370,6 +384,7 @@ impl std::error::Error for KovalError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang;
 
     #[test]
     fn http_status_maps_to_exit_codes() {
@@ -432,20 +447,27 @@ mod tests {
     }
 
     #[test]
-    fn every_code_has_its_own_polish_text() {
-        let mut seen = std::collections::HashSet::new();
-        for (code, info) in CATALOG {
-            let (summary, hint) = (code.summary_pl(), code.hint_pl());
-            assert!(seen.insert(summary), "{}: a copied summary", info.code);
-            assert!(!hint.is_empty() && summary != info.summary && hint != info.hint, "{}", info.code);
+    fn every_code_is_explained_in_polish() {
+        let pl = Lang::find("pl").unwrap();
+        for info in ErrorCode::all() {
+            assert!([info.summary, info.hint].iter().all(|t| crate::LANGUAGES.lookup(pl, t).is_some()), "{}", info.code);
         }
+        assert_eq!(crate::LANGUAGES.faults(), Vec::<String>::new());
     }
 
     #[test]
-    fn the_english_message_does_not_depend_on_the_polish_one() {
-        let e = KovalError::new(ErrorCode::NoToken, crate::text!("no token in {}", "brak tokenu w {}", "x")).with_hint("do it");
-        assert_eq!((e.message.as_str(), e.shown_message(), e.message_or_en()), ("no token in x", "no token in x", "brak tokenu w x"));
-        assert_eq!((e.effective_hint(), e.effective_hint_pl()), ("do it", "do it"));
+    fn the_message_is_english_and_the_text_is_translated() {
+        let e = KovalError::new(ErrorCode::NoToken, text!("cannot fetch {url}: {e}", url = "u", e = 1)).with_hint("do it");
+        assert_eq!((e.message.as_str(), e.effective_hint()), ("cannot fetch u: 1", "do it"));
+        let pl = Lang::find("pl").unwrap();
+        assert_eq!((e.message_text().show(pl), e.effective_hint_text().show(pl)), ("nie udało się pobrać u: 1".into(), "do it".into()));
+        let clean = KovalError::from_http(400, "bad s3cret", None).with_hint(text!("log stream: {e}", e = "s3cret")).without_secret("s3cret");
+        for shown in [clean.message.clone(), clean.effective_hint().to_string(), clean.message_text().show(pl), clean.effective_hint_text().show(pl)] {
+            assert!(!shown.contains("s3cret") && shown.contains("***"), "{shown}");
+        }
+        let e = KovalError::from_http(401, "gone", None);
+        assert_eq!(e.message, "server returned HTTP 401: gone");
+        assert!(e.message_text().show(pl).ends_with("Odpowiedź serwera: gone"));
     }
 
     #[test]

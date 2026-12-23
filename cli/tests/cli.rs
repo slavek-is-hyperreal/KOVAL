@@ -13,7 +13,7 @@ fn koval(args: &[&str], envs: &[(&str, &str)]) -> Output {
         .env_remove("KOVAL_SERVER")
         .env_remove("KOVAL_OUTPUT")
         .env_remove("NO_COLOR")
-        .env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json");
+        .env("KOVAL_LANG", "en").env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json");
     for (k, v) in envs {
         c.env(k, v);
     }
@@ -563,4 +563,35 @@ fn control_characters_of_a_build_or_of_another_user_do_not_reach_the_terminal() 
     let error = body(serde_json::json!({"schema":1,"code":"KV-U0004","message":HOSTILE}));
     let (srv, _) = scripted_server(vec![("400 Bad Request", "", error)]);
     clean(&koval(&["job", "status", "j1"], &env_for(&srv)));
+}
+
+// ---- languages ----
+
+/// People read their language; programs read the same document in every one.
+#[test]
+fn the_language_changes_the_text_for_people_only() {
+    let pl = [("KOVAL_LANG", "pl_PL.UTF-8")];
+    let out = |o: &Output| [String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)].concat();
+    for (args, want) in [
+        (&["--help"][..], "Zbuduj projekt dla konkretnego komputera"),
+        (&["job", "download", "--help"], "domyślnie: "),
+        (&["help", "job"], "Pokaż dokładny stan zlecenia"),
+        (&["explain", "KV-A0002"], "Zaloguj się jeszcze raz"),
+        (&["job", "list"], "nie ustawiono adresu serwera"),
+        (&["biuld"], "nie ma polecenia biuld; może chodzi o build?"),
+        (&["build", "x", "--prfile", "y"], "nie ma opcji --prfile; może chodzi o --profile?"),
+        (&["probe", "--level", "max"], "„max” nie pasuje do --level"),
+        (&["login"], "Co zrobić:"),
+    ] {
+        let shown = out(&koval(args, &pl));
+        assert!(shown.contains(want), "{args:?}: missing {want:?} in\n{shown}");
+        for english in ["Usage:", "Options:", "Commands:", "Print help", "Hint:", "[default", "[possible"] {
+            assert!(!shown.contains(english), "{args:?}: {english:?} in\n{shown}");
+        }
+        assert_eq!(koval(args, &pl).status.code(), koval(args, &[]).status.code(), "{args:?}");
+    }
+    for args in [&["schema", "--json"][..], &["explain", "KV-A0002", "--json"], &["job", "list", "--json"], &["biuld", "--json"], &["login", "--json"], &["config", "show", "--json"]] {
+        assert_eq!(out(&koval(args, &pl)), out(&koval(args, &[])), "{args:?}");
+    }
+    assert!(out(&koval(&["--help"], &[("KOVAL_LANG", "xx")])).contains("Usage:"));
 }

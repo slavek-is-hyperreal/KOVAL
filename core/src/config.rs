@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::error::{ErrorCode, KovalError};
-use crate::lang::{io_pl, Text};
+use crate::lang::{self, Text};
 use crate::text;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -47,12 +47,12 @@ impl Config {
     }
 
     pub fn save_to(&self, path: &std::path::Path) -> Result<(), KovalError> {
-        let io = |en: &str, pl: &str, e: std::io::Error| KovalError::new(ErrorCode::LocalIo, Text::both(format!("{en}: {e}"), format!("{pl}: {}", io_pl(&e))));
+        let io = |what: Text| KovalError::new(ErrorCode::LocalIo, what);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| io("failed to create config directory", "nie udało się utworzyć katalogu ustawień", e))?;
+            std::fs::create_dir_all(parent).map_err(|e| io(text!("failed to create config directory: {io}", io = lang::io(&e))))?;
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("failed to serialize config: {e}", "nie udało się przygotować ustawień do zapisu: {e}")))?;
-        std::fs::write(path, json).map_err(|e| io("failed to write config file", "nie udało się zapisać ustawień", e))?;
+        let json = serde_json::to_string_pretty(self).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("failed to serialize config: {e}", e)))?;
+        std::fs::write(path, json).map_err(|e| io(text!("failed to write config file: {io}", io = lang::io(&e))))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

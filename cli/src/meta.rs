@@ -3,6 +3,7 @@
 use crate::render::Output;
 use clap::Command;
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
+use koval_core::text;
 use koval_core::SCHEMA_VERSION;
 use serde_json::{json, Value};
 
@@ -105,7 +106,7 @@ pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<
         let e = OUTPUT_TYPES
             .iter()
             .find(|(n, _, _)| *n == t)
-            .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, format!("unknown output type '{t}'")).with_hint("Run: koval schema (lists output_types)."))?;
+            .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, text!("unknown output type '{t}'", t)).with_hint(text!("Run: koval schema (lists output_types).")))?;
         return Ok(Output::Document(json!({
             "schema": SCHEMA_VERSION, "type": "schema", "output_type": e.0, "command": e.1, "fields": e.2,
             "note": "Every document also carries \"schema\" and \"type\"; unknown fields must be ignored.",
@@ -114,8 +115,15 @@ pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<
     let mut v = json!({ "schema": SCHEMA_VERSION, "type": "schema", "cli": env!("CARGO_PKG_VERSION") });
     if matches!(section, Section::All | Section::Commands) {
         v["commands"] = Value::Array(root.get_subcommands().filter(|s| s.get_name() != "help").map(command_json).collect());
+        let mut built = root.clone();
+        built.build();
+        // Also clap's own texts (`--help`, the `help` command), for scripts/lang.py.
+        let own = built.get_arguments().filter_map(|a| a.get_help()).chain(built.get_subcommands().filter(|s| s.get_name() == "help").filter_map(|s| s.get_about()));
+        let mut help: Vec<String> = root.get_about().into_iter().chain(own).map(|h| h.to_string()).collect();
+        help.dedup();
+        v["global_help"] = json!(help);
         v["global_flags"] = json!(["--json", "--color <auto|always|never>", "--no-input"]);
-        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_CONFIG": "config file path", "KOVAL_OIDC_ISSUER": "Keycloak realm URL (enables login)", "KOVAL_OIDC_CLIENT_ID": "service-account client id", "KOVAL_OIDC_CLIENT_SECRET_FILE": "file holding the service-account secret", "KOVAL_OIDC_SESSION": "path of the stored login" });
+        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_LANG": "language of text for people, such as pl or en", "KOVAL_CONFIG": "config file path", "KOVAL_OIDC_ISSUER": "Keycloak realm URL (enables login)", "KOVAL_OIDC_CLIENT_ID": "service-account client id", "KOVAL_OIDC_CLIENT_SECRET_FILE": "file holding the service-account secret", "KOVAL_OIDC_SESSION": "path of the stored login" });
     }
     if matches!(section, Section::All | Section::Errors) {
         v["exit_codes"] = exit_codes();
@@ -130,7 +138,7 @@ pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<
 /// `koval explain <KV-code>`.
 pub fn explain(code: &str) -> Result<Output, KovalError> {
     let i = ErrorCode::lookup(code).ok_or_else(|| {
-        KovalError::new(ErrorCode::UsageGeneric, format!("unknown error code '{code}'")).with_hint("Run: koval schema --errors")
+        KovalError::new(ErrorCode::UsageGeneric, text!("unknown error code '{code}'", code)).with_hint(text!("Run: koval schema --errors"))
     })?;
     Ok(Output::Document(json!({
         "schema": SCHEMA_VERSION, "type": "explain", "code": i.code, "name": i.name, "class": i.exit.class(),

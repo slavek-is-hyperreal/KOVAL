@@ -393,6 +393,10 @@ signed with both algorithms. Every check is run and reported.
 
 ---
 
+## 8c. Language
+
+`koval` speaks the language of the system (English and Polish so far; `KOVAL_LANG=en` or `pl` chooses). `--json` is the same in every language. More: [translations.md](translations.md).
+
 ## 9. Agent Mode, Discoverability and Exit Codes
 
 The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
