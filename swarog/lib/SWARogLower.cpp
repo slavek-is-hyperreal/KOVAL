@@ -1093,6 +1093,17 @@ Value *lowerMaskStore(Ctx &X) {
   return nullptr; // void
 }
 
+// The addresses of a gather or scatter: base + offset as the instruction computes them, integers that
+// wrap at the pointer width. Not a GEP: that would say that every address lies in the object of the
+// base, and the optimizer would drop stores to other objects, or the whole function for a null base.
+Value *gatherPtrs(Ctx &X, Value *Base, Value *Off64) {
+  IRBuilder<> &B = X.B;
+  unsigned N = nelts(Off64);
+  Type *IP = X.CI.getModule()->getDataLayout().getIntPtrType(Base->getType());
+  Value *Sum = B.CreateAdd(B.CreateVectorSplat(N, B.CreatePtrToInt(Base, IP)), B.CreateTrunc(Off64, vty(IP, N)));
+  return B.CreateIntToPtr(Sum, vty(Base->getType(), N));
+}
+
 // avx2.gather.{d,q}.{ps,pd,d,q}[.256](src, base, index, mask, scale)
 Value *lowerGather(Ctx &X) {
   IRBuilder<> &B = X.B;
@@ -1117,7 +1128,7 @@ Value *lowerGather(Ctx &X) {
   Value *Off = B.CreateMul(
       Idx64, ConstantVector::getSplat(ElementCount::getFixed(N),
                                       B.getInt64(Sc->getZExtValue())));
-  Value *Ptrs = B.CreateGEP(B.getInt8Ty(), Base, Off);
+  Value *Ptrs = gatherPtrs(X, Base, Off);
   Value *M1 = intMaskToI1(B, Trim(Mask));
   Value *Pass = Trim(Src);
   Value *R = B.CreateMaskedGather(Pass->getType(), Ptrs, Align(1), M1, Pass);

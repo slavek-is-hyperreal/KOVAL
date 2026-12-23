@@ -14,8 +14,8 @@ static cl::opt<int> OptDbgMem512Mut(
              "is not set, 189 its MXCSR is not restored"));
 
 // ---- gather and scatter ------------------------------------------------------
-// The addresses: base + sext(index) * scale in 64 bits, truncated to the pointer width (a GEP
-// without inbounds wraps exactly as the address computation of the instruction does).
+// The addresses: base + sext(index) * scale in 64 bits, truncated to the pointer width
+// (gatherPtrs: integers, not a GEP, because the address may lie in another object than the base).
 static Value *mem512Ptrs(Ctx &X, Value *Base, Value *Idx, unsigned N, unsigned ScaleArg) {
   IRBuilder<> &B = X.B;
   uint64_t Scale;
@@ -29,7 +29,7 @@ static Value *mem512Ptrs(Ctx &X, Value *Base, Value *Idx, unsigned N, unsigned S
   }
   Type *I64 = vty(B.getInt64Ty(), N);
   Value *I = OptDbgMem512Mut == 181 ? B.CreateZExt(Idx, I64) : B.CreateSExt(Idx, I64);
-  return B.CreateGEP(B.getInt8Ty(), Base, B.CreateMul(I, ConstantInt::get(I64, Scale)));
+  return gatherPtrs(X, Base, B.CreateMul(I, ConstantInt::get(I64, Scale)));
 }
 
 static Value *mem512Low(IRBuilder<> &B, Value *V, unsigned N) {
