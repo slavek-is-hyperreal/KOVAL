@@ -26,6 +26,27 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
   to start without one of at least 16 characters.
 - A session without input for 8 hours is logged out.
 
+## Webhooks and API tokens
+
+**Who and when.** A person whose CI or chat should hear that a build ended adds a webhook once, then comes back
+only when an address changes or a delivery stops. An administrator opens the tokens to give a machine or a
+colleague access, to take it away (a lost token, someone left) and to unblock a Keycloak user; rarely, and
+sometimes in a hurry.
+
+**What can go wrong, and what the screens do about it.**
+
+| Risk | Answer |
+|---|---|
+| A new token is lost before it is copied | it has a screen of its own with one button, `Done`; a failed reload after creating never replaces it |
+| A token or secret stays on screen or in the page | every way off a screen empties it; the webhook secret is emptied after each try, also a refused one |
+| The wrong row is deleted or revoked | a row only opens it; then `Delete` / `Revoke`, then `Yes`, with its name or address in view |
+| An administrator revokes the token in use | the screen says so before `Yes` (API tokens; a Keycloak login is not recognised) |
+| An answer arrives after the user moved on | it changes nothing; a token created that way is not shown and the user is told to revoke it |
+| No build role, no admin role | a sentence that says which role is needed, not an error code alone |
+
+The buttons at the bottom of each screen lead to the others, so a keyboard is enough (Tab, Shift-Tab, Enter).
+`Tokens` exists only for administrators; KOVAL checks the role again on every call.
+
 ## Running
 
 ```bash
