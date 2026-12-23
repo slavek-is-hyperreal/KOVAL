@@ -46,4 +46,67 @@ run_badactor() {
       check "badactor/1.6 variable arguments, i386 pentium-m $w -$o" bash -c "SWAROG_TARGET_CPU=pentium-m $CLANG -m32 -fpass-plugin=$PLUGIN -$o $w $HERE/badactor_vararg.c -o $B/va32.x && $B/va32.x"
     done; done
   else skip "badactor/1.6 variable arguments, i386" "no 32-bit C library"; fi
+  badactor_round2
+}
+
+# Second review (mem512 and bf16). The programs check themselves (exit 0), so no oracle is needed.
+badactor_round2() {
+  local B="$WORK/badactor" cpu o c n
+  # ba2_run <label> <cpu> <-O> <flags> <src>: natively, on haswell and ivybridge under SDE
+  ba2_run() {
+    local label="$1: $2 $3"; local x="$B/ba2.x"
+    local run="$x" chip=""
+    case $2 in haswell) chip=-hsw;; ivybridge) chip=-ivb;; esac
+    if [ -n "$chip" ]; then
+      [ $HAVE_SDE = 1 ] || { skip "$label" "SDE unset"; return; }
+      run="$SDE $chip -- $x"
+    fi
+    check "$label" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $3 -w $4 $5 -o $x && timeout 120 $run"
+  }
+  for cpu in core2 x86-64 haswell; do for o in -O0 -O1 -O2; do
+    ba2_run "badactor/2.1 sign operations on the bits of a __bf16" $cpu $o "" "$HERE/badactor2_sign.c"
+    ba2_run "badactor/2.2 gather and scatter from one object into another" $cpu $o "-mavx512f" "$HERE/badactor2_gather.c"
+  done; done
+  for cpu in core2 haswell; do for o in -O0 -O2; do
+    ba2_run "badactor/2.10 gather and scatter with a null base" $cpu $o "-mavx512f" "$HERE/badactor2_null.c"
+  done; done
+  for cpu in core2 haswell; do
+    ba2_run "badactor/2.8 integer tests on the bits of a __bf16, -ffinite-math-only" $cpu -O2 "-ffinite-math-only" "$HERE/badactor2_class.c"
+    ba2_run "badactor/2.8 integer tests on the bits of a __bf16, -fdenormal-fp-math" $cpu -O2 "-fdenormal-fp-math=preserve-sign" "$HERE/badactor2_class.c"
+  done
+  for cpu in core2 ivybridge haswell; do
+    ba2_run "badactor/2.9 __bf16 and _Float16 values in one function" $cpu -O2 "" "$HERE/badactor2_mixed.c"
+  done
+  for o in -O0 -O2; do
+    ba2_run "badactor/2.2 AVX2 gather from one object into another" core2 $o "-mavx2 -DAVX2_ONLY" "$HERE/badactor2_gather.c"
+  done
+  if $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2> /dev/null && [ -f /usr/lib32/libc.so.6 ]; then
+    check "badactor/2.1 sign operations on the bits of a __bf16: i386 pentium-m -O2" bash -c "SWAROG_TARGET_CPU=pentium-m $CLANG -m32 -msse2 -DSWAROG_NOLIBC -fpass-plugin=$PLUGIN -O2 -w -c $HERE/badactor2_sign.c -o $B/sign32.o && ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/sign32.o $B/start32.o /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o $B/sign32.x && $B/sign32.x"
+  else skip "badactor/2.1 sign operations, i386" "no 32-bit C library"; fi
+  # 2.3 optimized bitcode with masked loads and stores of bf16 vectors, then SWARog (README: "On IR or bitcode")
+  if $CLANG -O2 -march=skylake-avx512 -mavx512bf16 -emit-llvm -c "$HERE/badactor2_masked.c" -o "$B/masked.bc" 2> "$B/masked.err" &&
+     $OPT -S "$B/masked.bc" -o - | grep -q 'llvm.masked.*bf16'; then
+    for cpu in core2 x86-64; do
+      check "badactor/2.3 masked moves of bf16 vectors in bitcode: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -w $B/masked.bc -o $B/masked.x && $B/masked.x"
+    done
+  else bad "badactor/2.3 masked moves of bf16 vectors in bitcode" "no masked bf16 access in the bitcode: $(head -c 200 "$B/masked.err")"; fi
+  if $CLANG -O2 -w "$HERE/badactor2_masked23.c" -o "$B/masked23.n" 2> /dev/null; then
+    ba2_run "badactor/2.3 masked load and store builtins on bf16 vectors" core2 -O2 "" "$HERE/badactor2_masked23.c"
+  else skip "badactor/2.3 masked load and store builtins on bf16 vectors" "clang $LLVM_MAJOR has none"; fi
+  for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
+    check "badactor/2.4 masked bf16 conversions and a splat compile for $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx512f -mavx512bw -mavx512vl -mavx512bf16 -c $HERE/badactor2_nemask.c -o $B/nemask.o"
+  done; done
+  for cpu in core2 haswell; do
+    check "badactor/2.5 a bf16 vector as an inline asm operand: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512bf16 -mavx512vl -c $HERE/badactor2_asm.c -o $B/asm.o"
+  done
+  # 2.6 what the native build takes must not be refused
+  for c in 1 2 3 4 5; do
+    local XF="-O2"; [ $c = 4 ] && XF="-O2 -ffp-model=strict"
+    n="badactor/2.6 plain __bf16 code is not refused, case $c"
+    if ! $CLANG $XF -w -DCASE=$c -c "$HERE/badactor2_refused.c" -o "$B/refused.n.o" 2> /dev/null; then
+      skip "$n" "the native build of LLVM $LLVM_MAJOR refuses it too"; continue
+    fi
+    check "$n" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN $XF -w -DCASE=$c -c $HERE/badactor2_refused.c -o $B/refused.o"
+  done
+  check "badactor/2.7 half to float under -ffp-model=strict: no library call" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -ffp-model=strict -mavx512f -c $HERE/badactor2_strict.c -o $B/strict.o && ! nm -u $B/strict.o | grep ."
 }

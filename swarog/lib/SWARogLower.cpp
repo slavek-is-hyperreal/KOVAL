@@ -1093,6 +1093,17 @@ Value *lowerMaskStore(Ctx &X) {
   return nullptr; // void
 }
 
+// The addresses of a gather or scatter: base + offset as the instruction computes them, integers that
+// wrap at the pointer width. Not a GEP: that would say that every address lies in the object of the
+// base, and the optimizer would drop stores to other objects, or the whole function for a null base.
+Value *gatherPtrs(Ctx &X, Value *Base, Value *Off64) {
+  IRBuilder<> &B = X.B;
+  unsigned N = nelts(Off64);
+  Type *IP = X.CI.getModule()->getDataLayout().getIntPtrType(Base->getType());
+  Value *Sum = B.CreateAdd(B.CreateVectorSplat(N, B.CreatePtrToInt(Base, IP)), B.CreateTrunc(Off64, vty(IP, N)));
+  return B.CreateIntToPtr(Sum, vty(Base->getType(), N));
+}
+
 // avx2.gather.{d,q}.{ps,pd,d,q}[.256](src, base, index, mask, scale)
 Value *lowerGather(Ctx &X) {
   IRBuilder<> &B = X.B;
@@ -1117,7 +1128,7 @@ Value *lowerGather(Ctx &X) {
   Value *Off = B.CreateMul(
       Idx64, ConstantVector::getSplat(ElementCount::getFixed(N),
                                       B.getInt64(Sc->getZExtValue())));
-  Value *Ptrs = B.CreateGEP(B.getInt8Ty(), Base, Off);
+  Value *Ptrs = gatherPtrs(X, Base, Off);
   Value *M1 = intMaskToI1(B, Trim(Mask));
   Value *Pass = Trim(Src);
   Value *R = B.CreateMaskedGather(Pass->getType(), Ptrs, Align(1), M1, Pass);
@@ -1424,6 +1435,28 @@ std::pair<Value *, Value *> fmaFastSum(IRBuilder<> &B, Value *A, Value *Bv, Valu
   return {B.CreateFPTrunc(S, Ty), Need};
 }
 
+// The NaN rules of the instruction around a value R computed for the operands (a, b, c as
+// written, before the negations of the form).
+Value *fmaNaN(IRBuilder<> &B, Value *A, Value *Bv, Value *C, Value *R) {
+  Type *Ty = A->getType();
+  unsigned W = Ty->getScalarType()->getPrimitiveSizeInBits();
+  Type *IT = Ty->isVectorTy() ? (Type *)vty(B.getIntNTy(W), asVec(Ty)->getNumElements()) : B.getIntNTy(W);
+  APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
+  APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
+  if (OptDbgFmaMut == 4)
+    Def.clearBit(W - 1);
+  Constant *QC = ConstantInt::get(IT, Q), *DefC = ConstantInt::get(IT, Def);
+  Value *NA = B.CreateFCmpUNO(A, A), *NB = B.CreateFCmpUNO(Bv, Bv), *NC = B.CreateFCmpUNO(C, C);
+  Value *IA = B.CreateOr(B.CreateBitCast(A, IT), QC);
+  Value *IB = B.CreateOr(B.CreateBitCast(Bv, IT), QC);
+  Value *IC = B.CreateOr(B.CreateBitCast(C, IT), QC);
+  Value *NaNIn = OptDbgFmaMut == 2 ? B.CreateSelect(NB, IB, B.CreateSelect(NA, IA, IC))
+                                   : B.CreateSelect(NA, IA, B.CreateSelect(NB, IB, IC));
+  Value *Any = B.CreateOr(NA, B.CreateOr(NB, NC));
+  Value *Out = B.CreateSelect(B.CreateFCmpUNO(R, R), DefC, B.CreateBitCast(R, IT));
+  return B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+}
+
 // Opt-in "fma-unfused": multiply, then add (two roundings, like a target without FMA
 // compiling a*b+c). NOT the fused result: it differs whenever the product is inexact.
 // NegC: one flag per element (fmaddsub/fmsubadd differ per element) or one flag.
@@ -1433,7 +1466,6 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
   Type *ST = Ty->getScalarType();
   unsigned W = ST->getPrimitiveSizeInBits();
   unsigned N = Ty->isVectorTy() ? asVec(Ty)->getNumElements() : 1;
-  Type *IT = Ty->isVectorTy() ? (Type *)vty(B.getIntNTy(W), N) : B.getIntNTy(W);
   Value *Cs;
   bool AllSame = llvm::all_of(NegC, [&](bool F) { return F == NegC[0]; });
   if (AllSame)
@@ -1466,21 +1498,7 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
     IRBuilder<>(Head).CreateCondBr(Need, Exact, Tail);
     B.SetInsertPoint(Exact);
   }
-  Value *R = fmaSoft(X, An, Bv, Cs);
-  APInt Q = APInt::getOneBitSet(W, W == 32 ? 22 : 51);
-  APInt Def = APInt::getHighBitsSet(W, W == 32 ? 10 : 13); // sign, exponent, quiet bit
-  if (OptDbgFmaMut == 4)
-    Def.clearBit(W - 1);
-  Constant *QC = ConstantInt::get(IT, Q), *DefC = ConstantInt::get(IT, Def);
-  Value *NA = B.CreateFCmpUNO(A, A), *NB = B.CreateFCmpUNO(Bv, Bv), *NC = B.CreateFCmpUNO(C, C);
-  Value *IA = B.CreateOr(B.CreateBitCast(A, IT), QC);
-  Value *IB = B.CreateOr(B.CreateBitCast(Bv, IT), QC);
-  Value *IC = B.CreateOr(B.CreateBitCast(C, IT), QC);
-  Value *NaNIn = OptDbgFmaMut == 2 ? B.CreateSelect(NB, IB, B.CreateSelect(NA, IA, IC))
-                                   : B.CreateSelect(NA, IA, B.CreateSelect(NB, IB, IC));
-  Value *Any = B.CreateOr(NA, B.CreateOr(NB, NC));
-  Value *Out = B.CreateSelect(B.CreateFCmpUNO(R, R), DefC, B.CreateBitCast(R, IT));
-  Value *Res = B.CreateBitCast(B.CreateSelect(Any, NaNIn, Out), Ty);
+  Value *Res = fmaNaN(B, A, Bv, C, fmaSoft(X, An, Bv, Cs));
   if (!Fast)
     return Res;
   BasicBlock *ExactEnd = B.GetInsertBlock();
@@ -1501,28 +1519,27 @@ Value *lowerFmaGeneric(Ctx &X) {
   return fmaHw(X, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
+// lower/mem512.inc: the forms whose rounding operand is not 4
+static Value *fmaRounded(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> NegC, unsigned Rc);
+
 // fmaddsub (even elements a*b-c, odd a*b+c); fmsubadd is fmaddsub(a, b, -c) in
-// clang and Rust. AVX-512 forms carry a rounding operand: only 4 (current
-// direction) has the same meaning as the VEX form.
+// clang and Rust. AVX-512 forms carry a rounding operand: 4 (current direction)
+// has the same meaning as the VEX form.
 Value *lowerFmaAddSub(Ctx &X) {
-  if (cast<CallInst>(X.CI).arg_size() > 3) {
-    uint64_t Rc;
-    if (!constImm(X, 3, "vfmaddsub", Rc))
-      return nullptr;
-    if (Rc != 4) {
-      X.Err = "embedded rounding (rounding operand " + std::to_string(Rc) +
-              ", not 4 = current direction) is not implemented";
-      return nullptr;
-    }
-  }
+  uint64_t Rc = 4;
+  if (cast<CallInst>(X.CI).arg_size() > 3 && !constImm(X, 3, "vfmaddsub", Rc))
+    return nullptr;
   bool NA = false, NB = false, NC = false;
-  Value *A = stripFNeg(X.B, X.arg(0), NA);
-  Value *Bv = stripFNeg(X.B, X.arg(1), NB);
+  // (there is no negated fmaddsub: with an embedded rounding, fnegs of a or b stay)
+  Value *A = Rc == 4 ? stripFNeg(X.B, X.arg(0), NA) : X.arg(0);
+  Value *Bv = Rc == 4 ? stripFNeg(X.B, X.arg(1), NB) : X.arg(1);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
   unsigned N = nelts(A);
   SmallVector<bool, 16> Neg;
   for (unsigned I = 0; I < N; ++I)
     Neg.push_back((I % 2 == 0) != NC);
+  if (Rc != 4)
+    return fmaRounded(X, A, Bv, C, false, Neg, Rc);
   return fmaHw(X, A, Bv, C, NA != NB, Neg, X.variant());
 }
 
@@ -1531,15 +1548,12 @@ Value *lowerFmaRound(Ctx &X) {
   uint64_t Rc;
   if (!constImm(X, 3, "vfmadd", Rc))
     return nullptr;
-  if (Rc != 4) {
-    X.Err = "embedded rounding (rounding operand " + std::to_string(Rc) +
-            ", not 4 = current direction) is not implemented";
-    return nullptr;
-  }
   bool NA = false, NB = false, NC = false;
   Value *A = stripFNeg(X.B, X.arg(0), NA);
   Value *Bv = stripFNeg(X.B, X.arg(1), NB);
   Value *C = stripFNeg(X.B, X.arg(2), NC);
+  if (Rc != 4) // never the unfused opt-in: it would ignore the rounding
+    return fmaRounded(X, A, Bv, C, NA != NB, {NC}, Rc);
   return fmaHw(X, A, Bv, C, NA != NB, {NC}, X.variant());
 }
 
@@ -1846,11 +1860,9 @@ Value *dazPs(IRBuilder<> &B, Value *V, Value *Daz) {
   return B.CreateBitCast(B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I), V->getType());
 }
 
-Value *lowerCvtPs2Ph(Ctx &X) {
+// <N x float> to <N x i16> as vcvtps2ph with the immediate Imm does it.
+Value *cvtPs2PhImm(Ctx &X, Value *A, uint64_t Imm) {
   IRBuilder<> &B = X.B;
-  uint64_t Imm;
-  if (!constImm(X, 1, "vcvtps2ph", Imm))
-    return nullptr;
   Value *Csr = X.T.has("sse") ? readMxcsr(X) : nullptr; // RC (imm bit 2) and DAZ
   Value *Mode;
   if (Imm & 4) {
@@ -1865,13 +1877,19 @@ Value *lowerCvtPs2Ph(Ctx &X) {
   } else {
     Mode = B.getInt32(OptDbgFpMut == 4 ? 0 : Imm & 3);
   }
-  Value *A = X.arg(0);
-  unsigned N = nelts(A);
   // the instruction reads a denormal input as zero under MXCSR.DAZ, whatever the immediate
   if (Csr && !(OptDbgF512Mut == 130 && !(Imm & 4)))
     A = dazPs(B, A, B.CreateICmpNE(B.CreateAnd(Csr, 0x40), B.getInt32(0)));
-  Value *I = cvtPs2PhInt(B, A, Mode);
-  if (N == 8)
+  return cvtPs2PhInt(B, A, Mode);
+}
+
+Value *lowerCvtPs2Ph(Ctx &X) {
+  IRBuilder<> &B = X.B;
+  uint64_t Imm;
+  if (!constImm(X, 1, "vcvtps2ph", Imm))
+    return nullptr;
+  Value *I = cvtPs2PhImm(X, X.arg(0), Imm);
+  if (!I || nelts(I) == 8)
     return I;
   SmallVector<int, 8> M = {0, 1, 2, 3, 4, 4, 4, 4};
   return shuf(B, I, Constant::getNullValue(I->getType()), M);
@@ -3376,6 +3394,8 @@ Value *lowerClflush(Ctx &X) {
 #include "lower/wide512.inc"
 #include "lower/intext.inc"
 #include "lower/float512.inc"
+#include "lower/mem512.inc"
+#include "lower/bf16.inc"
 
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
@@ -3407,6 +3427,11 @@ const char *halfKey(const Instruction &I) {
       return "llvm.fma.half"; // vfmadd*ph/sh
   }
   if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
+    return "llvm.fpext.half";
+  // the same conversion in strictfp code (-ffp-model=strict, -frounding-math)
+  if (auto *C = dyn_cast<IntrinsicInst>(&I);
+      C && C->getIntrinsicID() == Intrinsic::experimental_constrained_fpext &&
+      C->getArgOperand(0)->getType()->getScalarType()->isHalfTy())
     return "llvm.fpext.half";
   // double to half is a library call (__truncdfhf2) with F16C, too
   if (isa<FPTruncInst>(I) && I.getType()->getScalarType()->isHalfTy() &&
@@ -4131,7 +4156,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         auto *Call = dyn_cast<CallInst>(CI);
         Function *Callee = Call ? Call->getCalledFunction() : nullptr;
         IRBuilder<> B(CI);
-        StringRef Full = Callee ? Callee->getName() : StringRef(halfKey(*CI));
+        StringRef Full = Callee && Callee->getIntrinsicID() != Intrinsic::experimental_constrained_fpext
+                             ? Callee->getName()
+                             : StringRef(halfKey(*CI));
         // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
         // AVX512ER/PF since 19) parses as a plain external function: never keep it.
         if (Callee && Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
@@ -4217,6 +4244,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       for (Function &F : M)
         if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
           dropNoFPClass(F);
+    // bfloat values become half where the backend would not keep their bits (lower/bf16.inc)
+    if (bf16AsHalf(M, T, [&](const Function &F) {
+          FnFeatures FF = parseFnFeatures(F);
+          const TargetInfo &Had = CompiledFor(F, FF);
+          return Had.has("avx512bf16") || Had.has("avxneconvert");
+        }, Errors))
+      Changed = true;
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {

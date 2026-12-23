@@ -482,7 +482,8 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    "runs everywhere, bit for bit".
    **5A** is the matrix and the test generator (2026-12-22): `swarog/docs/stage5-matrix.md` (generated) and
    `swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
-   packages (`swarog/docs/stage5b-*.md`). FP16 arithmetic, BF16, AMX and a few smaller sets are still refused.
+   packages; two more followed (gather, scatter and embedded rounding; BF16 with AVX-NE-CONVERT), see
+   `swarog/docs/stage5b-*.md`. FP16 arithmetic, AMX and a few smaller sets are still refused.
 
 
 Verification additions (2026-12-18):
