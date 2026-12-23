@@ -170,7 +170,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
-| C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for x86_64; i686 is not deployed yet |
+| C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
 | Default hardware rules for projects without `koval.toml` | Works, deployed |
 | Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
