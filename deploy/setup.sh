@@ -137,6 +137,23 @@ listen_default=127.0.0.1:8090
 [ "$INSTALL" != existing ] || { case $saved_url in http://*) listen_default=${saved_url#http://}; listen_default=${listen_default%/} ;; esac; }
 LISTEN=$(pick listen "$listen_default")
 BASE=http://${LISTEN/#0.0.0.0/127.0.0.1}
+SERVER_FOUND=1
+find_server() {   # an existing installation: what was said, else the first address where KOVAL answers
+    local url
+    local urls=("${A[listen]:+http://${A[listen]}}")
+    if [ -z "${A[listen]:-}" ]; then
+        local state; state=$(state_get listen || true)
+        urls=("${state:+http://$state}" "$saved_url" http://127.0.0.1:8090)
+    fi
+    SERVER_FOUND=0
+    for url in "${urls[@]}"; do
+        url=${url%/}; url=${url/\/\/0.0.0.0:/\/\/127.0.0.1:}
+        case $url in http://*) ;; *) continue ;; esac
+        if koval_server_at "$url"; then BASE=$url; LISTEN=${url#http://}; SERVER_FOUND=1; return 0; fi
+    done
+    LISTEN=${A[listen]:-127.0.0.1:8090}; BASE=http://${LISTEN/#0.0.0.0/127.0.0.1}
+}
+[ "$INSTALL" != existing ] || find_server
 IMAGES=$LIBK/images
 
 newest() {   # newest <dir> <pattern>
@@ -475,9 +492,10 @@ s_build() {
 }
 s_backup() { root "$REPO/deploy/setup-lib/root.sh" backup "$DATA" "$STAMP"; BACKUP_MADE=$([ $PHASE = run ] && echo 1 || true); }
 s_marker() { root "$REPO/deploy/setup-lib/root.sh" state in-progress "data_dir=$DATA" "keycloak=$KEYCLOAK" "listen=$LISTEN" "images_dir=$IMG_SRC"; }
-s_host() {
-    [ -n "$FC_DIR" ] || { fetch_firecracker; FC_DIR=$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64; }
-    root env "KOVAL_DATA_DIR=$DATA" "$REPO/deploy/firecracker/setup-host.sh" "$FC_DIR"
+s_host() {   # runs twice (plan, then for real): it must not change what it decides from
+    local dir=$FC_DIR
+    [ -n "$dir" ] || { fetch_firecracker; dir=$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64; }
+    root env "KOVAL_DATA_DIR=$DATA" "$REPO/deploy/firecracker/setup-host.sh" "$dir"
 }
 s_sysroot() {
     local src=$SYSROOT_SRC
@@ -514,12 +532,15 @@ s_keycloak() {
     cmd env "KOVAL_DATA_DIR=$R$DATA" "KC_URL=$KC_URL" "$REPO/deploy/keycloak/rotate-keys.sh"
 }
 s_kc_start() { root systemctl start koval-keycloak.service; wait_for keycloak_up Keycloak Keycloak; }
+takes_accounts() { case $(server_mode) in both|oidc) return 0 ;; *) return 1 ;; esac; }
 s_add_login() {
-    note "accounts are not switched on yet; old tokens keep working (mode both, no second factor for them)" \
-         "konta nie są jeszcze włączone; stare tokeny nadal działają (tryb both, bez drugiego składnika)"
-    root "$REPO/deploy/setup-lib/root.sh" env-set "KOVAL_AUTH_MODE=both" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"
+    if [ $PHASE = run ] && takes_accounts; then out "     accounts are on already: nothing to change" "     konta są już włączone: nic nie zmieniam"; return 0; fi
+    server_up || note "only if the server, once started, does not take accounts" "tylko jeśli uruchomiony serwer nie przyjmuje kont"
+    note "old tokens keep working (mode both; they have no second factor)" "stare tokeny nadal działają (tryb both; nie mają drugiego składnika)"
+    root "$REPO/deploy/setup-lib/root.sh" env-set --replace "KOVAL_AUTH_MODE=both" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"
     root systemctl restart koval.service
     wait_for server_up "the KOVAL server" "serwer KOVAL"
+    wait_for takes_accounts "accounts in the server (/etc/koval/server.env)" "konta w serwerze (/etc/koval/server.env)"
 }
 s_image_settings() {
     local set=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")" "KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
@@ -564,7 +585,7 @@ build_steps() {
     else
         local change=0
         if [ $want_kc = 1 ]; then
-            case $(server_mode) in both|oidc) ;; *) change=1 ;; esac
+            takes_accounts || change=1
             kc_installed || keycloak_up || change=1
         fi
         local add_images=0
@@ -577,7 +598,7 @@ build_steps() {
         if kc_to_install; then step "Install Keycloak (logins)" "Instalacja Keycloaka (logowanie)" s_keycloak
         elif ! keycloak_up; then step "Start Keycloak" "Start Keycloaka" s_kc_start; fi
         if [ "$INSTALL" = existing ]; then
-            case $(server_mode) in both|oidc) ;; *) step "Switch accounts on in the server" "Włączenie kont w serwerze" s_add_login ;; esac
+            takes_accounts || step "Switch accounts on in the server" "Włączenie kont w serwerze" s_add_login
         fi
     fi
     if [ "${add_images:-0}" = 1 ]; then
@@ -639,7 +660,8 @@ account_keycloak() {
     if [ $rc != 0 ]; then
         case $state in
             admins=0*) out "No account was made. Run again when ready: deploy/setup.sh --account" "Konto nie powstało. Gdy zechcesz: deploy/setup.sh --account"; fail $rc ;;
-            *) out "No account changed; an administrator already exists." "Konta bez zmian; administrator już jest." ;;
+            *) out "An administrator exists. If the script stopped with an error, the new account may lack the role: run again." \
+                   "Administrator już jest. Jeśli skrypt skończył się błędem, nowe konto może nie mieć roli: uruchom jeszcze raz." ;;
         esac
     fi
 }
@@ -677,6 +699,11 @@ client_setup() {   # server address and login for this person
         ACCOUNT_LEFT=1; return 0
     fi
     CURRENT_CMD="$CLI config set-server $BASE"
+    if [ $SERVER_FOUND = 0 ]; then
+        out "The server does not answer at $BASE: your koval's settings are left as they were." \
+            "Serwer nie odpowiada pod $BASE: ustawień Twojego kovala nie ruszam."
+        LOGIN_LEFT=1; return 0
+    fi
     local before=""
     [ ! -r "$CONFIG" ] || before=$(sed -n 's/.*"server_url": *"\([^"]*\)".*/\1/p' "$CONFIG")
     if [ -n "$before" ] && [ "$before" != "$BASE" ]; then
@@ -710,6 +737,12 @@ składnik: przygotuj aplikację z kodami (Aegis, FreeOTP, Google Authenticator, 
 finish() {
     head1 "Done" "Gotowe"
     local works try
+    if [ $SERVER_FOUND = 0 ]; then
+        printf '%s %s\n' "$(say "Works:        " "Działa:        ")" "$(say "the account step only; THE SERVER DOES NOT ANSWER" "tylko krok z kontem; SERWER NIE ODPOWIADA")"
+        printf '%s %s\n' "$(say "Address:      " "Adres:         ")" "$BASE $(say "(silent)" "(milczy)")"
+        printf '%s %s\n' "$(say "Try first:    " "Na początek:   ")" "sudo systemctl start koval && deploy/setup.sh --account"
+        return 0
+    fi
     works=$(say "KOVAL server" "serwer KOVAL")
     [ "$KEYCLOAK" != yes ] || works+=$(say ", logins (Keycloak)" ", logowanie (Keycloak)")
     if [ "$INSTALL" = existing ]; then works+=$(say ", builds as before" ", budowanie jak dotąd")
@@ -744,8 +777,14 @@ if [ $MODE = account ]; then
     find_images; find_binaries; find_cli
     KEYCLOAK=${A[keycloak]:-}
     [ -n "$KEYCLOAK" ] || { if keycloak_up || kc_installed || [ -e "$R$DATA/keycloak/keycloak.env" ]; then KEYCLOAK=yes; else KEYCLOAK=no; fi; }
+    [ $SERVER_FOUND = 1 ] || out "Note: the KOVAL server does not answer at $BASE (nor at the address your koval has). The account can
+be made, but logging in has to wait. Start it (sudo systemctl start koval) or give listen= in an answers file." \
+        "Uwaga: serwer KOVAL nie odpowiada pod $BASE (ani pod adresem zapisanym w Twoim kovalu). Konto mogę założyć,
+ale logowanie musi poczekać. Uruchom go (sudo systemctl start koval) albo podaj listen= w pliku odpowiedzi."
     if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; account_keycloak; else account_token; fi
-    if [ $CLI_STATE != ok ]; then
+    if [ $CLI_STATE != ok ] && ! cli_logs_in "$CLI_BIN" && ! have cargo; then
+        out "No koval that can log in here: give cli_binary= in an answers file." "Nie ma tu kovala z logowaniem: podaj cli_binary= w pliku odpowiedzi."
+    elif [ $CLI_STATE != ok ]; then
         STEPS=()
         cli_logs_in "$CLI_BIN" || ! have cargo || step "Build the koval command (downloads Rust libraries)" "Zbudowanie polecenia koval (pobiera biblioteki Rusta)" s_build
         step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli

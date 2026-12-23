@@ -7,7 +7,7 @@ import os, re, shutil, sqlite3, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 failed = 0
-REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env tar "
+REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env "
         "mktemp tr cut sort touch").split()
 
 
@@ -52,6 +52,7 @@ case $1 in
     apt-get) shift 3; for p in "$@"; do case $p in
         bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
     */setup-host.sh)
+        [ -f "$2/firecracker-v1.18.0-x86_64" ] || { echo "fake: no firecracker in $2" >&2; exit 1; }
         mkdir -p "$R/etc/koval" "$R/usr/local/lib/koval/firecracker" "$R$KOVAL_DATA_DIR/jobs" "$R$KOVAL_DATA_DIR/jail"
         : > "$R/usr/local/lib/koval/firecracker/firecracker"; chmod +x "$R/usr/local/lib/koval/firecracker/firecracker"
         printf 'SERVICE_USER=koval\nJOBS_BASE=%s/jobs\n' "$KOVAL_DATA_DIR" > "$R/etc/koval/jail.conf"
@@ -79,6 +80,8 @@ FAKES = {
     "df": 'printf "Filesystem 1G-blocks Used Available Capacity Mounted\\nx 500G 1G %sG 1%% /\\n" "$(cat "$FAKE/free")"',
     "ss": 'while read -r p; do echo "LISTEN 0 128 127.0.0.1:$p 0.0.0.0:*"; done < "$FAKE/ports"',
     "curl": r'''url=${@: -1}
+case $* in *" -o "*) out=; while [ $# -gt 0 ]; do [ "$1" != -o ] || out=$2; shift; done; echo "download $url" >> "$FAKE/user.log"; : > "$out"; exit 0 ;; esac
+[ ! -s "$FAKE/server_at" ] || case $url in */auth/config) [[ $url == "$(cat "$FAKE/server_at")"/* ]] || exit 7 ;; esac
 case $url in
     */protocol/openid-connect/token) cat > /dev/null; echo '{"access_token":"t"}' ;;
     */auth/config) [ -s "$FAKE/server_mode" ] || exit 7
@@ -102,6 +105,9 @@ done
 exec REAL_PYTHON "$@"''',
     "apt-get": "exit 1",
 }
+# only the Firecracker release is unpacked by the wizard itself
+FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
+mkdir -p "$to/release-v1.18.0-x86_64"; : > "$to/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64"'''
 for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
     FAKES[name] = "exit 0"
 
@@ -124,7 +130,7 @@ class System:
         write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
         write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
         for name, text in (("free", "200"), ("ports", ""), ("server_mode", ""), ("kc_state", "admins=0 second_factor=no"),
-                           ("toolchain", ""), ("sudo.log", ""), ("user.log", ""), ("fail", ""), ("bad", "")):
+                           ("toolchain", ""), ("server_at", ""), ("sudo.log", ""), ("user.log", ""), ("fail", ""), ("bad", "")):
             write(os.path.join(self.fake, name), text + "\n" if text else "", 0o644)
         self.put("dev/kvm", "")
         self.put("sys/fs/cgroup/cgroup.controllers", "cpu memory pids\n")
@@ -291,6 +297,57 @@ for broken in ("setup-host.sh", "copy-toolchain", "copy-images", "env-set", "ins
         ok2 = ok2 and not any("setup-host.sh" in l for l in s.sudo())
     check("broken at %s: says where; the next run finishes" % broken, ok and ok2, out + "\n-----\n" + out2)
 
+# ---- Firecracker is downloaded when there is none ------------------------------------------------------------
+s = System()
+del s.answers["firecracker_dir"]
+rc, out = s.run("--yes")
+check("no Firecracker release here: it is downloaded, then installed", rc == 0 and "download https://github.com" in s.get("user.log")
+      and any("setup-host.sh" in l for l in s.sudo()), out)
+
+# ---- accounts later, and the server's address ----------------------------------------------------------------
+s = System()
+s.answers["keycloak"] = "no"
+s.run("--yes")
+s.answers["keycloak"] = "yes"
+s.set("sudo.log", "")
+rc, out = s.run("--yes")
+check("installed without Keycloak, run again with it: accounts are switched on", rc == 0 and
+      "KOVAL_AUTH_MODE=both" in s.get("etc/koval/server.env", True) and s.get("server_mode").strip() == "both", out)
+
+s = System()
+s.existing("oidc", keycloak=True)
+with open(s.root + "/etc/koval/server.env", "a") as f:
+    f.write("KOVAL_AUTH_MODE=oidc\n")
+s.set("server_mode", "")
+s.set("ports", "")
+s.answers = {"keycloak": "yes", "download": "yes"}
+rc, out = s.run("--yes")
+check("a stopped server is started, and its oidc mode is not downgraded", rc == 0 and
+      "KOVAL_AUTH_MODE=oidc" in s.get("etc/koval/server.env", True) and "=both" not in s.get("etc/koval/server.env", True)
+      and not any("env-set" in l for l in s.sudo()), out)
+
+
+def account_system(saved, server_at):
+    s = System()
+    s.existing("oidc", keycloak=True)
+    write(s.home + "/.local/bin/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
+    write(s.home + "/.config/koval/config.json", '{\n  "server_url": "%s"\n}\n' % saved, 0o600)
+    s.set("server_at", server_at)
+    if not server_at:
+        s.set("server_mode", "")
+    s.answers = {}
+    rc, out = s.run("--account", "--yes")
+    with open(s.home + "/.config/koval/config.json") as f:
+        return rc, out, f.read()
+
+
+rc, out, config = account_system("http://127.0.0.1:9999", "http://127.0.0.1:8090")
+check("--account: a dead saved address gives way to the one that answers", rc == 0 and
+      "http://127.0.0.1:8090" in config and "http://127.0.0.1:9999" in out, out + config)
+rc, out, config = account_system("http://127.0.0.1:9999", "")
+check("--account: nothing answers: says so, keeps the settings, claims nothing", rc == 0 and
+      "THE SERVER DOES NOT ANSWER" in out and "9999" in config and "Works:         KOVAL server" not in out, out + config)
+
 # ---- the images arrive later --------------------------------------------------------------------------------
 s = System()
 del s.answers["images_dir"]
@@ -326,7 +383,7 @@ s.answers = {"keycloak": "yes", "download": "yes"}
 rc, out = s.run("--yes")
 done = s.sudo()
 check("old installation: goes through, no installer of the server runs", rc == 0 and done and not any(
-    x in l for l in done for x in ("setup-host", "install-service", "copy-", "env-set --replace", "selftest")), out)
+    x in l for l in done for x in ("setup-host", "install-service", "copy-", "selftest", "KOVAL_PORT", "KOVAL_FC")), out)
 check("settings and database are saved before any other root command", done and "root.sh backup" in done[0], done)
 backups = [d for d in os.listdir(s.root + "/etc/koval") if d.startswith("backup-")]
 saved = s.get("etc/koval/%s/server.env" % backups[0], True) if backups else ""
