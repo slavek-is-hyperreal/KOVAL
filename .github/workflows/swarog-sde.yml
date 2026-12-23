@@ -1,0 +1,126 @@
+# The equivalence tests against Intel SDE, every night and on request. The workflow "swarog" runs without SDE on
+# every push and decides about `main`; this one does not. SDE: Intel Simplified Software License, unmodified,
+# downloaded from Intel and checked against the hash below.
+name: swarog-sde
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: swarog-sde-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SDE_NAME: sde-external-10.17.0-2026-12-02-lin
+  SDE_URL: https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-lin.tar.xz
+  SDE_SHA256: 3e09681a4580a9385fb9446b949797ac2a36478aa0af6486ccab96481361035c
+jobs:
+  equivalence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: [18, 19, 23]
+        part: [float512, intext, integer, rest]
+        include:
+          - llvm: 18
+            rust: 1.81.0
+            source: apt
+          - llvm: 19
+            rust: 1.86.0
+            source: tarball
+            url: https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-Linux-X64.tar.xz
+            sha256: 4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679
+            # Decompressor command; tar reads its output on stdin.
+            decompress: "xz -dc"
+          - llvm: 23
+            rust: 1.100.1
+            source: tarball
+            url: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.zst
+            sha256: d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
+            # The LLVM 23 release is compressed with a 1 GiB window; zstd's default
+            # decoder limit is 128 MiB, so long-distance mode must be allowed.
+            decompress: "zstd -dc --long=31"
+          - part: float512
+            groups: float512
+          - part: intext
+            groups: intext badactor
+          - part: integer
+            groups: wide512 sse4 equiv bmi
+          - part: rest
+            groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ make python3 binutils zstd xz-utils
+      - name: LLVM 18 (Ubuntu 24.04 packages, 18.1.3)
+        if: matrix.source == 'apt'
+        run: |
+          sudo apt-get install -y --no-install-recommends llvm-18-dev clang-18 llvm-18-tools
+          echo "LLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm" >> "$GITHUB_ENV"
+      - name: LLVM release tarball (sha256 verified)
+        if: matrix.source == 'tarball'
+        env:
+          URL: ${{ matrix.url }}
+          SHA256: ${{ matrix.sha256 }}
+          DECOMPRESS: ${{ matrix.decompress }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/llvm.tar" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/llvm"
+          # DECOMPRESS is a fixed value from the matrix above; word splitting is intended.
+          # shellcheck disable=SC2086
+          $DECOMPRESS "$RUNNER_TEMP/llvm.tar" | tar -x -f - -C "$RUNNER_TEMP/llvm" --strip-components=1
+          rm "$RUNNER_TEMP/llvm.tar"
+          echo "LLVM_DIR=$RUNNER_TEMP/llvm/lib/cmake/llvm" >> "$GITHUB_ENV"
+      - name: Rust release on the same LLVM major (bitcode helpers, swarog/docs/helpers.md)
+        env:
+          RUST: ${{ matrix.rust }}
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          echo "HELPER_RUSTC=$(rustup which --toolchain "$RUST" rustc)" >> "$GITHUB_ENV"
+      - name: Configure and build the plugin
+        run: |
+          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
+          cmake --build swarog/build -j"$(nproc)"
+      - name: Intel SDE (cached)
+        id: sde
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sde.tar.xz
+          key: ${{ env.SDE_NAME }}
+      - name: Intel SDE (sha256 verified)
+        run: |
+          set -euo pipefail
+          [ -f ~/sde.tar.xz ] || curl -fsSL --retry 3 -o ~/sde.tar.xz "$SDE_URL"
+          echo "$SDE_SHA256  $HOME/sde.tar.xz" | sha256sum -c -
+          tar -xJf ~/sde.tar.xz -C "$RUNNER_TEMP"
+          echo "SDE=$RUNNER_TEMP/$SDE_NAME/sde64" >> "$GITHUB_ENV"
+          # SDE attaches to the program it starts
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+      - name: The processor decides how the 32-bit programs run
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          grep -q GenuineIntel /proc/cpuinfo || echo "SDE32=$PWD/swarog/test/sde32-native.sh" >> "$GITHUB_ENV"
+          grep -qw avx512f /proc/cpuinfo && echo "this machine has AVX-512: the oracles also run on it" || true
+      - name: Test groups with SDE, side by side
+        env:
+          LLVM_MAJOR: ${{ matrix.llvm }}
+          TEST_GROUPS: ${{ matrix.groups }}
+        run: |
+          export PLUGIN=$PWD/swarog/build/SWARogLower-llvm$LLVM_MAJOR.so LLVM_BIN=${LLVM_DIR%/lib/cmake/llvm}/bin
+          mkdir -p "$RUNNER_TEMP/t"; export T=$RUNNER_TEMP/t
+          # shellcheck disable=SC2016
+          printf '%s\n' $TEST_GROUPS | xargs -P "$(nproc)" -I{} bash -c '
+            mkdir -p "$T/{}"; TMPDIR=$T/{} WORK=$T/{}/work GROUPS_RUN={} swarog/test/run-tests.sh > "$T/{}.out" 2>&1; rc=$?
+            echo "{} rc=$rc $(grep ^checks: "$T/{}.out")"; [ $rc = 0 ]' || failed=1
+          echo "== skipped, and why"; grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
+          echo "== failed"; grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+          [ -z "${failed:-}" ]
