@@ -57,8 +57,8 @@ ix_mut 126 vbmi "top index bit" "[a-z0-9_]*perm[a-z0-9_]+" 24
 ix_mut 127 vbmi "multishift: next byte" "(mask_|const_)?multishift[0-9]+" 9
 ix_mut 127 vbmi "vpshufbitqmb: wrong byte" "(mask_)?shufbitqmb[0-9]+" 6
 ix_mut 128 vp2 "one rotation" "intersect_[dq][0-9]+" 6
-# SM4: one mutation for each way to compute the S-box (-swarog-debug-sm4-mutation). The first
-# three controls above ran on core2 (pshufb); SSE2 and AES-NI need their own.
+# SM4 and the constant affine form (-swarog-debug-sm4-mutation). The controls above ran on core2
+# (pshufb); the SSE2 bit planes need their own.
 if [ "$LLVM_MAJOR" -ge 17 ]; then
   for c in x86-64; do
     SWAROG_TARGET_CPU=$c ix_run hash && echo "control: intext_hash on $c equals the instructions (ok)" || { echo "control FAILED (intext_hash on $c)"; fail=1; }

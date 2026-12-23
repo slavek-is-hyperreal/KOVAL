@@ -42,7 +42,7 @@ and need no rule; compress and expand belong to another package.
   M. Hamburg, "Accelerating AES with Vector Permute Instructions" (CHES 2009). The pass computes
   the basis and the tables itself; none is copied. Without SSSE3: the Boyar-Peralta circuit of the
   AES lowering with the affine maps applied to its bit planes. `aesenclast` is not used: on
-  Ivy Bridge it gave at most 7% more throughput and 9% more latency than `pshufb` (not measured
+  Ivy Bridge it gave at most 7% more throughput and 9 to 15% more latency than `pshufb` (not measured
   on newer processors).
 - **SM4.** Affine map, inverse in the AES field, affine map: SM4's field is isomorphic to the AES
   field, and the matrices follow from the published S-box and one such isomorphism. The one, two
@@ -91,8 +91,12 @@ cycles. "Before" is the first version (Boyar-Peralta circuit or `aesenclast`, on
 | 256-bit, before | 3840 | 3952 | 3753 | 2204 |
 | 256-bit, now | 1470 | 386 | 403 | 402 |
 
-Instructions of 32 rounds on one 128-bit operand: 1744 before and 1313 now (x86-64), 244 (core2),
-187 (ivybridge); with `-maes` 608 before and 187 now.
+Instructions of a function that holds one `vsm4rnds4` (4 rounds):
+
+| before / now | x86-64 | core2 | ivybridge | ivybridge `-maes` |
+|---|---|---|---|---|
+| 128-bit (one lane) | 1697 / 1323 | 1697 / 235 | 1307 / 187 | 590 / 187 |
+| 256-bit (two lanes) | 3443 / 1318 | 3443 / 246 | 2635 / 196 | 1219 / 196 |
 
 | cycles per 128-bit operation, `-mgfni` lowered | core2 | ivybridge | ivybridge `-maes` |
 |---|---|---|---|
@@ -112,7 +116,8 @@ detected, else the run says nothing. It needs a quiet machine and is not part of
 **"No difference found" is not a proof of constant time.**
 
 Result for SM4 on an Intel Core i5-3450 (LLVM 18; 1 000 000 samples per repetition, 5 repetitions,
-run alone on an idle machine):
+run as a `measure` job of the
+work queue, which runs alone and checks for idle processors before it starts):
 
 | Build | control, data / key | SM4 fixed data, largest abs(t) | SM4 fixed key, largest abs(t) |
 |---|---|---|---|
@@ -120,7 +125,9 @@ run alone on an idle machine):
 | core2 (SSSE3, `pshufb`) | detected / detected | 1.8 | 2.8 |
 | ivybridge (`pshufb`, AVX encoding) | detected / detected | 2.5 | 3.5 |
 
-No difference was found. This holds for this processor, these inputs and this number of samples
+No difference was found. The five values of the ivybridge row with a fixed key (3.0, 3.5, 2.6,
+3.1, 2.5) are slightly raised against the other rows, far below the threshold; the cause is not
+known (the harness itself is compiled for the same target). The result holds for this processor, these inputs and this number of samples
 only. GFNI, IFMA, SHA-512 and SM3 have no timing target yet; `ct_timing.h` takes more targets.
 
 ## Limits

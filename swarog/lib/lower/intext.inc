@@ -364,7 +364,7 @@ Value *vpermInverse(Ctx &X, Value *V, const ByteMap &In, const ByteMap &Out) {
 
 // Out(inverse(In(v))) on 16 bytes (<16 x i8>), inverse in the AES field with 0 -> 0.
 //  * SSSE3: vpermInverse. An aesenclast form is not used: measured on Ivy Bridge it gave at
-//    most 7% more throughput and 9% more latency.
+//    most 7% more throughput and 9 to 15% more latency.
 //  * else: the Boyar-Peralta circuit of the AES lowering, both maps on its bit planes.
 Value *gfInvMap(Ctx &X, Value *V, const ByteMap &In, const ByteMap &Out) {
   IRBuilder<> &B = X.B;
