@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mom, I want a computer for LLMs - KOVAL</title>
+<meta name="description" content="My mom's laptop from the attic, a 900 MHz processor without SSE3, and a language model. One word every few seconds, but exactly the same text as on a faster computer.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-23-llm-computer-at-home/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-23-llm-computer-at-home/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-23-llm-computer-at-home/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/blog/" aria-current="true">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-23-llm-computer-at-home/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>Mom, I want a computer for LLMs</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-23T15:55:00+01:00">23 December 2026, 15:55</time></p>
+<article class="post-body">
+<p>&quot;Mom, I want a computer for LLMs!&quot;</p>
+<p>&quot;We have a computer for LLMs at home.&quot;</p>
+<p>The computer for LLMs at home:</p>
+<p><img src="/img/blog/eee-pc-bitnet.jpg" alt="An Eee PC netbook with the program running. On the screen: a 900 MHz Celeron M processor, 989 MB of memory, the sentence &quot;Once upon a time, a small computer&quot; continued by the model, and the measurement: 20 tokens, 7.5 s per token, 2 minutes 51 seconds." loading="lazy"></p>
+<p>This computer is an Eee PC. My mom bought it as a light laptop to work on at school. It was weak even for the year it was made, and really only XP ran on it more or less. When web pages started to stutter, it went to a shelf and then into a box in the attic.</p>
+<p>The battery died (a miracle that the Li-Ion did not follow the <a href="https://www.youtube.com/watch?v=lLJtqwNZO84">old Apple ad</a>: burn, baby, burn, disco inferno), but it was REPLACEABLE (wink, wink to today's manufacturers), so the computer works. I wanted to use it for something, even just as a Spotify player. I hit a wall: no support, and on top of that Chrome, which needs instructions it does not have to need.</p>
+<p>That made me angry. I decided to show that I could run even an LLM on it.</p>
+<p>To be fair: the laptop has a 900 MHz Celeron M and 1 GB of memory, and it knows only SSE and SSE2. The program on the screen is Microsoft's bitnet.cpp. Its fast code is written for AVX2, which this processor does not have.</p>
+<p>I wrote the start of the sentence: &quot;Once upon a time, a small computer&quot;. The model went on: &quot;was given a new purpose&quot;.</p>
+<h2>How it works</h2>
+<p>The same fast code built without SWARog stops here at once with an illegal instruction. <a href="https://github.com/slavek-is-hyperreal/KOVAL">SWARog</a> works during compilation: it replaces each instruction the processor does not know with a sequence of ones it does. The program's source was not changed. The replacements went into 1794 places in the code.</p>
+<p>What matters most is that the result stays the same. In two runs of 64 tokens the netbook wrote, byte for byte, what a computer with a Core i5 wrote.</p>
+<h2>How fast</h2>
+<p>Slow. A token is a word or a piece of one.</p>
+<div class="table-scroll" tabindex="0"><table>
+<tr><th>Model</th><th>File size</th><th>Time per token</th></tr>
+<tr><td>Falcon-E 1B</td><td>666 MB</td><td>about 7.5 s</td></tr>
+<tr><td>Falcon-E 1B, faster mode</td><td>666 MB</td><td>about 5.2 s</td></tr>
+<tr><td>BitNet 2B</td><td>1188 MB</td><td>about 35 s</td></tr>
+</table></div>
+<p>The faster mode rounds twice instead of once, so for some prompts the text comes out different. The last model is larger than the whole memory of this computer, so parts of it are read from the disk again and again. It works too, but only 6 tokens were tried. These are single measurements, not averages of many runs.</p>
+<p>What you see in the photo, 20 tokens, took 2 minutes and 51 seconds. It is no good for a conversation.</p>
+<h2>What it shows</h2>
+<p>Apart from the satisfaction, it is also a good test. If code written for new processors gives the same result on hardware without SSE3, the replacements really compute what they should. Each of them is compared with the real instruction, but a whole working program also shows whether all of them fit together.</p>
+<p>What it does not prove: that the text will be identical for every prompt. Two were checked on the netbook.</p>
+<p>This version was built by hand, not yet by the KOVAL server. The state of the rest is on the <a href="/roadmap/">roadmap</a>.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>
