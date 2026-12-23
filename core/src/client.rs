@@ -125,7 +125,7 @@ impl ArtifactStream {
             Ok(Ok(chunk)) => Ok(Some(chunk)),
             Ok(Err(e)) => Err(KovalError::new(ErrorCode::Network, format!("download interrupted: {e}"))),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                Err(KovalError::new(ErrorCode::Timeout, format!("download: no data for {} s", silence.as_secs())))
+                Err(KovalError::new(ErrorCode::Network, format!("download interrupted: no data for {} s", silence.as_secs())))
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
         }
@@ -296,7 +296,7 @@ impl ApiClient {
         });
         let resp = rx
             .recv_timeout(Duration::from_secs(120))
-            .map_err(|_| KovalError::new(ErrorCode::Timeout, "download: the server did not answer within 120 s"))?
+            .map_err(|_| KovalError::new(ErrorCode::Network, "download: the server did not answer within 120 s"))?
             .map_err(net_err)?;
         let resp = check(resp)?;
         let sha256 = resp.headers().get("x-sha256").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());

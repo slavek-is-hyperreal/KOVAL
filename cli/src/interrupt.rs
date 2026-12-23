@@ -6,7 +6,11 @@ use crate::mode::Mode;
 use crate::render::Renderer;
 use koval_core::error::{ErrorCode, KovalError};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+/// Set by the signal handler.
+static PENDING: AtomicBool = AtomicBool::new(false);
 
 struct State {
     error: Option<KovalError>,
@@ -16,8 +20,23 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State { error: None, unfinished: Vec::new() });
 
-fn state() -> std::sync::MutexGuard<'static, State> {
+fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// While held, a Ctrl+C waits: it neither removes files nor ends the process.
+pub struct Hold(#[allow(dead_code)] MutexGuard<'static, State>);
+
+pub fn hold() -> Hold {
+    Hold(state())
+}
+
+/// Stops the calling thread for good if Ctrl+C came: the thread that answers
+/// it ends the process. Not to be called while holding [`hold`].
+pub fn checkpoint() {
+    while PENDING.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
 }
 
 /// The message while a build or its log is waited for.
@@ -68,7 +87,7 @@ fn end(mode: Mode) -> ! {
 
 #[cfg(unix)]
 mod unix {
-    use super::Mode;
+    use super::{Mode, PENDING};
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::Once;
 
@@ -76,6 +95,7 @@ mod unix {
     static PIPE: AtomicI32 = AtomicI32::new(-1);
 
     extern "C" fn on_sigint(_: libc::c_int) {
+        PENDING.store(true, Ordering::SeqCst);
         let byte = 1u8;
         // SAFETY: write(2) is async-signal-safe; the descriptor stays open.
         unsafe { libc::write(PIPE.load(Ordering::SeqCst), std::ptr::addr_of!(byte).cast(), 1) };

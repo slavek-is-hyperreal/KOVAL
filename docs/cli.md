@@ -147,7 +147,7 @@ Build queued: job 00000000-0000-0000-0000-000000000000
 - `--wait` follows the live log until the job ends and then shows its status. Exit 0 done, 1 failed, 14 cancelled.
 - `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done (as `job download`, without `--extract`).
 
-With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
+With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
 
 ```bash
 koval build https://github.com/you/my-project --profile machine.json --output out --json

@@ -445,7 +445,12 @@ fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
 
 /// Poll a job until it reaches a terminal state. Intermediate changes are
 /// emitted as events; the final state is returned as the command result.
-fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u64) -> Result<Output, KovalError> {
+/// `connect` makes a client with a token that is valid now: a wait can
+/// outlive an access token.
+fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64) -> Result<Output, KovalError> {
+    let mut api = connect()?;
+    // Whether the current client was accepted at least once.
+    let mut accepted = false;
     let start = Instant::now();
     let spinner = if r.mode.progress {
         let pb = indicatif::ProgressBar::new_spinner();
@@ -462,7 +467,15 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
     };
     loop {
         let view = match api.job_status(job) {
-            Ok(v) => v,
+            Ok(v) => {
+                accepted = true;
+                v
+            }
+            Err(e) if e.code == ErrorCode::Unauthorized && accepted => {
+                api = connect()?;
+                accepted = false;
+                continue;
+            }
             // Rate limited: back off (honouring Retry-After) and keep waiting;
             // only the deadline ends the wait.
             Err(e) if e.code == ErrorCode::RateLimited => {
@@ -640,32 +653,49 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         }
     };
     let req = args.into_request(hardware);
-    let job = api.submit_job(&req)?.id;
+    let job = api
+        .submit_job(&req)
+        .map_err(|e| match e.code {
+            ErrorCode::RateLimited => e,
+            _ if e.exit().retryable() => e.with_hint("The build may have been queued: look at `koval job list` before you send it again."),
+            _ => e,
+        })?
+        .id;
     check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("the server answered with a bad job id: {}", e.message)))?;
     let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
     if !wait && output.is_none() {
         return Ok(submitted);
     }
+    // Before the job id is shown: from then on Ctrl+C has an answer.
+    interrupt::watch(r.mode, interrupt::waiting(&job));
     if r.mode.json {
         r.emit(&submitted);
     } else {
         eprintln!("Build queued: job {job}");
     }
-    interrupt::watch(r.mode, interrupt::waiting(&job));
-    match follow_log(&api, r, &job, false) {
-        Ok(_) => {}
-        // The stream is a convenience: the status still tells how it ends.
-        Err(e) if e.exit().retryable() => {
-            if !r.mode.json {
-                eprintln!("The live log is not available ({}); waiting for the status.", one_line(&e.message));
-            }
+    follow_and_fetch(&api, config, tokens, r, &job, output).map_err(|e| match e.code {
+        ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        _ => {
+            let hint = format!("{} The job is {job}: koval job wait {job}, then koval job download {job}.", e.effective_hint());
+            e.with_hint(hint)
         }
-        Err(e) => return Err(e),
+    })
+}
+
+/// What `build --wait` does after the job is queued.
+fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, output: Option<String>) -> Result<Output, KovalError> {
+    // The stream is a convenience: whatever breaks it, the status tells how
+    // the job ends.
+    if let Err(e) = follow_log(api, r, job, false) {
+        if !r.mode.json {
+            eprintln!("The live log is not available ({}); waiting for the status.", one_line(&e.message));
+        }
     }
-    let result = job_wait(&api, r, &job, u64::MAX, 4)?;
+    let connect = || client(config, tokens);
+    let result = job_wait(&connect, r, job, u64::MAX, 4)?;
     let Some(dir) = output else { return Ok(result) };
     r.emit(&result);
-    download::run(r, &api, &job, &dir, false, false)
+    download::run(r, &connect, job, &dir, false, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -806,9 +836,9 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
                 JobSubcommands::Wait { job_id, timeout, interval } => {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
-                    job_wait(&api, r, &job_id, timeout, interval)?
+                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
                 }
-                JobSubcommands::Download { job_id, output, extract, force } => download::run(r, &api, &job_id, &output, extract, force)?,
+                JobSubcommands::Download { job_id, output, extract, force } => download::run(r, &|| client(&config, &tokens), &job_id, &output, extract, force)?,
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
@@ -941,7 +971,10 @@ fn main() {
 
     let mode = Mode::resolve(cli.json, cli.color, &env, stdout_tty, stderr_tty);
     let renderer = Renderer { mode };
-    match run(cli, &renderer) {
+    let result = run(cli, &renderer);
+    // If Ctrl+C is being answered, its document is the only one.
+    let _last = interrupt::hold();
+    match result {
         Ok(Some(out)) => renderer.emit(&out),
         Ok(None) => {}
         Err(e) => {

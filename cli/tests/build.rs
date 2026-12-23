@@ -66,7 +66,10 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&str, Reply)], log: &Reques
     reader.read_exact(&mut body).unwrap();
     let route = head.split(" HTTP/").next().unwrap_or("").to_string();
     log.lock().unwrap().push(format!("{head}\r\n{}", String::from_utf8_lossy(&body)));
-    let r = routes.iter().find(|(k, _)| *k == route).map(|(_, r)| r.clone()).unwrap_or_else(not_found);
+    // Several replies for one route answer in turn; the last one repeats.
+    let before = log.lock().unwrap().iter().filter(|s| s.split(" HTTP/").next() == Some(route.as_str())).count() - 1;
+    let all: Vec<&Reply> = routes.iter().filter(|(k, _)| *k == route).map(|(_, r)| r).collect();
+    let r = all.get(before).or(all.last()).map(|r| (*r).clone()).unwrap_or_else(not_found);
     let mut out = format!("HTTP/1.1 {}\r\ncontent-type: {}\r\nconnection: close\r\n", r.status, r.content_type);
     for (k, v) in &r.headers {
         out += &format!("{k}: {v}\r\n");
@@ -439,4 +442,53 @@ fn ctrl_c_while_downloading_removes_the_partial_file() {
     let o = child.wait_with_output().unwrap();
     assert_eq!(failure(&o), (Some(130), "KV-C0003".to_string()));
     assert!(files(&d).is_empty(), "{:?}", files(&d));
+}
+
+#[test]
+fn a_missing_log_stream_does_not_end_the_wait() {
+    let d = temp("nostream");
+    let (srv, _) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)), ("GET /build/j1/status", ok(DONE))]);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &profile(&d), "--wait", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(docs(&o).pop().unwrap()["type"], "result");
+}
+
+#[test]
+fn an_access_token_that_expires_while_waiting_is_renewed() {
+    let d = temp("expiry");
+    let secret = d.join("secret");
+    std::fs::write(&secret, "s").unwrap();
+    // The identity provider and the server are one mock; its URL is needed in
+    // the discovery document, so the port is chosen first.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let token = |t: &str| ok(format!(r#"{{"access_token":"{t}","expires_in":1}}"#));
+    let routes = vec![
+        ("GET /.well-known/openid-configuration", ok(format!(r#"{{"issuer":"{url}","token_endpoint":"{url}/token"}}"#))),
+        ("POST /token", token("first")),
+        ("POST /token", token("second")),
+        ("POST /token", token("third")),
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/status", status("building")),
+        ("GET /build/j1/status", reply("401 Unauthorized", r#"{"schema":1,"code":"KV-A0002","message":"expired"}"#)),
+        ("GET /build/j1/status", ok(DONE)),
+    ];
+    let seen: Requests = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            serve(stream, &routes, &log);
+        }
+    });
+    let o = command(&url, &["build", "https://example.invalid/p", "--profile", &profile(&d), "--wait", "--json"])
+        .env_remove("KOVAL_TOKEN")
+        .env("KOVAL_OIDC_ISSUER", &url)
+        .env("KOVAL_OIDC_CLIENT_ID", "ci")
+        .env("KOVAL_OIDC_CLIENT_SECRET_FILE", &secret)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let seen = seen.lock().unwrap();
+    let last = seen.iter().rev().find(|r| r.starts_with("GET /build/j1/status")).unwrap();
+    assert!(last.to_ascii_lowercase().contains("bearer third"), "{last}");
 }

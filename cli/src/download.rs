@@ -90,8 +90,8 @@ fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError
 /// comparing both with what the server stated.
 fn fetch(api: &ApiClient, job: &str, part: &Path, status_sha: Option<String>) -> Result<(u64, String, bool), KovalError> {
     let mut stream = api.artifact(job)?;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| local("create", part, e))?;
     interrupt::unfinished(part.to_path_buf());
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| local("create", part, e))?;
     let mut hash = Sha256::new();
     let mut bytes = 0u64;
     while let Some(chunk) = stream.next_chunk(SILENCE)? {
@@ -135,9 +135,10 @@ fn verify_command(api: &ApiClient, job: &str, file: &Path) -> Option<String> {
     Some(format!("koval verify {} --job {job}{keys}", shell_word(&file.to_string_lossy())))
 }
 
-pub fn run(r: &Renderer, api: &ApiClient, job: &str, dir: &str, extract: bool, force: bool) -> Result<Output, KovalError> {
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, extract: bool, force: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
-    let status_sha = require_done(api, job)?;
+    let api = connect()?;
+    let status_sha = require_done(&api, job)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(|e| local("make the directory", &dir, e))?;
     let target = dir.join(format!("{job}.tar.gz"));
@@ -148,13 +149,13 @@ pub fn run(r: &Renderer, api: &ApiClient, job: &str, dir: &str, extract: bool, f
     }
     interrupt::watch(r.mode, interrupt::downloading(job));
     let part = dir.join(format!(".{job}.tar.gz.{}.partial", std::process::id()));
-    let fetched = fetch(api, job, &part, status_sha).and_then(|f| publish(&part, &target, force).map(|()| f));
+    let fetched = fetch(&api, job, &part, status_sha).and_then(|f| publish(&part, &target, force).map(|()| f));
     interrupt::remove(&part);
     let (bytes, sha256, checked) = fetched?;
     let extracted = if extract {
         let temp = dir.join(format!(".{job}.{}.partial", std::process::id()));
-        std::fs::create_dir(&temp).map_err(|e| local("make the directory", &temp, e))?;
         interrupt::unfinished(temp.clone());
+        std::fs::create_dir(&temp).map_err(|e| local("make the directory", &temp, e))?;
         let done = archive::extract(&target, &temp).and_then(|()| {
             if force {
                 interrupt::remove(&unpacked);
@@ -178,6 +179,7 @@ pub fn run(r: &Renderer, api: &ApiClient, job: &str, dir: &str, extract: bool, f
         sha256,
         checked,
         extracted,
-        verify_command: verify_command(api, job, &target),
+        // A long transfer can outlive the access token.
+        verify_command: connect().ok().and_then(|api| verify_command(&api, job, &target)),
     }))
 }

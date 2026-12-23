@@ -23,7 +23,11 @@ fn broken(e: std::io::Error) -> KovalError {
 /// On an error the caller removes `into`.
 pub fn extract(archive: &Path, into: &Path) -> Result<(), KovalError> {
     let file = std::fs::File::open(archive).map_err(broken)?;
-    let mut gzip = Command::new("gzip")
+    let mut command = Command::new("gzip");
+    // Ctrl+C is koval's to answer: the terminal must not stop gzip first.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut gzip = command
         .args(["-dc"])
         .stdin(file)
         .stdout(Stdio::piped())
@@ -131,6 +135,9 @@ fn pax(data: &[u8], name: &mut Option<Vec<u8>>, size: &mut Option<u64>) -> Resul
 fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
     let (mut long_name, mut pax_size) = (None, None);
     loop {
+        // Ctrl+C removes the directory between entries, not inside one.
+        crate::interrupt::checkpoint();
+        let _entry = crate::interrupt::hold();
         let mut h = [0u8; BLOCK];
         // An archive ends with zero blocks; without them it is cut short.
         tar.read_exact(&mut h).map_err(broken)?;
