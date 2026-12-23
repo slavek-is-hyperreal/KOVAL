@@ -1206,6 +1206,7 @@ run_matrix() {
   check "matrix/committed files are up to date" grep -q '^matrix: .* ok$' matrix.out
 }
 
+touch "$WORK/.run-start"
 for g in $GROUPS_RUN; do
   GROUP=$g   # group_equiv: the oracle name of a test is <group>/<name>
   case $g in
@@ -1216,7 +1217,11 @@ for g in $GROUPS_RUN; do
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done
-echo
+# Every compiler crash of this run, sorted (tools/crash-sort.py): a crash caused by the pass fails the run.
+check "crashes: the sorter's self-test" python3 -I "$ROOT/tools/crash-sort.py" --self-test
+python3 -I "$ROOT/tools/crash-sort.py" --newer "$WORK/.run-start" "$WORK" > crashes.sorted; CRASHES=$?
+echo; cat crashes.sorted
+[ $CRASHES -eq 0 ] || bad "crashes: none is caused by the pass" "see the list above"
 echo "checks: $TOTAL, failures: $FAILS, skipped: $SKIPPED${EQUIV_CHECKS:+ (equivalence checks: $EQUIV_CHECKS)}"
 [ -n "${SCAN_CHECKS:-}" ] && echo "scan-asm over lowered rung binaries: ${SCAN_CHECKS} binaries, ${SCAN_FAILS:-0} with out-of-target instructions"
 [ -n "${ISA_CHECKS:-}" ] && echo "tzcnt-encoded (rep bsf idiom) NOTEs over lowered rung binaries: ${TZCNT_NOTES:-0}; lzcnt-encoded instructions on non-LZCNT rungs: ${LZCNT_FOUND:-0}"
