@@ -1,0 +1,22 @@
+name: fp16-diag
+on:
+  push:
+    branches: [swarog-fp16-diag]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; grep -m1 microcode /proc/cpuinfo
+          grep -qw avx512_fp16 /proc/cpuinfo || { echo "no AVX512-FP16 here"; exit 0; }
+          gcc-14 -O2 -mavx512fp16 -mavx512vl swarog/test/fp16_fma_hw.c -o hw && ./hw
