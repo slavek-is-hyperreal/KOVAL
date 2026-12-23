@@ -120,4 +120,7 @@ badactor_round2() {
     fi
     check "$n" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -ffp-model=strict -w -DCASE=$c -c $HERE/badactor3_strict.c -o $B/strict3.o"
   done
+  if $CLANG -O0 -w -fsanitize=memory "$HERE/badactor3_msan.c" -o "$B/msan.n" 2> /dev/null && "$B/msan.n" 2> /dev/null; then
+    ba2_run "badactor/3.3 a struct of __bf16 with an unset member under MemorySanitizer" core2 -O0 "-fsanitize=memory" "$HERE/badactor3_msan.c"
+  else skip "badactor/3.3 MemorySanitizer" "no runtime, or the native program does not run"; fi
 }
