@@ -135,7 +135,7 @@ fn verify_command(api: &ApiClient, job: &str, file: &Path) -> Option<String> {
     Some(format!("koval verify {} --job {job}{keys}", shell_word(&file.to_string_lossy())))
 }
 
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, extract: bool, force: bool) -> Result<Output, KovalError> {
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Option<archive::Limits>, force: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
     let api = connect()?;
     let status_sha = require_done(&api, job)?;
@@ -144,7 +144,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     let target = dir.join(format!("{job}.tar.gz"));
     let unpacked = dir.join(job);
     refuse_existing(&target, force)?;
-    if extract {
+    if unpack.is_some() {
         refuse_existing(&unpacked, force)?;
     }
     interrupt::watch(r.mode, interrupt::downloading(job));
@@ -152,11 +152,11 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     let fetched = fetch(&api, job, &part, status_sha).and_then(|f| publish(&part, &target, force).map(|()| f));
     interrupt::remove(&part);
     let (bytes, sha256, checked) = fetched?;
-    let extracted = if extract {
+    let extracted = if let Some(limits) = unpack {
         let temp = dir.join(format!(".{job}.{}.partial", std::process::id()));
         interrupt::unfinished(temp.clone());
         std::fs::create_dir(&temp).map_err(|e| local("make the directory", &temp, e))?;
-        let done = archive::extract(&target, &temp).and_then(|()| {
+        let done = archive::extract(&target, &temp, limits).and_then(|()| {
             if force {
                 interrupt::remove(&unpacked);
             }

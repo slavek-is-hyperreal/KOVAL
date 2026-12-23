@@ -1,8 +1,10 @@
 //! Unpacking a build result. The archive is read here, entry by entry, so
-//! that nothing but regular files and directories with safe relative names is
-//! ever created; `gzip` only decompresses.
+//! that only regular files, directories and links between files of one
+//! directory (library names) are ever created, all with safe relative names;
+//! `gzip` only decompresses.
 
 use koval_core::error::{ErrorCode, KovalError};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,6 +12,18 @@ use std::process::{Command, Stdio};
 const BLOCK: usize = 512;
 /// Largest long-name or pax record read into memory.
 const MAX_RECORD: u64 = 64 * 1024;
+/// Name and link records in a row before an entry.
+const MAX_RECORDS_IN_A_ROW: u32 = 4;
+/// Default limits; a build in the server's VM returns at most 512 MiB.
+pub const MAX_SIZE_MIB: u64 = 2048;
+pub const MAX_ENTRIES: u64 = 200_000;
+
+/// What unpacking may create at most.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub size_mib: u64,
+    pub entries: u64,
+}
 
 fn refused(what: impl std::fmt::Display) -> KovalError {
     KovalError::new(ErrorCode::LocalIo, format!("archive not unpacked: {what}")).with_hint("Nothing of the archive was kept unpacked.")
@@ -21,7 +35,7 @@ fn broken(e: std::io::Error) -> KovalError {
 
 /// Unpacks the gzip-compressed tar `archive` into the empty directory `into`.
 /// On an error the caller removes `into`.
-pub fn extract(archive: &Path, into: &Path) -> Result<(), KovalError> {
+pub fn extract(archive: &Path, into: &Path, limits: Limits) -> Result<(), KovalError> {
     let file = std::fs::File::open(archive).map_err(broken)?;
     let mut command = Command::new("gzip");
     // Ctrl+C is koval's to answer: the terminal must not stop gzip first.
@@ -35,7 +49,7 @@ pub fn extract(archive: &Path, into: &Path) -> Result<(), KovalError> {
         .spawn()
         .map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot run gzip, which unpacking needs: {e}")))?;
     let mut out = gzip.stdout.take().expect("piped");
-    let read = read_tar(&mut out, into);
+    let read = read_tar(&mut out, into, limits);
     // The rest must be read, or gzip cannot finish and report a damaged file.
     let drained = if read.is_ok() { std::io::copy(&mut out, &mut std::io::sink()).map(|_| ()) } else { Ok(()) };
     drop(out);
@@ -110,8 +124,16 @@ fn record(tar: &mut impl Read, size: u64) -> Result<Vec<u8>, KovalError> {
     Ok(data)
 }
 
-/// The `path` and `size` records of a pax extended header.
-fn pax(data: &[u8], name: &mut Option<Vec<u8>>, size: &mut Option<u64>) -> Result<(), KovalError> {
+/// What the records before an entry say about it.
+#[derive(Default)]
+struct Extended {
+    name: Option<Vec<u8>>,
+    link: Option<Vec<u8>>,
+    size: Option<u64>,
+}
+
+/// The `path`, `linkpath` and `size` records of a pax extended header.
+fn pax(data: &[u8], next: &mut Extended) -> Result<(), KovalError> {
     let bad = || refused("a pax header is malformed");
     let mut rest = data;
     while !rest.is_empty() {
@@ -123,8 +145,9 @@ fn pax(data: &[u8], name: &mut Option<Vec<u8>>, size: &mut Option<u64>) -> Resul
         let pair = &rest[space + 1..len - 1];
         let eq = pair.iter().position(|c| *c == b'=').ok_or_else(bad)?;
         match &pair[..eq] {
-            b"path" => *name = Some(pair[eq + 1..].to_vec()),
-            b"size" => *size = Some(std::str::from_utf8(&pair[eq + 1..]).ok().and_then(|s| s.parse().ok()).ok_or_else(bad)?),
+            b"path" => next.name = Some(pair[eq + 1..].to_vec()),
+            b"linkpath" => next.link = Some(pair[eq + 1..].to_vec()),
+            b"size" => next.size = Some(std::str::from_utf8(&pair[eq + 1..]).ok().and_then(|s| s.parse().ok()).ok_or_else(bad)?),
             _ => {}
         }
         rest = &rest[len..];
@@ -132,8 +155,63 @@ fn pax(data: &[u8], name: &mut Option<Vec<u8>>, size: &mut Option<u64>) -> Resul
     Ok(())
 }
 
-fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
-    let (mut long_name, mut pax_size) = (None, None);
+/// The links of an archive (path to target name) and the directories that
+/// entries are below.
+#[derive(Default)]
+struct Seen {
+    files: BTreeSet<PathBuf>,
+    links: BTreeMap<PathBuf, String>,
+    parents: BTreeSet<PathBuf>,
+}
+
+impl Seen {
+    fn below(&mut self, path: &Path) {
+        self.parents.extend(path.ancestors().skip(1).map(Path::to_path_buf));
+    }
+}
+
+/// Makes the links, after every file: nothing is ever written through one.
+/// A link must end, directly or through other links of the archive, at a
+/// regular file of the same archive in its own directory.
+fn make_links(seen: &Seen, into: &Path) -> Result<(), KovalError> {
+    let shown = |p: &Path| koval_core::text::one_line(&p.to_string_lossy());
+    for (path, target) in &seen.links {
+        if seen.parents.contains(path) {
+            return Err(refused(format!("an entry's path passes through the link '{}'", shown(path))));
+        }
+        let mut at = path.with_file_name(target);
+        let mut passed = BTreeSet::from([path.clone()]);
+        while let Some(next) = seen.links.get(&at) {
+            if !passed.insert(at.clone()) {
+                return Err(refused(format!("the link '{}' is part of a cycle", shown(path))));
+            }
+            at = at.with_file_name(next);
+        }
+        if !seen.files.contains(&at) {
+            return Err(refused(format!("the link '{}' does not end at a file of the archive", shown(path))));
+        }
+    }
+    for (path, target) in &seen.links {
+        crate::interrupt::checkpoint();
+        let _entry = crate::interrupt::hold();
+        let full = into.join(path);
+        let io = |e: std::io::Error| refused(format!("'{}' cannot be written ({e})", shown(path)));
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(io)?;
+        }
+        // Fails when a file or directory has the name.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &full).map_err(io)?;
+        #[cfg(not(unix))]
+        return Err(io(std::io::Error::other(format!("links to '{target}' need a Unix system"))));
+    }
+    Ok(())
+}
+
+fn read_tar(tar: &mut impl Read, into: &Path, limits: Limits) -> Result<(), KovalError> {
+    let mut next = Extended::default();
+    let mut seen = Seen::default();
+    let (mut records, mut entries, mut total) = (0, 0u64, 0u64);
     loop {
         // Ctrl+C removes the directory between entries, not inside one.
         crate::interrupt::checkpoint();
@@ -142,27 +220,30 @@ fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
         // An archive ends with zero blocks; without them it is cut short.
         tar.read_exact(&mut h).map_err(broken)?;
         if h.iter().all(|b| *b == 0) {
-            return Ok(());
+            drop(_entry);
+            return make_links(&seen, into);
         }
         if !checksum_matches(&h) {
             return Err(refused("a header has a wrong checksum"));
         }
         let mut size = number(&h[124..136]).ok_or_else(|| refused("a header has a bad size"))?;
-        match h[156] {
-            b'L' => {
-                let data = record(tar, size)?;
-                long_name = Some(until_nul(&data).to_vec());
-                continue;
+        if matches!(h[156], b'L' | b'K' | b'x') {
+            records += 1;
+            if records > MAX_RECORDS_IN_A_ROW {
+                return Err(refused("it has too many name records in a row"));
             }
-            b'x' => {
-                let data = record(tar, size)?;
-                pax(&data, &mut long_name, &mut pax_size)?;
-                continue;
+            let data = record(tar, size)?;
+            match h[156] {
+                b'L' => next.name = Some(until_nul(&data).to_vec()),
+                b'K' => next.link = Some(until_nul(&data).to_vec()),
+                _ => pax(&data, &mut next)?,
             }
-            _ => {}
+            continue;
         }
-        size = pax_size.take().unwrap_or(size);
-        let name = long_name.take().unwrap_or_else(|| {
+        records = 0;
+        let extended = std::mem::take(&mut next);
+        size = extended.size.unwrap_or(size);
+        let name = extended.name.unwrap_or_else(|| {
             let (name, prefix) = (until_nul(&h[..100]), until_nul(&h[345..500]));
             if &h[257..263] == b"ustar\0" && !prefix.is_empty() {
                 [prefix, b"/", name].concat()
@@ -171,11 +252,14 @@ fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
             }
         });
         let kind = h[156];
+        entries += 1;
+        if entries > limits.entries {
+            return Err(refused(format!("it has more than {} entries", limits.entries)).with_hint("Raise the limit with --max-entries N."));
+        }
         let shown = koval_core::text::one_line(&String::from_utf8_lossy(&name));
         let what = match kind {
-            b'0' | 0 | b'5' => None,
+            b'0' | 0 | b'2' | b'5' => None,
             b'1' => Some("a hard link"),
-            b'2' | b'K' => Some("a symbolic link"),
             _ => Some("neither a file nor a directory"),
         };
         if let Some(what) = what {
@@ -184,6 +268,7 @@ fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
         let path = safe_path(&name)?;
         let full = into.join(&path);
         let io = |e: std::io::Error| refused(format!("'{shown}' cannot be written ({e})"));
+        seen.below(&path);
         if kind == b'5' {
             std::fs::create_dir_all(&full).map_err(io)?;
             copy_data(tar, size, &mut std::io::sink())?;
@@ -192,9 +277,26 @@ fn read_tar(tar: &mut impl Read, into: &Path) -> Result<(), KovalError> {
         if path.as_os_str().is_empty() || name.ends_with(b"/") {
             return Err(refused(format!("'{shown}' is not a file name")));
         }
+        if kind == b'2' {
+            let target = extended.link.unwrap_or_else(|| until_nul(&h[157..257]).to_vec());
+            let target = std::str::from_utf8(&target).map_err(|_| refused("a link target is not UTF-8"))?;
+            if target.is_empty() || target.contains('/') || target == "." || target == ".." {
+                let to = koval_core::text::one_line(target);
+                return Err(refused(format!("the link '{shown}' points to '{to}', not to a file name in its directory")));
+            }
+            if seen.links.insert(path, target.to_string()).is_some() {
+                return Err(refused(format!("'{shown}' is named twice")));
+            }
+            continue;
+        }
+        total = total.saturating_add(size);
+        if total > limits.size_mib.saturating_mul(1 << 20) {
+            return Err(refused(format!("its files are larger than {} MiB in total", limits.size_mib)).with_hint("Raise the limit with --max-size MIB."));
+        }
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
         }
+        seen.files.insert(path);
         let mode = number(&h[100..108]).ok_or_else(|| refused("a header has a bad mode"))?;
         let mut options = std::fs::OpenOptions::new();
         // create_new: a second entry of the same name is refused.

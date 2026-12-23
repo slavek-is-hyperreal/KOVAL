@@ -156,12 +156,12 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 ### Downloading a result
 
 ```bash
-koval job download <job_id> [--output DIR] [--extract] [--force]
+koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force]
 ```
 
 Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete and its SHA-256 matches what the server states. An existing file is not replaced without `--force`.
 
-`--extract` also unpacks the archive into `DIR/<job_id>/` (needs `gzip`). Only regular files and directories are created, and of the permissions only the executable bit is kept. An archive with an absolute path, a `..`, a link or a special file is refused: nothing of it stays unpacked, the checked archive is kept. **Archives with shared libraries** can contain symbolic links between library names (`libfoo.so` to `libfoo.so.1`); `--extract` refuses those too, so unpack them with `tar` yourself. `--force` replaces the file and the directory `DIR/<job_id>`.
+`--extract` also unpacks the archive into `DIR/<job_id>/` (needs `gzip`). Regular files and directories are created, and of the permissions only the executable bit is kept. A symbolic link is made only when it points to a file name in its own directory that ends, directly or through other links, at a file of the archive, as library names do (`libfoo.so` to `libfoo.so.1`). An archive with any other link, a hard link, a special file, an absolute path, a `..` or an entry below a link is refused: nothing of it stays unpacked, the checked archive is kept. Unpacking is limited to 2048 MiB of files (`--max-size MIB`) and 200000 entries (`--max-entries N`). `--force` replaces the file and the directory `DIR/<job_id>`.
 
 ```text
 Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
@@ -221,7 +221,7 @@ Job 00000000-0000-0000-0000-000000000000
 ```
 With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` and `build_metadata` once the job is done. The human view sums up `build_metadata` in a few lines (the SWARog decision and scan, the time test, the needed glibc); reports written inside the build are only in the JSON.
 
-Text that comes from a build or from another user (logs, error messages, project names) is shown with control characters other than newline and tab replaced, so that it cannot drive your terminal. `koval job log --raw` writes the log unchanged; the JSON output carries the data as it is.
+Text that comes from a build or from another user (logs, error messages, project names) is shown with control characters other than newline and tab replaced, and without bidirectional and zero-width characters, so that it cannot drive your terminal or disguise what it says. `koval job log --raw` writes the log unchanged; the JSON output carries the data as it is.
 
 ---
 
@@ -449,7 +449,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
 | `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled); `--raw` keeps control characters. |
-| `job download` | `<job_id> [--output <dir>] [--extract] [--force]` | Downloads the result, checks its SHA-256, optionally unpacks it. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force]` | Downloads the result, checks its SHA-256, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |

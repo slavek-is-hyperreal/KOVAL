@@ -332,7 +332,16 @@ fn extraction_refuses_what_leaves_the_directory_or_is_not_a_file() {
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         ("absolute", entry("/tmp/koval-hostile", b'0', "", b"x"), "absolute"),
         ("parent", entry("a/../../hostile", b'0', "", b"x"), "leaves the target"),
-        ("symlink", entry("lib.so", b'2', "/etc/passwd", b""), "symbolic link"),
+        ("link-outside", entry("lib.so", b'2', "../app", b""), "not to a file name"),
+        ("link-absolute", entry("lib.so", b'2', "/etc/passwd", b""), "not to a file name"),
+        ("link-dot", entry("lib.so", b'2', "..", b""), "not to a file name"),
+        ("link-dangling", entry("lib.so", b'2', "gone", b""), "does not end at a file"),
+        ("link-other-directory", entry("lib/x.so", b'2', "app", b""), "does not end at a file"),
+        ("link-cycle", [entry("a.so", b'2', "b.so", b""), entry("b.so", b'2', "a.so", b"")].concat(), "cycle"),
+        ("link-self", entry("a.so", b'2', "a.so", b""), "cycle"),
+        ("link-named-as-file", entry("app", b'2', "app", b""), "cycle"),
+        ("file-named-as-link", [entry("x", b'2', "app", b""), entry("x", b'0', "", b"y")].concat(), "cannot be written"),
+        ("below-link", [entry("d", b'2', "app", b""), entry("d/f", b'0', "", b"y")].concat(), "passes through the link"),
         ("hardlink", entry("b", b'1', "app", b""), "hard link"),
         ("fifo", entry("pipe", b'6', "", b""), "neither a file"),
         ("twice", entry("app", b'0', "", b"other"), "cannot be written"),
@@ -491,4 +500,44 @@ fn an_access_token_that_expires_while_waiting_is_renewed() {
     let seen = seen.lock().unwrap();
     let last = seen.iter().rev().find(|r| r.starts_with("GET /build/j1/status")).unwrap();
     assert!(last.to_ascii_lowercase().contains("bearer third"), "{last}");
+}
+
+#[test]
+fn extraction_keeps_the_links_between_library_names() {
+    let src = temp("chain-src");
+    std::fs::create_dir(src.join("lib")).unwrap();
+    std::fs::write(src.join("lib/libfoo.so.1.2"), "code").unwrap();
+    std::os::unix::fs::symlink("libfoo.so.1.2", src.join("lib/libfoo.so.1")).unwrap();
+    std::os::unix::fs::symlink("libfoo.so.1", src.join("lib/libfoo.so")).unwrap();
+    for format in ["gnu", "posix"] {
+        // The links come first, as in the server's sorted list.
+        let names = ["lib/libfoo.so", "lib/libfoo.so.1", "lib/libfoo.so.1.2"];
+        let tar = Command::new("tar").args([&format!("--format={format}"), "-czf", "-", "-C", src.to_str().unwrap()]).args(names).output().unwrap();
+        assert!(tar.status.success());
+        let (d, o) = extract(&format!("chain-{format}"), &tar.stdout);
+        assert_eq!(o.status.code(), Some(0), "{format}: {}", text(&o));
+        let lib = d.join("j1/lib");
+        assert_eq!(std::fs::read_link(lib.join("libfoo.so")).unwrap(), Path::new("libfoo.so.1"));
+        assert_eq!(std::fs::read_link(lib.join("libfoo.so.1")).unwrap(), Path::new("libfoo.so.1.2"));
+        assert_eq!(std::fs::read_to_string(lib.join("libfoo.so")).unwrap(), "code");
+    }
+}
+
+#[test]
+fn extraction_has_limits_that_can_be_raised() {
+    let d = temp("limits");
+    let dir = d.to_str().unwrap();
+    let data = archive(&[entry("a", b'0', "", &vec![0u8; 1 << 20]), entry("b", b'0', "", b"x"), entry("c", b'2', "b", b"")]);
+    let (srv, _) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary(&data))]);
+    let run = |extra: &[&str]| koval(&srv, &[&["job", "download", "j1", "--output", dir, "--extract", "--force", "--json"], extra].concat());
+    for (limit, says) in [(["--max-size", "1"], "larger than 1 MiB"), (["--max-entries", "2"], "more than 2 entries")] {
+        let o = run(&limit);
+        assert_eq!(failure(&o), (Some(2), "KV-U0005".to_string()));
+        let doc = docs(&o).remove(0);
+        assert!(doc["message"].as_str().unwrap().contains(says) && doc["hint"].as_str().unwrap().contains(limit[0]), "{doc}");
+        assert_eq!(files(&d), ["j1.tar.gz"]);
+    }
+    let o = run(&["--max-size", "2", "--max-entries", "3"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(files(&d), ["j1", "j1.tar.gz"]);
 }

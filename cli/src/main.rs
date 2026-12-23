@@ -269,6 +269,12 @@ enum JobSubcommands {
         /// Also unpack the archive into <DIR>/<job_id>/
         #[arg(long)]
         extract: bool,
+        /// Largest total size of the unpacked files, in MiB
+        #[arg(long, value_name = "MIB", default_value_t = archive::MAX_SIZE_MIB, requires = "extract")]
+        max_size: u64,
+        /// Largest number of files, directories and links unpacked
+        #[arg(long, value_name = "N", default_value_t = archive::MAX_ENTRIES, requires = "extract")]
+        max_entries: u64,
         /// Replace the file and the unpacked directory if they exist
         #[arg(long)]
         force: bool,
@@ -695,7 +701,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
     let result = job_wait(&connect, r, job, u64::MAX, 4)?;
     let Some(dir) = output else { return Ok(result) };
     r.emit(&result);
-    download::run(r, &connect, job, &dir, false, false)
+    download::run(r, &connect, job, &dir, None, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -838,7 +844,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
                     job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
                 }
-                JobSubcommands::Download { job_id, output, extract, force } => download::run(r, &|| client(&config, &tokens), &job_id, &output, extract, force)?,
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force } => {
+                    let unpack = extract.then_some(archive::Limits { size_mib: max_size, entries: max_entries });
+                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force)?
+                }
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
