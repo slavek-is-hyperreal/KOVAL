@@ -19,6 +19,8 @@ ba_fast() { ba_cc $1 core2 "" -O2 -ffast-math $BAFE "$HERE/badactor_fast.c" -o b
 ba_loop() { timeout 20 env SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-review-mutation=$1 -O2 -mavx512f -mavx512vl -c "$HERE/badactor_loop.c" -o ba.o; }
 ba_minmax() { ba_cc $1 x86-64 "" -O2 -mavx "$HERE/badactor_minmax.c" -o ba.x && "$SDE" -ivb -- ./ba.x > ba.x.txt && cmp ba.mm.txt ba.x.txt; }
 [ "$LLVM_MAJOR" -ge 19 ] || ba_expect 154 "constants stay visible, the backend of LLVM 18 never finishes" ba_loop
+ba_vararg() { ba_cc $1 core2 "" -O2 -mavx2 "$HERE/badactor_vararg.c" -o ba.x && ./ba.x > ba.x.txt; }
+ba_expect 156 "wide variable arguments are not put in memory" ba_vararg
 ba_expect 151 "no feature of the other alternative of a rule" ba_vnni
 ba_expect 152 "a feature taken away from the target CPU is not written to the functions" ba_minus
 if [ -n "${SDE:-}" ]; then

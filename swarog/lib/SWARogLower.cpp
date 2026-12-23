@@ -201,7 +201,7 @@ static cl::opt<int> OptDbgBaMut(
     "swarog-debug-review-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
              "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
-             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select"),
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct"),
     cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
@@ -3598,6 +3598,46 @@ void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) 
   F.addFnAttr("target-cpu", T.CPU);
 }
 
+// A 256 or 512-bit vector passed as a variable argument belongs in memory, aligned to its size: va_arg reads
+// it there. clang leaves that to the backend, which does it only while the function has registers of that
+// width; without them the vector is split into xmm arguments. So the memory copy is made here.
+bool wideVarArgs(Function &F, const TargetInfo &T, function_ref<bool(StringRef)> Had) {
+  if (OptDbgBaMut == 156)
+    return false;
+  const DataLayout &DL = F.getParent()->getDataLayout();
+  SmallVector<std::pair<CallBase *, unsigned>, 4> Args;
+  for (Instruction &I : instructions(F)) {
+    auto *CB = dyn_cast<CallBase>(&I);
+    if (!CB || !CB->getFunctionType()->isVarArg() || CB->isMustTailCall())
+      continue;
+    for (unsigned A = CB->getFunctionType()->getNumParams(); A < CB->arg_size(); ++A) {
+      auto *VT = dyn_cast<FixedVectorType>(CB->getArgOperand(A)->getType());
+      uint64_t Bits = VT ? DL.getTypeSizeInBits(VT).getFixedValue() : 0;
+      if ((Bits == 256 && Had("avx") && !T.has("avx")) || (Bits == 512 && Had("avx512f") && !T.has("avx512f")))
+        Args.push_back({CB, A});
+    }
+  }
+  for (auto [CB, A] : Args) {
+    Value *V = CB->getArgOperand(A);
+    Type *Ty = V->getType();
+    Align Al(DL.getTypeStoreSize(Ty).getFixedValue());
+    IRBuilder<> EB(&*F.getEntryBlock().getFirstInsertionPt());
+    AllocaInst *Slot = EB.CreateAlloca(Ty, nullptr, "swarog.vararg");
+    Slot->setAlignment(Al);
+    IRBuilder<> B(CB);
+    B.CreateAlignedStore(V, Slot, Al);
+    CB->setArgOperand(A, Slot);
+#if LLVM_VERSION_MAJOR >= 17
+    CB->removeParamAttr(A, Attribute::NoFPClass);
+#endif
+    CB->addParamAttr(A, Attribute::getWithByValType(F.getContext(), Ty));
+    CB->addParamAttr(A, Attribute::getWithAlignment(F.getContext(), Al));
+    if (auto *CI = dyn_cast<CallInst>(CB))
+      CI->setTailCallKind(CallInst::TCK_None); // the callee reads this frame's memory
+  }
+  return !Args.empty();
+}
+
 // clang's intrinsic headers wrap each builtin in a small always_inline
 // function; at pipeline start those are not inlined yet, so an llvm.x86 call
 // sits in the wrapper. Diagnostics must name the USER's function, once per
@@ -4065,6 +4105,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       }
       const TargetInfo &TF = *TFp;
       auto Had = [&](StringRef Fe) { return CompiledFor(F, FF).has(Fe); };
+      Changed |= wideVarArgs(F, TF, Had);
       // casts of user code stay as they are (the fix costs vectorization): only vector casts, which
       // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
       bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&

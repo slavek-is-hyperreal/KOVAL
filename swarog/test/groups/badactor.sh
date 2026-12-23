@@ -27,7 +27,23 @@ run_badactor() {
       check "badactor/1.5 256-bit min and max under DAZ: x86-64 -$o" bash -c "SWAROG_TARGET_CPU=x86-64 $CLANG -fpass-plugin=$PLUGIN -$o -mavx $HERE/badactor_minmax.c -o $B/mm.x && $SDE -ivb -- $B/mm.x > $B/mm.x.txt && cmp $B/mm.n.txt $B/mm.x.txt"
     done
   else skip "badactor/1.5 min and max under DAZ" "SDE unset or the oracle failed"; fi
-  # 1.6 -ffast-math must not take NaN and -0 away from a lowered instruction
+  # 1.7 -ffast-math must not take NaN and -0 away from a lowered instruction
   group_equiv fast "$HERE/badactor_fast.c" "-ffast-math -mavx512f -mavx512vl -mavx512dq -Wall" -skx \
     "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|-mrm" "x86-64-O2|x86-64|-O2|-p4p" "ivb-O3|ivybridge|-O3|-ivb" "hsw-O2|haswell|-O2|-hsw"
+  # 1.6 wide vectors as variable arguments (the program checks itself: exit 0)
+  for cpu in x86-64 core2; do for o in O0 O2; do
+    check "badactor/1.6 256-bit variable arguments: $cpu -$o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -$o -mavx2 $HERE/badactor_vararg.c -o $B/va.x && $B/va.x"
+    check "badactor/1.6 512-bit variable arguments: $cpu -$o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -$o -mavx512f $HERE/badactor_vararg.c -o $B/va5.x && $B/va5.x"
+  done; done
+  if [ $HAVE_SDE = 1 ]; then
+    for cpu in ivybridge haswell; do for o in O0 O2; do
+      check "badactor/1.6 512-bit variable arguments: $cpu -$o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -$o -mavx512f $HERE/badactor_vararg.c -o $B/va6.x && $SDE -hsw -- $B/va6.x"
+    done; done
+  else skip "badactor/1.6 variable arguments on ivybridge and haswell" "SDE unset"; fi
+  # the same on i386
+  if echo 'int main(void){return 0;}' > "$B/m32.c" && $CLANG -m32 "$B/m32.c" -o "$B/m32.x" 2> /dev/null; then
+    for w in "-mavx2" "-mavx512f"; do for o in O0 O2; do
+      check "badactor/1.6 variable arguments, i386 pentium-m $w -$o" bash -c "SWAROG_TARGET_CPU=pentium-m $CLANG -m32 -fpass-plugin=$PLUGIN -$o $w $HERE/badactor_vararg.c -o $B/va32.x && $B/va32.x"
+    done; done
+  else skip "badactor/1.6 variable arguments, i386" "no 32-bit C library"; fi
 }
