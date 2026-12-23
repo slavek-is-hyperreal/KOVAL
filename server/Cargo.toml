@@ -5,6 +5,7 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+koval-lang = { path = "../lang" }
 schema = { path = "../schema" }
 koval-provenance = { path = "../provenance" }
 zeroize = "1"

@@ -1,0 +1,169 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: server/src/assets/install.sh
+msgid " Starting Koval Smart Installer for %s (%s)"
+msgstr " KOVAL instaluje %s (%s)"
+
+#: server/src/assets/install.sh
+msgid "Error: Only Linux is supported at the moment."
+msgstr "Błąd: na razie działa to tylko na Linuksie."
+
+#: server/src/assets/install.sh
+msgid "Error: Unsupported architecture: %s"
+msgstr "Błąd: nieobsługiwana architektura: %s"
+
+#: server/src/assets/install.sh
+msgid "--> Downloading static hardware probe for %s..."
+msgstr "--> Pobieram sondę sprzętu dla %s..."
+
+#: server/src/assets/install.sh
+msgid "Error: Neither curl nor wget was found. Please install one of them."
+msgstr "Błąd: nie ma ani curl, ani wget. Zainstaluj jeden z nich."
+
+#: server/src/assets/install.sh
+msgid "How long may this machine be measured for a better build?"
+msgstr "Jak długo można mierzyć ten komputer, żeby lepiej dopasować program?"
+
+#: server/src/assets/install.sh
+msgid "  1) quick     a few seconds (default)"
+msgstr "  1) quick     kilka sekund (domyślnie)"
+
+#: server/src/assets/install.sh
+msgid "  2) standard  about 30 seconds"
+msgstr "  2) standard  około 30 sekund"
+
+#: server/src/assets/install.sh
+msgid "  3) full      at most 5 minutes"
+msgstr "  3) full      najwyżej 5 minut"
+
+#: server/src/assets/install.sh
+msgid "Choice [1]: "
+msgstr "Wybór [1]: "
+
+#: server/src/assets/install.sh
+msgid "Error: KOVAL_PROBE_LEVEL must be quick, standard or full."
+msgstr "Błąd: KOVAL_PROBE_LEVEL musi być równe quick, standard albo full."
+
+#: server/src/assets/install.sh
+msgid "--> Profiling host hardware (%s)..."
+msgstr "--> Mierzę ten komputer (%s)..."
+
+#: server/src/assets/install.sh
+msgid "    Ctrl+C ends the longer measurements and continues with the quick ones."
+msgstr "    Ctrl+C kończy dłuższe pomiary i zostawia szybkie."
+
+#: server/src/assets/install.sh
+msgid "--> Requesting optimal build from Koval Server..."
+msgstr "--> Proszę serwer Koval o program dla tego komputera..."
+
+#: server/src/assets/install.sh
+msgid "--> Found optimized cached build!"
+msgstr "--> Taki program jest już gotowy!"
+
+#: server/src/assets/install.sh
+msgid "--> Build not cached. Enqueued build job: %s"
+msgstr "--> Trzeba go zbudować. Numer zlecenia: %s"
+
+#: server/src/assets/install.sh
+msgid "--> Waiting for compilation to finish..."
+msgstr "--> Czekam na koniec budowania..."
+
+#: server/src/assets/install.sh
+msgid "--> Build completed successfully!"
+msgstr "--> Zbudowano!"
+
+#: server/src/assets/install.sh
+msgid "Error: Compilation job failed:"
+msgstr "Błąd: budowanie się nie udało:"
+
+#: server/src/assets/install.sh
+msgid "Error: The build job %s was cancelled."
+msgstr "Błąd: zlecenie %s anulowano."
+
+#: server/src/assets/install.sh
+msgid "Error: Unexpected status response from server: %s"
+msgstr "Błąd: nie rozumiem odpowiedzi serwera o stanie: %s"
+
+#: server/src/assets/install.sh
+msgid "--> Build in progress"
+msgstr "--> Buduje się"
+
+#: server/src/assets/install.sh
+msgid "Error: Unexpected response from server: %s"
+msgstr "Błąd: nie rozumiem odpowiedzi serwera: %s"
+
+#: server/src/assets/install.sh
+msgid "Error: these programs need glibc %s or newer, and this system has no glibc."
+msgstr "Błąd: te programy wymagają glibc %s albo nowszego, a ten system nie ma glibc."
+
+#: server/src/assets/install.sh
+msgid "Error: these programs need glibc %s or newer; this system has %s."
+msgstr "Błąd: te programy wymagają glibc %s albo nowszego; ten system ma %s."
+
+#: server/src/assets/install.sh
+msgid "Nothing was installed. 32-bit builds are made for Debian 12 (glibc 2.36) and newer."
+msgstr "Nic nie zainstalowano. Programy 32-bitowe powstają dla Debiana 12 (glibc 2.36) i nowszych."
+
+#: server/src/assets/install.sh
+msgid "--> Downloading optimized binary archive..."
+msgstr "--> Pobieram gotowy program..."
+
+#: server/src/assets/install.sh
+msgid "--> Verifying checksum..."
+msgstr "--> Sprawdzam sumę kontrolną..."
+
+#: server/src/assets/install.sh
+msgid "Error: Checksum verification failed."
+msgstr "Błąd: suma kontrolna się nie zgadza."
+
+#: server/src/assets/install.sh
+msgid "Expected: %s"
+msgstr "Oczekiwana: %s"
+
+#: server/src/assets/install.sh
+msgid "Actual:   %s"
+msgstr "Pobrana:    %s"
+
+#: server/src/assets/install.sh
+msgid "--> Checksum matches!"
+msgstr "--> Suma się zgadza."
+
+#: server/src/assets/install.sh
+msgid "--> Extracting archive..."
+msgstr "--> Rozpakowuję..."
+
+#: server/src/assets/install.sh
+msgid "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
+msgstr "Zainstalować dla wszystkich użytkowników w /usr/local/bin (wymaga sudo)? [t/N]: "
+
+#: server/src/assets/install.sh
+msgid "--> Installing %s to %s (using sudo)..."
+msgstr "--> Instaluję %s w %s (przez sudo)..."
+
+#: server/src/assets/install.sh
+msgid "--> Installing %s to %s..."
+msgstr "--> Instaluję %s w %s..."
+
+#: server/src/assets/install.sh
+msgid "--> Installing %s/ to %s/%s..."
+msgstr "--> Instaluję %s/ w %s/%s..."
+
+#: server/src/assets/install.sh
+msgid "--> Libraries are in %s/lib. A program that does not find them needs:"
+msgstr "--> Biblioteki są w %s/lib. Program, który ich nie znajdzie, potrzebuje:"
+
+#: server/src/assets/install.sh
+msgid "The shell does not look for programs in %s yet. To run them by name, add this to ~/.bashrc or ~/.zshrc:"
+msgstr "Terminal nie szuka jeszcze programów w %s. Żeby uruchamiać je samą nazwą, dopisz do ~/.bashrc albo ~/.zshrc:"
+
+#: server/src/assets/install.sh
+msgid "Ready, run it: %s"
+msgstr "Gotowe, uruchom tak: %s"
+
+#: server/src/assets/install.sh
+msgid "Installation complete!"
+msgstr "Instalacja skończona!"

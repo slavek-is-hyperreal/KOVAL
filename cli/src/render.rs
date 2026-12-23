@@ -4,7 +4,10 @@
 
 use crate::mode::Mode;
 use anstyle::{AnsiColor, Style};
-use koval_core::error::{ErrorCode, KovalError};
+use koval_core::error::KovalError;
+use crate::words;
+use koval_core::lang;
+use koval_core::{tr, word};
 use koval_core::text::{one_line, plain};
 use koval_core::{JobStatusView, SCHEMA_VERSION};
 use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenResponse, WebhookRecord};
@@ -73,12 +76,13 @@ impl Painter {
         self.paint(Style::new().dimmed(), t)
     }
     pub fn status(&self, s: &str) -> String {
+        let word = words::state(s);
         match s {
-            "done" => self.green(s),
-            "failed" => self.red(s),
-            "queued" | "building" => self.yellow(s),
-            "cancelled" => self.dim(s),
-            _ => s.to_string(),
+            "done" => self.green(word),
+            "failed" => self.red(word),
+            "queued" | "building" => self.yellow(word),
+            "cancelled" => self.dim(word),
+            _ => word.to_string(),
         }
     }
 }
@@ -96,56 +100,111 @@ fn status_json(job: &str, s: &JobStatusView) -> Value {
     v
 }
 
+/// Yes, no or not known yet, as the server writes it.
+fn yes_no(s: &str) -> &str {
+    match s {
+        "true" | "yes" => word!("yes"),
+        "false" | "no" => word!("no"),
+        "unknown" => word!("unknown"),
+        other => other,
+    }
+}
+
+fn cache_word(s: &str) -> &str {
+    match s {
+        "hit" => word!("hit"),
+        "miss" => word!("miss"),
+        other => other,
+    }
+}
+
+fn verdict_word(s: &str) -> &str {
+    match s {
+        "pass" => word!("pass"),
+        "fail" => word!("fail"),
+        other => other,
+    }
+}
+
+/// Where a login or an issuer address comes from.
+pub fn source_word(s: &str) -> &str {
+    match s {
+        "config file" => word!("config file"),
+        "server /auth/config" | "discovered" => word!("announced by the server"),
+        "manual" => word!("set by you"),
+        "device flow" => word!("device flow"),
+        "service account" => word!("service account"),
+        other => other,
+    }
+}
+
+/// What SWARog did, as a sentence that starts with it.
+fn swarog_line(applied: bool, decision: Option<&str>) -> String {
+    let raw = decision.unwrap_or("");
+    let known = words::swarog(raw);
+    if !raw.is_empty() && known != raw {
+        return known;
+    }
+    let state = if applied { word!("applied") } else { word!("not applied") };
+    format!("{state} - {}", if raw.is_empty() { word!("no reason given") } else { raw })
+}
+
+/// The summary or hint of an `explain` document in the chosen language.
+fn explained(v: &Value, member: &str) -> String {
+    let english = v[member].as_str().unwrap_or("");
+    koval_core::LANGUAGES.lookup(lang::current(), english).unwrap_or(english).to_string()
+}
+
 fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     let mut out = String::new();
-    let mut line = |label: &str, value: String| out.push_str(&format!("{label:<12}{}\n", one_line(&value)));
-    line("Project:", format!("{} @ {}", plan.project, plan.git_ref));
-    line("Commit:", plan.commit.clone());
+    let mut line = |label: &str, value: String| out.push_str(&format!("{label:<11} {}\n", one_line(&value)));
+    line(word!("Project:"), format!("{} @ {}", plan.project, plan.git_ref));
+    line(word!("Commit:"), plan.commit.clone());
     for s in &plan.submodules {
-        line("Submodule:", format!("{} {} {}", s.path, s.commit, s.url));
+        line(word!("Submodule:"), format!("{} {} {}", s.path, s.commit, s.url));
     }
-    line("Build:", format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
-    line("Target:", plan.target.clone().unwrap_or_else(|| "the build host's architecture".to_string()));
+    line(word!("Build:"), format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
+    line(word!("Target:"), plan.target.clone().unwrap_or_else(|| tr!("the build host's architecture")));
     match (&plan.image, &plan.toolchain) {
-        (Some(i), _) => line("Image:", format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
-        (None, t) => line("Sandbox:", format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
+        (Some(i), _) => line(word!("Image:"), format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
+        (None, t) => line(word!("Sandbox:"), format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
     }
-    line("Epoch:", format!("SOURCE_DATE_EPOCH={}", plan.source_date_epoch));
+    line(word!("Epoch:"), format!("SOURCE_DATE_EPOCH={}", plan.source_date_epoch));
     let sw = &plan.swarog;
-    line("SWARog:", format!("mode {}, applied: {} - {}", sw.mode, sw.applied, sw.reason));
+    line("SWARog:", tr!("mode {mode}, applied: {applied} - {reason}", mode = sw.mode, applied = yes_no(&sw.applied.to_string()), reason = sw.reason));
     if sw.isa_scan == "after_build" {
-        line("ISA scan:", "runs after the build; its result is unknown until then".to_string());
+        line(word!("ISA scan:"), tr!("runs after the build; its result is unknown until then"));
     }
     if let Some(plugin) = &sw.plugin {
-        line("Plugin:", plugin.clone());
+        line(word!("Plugin:"), plugin.clone());
     }
     if !sw.target_features.is_empty() {
-        line("Features:", sw.target_features.join(" "));
+        line(word!("Features:"), sw.target_features.join(" "));
     }
     if !sw.allow.is_empty() {
-        line("Allowed:", sw.allow.join(" "));
+        line(word!("Allowed:"), sw.allow.join(" "));
     }
-    line("Defines:", if plan.cache_defines { "[cache] defines = true" } else { "off" }.to_string());
+    line(word!("Defines:"), if plan.cache_defines { "[cache] defines = true" } else { word!("off") }.to_string());
     if !plan.link_rules.is_empty() {
-        line("Link rules:", plan.link_rules.join(", "));
+        line(word!("Link rules:"), plan.link_rules.join(", "));
     }
     match &plan.time_travel {
-        Some(t) => line("Time travel:", format!("{} at {} (on failure: {}, limit {} s)", t.run.join(" "), t.at.join(", "), t.on_failure, t.timeout_secs)),
-        None => line("Time travel:", "off".to_string()),
+        Some(t) => line(word!("Time travel:"), tr!("{program} at {times} (on failure: {on_failure}, limit {limit} s)", program = t.run.join(" "), times = t.at.join(", "), on_failure = t.on_failure, limit = t.timeout_secs)),
+        None => line(word!("Time travel:"), tr!("off")),
     }
-    line("Cache:", format!("{} - {}", plan.cache.status, plan.cache.reason));
+    line(word!("Cache:"), format!("{} - {}", cache_word(&plan.cache.status), plan.cache.reason));
     if let Some(key) = &plan.cache.key {
-        line("Cache key:", key.clone());
+        line(word!("Cache key:"), key.clone());
     }
-    out.push_str(&format!("{}\n", p.bold("Flags, environment and arguments:")));
+    out.push_str(&format!("{}\n", p.bold(word!("Flags, environment and arguments:"))));
     if plan.flags.is_empty() {
-        out.push_str("  none\n");
+        out.push_str(word!("  none\n"));
     }
     for f in &plan.flags {
         out.push_str(&format!("  {:<15}{}\n                 {}\n", f.kind, one_line(&f.value), p.dim(&one_line(&f.source))));
     }
     for w in &plan.warnings {
-        out.push_str(&format!("{} {}\n", p.yellow("warning:"), one_line(w)));
+        out.push_str(&format!("{} {}\n", p.yellow(word!("warning:")), one_line(w)));
     }
     out
 }
@@ -233,32 +292,19 @@ impl Output {
 
     pub fn to_human(&self, p: Painter) -> String {
         match self {
-            Output::ConfigSaved { key, value } if *key == "server_url" => format!("Server URL successfully saved: {}\n", one_line(value)),
-            Output::ConfigSaved { key, value } if *key == "oidc_issuer" => format!("OIDC issuer successfully saved: {}\n", one_line(value)),
-            Output::ConfigSaved { .. } => "Bearer token successfully saved.\n".to_string(),
-            Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => format!(
-                "Config file: {}\nServer URL:  {}\nToken:       {}\nOIDC issuer: {}\n",
-                one_line(path),
-                one_line(server_url.as_deref().unwrap_or("<not set>")),
-                if *token_set { "********" } else { "<not set>" },
-                match (oidc_issuer, oidc_issuer_source) {
-                    (Some(i), Some(s)) => format!("{} ({s})", one_line(i)),
+            Output::ConfigSaved { key, value } if *key == "server_url" => tr!("Server URL successfully saved: {value}\n", value = one_line(value)),
+            Output::ConfigSaved { key, value } if *key == "oidc_issuer" => tr!("OIDC issuer successfully saved: {value}\n", value = one_line(value)),
+            Output::ConfigSaved { .. } => tr!("Bearer token successfully saved.\n"),
+            Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => tr!("Config file: {path}\nServer URL:  {server_url}\nToken:       {title}\nOIDC issuer: {say}\n", path = one_line(path), server_url = one_line(server_url.as_deref().unwrap_or(word!("<not set>"))), title = if *token_set { "********" } else { word!("<not set>") }, say = match (oidc_issuer, oidc_issuer_source) {
+                    (Some(i), Some(s)) => format!("{} ({})", one_line(i), source_word(s)),
                     (Some(i), None) => one_line(i),
-                    _ => "<not set; discovered from the server on login>".to_string(),
-                }
-            ),
+                    _ => tr!("<not set; discovered from the server on login>"),
+                }),
             Output::TokenCreated(t) => {
                 let bar = "=".repeat(55);
-                format!(
-                    "{bar}\n  {}\n  Name:      {}\n  ID:        {}\n  Token:     {}\n{bar}\n  {}\n  be shown again and cannot be retrieved!\n{bar}\n",
-                    p.green("TOKEN CREATED SUCCESSFULLY"),
-                    one_line(&t.name),
-                    t.id,
-                    one_line(&t.plaintext_token),
-                    p.yellow("WARNING: Copy this token immediately. It will NOT"),
-                )
+                tr!("{bar}\n  {title}\n  Name:      {name}\n  ID:        {id}\n  Token:     {token}\n{bar}\n  {warning}\n{bar}\n", bar, title = p.green(word!("TOKEN CREATED")), name = one_line(&t.name), id = t.id, token = one_line(&t.plaintext_token), warning = p.yellow(word!("Copy this token now: it is never shown again.")))
             }
-            Output::Tokens(v) if v.is_empty() => "No active tokens found.\n".to_string(),
+            Output::Tokens(v) if v.is_empty() => tr!("No active tokens found.\n"),
             Output::Tokens(v) => {
                 let rows = v
                     .iter()
@@ -267,82 +313,80 @@ impl Output {
                             t.id.to_string(),
                             t.name.clone(),
                             if t.oidc { "keycloak" } else { "token" }.to_string(),
-                            if t.active { "active" } else { "blocked" }.to_string(),
+                            if t.active { word!("active") } else { word!("blocked") }.to_string(),
                             t.created_at.clone(),
                         ]
                     })
                     .collect();
-                table(&["ID", "NAME", "TYPE", "STATE", "CREATED AT"], rows, &[0, 0, 0, 0, 0], p, |_, c| c.to_string())
+                table(&["ID", word!("NAME"), word!("TYPE"), word!("STATE"), word!("CREATED AT")], rows, &[0, 0, 0, 0, 0], p, |_, c| c.to_string())
             }
-            Output::TokenDeleted { .. } => "Token successfully revoked/deactivated.\n".to_string(),
-            Output::TokenRestored { id } => format!("Principal {id} restored: it can use Koval again.\n"),
-            Output::Jobs(v) if v.is_empty() => "No compilation jobs found.\n".to_string(),
+            Output::TokenDeleted { .. } => tr!("Token successfully revoked/deactivated.\n"),
+            Output::TokenRestored { id } => tr!("Principal {id} restored: it can use Koval again.\n", id),
+            Output::Jobs(v) if v.is_empty() => tr!("No compilation jobs found.\n"),
             Output::Jobs(v) => {
                 let rows = v
                     .iter()
-                    .map(|j| vec![j.id.clone(), j.project.clone(), j.git_ref.clone(), j.status.clone(), j.queued_at.clone()])
+                    .map(|j| vec![j.id.clone(), j.project.clone(), j.git_ref.clone(), words::state(&j.status).to_string(), j.queued_at.clone()])
                     .collect();
-                table(&["JOB ID", "PROJECT", "GIT REF", "STATUS", "QUEUED AT"], rows, &[0, 60, 20, 0, 0], p, |col, c| {
-                    if col == 3 { p.status(c) } else { c.to_string() }
+                // The cells hold the translated words; the colour follows the state.
+                let raw = |word: &str| v.iter().find(|j| one_line(words::state(&j.status)) == word).map_or_else(String::new, |j| j.status.clone());
+                table(&[word!("JOB ID"), word!("PROJECT"), word!("GIT REF"), word!("STATUS"), word!("QUEUED AT")], rows, &[0, 60, 20, 0, 0], p, |col, c| {
+                    if col == 3 { p.status(&raw(c)) } else { c.to_string() }
                 })
             }
-            Output::JobStatus { job, status } | Output::JobResult { job, status } => status_human(job, status, p),
+            Output::JobStatus { job, status } => status_human(job, status, p),
+            // Short: the build was just watched; `job status` has the rest.
+            Output::JobResult { job, status } => {
+                let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, p));
+                tr!("{job_word} {job}: {state}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&status.status.status))) + &about
+            }
             Output::JobEvent { job, status, position } => match position {
-                Some(pos) => format!("{}: {} (position {pos})\n", one_line(job), one_line(status)),
-                None => format!("{}: {}\n", one_line(job), one_line(status)),
+                Some(pos) => tr!("{job}: {status} (position {pos})\n", job = one_line(job), status = one_line(words::state(status)), pos),
+                None => format!("{}: {}\n", one_line(job), one_line(words::state(status))),
             },
-            Output::JobCancel { job, status } if status == "cancelling" => format!("Job {job}: cancel requested; it is being stopped and will end {}.\n", p.status("cancelled"), job = one_line(job)),
-            Output::JobCancel { job, .. } => format!("Job {}: {}.\n", one_line(job), p.status("cancelled")),
+            Output::JobCancel { job, status } if status == "cancelling" => tr!("Job {job}: cancel requested; it is being stopped and will end {title}.\n", job = one_line(job), title = p.status("cancelled")),
+            Output::JobCancel { job, .. } => tr!("Job {job}: {title}.\n", job = one_line(job), title = p.status("cancelled")),
             Output::BuildSubmitted { job, project, git_ref } => {
                 let job = one_line(job);
-                format!(
-                    "Build queued: job {job}\n  Project: {} @ {}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n",
-                    one_line(project),
-                    one_line(git_ref)
-                )
+                tr!("Build queued: job {job}\n  Project: {project} @ {git_ref}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n", job, project = one_line(project), git_ref = one_line(git_ref))
             }
             Output::Downloaded(d) => d.human(p),
             Output::JobLog { text, .. } if text.is_empty() || text.ends_with('\n') => plain(text),
             Output::JobLog { text, .. } => format!("{}\n", plain(text)),
             Output::LogLines { lines, .. } => lines.iter().map(|l| format!("{}\n", plain(l))).collect(),
-            Output::LogGap { from, to, .. } => p.dim(&format!("[koval: lines {from} to {to} were skipped: the client fell behind the server's buffer]\n")),
-            Output::LogReset { reason, .. } if reason == "second_build" => p.dim("[koval: the project is built a second time; the log starts again with both builds]\n"),
-            Output::LogReset { .. } => p.dim("[koval: the live view was incomplete; the full log follows from line 1]\n"),
-            Output::LogEnd { job, status } => p.dim(&format!("[koval: job {} ended: {}]\n", one_line(job), one_line(status))),
-            Output::WebhookCreated(_) => "Webhook registered successfully.\n".to_string(),
-            Output::Webhooks(v) if v.is_empty() => "No webhooks registered.\n".to_string(),
+            Output::LogGap { from, to, .. } => p.dim(&tr!("[koval: lines {from} to {to} were skipped: the client fell behind the server's buffer]\n", from, to)),
+            Output::LogReset { reason, .. } if reason == "second_build" => p.dim(word!("[koval: the project is built a second time; the log starts again with both builds]\n")),
+            Output::LogReset { .. } => p.dim(word!("[koval: the live view was incomplete; the full log follows from line 1]\n")),
+            Output::LogEnd { job, status } => p.dim(&tr!("[koval: job {job} ended: {status}]\n", job = one_line(job), status = one_line(words::state(status)))),
+            Output::WebhookCreated(_) => tr!("Webhook registered successfully.\n"),
+            Output::Webhooks(v) if v.is_empty() => tr!("No webhooks registered.\n"),
             Output::Webhooks(v) => {
                 let rows = v.iter().map(|w| vec![w.id.to_string(), w.url.clone(), w.created_at.clone()]).collect();
-                table(&["ID", "TARGET URL", "CREATED AT"], rows, &[0, 60, 0], p, |_, c| c.to_string())
+                table(&["ID", word!("TARGET URL"), word!("CREATED AT")], rows, &[0, 60, 0], p, |_, c| c.to_string())
             }
-            Output::WebhookDeleted { .. } => "Webhook successfully deleted/deactivated.\n".to_string(),
+            Output::WebhookDeleted { .. } => tr!("Webhook successfully deleted/deactivated.\n"),
             Output::Plan(plan) => plan_human(plan, p),
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
-                format!("{bar}\n  {}\n  Job ID: {}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"), one_line(job))
+                tr!("{bar}\n  {title}\n  Job ID: {job}\n{bar}\n", bar, title = p.green(word!("PGO INSTRUMENTATION JOB SUBMITTED")), job = one_line(job))
             }
             Output::PgoUploaded(r) => {
                 let bar = "=".repeat(55);
-                format!(
-                    "{bar}\n  {}\n  Merged Profile URL:   {}\n  Optimization Job ID:  {}\n{bar}\n",
-                    p.green("PGO PROFILES UPLOADED & MERGED SUCCESSFULLY"),
-                    one_line(&r.merged_profile_url),
-                    one_line(&r.optimization_job_id)
-                )
+                tr!("{bar}\n  {title}\n  Merged Profile URL:   {merged_profile_url}\n  Optimization Job ID:  {optimization_job_id}\n{bar}\n", bar, title = p.green(word!("PGO PROFILES UPLOADED & MERGED")), merged_profile_url = one_line(&r.merged_profile_url), optimization_job_id = one_line(&r.optimization_job_id))
             }
-            Output::LoggedIn { source, issuer } => format!("Logged in via {source} ({}).\n", one_line(issuer)),
-            Output::LoggedOut { had_session: true } => "Logged out; the refresh token was revoked.\n".to_string(),
-            Output::LoggedOut { had_session: false } => "No stored login to remove.\n".to_string(),
-            Output::Version { cli } => format!("koval {cli} (output schema {SCHEMA_VERSION})\n"),
+            Output::LoggedIn { source, issuer } => tr!("Logged in via {source} ({issuer}).\n", source = source_word(source), issuer = one_line(issuer)),
+            Output::LoggedOut { had_session: true } => tr!("Logged out; the refresh token was revoked.\n"),
+            Output::LoggedOut { had_session: false } => tr!("No stored login to remove.\n"),
+            Output::Version { cli } => tr!("koval {cli} (output schema {version})\n", cli, version = SCHEMA_VERSION),
             Output::Verified(v) => {
                 let keys = match &v.keys {
-                    koval_core::verify::KeySource::Pinned(f) => format!("pinned ({})", one_line(f)),
-                    koval_core::verify::KeySource::Fetched(u) => format!("fetched from {}, not pinned", one_line(u)),
+                    koval_core::verify::KeySource::Pinned(f) => tr!("pinned ({f})", f = one_line(f)),
+                    koval_core::verify::KeySource::Fetched(u) => tr!("fetched from {u}, not pinned", u = one_line(u)),
                 };
-                let mut out = format!("{} {}\n  Bundle: {}\n  Keys:   {}\n", p.green("VERIFIED"), one_line(&v.artifact), one_line(&v.bundle), keys);
+                let mut out = tr!("{title} {artifact}\n  Bundle: {bundle}\n  Keys:   {keys}\n", title = p.green(word!("VERIFIED")), artifact = one_line(&v.artifact), bundle = one_line(&v.bundle), keys);
                 for c in &v.report.checks {
-                    out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red("FAIL") }, one_line(&c.name), one_line(&c.detail));
+                    out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red(word!("FAIL")) }, one_line(&c.name), one_line(&c.detail));
                 }
                 out
             }
@@ -353,21 +397,21 @@ impl Output {
 
 fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
     let st = &s.status;
-    let mut out = format!("{} {}\n  Status:    {}\n  Type:      {}\n  Queued at: {}\n", p.bold("Job"), one_line(job), p.status(&one_line(&st.status)), one_line(&st.job_type), one_line(&st.queued_at));
+    let mut out = tr!("{job_word} {job}\n  Status:    {state}\n  Type:      {job_type}\n  Queued at: {queued_at}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&st.status)), job_type = one_line(&st.job_type), queued_at = one_line(&st.queued_at));
     if let Some(x) = &st.started_at {
-        out += &format!("  Started:   {}\n", one_line(x));
+        out += &tr!("  Started:   {x}\n", x = one_line(x));
     }
     if let Some(x) = &st.finished_at {
-        out += &format!("  Finished:  {}\n", one_line(x));
+        out += &tr!("  Finished:  {x}\n", x = one_line(x));
     }
     if let Some(x) = st.position {
-        out += &format!("  Position:  {x}\n");
+        out += &tr!("  Position:  {x}\n", x);
     }
     if let Some(x) = &st.error_msg {
-        out += &format!("  Error:     {}\n", p.red(&plain(x)));
+        out += &tr!("  Error:     {title}\n", title = p.red(&plain(x)));
     }
     if let Some(x) = &s.artifact_sha256 {
-        out += &format!("  SHA-256:   {}\n", one_line(x));
+        out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
     }
     if let Some(m) = &s.build_metadata {
         out += &metadata_human(m, p);
@@ -380,42 +424,42 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
 /// the server marks them untrusted. `--json` carries the whole document.
 fn metadata_human(m: &Value, p: Painter) -> String {
     let mut out = String::new();
-    let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<11}{}\n", one_line(&text)));
+    let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<10} {}\n", one_line(&text)));
     let count = |v: &Value| v.as_array().map_or(0, Vec::len);
     let texts = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
     let mut warnings = Vec::new();
     let sw = &m["swarog"];
     if let Some(applied) = sw["applied"].as_bool() {
-        line("SWARog:", format!("{} - {}", if applied { "applied" } else { "not applied" }, sw["decision"].as_str().unwrap_or("no reason given")));
+        line("SWARog:", swarog_line(applied, sw["decision"].as_str()));
     }
     if let Some(scan) = sw["scan"].as_array().filter(|s| !s.is_empty()) {
         let outside: u64 = scan.iter().filter_map(|f| f["outside"].as_u64()).sum();
-        let mut text = format!("{} file(s), {outside} instruction(s) outside the target CPU", scan.len());
-        for (member, what) in [("guarded", "behind a CPUID test"), ("unproven", "not proven guarded")] {
+        let mut text = tr!("{count} file(s), {outside} instruction(s) outside the target CPU", count = scan.len(), outside);
+        for (member, what) in [("guarded", word!("behind a CPUID test")), ("unproven", word!("not proven guarded"))] {
             if count(&sw[member]) > 0 {
-                text += &format!(", {} file(s) with some {what}", count(&sw[member]));
+                text += &tr!(", {count} file(s) with some {what}", count = count(&sw[member]), what);
             }
         }
-        line("Scan:", text);
+        line(word!("Scan:"), text);
     }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
-        line("Exception:", format!("{} until {}: {}", t("file"), t("until"), t("reason")));
+        line(word!("Exception:"), tr!("{file} until {date}: {reason}", file = t("file"), date = t("until"), reason = t("reason")));
     }
     warnings.extend(texts(&sw["warnings"]));
     let tt = &m["time_travel"];
     if let Some(verdict) = tt["verdict"].as_str() {
-        line("Time test:", format!("{verdict} (real time and {} other instant(s))", count(&tt["instants"])));
+        line(word!("Time test:"), tr!("{verdict} (real time and {count} other instant(s))", verdict = verdict_word(verdict), count = count(&tt["instants"])));
         warnings.extend(texts(&tt["warnings"]));
     }
     if count(&m["source"]["submodules"]) > 0 {
-        line("Submodules:", format!("{}", count(&m["source"]["submodules"])));
+        line(word!("Submodules:"), format!("{}", count(&m["source"]["submodules"])));
     }
     if let Some(v) = m["c_target"]["glibc_required"].as_str() {
-        line("Needs:", format!("glibc {v} or newer"));
+        line(word!("Needs:"), tr!("glibc {v} or newer", v));
     }
     for w in warnings {
-        out.push_str(&format!("  {} {}\n", p.yellow("warning:"), one_line(&w)));
+        out.push_str(&format!("  {} {}\n", p.yellow(word!("warning:")), one_line(&w)));
     }
     out
 }
@@ -424,13 +468,15 @@ fn metadata_human(m: &Value, p: Painter) -> String {
 fn document_human(v: &Value, p: Painter) -> String {
     match v.get("type").and_then(|t| t.as_str()) {
         Some("explain") => format!(
-            "{}  {}\n  Exit code: {} ({})\n  {}\n  Fix: {}\n",
+            "{}  {}\n  {}: {} ({})\n  {}\n  {}: {}\n",
             p.bold(v["code"].as_str().unwrap_or("")),
             v["name"].as_str().unwrap_or(""),
+            word!("Exit code"),
             v["exit"],
             v["class"].as_str().unwrap_or(""),
-            v["summary"].as_str().unwrap_or(""),
-            v["hint"].as_str().unwrap_or("")
+            explained(v, "summary"),
+            word!("Fix"),
+            explained(v, "hint")
         ),
         _ => plain(&serde_json::to_string_pretty(v).unwrap_or_default()) + "\n",
     }
@@ -515,10 +561,10 @@ pub fn error_json(e: &KovalError) -> Value {
 }
 
 pub fn error_human(e: &KovalError, p: Painter) -> String {
-    let mut s = format!("{} [{}] {}\n", p.red("Error"), e.code.code(), plain(&e.message));
-    s += &format!("{} {}\n", p.dim("Hint:"), plain(e.effective_hint()));
+    let mut s = format!("{} [{}] {}\n", p.red(word!("Error")), e.code.code(), plain(&e.message_text().show(lang::current())));
+    s += &format!("{} {}\n", p.dim(word!("Hint:")), plain(&e.effective_hint_text().show(lang::current())));
     if let Some(r) = e.retry_after_s {
-        s += &format!("{} {r}s\n", p.dim("Retry after:"));
+        s += &format!("{} {r}s\n", p.dim(word!("Retry after:")));
     }
     s
 }
@@ -562,11 +608,6 @@ impl Renderer {
             let _ = write!(self.stderr(), "{}", error_human(e, self.painter()));
         }
     }
-}
-
-/// Error for argument-parse failures raised before a Renderer exists.
-pub fn usage_error(message: &str) -> KovalError {
-    KovalError::new(ErrorCode::UsageGeneric, message.trim().to_string())
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::{self, Text};
+use crate::text;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Config {
@@ -45,12 +47,12 @@ impl Config {
     }
 
     pub fn save_to(&self, path: &std::path::Path) -> Result<(), KovalError> {
-        let io = |what: &str, e: std::io::Error| KovalError::new(ErrorCode::LocalIo, format!("{what}: {e}"));
+        let io = |what: Text| KovalError::new(ErrorCode::LocalIo, what);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| io("failed to create config directory", e))?;
+            std::fs::create_dir_all(parent).map_err(|e| io(text!("failed to create config directory: {io}", io = lang::io(&e))))?;
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("failed to serialize config: {e}")))?;
-        std::fs::write(path, json).map_err(|e| io("failed to write config file", e))?;
+        let json = serde_json::to_string_pretty(self).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("failed to serialize config: {e}", e)))?;
+        std::fs::write(path, json).map_err(|e| io(text!("failed to write config file: {io}", io = lang::io(&e))))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

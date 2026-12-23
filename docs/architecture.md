@@ -17,6 +17,7 @@ for itself.
 | a language: how to build me (plugins, step P1) | the sandbox: the build cannot reach anything else |
 | the probe: which hardware I have | the scan of the finished program against that hardware |
 | a block of data: what can be done with me now (CACHEPARAMS CP6, planned) | it is ready, whole and not taken by another worker (planned) |
+| a part or plugin: its texts in every language it knows (`lang/<code>.po`) | the CI: no Polish text is missing, every argument is used |
 | a build: how I was made | the signature and the transparency log |
 
 Two costs follow. No part sees the whole, so every decision leaves a trace that can be read later (`koval plan`,
@@ -52,6 +53,7 @@ follow the principle yet; P1 removes it.
 | Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
 | Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
 | API client | `core/` | schema, provenance | cli, panel |
+| Texts for people in many languages | `lang/` | | core, cli; every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
 | CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
 | Signatures and transparency log | `provenance/` | | server, core, cli |

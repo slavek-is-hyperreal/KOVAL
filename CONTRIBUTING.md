@@ -55,4 +55,5 @@ To maintain code health across all Koval packages, ensure your changes follow th
 
 - **Formatting**: Run `cargo fmt` to format all workspace files before committing.
 - **Clippy Checks**: Run `cargo clippy --all-targets` to catch optimization or safety issues. Your code must compile with zero compiler warnings.
+- **Texts for people** go through `tr!`, `text!` or `word!`, with a Polish translation in the same change: [docs/translations.md](docs/translations.md). Run `scripts/lang.py update`.
 - **Failsafe Operations**: **Strictly no calls to `.unwrap()` or `.expect()`** inside non-test libraries or server runtime code. All functions must propagate errors gracefully via standard `Result<T, E>` types to ensure the probe and orchestrator server never panic or crash under unexpected environments.

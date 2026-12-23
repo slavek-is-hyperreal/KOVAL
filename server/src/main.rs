@@ -6,6 +6,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+koval_lang::languages!("pl");
+
 pub mod auth;
 pub mod backend;
 pub mod db;

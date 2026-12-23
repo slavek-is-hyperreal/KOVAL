@@ -17,8 +17,9 @@ NAMES = ["aarch64", "armv6", "i686", "x86_64"]
 
 
 def source_files():
-    fixed = ["probe/Cargo.toml", "schema/Cargo.toml", "schema/src/hardware.rs", "scripts/build-probes.sh"]
-    return sorted(fixed + [str(p.relative_to(REPO)) for p in (REPO / "probe/src").rglob("*.rs")])
+    fixed = ["probe/Cargo.toml", "lang/Cargo.toml", "lang/src/lib.rs", "schema/Cargo.toml", "schema/src/hardware.rs", "scripts/build-probes.sh"]
+    return sorted(fixed + [str(p.relative_to(REPO)) for p in (REPO / "probe/src").rglob("*.rs")]
+                  + [str(p.relative_to(REPO)) for part in ("probe", "lang") for p in (REPO / part / "lang").glob("*.po")])
 
 
 def locked_dependencies():

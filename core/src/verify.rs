@@ -3,6 +3,8 @@
 //! this module reads files, picks the keys and maps failures to KV-V codes.
 
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::{self, Text};
+use crate::text;
 use koval_provenance::bundle::Bundle;
 use koval_provenance::keys::KeyList;
 use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
@@ -41,7 +43,7 @@ pub fn code_for(kind: FailureKind) -> ErrorCode {
     }
 }
 
-fn io(m: String) -> KovalError {
+fn io(m: Text) -> KovalError {
     KovalError::new(ErrorCode::LocalIo, m)
 }
 
@@ -59,13 +61,13 @@ pub fn default_bundle_path(artifact: &Path) -> PathBuf {
 }
 
 pub fn read_bundle(path: &Path) -> Result<Bundle, KovalError> {
-    let bytes = std::fs::read(path).map_err(|e| io(format!("cannot read bundle {}: {e}", path.display())))?;
-    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::BundleMalformed, format!("{} is not a Koval provenance bundle: {e}", path.display())))
+    let bytes = std::fs::read(path).map_err(|e| io(text!("cannot read bundle {path}: {e}", path = path.display(), e = lang::io(&e))))?;
+    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::BundleMalformed, text!("{path} is not a Koval provenance bundle: {e}", path = path.display(), e)))
 }
 
 pub fn read_key_list(path: &Path) -> Result<KeyList, KovalError> {
-    let bytes = std::fs::read(path).map_err(|e| io(format!("cannot read keys {}: {e}", path.display())))?;
-    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::NoTrustedKeys, format!("{} is not a key list (GET /keys document): {e}", path.display())))
+    let bytes = std::fs::read(path).map_err(|e| io(text!("cannot read keys {path}: {e}", path = path.display(), e = lang::io(&e))))?;
+    serde_json::from_slice(&bytes).map_err(|e| KovalError::new(ErrorCode::NoTrustedKeys, text!("{path} is not a key list (GET /keys document): {e}", path = path.display(), e)))
 }
 
 /// `GET /keys` of `server_url`. No token is sent: the keys are public.
@@ -74,13 +76,13 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| KovalError::new(ErrorCode::Network, format!("failed to build HTTP client: {e}")))?;
-    let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, format!("cannot fetch {url}: {e}")))?;
+        .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
+    let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)))?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         return Err(KovalError::from_http(status, &resp.text().unwrap_or_default(), None));
     }
-    resp.json().map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("{url}: not a key list: {e}")))
+    resp.json().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("{url}: not a key list: {e}", url, e)))
 }
 
 /// Verifies `artifact` against `bundle` with `keys`. Every check runs; on
@@ -88,17 +90,18 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
 pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
     let (trusted, rejected) = TrustedKeys::from_list(keys);
     if trusted.is_empty() {
-        let mut e = KovalError::new(ErrorCode::NoTrustedKeys, "the key list contains no usable key");
+        let mut e = KovalError::new(ErrorCode::NoTrustedKeys, text!("the key list contains no usable key"));
         if !rejected.is_empty() {
-            e.message = format!("the key list contains no usable key ({} keys have an id that does not match their bytes)", rejected.len());
+            let why = text!("the key list contains no usable key ({count} keys have an id that does not match their bytes)", count = rejected.len());
+            e = KovalError::new(ErrorCode::NoTrustedKeys, why);
         }
         return Err(e);
     }
-    let digests = koval_provenance::digest::digest_file(artifact).map_err(|e| io(format!("cannot read artifact {}: {e}", artifact.display())))?;
+    let digests = koval_provenance::digest::digest_file(artifact).map_err(|e| io(text!("cannot read artifact {artifact}: {e}", artifact = artifact.display(), e = lang::io(&e))))?;
     let report = verify_bundle(bundle, &digests, &trusted, &Policy::default());
     if let Some((kind, check)) = report.failure() {
         let failed: Vec<String> = report.checks.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.name, c.detail)).collect();
-        let mut e = KovalError::new(code_for(kind), format!("{} failed verification: {}", artifact.display(), failed.join("; ")));
+        let mut e = KovalError::new(code_for(kind), text!("{artifact} failed verification: {join}", artifact = artifact.display(), join = failed.join("; ")));
         e.details = Some(serde_json::json!({
             "artifact": artifact.display().to_string(),
             "bundle": bundle_path.display().to_string(),

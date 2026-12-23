@@ -12,6 +12,7 @@ mod saved;
 mod storage;
 mod sys;
 
+use koval_lang::{known, tr, word};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -20,8 +21,10 @@ use schema::{HardwareProfile, MemoryProfile, ProbeReport, Spread, StorageProfile
 
 pub use saved::VERSION as MEASUREMENT_VERSION;
 
+koval_lang::languages!("pl");
+
 /// Reason given for values measured while other programs were running.
-pub const BUSY: &str = "other programs were using the processor";
+pub const BUSY: &str = known!("other programs were using the processor");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Level {
@@ -126,7 +129,7 @@ pub fn run(options: Options, interrupts: &'static AtomicUsize, say: fn(&str)) ->
     };
     if let (Some(path), true) = (&options.cache, profile.probe.as_ref().is_some_and(|p| p.complete)) {
         if let Err(e) = saved::store(path, &profile) {
-            say(&format!("the result could not be kept: {e}"));
+            say(&tr!("the result could not be kept: {e}", e));
         }
     }
     profile
@@ -173,7 +176,7 @@ impl Probe {
 
     fn stage(&self, what: &str) {
         let left = self.options.level.expected_seconds().saturating_sub(self.started.elapsed().as_secs()).max(1);
-        (self.say)(&format!("measuring {what} (about {left} s left)"));
+        (self.say)(&tr!("measuring {what} (about {left} s left)", what, left));
     }
 
     /// Ctrl+C or the time of the level is up: no further measurement starts.
@@ -215,7 +218,7 @@ impl Probe {
             let mut taken = false;
             self.update(|p| taken = saved::reuse(&old, p, level.name()));
             if taken {
-                (self.say)("using the result measured earlier on this machine");
+                (self.say)(word!("using the result measured earlier on this machine"));
                 self.update(|p| p.gpu = gpu::collect());
                 return;
             }
@@ -223,7 +226,7 @@ impl Probe {
 
         // The first Ctrl+C does not cut the quick measurements short.
         let quick_stop = || self.interrupts.load(Ordering::SeqCst) > 1;
-        self.stage("memory latency and bandwidth");
+        self.stage(word!("memory latency and bandwidth"));
         let others = sys::Others::start();
         warm_up();
         let first = memory::latencies(&caches, available, line, 5, &quick_stop);
@@ -246,7 +249,7 @@ impl Probe {
             self.doubt(&["memory.bandwidth_mbs", "memory.latency_ns_l1", "memory.latency_ns_l2", "memory.latency_ns_l3", "memory.latency_ns_ram"], BUSY);
         }
 
-        self.stage("the disk");
+        self.stage(word!("the disk"));
         let disk = storage::measure(self.options.disk_dir.as_deref(), 16 << 20, false, &quick_stop);
         let virtualized = cpu::virtualized() == Some(true);
         self.update(|p| {
@@ -255,7 +258,7 @@ impl Probe {
             p.storage.write_speed_mbs = disk.write_mbs.round();
         });
         self.report(|r| r.disk_filesystem = disk.filesystem.clone());
-        let doubt = disk.doubt.clone().or_else(|| virtualized.then(|| "a virtual disk may be cached by the host".to_string()));
+        let doubt = disk.doubt.clone().or_else(|| virtualized.then(|| known!("a virtual disk may be cached by the host").to_string()));
         if let Some(why) = doubt {
             self.doubt(&["storage.o_direct", "storage.read_speed_mbs", "storage.write_speed_mbs"], &why);
         }
@@ -280,7 +283,7 @@ impl Probe {
             if stop() {
                 return;
             }
-            self.stage(&format!("bandwidth of every level, {} thread(s)", cpus.len()));
+            self.stage(&tr!("bandwidth of every level, {count} thread(s)", count = cpus.len()));
             let others = sys::Others::start();
             let entries = bandwidth::levels(caches, available, cpus, rounds, &stop);
             if others.busy() {
@@ -294,14 +297,14 @@ impl Probe {
                 if stop() {
                     return;
                 }
-                self.stage(&format!("piece sizes, {} thread(s)", cpus.len()));
+                self.stage(&tr!("piece sizes, {count} thread(s)", count = cpus.len()));
                 let others = sys::Others::start();
                 let best = pieces::best(job, data, cpus, if full { 7 } else { 3 }, full, &stop);
                 if others.busy() {
                     self.doubt(&["probe.piece_sizes"], BUSY);
                 }
                 if best.as_ref().is_some_and(|b| b.bytes == pieces::SMALLEST as u64) {
-                    self.doubt(&["probe.piece_sizes"], "a best size is the smallest one tried: a smaller one may be better");
+                    self.doubt(&["probe.piece_sizes"], known!("a best size is the smallest one tried: a smaller one may be better"));
                 }
                 self.report(|r| r.piece_sizes.extend(best));
             }
@@ -309,7 +312,7 @@ impl Probe {
         if !full || stop() {
             return;
         }
-        self.stage("memory latency again, with more rounds");
+        self.stage(word!("memory latency again, with more rounds"));
         sys::pin(&one);
         let others = sys::Others::start();
         let lat = memory::latencies(caches, available, line, 25, &stop);
@@ -330,7 +333,7 @@ impl Probe {
         if stop() {
             return;
         }
-        self.stage("disk reads of several sizes");
+        self.stage(word!("disk reads of several sizes"));
         let disk = storage::measure(self.options.disk_dir.as_deref(), 256 << 20, true, &stop);
         self.spread("storage.read_speed_mbs", disk.read_spread);
         self.report(|r| r.disk_reads = disk.reads);

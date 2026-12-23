@@ -7,6 +7,8 @@
 
 use crate::config::Config;
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::Text;
+use crate::text;
 use schema::AuthConfigResponse;
 
 pub const SOURCE_MANUAL: &str = "manual";
@@ -38,12 +40,15 @@ pub struct ResolvedIssuer {
 }
 
 /// Trims and checks an issuer URL (trailing slashes removed).
-pub fn validate_issuer(raw: &str, from: &str) -> Result<String, KovalError> {
-    let v = raw.trim().trim_end_matches('/').to_string();
+pub fn validate_issuer(raw: &str, from: impl Into<Text>) -> Result<String, KovalError> {
+    let (v, from) = (raw.trim().trim_end_matches('/').to_string(), from.into());
     if schema::issuer_url_is_acceptable(&v) {
         Ok(v)
     } else {
-        Err(KovalError::new(ErrorCode::IssuerInvalid, format!("OIDC issuer from {from} is not acceptable: '{v}' (must be https, or http on loopback)")))
+        Err(KovalError::new(
+            ErrorCode::IssuerInvalid,
+            text!("OIDC issuer from {from} is not acceptable: '{v}' (must be https, or http on loopback)", from, v),
+        ))
     }
 }
 
@@ -54,12 +59,12 @@ pub fn fetch_auth_config(server_url: &str) -> Result<AuthConfigResponse, KovalEr
     let resp = http
         .get(&url)
         .send()
-        .map_err(|e| KovalError::new(ErrorCode::Network, format!("cannot fetch {url}: {e}")))?;
+        .map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)))?;
     if !resp.status().is_success() {
         return Err(KovalError::from_http(resp.status().as_u16(), "", None));
     }
     resp.json::<AuthConfigResponse>()
-        .map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("bad /auth/config document: {e}")))
+        .map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("bad /auth/config document: {e}", e)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,19 +93,19 @@ pub fn resolve(
     let manual = cfg.oidc_issuer_source.as_deref() == Some(SOURCE_MANUAL);
     if let Some(c) = cached {
         if manual || use_ == Use::Cached {
-            return Ok(Some(ResolvedIssuer { issuer: validate_issuer(c, "the config file")?, source: IssuerSource::Config, cache: false }));
+            return Ok(Some(ResolvedIssuer { issuer: validate_issuer(c, text!("the config file"))?, source: IssuerSource::Config, cache: false }));
         }
     }
     let Some(found) = discover()? else { return Ok(None) };
-    let found = validate_issuer(&found, "the server (/auth/config)")?;
+    let found = validate_issuer(&found, text!("the server (/auth/config)"))?;
     if let Some(c) = cached {
         let c = c.trim().trim_end_matches('/');
         if c != found && !accept_new {
             return Err(KovalError::new(
                 ErrorCode::IssuerChanged,
-                format!("the server now announces issuer '{found}', but '{c}' is cached in the config file"),
+                text!("the server now announces issuer '{found}', but '{c}' is cached in the config file", found, c),
             )
-            .with_hint("Possible server compromise or misconfiguration. If the change is expected, run: koval login --accept-new-issuer"));
+            .with_hint(text!("Possible server compromise or misconfiguration. If the change is expected, run: koval login --accept-new-issuer")));
         }
     }
     let cache = cached.map(|c| c.trim_end_matches('/') != found).unwrap_or(true);

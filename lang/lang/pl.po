@@ -1,0 +1,21 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: lang/src/lib.rs
+msgid "no such file or directory"
+msgstr "nie ma takiego pliku ani katalogu"
+
+#: lang/src/lib.rs
+msgid "permission denied"
+msgstr "brak uprawnień"
+
+#: lang/src/lib.rs
+msgid "the file already exists"
+msgstr "taki plik już istnieje"
+
+#: lang/src/lib.rs
+msgid "no space left on the disk"
+msgstr "brak miejsca na dysku"

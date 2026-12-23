@@ -5,6 +5,7 @@
 use crate::mode::Mode;
 use crate::render::Renderer;
 use koval_core::error::{ErrorCode, KovalError};
+use koval_core::text;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -41,14 +42,14 @@ pub fn checkpoint() {
 
 /// The message while a build or its log is waited for.
 pub fn waiting(job: &str) -> KovalError {
-    KovalError::new(ErrorCode::Interrupted, format!("interrupted; job {job} goes on on the server"))
-        .with_hint(format!("To cancel it: koval job cancel {job}. To follow it again: koval job log {job} --follow"))
+    KovalError::new(ErrorCode::Interrupted, text!("interrupted; job {job} goes on on the server", job))
+        .with_hint(text!("To cancel it: koval job cancel {job}. To follow it again: koval job log {job} --follow", job))
 }
 
 /// The message during a download.
 pub fn downloading(job: &str) -> KovalError {
-    KovalError::new(ErrorCode::Interrupted, format!("interrupted; the download of job {job} is not complete"))
-        .with_hint(format!("Download again with: koval job download {job}"))
+    KovalError::new(ErrorCode::Interrupted, text!("interrupted; the download of job {job} is not complete", job))
+        .with_hint(text!("Download again with: koval job download {job}", job))
 }
 
 /// A path to remove if Ctrl+C comes before it is complete.

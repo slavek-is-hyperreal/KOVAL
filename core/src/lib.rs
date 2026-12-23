@@ -12,6 +12,10 @@ pub mod text;
 pub mod token;
 pub mod verify;
 
+pub use koval_lang::{self as lang, text, tr, word};
+
+koval_lang::languages!("pl");
+
 pub use client::{ApiClient, ArtifactStream, CancelAnswer, JobStatusView, LogStream, SseEvent};
 pub use config::Config;
 pub use error::{ErrorCode, ExitCode, KovalError};
