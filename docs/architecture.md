@@ -42,6 +42,7 @@ This document describes the current design. Parts that are designed but not impl
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |
+| Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
 **Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in
 `server/src/routes/`, one call in `core/`, and then a screen in `panel/` and a command in `cli/`. The panel and the
