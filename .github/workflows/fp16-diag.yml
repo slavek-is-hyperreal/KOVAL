@@ -19,4 +19,5 @@ jobs:
       - run: |
           grep -m1 'model name' /proc/cpuinfo; grep -m1 microcode /proc/cpuinfo
           grep -qw avx512_fp16 /proc/cpuinfo || { echo "no AVX512-FP16 here"; exit 0; }
-          gcc-14 -O2 -mavx512fp16 -mavx512vl swarog/test/fp16_fma_hw.c -o hw && ./hw
+          grep -m1 flags /proc/cpuinfo | tr " " "\n" | grep -E "amx|fp16" | tr "\n" " "; echo
+          gcc-14 -O1 -mavx512fp16 -mavx512vl -mavx512bw swarog/test/fp16_fma_forms.c -o forms && ./forms > hw.txt; diff swarog/test/fp16_fma_forms.sde hw.txt && echo "all encodings equal the emulator"
