@@ -92,7 +92,7 @@ enable_testing()
 set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
 set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}"
     "LLVM_BIN=${SWAROG_LLVM_BIN}" "LLVM_MAJOR=${LLVM_VERSION_MAJOR}")
-foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 matrix)
+foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 badactor matrix)
   add_test(NAME swarog-${g}
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)

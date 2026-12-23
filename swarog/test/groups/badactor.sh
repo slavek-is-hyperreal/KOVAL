@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+#
+# Test group badactor: findings of the adversarial reviews (docs/development.md). A test here fails until its
+# finding is fixed. Sourced by run-tests.sh.
+run_badactor() {
+  echo "== badactor: findings of the adversarial reviews"
+  local B="$WORK/badactor" cpu o
+  mkdir -p "$B"
+  # 1.1 rounding in the current direction of constants must follow the MXCSR of the run
+  if [ $HAVE_SDE = 1 ] && $CLANG -O2 -mavx2 "$HERE/badactor_const.c" -o "$B/const.n" && sde -hsw "$B/const.n" > "$B/const.n.txt"; then
+    for cpu in x86-64 core2 ivybridge; do for o in O0 O2; do
+      check "badactor/1.1 constant operands, current direction: $cpu -$o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -$o -mavx2 $HERE/badactor_const.c -o $B/const.x && $SDE -hsw -- $B/const.x > $B/const.x.txt && cmp $B/const.n.txt $B/const.x.txt"
+    done; done
+  else skip "badactor/1.1 constant operands" "SDE unset or the oracle failed"; fi
+  # 1.2 AVX512-VNNI code on x86-64 plus a feature list with AVX-VNNI (as the server names a target)
+  check "badactor/1.2 AVX512-VNNI code on x86-64 +avxvnni compiles" bash -c "SWAROG_TARGET_CPU=x86-64 SWAROG_TARGET_FEATURES=+avx,+avx2,+avxvnni $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512vnni -mavx512vl -c $HERE/badactor_vnni.c -o $B/vnni.o"
+  # 1.3 a feature taken away from a named CPU must not come back
+  check "badactor/1.3 haswell with -avx2: no AVX2 instruction" bash -c "SWAROG_TARGET_CPU=haswell SWAROG_TARGET_FEATURES=-avx2 $CLANG -fpass-plugin=$PLUGIN -O2 -mavx2 -c $HERE/badactor_minus.c -o $B/minus.o && $CHECKISA $B/minus.o ivb"
+}
