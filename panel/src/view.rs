@@ -3,7 +3,7 @@
 //! value passes `clean`.
 
 use koval_core::JobStatusView;
-use schema::JobSummary;
+use schema::{JobSummary, TokenRecord, WebhookRecord};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 
@@ -108,6 +108,62 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
         "title" => match jobs.len() { 0 => "builds".to_string(), 1 => "1 build".to_string(), n => format!("{n} builds") },
         "no_jobs" => jobs.is_empty(),
         "builds" => rows,
+    }
+}
+
+/// What was typed or shown on the webhook and token screens, and their messages: emptied on every way off
+/// them, so that no secret and no token stays in the page.
+pub fn cleared() -> Patch {
+    patch! {
+        "wh_url" => "", "wh_secret" => "", "wh_sel" => "", "wh_info" => "",
+        "tk_name" => "", "tk_new" => "", "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
+        "error" => "",
+    }
+}
+
+/// A patch is at most 64 KiB; the command line lists the rest.
+const MAX_ROWS: usize = 200;
+
+fn date(t: &str) -> String {
+    clean(&t.chars().take(10).collect::<String>(), 10)
+}
+
+fn rows_note(n: usize, empty: &str, command: &str) -> String {
+    match n {
+        0 => empty.into(),
+        n if n > MAX_ROWS => format!("{} more are not shown: {command}", n - MAX_ROWS),
+        _ => "Choose one to see what can be done with it.".into(),
+    }
+}
+
+pub fn webhooks(list: &[WebhookRecord]) -> Patch {
+    let rows: Vec<Value> = list
+        .iter()
+        .take(MAX_ROWS)
+        .map(|w| json!({"id": w.id.to_string(), "cells": [clean(&w.url, 62), {"t": date(&w.created_at), "c": "c-dim"}]}))
+        .collect();
+    patch! {
+        "webhooks" => rows,
+        "wh_note" => rows_note(list.len(), "No webhooks yet. KOVAL can call an address when your build ends.", "koval webhook list"),
+    }
+}
+
+pub fn tokens(list: &[TokenRecord]) -> Patch {
+    let rows: Vec<Value> = list
+        .iter()
+        .take(MAX_ROWS)
+        .map(|t| {
+            json!({"id": t.id.to_string(), "cells": [
+                clean(&t.name, 40),
+                if t.oidc { "keycloak" } else { "token" },
+                {"t": if t.active { "active" } else { "blocked" }, "c": if t.active { "s-done" } else { "s-failed" }},
+                {"t": date(&t.created_at), "c": "c-dim"},
+            ]})
+        })
+        .collect();
+    patch! {
+        "tokens" => rows,
+        "tk_note" => rows_note(list.len(), "No API tokens. Keycloak users are listed with the button below.", "koval token list"),
     }
 }
 

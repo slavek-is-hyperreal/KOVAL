@@ -1,5 +1,12 @@
 //! `koval-panel`: the App Server behind KOVAL's OxiTerm panel (docs/panel.md).
 
+/// The only way the panel writes a log line while it serves: tests read what was written.
+macro_rules! log {
+    ($($t:tt)*) => {
+        $crate::write_log(format!($($t)*))
+    };
+}
+
 mod api;
 mod pages;
 mod panel;
@@ -10,6 +17,19 @@ mod tests;
 use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, routing::post, Json, Router};
 use panel::{Config, Event, Panel};
 use std::sync::Arc;
+
+#[cfg(test)]
+static LOGGED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn write_log(line: String) {
+    #[cfg(test)]
+    {
+        let mut all = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+        all.push_str(&line);
+        all.push('\n');
+    }
+    eprintln!("{line}");
+}
 
 struct App {
     panel: Arc<Panel>,

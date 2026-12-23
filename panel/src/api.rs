@@ -35,6 +35,11 @@ impl Koval {
         Ok(Koval { http, base: base.trim_end_matches('/').to_string() })
     }
 
+    /// The configured server, for koval-core's client.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     pub async fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, KovalError> {
         let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
         if let Some(t) = token {
@@ -137,12 +142,12 @@ impl Oxiterm {
         match r {
             Ok(r) if r.status().as_u16() == 404 => false,
             Ok(r) if !r.status().is_success() => {
-                eprintln!("koval-panel: OxiTerm refused a patch: HTTP {}", r.status().as_u16());
+                log!("koval-panel: OxiTerm refused a patch: HTTP {}", r.status().as_u16());
                 true
             }
             Ok(_) => true,
             Err(e) => {
-                eprintln!("koval-panel: OxiTerm does not answer: {}", e.without_url());
+                log!("koval-panel: OxiTerm does not answer: {}", e.without_url());
                 true
             }
         }
