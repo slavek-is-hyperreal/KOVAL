@@ -67,7 +67,7 @@ results is in the section "Tested", and only there.
 
 | rung | native | lowered | helper | generic | opt-in | refused | crash | not covered | n/a | builds |
 |---|---|---|---|---|---|---|---|---|---|---|
-| pentium-m-m32 | 543 | 2121 | 59 | 2835 | 8 | 155 | 0 | 933 | 218 | 83.5% |
+| pentium-m-m32 | 543 | 2127 | 59 | 2854 | 8 | 155 | 0 | 934 | 192 | 83.6% |
 | x86-64 | 566 | 2161 | 59 | 2916 | 9 | 217 | 0 | 944 | 0 | 83.0% |
 | core2 | 610 | 2120 | 59 | 2915 | 9 | 215 | 0 | 944 | 0 | 83.0% |
 | ivybridge | 916 | 1879 | 58 | 2881 | 9 | 185 | 0 | 944 | 0 | 83.4% |
@@ -94,7 +94,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | amx-fp16 | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
 | amx-int8 | 11 | n/a | 0/11 | 0/11 | 0/11 | 0/11 | 0/11 | native |
 | amx-tile | 8 | n/a | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | native |
-| avx | 223 | 204/204 (rule 66, ir 138) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
+| avx | 223 | 212/212 (rule 68, ir 144) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
 | avx+avx2 | 9 | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (ir 3) | native | native |
 | avx+avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
 | avx+avx512bw | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native | native |
@@ -108,7 +108,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
 | avx512bf16 | 38 | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 3, ir 7) | 10/38 (ir 10) | 36/38 |
 | avx512bitalg | 24 | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | native |
-| avx512bw | 815 | 807/807 (rule 191, ir 616) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
+| avx512bw | 815 | 811/811 (rule 191, ir 620) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
 | avx512bw+avx512f | 4 | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | native | native |
 | avx512bw+avx512f+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
 | avx512bw+avx512f+gfni | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
@@ -116,21 +116,21 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx512bw+gfni | 10 | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | native |
 | avx512bw+ssse3 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
 | avx512cd | 42 | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | native | native |
-| avx512dq | 339 | 333/333 (rule 160, ir 173) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
+| avx512dq | 339 | 336/336 (rule 162, ir 174) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
 | avx512dq+avx512f | 44 | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | native | native |
 | avx512er | 36 | 0/36 | 0/36 | 0/36 | 0/36 | 0/36 | 0/36 | 0/36 |
 | avx512er+avx512f | 24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 |
-| avx512f | 1401 | 1251/1374 (rule 592, ir 659) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
+| avx512f | 1401 | 1252/1375 (rule 593, ir 659) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
 | avx512f+avx512fp16 | 28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | native |
 | avx512f+avx512vbmi2 | 8 | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | native |
 | avx512f+gfni | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | native |
 | avx512f+vaes | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
 | avx512f+vpclmulqdq | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native |
-| avx512fp16 | 910 | 274/897 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
+| avx512fp16 | 910 | 274/898 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
 | avx512ifma | 18 | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | native |
 | avx512vbmi | 30 | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | native |
 | avx512vbmi2 | 126 | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | native |
-| avx512vl | 1188 | 1115/1171 (rule 459, ir 656) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
+| avx512vl | 1188 | 1123/1179 (rule 460, ir 663) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
 | avx512vnni | 36 | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | native |
 | avx512vp2intersect | 6 | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) |
 | avx512vpopcntdq | 18 | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | native |
@@ -184,7 +184,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | sm3 | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) |
 | sm4 | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) |
 | sse3 | 12 | 10/12 (rule 7, ir 3) | 10/12 (rule 7, ir 3) | native | native | native | native | native |
-| sse4.1 | 57 | 55/55 (rule 26, ir 29) | 57/57 (rule 26, ir 31) | 57/57 (rule 26, ir 31) | native | native | native | native |
+| sse4.1 | 57 | 56/56 (rule 26, ir 30) | 57/57 (rule 26, ir 31) | 57/57 (rule 26, ir 31) | native | native | native | native |
 | sse4.2 | 15 | 1/15 (ir 1) | 1/15 (ir 1) | 1/15 (ir 1) | native | native | native | native |
 | sse4a | 6 | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) |
 | ssse3 | 31 | 31/31 (rule 27, ir 4) | 31/31 (rule 27, ir 4) | native | native | native | native | native |
@@ -222,7 +222,7 @@ instruction but none builds on the rung, plus the instructions that no intrinsic
 | AVX | 256 | 137 | 0/136/120 | 0/137/119 | 0/137/119 | native | native | native | native |
 | AVX2 | 130 | 117 | 0/117/13 | 0/117/13 | 0/117/13 | 0/117/13 | native | native | native |
 | AVX2GATHER | 8 | 8 | 0/8/0 | 0/8/0 | 0/8/0 | 0/8/0 | native | native | native |
-| AVX512EVEX | 2065 | 1417 | 0/1199/866 | 0/1202/863 | 0/1202/863 | 0/1202/863 | 0/1202/863 | 1220/181/664 | 1572/6/487 |
+| AVX512EVEX | 2065 | 1417 | 0/1201/864 | 0/1202/863 | 0/1202/863 | 0/1202/863 | 0/1202/863 | 1220/181/664 | 1572/6/487 |
 | AVX512VEX | 51 | 32 | 0/31/20 | 0/31/20 | 0/31/20 | 0/31/20 | 0/31/20 | native | native |
 | AVXAES | 6 | 0 | 0/0/6 | 0/0/6 | 0/0/6 | native | native | native | native |
 | AVX_IFMA | 2 | 2 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 |
@@ -293,7 +293,7 @@ instruction but none builds on the rung, plus the instructions that no intrinsic
 | SSE | 56 | 54 | 54/0/2 | native | native | native | native | native | native |
 | SSE2 | 124 | 104 | native | native | native | native | native | native | native |
 | SSE3 | 11 | 10 | 0/10/1 | 0/10/1 | native | native | native | native | native |
-| SSE4 | 59 | 50 | 0/44/15 | 0/46/13 | 0/46/13 | native | native | native | native |
+| SSE4 | 59 | 50 | 0/45/14 | 0/46/13 | 0/46/13 | native | native | native | native |
 | SSE4a | 4 | 4 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 |
 | SSSE3 | 32 | 32 | 0/32/0 | 0/32/0 | native | native | native | native | native |
 | SVM | 8 | 0 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 |
@@ -338,7 +338,7 @@ Instructions with no intrinsic, by reason:
 
 | rung | native | lowered | helper | generic | opt-in | refused | crash | not covered | n/a | builds |
 |---|---|---|---|---|---|---|---|---|---|---|
-| pentium-m-m32 | 543 | 2117 | 59 | 2829 | 8 | 155 | 0 | 846 | 229 | 84.6% |
+| pentium-m-m32 | 543 | 2126 | 59 | 2854 | 8 | 155 | 0 | 849 | 192 | 84.7% |
 | x86-64 | 566 | 2160 | 59 | 2916 | 9 | 217 | 0 | 859 | 0 | 84.0% |
 | core2 | 610 | 2119 | 59 | 2915 | 9 | 215 | 0 | 859 | 0 | 84.0% |
 | ivybridge | 916 | 1878 | 58 | 2881 | 9 | 185 | 0 | 859 | 0 | 84.5% |
@@ -363,7 +363,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | amx-fp16 | 2 | n/a | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
 | amx-int8 | 11 | n/a | 0/11 | 0/11 | 0/11 | 0/11 | 0/11 | native |
 | amx-tile | 8 | n/a | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | native |
-| avx | 223 | 204/204 (rule 66, ir 138) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
+| avx | 223 | 212/212 (rule 68, ir 144) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
 | avx+avx2 | 9 | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (rule 6, ir 3) | 9/9 (ir 3) | native | native |
 | avx+avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
 | avx+avx512bw | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native | native |
@@ -377,7 +377,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx2+avx512bw | 3 | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | 3/3 (ir 3) | native | native |
 | avx512bf16 | 38 | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 6, ir 4) | 10/38 (rule 3, ir 7) | 10/38 (ir 10) | 36/38 |
 | avx512bitalg | 24 | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | native |
-| avx512bw | 815 | 805/805 (rule 191, ir 614) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
+| avx512bw | 815 | 811/811 (rule 191, ir 620) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
 | avx512bw+avx512f | 4 | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | native | native |
 | avx512bw+avx512f+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
 | avx512bw+avx512f+gfni | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
@@ -385,19 +385,19 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx512bw+gfni | 10 | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | 10/10 (rule 10) | native |
 | avx512bw+ssse3 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
 | avx512cd | 42 | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | native | native |
-| avx512dq | 339 | 333/333 (rule 160, ir 173) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
+| avx512dq | 339 | 336/336 (rule 162, ir 174) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
 | avx512dq+avx512f | 44 | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | native | native |
-| avx512f | 1401 | 1247/1370 (rule 588, ir 659) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
+| avx512f | 1401 | 1252/1375 (rule 593, ir 659) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
 | avx512f+avx512fp16 | 28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | native |
 | avx512f+avx512vbmi2 | 8 | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | native |
 | avx512f+gfni | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | native |
 | avx512f+vaes | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
 | avx512f+vpclmulqdq | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native |
-| avx512fp16 | 910 | 274/895 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
+| avx512fp16 | 910 | 274/898 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
 | avx512ifma | 18 | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | native |
 | avx512vbmi | 30 | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | native |
 | avx512vbmi2 | 126 | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | native |
-| avx512vl | 1188 | 1111/1167 (rule 460, ir 651) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
+| avx512vl | 1188 | 1123/1179 (rule 460, ir 663) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
 | avx512vnni | 36 | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | native |
 | avx512vp2intersect | 6 | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) |
 | avx512vpopcntdq | 18 | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | native |
@@ -489,7 +489,7 @@ instruction but none builds on the rung, plus the instructions that no intrinsic
 | AVX | 256 | 137 | 0/136/120 | 0/137/119 | 0/137/119 | native | native | native | native |
 | AVX2 | 130 | 117 | 0/117/13 | 0/117/13 | 0/117/13 | 0/117/13 | native | native | native |
 | AVX2GATHER | 8 | 8 | 0/8/0 | 0/8/0 | 0/8/0 | 0/8/0 | native | native | native |
-| AVX512EVEX | 2065 | 1413 | 0/1205/860 | 0/1208/857 | 0/1208/857 | 0/1208/857 | 0/1208/857 | 1220/185/660 | 1572/6/487 |
+| AVX512EVEX | 2065 | 1413 | 0/1207/858 | 0/1208/857 | 0/1208/857 | 0/1208/857 | 0/1208/857 | 1220/185/660 | 1572/6/487 |
 | AVX512VEX | 51 | 29 | 0/28/23 | 0/28/23 | 0/28/23 | 0/28/23 | 0/28/23 | native | native |
 | AVXAES | 6 | 0 | 0/0/6 | 0/0/6 | 0/0/6 | native | native | native | native |
 | AVX_IFMA | 2 | 2 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 |
@@ -605,7 +605,7 @@ Instructions with no intrinsic, by reason:
 
 | rung | native | lowered | helper | generic | opt-in | refused | crash | not covered | n/a | builds |
 |---|---|---|---|---|---|---|---|---|---|---|
-| pentium-m-m32 | 548 | 2201 | 59 | 2962 | 8 | 155 | 48 | 1382 | 332 | 78.4% |
+| pentium-m-m32 | 548 | 2217 | 59 | 2995 | 8 | 155 | 48 | 1385 | 280 | 78.5% |
 | x86-64 | 573 | 2251 | 59 | 3056 | 9 | 258 | 48 | 1441 | 0 | 77.2% |
 | core2 | 616 | 2214 | 59 | 3052 | 9 | 256 | 48 | 1441 | 0 | 77.2% |
 | ivybridge | 922 | 1971 | 58 | 3020 | 9 | 226 | 48 | 1441 | 0 | 77.6% |
@@ -634,7 +634,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | amx-int8 | 8 | n/a | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 | native |
 | amx-movrs | 6 | n/a | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
 | amx-tile | 14 | n/a | 0/14 | 0/14 | 0/14 | 0/14 | 0/14 | native |
-| avx | 223 | 202/202 (rule 64, ir 138) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
+| avx | 223 | 212/212 (rule 68, ir 144) | 223/223 (rule 68, ir 155) | 223/223 (rule 68, ir 155) | 223/223 (rule 8, ir 24) | 223/223 (rule 8, ir 24) | native | native |
 | avx+avx10.2 | 24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 | 0/24 |
 | avx+avx10.2+avx512bf16 | 1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
 | avx+avx10.2+avx512bw | 4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
@@ -643,7 +643,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx+avx512bw | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native | native |
 | avx+avx512bw+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
 | avx+avx512bw+gfni | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
-| avx+avx512dq | 18 | 14/14 (rule 10, ir 4) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | native | native |
+| avx+avx512dq | 18 | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | 18/18 (rule 12, ir 6) | native | native |
 | avx+avx512f | 20 | 14/20 (rule 10, ir 4) | 14/20 (rule 10, ir 4) | 14/20 (rule 10, ir 4) | 14/20 (rule 10, ir 4) | 14/20 (rule 10, ir 4) | native | native |
 | avx+avx512vbmi2 | 4 | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | 4/4 (ir 4) | native |
 | avx+gfni | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | native |
@@ -661,7 +661,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx512bf16 | 38 | 10/38 (ir 10) | 10/38 (ir 10) | 10/38 (ir 10) | 10/38 (ir 10) | 10/38 (ir 10) | 10/38 (ir 10) | 36/38 |
 | avx512bitalg | 24 | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | 24/24 (rule 6, ir 18) | native |
 | avx512bmm | 13 | 9/13 (ir 9) | 9/13 (ir 9) | 9/13 (ir 9) | 9/13 (ir 9) | 9/13 (ir 9) | 9/13 (ir 9) | 9/13 (ir 9) |
-| avx512bw | 815 | 807/807 (rule 191, ir 616) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
+| avx512bw | 815 | 811/811 (rule 191, ir 620) | 815/815 (rule 191, ir 624) | 815/815 (rule 185, ir 630) | 815/815 (rule 183, ir 632) | 815/815 (rule 147, ir 668) | native | native |
 | avx512bw+avx512f | 4 | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | 4/4 (rule 1, ir 3) | native | native |
 | avx512bw+avx512f+avx512vbmi2 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native |
 | avx512bw+avx512f+gfni | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
@@ -670,19 +670,19 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | avx512bw+sse4.1 | 2 | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (rule 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
 | avx512bw+ssse3 | 2 | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | 2/2 (ir 2) | native | native |
 | avx512cd | 42 | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | 42/42 (rule 18, ir 24) | native | native |
-| avx512dq | 339 | 330/330 (rule 157, ir 173) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
-| avx512dq+avx512f | 44 | 42/42 (rule 36, ir 6) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | native | native |
-| avx512f | 1401 | 1244/1367 (rule 589, ir 655) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
+| avx512dq | 339 | 337/337 (rule 162, ir 175) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | 339/339 (rule 162, ir 177) | native | native |
+| avx512dq+avx512f | 44 | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | 44/44 (rule 36, ir 8) | native | native |
+| avx512f | 1401 | 1252/1375 (rule 593, ir 659) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 617, ir 661) | 1278/1401 (rule 614, ir 664) | 1278/1401 (rule 558, ir 720) | 1397/1401 | 1397/1401 |
 | avx512f+avx512fp16 | 28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | 0/28 | native |
 | avx512f+avx512vbmi2 | 8 | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | 8/8 (ir 8) | native |
 | avx512f+gfni | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | native |
 | avx512f+vaes | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | native |
 | avx512f+vpclmulqdq | 1 | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | 1/1 (rule 1) | native |
-| avx512fp16 | 910 | 274/895 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
+| avx512fp16 | 910 | 274/898 (rule 164, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 166, ir 110) | 276/910 (rule 70, ir 206) | 276/910 (rule 70, ir 206) | 276/910 (rule 64, ir 212) | 906/910 |
 | avx512ifma | 18 | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | 18/18 (rule 18) | native |
 | avx512vbmi | 30 | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | 30/30 (rule 30) | native |
 | avx512vbmi2 | 126 | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | 126/126 (rule 24, ir 102) | native |
-| avx512vl | 1188 | 1111/1167 (rule 459, ir 652) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
+| avx512vl | 1188 | 1124/1180 (rule 460, ir 664) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 460, ir 672) | 1132/1188 (rule 430, ir 702) | 1132/1188 (rule 314, ir 818) | native | native |
 | avx512vnni | 36 | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | 36/36 (rule 36) | native |
 | avx512vp2intersect | 6 | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) | 6/6 (rule 6) |
 | avx512vpopcntdq | 18 | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | 18/18 (ir 18) | native |
@@ -735,7 +735,7 @@ Cells: builds / callable (of which through a SWARog rule, `rule`, or generic IR,
 | sm3 | 3 | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) | 3/3 (rule 3) |
 | sm4 | 4 | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) | 4/4 (rule 4) |
 | sse3 | 12 | 10/12 (rule 7, ir 3) | 10/12 (rule 7, ir 3) | native | native | native | native | native |
-| sse4.1 | 57 | 55/55 (rule 26, ir 29) | 57/57 (rule 26, ir 31) | 57/57 (rule 26, ir 31) | native | native | native | native |
+| sse4.1 | 57 | 56/56 (rule 26, ir 30) | 57/57 (rule 26, ir 31) | 57/57 (rule 26, ir 31) | native | native | native | native |
 | sse4.2 | 15 | 1/15 (ir 1) | 1/15 (ir 1) | 1/15 (ir 1) | native | native | native | native |
 | sse4a | 6 | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) | 2/6 (ir 2) |
 | ssse3 | 31 | 31/31 (rule 24, ir 7) | 31/31 (rule 24, ir 7) | native | native | native | native | native |
@@ -773,7 +773,7 @@ instruction but none builds on the rung, plus the instructions that no intrinsic
 | AVX | 256 | 141 | 0/140/116 | 0/141/115 | 0/141/115 | native | native | native | native |
 | AVX2 | 130 | 116 | 0/116/14 | 0/116/14 | 0/116/14 | 0/116/14 | native | native | native |
 | AVX2GATHER | 8 | 8 | 0/8/0 | 0/8/0 | 0/8/0 | 0/8/0 | native | native | native |
-| AVX512EVEX | 2065 | 1673 | 0/1262/803 | 0/1265/800 | 0/1265/800 | 0/1265/800 | 0/1293/772 | 1220/271/574 | 1572/95/398 |
+| AVX512EVEX | 2065 | 1673 | 0/1264/801 | 0/1265/800 | 0/1265/800 | 0/1265/800 | 0/1293/772 | 1220/271/574 | 1572/95/398 |
 | AVX512VEX | 51 | 21 | 0/20/31 | 0/20/31 | 0/20/31 | 0/20/31 | 0/20/31 | native | native |
 | AVXAES | 6 | 0 | 0/0/6 | 0/0/6 | 0/0/6 | native | native | native | native |
 | AVX_IFMA | 2 | 2 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 | 0/2/0 |
@@ -844,7 +844,7 @@ instruction but none builds on the rung, plus the instructions that no intrinsic
 | SSE | 56 | 50 | 54/0/2 | native | native | native | native | native | native |
 | SSE2 | 124 | 102 | native | native | native | native | native | native | native |
 | SSE3 | 11 | 10 | 0/10/1 | 0/10/1 | native | native | native | native | native |
-| SSE4 | 59 | 50 | 0/44/15 | 0/46/13 | 0/46/13 | native | native | native | native |
+| SSE4 | 59 | 50 | 0/45/14 | 0/46/13 | 0/46/13 | native | native | native | native |
 | SSE4a | 4 | 4 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 | 0/2/2 |
 | SSSE3 | 32 | 16 | 0/16/16 | 0/16/16 | native | native | native | native | native |
 | SVM | 8 | 0 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 | 0/0/8 |
@@ -900,8 +900,8 @@ LLVM 18 (lowered and helper intrinsics on core2, pentium-m-m32 and ivybridge, an
 | core2 | generic | 2915 | 2705 | 53 | 30 | 0 | 0 | 8 | 102 | 0 | 17 | 0 | 0 | 0 |
 | ivybridge | lowered, helper | 1937 | 253 | 0 | 88 | 0 | 0 | 42 | 9 | 0 | 2 | 0 | 0 | 1543 |
 | ivybridge | generic | 2881 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2881 |
-| pentium-m-m32 | lowered, helper | 2180 | 370 | 8 | 94 | 0 | 0 | 42 | 9 | 0 | 2 | 0 | 0 | 1655 |
-| pentium-m-m32 | generic | 2835 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2835 |
+| pentium-m-m32 | lowered, helper | 2186 | 370 | 8 | 94 | 0 | 0 | 42 | 9 | 0 | 2 | 0 | 0 | 1661 |
+| pentium-m-m32 | generic | 2854 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2854 |
 
 Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 
