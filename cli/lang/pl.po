@@ -165,6 +165,18 @@ msgid "  Unpacked into {dir}\n"
 msgstr "  Rozpakowano do {dir}\n"
 
 #: cli/src/download.rs
+msgid "  Ready, run it: {command}\n"
+msgstr "  Gotowe, uruchom tak: {command}\n"
+
+#: cli/src/download.rs
+msgid "  Program: {command}\n"
+msgstr "  Program: {command}\n"
+
+#: cli/src/download.rs
+msgid "    and {count} more\n"
+msgstr "    i jeszcze: {count}\n"
+
+#: cli/src/download.rs
 msgid "Signed; verify with:"
 msgstr "Podpisane; sprawdzisz tak:"
 
@@ -316,6 +328,10 @@ msgstr "przerwano; pobieranie zlecenia {job} nie jest skończone"
 msgid "Download again with: koval job download {job}"
 msgstr "Pobierz jeszcze raz: koval job download {job}"
 
+#: cli/src/live.rs cli/src/words.rs
+msgid "building"
+msgstr "buduje się"
+
 #: cli/src/main.rs
 msgid "cannot read the profile '{path}': {e}"
 msgstr "nie da się odczytać profilu „{path}”: {e}"
@@ -427,6 +443,10 @@ msgstr "Zlecono budowanie: {job}"
 #: cli/src/main.rs
 msgid "{hint} The job is {job}: koval job wait {job}, then koval job download {job}."
 msgstr "{hint} Zlecenie to {job}: koval job wait {job}, potem koval job download {job}."
+
+#: cli/src/main.rs
+msgid "The last lines of the log (all of it: koval job log {job}):"
+msgstr "Ostatnie wiersze logu (cały: koval job log {job}):"
 
 #: cli/src/main.rs
 msgid "The live log is not available ({message}); waiting for the status."
@@ -1169,10 +1189,6 @@ msgid "queued"
 msgstr "w kolejce"
 
 #: cli/src/words.rs
-msgid "building"
-msgstr "buduje się"
-
-#: cli/src/words.rs
 msgid "cancelling"
 msgstr "zatrzymywane"
 
@@ -1465,8 +1481,12 @@ msgid "Follow the live log, then show the final status. Exit 0 done, 1 failed, 1
 msgstr "Pokazuj log na żywo, a na końcu stan. Kod wyjścia: 0 gotowe, 1 nieudane, 14 anulowane"
 
 #: koval --help
-msgid "Download the result into this directory when the build is done (implies --wait)"
-msgstr "Po zbudowaniu pobierz wynik do tego katalogu (włącza też --wait)"
+msgid "Download the result into this directory when the build is done and unpack it there (implies --wait)"
+msgstr "Po zbudowaniu pobierz wynik do tego katalogu i rozpakuj go tam (włącza też --wait)"
+
+#: koval --help
+msgid "Show the whole build log in a terminal instead of one changing line"
+msgstr "Pokaż w terminalu cały log budowania zamiast jednego zmieniającego się wiersza"
 
 #: koval --help
 msgid "Show what a build would do, without building: commit, flags and their origin, SWARog, cache"

@@ -153,7 +153,7 @@ fn gzip(data: &[u8]) -> Vec<u8> {
 fn entry(name: &str, kind: u8, link: &str, data: &[u8]) -> Vec<u8> {
     let mut h = [0u8; 512];
     h[..name.len()].copy_from_slice(name.as_bytes());
-    h[100..108].copy_from_slice(b"0000644\0");
+    h[100..108].copy_from_slice(if name.starts_with("bin/") { b"0000755\0" } else { b"0000644\0" });
     h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
     h[156] = kind;
     h[157..157 + link.len()].copy_from_slice(link.as_bytes());
@@ -219,7 +219,7 @@ fn build_without_a_profile_sends_this_machine() {
 #[test]
 fn build_output_waits_and_downloads() {
     let d = temp("output");
-    let data = archive(&[entry("app", b'0', "", b"program")]);
+    let data = archive(&[entry("bin/app", b'0', "", b"#!/bin/sh\n"), entry("lib/liba.so", b'0', "", b"\x7fELF")]);
     let routes = vec![
         ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
         ("GET /build/j1/log/stream", log_stream("done")),
@@ -236,7 +236,15 @@ fn build_output_waits_and_downloads() {
     assert_eq!(types, ["build_submitted", "log", "status", "result", "downloaded"]);
     assert_eq!(all[3]["build_metadata"]["swarog"]["applied"], true);
     assert_eq!((all[4]["checked"].as_bool(), all[4]["verify_command"].is_null()), (Some(true), true));
-    assert_eq!(files(&out), ["j1.tar.gz"]);
+    assert_eq!(files(&out), ["j1.tar.gz", "p"]);
+    let program = out.join("p/bin/app");
+    assert_eq!(all[4]["programs"], serde_json::json!([program]));
+    // The next build of the project does not touch the first one.
+    std::fs::rename(out.join("j1.tar.gz"), d.join("first.tar.gz")).unwrap();
+    let o = koval(&srv, &["build", "https://example.invalid/p.git", "--output", out.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(files(&out), ["j1.tar.gz", "p", "p-j1"]);
+    assert!(text(&o).contains(&format!("Ready, run it: {}", out.join("p-j1/bin/app").display())), "{}", text(&o));
     assert_eq!(std::fs::read(out.join("j1.tar.gz")).unwrap(), data);
     // People see the log, the decision, the scan and the time test.
     let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p, "--wait"]);

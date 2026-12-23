@@ -146,8 +146,8 @@ Build queued: job 00000000-0000-0000-0000-000000000000
   Result:  koval job download 00000000-0000-0000-0000-000000000000
 ```
 
-- `--wait` follows the live log until the job ends and then shows its status. Exit 0 done, 1 failed, 14 cancelled.
-- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done (as `job download`, without `--extract`).
+- `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed, 14 cancelled.
+- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. If it cannot be unpacked, for the reasons below, the archive is still a good result.
 
 With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
 
@@ -171,7 +171,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   Signed; verify with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `verify_command`.
+The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `programs` (paths of the unpacked programs), `verify_command`.
 
 | Situation | Code | Exit |
 |---|---|---|

@@ -26,6 +26,11 @@ pub struct Downloaded {
     pub checked: bool,
     /// Directory the archive was unpacked into (`--extract`).
     pub extracted: Option<String>,
+    /// The programs among the unpacked files, as paths that can be run.
+    pub programs: Vec<String>,
+    /// The programs were built for this very machine.
+    #[serde(skip)]
+    pub here: bool,
     /// How to check the signatures, when the server has a provenance bundle.
     pub verify_command: Option<String>,
 }
@@ -37,11 +42,72 @@ impl Downloaded {
         if let Some(dir) = &self.extracted {
             out += &tr!("  Unpacked into {dir}\n", dir = one_line(dir));
         }
+        if let [first, rest @ ..] = self.programs.as_slice() {
+            let first = p.bold(&one_line(&runnable(first)));
+            out += &if self.here { tr!("  Ready, run it: {command}\n", command = first) } else { tr!("  Program: {command}\n", command = first) };
+            for more in rest.iter().take(9) {
+                out += &format!("    {}\n", one_line(&runnable(more)));
+            }
+            if rest.len() > 9 {
+                out += &tr!("    and {count} more\n", count = rest.len() - 9);
+            }
+        }
         if let Some(c) = &self.verify_command {
             out += &format!("  {} {}\n", p.bold(word!("Signed; verify with:")), one_line(c));
         }
         out
     }
+}
+
+/// What to unpack, and where.
+pub enum Unpack<'a> {
+    No,
+    /// Into `<dir>/<job>/`; a refused archive is an error.
+    Required(archive::Limits),
+    /// Into `<dir>/<name>/`, or `<dir>/<name>-<start of the job id>/` when that
+    /// is taken. An archive that cannot be unpacked is still a good result.
+    Beside { name: &'a str, here: bool },
+}
+
+/// A path as a shell runs it: a bare name would be looked up in PATH.
+fn runnable(path: &str) -> String {
+    let word = shell_word(path);
+    if path.contains('/') { word } else { format!("./{word}") }
+}
+
+/// Executable programs under `dir`, sorted; libraries are not programs.
+fn programs(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (path, Ok(kind)) = (e.path(), e.file_type()) else { continue };
+            if kind.is_dir() {
+                todo.push(path);
+            } else if kind.is_file() && is_program(&path) {
+                out.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort_by_key(|p| (p.matches('/').count(), p.clone()));
+    out
+}
+
+fn is_program(path: &Path) -> bool {
+    use std::io::Read;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if name.ends_with(".so") || name.contains(".so.") {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+            return false;
+        }
+    }
+    let mut start = [0u8; 4];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)).is_ok() && (start == *b"\x7fELF" || start.starts_with(b"#!"))
 }
 
 /// Longest pause in a transfer before it counts as broken.
@@ -143,16 +209,24 @@ fn verify_command(api: &ApiClient, job: &str, file: &Path) -> Option<String> {
     Some(format!("koval verify {} --job {job}{keys}", shell_word(&file.to_string_lossy())))
 }
 
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Option<archive::Limits>, force: bool) -> Result<Output, KovalError> {
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Unpack, force: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
     let api = connect()?;
     let status_sha = require_done(&api, job)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(|e| local("make the directory", &dir, e))?;
     let target = dir.join(format!("{job}.tar.gz"));
-    let unpacked = dir.join(job);
+    let (limits, unpacked, required, here) = match unpack {
+        Unpack::No => (None, dir.join(job), true, false),
+        Unpack::Required(l) => (Some(l), dir.join(job), true, false),
+        Unpack::Beside { name, here } => {
+            let short: String = job.chars().take(8).collect();
+            let free = [name.to_string(), format!("{name}-{short}"), job.to_string()].into_iter().map(|n| dir.join(n)).find(|p| !exists(p));
+            (Some(archive::Limits { size_mib: archive::MAX_SIZE_MIB, entries: archive::MAX_ENTRIES }), free.unwrap_or_else(|| dir.join(job)), false, here)
+        }
+    };
     refuse_existing(&target, force)?;
-    if unpack.is_some() {
+    if limits.is_some() && required {
         refuse_existing(&unpacked, force)?;
     }
     interrupt::watch(r.mode, interrupt::downloading(job));
@@ -160,7 +234,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     let fetched = fetch(&api, job, &part, status_sha).and_then(|f| publish(&part, &target, force).map(|()| f));
     interrupt::remove(&part);
     let (bytes, sha256, checked) = fetched?;
-    let extracted = if let Some(limits) = unpack {
+    let extracted = if let Some(limits) = limits {
         let temp = dir.join(format!(".{job}.{}.partial", std::process::id()));
         interrupt::unfinished(temp.clone());
         std::fs::create_dir(&temp).map_err(|e| local("make the directory", &temp, e))?;
@@ -172,11 +246,20 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
             std::fs::rename(&temp, &unpacked).map_err(|e| local("write", &unpacked, e))
         });
         interrupt::remove(&temp);
-        done.map_err(|e| {
+        let done = done.map_err(|e| {
             let m = text!("{message_text} (the checked archive is kept: {target})", message_text = e.message_text(), target = target.display());
             e.with_message(m)
-        })?;
-        Some(unpacked.to_string_lossy().into_owned())
+        });
+        match done {
+            Ok(()) => Some(unpacked.to_string_lossy().into_owned()),
+            Err(e) if required => return Err(e),
+            Err(e) => {
+                if !r.mode.json {
+                    eprintln!("{}", koval_core::text::plain(&e.message_text().show(lang::current())));
+                }
+                None
+            }
+        }
     } else {
         None
     };
@@ -186,6 +269,8 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         bytes,
         sha256,
         checked,
+        programs: extracted.as_ref().map(|d| programs(Path::new(d))).unwrap_or_default(),
+        here,
         extracted,
         // A long transfer can outlive the access token.
         verify_command: connect().ok().and_then(|api| verify_command(&api, job, &target)),

@@ -13,6 +13,7 @@ mod archive;
 mod download;
 mod help;
 mod interrupt;
+mod live;
 mod meta;
 mod mode;
 mod probecmd;
@@ -59,9 +60,12 @@ enum Commands {
         /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
         #[arg(long)]
         wait: bool,
-        /// Download the result into this directory when the build is done (implies --wait)
+        /// Download the result into this directory when the build is done and unpack it there (implies --wait)
         #[arg(long, value_name = "DIR")]
         output: Option<String>,
+        /// Show the whole build log in a terminal instead of one changing line
+        #[arg(long)]
+        log: bool,
     },
     /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
     Plan(RequestArgs),
@@ -559,7 +563,7 @@ fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
 /// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
 /// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
 fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
-    let status = follow_log(api, r, job, raw)?;
+    let status = follow_log(api, r, job, raw, &mut live::Live::lines())?;
     final_status(job, &status)
 }
 
@@ -573,7 +577,7 @@ fn write_raw(text: &str) -> Result<(), KovalError> {
 }
 
 /// Streams the log until the job ends and returns its final status.
-fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<String, KovalError> {
+fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool, live: &mut live::Live) -> Result<String, KovalError> {
     let silence = Duration::from_secs(60);
     let mut last: Option<String> = None;
     let mut failures = 0;
@@ -605,7 +609,9 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
             match ev.name.as_str() {
                 "log" => {
                     let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                    if raw && !r.mode.json {
+                    if live.is_one_line() {
+                        live.log(&lines);
+                    } else if raw && !r.mode.json {
                         write_raw(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
                     } else {
                         r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
@@ -613,14 +619,25 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
                 }
                 "gap" => {
                     let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
+                    if live.is_one_line() {
+                        continue;
+                    }
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
                 "reset" => {
                     let o = Output::LogReset { job: job.to_string(), reason: text("reason") };
+                    if live.is_one_line() {
+                        live.restart();
+                        continue;
+                    }
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
                 "status" => {
                     let o = Output::JobEvent { job: job.to_string(), status: text("status"), position: None };
+                    if live.is_one_line() {
+                        live.state(words::state(&text("status")));
+                        continue;
+                    }
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
                 "end" => return Ok(text("status")),
@@ -654,13 +671,35 @@ fn check_job_id(id: &str) -> Result<(), KovalError> {
     }
 }
 
+/// What `koval build` does when the job is queued.
+struct After {
+    wait: bool,
+    output: Option<String>,
+    /// Every line of the log also in a terminal.
+    log: bool,
+    /// The build is for this machine.
+    here: bool,
+    /// Names the directory of the unpacked result.
+    name: String,
+}
+
+/// The name of a project for a directory: the last part of its URL.
+fn project_name(url: &str) -> String {
+    let last = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("");
+    let name: String = last.trim_end_matches(".git").chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(64).collect();
+    match name.trim_start_matches(['.', '-']) {
+        "" => "build".to_string(),
+        name => name.to_string(),
+    }
+}
+
 /// `koval build`: submit (never retried), and with `--wait` or `--output`
 /// follow the job to its end.
-fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, wait: bool, output: Option<String>) -> Result<Output, KovalError> {
+fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, after: After) -> Result<Output, KovalError> {
     let saved = args.profile.as_deref().map(read_profile).transpose()?;
     let api = client(config, tokens)?;
     // A directory that cannot be made must not cost a build.
-    if let Some(dir) = &output {
+    if let Some(dir) = &after.output {
         std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot use the output directory '{dir}': {e}", dir, e = lang::io(&e))))?;
     }
     let hardware = match saved {
@@ -683,7 +722,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         .id;
     check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
     let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
-    if !wait && output.is_none() {
+    if !after.wait && after.output.is_none() {
         return Ok(submitted);
     }
     // Before the job id is shown: from then on Ctrl+C has an answer.
@@ -693,7 +732,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     } else {
         eprintln!("{}", tr!("Build queued: job {job}", job));
     }
-    follow_and_fetch(&api, config, tokens, r, &job, output).map_err(|e| match e.code {
+    follow_and_fetch(&api, config, tokens, r, &job, after).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
         _ => {
             let hint = text!("{hint} The job is {job}: koval job wait {job}, then koval job download {job}.", hint = e.effective_hint_text(), job);
@@ -703,19 +742,30 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
 }
 
 /// What `build --wait` does after the job is queued.
-fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, output: Option<String>) -> Result<Output, KovalError> {
+fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, after: After) -> Result<Output, KovalError> {
     // The stream is a convenience: whatever breaks it, the status tells how
     // the job ends.
-    if let Err(e) = follow_log(api, r, job, false) {
+    let mut live = if r.mode.progress && !after.log { live::Live::one_line() } else { live::Live::lines() };
+    let short = live.is_one_line();
+    let followed = follow_log(api, r, job, false, &mut live);
+    let tail = live.finish();
+    if short && matches!(followed.as_deref(), Ok("failed")) {
+        eprintln!("{}", tr!("The last lines of the log (all of it: koval job log {job}):", job));
+        for l in tail {
+            eprintln!("  {}", koval_core::text::plain(&l));
+        }
+    }
+    if let Err(e) = followed {
         if !r.mode.json {
             eprintln!("{}", tr!("The live log is not available ({message}); waiting for the status.", message = one_line(&e.message)));
         }
     }
     let connect = || client(config, tokens);
     let result = job_wait(&connect, r, job, u64::MAX, 4)?;
-    let Some(dir) = output else { return Ok(result) };
+    let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
-    download::run(r, &connect, job, &dir, None, false)
+    let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
+    download::run(r, &connect, job, &dir, unpack, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -859,7 +909,8 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
                 }
                 JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force } => {
-                    let unpack = extract.then_some(archive::Limits { size_mib: max_size, entries: max_entries });
+                    let limits = archive::Limits { size_mib: max_size, entries: max_entries };
+                    let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
                     download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force)?
                 }
                 JobSubcommands::Cancel { job_id } => {
@@ -941,7 +992,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Plan(Box::new(plan))
         }
-        Commands::Build { request, wait, output } => build(&config, &tokens, r, request, wait, output)?,
+        Commands::Build { request, wait, output, log } => {
+            let after = After { wait, output, log, here: request.profile.is_none(), name: project_name(&request.project) };
+            build(&config, &tokens, r, request, after)?
+        }
         Commands::Probe { level, read, cache, save } => {
             let profile = match read {
                 Some(path) => read_profile(&path)?,
@@ -1014,7 +1068,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_takes_exactly_the_options_of_plan_plus_wait_and_output() {
+    fn a_project_name_is_a_plain_directory_name() {
+        for (url, want) in [
+            ("https://github.com/BurntSushi/ripgrep.git", "ripgrep"),
+            ("https://example.invalid/a/b/", "b"),
+            ("git@example.invalid:x.git", "x"),
+            ("https://example.invalid/..", "build"),
+            ("https://example.invalid/.git", "build"),
+            ("https://example.invalid/-rf\u{1b}[2J", "rf2J"),
+            ("", "build"),
+        ] {
+            assert_eq!(project_name(url), want, "{url}");
+        }
+    }
+
+    #[test]
+    fn build_takes_exactly_the_options_of_plan_plus_what_to_do_afterwards() {
         let ids = |name: &str| {
             let root = Cli::command();
             let c = root.find_subcommand(name).unwrap();
@@ -1023,7 +1092,7 @@ mod tests {
             v
         };
         let mut want = ids("plan");
-        want.extend(["output".to_string(), "wait".to_string()]);
+        want.extend(["log", "output", "wait"].map(str::to_string));
         want.sort();
         assert_eq!(ids("build"), want);
     }
