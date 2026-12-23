@@ -39,16 +39,32 @@ pub const RULE_FILES: &[(&str, &str)] = &[
         include_str!("../../swarog/rules/crypto.automagicon"),
     ),
     (
+        "float512.automagicon",
+        include_str!("../../swarog/rules/float512.automagicon"),
+    ),
+    (
         "fma.automagicon",
         include_str!("../../swarog/rules/fma.automagicon"),
+    ),
+    (
+        "intext.automagicon",
+        include_str!("../../swarog/rules/intext.automagicon"),
     ),
     (
         "sse.automagicon",
         include_str!("../../swarog/rules/sse.automagicon"),
     ),
     (
+        "sse3avx.automagicon",
+        include_str!("../../swarog/rules/sse3avx.automagicon"),
+    ),
+    (
         "system.automagicon",
         include_str!("../../swarog/rules/system.automagicon"),
+    ),
+    (
+        "wide512.automagicon",
+        include_str!("../../swarog/rules/wide512.automagicon"),
     ),
 ];
 
@@ -264,7 +280,8 @@ mod tests {
         assert_eq!(c(&["rdrnd"]).class, Class::Lowerable);
         assert_eq!(c(&["rdseed"]).class, Class::OptIn);
         assert_eq!(c(&["rtm"]).class, Class::OptIn);
-        assert_eq!(c(&["avx512bw", "avx512vl"]).class, Class::NoLowering);
+        assert_eq!(c(&["avx512bf16", "avx512vl"]).class, Class::NoLowering);
+        assert_eq!(c(&["avx512bw", "avx512vl"]).class, Class::Lowerable);
         // vpternlog and psraiq of AVX512F+VL are lowered, the rest is not: no verdict.
         let vl = c(&["avx512f", "avx512vl"]);
         assert_eq!(vl.class, Class::Unknown);

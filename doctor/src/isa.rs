@@ -153,6 +153,32 @@ pub struct Missing {
     pub llvm: Option<&'static str>,
 }
 
+/// The probe flag of what every x86-64 CPU has and a 32-bit one may lack.
+fn flag_of_32_bit(f: C) -> Option<&'static str> {
+    Some(match f {
+        C::CMOV => "cmov",
+        C::MMX => "mmx",
+        C::SSE => "sse",
+        C::SSE2 => "sse2",
+        C::CLFSH => "clflush",
+        _ => return None,
+    })
+}
+
+/// A baseline feature (`Need::Baseline`) that this instruction still needs from this target: part of the
+/// 64-bit baseline in 32-bit code, for a target given by a full flag list (it has `fpu`; the lists of named
+/// CPUs leave the baseline out); or a shadow-stack write, which is no hint.
+fn beyond_baseline(ins: &Instruction, f: C, flags: &[String]) -> bool {
+    let has = |n: &str| flags.iter().any(|x| x == n);
+    if f == C::CET_SS {
+        use Mnemonic::*;
+        return matches!(ins.mnemonic(), Wrssd | Wrssq | Wrussd | Wrussq | Setssbsy | Clrssbsy)
+            && !has("user_shstk")
+            && !has("shstk");
+    }
+    ins.code_size() == CodeSize::Code32 && has("fpu") && flag_of_32_bit(f).is_some_and(|n| !has(n))
+}
+
 /// The CPUID features of `ins` the target (its probe flags) lacks, in iced's
 /// order. Empty when the target can execute it.
 pub fn missing(ins: &Instruction, flags: &[String]) -> Vec<Missing> {
@@ -160,6 +186,11 @@ pub fn missing(ins: &Instruction, flags: &[String]) -> Vec<Missing> {
     let mut out = Vec::new();
     for f in ins.cpuid_features() {
         match need(*f) {
+            Need::Baseline if beyond_baseline(ins, *f, flags) => out.push(Missing {
+                feature: *f,
+                name: display_name(*f),
+                llvm: None,
+            }),
             Need::Baseline => {}
             Need::Feature { probe, .. } if has(probe) => {}
             Need::Feature { llvm, .. } => out.push(Missing {
@@ -320,6 +351,26 @@ mod tests {
 
     fn decode(b: &[u8]) -> Instruction {
         Decoder::new(64, b, DecoderOptions::NONE).decode()
+    }
+
+    #[test]
+    fn the_baseline_is_that_of_the_target() {
+        let list = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let in32 = |b: &[u8]| Decoder::new(32, b, DecoderOptions::NONE).decode();
+        let names = |i: &Instruction, f: &[String]| missing(i, f).into_iter().map(|m| m.name).collect::<Vec<_>>();
+        let addpd = [0x66, 0x0f, 0x58, 0xc1];
+        let p3 = list("fpu mmx sse cmov cx8 fxsr");
+        assert_eq!(names(&in32(&addpd), &p3), ["sse2"]);
+        assert!(names(&in32(&addpd), &list("fpu mmx sse sse2 cmov")).is_empty());
+        // 64-bit code, a partial list and a named CPU: SSE2 is there
+        assert!(names(&decode(&addpd), &p3).is_empty());
+        assert!(names(&in32(&addpd), &list("sse")).is_empty());
+        assert!(names(&in32(&addpd), &cpu_flags("core2").unwrap()).is_empty());
+        // endbr64 and rdsspq are hints; wrssq is not
+        assert!(names(&decode(&[0xf3, 0x0f, 0x1e, 0xfa]), &p3).is_empty());
+        assert!(names(&decode(&[0xf3, 0x48, 0x0f, 0x1e, 0xc8]), &p3).is_empty());
+        assert_eq!(names(&decode(&[0x48, 0x0f, 0x38, 0xf6, 0x07]), &p3), ["cet_ss"]);
+        assert!(names(&decode(&[0x48, 0x0f, 0x38, 0xf6, 0x07]), &list("fpu user_shstk")).is_empty());
     }
 
     #[test]

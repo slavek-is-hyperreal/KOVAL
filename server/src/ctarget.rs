@@ -211,7 +211,15 @@ fn check_machine(target: &CTarget, name: &str, data: &[u8]) -> Result<(), String
 
 /// Records version `v` (`GLIBC_2.34`) and refuses one above the ceiling.
 fn note(target: &CTarget, file: &str, v: &str, needs: &mut Requirements) -> Result<(), String> {
-    let Some((space, number)) = v.split_once('_') else { return Ok(()) };
+    let Some((space, mut number)) = v.split_once('_') else { return Ok(()) };
+    // A feature of the dynamic loader, named without a number: the release that brought it. One that is not
+    // known here is newer than this table and so newer than any ceiling.
+    if space == "GLIBC" && number.starts_with("ABI_") {
+        number = match number {
+            "ABI_DT_RELR" => "2.36",
+            _ => "9999",
+        };
+    }
     let slot = match space {
         "GLIBC" => &mut needs.glibc_required,
         "GLIBCXX" => &mut needs.glibcxx_required,
@@ -241,23 +249,60 @@ const SHT_GNU_VERNEED: u32 = 0x6fff_fffe;
 /// More than any real file has.
 const MAX_VERSIONS: usize = 4096;
 
-/// The version names in `.gnu.version_r` of an ELF file (none for another file).
+/// Where the dynamic loader finds the needed versions: file offsets of the table and of its strings, from the
+/// dynamic segment. The section headers say the same, but nothing needs them to run a program.
+fn verneed_of_the_loader(e: &swarog_doctor::elf::Elf, bytes: &[u8]) -> Result<Option<(usize, usize)>, String> {
+    use swarog_doctor::elf::PT_DYNAMIC;
+    const DT_NULL: u64 = 0;
+    const DT_STRTAB: u64 = 5;
+    const DT_VERNEED: u64 = 0x6fff_fffe;
+    let Some(seg) = e.segments.iter().find(|s| s.typ == PT_DYNAMIC) else { return Ok(None) };
+    let word = if e.bitness == 64 { 8 } else { 4 };
+    let at = |o: usize| {
+        let b = bytes.get(o..o.checked_add(word)?)?;
+        Some(b.iter().rev().fold(0u64, |v, x| v << 8 | u64::from(*x)))
+    };
+    let bad = || "a malformed dynamic segment".to_string();
+    let mut o = e.vaddr_to_off(seg.vaddr).ok_or_else(bad)?;
+    let (mut table, mut strings) = (None, None);
+    loop {
+        let (tag, value) = (at(o).ok_or_else(bad)?, at(o + word).ok_or_else(bad)?);
+        match tag {
+            DT_NULL => break,
+            DT_STRTAB => strings = Some(value),
+            DT_VERNEED => table = Some(value),
+            _ => {}
+        }
+        o += 2 * word;
+    }
+    let Some(table) = table else { return Ok(None) };
+    let off = |v: u64| e.vaddr_to_off(v).ok_or_else(bad);
+    Ok(Some((off(table)?, off(strings.ok_or_else(bad)?)?)))
+}
+
+/// The versions of other libraries an ELF file needs (none for another file).
 pub fn needed_versions(bytes: &[u8]) -> Result<Vec<String>, String> {
     let Some(e) = swarog_doctor::elf::Elf::parse(bytes) else { return Ok(Vec::new()) };
     let bad = || "a malformed version table".to_string();
     let u16at = |o: usize| bytes.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32at = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let mut out = Vec::new();
+    let mut tables: Vec<(usize, usize)> = verneed_of_the_loader(&e, bytes)?.into_iter().collect();
     for s in e.sections.iter().filter(|s| s.typ == SHT_GNU_VERNEED) {
-        let strings = e.sections.get(s.link as usize).ok_or_else(bad)?;
-        let mut need = s.off;
+        let table = (s.off, e.sections.get(s.link as usize).ok_or_else(bad)?.off);
+        if !tables.contains(&table) {
+            tables.push(table);
+        }
+    }
+    for (table, strings) in tables {
+        let mut need = table;
         let mut left = MAX_VERSIONS;
         loop {
             let count = u16at(need + 2).ok_or_else(bad)?;
             let mut aux = need + u32at(need + 8).ok_or_else(bad)? as usize;
             for _ in 0..count {
                 left = left.checked_sub(1).ok_or_else(bad)?;
-                let at = strings.off + u32at(aux + 8).ok_or_else(bad)? as usize;
+                let at = strings + u32at(aux + 8).ok_or_else(bad)? as usize;
                 let rest = bytes.get(at..).ok_or_else(bad)?;
                 let end = rest.iter().take(256).position(|c| *c == 0).ok_or_else(bad)?;
                 out.push(String::from_utf8_lossy(&rest[..end]).into_owned());
@@ -355,6 +400,7 @@ mod tests {
             note(t, "f", v, &mut n).unwrap();
         }
         assert_eq!(n.glibc_required.as_deref(), Some("2.36"));
+        assert!(note(t, "f", "GLIBC_ABI_SOMETHING_NEW", &mut n).is_err());
     }
 
     /// The test program itself is 64-bit and needs glibc versions.

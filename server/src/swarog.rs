@@ -618,7 +618,7 @@ pub fn plan(
 
 /// The ISA feature table is shared with `swarog doctor` (crate
 /// `swarog-doctor`), so the scan and the doctor agree on what a target lacks.
-use swarog_doctor::isa::feature_flags;
+use swarog_doctor::isa;
 
 /// One instruction the target cannot execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -720,14 +720,8 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
             return;
         }
         r.instructions += 1;
-        let mut missing: Vec<String> = Vec::new();
-        for f in ins.cpuid_features() {
-            match feature_flags(*f) {
-                None => {}
-                Some(names) if !names.is_empty() && has(names) => {}
-                Some(_) => missing.push(format!("{:?}", f).to_ascii_lowercase()),
-            }
-        }
+        let lacks = isa::missing(ins, profile_flags);
+        let missing: Vec<String> = lacks.iter().map(|m| m.name.clone()).collect();
         if missing.is_empty() {
             return;
         }
@@ -735,12 +729,9 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
             r.tzcnt_on_non_bmi += 1;
             return;
         }
-        if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] {
-            use swarog_doctor::isa;
-            if isa::is_prefetchw_hint(ins, &isa::missing(ins, profile_flags), profile_flags) {
-                r.prefetchw_as_hint += 1;
-                return;
-            }
+        if isa::is_prefetchw_hint(ins, &lacks, profile_flags) {
+            r.prefetchw_as_hint += 1;
+            return;
         }
         r.outside += 1;
         text.clear();
