@@ -2,6 +2,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
 use koval_core::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_core::oidc::{self, OidcSettings};
+use koval_core::text::one_line;
 use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 use koval_core::{ApiClient, Config};
 use std::io::IsTerminal;
@@ -215,6 +216,9 @@ enum JobSubcommands {
         /// Stream the log live (Server-Sent Events) until the job ends
         #[arg(long, short = 'f')]
         follow: bool,
+        /// Write the log bytes as the build produced them, control characters included
+        #[arg(long)]
+        raw: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
@@ -477,7 +481,22 @@ fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
 /// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
 /// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
 /// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
-fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, KovalError> {
+fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
+    let status = follow_log(api, r, job, raw)?;
+    final_status(job, &status)
+}
+
+/// Writes to stdout past the renderer, which would remove escape sequences.
+fn write_raw(text: &str) -> Result<(), KovalError> {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    out.write_all(text.as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot write the log: {e}")))
+}
+
+/// Streams the log until the job ends and returns its final status.
+fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<String, KovalError> {
     let silence = Duration::from_secs(60);
     let mut last: Option<String> = None;
     let mut failures = 0;
@@ -509,7 +528,11 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
             match ev.name.as_str() {
                 "log" => {
                     let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                    r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                    if raw && !r.mode.json {
+                        write_raw(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+                    } else {
+                        r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                    }
                 }
                 "gap" => {
                     let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
@@ -523,7 +546,7 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
                     let o = Output::JobEvent { job: job.to_string(), status: text("status"), position: None };
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
-                "end" => return final_status(job, &text("status")),
+                "end" => return Ok(text("status")),
                 _ => {}
             }
         }
@@ -562,12 +585,12 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
             .with_hint("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."));
     }
     // Show where the user is about to authenticate before anything is sent.
-    eprintln!("Identity provider: {} (from {})", settings.issuer, resolved.source.label());
+    eprintln!("Identity provider: {} (from {})", one_line(&settings.issuer), resolved.source.label());
     let http = oidc::http_client()?;
     let auth = oidc::start_device_authorization(&http, &settings)?;
     match &auth.verification_uri_complete {
-        Some(u) => eprintln!("To sign in, open:\n  {u}\nand confirm the code {}.", auth.user_code),
-        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", auth.verification_uri, auth.user_code),
+        Some(u) => eprintln!("To sign in, open:\n  {}\nand confirm the code {}.", one_line(u), one_line(&auth.user_code)),
+        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", one_line(&auth.verification_uri), one_line(&auth.user_code)),
     }
     eprintln!("Waiting for approval (the code expires in {} s)...", auth.expires_in);
     let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
@@ -677,8 +700,15 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
                 }
-                JobSubcommands::Log { job_id, follow: false } => Output::JobLog { text: api.job_log(&job_id)?, job: job_id },
-                JobSubcommands::Log { job_id, follow: true } => job_log_follow(&api, r, &job_id)?,
+                JobSubcommands::Log { job_id, follow: false, raw } => {
+                    let text = api.job_log(&job_id)?;
+                    if raw && !r.mode.json {
+                        write_raw(&text)?;
+                        return Ok(None);
+                    }
+                    Output::JobLog { text, job: job_id }
+                }
+                JobSubcommands::Log { job_id, follow: true, raw } => job_log_follow(&api, r, &job_id, raw)?,
             }
         }
         Commands::Webhook(w) => {

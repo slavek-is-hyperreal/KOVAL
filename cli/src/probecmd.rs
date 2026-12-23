@@ -40,7 +40,7 @@ fn value(v: Option<f64>, unit: &str) -> String {
 /// Every member the JSON document has and a person can use; the CPU flags only as a count.
 pub fn human(p: &HardwareProfile) -> String {
     let mut out = String::new();
-    let mut line = |label: &str, text: String| out.push_str(&format!("{label:<13}{}\n", crate::render::printable(&text)));
+    let mut line = |label: &str, text: String| out.push_str(&format!("{label:<13}{}\n", koval_core::text::one_line(&text)));
     let c = &p.cpu;
     let report = p.probe.as_ref();
     if let Some(model) = report.and_then(|r| r.cpu_model.clone()) {

@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod issuer;
 pub mod oidc;
+pub mod text;
 pub mod token;
 pub mod verify;
 
