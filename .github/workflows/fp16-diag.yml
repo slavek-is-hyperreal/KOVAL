@@ -7,7 +7,7 @@ permissions:
 jobs:
   look:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -19,6 +19,12 @@ jobs:
       - run: |
           grep -m1 'model name' /proc/cpuinfo; grep -m1 microcode /proc/cpuinfo
           grep -qw avx512_fp16 /proc/cpuinfo || { echo "no AVX512-FP16 here"; exit 0; }
-          grep -m1 flags /proc/cpuinfo | tr " " "\n" | grep -E "amx|fp16" | tr "\n" " "; echo
-          gcc-14 -O1 -mavx512fp16 -mavx512vl -mfma swarog/test/fp16_fma_nan.c -o n && ./n | sed 's/^/HW /'
-          grep -m1 microcode /proc/cpuinfo; grep -m1 -E 'stepping' /proc/cpuinfo; grep -m1 -E '^model\s' /proc/cpuinfo
+          which clang-18 || { sudo apt-get update -q; sudo apt-get install -yq clang-18; }
+          cd xeon; r=0
+          while read -r n f x; do
+            clang-18 -O2 -mavx512fp16 -mavx512vl -mavx512bw -mavx512dq $x -w "$f" -o "./$n.bin" -lm
+            timeout 60 "./$n.bin" > "$n.hw" || echo "$n rc=$?"
+            if cmp -s "$n.hw" "sde/$n.txt"; then echo "SAME $n $(wc -l < "$n.hw") lines"
+            else echo "DIFF $n: $(diff "$n.hw" "sde/$n.txt" | grep -c '^<') of $(wc -l < "$n.hw") lines"; diff "$n.hw" "sde/$n.txt" | head -60; fi
+          done < list
+          grep -m1 -E 'stepping' /proc/cpuinfo; grep -m1 -E '^model\s' /proc/cpuinfo

@@ -1,0 +1,12 @@
+a_base fp16a_base.c
+a_arith fp16a_arith.c
+a_fma fp16a_fma.c
+a_special fp16a_special.c
+a_rcp fp16a_rcp.c
+a_imm fp16a_imm.c
+a_const fp16a_const.c
+b_cvtint fp16b_cvtint.c
+b_cvtint64 fp16b_cvtint.c -DSCALAR64
+b_cvtfp fp16b_cvtfp.c
+b_cmp fp16b_cmp.c
+b_complex fp16b_complex.c
