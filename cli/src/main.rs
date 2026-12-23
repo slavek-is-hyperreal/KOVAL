@@ -8,6 +8,9 @@ use koval_core::{ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
+mod archive;
+mod download;
+mod interrupt;
 mod meta;
 mod mode;
 mod probecmd;
@@ -44,51 +47,19 @@ enum Commands {
     Webhook(WebhookArgs),
     /// Profile-Guided Optimization (PGO) operations
     Pgo(PgoArgs),
-    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
-    Plan {
-        /// Project git URL
-        project: String,
-        /// Git reference (branch, tag, or commit SHA)
-        #[arg(long = "ref", alias = "git-ref", default_value = "main")]
-        git_ref: String,
-        /// Hardware profile of the target machine (JSON written by koval-probe). Without it the plan is for a machine with no known CPU features
-        #[arg(long, value_name = "FILE")]
-        profile: Option<String>,
-        /// Compilation target triple. Default: the build host's; C/C++ builds take
-        /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
+    /// Build a project for a machine. Without --profile the machine is this one, measured now
+    Build {
+        #[command(flatten)]
+        request: RequestArgs,
+        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
         #[arg(long)]
-        target: Option<String>,
-        /// Build only this binary
-        #[arg(long)]
-        binary: Option<String>,
-        /// Build only this package
-        #[arg(long)]
-        package: Option<String>,
-        /// Extra CMake cache definition -DNAME=VALUE (repeatable)
-        #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
-        cmake_args: Vec<String>,
-        /// Argument of ./configure, such as --enable-avx (repeatable)
-        #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
-        configure_args: Vec<String>,
-        /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
-        #[arg(long = "make-arg", value_name = "VAR=VALUE")]
-        make_args: Vec<String>,
-        /// Fetch git submodules, or not (default: what koval.toml says)
-        #[arg(long)]
-        submodules: Option<bool>,
-        /// Return these binaries (repeatable; not with --binary)
-        #[arg(long = "bin", value_name = "NAME")]
-        binaries: Vec<String>,
-        /// Always build with SWARog ("true") or rebuild when needed ("auto")
-        #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
-        swarog: Option<String>,
-        /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
-        #[arg(long = "swarog-allow", value_name = "KEY")]
-        swarog_allow: Vec<String>,
-        /// Plan the instrumented build of PGO
-        #[arg(long)]
-        pgo_instrument: bool,
+        wait: bool,
+        /// Download the result into this directory when the build is done (implies --wait)
+        #[arg(long, value_name = "DIR")]
+        output: Option<String>,
     },
+    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
+    Plan(RequestArgs),
     /// Hardware profile of this machine (measured now), or of a saved profile file
     Probe {
         /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
@@ -147,6 +118,75 @@ enum Commands {
     Logout,
     /// Print CLI and output-contract versions
     Version,
+}
+
+/// The options that make a build request: the same for `build` and `plan`.
+#[derive(Args, Debug)]
+struct RequestArgs {
+    /// Project git URL
+    project: String,
+    /// Git reference (branch, tag, or commit SHA)
+    #[arg(long = "ref", alias = "git-ref", default_value = "main")]
+    git_ref: String,
+    /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it `build` measures this machine and `plan` assumes a machine with no known CPU features
+    #[arg(long, value_name = "FILE")]
+    profile: Option<String>,
+    /// Compilation target triple. Default: the build host's; C/C++ builds take
+    /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
+    #[arg(long)]
+    target: Option<String>,
+    /// Build only this binary
+    #[arg(long)]
+    binary: Option<String>,
+    /// Build only this package
+    #[arg(long)]
+    package: Option<String>,
+    /// Extra CMake cache definition -DNAME=VALUE (repeatable)
+    #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
+    cmake_args: Vec<String>,
+    /// Argument of ./configure, such as --enable-avx (repeatable)
+    #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
+    configure_args: Vec<String>,
+    /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
+    #[arg(long = "make-arg", value_name = "VAR=VALUE")]
+    make_args: Vec<String>,
+    /// Fetch git submodules, or not (default: what koval.toml says)
+    #[arg(long)]
+    submodules: Option<bool>,
+    /// Return these binaries (repeatable; not with --binary)
+    #[arg(long = "bin", value_name = "NAME")]
+    binaries: Vec<String>,
+    /// Always build with SWARog ("true") or rebuild when needed ("auto")
+    #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
+    swarog: Option<String>,
+    /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
+    #[arg(long = "swarog-allow", value_name = "KEY")]
+    swarog_allow: Vec<String>,
+    /// The instrumented build of PGO
+    #[arg(long)]
+    pgo_instrument: bool,
+}
+
+impl RequestArgs {
+    fn into_request(self, hardware: schema::HardwareProfile) -> schema::JobRequest {
+        schema::JobRequest {
+            hardware,
+            project: self.project,
+            git_ref: self.git_ref,
+            binary: self.binary,
+            package: self.package,
+            target: self.target,
+            pgo_phase: self.pgo_instrument.then(|| "instrument".to_string()),
+            cmake_args: (!self.cmake_args.is_empty()).then_some(self.cmake_args),
+            options: schema::BuildOptions {
+                configure_args: self.configure_args,
+                make_args: self.make_args,
+                submodules: self.submodules,
+                binaries: self.binaries,
+                swarog: swarog_request(self.swarog, self.swarog_allow),
+            },
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -219,6 +259,19 @@ enum JobSubcommands {
         /// Write the log bytes as the build produced them, control characters included
         #[arg(long)]
         raw: bool,
+    },
+    /// Download the result of a finished job as <DIR>/<job_id>.tar.gz, checking its SHA-256
+    Download {
+        job_id: String,
+        /// Directory to write into (made if missing)
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        output: String,
+        /// Also unpack the archive into <DIR>/<job_id>/
+        #[arg(long)]
+        extract: bool,
+        /// Replace the file and the unpacked directory if they exist
+        #[arg(long)]
+        force: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
@@ -559,6 +612,62 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
     }
 }
 
+/// A job id as a path and URL segment.
+fn check_job_id(id: &str) -> Result<(), KovalError> {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        Ok(())
+    } else {
+        Err(KovalError::new(ErrorCode::UsageGeneric, format!("'{id}' is not a job id")))
+    }
+}
+
+/// `koval build`: submit (never retried), and with `--wait` or `--output`
+/// follow the job to its end.
+fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, wait: bool, output: Option<String>) -> Result<Output, KovalError> {
+    let saved = args.profile.as_deref().map(read_profile).transpose()?;
+    let api = client(config, tokens)?;
+    // A directory that cannot be made must not cost a build.
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot use the output directory '{dir}': {e}")))?;
+    }
+    let hardware = match saved {
+        Some(p) => p,
+        None => {
+            if !r.mode.json {
+                eprintln!("Measuring this machine (for another machine use --profile)...");
+            }
+            probecmd::measure("quick", None, r.mode.progress)?
+        }
+    };
+    let req = args.into_request(hardware);
+    let job = api.submit_job(&req)?.id;
+    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("the server answered with a bad job id: {}", e.message)))?;
+    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
+    if !wait && output.is_none() {
+        return Ok(submitted);
+    }
+    if r.mode.json {
+        r.emit(&submitted);
+    } else {
+        eprintln!("Build queued: job {job}");
+    }
+    interrupt::watch(r.mode, interrupt::waiting(&job));
+    match follow_log(&api, r, &job, false) {
+        Ok(_) => {}
+        // The stream is a convenience: the status still tells how it ends.
+        Err(e) if e.exit().retryable() => {
+            if !r.mode.json {
+                eprintln!("The live log is not available ({}); waiting for the status.", one_line(&e.message));
+            }
+        }
+        Err(e) => return Err(e),
+    }
+    let result = job_wait(&api, r, &job, u64::MAX, 4)?;
+    let Some(dir) = output else { return Ok(result) };
+    r.emit(&result);
+    download::run(r, &api, &job, &dir, false, false)
+}
+
 /// `koval login`. Human mode runs the device flow and prints the URL and code
 /// on stderr. Agent mode (`--json`, `--no-input`) never waits for a person: it
 /// succeeds only through a non-interactive source (service account).
@@ -695,7 +804,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     let status = api.job_status(&job_id)?;
                     Output::JobStatus { job: job_id, status }
                 }
-                JobSubcommands::Wait { job_id, timeout, interval } => job_wait(&api, r, &job_id, timeout, interval)?,
+                JobSubcommands::Wait { job_id, timeout, interval } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_wait(&api, r, &job_id, timeout, interval)?
+                }
+                JobSubcommands::Download { job_id, output, extract, force } => download::run(r, &api, &job_id, &output, extract, force)?,
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
@@ -708,7 +821,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     }
                     Output::JobLog { text, job: job_id }
                 }
-                JobSubcommands::Log { job_id, follow: true, raw } => job_log_follow(&api, r, &job_id, raw)?,
+                JobSubcommands::Log { job_id, follow: true, raw } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_log_follow(&api, r, &job_id, raw)?
+                }
             }
         }
         Commands::Webhook(w) => {
@@ -752,22 +868,13 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, swarog, swarog_allow, pgo_instrument } => {
+        Commands::Plan(args) => {
+            let profile = args.profile.clone();
             let hardware = match &profile {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
             };
-            let req = schema::JobRequest {
-                hardware,
-                project,
-                git_ref,
-                binary,
-                package,
-                target,
-                pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
-                cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
-                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: swarog_request(swarog, swarog_allow) },
-            };
+            let req = args.into_request(hardware);
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(|e| {
                 if e.http_status == Some(404) {
@@ -777,10 +884,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             })?;
             if profile.is_none() {
-                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ".to_string());
+                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
             }
             Output::Plan(Box::new(plan))
         }
+        Commands::Build { request, wait, output } => build(&config, &tokens, r, request, wait, output)?,
         Commands::Probe { level, read, cache, save } => {
             let profile = match read {
                 Some(path) => read_profile(&path)?,
@@ -840,5 +948,25 @@ fn main() {
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_takes_exactly_the_options_of_plan_plus_wait_and_output() {
+        let ids = |name: &str| {
+            let root = Cli::command();
+            let c = root.find_subcommand(name).unwrap();
+            let mut v: Vec<String> = c.get_arguments().map(|a| a.get_id().to_string()).collect();
+            v.sort();
+            v
+        };
+        let mut want = ids("plan");
+        want.extend(["output".to_string(), "wait".to_string()]);
+        want.sort();
+        assert_eq!(ids("build"), want);
     }
 }

@@ -24,6 +24,8 @@ pub enum Output {
     JobEvent { job: String, status: String, position: Option<usize> },
     JobResult { job: String, status: JobStatusView },
     JobCancel { job: String, status: String },
+    BuildSubmitted { job: String, project: String, git_ref: String },
+    Downloaded(crate::download::Downloaded),
     JobLog { job: String, text: String },
     LogLines { job: String, seq: u64, first: u64, lines: Vec<String> },
     LogGap { job: String, from: u64, to: u64 },
@@ -163,6 +165,8 @@ impl Output {
             Output::JobEvent { .. } => "status",
             Output::JobResult { .. } => "result",
             Output::JobCancel { .. } => "job_cancel",
+            Output::BuildSubmitted { .. } => "build_submitted",
+            Output::Downloaded(_) => "downloaded",
             Output::JobLog { .. } => "job_log",
             Output::LogLines { .. } => "log",
             Output::LogGap { .. } => "gap",
@@ -197,6 +201,8 @@ impl Output {
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
             Output::JobCancel { job, status } => json!({ "job": job, "status": status }),
+            Output::BuildSubmitted { job, project, git_ref } => json!({ "job": job, "project": project, "git_ref": git_ref }),
+            Output::Downloaded(d) => serde_json::to_value(d).unwrap_or_else(|_| json!({})),
             Output::JobLog { job, text } => json!({ "job": job, "lines": text.lines().collect::<Vec<_>>() }),
             Output::LogLines { job, seq, first, lines } => json!({ "job": job, "seq": seq, "first": first, "lines": lines }),
             Output::LogGap { job, from, to } => json!({ "job": job, "from": from, "to": to }),
@@ -287,6 +293,15 @@ impl Output {
             },
             Output::JobCancel { job, status } if status == "cancelling" => format!("Job {job}: cancel requested; it is being stopped and will end {}.\n", p.status("cancelled"), job = one_line(job)),
             Output::JobCancel { job, .. } => format!("Job {}: {}.\n", one_line(job), p.status("cancelled")),
+            Output::BuildSubmitted { job, project, git_ref } => {
+                let job = one_line(job);
+                format!(
+                    "Build queued: job {job}\n  Project: {} @ {}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n",
+                    one_line(project),
+                    one_line(git_ref)
+                )
+            }
+            Output::Downloaded(d) => d.human(p),
             Output::JobLog { text, .. } if text.is_empty() || text.ends_with('\n') => plain(text),
             Output::JobLog { text, .. } => format!("{}\n", plain(text)),
             Output::LogLines { lines, .. } => lines.iter().map(|l| format!("{}\n", plain(l))).collect(),
@@ -353,6 +368,54 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
     }
     if let Some(x) = &s.artifact_sha256 {
         out += &format!("  SHA-256:   {}\n", one_line(x));
+    }
+    if let Some(m) = &s.build_metadata {
+        out += &metadata_human(m, p);
+    }
+    out
+}
+
+/// The server's `build_metadata` in a few lines. Every member is optional;
+/// the reports written inside the build (`guest_report`) are not shown, as
+/// the server marks them untrusted. `--json` carries the whole document.
+fn metadata_human(m: &Value, p: Painter) -> String {
+    let mut out = String::new();
+    let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<11}{}\n", one_line(&text)));
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+    let texts = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    let mut warnings = Vec::new();
+    let sw = &m["swarog"];
+    if let Some(applied) = sw["applied"].as_bool() {
+        line("SWARog:", format!("{} - {}", if applied { "applied" } else { "not applied" }, sw["decision"].as_str().unwrap_or("no reason given")));
+    }
+    if let Some(scan) = sw["scan"].as_array().filter(|s| !s.is_empty()) {
+        let outside: u64 = scan.iter().filter_map(|f| f["outside"].as_u64()).sum();
+        let mut text = format!("{} file(s), {outside} instruction(s) outside the target CPU", scan.len());
+        for (member, what) in [("guarded", "behind a CPUID test"), ("unproven", "not proven guarded")] {
+            if count(&sw[member]) > 0 {
+                text += &format!(", {} file(s) with some {what}", count(&sw[member]));
+            }
+        }
+        line("Scan:", text);
+    }
+    for e in sw["exceptions"].as_array().into_iter().flatten() {
+        let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
+        line("Exception:", format!("{} until {}: {}", t("file"), t("until"), t("reason")));
+    }
+    warnings.extend(texts(&sw["warnings"]));
+    let tt = &m["time_travel"];
+    if let Some(verdict) = tt["verdict"].as_str() {
+        line("Time test:", format!("{verdict} (real time and {} other instant(s))", count(&tt["instants"])));
+        warnings.extend(texts(&tt["warnings"]));
+    }
+    if count(&m["source"]["submodules"]) > 0 {
+        line("Submodules:", format!("{}", count(&m["source"]["submodules"])));
+    }
+    if let Some(v) = m["c_target"]["glibc_required"].as_str() {
+        line("Needs:", format!("glibc {v} or newer"));
+    }
+    for w in warnings {
+        out.push_str(&format!("  {} {}\n", p.yellow("warning:"), one_line(&w)));
     }
     out
 }

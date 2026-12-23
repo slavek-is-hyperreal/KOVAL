@@ -973,10 +973,12 @@ dependencies = [
  "indicatif",
  "koval-core",
  "koval-provenance",
+ "libc",
  "probe",
  "schema",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

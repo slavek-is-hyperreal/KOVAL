@@ -12,7 +12,7 @@ pub mod text;
 pub mod token;
 pub mod verify;
 
-pub use client::{ApiClient, CancelAnswer, JobStatusView, LogStream, SseEvent};
+pub use client::{ApiClient, ArtifactStream, CancelAnswer, JobStatusView, LogStream, SseEvent};
 pub use config::Config;
 pub use error::{ErrorCode, ExitCode, KovalError};
 pub use token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};

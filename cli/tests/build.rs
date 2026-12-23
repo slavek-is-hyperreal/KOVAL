@@ -1,0 +1,442 @@
+//! `koval build` and `koval job download` against a mock server.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+struct Reply {
+    status: &'static str,
+    content_type: &'static str,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    /// `Content-Length` to claim, when not the body's (a broken transfer).
+    claimed: Option<usize>,
+    /// Keep the connection open after the body.
+    hang: bool,
+}
+
+fn reply(status: &'static str, body: impl Into<Vec<u8>>) -> Reply {
+    Reply { status, content_type: "application/json", headers: vec![], body: body.into(), claimed: None, hang: false }
+}
+
+fn ok(body: impl Into<Vec<u8>>) -> Reply {
+    reply("200 OK", body)
+}
+
+fn not_found() -> Reply {
+    reply("404 Not Found", r#"{"schema":1,"code":"KV-N0001","message":"Job not found"}"#)
+}
+
+type Requests = Arc<Mutex<Vec<String>>>;
+
+/// Answers by "METHOD /path"; anything else is 404. Records whole requests.
+fn server(routes: Vec<(&'static str, Reply)>) -> (String, Requests) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Requests = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (routes, log) = (routes.clone(), log.clone());
+            std::thread::spawn(move || serve(stream, &routes, &log));
+        }
+    });
+    (url, seen)
+}
+
+fn serve(mut stream: std::net::TcpStream, routes: &[(&str, Reply)], log: &Requests) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let (mut head, mut length) = (String::new(), 0);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return;
+        }
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap();
+        }
+        if line == "\r\n" {
+            break;
+        }
+        head.push_str(&line);
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let route = head.split(" HTTP/").next().unwrap_or("").to_string();
+    log.lock().unwrap().push(format!("{head}\r\n{}", String::from_utf8_lossy(&body)));
+    let r = routes.iter().find(|(k, _)| *k == route).map(|(_, r)| r.clone()).unwrap_or_else(not_found);
+    let mut out = format!("HTTP/1.1 {}\r\ncontent-type: {}\r\nconnection: close\r\n", r.status, r.content_type);
+    for (k, v) in &r.headers {
+        out += &format!("{k}: {v}\r\n");
+    }
+    // A stream that stays open has no length: the close would end it.
+    if !r.hang || r.claimed.is_some() {
+        out += &format!("content-length: {}\r\n", r.claimed.unwrap_or(r.body.len()));
+    }
+    out += "\r\n";
+    let _ = stream.write_all(out.as_bytes()).and_then(|()| stream.write_all(&r.body)).and_then(|()| stream.flush());
+    if r.hang {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+fn command(server: &str, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    c.args(args);
+    for k in ["KOVAL_OIDC_ISSUER", "KOVAL_OIDC_CLIENT_ID", "KOVAL_OIDC_CLIENT_SECRET_FILE", "KOVAL_OUTPUT", "NO_COLOR"] {
+        c.env_remove(k);
+    }
+    c.env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json").env("KOVAL_SERVER", server).env("KOVAL_TOKEN", "t");
+    c
+}
+
+fn koval(server: &str, args: &[&str]) -> Output {
+    command(server, args).output().expect("run koval")
+}
+
+fn docs(o: &Output) -> Vec<serde_json::Value> {
+    String::from_utf8_lossy(&o.stdout).lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not NDJSON: {e}: {l}"))).collect()
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+/// (exit, code of the last document)
+fn failure(o: &Output) -> (Option<i32>, String) {
+    let last = docs(o).pop().unwrap();
+    assert_eq!(last["type"], "error", "{last}");
+    (o.status.code(), last["code"].as_str().unwrap().to_string())
+}
+
+/// An empty directory of one test.
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("koval-build-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+fn profile(dir: &Path) -> String {
+    let p = dir.join("profile.json");
+    std::fs::write(&p, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+fn sha256(data: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut c = Command::new("gzip").arg("-c").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = c.stdin.take().unwrap();
+    let data = data.to_vec();
+    let writer = std::thread::spawn(move || input.write_all(&data).unwrap());
+    let out = c.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out.stdout
+}
+
+/// One tar entry with a header made by hand, so that hostile ones are possible.
+fn entry(name: &str, kind: u8, link: &str, data: &[u8]) -> Vec<u8> {
+    let mut h = [0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..108].copy_from_slice(b"0000644\0");
+    h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    h[156] = kind;
+    h[157..157 + link.len()].copy_from_slice(link.as_bytes());
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[148..156].fill(b' ');
+    let sum: u32 = h.iter().map(|b| u32::from(*b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut out = h.to_vec();
+    out.extend_from_slice(data);
+    out.resize(out.len().next_multiple_of(512), 0);
+    out
+}
+
+fn archive(entries: &[Vec<u8>]) -> Vec<u8> {
+    let mut tar = entries.concat();
+    tar.resize(tar.len() + 1024, 0);
+    gzip(&tar)
+}
+
+const DONE: &str = r#"{"status":"done","queued_at":"t0","started_at":"t1","finished_at":"t2","error_msg":null,"position":null,"job_type":"standard","build_metadata":{"schema":1,"swarog":{"applied":true,"decision":"the plain build used AVX2","scan":[{"file":"bin/app","outside":0}],"guarded":[],"unproven":[],"exceptions":[],"warnings":["slower memcpy"]},"time_travel":{"verdict":"pass","instants":[{}],"warnings":[]},"c_target":{"glibc_required":"2.36"}}}"#;
+
+fn status(state: &str) -> Reply {
+    ok(format!(r#"{{"status":"{state}","queued_at":"t0","started_at":null,"finished_at":null,"error_msg":"KV-B0002: the reason","position":null,"job_type":"standard"}}"#))
+}
+
+fn binary(data: &[u8]) -> Reply {
+    Reply { headers: vec![("x-sha256", sha256(data))], content_type: "application/octet-stream", ..ok(data) }
+}
+
+fn log_stream(end: &str) -> Reply {
+    let body = format!("event: log\nid: 1\ndata: {{\"seq\":1,\"first\":1,\"lines\":[\"compiling\"]}}\n\nevent: end\ndata: {{\"status\":\"{end}\"}}\n\n");
+    Reply { content_type: "text/event-stream", ..ok(body) }
+}
+
+#[test]
+fn build_submits_the_options_of_plan() {
+    let d = temp("submit");
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let p = profile(&d);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--ref", "v1", "--profile", &p, "--cmake-arg", "-DA=1", "--bin", "a", "--swarog", "auto", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let doc = docs(&o).remove(0);
+    assert_eq!((doc["type"].as_str(), doc["job"].as_str(), doc["git_ref"].as_str()), (Some("build_submitted"), Some("j1"), Some("v1")));
+    let sent = seen.lock().unwrap()[0].clone();
+    let body: schema::JobRequest = serde_json::from_str(sent.rsplit("\r\n").next().unwrap()).unwrap();
+    assert_eq!(body.git_ref, "v1");
+    assert_eq!(body.cmake_args, Some(vec!["-DA=1".to_string()]));
+    assert_eq!(body.options.binaries, vec!["a".to_string()]);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p]);
+    assert!(text(&o).contains("koval job download j1"), "{}", text(&o));
+}
+
+#[test]
+fn build_without_a_profile_sends_this_machine() {
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let sent = seen.lock().unwrap()[0].clone();
+    let body: schema::JobRequest = serde_json::from_str(sent.rsplit("\r\n").next().unwrap()).unwrap();
+    assert!(body.hardware.cpu.core_count > 0);
+}
+
+#[test]
+fn build_output_waits_and_downloads() {
+    let d = temp("output");
+    let data = archive(&[entry("app", b'0', "", b"program")]);
+    let routes = vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("done")),
+        ("GET /build/j1/status", ok(DONE)),
+        ("GET /build/j1/binary", binary(&data)),
+    ];
+    let (srv, _) = server(routes);
+    let p = profile(&d);
+    let out = d.join("out");
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let all = docs(&o);
+    let types: Vec<&str> = all.iter().map(|v| v["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["build_submitted", "log", "status", "result", "downloaded"]);
+    assert_eq!(all[3]["build_metadata"]["swarog"]["applied"], true);
+    assert_eq!((all[4]["checked"].as_bool(), all[4]["verify_command"].is_null()), (Some(true), true));
+    assert_eq!(files(&out), ["j1.tar.gz"]);
+    assert_eq!(std::fs::read(out.join("j1.tar.gz")).unwrap(), data);
+    // People see the log, the decision, the scan and the time test.
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p, "--wait"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    for want in ["compiling", "SWARog:    applied - the plain build used AVX2", "1 file(s), 0 instruction(s) outside", "Time test: pass", "glibc 2.36", "warning: slower memcpy"] {
+        assert!(text(&o).contains(want), "missing {want:?} in {}", text(&o));
+    }
+}
+
+#[test]
+fn a_failed_build_exits_1_with_its_reason() {
+    let d = temp("failed");
+    let (srv, _) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("failed")),
+        ("GET /build/j1/status", status("failed")),
+    ]);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &profile(&d), "--wait", "--json"]);
+    assert_eq!(failure(&o), (Some(1), "KV-B0001".to_string()));
+    assert!(docs(&o).pop().unwrap()["message"].as_str().unwrap().contains("the reason"));
+    let o = koval(&srv, &["job", "download", "j1", "--output", d.to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(1), "KV-B0001".to_string()));
+}
+
+#[test]
+fn only_a_finished_job_has_a_download() {
+    let d = temp("states");
+    let dir = d.to_str().unwrap();
+    let (srv, seen) = server(vec![("GET /build/j2/status", status("building")), ("GET /build/j3/status", status("cancelled"))]);
+    for (job, exit, code) in [("nope", 7, "KV-N0001"), ("j2", 13, "KV-N0002"), ("j3", 14, "KV-C0001"), ("../x", 2, "KV-U0001")] {
+        let o = koval(&srv, &["job", "download", job, "--output", dir, "--json"]);
+        assert_eq!(failure(&o), (Some(exit), code.to_string()), "{job}");
+    }
+    assert!(files(&d).is_empty());
+    assert!(!seen.lock().unwrap().iter().any(|r| r.contains("/binary")));
+}
+
+#[test]
+fn a_wrong_checksum_and_a_broken_transfer_leave_nothing() {
+    let d = temp("checksum");
+    let dir = d.to_str().unwrap();
+    let data = archive(&[entry("app", b'0', "", b"program")]);
+    let wrong = Reply { headers: vec![("x-sha256", "0".repeat(64))], ..ok(data.clone()) };
+    let short = Reply { claimed: Some(data.len() + 100), ..binary(&data) };
+    for (reply, exit, code) in [(wrong, 20, "KV-V0001"), (short, 10, "KV-I0002")] {
+        let (srv, _) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", reply)]);
+        let o = koval(&srv, &["job", "download", "j1", "--output", dir, "--json"]);
+        assert_eq!(failure(&o), (Some(exit), code.to_string()), "{}", text(&o));
+        assert!(files(&d).is_empty(), "{:?}", files(&d));
+    }
+}
+
+#[test]
+fn an_existing_file_needs_force_and_a_bundle_names_verify() {
+    let d = temp("force");
+    let dir = d.to_str().unwrap();
+    let data = archive(&[entry("app", b'0', "", b"program")]);
+    let bundle = {
+        use koval_provenance::bundle::{self, Bundle};
+        use koval_provenance::keys::{Algorithm, SecretKey, Signer};
+        use koval_provenance::merkle;
+        let key = SecretKey::generate(Algorithm::MlDsa87).unwrap();
+        let signers: [&dyn Signer; 1] = [&key];
+        let env = bundle::sign_statement(&Default::default(), &signers).unwrap();
+        let leaves = vec![merkle::leaf_hash(b"x")];
+        let cp = bundle::sign_checkpoint("urn:koval:builder:test", &leaves, &signers).unwrap();
+        serde_json::to_vec(&Bundle::new(env, bundle::log_proof(&leaves, 0, cp).unwrap())).unwrap()
+    };
+    let (srv, seen) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary(&data)), ("GET /build/j1/provenance", ok(bundle))]);
+    std::fs::write(d.join("j1.tar.gz"), b"mine").unwrap();
+    let o = koval(&srv, &["job", "download", "j1", "--output", dir, "--json"]);
+    assert_eq!(failure(&o), (Some(2), "KV-U0005".to_string()));
+    assert_eq!(std::fs::read(d.join("j1.tar.gz")).unwrap(), b"mine");
+    assert!(!seen.lock().unwrap().iter().any(|r| r.contains("/binary")));
+    let o = koval(&srv, &["job", "download", "j1", "--output", dir, "--force"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(std::fs::read(d.join("j1.tar.gz")).unwrap(), data);
+    let shown = text(&o);
+    assert!(shown.contains("koval verify ") && shown.contains("j1.tar.gz --job j1 --fetch-keys"), "{shown}");
+}
+
+/// Downloads `data` with `--extract` into a new directory.
+fn extract(name: &str, data: &[u8]) -> (PathBuf, Output) {
+    let d = temp(name);
+    let (srv, _) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary(data))]);
+    let o = koval(&srv, &["job", "download", "j1", "--output", d.to_str().unwrap(), "--extract", "--json"]);
+    (d, o)
+}
+
+#[test]
+fn extraction_refuses_what_leaves_the_directory_or_is_not_a_file() {
+    let good = || entry("app", b'0', "", b"program");
+    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("absolute", entry("/tmp/koval-hostile", b'0', "", b"x"), "absolute"),
+        ("parent", entry("a/../../hostile", b'0', "", b"x"), "leaves the target"),
+        ("symlink", entry("lib.so", b'2', "/etc/passwd", b""), "symbolic link"),
+        ("hardlink", entry("b", b'1', "app", b""), "hard link"),
+        ("fifo", entry("pipe", b'6', "", b""), "neither a file"),
+        ("twice", entry("app", b'0', "", b"other"), "cannot be written"),
+    ];
+    for (name, bad, why) in cases {
+        let (d, o) = extract(name, &archive(&[good(), bad]));
+        assert_eq!(failure(&o), (Some(2), "KV-U0005".to_string()), "{name}");
+        assert!(docs(&o)[0]["message"].as_str().unwrap().contains(why), "{name}: {}", text(&o));
+        assert_eq!(files(&d), ["j1.tar.gz"], "{name}");
+    }
+    assert!(!Path::new("/tmp/koval-hostile").exists());
+    // Cut short: no end blocks.
+    let (d, o) = extract("short", &gzip(&good()));
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert_eq!(files(&d), ["j1.tar.gz"]);
+}
+
+#[test]
+fn extraction_of_an_archive_made_by_tar_keeps_names_and_the_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let src = temp("tar-src");
+    let long = format!("include/{}/{}.h", "d".repeat(90), "f".repeat(90));
+    std::fs::create_dir_all(src.join(&long).parent().unwrap()).unwrap();
+    std::fs::write(src.join(&long), "header").unwrap();
+    std::fs::write(src.join("app"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(src.join("app"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+    for format in ["gnu", "posix"] {
+        let tar = Command::new("tar").args([&format!("--format={format}"), "-czf", "-", "-C", src.to_str().unwrap(), "app", "include"]).output().unwrap();
+        assert!(tar.status.success());
+        let (d, o) = extract(&format!("tar-{format}"), &tar.stdout);
+        assert_eq!(o.status.code(), Some(0), "{format}: {}", text(&o));
+        assert_eq!(std::fs::read_to_string(d.join("j1").join(&long)).unwrap(), "header");
+        let mode = std::fs::metadata(d.join("j1/app")).unwrap().permissions().mode();
+        assert_eq!((mode & 0o100, mode & 0o7000), (0o100, 0), "{mode:o}");
+        assert_eq!(files(&d), ["j1", "j1.tar.gz"]);
+    }
+}
+
+/// Runs koval, waits for `ready`, sends Ctrl+C and returns the output.
+fn interrupted(server: &str, args: &[&str], ready: impl Fn(&str) -> bool) -> (Option<i32>, String) {
+    use std::os::unix::process::CommandExt;
+    let mut c = command(server, args);
+    // A test run in the background may inherit an ignored SIGINT.
+    // SAFETY: signal(2) is safe to call between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        })
+    };
+    let mut child = c.stdout(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut seen = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(out.read_line(&mut line).unwrap() > 0, "ended early: {seen}");
+        seen.push_str(&line);
+        if ready(&line) {
+            break;
+        }
+    }
+    // SAFETY: the child is ours and still running.
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
+    out.read_to_string(&mut seen).unwrap();
+    (child.wait().unwrap().code(), seen)
+}
+
+#[test]
+fn ctrl_c_while_waiting_leaves_the_build_running() {
+    let d = temp("ctrlc");
+    let stream = Reply { content_type: "text/event-stream", hang: true, ..ok("event: status\ndata: {\"status\":\"building\"}\n\n") };
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)), ("GET /build/j1/log/stream", stream)]);
+    let p = profile(&d);
+    let (code, out) = interrupted(&srv, &["build", "https://example.invalid/p", "--profile", &p, "--wait", "--json"], |l| l.contains("building"));
+    assert_eq!(code, Some(130), "{out}");
+    let last: serde_json::Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+    assert_eq!(last["code"], "KV-C0003");
+    assert!(last["hint"].as_str().unwrap().contains("koval job cancel j1"), "{last}");
+    assert!(!seen.lock().unwrap().iter().any(|r| r.contains("/cancel")));
+}
+
+#[test]
+fn ctrl_c_while_downloading_removes_the_partial_file() {
+    let d = temp("ctrlc-download");
+    let slow = Reply { claimed: Some(1 << 20), hang: true, ..ok(vec![0u8; 1000]) };
+    // The status document is printed by nothing here, so wait for the file.
+    let (srv, _) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", slow)]);
+    use std::os::unix::process::CommandExt;
+    let mut c = command(&srv, &["job", "download", "j1", "--output", d.to_str().unwrap(), "--json"]);
+    // SAFETY: as in `interrupted`.
+    unsafe {
+        c.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        })
+    };
+    let child = c.stdout(Stdio::piped()).spawn().unwrap();
+    for _ in 0..200 {
+        if !files(&d).is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(files(&d)[0].ends_with(".partial"), "{:?}", files(&d));
+    // SAFETY: the child is ours and still running.
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(failure(&o), (Some(130), "KV-C0003".to_string()));
+    assert!(files(&d).is_empty(), "{:?}", files(&d));
+}
