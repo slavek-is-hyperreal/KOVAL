@@ -14,34 +14,47 @@
 #  159. a denormal half read as zero
 #  160. bfloat values kept, not rewritten to half
 #  161. fptrunc to bfloat left to become a conversion to half
-# The control builds every program for core2 and compares it with the native instructions on SDE.
-if [ -z "${SDE:-}" ] || [ ! -x "${SDE:-}" ]; then
-  echo "== mutations 150-161: SKIPPED (SDE unset)"
-else
+#  162. fast-math flags and nofpclass kept on values that become half
+# The control builds every program for core2 and compares it with the native instructions: on
+# SDE, or without SDE on a processor that has AVX512_BF16 (NE-CONVERT needs SDE there).
+# 160 to 162 compare with a native build and need neither.
 declare -A BFF BFC
 BFF[dp]="-mavx512f -mavx512bw -mavx512vl -mavx512bf16"; BFC[dp]=-spr
 BFF[cvt]="${BFF[dp]}"; BFC[cvt]=-spr
 BFF[ir]="${BFF[dp]}"; BFC[ir]=-spr
 BFF[ne]="-mavx2 -mavxneconvert"; BFC[ne]=-lnl
+bf_cpu_has() { local f; for f in "$@"; do grep -q -w "$f" /proc/cpuinfo || return 1; done; }
+bf_tests=; bf_hsw=
+if [ -n "${SDE:-}" ] && [ -x "${SDE:-}" ]; then bf_tests="dp cvt ir ne"; bf_hsw=sde
+else
+  bf_cpu_has avx512_bf16 avx512vl avx512bw && bf_tests="dp cvt ir"
+  bf_cpu_has avx2 fma f16c && bf_hsw=native
+fi
 bf_run() { # test program, cpu, extra clang options...; 0 when the output equals the oracle's
   local t=$1 cpu=$2; shift 2
   SWAROG_TARGET_CPU=$cpu $CLANG -O2 ${BFF[$t]} -c "$HERE/bf16_$t.c" -o "bf.$t.o" -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "$@" 2> bf.err || return 2
   $CLANG "bf.$t.o" -o "bf.$t.bin" || return 2
-  if [ "$cpu" = haswell ]; then "$SDE" -hsw -- "./bf.$t.bin" > "bf.$t.out"; else "./bf.$t.bin" > "bf.$t.out"; fi
+  if [ "$cpu" = haswell ] && [ "$bf_hsw" = sde ]; then "$SDE" -hsw -- "./bf.$t.bin" > "bf.$t.out"; else "./bf.$t.bin" > "bf.$t.out"; fi
   cmp -s "bf.$t.out" "bf.$t.oracle.out"
 }
-for t in dp cvt ir ne; do
-  $CLANG -O2 ${BFF[$t]} "$HERE/bf16_$t.c" -o "bf.$t.oracle" && "$SDE" ${BFC[$t]} -- "./bf.$t.oracle" > "bf.$t.oracle.out" &&
-    bf_run "$t" core2 && echo "control: bf16_$t on core2 equals the instructions (ok)" || { echo "control FAILED (bf16_$t)"; fail=1; }
+for t in $bf_tests; do
+  if $CLANG -O2 ${BFF[$t]} "$HERE/bf16_$t.c" -o "bf.$t.oracle" &&
+     { if [ -n "${SDE:-}" ] && [ -x "${SDE:-}" ]; then "$SDE" ${BFC[$t]} -- "./bf.$t.oracle"; else "./bf.$t.oracle"; fi; } > "bf.$t.oracle.out" &&
+     bf_run "$t" core2; then echo "control: bf16_$t on core2 equals the instructions (ok)"
+  else echo "control FAILED (bf16_$t)"; fail=1; fi
 done
-bf_run dp haswell && echo "control: bf16_dp on haswell (FMA) equals the instructions (ok)" || { echo "control FAILED (bf16_dp, haswell)"; fail=1; }
+if [ -n "$bf_tests" ] && [ -n "$bf_hsw" ]; then
+  bf_run dp haswell && echo "control: bf16_dp on haswell (FMA) equals the instructions (ok)" || { echo "control FAILED (bf16_dp, haswell)"; fail=1; }
+fi
 bf_mut() { # number, test program, cpu, what, lines (regex of their names), how many of them must differ
+  case " $bf_tests " in *" $2 "*) ;; *) echo "note: bf16 mutation $1 ($4, $3) skipped: no oracle for bf16_$2 here"; return ;; esac
+  [ "$3" != haswell ] || [ -n "$bf_hsw" ] || { echo "note: bf16 mutation $1 ($4) skipped on haswell"; return; }
   bf_run "$2" "$3" -mllvm "-swarog-debug-bf16-mutation=$1"; local rc=$? n=0
   [ $rc = 1 ] && n=$(diff "bf.$2.oracle.out" "bf.$2.out" | grep -c -E "^> ($5) ")
   if [ "$n" = "$6" ]; then echo "detected ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3"
   else echo "MUTATION NOT DETECTED ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3, rc=$rc"; fail=1; fi
 }
-echo "== mutations 150-161: bf16"
+echo "== mutations 150-162: bf16"
 BFDP="(mask_|maskz_)?dpbf16_(128|256|512)"
 bf_mut 150 dp core2 "pair order" "$BFDP" 9
 bf_mut 151 dp core2 "not fused, double" "$BFDP|dpbf16_named" 10
@@ -56,14 +69,21 @@ bf_mut 157 cvt core2 "NaN not quieted" "(mask_|maskz_)?cvtn(e2)?[a-z0-9_]+|cvtne
 bf_mut 158 ne core2 "even and odd swapped" "cvtne(e|o)[a-z0-9_]+" 8
 bf_mut 159 ne core2 "denormal half as zero" "(bcstnesh|cvtne[eo]ph)_[0-9]+" 6
 # without the rewrite the backend keeps bfloat as float: a library call per element
-if SWAROG_TARGET_CPU=core2 $CLANG -O2 ${BFF[ir]} -c "$HERE/bf16_ir.c" -o bf.ir160.o -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=160 2> bf.err &&
+if SWAROG_TARGET_CPU=core2 $CLANG -O2 -mavx512f -mavx512bw -mavx512vl -mavx512bf16 -c "$HERE/bf16_ir.c" -o bf.ir160.o -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=160 2> bf.err &&
    nm -u bf.ir160.o | grep -q __truncsfbf2; then echo "detected (160, bfloat not rewritten): bf16_ir calls __truncsfbf2"
 else echo "MUTATION NOT DETECTED (160, bfloat not rewritten): no __truncsfbf2 in bf16_ir"; fail=1; fi
-if $CLANG -O2 -ffp-contract=off "$HERE/bf16_plain.c" -o bf.plain.oracle && ./bf.plain.oracle > bf.plain.oracle.out &&
-   SWAROG_TARGET_CPU=core2 $CLANG -O2 -ffp-contract=off -c "$HERE/bf16_plain.c" -o bf.p161.o -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=161 2> bf.err &&
-   $CLANG bf.p161.o -o bf.p161.bin; then
-  if ./bf.p161.bin > bf.p161.out && diff bf.plain.oracle.out bf.p161.out | grep -q "^> bf16_conv "; then echo "detected (161, fptrunc becomes half): bf16_conv differs"
-  elif ! cmp -s bf.p161.out bf.plain.oracle.out; then echo "detected (161, fptrunc becomes half): bf16_plain differs"
-  else echo "MUTATION NOT DETECTED (161, fptrunc becomes half)"; fail=1; fi
-else echo "control FAILED (161 build)"; fail=1; fi
-fi
+bf_plain() { # number, program, extra flags, what
+  local f="-O2 -ffp-contract=off $3"
+  if $CLANG $f "$HERE/bf16_$2.c" -o "bf.$2.oracle" && "./bf.$2.oracle" > "bf.$2.oracle.out" &&
+     SWAROG_TARGET_CPU=core2 $CLANG $f -c "$HERE/bf16_$2.c" -o "bf.$2.o" -fpass-plugin="$PLUGIN" 2> bf.err &&
+     $CLANG "bf.$2.o" -o "bf.$2.bin" && "./bf.$2.bin" > "bf.$2.out" && cmp -s "bf.$2.out" "bf.$2.oracle.out"; then
+    echo "control: bf16_$2 on core2 equals the native build (ok)"
+  else echo "control FAILED (bf16_$2)"; fail=1; return; fi
+  if SWAROG_TARGET_CPU=core2 $CLANG $f -c "$HERE/bf16_$2.c" -o "bf.m$1.o" -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm "-swarog-debug-bf16-mutation=$1" 2> bf.err &&
+     $CLANG "bf.m$1.o" -o "bf.m$1.bin" && { "./bf.m$1.bin" > "bf.m$1.out"; ! cmp -s "bf.m$1.out" "bf.$2.oracle.out"; }; then
+    echo "detected ($1, $4): bf16_$2 differs from the native build"
+  else echo "MUTATION NOT DETECTED ($1, $4)"; fail=1; fi
+}
+bf_plain 161 plain "" "fptrunc becomes half"
+# LLVM 16 has no nofpclass attribute
+bf_plain 162 fast -ffast-math "fast-math promises kept"

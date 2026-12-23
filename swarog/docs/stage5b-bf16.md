@@ -1,7 +1,7 @@
 # Stage 5B, package bf16: AVX512_BF16 and AVX-NE-CONVERT
 
 Code: `lib/lower/bf16.inc`. Rules: `rules/bf16.automagicon`. Tests: group `bf16`
-(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 150 to 161.
+(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 150 to 162.
 
 ## What is lowered
 
@@ -14,7 +14,7 @@ Code: `lib/lower/bf16.inc`. Rules: `rules/bf16.automagicon`. Tests: group `bf16`
 | `vcvtne{e,o}{bf16,ph}2ps{128,256}`, `vbcstne{bf16,sh}2ps{128,256}` | 12 | AVX-NE-CONVERT |
 
 23 names, 42 C functions. All of them work on every rung from pentium-m (32-bit) up; the
-dot product needs SSE2, as MXCSR does.
+lowerings need SSE2; below it every operation is refused.
 
 ## Semantics
 
@@ -48,7 +48,8 @@ in every mode against the documented result.
 `bf16MulAddSeq(X, Acc, {{a0, b0}, {a1, b1}, ...})` is `Acc + a0*b0 + a1*b1 + ...` per
 lane in the order given, each step fused, with the input, rounding and NaN rules above.
 Operands are `<N x i32>` of float bits, `N` a multiple of 4. `VDPBF16PS` is one call with
-two terms (odd pair, even pair). `TDPBF16PS` accumulates the even and the odd products of a
+two terms (odd pair, even pair); more terms and `bf16Add` are written for AMX and have no
+caller and no test yet. `TDPBF16PS` accumulates the even and the odd products of a
 row separately from zero, adds the two (`bf16Add`) and adds that sum to the destination.
 
 The arithmetic is one inline asm between two `ldmxcsr` (round to nearest, FTZ, all
@@ -59,7 +60,7 @@ from fusing. DAZ on the inputs and the NaN results are integer operations.
 ## Integer tests behind an optimizer
 
 The bits of float inputs pass through an empty asm (`bf16Opaque`) before the integer
-NaN and denormal tests. Without it InstCombine writes such a test as `fcmp`, which raises
+NaN and denormal tests (inside `bf16MulAddSeq` for its operands). Without it InstCombine writes such a test as `fcmp`, which raises
 invalid on a signalling NaN (a trap, when unmasked) and obeys DAZ.
 
 ## bfloat values on targets without bf16 hardware
@@ -78,12 +79,15 @@ are removed from what becomes half: bf16 numbers from 2^121 up read as half are
 infinities or NaNs.
 
 The test programs `bf16_plain.c` (plain `__bf16` arithmetic, compares, casts,
-classification) and `bf16_fast.c` (`-ffast-math`) are compared with their native builds.
+classification) and `bf16_fast.c` (`-ffast-math`) are compared with their native builds
+(mutations 161 and 162).
 
 Limits:
 
-- Every object that exchanges bf16 values has to be built with SWARog for such a target.
-  Code built without it passes a `__bf16` as a float.
+- Objects built with and without SWARog interoperate: `__bf16` and `__m128bh` are passed
+  in the same places with all 16 bits (checked with LLVM 18 at `-O2`, x86-64 and i386,
+  both directions). Code built without SWARog may still change a value on the way: the
+  native build of LLVM 18 quiets a signalling `__bf16` passed on the stack.
 - The native build of LLVM 18 itself converts a scalar `__bf16` argument to float and
   back (flushing denormals, quieting NaNs); the lowered code keeps the bits. The test
   `bf16_ir.c` compares scalars only on values where both agree.

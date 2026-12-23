@@ -12,7 +12,8 @@ static cl::opt<int> OptDbgBf16Mut(
              "152: dot product rounds by the caller's MXCSR; 153: accumulator not read as zero when denormal; "
              "154: NaN of the second source before the first; 155: subnormal results not flushed; 156: float to "
              "bf16 rounds ties away from zero; 157: float to bf16 does not quiet a NaN; 158: even and odd "
-             "elements swapped; 159: denormal half read as zero; 160: bfloat values kept (not rewritten to half); 161: fptrunc to bfloat not expanded"));
+             "elements swapped; 159: denormal half read as zero; 160: bfloat values kept (not rewritten to half); 161: fptrunc to bfloat not expanded; "
+             "162: fast-math flags and nofpclass kept on what becomes half"));
 
 // ---- bf16 and half elements, in integers --------------------------------------
 // The bits of <N x i32> (N a multiple of 4) as far as the optimizer knows: an empty asm.
@@ -66,7 +67,9 @@ Value *bf16HalfToFloatBits(IRBuilder<> &B, Value *H) {
 // operation gives the default NaN.
 //
 // Acc and the factors are <N x i32> holding float bits, N a multiple of 4; a bf16 element
-// is its 16 bits shifted into the upper half. The result has the type of Acc. Needs SSE2.
+// is its 16 bits shifted into the upper half. The result has the type of Acc. Needs SSE2 (the
+// caller checks). The operands may be any values: they are made opaque here. No intrinsic
+// calls it with more than two terms, and nothing calls bf16Add yet: both are untested.
 //   VDPBF16PS:  bf16MulAddSeq(X, dest, {{a_odd, b_odd}, {a_even, b_even}})
 //   TDPBF16PS:  even = bf16MulAddSeq(X, 0, {even pairs...}), odd likewise, then
 //               bf16MulAddSeq(X, dest, {{bf16Add(X, even, odd), one}})
@@ -87,6 +90,11 @@ Value *bf16MulAddSeq(Ctx &X, Value *Acc, ArrayRef<Bf16Term> Terms) {
   unsigned N = nelts(Acc), Bytes = 4 * N, Ops = 1 + 2 * Terms.size();
   assert(N % 4 == 0 && "bf16MulAddSeq: whole 128-bit pieces only");
   Function *F = X.CI.getFunction();
+  Acc = bf16Opaque(B, Acc);
+  SmallVector<Bf16Term, 4> Ts;
+  for (const Bf16Term &T : Terms)
+    Ts.push_back({bf16Opaque(B, T.A), bf16Opaque(B, T.B)});
+  Terms = Ts;
   IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
   // [MXCSR new, MXCSR old, pad to 16][acc][a0][b0][a1][b1]...; the result replaces acc
   Type *Buf = ArrayType::get(B.getInt8Ty(), 16 + Ops * Bytes);
@@ -181,8 +189,7 @@ Value *lowerBf16Dp(Ctx &X) {
   if (!f512NeedsSSE2(X))
     return nullptr;
   IRBuilder<> &B = X.B;
-  Value *Acc = bf16Opaque(B, bitsAs(B, X.arg(0), 32));
-  Value *A = bf16Opaque(B, bitsAs(B, X.arg(1), 32)), *Bv = bf16Opaque(B, bitsAs(B, X.arg(2), 32));
+  Value *Acc = bitsAs(B, X.arg(0), 32), *A = bitsAs(B, X.arg(1), 32), *Bv = bitsAs(B, X.arg(2), 32);
   auto Odd = [&](Value *V) { return B.CreateAnd(V, splatOf(V, 0xffff0000u)); };
   auto Even = [&](Value *V) { return B.CreateShl(V, splatOf(V, 16)); };
   Bf16Term Hi = {Odd(A), Odd(Bv)}, Lo = {Even(A), Even(Bv)};
@@ -195,6 +202,8 @@ Value *lowerBf16Dp(Ctx &X) {
 // zero), its masked 128-bit form (source, passthrough, mask) and vcvtne2ps2bf16 (two
 // sources, the second one gives the low elements). Other masks are selects around the call.
 Value *lowerBf16Cvt(Ctx &X) {
+  if (!f512NeedsSSE2(X)) // the opaque pieces live in XMM registers
+    return nullptr;
   IRBuilder<> &B = X.B;
   unsigned Args = cast<CallInst>(X.CI).arg_size();
   auto Conv = [&](Value *V) {
@@ -224,6 +233,8 @@ Value *lowerBf16Cvt(Ctx &X) {
 // AVX-NE-CONVERT: the even or odd 16-bit elements of a vector in memory, or one element
 // broadcast, converted to float. No alignment requirement.
 Value *lowerNeCvt(Ctx &X, bool Half, int Pick) {
+  if (!f512NeedsSSE2(X)) // through x87 a signalling bf16 NaN would not keep its bits
+    return nullptr;
   IRBuilder<> &B = X.B;
   Type *Ty = X.CI.getType();
   unsigned N = asVec(Ty)->getNumElements();
@@ -511,9 +522,13 @@ struct Bf16Retype {
   }
 
   AttributeList withoutFPClass(AttributeList AL, unsigned Args) {
+#if LLVM_VERSION_MAJOR >= 17
+    if (OptDbgBf16Mut == 162)
+      return AL;
     AL = AL.removeAttributeAtIndex(M.getContext(), AttributeList::ReturnIndex, Attribute::NoFPClass);
     for (unsigned K = 0; K < Args; ++K)
       AL = AL.removeAttributeAtIndex(M.getContext(), AttributeList::FirstArgIndex + K, Attribute::NoFPClass);
+#endif
     return AL;
   }
 
@@ -529,7 +544,7 @@ struct Bf16Retype {
     I.mutateType(map(I.getType()));
     // nnan, ninf and nofpclass spoke of the bfloat value; read as half the same bits can be an
     // infinity or a NaN (0x7c00 to 0x7f7f are ordinary bf16 numbers)
-    if (isa<FPMathOperator>(I) && I.getType()->getScalarType()->isHalfTy())
+    if (OptDbgBf16Mut != 162 && isa<FPMathOperator>(I) && I.getType()->getScalarType()->isHalfTy())
       I.copyFastMathFlags(FastMathFlags());
     if (auto *A = dyn_cast<AllocaInst>(&I))
       A->setAllocatedType(map(A->getAllocatedType()));

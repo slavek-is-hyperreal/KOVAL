@@ -36,18 +36,37 @@ run_bf16() {
     fi
     for f in -O2 -O0; do
       [ $s = fast ] && [ $f = -O0 ] && continue
-      for name in core2 x86-64 haswell; do
-        local n="$s$f.$name"
-        if ! swarog_cc $name "" $f $XF $W -c "$HERE/bf16_$s.c" -o "$n.o" 2> "$n.err" || ! $CLANG "$n.o" -o "$n.bin" 2>> "$n.err"; then
-          bad "bf16/$s $f on $name: build" "$(head -c 200 "$n.err")"; continue
+      for name in core2 x86-64 haswell pentium-m; do
+        local n="$s$f.$name" M="" built=0
+        [ $name = pentium-m ] && M="$M32"
+        if swarog_cc $name "" $f $M $XF $W -c "$HERE/bf16_$s.c" -o "$n.o" 2> "$n.err"; then
+          if [ -z "$M" ]; then $CLANG "$n.o" -o "$n.bin" 2>> "$n.err" && built=1
+          else # as in group_equiv: our own _start and the 32-bit runtime libraries
+            $CLANG -m32 -c "$HERE/start32.s" -o start32.o 2>> "$n.err" &&
+              ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.o" start32.o /usr/lib32/libc.so.6 \
+                 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err" && built=1
+          fi
         fi
-        new_symbols "bf16/$s $f on $name" "$n.o" "$HERE/bf16_$s.c" "-O2 $XF $W"
+        [ $built = 1 ] || { bad "bf16/$s $f on $name: build" "$(head -c 200 "$n.err")"; continue; }
+        new_symbols "bf16/$s $f on $name" "$n.o" "$HERE/bf16_$s.c" "-O2 $M $XF $W"
         if [ $name != haswell ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "./$n.bin | cmp - $s.oracle.out"
         elif [ $HAVE_SDE = 1 ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "'$SDE' -hsw -- ./$n.bin | cmp - $s.oracle.out"
         else skip "bf16/$s $f on $name" "SDE unset"; fi
       done
     done
   done
+  # without SSE2 every operation is refused (no MXCSR, no XMM registers)
+  cat > "$WORK/neg_bf16.c" <<'EOS'
+#define __MM_MALLOC_H
+#include <immintrin.h>
+__m128 f_dp(__m128 s, __m128bh a, __m128bh b) { return _mm_dpbf16_ps(s, a, b); }
+__m128bh f_cvt(__m128 a) { return _mm_cvtneps_pbh(a); }
+__m128 f_ne(const void *p) { return _mm_bcstnebf16_ps(p); }
+EOS
+  expect_error bf16/neg-i586 i586 "" "-mavx512bf16 -mavx512vl -mavxneconvert -O2 -m32 -ffreestanding -D__MM_MALLOC_H" "$WORK/neg_bf16.c" \
+    "cannot lower llvm.x86.avx512bf16.dpbf16ps.128 in function f_dp.*needs SSE2" \
+    "cannot lower llvm.x86.vcvtneps2bf16128 in function f_cvt.*needs SSE2" \
+    "cannot lower llvm.x86.vbcstnebf162ps128 in function f_ne.*needs SSE2"
   # the oracle programs on the real processor, where it has the instructions
   local g t need flag
   for g in "dp:avx512_bf16 avx512vl" "cvt:avx512_bf16 avx512vl" "ir:avx512_bf16 avx512vl" "ne:avx_ne_convert"; do
