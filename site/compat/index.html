@@ -25,7 +25,7 @@
 <main>
 <h1>Compatibility</h1>
 <p class="lead">What KOVAL and SWARog support for Rust, C and C++: build systems, processors, instruction sets and projects tried.</p>
-<p class="dim">As of 22 December 2026. There is no release yet.</p>
+<p class="dim">As of 23 December 2026. There is no release yet.</p>
 <h2>Languages</h2>
 <div class="table-scroll"><table class="compat">
 <tr><th></th><th>Rust</th><th>C</th><th>C++</th></tr>
@@ -34,7 +34,7 @@
 <tr><th>Programs as a result</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>Libraries as a result</th><td><b class="mark mark-no">not yet</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>Builds for x86-64</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
-<tr><th>Builds for other CPUs</th><td><b class="mark mark-ok">yes</b><br><span class="dim">ARM 64-bit, ARMv7, ARMv6, 32-bit x86, WebAssembly</span></td><td colspan="2"><b class="mark mark-no">not yet</b></td></tr>
+<tr><th>Builds for other CPUs</th><td><b class="mark mark-ok">yes</b><br><span class="dim">ARM 64-bit, ARMv7, ARMv6, 32-bit x86, WebAssembly</span></td><td colspan="2"><b class="mark mark-part">partly</b><br><span class="dim">32-bit x86; no ARM yet</span></td></tr>
 <tr><th>Tuning with a profile (PGO)</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>SWARog replaces missing x86 instructions</th><td><b class="mark mark-ok">yes</b></td><td colspan="2"><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>SWARog in inline assembly and .S files</th><td><b class="mark mark-no">not yet</b></td><td colspan="2"><b class="mark mark-no">not yet</b></td></tr>
@@ -43,22 +43,22 @@
 <p>Each language has its own page with every x86 function and its state on five processors. The percentage says how many of the functions that exist for a processor, and were checked, a program can use there.</p>
 <div class="table-scroll"><table class="compat">
 <tr><th>Language</th><th>Functions</th><th>Pentium M</th><th>any x86-64</th><th>Core 2</th><th>Ivy Bridge</th><th>Haswell</th></tr>
-<tr><th><a href="/compat/rust/">Rust</a></th><td>6317</td><td class="pct"><b class="mark mark-part">59%</b><a class="why" href="/compat/rust/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">58%</b><a class="why" href="/compat/rust/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">58%</b><a class="why" href="/compat/rust/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">59%</b><a class="why" href="/compat/rust/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">61%</b><a class="why" href="/compat/rust/#w-all-4" aria-label="why not 100%">*</a></td></tr>
-<tr><th><a href="/compat/c/">C</a></th><td>6775</td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/c/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">62%</b><a class="why" href="/compat/c/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/c/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">64%</b><a class="why" href="/compat/c/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">65%</b><a class="why" href="/compat/c/#w-all-4" aria-label="why not 100%">*</a></td></tr>
-<tr><th><a href="/compat/cpp/">C++</a></th><td>6775</td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/cpp/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">62%</b><a class="why" href="/compat/cpp/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">63%</b><a class="why" href="/compat/cpp/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">64%</b><a class="why" href="/compat/cpp/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">65%</b><a class="why" href="/compat/cpp/#w-all-4" aria-label="why not 100%">*</a></td></tr>
+<tr><th><a href="/compat/rust/">Rust</a></th><td>6317</td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/rust/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">83%</b><a class="why" href="/compat/rust/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">83%</b><a class="why" href="/compat/rust/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">83%</b><a class="why" href="/compat/rust/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">83%</b><a class="why" href="/compat/rust/#w-all-4" aria-label="why not 100%">*</a></td></tr>
+<tr><th><a href="/compat/c/">C</a></th><td>6775</td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/c/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/c/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/c/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/c/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/c/#w-all-4" aria-label="why not 100%">*</a></td></tr>
+<tr><th><a href="/compat/cpp/">C++</a></th><td>6775</td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/cpp/#w-all-0" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/cpp/#w-all-1" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/cpp/#w-all-2" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/cpp/#w-all-3" aria-label="why not 100%">*</a></td><td class="pct"><b class="mark mark-part">84%</b><a class="why" href="/compat/cpp/#w-all-4" aria-label="why not 100%">*</a></td></tr>
 </table></div>
 <h2>Projects tried</h2>
-<p>Built without changes to their source, mostly on 21 and 22 December 2026, partly with an earlier version of the server.</p>
+<p>Built without changes to their source, between 21 and 23 December 2026, partly with an earlier version of the server.</p>
 <div class="table-scroll"><table class="compat">
 <tr><th>Project</th><th>Language</th><th>Result</th></tr>
 <tr><th>hexyl 0.17.0</th><td>Rust</td><td><b class="mark mark-ok">yes</b><br><span class="dim">built and installed with one command, in a test</span></td></tr>
 <tr><th>regex, memchr, sha2, crc32fast</th><td>Rust</td><td><b class="mark mark-ok">yes</b><br><span class="dim">libraries built with SWARog inside a test program</span></td></tr>
-<tr><th>lz4 1.10.0</th><td>C</td><td><b class="mark mark-ok">yes</b></td></tr>
+<tr><th>lz4 1.10.0</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">also for a 32-bit CPU</span></td></tr>
 <tr><th>llama.cpp b13418</th><td>C++</td><td><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>whisper.cpp 1.9.6</th><td>C++</td><td><b class="mark mark-ok">yes</b></td></tr>
 <tr><th>BitNet</th><td>C++</td><td><b class="mark mark-part">partly</b><br><span class="dim">works with SWARog when built by hand; not through the server yet</span></td></tr>
 <tr><th>zstd 1.5.7</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">with one build option; without it the scan cannot prove that its BMI2 code is guarded</span></td></tr>
-<tr><th>xxHash 0.8.3</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">SWARog lacks three AVX-512 replacements</span></td></tr>
+<tr><th>xxHash 0.8.3</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">with SWARog, which replaces its AVX2 and AVX-512 code</span></td></tr>
 <tr><th>OpenBLAS 0.3.34</th><td>C</td><td><b class="mark mark-ok">yes</b><br><span class="dim">as a library, with options that name the CPU family</span></td></tr>
 <tr><th>BLIS 2.0, FFTW</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">BLIS needs the name of a configuration, FFTW from git lacks generated files; not tried again since</span></td></tr>
 <tr><th>dav1d 1.5.5</th><td>C</td><td><b class="mark mark-no">fails</b><br><span class="dim">needs Meson</span></td></tr>

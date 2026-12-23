@@ -20,7 +20,7 @@ import x86map  # noqa: E402
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "swarog", "matrix", "x86")
-DATE = ("22 December 2026", "22 grudnia 2026")
+DATE = ("23 December 2026", "23 grudnia 2026")
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 
 # mark -> (class, English, Polish)
@@ -39,7 +39,8 @@ LANG = [  # row, Rust, C, C++; a cell is (mark, English, Polish) or a mark
     (("Libraries as a result", "Biblioteki jako wynik"), "no", "yes", "yes"),
     (("Builds for x86-64", "Budowanie na x86-64"), "yes", "yes", "yes"),
     (("Builds for other CPUs", "Budowanie na inne procesory"),
-     ("yes", "ARM 64-bit, ARMv7, ARMv6, 32-bit x86, WebAssembly", "ARM 64-bit, ARMv7, ARMv6, 32-bitowe x86, WebAssembly"), "no", "no"),
+     ("yes", "ARM 64-bit, ARMv7, ARMv6, 32-bit x86, WebAssembly", "ARM 64-bit, ARMv7, ARMv6, 32-bitowe x86, WebAssembly"),
+     *[("part", "32-bit x86; no ARM yet", "32-bitowe x86; jeszcze bez ARM")] * 2),
     (("Tuning with a profile (PGO)", "Strojenie na podstawie profilu (PGO)"), "yes", "yes", "yes"),
     (("SWARog replaces missing x86 instructions", "SWARog zamienia brakujące instrukcje x86"), "yes", "yes", "yes"),
     (("SWARog in inline assembly and .S files", "SWARog we wstawkach asemblera i plikach .S"), "no", "no", "no"),
@@ -48,12 +49,12 @@ LANG = [  # row, Rust, C, C++; a cell is (mark, English, Polish) or a mark
 PROJECTS = [  # name, language, mark, English, Polish
     ("hexyl 0.17.0", "Rust", "yes", "built and installed with one command, in a test", "zbudowany i zainstalowany jednym poleceniem, w teście"),
     ("regex, memchr, sha2, crc32fast", "Rust", "yes", "libraries built with SWARog inside a test program", "biblioteki zbudowane ze SWARogiem w programie testowym"),
-    ("lz4 1.10.0", "C", "yes", "", ""),
+    ("lz4 1.10.0", "C", "yes", "also for a 32-bit CPU", "także na procesor 32-bitowy"),
     ("llama.cpp b13418", "C++", "yes", "", ""),
     ("whisper.cpp 1.9.6", "C++", "yes", "", ""),
     ("BitNet", "C++", "part", "works with SWARog when built by hand; not through the server yet", "działa ze SWARogiem po ręcznym zbudowaniu; jeszcze nie przez serwer"),
     ("zstd 1.5.7", "C", "yes", "with one build option; without it the scan cannot prove that its BMI2 code is guarded", "z jedną opcją budowania; bez niej skan nie potrafi udowodnić, że kod BMI2 jest chroniony"),
-    ("xxHash 0.8.3", "C", "fail", "SWARog lacks three AVX-512 replacements", "SWARogowi brakuje trzech zamienników AVX-512"),
+    ("xxHash 0.8.3", "C", "yes", "with SWARog, which replaces its AVX2 and AVX-512 code", "ze SWARogiem, który zamienia jego kod AVX2 i AVX-512"),
     ("OpenBLAS 0.3.34", "C", "yes", "as a library, with options that name the CPU family", "jako biblioteka, z opcjami, które podają rodzinę procesora"),
     ("BLIS 2.0, FFTW", "C", "fail", "BLIS needs the name of a configuration, FFTW from git lacks generated files; not tried again since", "BLIS wymaga nazwy konfiguracji, FFTW z gita nie ma wygenerowanych plików; później nie próbowano"),
     ("dav1d 1.5.5", "C", "fail", "needs Meson", "wymaga Mesona"),
@@ -120,8 +121,8 @@ def main():
                 "Każdy język ma osobną stronę ze wszystkimi funkcjami x86 i ich stanem na pięciu procesorach. Procent mówi, ilu funkcji, które dla procesora istnieją i zostały sprawdzone, program może tam użyć."),
             table([t("Language", "Język"), t("Functions", "Funkcje")] + cpus, summaries),
             "<h2>%s</h2>" % t("Projects tried", "Sprawdzone projekty"),
-            "<p>%s</p>" % t("Built without changes to their source, mostly on 21 and 22 December 2026, partly with an earlier version of the server.",
-                            "Budowane bez zmian w źródłach, głównie 21 i 22 grudnia 2026, częściowo na wcześniejszej wersji serwera."),
+            "<p>%s</p>" % t("Built without changes to their source, between 21 and 23 December 2026, partly with an earlier version of the server.",
+                            "Budowane bez zmian w źródłach, między 21 a 23 grudnia 2026, częściowo na wcześniejszej wersji serwera."),
             table([t("Project", "Projekt"), t("Language", "Język"), t("Result", "Wynik")], projects),
             "<p>%s</p>" % t(
                 'What comes next is on the <a href="/roadmap/">roadmap</a>. Every single operation is in the <a href="%s/blob/dev/swarog/docs/support-matrix.md">full support matrix</a>.' % REPO,

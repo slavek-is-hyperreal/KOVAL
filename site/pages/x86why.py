@@ -9,7 +9,21 @@ import re
 
 # key -> (English, Polish); the order is the order in the note
 REASONS = {
-    "todo": ("Not written yet", "Jeszcze nie napisane"),
+    "todo": ("Nobody has written a replacement yet; nothing is known that would prevent one", "Nikt jeszcze nie napisał zamiennika; nie znamy przeszkody"),
+    "fp16": ("Arithmetic on 16-bit floats (FP16) needs a set of its own, because every result must be rounded to 16 bits exactly as the processor does it. That set is not written yet; the older extensions came first",
+             "Rachunki na liczbach 16-bitowych (FP16) wymagają osobnego zestawu, bo każdy wynik trzeba zaokrąglić do 16 bitów dokładnie tak jak procesor. Tego zestawu jeszcze nie ma, najpierw powstały starsze rozszerzenia"),
+    "bf16": ("These work with 16-bit number formats for AI (BF16, partly FP16), which have rounding rules of their own; the replacements are not written yet",
+             "Te funkcje używają 16-bitowych formatów liczb dla AI (BF16, częściowo FP16), które mają własne zasady zaokrąglania; zamienników jeszcze nie ma"),
+    "scatter": ("These read or write many addresses at once. A replacement has to go one by one and must not touch an address that the mask leaves out; it is not written yet",
+                "Te funkcje czytają albo zapisują wiele adresów naraz. Zamiennik musi robić to po kolei i nie może ruszyć adresu, który maska pomija; jeszcze go nie ma"),
+    "half": ("Conversion between 32-bit and 16-bit floats in the AVX-512 form, with a mask or with rounding of its own. The simpler F16C form works, this one is not written yet",
+             "Zamiana liczb 32-bitowych na 16-bitowe i odwrotnie w wersji AVX-512, z maską albo z własnym zaokrąglaniem. Prostsza wersja z F16C działa, tej jeszcze nie ma"),
+    "int2fp": ("Rust asks the compiler for this conversion with another internal operation than C, and SWARog does not know that one yet",
+               "Rust prosi kompilator o tę zamianę inną operacją wewnętrzną niż C, a tej SWARog jeszcze nie zna"),
+    "amd": ("Only AMD processors have or had these, and few programs use them, so they come later",
+            "Mają je albo miały tylko procesory AMD i używa ich mało programów, więc przyjdzie na nie czas później"),
+    "movrs": ("Reads memory with a hint that other cores use the data too; an ordinary read could replace it, but that is not written yet",
+              "Czyta pamięć z podpowiedzią, że danych używają też inne rdzenie; mógłby to zastąpić zwykły odczyt, ale jeszcze tego nie ma"),
     "rounding": ("Only rounding by the current mode is written; these ask for another one in the instruction",
                  "Napisane jest tylko zaokrąglanie według bieżącego trybu; te żądają innego w samej instrukcji"),
     "mode": ("Some compare modes of the string instruction are not written", "Niektóre tryby porównywania tekstu nie są napisane"),
@@ -34,6 +48,12 @@ OPT_INS = {
 }
 SYSTEM = re.compile(r"CET shadow|XSAVE state|FS/GS|privileged|MSR|Processor Trace|protection keys|user interrupts|TSX|direct store|ENQCMD|WAITPKG|MONITORX|MWAITX|CLZERO|SERIALIZE|RDPRU|RDPID")
 SHOWN = 8
+# what an operation without a replacement needs, by its name in the compiler
+TODO = (
+    (re.compile(r"avx512fp16|v\d+f16|\.v?\d*f16"), "fp16"), (re.compile(r"bf16|vbcstnesh|vcvtnee|vcvtneo"), "bf16"),
+    (re.compile(r"\.gather|\.scatter"), "scatter"), (re.compile(r"vcvtps2ph|vcvtph2ps"), "half"),
+    (re.compile(r"[su]itofp\.round"), "int2fp"), (re.compile(r"\.(xop|sse4a)\."), "amd"), (re.compile(r"movrs|prefetchrs"), "movrs"),
+)
 
 
 def reason(code, texts):
@@ -45,7 +65,7 @@ def reason(code, texts):
         m = re.search(r"opt-in '([\w-]+)'", joined)
         return "opt:" + m.group(1) if m else "refused"
     if code == "-":
-        return "llc" if "llc cannot" in joined else "todo"
+        return "llc" if "llc cannot" in joined else next((key for p, key in TODO if p.search(joined)), "todo")
     if "rounding operand" in joined:
         return "rounding"
     if "pcmp" in joined and "not implemented" in joined:

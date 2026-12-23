@@ -148,9 +148,18 @@ def kinds_of(states, name, built):
     if states is None or name not in states["intrinsics"]:
         return ["unk"] * len(RUNGS)
     rungs = [r["name"] for r in states["rungs"]]
-    s = states["intrinsics"][name]["s"]
+    row = states["intrinsics"][name]
+    s = row["s"]
+    if reserved_mode_only(states, row):
+        s = s.replace("R", "L")
     kind = {"N": "own", "L": built, "H": built, "G": built, "O": "opt", ".": "na", "R": "never", "?": "unk"}
     return [kind.get(s[rungs.index(r)], "no") if r in rungs else "unk" for r, _ in RUNGS]
+
+
+def reserved_mode_only(states, row):
+    """Refused only for a mode number with the bit that Intel reserves: every defined mode works."""
+    texts = [states["reasons"][k] for k in row.get("why", [])]
+    return bool(texts) and all("is reserved" in t for t in texts)
 
 
 def reasons_of(states, name):
@@ -160,6 +169,8 @@ def reasons_of(states, name):
     rungs = [r["name"] for r in states["rungs"]]
     row = states["intrinsics"][name]
     texts = [states["reasons"][k] for k in row.get("why", [])]
+    if reserved_mode_only(states, row):
+        return [None] * len(RUNGS)
     return [x86why.reason(row["s"][rungs.index(r)], texts) if r in rungs and row["s"][rungs.index(r)] in "-ROX" else None
             for r, _ in RUNGS]
 
@@ -363,6 +374,9 @@ def function_row(data, lang, name, feats, entry, vector, l):
     if not lang["docs"] and set(vector) & {"ok", "diff", "unt"} and current_rounding_only(name, entry):
         links.insert(0, "<em>%s</em>" % ("Checked only with the current rounding mode.",
                                            "Sprawdzone tylko dla bieżącego trybu zaokrąglania.")[l])
+    if re.match(r"_mm_cmp[ei]str", name):
+        links.insert(0, "<em>%s</em>" % ("All modes that Intel defines; a mode number of 128 or more stops the build.",
+                                           "Wszystkie tryby, które definiuje Intel; numer trybu od 128 w górę zatrzymuje budowanie.")[l])
     if lang["docs"] and name in rust_unstable(data):
         links.insert(0, "<em>%s</em>" % ("Nightly Rust only.", "Tylko Rust nightly.")[l])
     about = " ".join(([html.escape(text[l])] if text else []) + links)
