@@ -184,10 +184,12 @@ The current version of each decision; the date is when it was last changed.
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
+3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
    The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
-   floating point) are done (2026-12-23); after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
+   floating point) are done (2026-12-23). Next in SWARog, before Guard G1 and G2 (owner, 2026-12-23): what is still missing in AVX and
+   AVX-512 except FP16, then Runtime R6 (AMX). Its per-thread memory is designed so that virtual memory for Emu64 can use it later.
+   Faults of the server found in the audit are fixed beside it. No other large SWARog work starts before Guard.
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
    Every crash of a compiler in the test runs is now sorted by itself (`swarog/tools/crash-sort.py`): a bug of SWARog, a
@@ -568,7 +570,7 @@ Each stage is a separate piece of work with its own tests and merge (owner,
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
 4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
-5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses (owner, 2026-12-22).
+5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses; moved before Guard (owner, 2026-12-23), after a study of the design and its speed.
 6. **R7** (Key Locker without its protection, only on request) after R6 (owner, 2026-12-22).
 7. **R5** (virtual `CPUID`) last, and only after a separate decision.
 
