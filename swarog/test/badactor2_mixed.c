@@ -4,7 +4,8 @@
 // Finding 2.9: __bf16 and _Float16 values in one function. After bfloat became half the vectorizer of LLVM 23
 // puts both kinds into one <4 x half> and multiplies the bf16 lanes by 1.0, an identity for a half that is no
 // signalling NaN. bf16 numbers from 0x7c01 to 0x7dff (2^121 to almost 2^125) are signalling NaNs as halves and
-// change. LLVM 18 and 19: the NaN test of four such lanes goes through float (see 2.1).
+// change. LLVM 18 and 19: the NaN test of four such lanes goes through float on a
+// target without F16C (see 2.1).
 // Exit 0: the bf16 values arrive unchanged.
 #include <stdio.h>
 #include <string.h>
@@ -26,7 +27,7 @@ NI void far(const unsigned char *in, unsigned char *o) { // results stored far a
   __bf16 y = wrap(a, z).v;
   put(o, bits(x)); put(o + 128, bits(y)); put(o + 512, hbits(h)); put(o + 640, hbits(m));
 }
-NI static void near(u16 *o, __bf16 a, __bf16 b, _Float16 h) { // results stored side by side
+NI void near(u16 *o, __bf16 a, __bf16 b, _Float16 h) { // results stored side by side
   _Float16 m = h * (_Float16)3e-6;
   o[0] = bits(a); o[1] = bits(b); o[2] = hbits(h); o[3] = hbits(m);
 }

@@ -87,8 +87,11 @@ badactor_round2() {
       check "badactor/2.3 masked moves of bf16 vectors in bitcode: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -w $B/masked.bc -o $B/masked.x && $B/masked.x"
     done
   else bad "badactor/2.3 masked moves of bf16 vectors in bitcode" "no masked bf16 access in the bitcode: $(head -c 200 "$B/masked.err")"; fi
+  if $CLANG -O2 -w "$HERE/badactor2_masked23.c" -o "$B/masked23.n" 2> /dev/null; then
+    ba2_run "badactor/2.3 masked load and store builtins on bf16 vectors" core2 -O2 "" "$HERE/badactor2_masked23.c"
+  else skip "badactor/2.3 masked load and store builtins on bf16 vectors" "clang $LLVM_MAJOR has none"; fi
   for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
-    check "badactor/2.4 masked bf16 conversions compile for $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx512f -mavx512bw -mavx512vl -mavx512bf16 -c $HERE/badactor2_nemask.c -o $B/nemask.o"
+    check "badactor/2.4 masked bf16 conversions and a splat compile for $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx512f -mavx512bw -mavx512vl -mavx512bf16 -c $HERE/badactor2_nemask.c -o $B/nemask.o"
   done; done
   for cpu in core2 haswell; do
     check "badactor/2.5 a bf16 vector as an inline asm operand: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512bf16 -mavx512vl -c $HERE/badactor2_asm.c -o $B/asm.o"
