@@ -25,6 +25,29 @@ run_bf16() {
       check "bf16/ne on $cpu: every half and bf16 value as documented, in every MXCSR mode" sde "$chip" "./kat.$cpu"
     else skip "bf16/ne known answers $cpu" "SDE unset"; fi
   done
+  # plain __bf16 code (and fast-math moves): the program built without SWARog is the oracle.
+  # The oracle is always built with -O2: at -O0 LLVM 18 converts a returned __bf16 a second
+  # time. No contraction: on haswell a * b - c in float would become a fused multiply-add.
+  local s f name PF="-ffp-contract=off"
+  for s in plain fast; do
+    local XF=$PF; [ $s = fast ] && XF="$PF -ffast-math"
+    if ! $CLANG -O2 $XF $W "$HERE/bf16_$s.c" -o "$s.oracle" 2> "$s.oracle.err" || ! "./$s.oracle" > "$s.oracle.out"; then
+      bad "bf16/$s: native build" "$(head -c 200 "$s.oracle.err")"; continue
+    fi
+    for f in -O2 -O0; do
+      [ $s = fast ] && [ $f = -O0 ] && continue
+      for name in core2 x86-64 haswell; do
+        local n="$s$f.$name"
+        if ! swarog_cc $name "" $f $XF $W -c "$HERE/bf16_$s.c" -o "$n.o" 2> "$n.err" || ! $CLANG "$n.o" -o "$n.bin" 2>> "$n.err"; then
+          bad "bf16/$s $f on $name: build" "$(head -c 200 "$n.err")"; continue
+        fi
+        new_symbols "bf16/$s $f on $name" "$n.o" "$HERE/bf16_$s.c" "-O2 $XF $W"
+        if [ $name != haswell ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "./$n.bin | cmp - $s.oracle.out"
+        elif [ $HAVE_SDE = 1 ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "'$SDE' -hsw -- ./$n.bin | cmp - $s.oracle.out"
+        else skip "bf16/$s $f on $name" "SDE unset"; fi
+      done
+    done
+  done
   # the oracle programs on the real processor, where it has the instructions
   local g t need flag
   for g in "dp:avx512_bf16 avx512vl" "cvt:avx512_bf16 avx512vl" "ir:avx512_bf16 avx512vl" "ne:avx_ne_convert"; do

@@ -13,9 +13,10 @@
 #  158. even and odd elements swapped (NE-CONVERT)
 #  159. a denormal half read as zero
 #  160. bfloat values kept, not rewritten to half
+#  161. fptrunc to bfloat left to become a conversion to half
 # The control builds every program for core2 and compares it with the native instructions on SDE.
 if [ -z "${SDE:-}" ] || [ ! -x "${SDE:-}" ]; then
-  echo "== mutations 150-160: SKIPPED (SDE unset)"
+  echo "== mutations 150-161: SKIPPED (SDE unset)"
 else
 declare -A BFF BFC
 BFF[dp]="-mavx512f -mavx512bw -mavx512vl -mavx512bf16"; BFC[dp]=-spr
@@ -40,7 +41,7 @@ bf_mut() { # number, test program, cpu, what, lines (regex of their names), how 
   if [ "$n" = "$6" ]; then echo "detected ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3"
   else echo "MUTATION NOT DETECTED ($1, $4): $n of $6 expected lines of bf16_$2 differ on $3, rc=$rc"; fail=1; fi
 }
-echo "== mutations 150-160: bf16"
+echo "== mutations 150-161: bf16"
 BFDP="(mask_|maskz_)?dpbf16_(128|256|512)"
 bf_mut 150 dp core2 "pair order" "$BFDP" 9
 bf_mut 151 dp core2 "not fused, double" "$BFDP|dpbf16_named" 10
@@ -58,4 +59,11 @@ bf_mut 159 ne core2 "denormal half as zero" "(bcstnesh|cvtne[eo]ph)_[0-9]+" 6
 if SWAROG_TARGET_CPU=core2 $CLANG -O2 ${BFF[ir]} -c "$HERE/bf16_ir.c" -o bf.ir160.o -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=160 2> bf.err &&
    nm -u bf.ir160.o | grep -q __truncsfbf2; then echo "detected (160, bfloat not rewritten): bf16_ir calls __truncsfbf2"
 else echo "MUTATION NOT DETECTED (160, bfloat not rewritten): no __truncsfbf2 in bf16_ir"; fail=1; fi
+if $CLANG -O2 -ffp-contract=off "$HERE/bf16_plain.c" -o bf.plain.oracle && ./bf.plain.oracle > bf.plain.oracle.out &&
+   SWAROG_TARGET_CPU=core2 $CLANG -O2 -ffp-contract=off -c "$HERE/bf16_plain.c" -o bf.p161.o -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-bf16-mutation=161 2> bf.err &&
+   $CLANG bf.p161.o -o bf.p161.bin; then
+  if ./bf.p161.bin > bf.p161.out && diff bf.plain.oracle.out bf.p161.out | grep -q "^> bf16_conv "; then echo "detected (161, fptrunc becomes half): bf16_conv differs"
+  elif ! cmp -s bf.p161.out bf.plain.oracle.out; then echo "detected (161, fptrunc becomes half): bf16_plain differs"
+  else echo "MUTATION NOT DETECTED (161, fptrunc becomes half)"; fail=1; fi
+else echo "control FAILED (161 build)"; fail=1; fi
 fi

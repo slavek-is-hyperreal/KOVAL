@@ -1,7 +1,7 @@
 # Stage 5B, package bf16: AVX512_BF16 and AVX-NE-CONVERT
 
 Code: `lib/lower/bf16.inc`. Rules: `rules/bf16.automagicon`. Tests: group `bf16`
-(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 150 to 160.
+(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 150 to 161.
 
 ## What is lowered
 
@@ -68,9 +68,17 @@ LLVM 18 to 23 keep a `bfloat` as a float on such a target: passing, returning or
 blending `__m128bh` calls `__truncsfbf2` per element, which quiets NaNs and flushes
 denormals. After the lowering, where the target has neither AVX512_BF16 nor
 AVX-NE-CONVERT, every `bfloat` of the module becomes `half`: the backend keeps its 16 bits
-and the x86-64 psABI passes both in the same registers. `fpext`, `fneg` and, in functions
-compiled for bf16, `fptrunc` from float (`vcvtneps2bf16`) are written in integers first;
-other arithmetic directly on bfloat is refused.
+and the x86-64 psABI passes both in the same registers. Instructions that only move a
+value (loads, stores, calls, selects, shuffles) just change type. Every other operation is
+first written the way the backend does it: operands become floats, the operation is done
+in float, the result is converted back with `__truncsfbf2` (`__truncdfbf2` from double,
+`vcvtneps2bf16` in functions compiled for bf16). `fneg`, `fabs` and `copysign` are bit
+operations. An operation that is not covered is refused. `nnan`, `ninf` and `nofpclass`
+are removed from what becomes half: bf16 numbers from 2^121 up read as half are
+infinities or NaNs.
+
+The test programs `bf16_plain.c` (plain `__bf16` arithmetic, compares, casts,
+classification) and `bf16_fast.c` (`-ffast-math`) are compared with their native builds.
 
 Limits:
 
@@ -79,6 +87,10 @@ Limits:
 - The native build of LLVM 18 itself converts a scalar `__bf16` argument to float and
   back (flushing denormals, quieting NaNs); the lowered code keeps the bits. The test
   `bf16_ir.c` compares scalars only on values where both agree.
+- The native build of LLVM 18 at `-O0` converts a returned `__bf16` a second time (it
+  passes the bf16 bits to `__truncsfbf2` as a float), so a function such as
+  `__bf16 f(float)` returns zero to its caller. The lowered code does not. The oracle of
+  `bf16_plain.c` is therefore built with `-O2`.
 
 ## Not done
 
