@@ -537,11 +537,11 @@ fn probe_shows_a_saved_profile() {
 
 #[test]
 fn control_characters_of_a_build_or_of_another_user_do_not_reach_the_terminal() {
-    const HOSTILE: &str = "\u{1b}]0;title\u{7}\u{1b}[2J\u{9b}31m\r";
+    const HOSTILE: &str = "\u{202e}\u{200b}\u{1b}]0;title\u{7}\u{1b}[2J\u{9b}31m\r";
     let clean = |o: &Output| {
         let all = [o.stdout.as_slice(), o.stderr.as_slice()].concat();
         let text = String::from_utf8(all).unwrap();
-        assert!(!text.chars().any(|c| c.is_control() && c != '\n' && c != '\t'), "{text:?}");
+        assert!(!text.chars().any(|c| (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{200b}' | '\u{202e}')), "{text:?}");
         assert!(text.contains("title"), "{text:?}");
     };
     let body = |v: serde_json::Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
