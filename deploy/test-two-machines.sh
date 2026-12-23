@@ -60,6 +60,10 @@ if [ $DO != run ]; then
     say "The machines are off." "Maszyny są wyłączone."; exit 0
 fi
 
+# QEMU hands on only the first name server of this computer, which may be a local one that does not answer.
+DNS=$( { resolvectl dns 2>/dev/null; sed -n 's/^nameserver //p' /etc/resolv.conf; } | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' |
+    grep -v '^127\.' | awk '!seen[$0]++' | head -n 3 | paste -sd, || true)
+DNS=${DNS:-1.1.1.1,8.8.8.8}
 make_vm() {   # make_vm <name> <private address> <mac> <disk size>
     qemu-img create -q -f qcow2 -F qcow2 -b "$D/$IMG" "$D/$1.qcow2" "$4"
     cat > "$D/$1.user" <<USER
@@ -75,11 +79,15 @@ USER
     cat > "$D/$1.net" <<NET
 version: 2
 ethernets:
-  out: {match: {macaddress: "52:54:00:77:01:$3"}, dhcp4: true}
+  out:
+    match: {macaddress: "52:54:00:77:01:$3"}
+    dhcp4: true
+    dhcp4-overrides: {use-dns: false}
+    nameservers: {addresses: [$DNS]}
   priv: {match: {macaddress: "52:54:00:77:02:$3"}, addresses: ["$2/24"]}
 NET
     echo "instance-id: $1-$(date +%s)" > "$D/meta"
-    xorriso -as mkisofs -quiet -V cidata -J -r -o "$D/$1.seed.iso" -graft-points \
+    xorriso -report_about WARNING -as mkisofs -quiet -V cidata -J -r -o "$D/$1.seed.iso" -graft-points \
         "user-data=$D/$1.user" "network-config=$D/$1.net" "meta-data=$D/meta"
     rm -f -- "$D/meta"
 }
@@ -87,7 +95,7 @@ start_vm() {   # start_vm <name> <mac> <ssh port> <memory MB> <processors> <cpu>
     local wait=""; [ "$7" = on ] || wait=,reconnect=1
     qemu-system-x86_64 -name "koval-$1" -enable-kvm -machine q35 -cpu "$6" -smp "$5" -m "$4" -display none \
         -drive "file=$D/$1.qcow2,if=virtio,discard=unmap" -drive "file=$D/$1.seed.iso,if=virtio,format=raw,readonly=on" \
-        -netdev "user,id=out,hostfwd=tcp:127.0.0.1:$3-:22" -device "virtio-net-pci,netdev=out,mac=52:54:00:77:01:$2" \
+        -netdev "user,id=out,ipv6=off,hostfwd=tcp:127.0.0.1:$3-:22" -device "virtio-net-pci,netdev=out,mac=52:54:00:77:01:$2" \
         -netdev "stream,id=priv,server=$7,addr.type=unix,addr.path=$D/link.sock$wait" -device "virtio-net-pci,netdev=priv,mac=52:54:00:77:02:$2" \
         -device virtio-rng-pci -serial "file:$D/$1.console" -daemonize -pidfile "$D/$1.pid"
 }
