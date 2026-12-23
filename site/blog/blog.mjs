@@ -45,7 +45,7 @@ const linkOk = (u) => /^https:\/\/[^\s"<>\\]+$/.test(u) || /^\/(?!\/)[^\s"<>\\]*
 function inline(s, where, links) {
   const codes = [];
   const kept = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  if (kept.includes('![')) fail(where, 'images are not supported');
+  if (kept.includes('![')) fail(where, 'an image stands alone on its line');
   let t = esc(kept).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, href) => {
     const url = href.replace(/&amp;/g, '&');
     if (!linkOk(url)) fail(where, `link must be https or site-relative: ${url}`);
@@ -58,7 +58,7 @@ function inline(s, where, links) {
 
 const startsBlock = (l) => /^(#{1,6} |```|\||- |\d+\. )/.test(l);
 
-/** A small Markdown subset: ## and ### headings, paragraphs, lists, fences, tables. No raw HTML. */
+/** A small Markdown subset: ## and ### headings, paragraphs, lists, fences, tables, images of this site (alone on a line, with a description). No raw HTML. */
 export function mdToHtml(md, where, links = []) {
   const lines = md.split('\n');
   const out = [];
@@ -73,6 +73,12 @@ export function mdToHtml(md, where, links = []) {
       if (i === lines.length) fail(where, 'unclosed code fence');
       i++;
       out.push(`<pre tabindex="0"><code>${esc(code.join('\n'))}</code></pre>`);
+    } else if ((m = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(l.trim()))) {
+      if (!m[1].trim()) fail(where, 'an image needs a description');
+      if (!/^\/img\/[a-z0-9/-]+\.(jpg|png|svg)$/.test(m[2])) fail(where, `an image must be a file of this site under /img/: ${m[2]}`);
+      links.push(m[2]);
+      out.push(`<p><img src="${m[2]}" alt="${esc(m[1])}" loading="lazy"></p>`);
+      i++;
     } else if ((m = /^(#{1,6}) (.*)$/.exec(l))) {
       if (m[1].length !== 2 && m[1].length !== 3) fail(where, 'only ## and ### headings are allowed (the title is the h1)');
       out.push(`<h${m[1].length}>${inline(m[2], where, links)}</h${m[1].length}>`);
@@ -210,7 +216,7 @@ function feed(lang, posts, bodies) {
   const entries = posts.map((p) => {
     const v = p.text[lang];
     const url = ORIGIN + blogUrl(lang, p.slug);
-    const content = bodies.get(`${lang}/${p.slug}`).replace(/href="\//g, `href="${ORIGIN}/`);
+    const content = bodies.get(`${lang}/${p.slug}`).replace(/(href|src)="\//g, `$1="${ORIGIN}/`);
     return `<entry>
 <id>tag:koval.slavekm.pl,${p.date}:${lang}/${p.slug}</id>
 <title>${esc(v.title)}</title>
@@ -241,7 +247,7 @@ function rss(lang, posts, bodies) {
   const utc = (p) => new Date(warsawIso(p.date, p.time)).toUTCString();
   const items = posts.map((p) => {
     const v = p.text[lang];
-    const content = bodies.get(`${lang}/${p.slug}`).replace(/href="\//g, `href="${ORIGIN}/`);
+    const content = bodies.get(`${lang}/${p.slug}`).replace(/(href|src)="\//g, `$1="${ORIGIN}/`);
     return `<item>
 <title>${esc(v.title)}</title>
 <link>${ORIGIN}${blogUrl(lang, p.slug)}</link>
