@@ -14,8 +14,27 @@ if [ -z "$TOKEN" ]; then
     TOKEN={{TOKEN}}
 fi
 
+# Texts for people: English stands here, the translations are in server/lang/ and the server puts them in
+# (docs/translations.md). The language is that of the system, or KOVAL_LANG.
+KOVAL_L="${KOVAL_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
+KOVAL_L="${KOVAL_L%%[_.@-]*}"
+translate() {
+    T=$1
+{{TRANSLATIONS}}
+}
+say() {
+    translate "$1"
+    shift
+    # shellcheck disable=SC2059
+    printf -- "$T\n" "$@"
+}
+warn() { say "$@" >&2; }
+# A line that replaces itself in a terminal; elsewhere every new state is a line of its own.
+LIVE=""
+[ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && LIVE="yes"
+
 echo "======================================================"
-echo " Starting Koval Smart Installer for ${PROJECT} (${REF})"
+say " Starting Koval Smart Installer for %s (%s)" "${PROJECT}" "${REF}"
 echo "======================================================"
 
 # 1. Detect architecture
@@ -23,7 +42,7 @@ OS=$(uname -s)
 ARCH=$(uname -m)
 
 if [ "$OS" != "Linux" ]; then
-    echo "Error: Only Linux is supported at the moment." >&2
+    warn "Error: Only Linux is supported at the moment."
     exit 1
 fi
 
@@ -41,7 +60,7 @@ case "$ARCH" in
         TARGET_ARCH="armv6"
         ;;
     *)
-        echo "Error: Unsupported architecture: ${ARCH}" >&2
+        warn "Error: Unsupported architecture: %s" "${ARCH}"
         exit 1
         ;;
 esac
@@ -70,7 +89,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "--> Downloading static hardware probe for ${TARGET_ARCH}..."
+say "--> Downloading static hardware probe for %s..." "${TARGET_ARCH}"
 PROBE_PATH="${TMP_DIR}/koval-probe"
 
 # Check if curl or wget is available
@@ -79,7 +98,7 @@ if command -v curl >/dev/null 2>&1; then
 elif command -v wget >/dev/null 2>&1; then
     wget -qO "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
 else
-    echo "Error: Neither curl nor wget was found. Please install one of them." >&2
+    warn "Error: Neither curl nor wget was found. Please install one of them."
     exit 1
 fi
 
@@ -94,7 +113,14 @@ PROBE_ASK={{PROBE_ASK}}
 if [ -n "${KOVAL_PROBE_LEVEL:-}" ]; then
     PROBE_LEVEL="$KOVAL_PROBE_LEVEL"
 elif [ -z "$PROBE_LEVEL" ] && [ "$PROBE_ASK" = "1" ] && (: < /dev/tty) 2>/dev/null; then
-    printf 'How long may this machine be measured for a better build?\n  1) quick     a few seconds (default)\n  2) standard  about 30 seconds\n  3) full      at most 5 minutes\nChoice [1]: ' > /dev/tty
+    {
+        say "How long may this machine be measured for a better build?"
+        say "  1) quick     a few seconds (default)"
+        say "  2) standard  about 30 seconds"
+        say "  3) full      at most 5 minutes"
+        translate "Choice [1]: "
+        printf '%s' "$T"
+    } > /dev/tty
     read -r CHOICE < /dev/tty || CHOICE=""
     case "$CHOICE" in
         2|standard) PROBE_LEVEL="standard" ;;
@@ -105,7 +131,7 @@ PROBE_LEVEL="${PROBE_LEVEL:-quick}"
 case "$PROBE_LEVEL" in
     quick|standard|full) ;;
     *)
-        echo "Error: KOVAL_PROBE_LEVEL must be quick, standard or full." >&2
+        warn "Error: KOVAL_PROBE_LEVEL must be quick, standard or full."
         exit 1
         ;;
 esac
@@ -121,11 +147,11 @@ case "${XDG_CACHE_HOME:-}" in
 esac
 # <<< probe level
 
-echo "--> Profiling host hardware (${PROBE_LEVEL})..."
+say "--> Profiling host hardware (%s)..." "${PROBE_LEVEL}"
 # Run the probe and save the profile
 PROFILE_PATH="${TMP_DIR}/profile.json"
 if [ "$PROBE_LEVEL" != "quick" ]; then
-    echo "    Ctrl+C ends the longer measurements and continues with the quick ones."
+    say "    Ctrl+C ends the longer measurements and continues with the quick ones."
     # The signal also reaches this shell: it must wait for the probe, not stop.
     trap : INT
 fi
@@ -133,7 +159,7 @@ fi
 trap - INT
 
 # Send the profile to Koval server and get build status
-echo "--> Requesting optimal build from Koval Server..."
+say "--> Requesting optimal build from Koval Server..."
 if command -v curl >/dev/null 2>&1; then
     RESPONSE=$(curl -sSf -X POST \
         -H "Content-Type: application/json" \
@@ -152,14 +178,17 @@ STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
 if [ "$STATUS" = "cached" ]; then
     DOWNLOAD_URL=$(echo "$RESPONSE" | grep -o '"download_url":"[^"]*' | grep -o '[^"]*$')
     EXPECTED_SHA=$(echo "$RESPONSE" | grep -o '"sha256":"[^"]*' | grep -o '[^"]*$')
-    echo "--> Found optimized cached build!"
+    say "--> Found optimized cached build!"
 elif [ "$STATUS" = "building" ]; then
     JOB_ID=$(echo "$RESPONSE" | grep -o '"job_id":"[^"]*' | grep -o '[^"]*$')
-    echo "--> Build not cached. Enqueued build job: ${JOB_ID}"
-    echo "--> Waiting for compilation to finish..."
+    say "--> Build not cached. Enqueued build job: %s" "${JOB_ID}"
+    say "--> Waiting for compilation to finish..."
     
+    SPENT=0
+    SHOWN=""
     while true; do
         sleep 2
+        SPENT=$((SPENT + 2))
         if command -v curl >/dev/null 2>&1; then
             STATUS_RESP=$(curl -sSf -H "Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status")
         else
@@ -167,30 +196,41 @@ elif [ "$STATUS" = "building" ]; then
         fi
         
         JOB_STATUS=$(echo "$STATUS_RESP" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
+        case "$JOB_STATUS" in
+            queued|building) ;;
+            *) if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi ;;
+        esac
         
         if [ "$JOB_STATUS" = "completed" ] || [ "$JOB_STATUS" = "done" ]; then
             DOWNLOAD_URL="/build/${JOB_ID}/binary"
             # Get expected SHA from status response
             EXPECTED_SHA=$(echo "$STATUS_RESP" | grep -o '"artifact_sha256":"[^"]*' | grep -o '[^"]*$')
             GLIBC_REQUIRED=$(echo "$STATUS_RESP" | grep -o '"glibc_required":"[0-9.]*' | grep -o '[0-9.]*$' || true)
-            echo "--> Build completed successfully!"
+            say "--> Build completed successfully!"
             break
         elif [ "$JOB_STATUS" = "failed" ]; then
-            echo "Error: Compilation job failed:" >&2
+            warn "Error: Compilation job failed:"
             echo "$STATUS_RESP" | grep -o '"error_msg":"\(\\.\|[^"\\]\)*' | sed 's/^"error_msg":"//; s/\\n/ /g' | cut -c1-600 >&2
             exit 1
         elif [ "$JOB_STATUS" = "cancelled" ]; then
-            echo "Error: The build job ${JOB_ID} was cancelled." >&2
+            warn "Error: The build job %s was cancelled." "${JOB_ID}"
             exit 1
         elif [ -z "$JOB_STATUS" ]; then
-            echo "Error: Unexpected status response from server: ${STATUS_RESP}" >&2
+            warn "Error: Unexpected status response from server: %s" "${STATUS_RESP}"
             exit 1
         else
-            echo "--> Build in progress (status: ${JOB_STATUS})...."
+            translate "--> Build in progress"
+            if [ -n "$LIVE" ]; then
+                printf '\r\033[K%s... %d:%02d' "$T" $((SPENT / 60)) $((SPENT % 60))
+                SHOWN="live"
+            elif [ "$SHOWN" != "$JOB_STATUS" ]; then
+                echo "$T..."
+                SHOWN="$JOB_STATUS"
+            fi
         fi
     done
 else
-    echo "Error: Unexpected response from server: ${RESPONSE}" >&2
+    warn "Error: Unexpected response from server: %s" "${RESPONSE}"
     exit 1
 fi
 
@@ -199,12 +239,12 @@ fi
 if [ -n "${GLIBC_REQUIRED:-}" ]; then
     GLIBC_HERE=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)
     if [ -z "$GLIBC_HERE" ]; then
-        echo "Error: these programs need glibc ${GLIBC_REQUIRED} or newer, and this system has no glibc." >&2
+        warn "Error: these programs need glibc %s or newer, and this system has no glibc." "${GLIBC_REQUIRED}"
         exit 1
     fi
     if [ "$(printf '%s\n%s\n' "$GLIBC_REQUIRED" "$GLIBC_HERE" | sort -V | head -n 1)" != "$GLIBC_REQUIRED" ]; then
-        echo "Error: these programs need glibc ${GLIBC_REQUIRED} or newer; this system has ${GLIBC_HERE}." >&2
-        echo "Nothing was installed. 32-bit builds are made for Debian 12 (glibc 2.36) and newer." >&2
+        warn "Error: these programs need glibc %s or newer; this system has %s." "${GLIBC_REQUIRED}" "${GLIBC_HERE}"
+        warn "Nothing was installed. 32-bit builds are made for Debian 12 (glibc 2.36) and newer."
         exit 1
     fi
 fi
@@ -219,7 +259,7 @@ case "$DOWNLOAD_URL" in
         ;;
 esac
 
-echo "--> Downloading optimized binary archive..."
+say "--> Downloading optimized binary archive..."
 BIN_PATH="${TMP_DIR}/archive.tar.gz"
 if command -v curl >/dev/null 2>&1; then
     curl -sSfL -H "Authorization: Bearer ${TOKEN}" "$FULL_DOWNLOAD_URL" -o "$BIN_PATH"
@@ -230,19 +270,19 @@ fi
 # Verify SHA256 checksum if coreutils / sha256sum exists
 if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "null" ]; then
     if command -v sha256sum >/dev/null 2>&1; then
-        echo "--> Verifying checksum..."
+        say "--> Verifying checksum..."
         ACTUAL_SHA=$(sha256sum "$BIN_PATH" | awk '{print $1}')
         if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "Error: Checksum verification failed." >&2
-            echo "Expected: ${EXPECTED_SHA}" >&2
-            echo "Actual:   ${ACTUAL_SHA}" >&2
+            warn "Error: Checksum verification failed."
+            warn "Expected: %s" "${EXPECTED_SHA}"
+            warn "Actual:   %s" "${ACTUAL_SHA}"
             exit 1
         fi
-        echo "--> Checksum matches!"
+        say "--> Checksum matches!"
     fi
 fi
 
-echo "--> Extracting archive..."
+say "--> Extracting archive..."
 EXTRACT_DIR="${TMP_DIR}/extracted"
 mkdir -p "$EXTRACT_DIR"
 tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR"
@@ -254,12 +294,16 @@ echo ""
 # With "curl ... | sh" standard input is this script, so the answer comes from
 # the terminal; without one the default (no) applies.
 if (: < /dev/tty) 2>/dev/null; then
-    printf "Install system-wide to /usr/local/bin (requires sudo)? [y/N]: "
+    translate "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
+    printf '%s' "$T"
     read -r CONFIRM < /dev/tty || CONFIRM=""
 fi
 
 USE_SUDO="false"
-if [ "$CONFIRM" = "y" ] || [ "$CONFIRM" = "Y" ]; then
+case "$CONFIRM" in
+    [yYtT]*) CONFIRM="y" ;;
+esac
+if [ "$CONFIRM" = "y" ]; then
     INSTALL_DIR="/usr/local/bin"
     USE_SUDO="true"
 else
@@ -267,19 +311,20 @@ else
     mkdir -p "$INSTALL_DIR"
 fi
 
-echo "--> Installing binaries to ${INSTALL_DIR}..."
+PROGRAMS=""
 for f in "$EXTRACT_DIR"/*; do
     if [ -f "$f" ]; then
         fname=$(basename "$f")
         chmod +x "$f"
         if [ "$USE_SUDO" = "true" ]; then
-            echo "--> Installing ${fname} to ${INSTALL_DIR} (using sudo)..."
+            say "--> Installing %s to %s (using sudo)..." "${fname}" "${INSTALL_DIR}"
             sudo cp "$f" "${INSTALL_DIR}/${fname}"
         else
-            echo "--> Installing ${fname} to ${INSTALL_DIR}..."
+            say "--> Installing %s to %s..." "${fname}" "${INSTALL_DIR}"
             cp "$f" "${INSTALL_DIR}/${fname}"
         fi
-        echo "--> Successfully installed: ${INSTALL_DIR}/${fname}"
+        PROGRAMS="${PROGRAMS}${fname}
+"
     fi
 done
 
@@ -293,7 +338,7 @@ HAS_LIBS=""
 for d in lib lib64 include share; do
     [ -d "$EXTRACT_DIR/$d" ] || continue
     HAS_LIBS="yes"
-    echo "--> Installing ${d}/ to ${PREFIX_DIR}/${d}..."
+    say "--> Installing %s/ to %s/%s..." "${d}" "${PREFIX_DIR}" "${d}"
     # pkg-config files name the build prefix /usr: point them at this one.
     repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
     find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
@@ -310,25 +355,34 @@ if [ -n "$HAS_LIBS" ]; then
     if [ "$USE_SUDO" = "true" ]; then
         if command -v ldconfig >/dev/null 2>&1; then sudo ldconfig || true; fi
     else
-        echo "--> Libraries are in ${PREFIX_DIR}/lib. A program that does not find them needs:"
+        say "--> Libraries are in %s/lib. A program that does not find them needs:" "${PREFIX_DIR}"
         echo "  export LD_LIBRARY_PATH=\"${PREFIX_DIR}/lib\""
         echo "  export PKG_CONFIG_PATH=\"${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/share/pkgconfig\""
     fi
 fi
 
 # Check if INSTALL_DIR is in PATH
+RUN_PREFIX=""
 if [ "$USE_SUDO" = "false" ]; then
     case ":${PATH}:" in
         *:"${INSTALL_DIR}":*)
             ;;
         *)
             echo ""
-            echo "WARNING: ${INSTALL_DIR} is not in your PATH environment variable."
-            echo "To run installed command(s), add this to your shell profile (e.g. ~/.bashrc or ~/.zshrc):"
+            RUN_PREFIX="${INSTALL_DIR}/"
+            say "The shell does not look for programs in %s yet. To run them by name, add this to ~/.bashrc or ~/.zshrc:" "${INSTALL_DIR}"
             echo "  export PATH=\"\$PATH:${INSTALL_DIR}\""
             ;;
     esac
 fi
 
 echo ""
-echo "Installation complete!"
+FIRST=$(printf '%s' "$PROGRAMS" | head -n 1)
+if [ -n "$FIRST" ]; then
+    say "Ready, run it: %s" "${RUN_PREFIX}${FIRST}"
+    printf '%s' "$PROGRAMS" | tail -n +2 | while IFS= read -r more; do
+        echo "    ${RUN_PREFIX}${more}"
+    done
+else
+    say "Installation complete!"
+fi

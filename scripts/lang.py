@@ -9,7 +9,8 @@
                                           then add the code to languages!(...) in the root of that crate
 
 A part is a directory with src/ and lang/*.po: lang, core, cli, and every later part and plugin; none has to
-be listed here. A text is the literal in text!(...), tr!(...) or word!(...), and a summary or hint of the
+be listed here. A text is the literal in text!(...), tr!(...), word!(...) or known!(...), after say, warn or translate in
+a shell script, and a summary or hint of the
 error catalogue. The help texts of the command line come from the program itself: PATH is a built `koval`
 (default: the debug build). How it works: lang/src/lib.rs.
 """
@@ -17,7 +18,8 @@ import json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
-CALL = re.compile(r"\b(?:text!|tr!|word!)\(\s*" + LITERAL, re.S)
+CALL = re.compile(r"\b(?:text!|tr!|word!|known!)\(\s*" + LITERAL, re.S)
+SHELL = re.compile(r"\b(?:say|warn|translate) " + LITERAL)
 CATALOGUE = re.compile(r"\b(?:summary|hint): " + LITERAL, re.S)
 
 
@@ -46,13 +48,16 @@ def from_code(part):
     for here, dirs, files in os.walk(os.path.join(ROOT, part, "src")):
         dirs.sort()
         for name in sorted(files):
-            if not name.endswith(".rs"):
+            if not name.endswith((".rs", ".sh")):
                 continue
             path = os.path.relpath(os.path.join(here, name), ROOT)
             code = open(os.path.join(ROOT, path), encoding="utf-8").read().split("#[cfg(test)]\nmod tests")[0]
             # Comments explain the macros with examples.
             code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
-            found = [(m.start(), m[1]) for m in CALL.finditer(code)]
+            if name.endswith(".sh"):
+                code = re.sub(r"^\s*#.*$", "", code, flags=re.M)
+            found = [(m.start(), m[1]) for m in (SHELL if name.endswith(".sh") else CALL).finditer(code)]
+            found = [f for f in found if not f[1].startswith("$")]
             if path == "core/src/error.rs":
                 found += [(m.start(), m[1]) for m in CATALOGUE.finditer(code)]
             for _, text in sorted(found):

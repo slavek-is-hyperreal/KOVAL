@@ -377,6 +377,10 @@ msgid "job {job} failed: {msg}"
 msgstr "zlecenie {job} się nie udało: {msg}"
 
 #: cli/src/main.rs
+msgid "Read the log: koval job log {job}, then fix the project."
+msgstr "Przeczytaj log: koval job log {job}, a potem popraw projekt."
+
+#: cli/src/main.rs
 msgid "job {job} was cancelled"
 msgstr "zlecenie {job} anulowano"
 
@@ -941,6 +945,14 @@ msgid "QUEUED AT"
 msgstr "ZLECONO"
 
 #: cli/src/render.rs
+msgid "{job_word} {job}: {state}\n"
+msgstr "{job_word} {job}: {state}\n"
+
+#: cli/src/render.rs
+msgid "Job"
+msgstr "Zlecenie"
+
+#: cli/src/render.rs
 msgid "{job}: {status} (position {pos})\n"
 msgstr "{job}: {status} (miejsce {pos})\n"
 
@@ -1080,33 +1092,29 @@ msgid ""
 "  Queued at: {queued_at}\n"
 msgstr ""
 "{job_word} {job}\n"
-"  Stan:       {state}\n"
-"  Rodzaj:     {job_type}\n"
-"  Zlecono:    {queued_at}\n"
-
-#: cli/src/render.rs
-msgid "Job"
-msgstr "Zlecenie"
+"  Stan:      {state}\n"
+"  Rodzaj:    {job_type}\n"
+"  Zlecono:   {queued_at}\n"
 
 #: cli/src/render.rs
 msgid "  Started:   {x}\n"
-msgstr "  Początek:   {x}\n"
+msgstr "  Początek:  {x}\n"
 
 #: cli/src/render.rs
 msgid "  Finished:  {x}\n"
-msgstr "  Koniec:     {x}\n"
+msgstr "  Koniec:    {x}\n"
 
 #: cli/src/render.rs
 msgid "  Position:  {x}\n"
-msgstr "  W kolejce:  {x}\n"
+msgstr "  W kolejce: {x}\n"
 
 #: cli/src/render.rs
 msgid "  Error:     {title}\n"
-msgstr "  Błąd:       {title}\n"
+msgstr "  Błąd:      {title}\n"
 
 #: cli/src/render.rs
 msgid "  SHA-256:   {x}\n"
-msgstr "  SHA-256:    {x}\n"
+msgstr "  SHA-256:   {x}\n"
 
 #: cli/src/render.rs
 msgid "{count} file(s), {outside} instruction(s) outside the target CPU"

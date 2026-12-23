@@ -74,6 +74,15 @@ macro_rules! word {
     };
 }
 
+/// Marks a fixed text that is stored in English (in a document) and translated
+/// only when it is shown, with [`Languages::lookup`]. Gives the text itself.
+#[macro_export]
+macro_rules! known {
+    ($en:literal) => {
+        $en
+    };
+}
+
 /// A language code of two or three letters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Lang(u32);

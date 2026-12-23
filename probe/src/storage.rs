@@ -1,6 +1,7 @@
 //! The disk under the home directory of the person who runs the probe: a small temporary file, removed at
 //! once, never more than a hundredth of the free space.
 
+use koval_lang::known;
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -142,13 +143,13 @@ fn read_pass(file: &File, buf: &mut [u8], request: usize, size: u64, seconds: f6
 pub fn measure(dir: Option<&Path>, max_bytes: u64, several: bool, stop: &dyn Fn() -> bool) -> Disk {
     let mut out = Disk::default();
     let Some((dir, info)) = pick_dir(dir) else {
-        out.doubt = Some("no directory on a disk can be written".to_string());
+        out.doubt = Some(known!("no directory on a disk can be written").to_string());
         return out;
     };
     out.filesystem = Some(info.name.to_string());
     out.doubt = info.doubtful.map(str::to_string);
     let Some(size) = file_size(max_bytes, info.free_bytes) else {
-        out.doubt = Some("too little free space for a test".to_string());
+        out.doubt = Some(known!("too little free space for a test").to_string());
         return out;
     };
     let (Some(file), Some(mut buf)) = (create(&dir), Aligned::new(8 * CHUNK)) else { return out };
@@ -189,7 +190,7 @@ pub fn measure(dir: Option<&Path>, max_bytes: u64, several: bool, stop: &dyn Fn(
         out.o_direct = direct;
     }
     if !direct {
-        out.doubt = Some("the file system refuses O_DIRECT: the page cache may have answered the reads".to_string());
+        out.doubt = Some(known!("the file system refuses O_DIRECT: the page cache may have answered the reads").to_string());
     } else if several {
         let times: Vec<f64> = (0..3)
             .filter_map(|_| read_pass(&file, buf.slice(), CHUNK, written, 3.0, stop))

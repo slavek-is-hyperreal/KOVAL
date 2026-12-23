@@ -110,7 +110,7 @@ pub fn human(p: &HardwareProfile) -> String {
             line(word!("Spread:"), format!("{}: {} %", s.field, s.pct));
         }
         for u in &r.uncertain {
-            line(word!("Uncertain:"), format!("{}: {}", u.field, u.reason));
+            line(word!("Uncertain:"), format!("{}: {}", u.field, probe::LANGUAGES.lookup(koval_core::lang::current(), &u.reason).unwrap_or(&u.reason)));
         }
     }
     out

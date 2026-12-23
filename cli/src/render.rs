@@ -334,7 +334,12 @@ impl Output {
                     if col == 3 { p.status(&raw(c)) } else { c.to_string() }
                 })
             }
-            Output::JobStatus { job, status } | Output::JobResult { job, status } => status_human(job, status, p),
+            Output::JobStatus { job, status } => status_human(job, status, p),
+            // Short: the build was just watched; `job status` has the rest.
+            Output::JobResult { job, status } => {
+                let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, p));
+                tr!("{job_word} {job}: {state}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&status.status.status))) + &about
+            }
             Output::JobEvent { job, status, position } => match position {
                 Some(pos) => tr!("{job}: {status} (position {pos})\n", job = one_line(job), status = one_line(words::state(status)), pos),
                 None => format!("{}: {}\n", one_line(job), one_line(words::state(status))),

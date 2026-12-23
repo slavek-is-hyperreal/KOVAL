@@ -121,6 +121,22 @@ pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -
     Ok(format!("{}://{}", scheme, host))
 }
 
+/// The body of the installer's `translate`: for every language the texts of
+/// this script. The words are quoted, so a translation can only be a text.
+fn translations(template: &str) -> String {
+    let mut out = String::from("    case \"$KOVAL_L\" in\n");
+    for (code, po) in crate::LANGUAGES.files() {
+        out += &format!("    {code}) case \"$1\" in\n");
+        for (english, text) in koval_lang::read_po(po) {
+            if template.contains(&format!(" \"{english}\"")) && english.matches("%s").count() == text.matches('%').count() {
+                out += &format!("        {}) T={} ;;\n", shell_quote(&english), shell_quote(&text));
+            }
+        }
+        out += "    esac ;;\n";
+    }
+    out + "    esac"
+}
+
 /// Validate all inputs and render the installer template. Every substituted value
 /// is emitted as a single-quoted shell literal (`{{X}}` placeholders include quotes);
 /// `{{PROJECT_Q}}`/`{{REF_Q}}` are percent-encoded values for use in a query string.
@@ -149,6 +165,7 @@ pub fn render_install_script(
     validate_host(host_part).map_err(String::from)?;
 
     Ok(template
+        .replace("{{TRANSLATIONS}}", &translations(template))
         .replace("{{PROBE_LEVEL}}", &shell_quote(level))
         .replace("{{PROBE_ASK}}", if probe.ask { "1" } else { "0" })
         .replace("{{SERVER_URL}}", &shell_quote(server_url))
@@ -675,6 +692,33 @@ mod tests {
         assert_eq!(probe_arguments(fixed("full"), &[("KOVAL_PROBE_LEVEL", "quick")]).unwrap(), format!("--level quick {cache}"));
         assert_eq!(probe_arguments(fixed("standard"), &[("XDG_CACHE_HOME", "/x y")]).unwrap(), "--level standard --cache /x y/koval/probe.json");
         assert!(probe_arguments(ProbeChoice::default(), &[("KOVAL_PROBE_LEVEL", "full; id")]).unwrap_err().contains("KOVAL_PROBE_LEVEL"));
+    }
+
+    /// Every text of the script in Polish, through the script's own functions.
+    #[test]
+    fn the_installer_speaks_polish_and_falls_back_to_english() {
+        assert_eq!(crate::LANGUAGES.faults(), Vec::<String>::new());
+        let script = render_install_script(TPL, "https://h", "p", "main", "", ProbeChoice::default()).unwrap();
+        let from = script.find("KOVAL_L=").unwrap();
+        let to = script.find("# A line that replaces itself").unwrap();
+        let run = |lang: &str, call: &str| {
+            let out = std::process::Command::new("sh").args(["-ec", &format!("{}\n{call}", &script[from..to])]).env("KOVAL_LANG", lang).output().unwrap();
+            assert!(out.status.success(), "{call}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        assert_eq!(run("pl_PL.UTF-8", "say 'Ready, run it: %s' '/a b/%s\\n'"), "Gotowe, uruchom tak: /a b/%s\\n\n");
+        for lang in ["en_US.UTF-8", "xx", "C"] {
+            assert_eq!(run(lang, "say 'Ready, run it: %s' x"), "Ready, run it: x\n", "{lang}");
+        }
+        let words = TPL.lines().filter_map(|l| {
+            let l = l.trim();
+            let l = ["say \"", "warn \"", "translate \""].iter().find_map(|p| l.strip_prefix(p))?;
+            (!l.starts_with('$')).then(|| l.split('"').next().unwrap())
+        });
+        let words: Vec<&str> = words.collect();
+        assert!(words.len() > 35);
+        let calls: String = words.iter().map(|w| format!("translate {0}; [ \"$T\" != {0} ] && echo ok || echo \"same: $T\"\n", shell_quote(w))).collect();
+        assert_eq!(run("pl", &calls), "ok\n".repeat(words.len()));
     }
 
     #[test]

@@ -531,7 +531,9 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             "failed" => {
                 finish(&spinner);
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                return Err(ref_hint(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed: {msg}", job, msg))));
+                let failed = KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed: {msg}", job, msg))
+                    .with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+                return Err(ref_hint(failed));
             }
             "cancelled" => {
                 finish(&spinner);

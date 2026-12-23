@@ -1,8 +1,12 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use probe::{Level, Options};
+use koval_lang::{tr, word, Lang};
+use probe::{Level, Options, LANGUAGES};
 
-const USAGE: &str = "koval-probe: describes this machine as a Koval hardware profile (JSON on standard output).
+/// Also the names of the options, which stay as they are in every language.
+fn usage() -> &'static str {
+    word!(
+        "koval-probe: describes this machine as a Koval hardware profile (JSON on standard output).
 
 Usage: koval-probe [--level quick|standard|full] [--cache FILE] [--disk-dir DIR]
 
@@ -13,7 +17,9 @@ Usage: koval-probe [--level quick|standard|full] [--cache FILE] [--disk-dir DIR]
   --disk-dir DIR    test the disk under DIR (default: the cache directory of the user)
   --help, --version
 
-Progress goes to standard error. Ctrl+C ends the longer measurements and still writes the profile.";
+Progress goes to standard error. Ctrl+C ends the longer measurements and still writes the profile."
+    )
+}
 
 static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -36,17 +42,17 @@ fn parse(args: &[String]) -> Result<Command, String> {
             Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
             _ => (arg.as_str(), None),
         };
-        let mut value = || inline.clone().or_else(|| it.next().cloned()).filter(|v| !v.is_empty()).ok_or(format!("{name} needs a value"));
+        let mut value = || inline.clone().or_else(|| it.next().cloned()).filter(|v| !v.is_empty()).ok_or(tr!("{name} needs a value", name));
         match name {
             "--help" | "-h" if inline.is_none() => return Ok(Command::Help),
             "--version" | "-V" if inline.is_none() => return Ok(Command::Version),
             "--level" => {
                 let v = value()?;
-                level = Level::parse(&v).ok_or(format!("unknown level '{v}' (quick, standard or full)"))?;
+                level = Level::parse(&v).ok_or(tr!("unknown level '{value}' (quick, standard or full)", value = v))?;
             }
             "--cache" => cache = Some(value()?),
             "--disk-dir" => disk_dir = Some(value()?),
-            _ => return Err(format!("unknown argument '{arg}'")),
+            _ => return Err(tr!("unknown argument '{argument}'", argument = arg)),
         }
     }
     Ok(Command::Run { level, cache, disk_dir })
@@ -57,17 +63,18 @@ fn say(line: &str) {
 }
 
 fn main() {
+    koval_lang::set(Lang::from_env());
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let command = match parse(&args) {
         Ok(c) => c,
         Err(e) => {
-            say(&format!("{e}\n\n{USAGE}"));
+            say(&format!("{e}\n\n{}", usage()));
             std::process::exit(2);
         }
     };
     let out = match command {
-        Command::Help => USAGE.to_string(),
-        Command::Version => format!("koval-probe {} (measurement version {})", env!("CARGO_PKG_VERSION"), probe::MEASUREMENT_VERSION),
+        Command::Help => usage().to_string(),
+        Command::Version => tr!("koval-probe {version} (measurement version {measurement})", version = env!("CARGO_PKG_VERSION"), measurement = probe::MEASUREMENT_VERSION),
         Command::Run { level, cache, disk_dir } => {
             // SAFETY: the handler only adds to an atomic counter.
             unsafe {
@@ -78,7 +85,7 @@ fn main() {
             match serde_json::to_string_pretty(&profile) {
                 Ok(json) => json,
                 Err(e) => {
-                    say(&format!("the profile cannot be written as JSON: {e}"));
+                    say(&tr!("the profile cannot be written as JSON: {e}", e));
                     std::process::exit(1);
                 }
             }
@@ -93,6 +100,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translations_fit_their_texts() {
+        assert_eq!(LANGUAGES.faults(), Vec::<String>::new());
+    }
 
     fn p(args: &[&str]) -> Result<Command, String> {
         parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
