@@ -337,11 +337,11 @@ provenance records.
 
 A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
 
-**First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
+**First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, more admin screens (API tokens has one), then the log through OxiUI's list operations (U.PatchOps).
 
 **One panel only** (owner, 2026-12-22). The web page at `/` and `/ui`, older than the OxiUI panel, was removed on 2026-12-23.
-Webhooks (add, list, delete) and API tokens (create, revoke, restore; administrators) are in the command line; the panel gets
-them next.
+Webhooks (add, list, delete) and API tokens (create, revoke, restore; administrators) are in the command line and in the
+panel.
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
