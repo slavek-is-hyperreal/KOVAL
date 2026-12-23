@@ -19,6 +19,7 @@ Python standard library only: it runs inside the image builds. Any problem in
 a rule file is an error (exit 1) that names the file and the rule.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
 LAYERS_DONE = ("ir", "link")
 REWRITES = ("lower", "opt-in")
 # Rules for instructions, not intrinsics: their names and how they appear in IR text.
-INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b"}
+INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b", "llvm.fma.half": r"call [^\n]*@llvm\.(fma|fmuladd)\.(v\d+)?f16\("}
 
 # ---- what a rule may name ------------------------------------------------------
 # Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
@@ -43,7 +44,9 @@ PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 
   lowerRound lowerRoundScalar lowerRoundGeneric lowerFpExtHalf lowerFpTruncHalf lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
   lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
   lowerPternlog lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
-  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop""".split()
+  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop
+  lowerF512FmaHalf lowerF512Femms
+  lowerF512Arith lowerF512Cmp lowerF512Cvt lowerF512Special lowerF512Approx""".split()
 FUNCTIONS = {f: {} for f in PLAIN}
 FUNCTIONS.update({
     "lowerPack": {"saturation": UNSIGNED},
@@ -60,13 +63,46 @@ FUNCTIONS.update({
                                 "sf": "'s'", "zf": "'z'"}},
     "lowerPdepPext": {"op": {"pdep": "true", "pext": "false"}},
     "lowerAesRound": {"round": {"enc": "0", "enclast": "1", "dec": "2", "declast": "3"}},
+    # lib/lower/sse3avx.inc
+    "lowerAddSub": {}, "lowerLddqu": {}, "lowerDp256": {}, "lowerMovmskFp": {}, "lowerPermilVar": {},
+    "lowerAvxMaskLoad": {}, "lowerAvxMaskStore": {}, "lowerAvxBlendv": {},
+    "lowerHorizFp": {"op": {"add": "false", "sub": "true"}},
+    "lowerRcpHalves": {"op": {"rcp": "false", "rsqrt": "true"}},
+    "lowerCvt256": {"op": {"pd2ps": "Cvt256::PdPs", "pd2dq": "Cvt256::PdDq", "tpd2dq": "Cvt256::TPdDq",
+                           "tps2dq": "Cvt256::TPsDq"}},
+    "lowerTest": {"flag": {"z": "0", "c": "1", "nzc": "2"}, "bits": {"sign": "true", "all": "false"}},
+    "lowerMmx": {"op": {"abs": "Mmx::Abs", "add": "Mmx::Add", "sub": "Mmx::Sub", "add_sat": "Mmx::AddSat",
+                        "sub_sat": "Mmx::SubSat", "maddubs": "Mmx::MaddUbSw", "mulhrs": "Mmx::MulHrSw",
+                        "sign": "Mmx::Sign", "shuf": "Mmx::Shuf", "alignr": "Mmx::Alignr"}},
+    # lib/lower/intext.inc
+    "lowerVpdp": {"elements": {"byte": "false", "word": "true"}, "left": {"signed": "true", "unsigned": "false"},
+                  "right": {"signed": "true", "unsigned": "false"}, "result": {"wrapping": "false", "saturating": "true"}},
+    "lowerIfma": {"half": {"low": "false", "high": "true"}},
+    "lowerGfni": {"op": {"mul": "GfOp::Mul", "affine": "GfOp::Affine", "affine_inverse": "GfOp::AffineInv"}},
+    "lowerSm4": {"kind": {"key": "true", "rounds": "false"}},
+})
+FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
+                  lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
+# stage 5B, package wide512 (lib/lower/wide512.inc)
+FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
+  lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
+_W5SAT = {"trunc": "W5Sat::Trunc", "signed": "W5Sat::Signed", "unsigned": "W5Sat::Unsigned"}
+FUNCTIONS.update({
+    "lowerW5Pack": {"saturation": UNSIGNED},
+    "lowerW5Madd": {"op": {"ubsw": "W5Madd::UbSw", "wd": "W5Madd::Wd"}},
+    "lowerW5Mulh": {"op": {"hrs": "W5Mulh::Hrs", "h": "W5Mulh::H", "hu": "W5Mulh::Hu"}},
+    "lowerW5Vshift": {"shift": SHIFT},
+    "lowerW5Xshift": {"shift": SHIFT},
+    "lowerW5Pmov": {"saturation": _W5SAT},
+    "lowerW5PmovMem": {"saturation": _W5SAT},
+    "lowerW5Ktest": {"flag": {"z": "false", "c": "true"}},
 })
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
 SPLIT_RE = re.compile(r"llvm\.(x86\.[a-z0-9.]+)")
 # 'requires_operand': const char *f(const CallInst *)
-OPERAND_FUNCTIONS = ("sseCmpPredicate",)
+OPERAND_FUNCTIONS = ("sseCmpPredicate", "f512IntSource")
 
 
 class RuleError(Exception):
@@ -388,10 +424,14 @@ def generate(rules, major):
 
 # ---- oracles -----------------------------------------------------------------------------
 def test_names(script):
-    """Test groups of run-tests.sh ('bmi') and their equivalence tests ('bmi/tbm32')."""
+    """Test groups of run-tests.sh ('bmi') and groups/*.sh, and their equivalence tests ('bmi/tbm32')."""
     names, group = set(), None
-    with open(script, encoding="utf-8") as f:
-        for line in f:
+    directory = os.path.join(os.path.dirname(os.path.abspath(script)), "groups")
+    own = sorted(glob.glob(os.path.join(directory, "*.sh")))
+    for path in [script] + [p for p in own if not p.endswith("-mutation.sh")]:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+        for line in lines:
             m = re.match(r"run_(\w+)\(\) \{", line)
             if m:
                 group = m.group(1)
@@ -438,7 +478,8 @@ def cover(rules, major, oracle, ir):
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
-               if n not in called and not any(c.startswith(n + ".") for c in called if not n.startswith("llvm.x86."))]
+               if n not in called and not any(c.startswith(n + ".") for c in called
+                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round"))]
     if missing:
         raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))
 

@@ -25,7 +25,7 @@ Required permission per endpoint (Keycloak role, each role includes the one abov
 
 | Permission | Endpoints |
 |---|---|
-| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /ui` (and `GET /`, with its static scripts) |
+| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
@@ -147,7 +147,8 @@ Triggers a new background compilation job using a target hardware profile suppli
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
-  - `i686-unknown-linux-musl`
+  - `i686-unknown-linux-musl` (Rust projects; a Rust project asked for `i686-unknown-linux-gnu` is built for it too)
+  - `i686-unknown-linux-gnu` (C/C++ projects; chosen without `target` when the profile is of a 32-bit x86 CPU, see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu))
   - `arm-unknown-linux-gnueabihf` (ARMv6, Raspberry Pi 1 and Zero class)
   - `wasm32-unknown-unknown` (Rust projects)
   If omitted or `null`, Koval compiles natively for the host architecture.
@@ -292,6 +293,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `unproven`: the rest, per file: `file`, `unguarded` and `unknown` (counts per feature set) and `reasons` (count per reason code, see `swarog-doctor.md`). `scan` keeps counting every instruction outside the target.
     - `exceptions`: findings accepted by `[[swarog.exception]]` (deprecated; file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
     - `warnings`.
+  - A 32-bit C/C++ build (`i686-unknown-linux-gnu`) has `build_metadata.c_target`: `target` and, when the files need one, `glibc_required`, `glibcxx_required` and `cxxabi_required` (the highest symbol version any returned file needs). The install script refuses a system with an older glibc.
   - With `[time_travel]` in `koval.toml`, `build_metadata` also has `time_travel`, for Rust builds too: `run`, `on_failure`, `timeout_secs`, `baseline` and `instants` (each run as `{label, at, exit_status, outcome, signal}`, with `outcome` one of `pass`, `fail`, `timeout`, `signal`; `at` is null for the baseline), `verdict` (`pass`, `clock_dependent_failure`, `baseline_failed` or `not_runnable_here`) and `warnings`. A job that fails the test has no metadata; `error_msg` starts with `KV-B0007` or `KV-B0008` and lists the runs. The statuses are claims from the build VM.
   - With `[swarog_ext] link` rules (C/C++), `build_metadata` also has `swarog_ext.link`: `policy` (`link`, `on_unredirected`), `rules` (per rule `id`, `action`, `symbols`, `files` (`path`, `sha256`), `cflags`, `ldflags`, `oracle` (per symbol `symbol`, `driver`, `compare`, `cases`, `cases_sha256`, `verdict`), `binaries` (per returned program `file`, `stripped`, `symbols` with `redirected`/`original` counts and sites `{address, function, via}`, `imported`, `defined`, `wrapper_defined`, and `libraries` that call a symbol themselves), `sites`, `sites_not_redirected`) and `warnings`. A job whose oracle fails has no metadata; `error_msg` starts with `KV-B0009`, or `KV-B0010` for calls that were not redirected. Oracle output and library uses are claims from the build VM; the sites come from the server's disassembly. See `koval-toml.md`.
   - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
@@ -934,26 +936,10 @@ curl -X GET http://localhost:8080/jobs \
 
 ---
 
-### 7. Web UI Dashboard
+### 7. Root
 
-Serves the web UI dashboard directly from the server.
-
-#### Serve Web Dashboard Page
-`GET /ui` (also `GET /`)
-
-Serves the standalone HTML/JS single-page application dashboard interface. The panel of KOVAL is the OxiUI application ([panel.md](panel.md)); this older page goes away once the panel has webhooks and tokens ([roadmap.md](roadmap.md#panel)).
-
-##### Request Headers
-*No authentication headers required to load the static interface.*
-
-##### Security Configuration
-Authentication details (the user's Bearer token) are keyed securely via standard browser fields, stored only inside `sessionStorage` in the client's memory space, and injected as an `Authorization` header dynamically during internal REST fetch requests.
-
-##### Example Command
-```bash
-# Serves application index HTML to browser clients
-curl -X GET http://localhost:8080/ui
-```
+`GET /` answers one line of text. The server has no web page of its own: the panel is the program `koval-panel`
+([panel.md](panel.md)). Until 2026-12-23 an older page stood at `/` and `/ui`.
 
 ---
 
@@ -1019,7 +1005,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and enqueues a standard build job (no cross target, no PGO). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
+Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
@@ -1029,6 +1015,7 @@ Accepts a hardware profile from the client probe and enqueues a standard build j
 - **project** (String, Required): `https://` URL of the repository.
 - **ref** (String, Required): Target Git branch/tag/hash.
 - **binary**, **package** (String, Optional): same meaning and rules as in `POST /build`.
+- **target** (String, Optional): only `i686-unknown-linux-gnu`. The install script sends it when the machine's userland is 32-bit (`getconf LONG_BIT`).
 
 ##### Request Body
 JSON object representing the hardware profile collected by the client probe (the `hardware` object of `POST /build`; see [hardware-profile.md](hardware-profile.md)).

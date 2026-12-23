@@ -15,6 +15,7 @@ import concurrent.futures
 import json
 import itertools
 import os
+import random
 import re
 import sys
 
@@ -25,6 +26,9 @@ import common  # noqa: E402
 # Immediates tried before 0..255 is assumed.
 FIRST_PROBE = 1000000
 MAX_COMBOS = 256
+# The last immediate has fewer meaningful values than clang accepts: it does not check the condition of
+# cmpccxadd (4 bits), nor (LLVM 18) the element number of pinsrw on an MMX register.
+LAST_IMMEDIATE = {"_cmpccxadd_epi32": 16, "_cmpccxadd_epi64": 16, "_mm_insert_pi16": 4, "_m_pinsrw": 4}
 
 
 def top_level(path):
@@ -218,10 +222,10 @@ def adjust(e, msgs):
             for p in e["params"]:
                 if e["macro"] and p["kind"] == "val" and p.get("untyped"):
                     p["kind"], here = "imm", True
-            if not here:
-                for p in e["params"]:
-                    if e["macro"] and p["kind"] == "val" and re.fullmatch(
-                            r"(const )?(unsigned )?(int|char|long|short|_MM_\w+_ENUM)|__mmask\d+|enum \w+", p["type"]):
+            # a mask register is data; it is taken for an immediate only when nothing else is left
+            for types in (r"(const )?(unsigned )?(int|char|long|short|_MM_\w+_ENUM)|enum \w+", r"__mmask\d+"):
+                for p in e["params"] if not here else ():
+                    if e["macro"] and p["kind"] == "val" and re.fullmatch(types, p["type"]):
                         p["kind"], here = "imm", True
             changed |= here
             continue
@@ -267,6 +271,17 @@ def classify(clang, work, entries):
     return {n: w for n, w in zip(names, why) if w}
 
 
+def sampled(name, lists):
+    """MAX_COMBOS combinations with every value of every list in them. An even stride through the product
+    does not do that: with 256 x 5 values it always meets the same one of the five."""
+    columns = []
+    for i, values in enumerate(lists):
+        column = [values[j % len(values)] for j in range(MAX_COMBOS)]
+        random.Random("%s %d" % (name, i)).shuffle(column)
+        columns.append(column)
+    return sorted(set(zip(*columns)))
+
+
 def immediates(clang, work, entries):
     """The allowed values of every immediate parameter (each parameter probed with the others at
     an allowed value), then the combinations."""
@@ -307,6 +322,8 @@ def immediates(clang, work, entries):
     failed = {}
     for n in imm_names:
         lists = [values.get((n, i), []) for i in range(len(base[n]))]
+        if n in LAST_IMMEDIATE:
+            lists[-1] = [v for v in lists[-1] if v < LAST_IMMEDIATE[n]]
         if any(not v for v in lists):
             failed[n] = "no accepted value of an immediate in 0..255"
             continue
@@ -314,19 +331,11 @@ def immediates(clang, work, entries):
         for v in lists:
             total *= len(v)
 
-        def combo(k):
-            # the k-th element of the product, without building it (four 256-valued immediates)
-            out = []
-            for v in reversed(lists):
-                k, r = divmod(k, len(v))
-                out.append(v[r])
-            return tuple(reversed(out))
-
         if total > MAX_COMBOS:
-            combos = [combo(j * total // MAX_COMBOS) for j in range(MAX_COMBOS)]
+            combos = sampled(n, lists)
             entries[n]["imm_sampled"] = total
         else:
-            combos = [combo(j) for j in range(total)]
+            combos = list(itertools.product(*lists))
         entries[n]["imms"] = [list(c) for c in combos]
     # drop combinations that only fail together
     lines, keys = [], []

@@ -88,7 +88,11 @@ MXCSR in generic IR is listed but does not fail: LLVM assumes the default floati
 Run time: the MXCSR modes are round down, up, toward zero, FTZ+DAZ, FTZ and DAZ. Not combined: DAZ
 with a directed rounding mode.
 
-## Findings of stage 5A (tested with LLVM 18; not fixed here)
+## Findings of stage 5A (tested with LLVM 18)
+
+Fixed since (the rows below describe the state stage 5A found): the `inChunks` bug (first row, R2 and R5) by the
+`fix-inchunks` branch; R1, R3, R4, the FMA4 row, the `_mm_femms` row by stage 5B
+([stage5b-float512.md](stage5b-float512.md)). The "R" reproducers stay as regression programs.
 
 Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states.
 
@@ -103,15 +107,12 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 | FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |
 | `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
 
-**Until 2026-12-22 the invalid-IR bug did not stop a build** (the pass now verifies its result and stops it). `opt` verifies the module and aborts, which is why the states say
-`crash`; `clang -fpass-plugin` does not verify here and compiles the invalid IR. In R5 the program builds without a
-message and lanes 24 to 31 are wrong, with a Release build of the plugin (as the C guest image builds it) on LLVM 18,
-19 and 23. `llvm.floor.v16f32` and `llvm.floor.v8f64` give the same invalid IR; in the one sample run their values
-were right, which is luck. Intrinsics in the state `crash` were left out of the result runs.
+**Until 2026-12-22 an invalid-IR lowering did not stop a build.** `opt` verifies the module and aborts, which is why such
+states say `crash`; `clang -fpass-plugin` does not verify and compiled the invalid IR. The pass now verifies what it lowered
+and stops the build.
 
-The cause is in `inChunks` (`lib/SWARogLower.cpp`): the loop that joins the chunks reads `nelts(Parts[0])` for the
-mask length after it has replaced `Parts[0]` with a joined vector. With `nelts(Parts[2 * I])` instead (tried on a copy,
-not on this branch) R2 and R5 and the two `floor` calls are correct. R1 is a different bug and stays.
+The cause of the first row was in `inChunks` (`lib/SWARogLower.cpp`): the loop that joins the chunks took the mask
+length from a part it had already replaced. Fixed; R5 and R2 give the native values.
 
 R5, `-mavx512fp16 -mavx512vl`, lowered for core2; native lanes 24..31 are `4400 4420 ... 44e0`, lowered prints
 `4300 4340 4380 43c0` twice:
@@ -270,25 +271,11 @@ The `imms` of a catalogue are the values clang accepts with warnings off, which 
 instruction: `_mm_round_ps` has 16, `_mm_cmp_ps` has 256 although 0..31 are meaningful. The variant numbers in
 `tested-llvm<N>.json` index these lists.
 
-## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64 (LLVM 18)
+## SSE3, SSSE3 and AVX intrinsics still refused on Pentium M and x86-64
 
-The same lists on both rungs; each is "no lowering exists". By the feature an intrinsic requires:
-
-- **SSE3**, 9 of 12: `_mm_addsub_pd`, `_mm_addsub_ps`, `_mm_hadd_pd`, `_mm_hadd_ps`, `_mm_hsub_pd`, `_mm_hsub_ps`,
-  `_mm_lddqu_si128`, `_mm_monitor`, `_mm_mwait`.
-- **SSSE3**, 15 of 31, all on the 64-bit MMX registers: `_mm_abs_pi8/16/32`, `_mm_hadd_pi16/32`, `_mm_hadds_pi16`,
-  `_mm_hsub_pi16/32`, `_mm_hsubs_pi16`, `_mm_maddubs_pi16`, `_mm_mulhrs_pi16`, `_mm_shuffle_pi8`,
-  `_mm_sign_pi8/16/32`. Also `_mm_alignr_pi8` (MMX and SSSE3).
-- **AVX**, 47 of 191:
-  - `_mm256_addsub_pd/ps`, `_mm256_hadd_pd/ps`, `_mm256_hsub_pd/ps`;
-  - `_mm256_blendv_pd/ps`, `_mm256_dp_ps`, `_mm256_lddqu_si256`;
-  - `_mm256_cvtpd_epi32`, `_mm256_cvtpd_ps`, `_mm256_cvttpd_epi32`, `_mm256_cvttps_epi32`;
-  - `_mm_maskload_pd/ps`, `_mm256_maskload_pd/ps`, `_mm_maskstore_pd/ps`, `_mm256_maskstore_pd/ps`;
-  - `_mm256_movemask_pd/ps`, `_mm_permutevar_pd/ps`, `_mm256_permutevar_pd/ps`;
-  - `_mm256_rcp_ps`, `_mm256_rsqrt_ps`;
-  - `_mm_testc_pd/ps`, `_mm_testz_pd/ps`, `_mm_testnzc_pd/ps` and their `_mm256_` forms, and
-    `_mm256_testc_si256`, `_mm256_testz_si256`, `_mm256_testnzc_si256`;
-  - `_mm256_zeroall`, `_mm256_zeroupper`.
+Stage 5B lowered the SSE3, SSSE3 (MMX registers) and AVX intrinsics listed here by stage 5A
+([stage5b-sse3avx.md](stage5b-sse3avx.md)). Left refused: `_mm_monitor` and `_mm_mwait`
+(normally privileged, no user-space equivalent).
 
 "Requires" is the feature clang asks for. Intrinsics of these instruction sets that clang writes as generic IR need
 no rule and are not in the lists.

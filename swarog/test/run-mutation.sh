@@ -16,6 +16,9 @@
 #  27, 34, 35. change the bitcode helpers or how they are linked -> the fp and helpers tests must FAIL
 # Each mutation first runs the unmutated control (must pass).
 # Env: LLVM_BIN / PLUGIN / CLANG / OPT / LLC (see llvm-env.sh), WORK
+# No core dumps, inherited by everything below: 0 does not stop a piped core handler, 1 does. Where the
+# hard limit is already 0 (a container) it cannot be raised, and that is fine.
+prlimit --pid $$ --core=1:1 2> /dev/null || true
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -67,8 +70,8 @@ else echo "detected: $(head -1 rd2.err)"; fi
 # The oracle is the native SSE4.2 instruction; the lowered core2 build must match it
 # (control) and must NOT match when the lowering is deliberately broken.
 HAVE42=0; grep -q sse4_2 /proc/cpuinfo 2>/dev/null && HAVE42=1
-if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then runo() { prlimit --core=0 "$SDE" -nhm -- "$@"; }
-elif [ $HAVE42 = 1 ]; then runo() { prlimit --core=0 "$@"; }
+if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then runo() { "$SDE" -nhm -- "$@"; }
+elif [ $HAVE42 = 1 ]; then runo() { "$@"; }
 else runo() { return 99; }; fi
 CHK=0
 if { [ -n "${SDE:-}" ] && [ -x "$SDE" ]; } || [ $HAVE42 = 1 ]; then CHK=1; fi
@@ -131,12 +134,12 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     local name=$1 src=$2 bw=$3 ofe=$4 rfe=$5; shift 5
     if [ ! -s "$name.oracle.out" ]; then
       $CLANG -O2 $BF $ofe -DBW=$bw "$HERE/$src" -o "$name.oracle" -lm || return 2
-      prlimit --core=0 "$SDE" -hsw -- ./"$name.oracle" > "$name.oracle.out" 2>/dev/null || return 2
+      "$SDE" -hsw -- ./"$name.oracle" > "$name.oracle.out" 2>/dev/null || return 2
     fi
     $CLANG -O2 $BF $rfe -DBW=$bw -S -emit-llvm "$HERE/$src" -o "$name.ll" || return 2
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" "$name.ll" -o "$name.bc" 2> /dev/null &&
     $CLANG -O2 "$name.bc" -o "$name.bin" -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -mrm -- ./"$name.bin" > "$name.out" 2>/dev/null
+    "$SDE" -mrm -- ./"$name.bin" > "$name.out" 2>/dev/null
     DIFFS=$(diff "$name.oracle.out" "$name.out" | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -z "$DIFFS" ] && cmp -s "$name.oracle.out" "$name.out"
   }
@@ -182,12 +185,12 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
     local name=$1 fe=$2 ochip=$3; shift 3
     if [ ! -s "$name.oracle.out" ]; then
       $CLANG -O2 $fe $CW "$HERE/crypto_equiv.c" -o "$name.oracle" || return 2
-      prlimit --core=0 "$SDE" $ochip -- ./"$name.oracle" > "$name.oracle.out" 2>/dev/null || return 2
+      "$SDE" $ochip -- ./"$name.oracle" > "$name.oracle.out" 2>/dev/null || return 2
     fi
     $CLANG -O2 $fe $CW -S -emit-llvm "$HERE/crypto_equiv.c" -o "$name.ll" || return 2
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" "$name.ll" -o "$name.bc" 2> /dev/null &&
     $CLANG -O2 "$name.bc" -o "$name.bin" -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -mrm -- ./"$name.bin" > "$name.out" 2>/dev/null
+    "$SDE" -mrm -- ./"$name.bin" > "$name.out" 2>/dev/null
     DIFFS=$(diff "$name.oracle.out" "$name.out" | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -z "$DIFFS" ] && cmp -s "$name.oracle.out" "$name.out"
   }
@@ -228,8 +231,8 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   # pentium-m (clmul_ct32) through clmul_bulk.c against the instruction (natively if the host has
   # it, else SDE Westmere)
   bulk32() { # plugin: 0 if the lowered 32-bit pclmulqdq equals the instruction
-    local F="-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H -mpclmul" run=(prlimit --core=0)
-    grep -q -w pclmulqdq /proc/cpuinfo || run=(prlimit --core=0 "${SDE%64}" -wsm --)
+    local F="-O2 -m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H -mpclmul" run=()
+    grep -q -w pclmulqdq /proc/cpuinfo || run=("${SDE%64}" -wsm --)
     SWAROG_TARGET_CPU=pentium-m $CLANG $F -DBULK_SW -fpass-plugin="$1" -c "$HERE/clmul_bulk.c" -o b32.sw.o &&
     $CLANG $F -c "$HERE/clmul_bulk.c" -o b32.hw.o && $CLANG -m32 -c "$HERE/start32.s" -o start32.o &&
     ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 b32.sw.o b32.hw.o start32.o /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o b32.bin || return 2
@@ -258,13 +261,13 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   FPFE="-mavx -mfma -mf16c -Wall -Wno-unused-function -Wno-unused-parameter -DITERS=4000"
   # always rebuilt (a few seconds): a cached oracle from an older fp_equiv.c would break the control
   $CLANG -O2 $FPFE -DFMA_ASM_ORACLE "$HERE/fp_equiv.c" -o fpm.oracle &&
-  prlimit --core=0 "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
+  "$SDE" -hsw -- ./fpm.oracle > fpm.oracle.out 2>/dev/null
   $CLANG -O2 $FPFE -S -emit-llvm "$HERE/fp_equiv.c" -o fpm.ll
   FPN=fpm
   mutate_fp() { # opt flags...
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" $FPN.ll -o $FPN.bc 2> /dev/null &&
     $CLANG -O2 $FPN.bc -o $FPN.bin -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" -mrm -- ./$FPN.bin > $FPN.out 2>/dev/null
+    "$SDE" -mrm -- ./$FPN.bin > $FPN.out 2>/dev/null
     DIFFS=$(diff $FPN.oracle.out $FPN.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s $FPN.out ] && [ -z "$DIFFS" ] && cmp -s $FPN.oracle.out $FPN.out
   }
@@ -319,7 +322,7 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   # rounding and half <-> float (round_equiv.c), same method
   FPN=rnm
   $CLANG -O2 -mavx -mf16c "$HERE/round_equiv.c" -o rnm.oracle &&
-  prlimit --core=0 "$SDE" -hsw -- ./rnm.oracle > rnm.oracle.out 2>/dev/null
+  "$SDE" -hsw -- ./rnm.oracle > rnm.oracle.out 2>/dev/null
   $CLANG -O2 -mavx -mf16c -S -emit-llvm "$HERE/round_equiv.c" -o rnm.ll
   if mutate_fp; then echo "round control: core2 lowering equals the oracle (ok)"; else echo "round control FAILED: $DIFFS"; fail=1; fi
   echo "== mutation 36: floor/ceil compare x - trunc(x) with 0 (a denormal x is flushed under FTZ)"
@@ -335,12 +338,12 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   # permd/permps on AVX (Ivy Bridge): swarog_equiv.c lowered for ivybridge, run on SDE -ivb
   ITERS_P=2000
   $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P "$HERE/swarog_equiv.c" -o pvm.oracle &&
-  prlimit --core=0 "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
+  "$SDE" -hsw -- ./pvm.oracle > pvm.oracle.out 2>/dev/null
   $CLANG -O2 -mavx2 -mfma -mf16c -w -DITERS=$ITERS_P -S -emit-llvm "$HERE/swarog_equiv.c" -o pvm.ll
   mutate_ivb() {
     SWAROG_TARGET_CPU=${PM_CPU:-ivybridge} $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "$@" pvm.ll -o pvm.bc 2> /dev/null &&
     $CLANG -O2 pvm.bc -o pvm.bin -lm 2> /dev/null || return 2
-    prlimit --core=0 "$SDE" ${PM_SDE:--ivb} -- ./pvm.bin > pvm.out 2>/dev/null
+    "$SDE" ${PM_SDE:--ivb} -- ./pvm.bin > pvm.out 2>/dev/null
     DIFFS=$(diff pvm.oracle.out pvm.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s pvm.out ] && [ -z "$DIFFS" ] && cmp -s pvm.oracle.out pvm.out
   }
@@ -372,13 +375,13 @@ if [ -n "${SDE:-}" ] && [ -x "$SDE" ]; then
   # AVX-512 logic and shifts, lowered for core2 and run natively against SDE Skylake-X
   AFE="-mavx512f -mavx512bw -mavx512vl -w"
   $CLANG -O2 $AFE "$HERE/avx512logic_equiv.c" -o lg.oracle &&
-  prlimit --core=0 "$SDE" -skx -- ./lg.oracle > lg.oracle.out 2>/dev/null
+  "$SDE" -skx -- ./lg.oracle > lg.oracle.out 2>/dev/null
   $CLANG -O2 $AFE -S -emit-llvm "$HERE/avx512logic_equiv.c" -o lg.ll
   mutate_logic() { # <plugin> [opt flags...]
     local p=$1; shift
     SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin="$p" -passes=swarog-lower "$@" lg.ll -o lg.bc 2> lg.err &&
     $CLANG -O2 -march=core2 lg.bc -o lg.bin 2>> lg.err || return 2
-    prlimit --core=0 ./lg.bin > lg.out 2>/dev/null
+    ./lg.bin > lg.out 2>/dev/null
     DIFFS=$(diff lg.oracle.out lg.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
     [ -s lg.out ] && [ -z "$DIFFS" ] && cmp -s lg.oracle.out lg.out
   }
@@ -465,6 +468,8 @@ wide() { SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin="$PLUGIN" -O2 -Wno-overrid
 if wide; then echo "control: wide vectors build (ok)"; else echo "control FAILED: $(head -1 wide.err)"; fail=1; fi
 if ! wide -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-join-mask && grep -q 'the lowered module is not valid IR' wide.err; then echo "detected (83): $(head -1 wide.err)"
 else echo "MUTATION NOT DETECTED (83)"; fail=1; fi
+
+for g in "$HERE"/groups/*-mutation.sh; do . "$g"; done
 
 [ $fail -eq 0 ] && echo "mutation checks: all detected" || echo "mutation checks: FAILED"
 exit $fail

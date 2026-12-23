@@ -207,7 +207,7 @@ table the function refers to, or to another function.
 | AVX state without `XGETBV` | finding `missing_os_check` |
 | a branch into the middle of an instruction | both decodings are listed; the hidden one is `overlapping_instructions` |
 | static and static-pie, stripped files | as other files; stripped fixed-address files have the misses listed below |
-| 32-bit code, object files | listed, never proven |
+| 32-bit code, object files | listed, never proven (a 32-bit C/C++ build then needs SWARog, or the project's run-time dispatch turned off) |
 | static libraries | `not_analysed` |
 
 ### Ifunc resolvers

@@ -197,6 +197,20 @@ static cl::opt<int> OptDbgFpMut(
              "cvtps2dq (depends on MXCSR.RC), 7 half to float does not quiet a signalling NaN, "
              "8 float to half ignores MXCSR.DAZ, 9 half to float gives -0 for +0 under RC = down"),
     cl::init(0));
+static cl::opt<int> OptDbgBaMut(
+    "swarog-debug-review-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
+             "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct"),
+    cl::init(0));
+static cl::opt<int> OptDbgF512Mut(
+    "swarog-debug-f512-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (stage 5B float512): 130 vcvtps2ph ignores DAZ with a directed immediate, "
+             "131 unsigned to fp keeps -0 and embedded rounding of int to fp is nearest, 132 half fma ignores MXCSR.RC, 133 embedded rounding not set, "
+             "134 MXCSR not restored, 135 float to integer range one bit too narrow and compare predicate reduced to 3 bits, 136 rndscale ignores the "
+             "scale, 137 scalef ignores FTZ, 138 range -0/+0 order, fpclass denormal, fixupimm +1 token, "
+             "139 getmant exponent parity and getexp of zero"),
+    cl::init(0));
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 no NaN fix-up (plain llvm.fma, the old behaviour), "
@@ -268,6 +282,7 @@ struct TargetInfo {
   std::string CPU;
   StringSet<> Features; // without the leading '+'
   std::vector<std::string> Sorted;
+  std::vector<std::string> Without; // taken away from the CPU by the explicit feature list
   bool has(StringRef F) const { return Features.count(F); }
   void finish() {
     Sorted.clear();
@@ -414,6 +429,10 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
       ExplicitNoAes = true;
   if (hasAesNiCpu(CPU) && !ExplicitNoAes)
     T.Features.insert("aes");
+  // target-cpu brings the features of the CPU back into every function: the minus goes there, too
+  for (const std::string &K : Kept)
+    if (K.size() > 1 && K[0] == '-' && K != "-rdtscp" && !T.has(StringRef(K).drop_front()))
+      T.Without.push_back(K.substr(1));
   T.finish();
   return T;
 }
@@ -1525,9 +1544,28 @@ Value *lowerFmaRound(Ctx &X) {
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
+Value *concat128(IRBuilder<> &B, ArrayRef<Value *> Parts);
+
 Value *lowerFMax(Ctx &X, bool Max) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Bv = X.arg(1);
+  // The 128-bit instruction on both halves: it obeys MXCSR.DAZ. (A compare and select returns the
+  // operand itself, and the optimizer may drop the compare.)
+  bool PS = A->getType()->getScalarType()->isFloatTy();
+  if (X.T.has(PS ? "sse" : "sse2") && !genericOnly() && OptDbgBaMut != 155) {
+    Intrinsic::ID ID = PS ? (Max ? Intrinsic::x86_sse_max_ps : Intrinsic::x86_sse_min_ps)
+                          : (Max ? Intrinsic::x86_sse2_max_pd : Intrinsic::x86_sse2_min_pd);
+    Function *F = swarog_compat::intrinsicDecl(&X.M, ID);
+    unsigned N = nelts(A), H = PS ? 4 : 2;
+    SmallVector<Value *, 4> R;
+    for (unsigned I = 0; I < N; I += H) {
+      SmallVector<int, 4> M;
+      for (unsigned J = 0; J < H; ++J)
+        M.push_back(I + J);
+      R.push_back(B.CreateCall(F, {shuf(B, A, A, M), shuf(B, Bv, Bv, M)}));
+    }
+    return concat128(B, R);
+  }
   // maxps: a > b ? a : b (second operand wins on NaN / equal)
   Value *C = Max ? B.CreateFCmpOGT(A, Bv) : B.CreateFCmpOLT(A, Bv);
   return B.CreateSelect(C, A, Bv);
@@ -1544,7 +1582,16 @@ Value *roundCurrentBody(IRBuilder<> &B, Value *V) {
   bool F32 = Ty->getScalarType()->isFloatTy();
   Constant *Mg = ConstantFP::get(Ty, F32 ? 8388608.0 : 4503599627370496.0);
   Value *Small = B.CreateFCmpOLT(B.CreateUnaryIntrinsic(Intrinsic::fabs, V), Mg);
-  Value *Sg = B.CreateBinaryIntrinsic(Intrinsic::copysign, Mg, V);
+  // The optimizer computes an add of constants in the default direction. V may become a constant
+  // later (inlining), so the magic number goes through an empty asm that hides its value.
+  Type *Sc = Ty->getScalarType();
+  Value *Hidden = B.CreateCall(InlineAsm::get(FunctionType::get(Sc, {Sc}, false), "", "=x,0", false),
+                               {ConstantFP::get(Sc, F32 ? 8388608.0 : 4503599627370496.0)});
+  if (OptDbgBaMut == 150)
+    Hidden = ConstantFP::get(Sc, F32 ? 8388608.0 : 4503599627370496.0);
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty))
+    Hidden = B.CreateVectorSplat(VT->getNumElements(), Hidden);
+  Value *Sg = B.CreateBinaryIntrinsic(Intrinsic::copysign, Hidden, V);
   Value *R = B.CreateFSub(B.CreateFAdd(V, Sg), Sg);
   R = B.CreateBinaryIntrinsic(Intrinsic::copysign, R, V);
   Value *Other = B.CreateSelect(B.CreateFCmpUNO(V, V), B.CreateFAdd(V, V), V);
@@ -1789,11 +1836,22 @@ Value *readMxcsr(Ctx &X) {
   return X.B.CreateLoad(X.B.getInt32Ty(), Slot);
 }
 
+// Denormal elements of a float vector become zeros of their sign where Daz (i1) is set.
+Value *dazPs(IRBuilder<> &B, Value *V, Value *Daz) {
+  unsigned N = nelts(V);
+  auto *IT = vty(B.getInt32Ty(), N);
+  Value *I = B.CreateBitCast(V, IT);
+  Value *Den = B.CreateICmpEQ(B.CreateAnd(I, ConstantInt::get(IT, 0x7F800000)), Constant::getNullValue(IT));
+  Value *Z = B.CreateAnd(Den, B.CreateVectorSplat(N, Daz));
+  return B.CreateBitCast(B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I), V->getType());
+}
+
 Value *lowerCvtPs2Ph(Ctx &X) {
   IRBuilder<> &B = X.B;
   uint64_t Imm;
   if (!constImm(X, 1, "vcvtps2ph", Imm))
     return nullptr;
+  Value *Csr = X.T.has("sse") ? readMxcsr(X) : nullptr; // RC (imm bit 2) and DAZ
   Value *Mode;
   if (Imm & 4) {
     // MXCSR.RC at run time. MXCSR exists only with SSE.
@@ -1801,7 +1859,7 @@ Value *lowerCvtPs2Ph(Ctx &X) {
       X.Err = "vcvtps2ph imm8 bit 2 (rounding from MXCSR.RC) needs MXCSR, and the target has no SSE";
       return nullptr;
     }
-    Mode = B.CreateAnd(B.CreateLShr(readMxcsr(X), 13), 3);
+    Mode = B.CreateAnd(B.CreateLShr(Csr, 13), 3);
     if (OptDbgFpMut == 3)
       Mode = B.getInt32(0);
   } else {
@@ -1809,6 +1867,9 @@ Value *lowerCvtPs2Ph(Ctx &X) {
   }
   Value *A = X.arg(0);
   unsigned N = nelts(A);
+  // the instruction reads a denormal input as zero under MXCSR.DAZ, whatever the immediate
+  if (Csr && !(OptDbgF512Mut == 130 && !(Imm & 4)))
+    A = dazPs(B, A, B.CreateICmpNE(B.CreateAnd(Csr, 0x40), B.getInt32(0)));
   Value *I = cvtPs2PhInt(B, A, Mode);
   if (N == 8)
     return I;
@@ -1827,12 +1888,7 @@ Value *lowerFpTruncHalf(Ctx &X) {
   if (OptDbgFpMut == 8)
     Daz = B.getFalse();
   Value *R = inChunks(B, V, 4, [&](Value *P) {
-    auto *IT = vty(B.getInt32Ty(), 4);
-    Value *I = B.CreateBitCast(P, IT);
-    Value *Den = B.CreateICmpEQ(B.CreateAnd(I, ConstantInt::get(IT, 0x7F800000)), Constant::getNullValue(IT));
-    Value *Z = B.CreateAnd(Den, B.CreateVectorSplat(4, Daz));
-    I = B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I);
-    return cvtPs2PhInt(B, B.CreateBitCast(I, P->getType()), Mode);
+    return cvtPs2PhInt(B, dazPs(B, P, Daz), Mode);
   });
   return B.CreateBitCast(R, X.CI.getType());
 }
@@ -2720,7 +2776,10 @@ Value *invMixColumns(IRBuilder<> &B, Value *A) {
 // XNOR is XOR with the constant 0x0101.. The tests compare the result with the
 // hardware instruction for all 256 inputs (aesenclast / aesdeclast, zero key) and
 // with random blocks; the S-box is also checked against its definition.
-Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
+// With InCol / OutCol the circuit also applies an affine map (columns and constant) to its
+// input and to its output, on the bit planes (the SM4 and GFNI lowerings).
+Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut, const uint8_t *InCol = nullptr, uint8_t InC = 0,
+              const uint8_t *OutCol = nullptr, uint8_t OutC = 0) {
   LLVMContext &C = B.getContext();
   Constant *One = splat2(C, 0x0101010101010101ull);
   auto X = [&](Value *A, Value *Bv) { return B.CreateXor(A, Bv); };
@@ -2729,6 +2788,21 @@ Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
   Value *U[8]; // U[0] is the MSB (bit 7)
   for (int I = 0; I < 8; ++I)
     U[I] = B.CreateAnd(B.CreateLShr(Vin, splat2(C, 7 - I)), One);
+  // bit i of the mapped byte = XOR of the planes j whose column j has bit i
+  auto Mapped = [&](Value *const Plane[8], const uint8_t *Col, uint8_t K, int Bit) {
+    Value *R = (K >> Bit & 1) ? One : Constant::getNullValue(Vin->getType());
+    for (int J = 0; J < 8; ++J)
+      if (Col[J] >> Bit & 1)
+        R = X(R, Plane[J]);
+    return R;
+  };
+  if (InCol) {
+    Value *Plane[8];
+    for (int J = 0; J < 8; ++J)
+      Plane[J] = U[7 - J];
+    for (int I = 0; I < 8; ++I)
+      U[7 - I] = Mapped(Plane, InCol, InC, I);
+  }
   Value *U0 = U[0], *U1 = U[1], *U2 = U[2], *U3 = U[3], *U4 = U[4], *U5 = U[5], *U6 = U[6], *U7 = U[7];
   // top linear layer
   Value *T1 = X(U0, U3), *T2 = X(U0, U5), *T3 = X(U0, U6), *T4 = X(U3, U5), *T5 = X(U4, U6);
@@ -2768,6 +2842,14 @@ Value *sboxBP(IRBuilder<> &B, Value *Vin, int Mut) {
   S[5] = X(L25, L29);
   S[6] = N(L13, L27);
   S[7] = N(L6, L23);
+  if (OutCol) {
+    Value *Plane[8], *Out[8];
+    for (int J = 0; J < 8; ++J)
+      Plane[J] = S[7 - J];
+    for (int I = 0; I < 8; ++I)
+      Out[7 - I] = Mapped(Plane, OutCol, OutC, I);
+    std::copy(Out, Out + 8, S);
+  }
   Value *R = Constant::getNullValue(Vin->getType());
   for (int I = 0; I < 8; ++I)
     R = B.CreateOr(R, B.CreateShl(S[I], splat2(C, 7 - I)));
@@ -3178,6 +3260,9 @@ unsigned ctCheckFunction(Function &F, raw_ostream &OS) {
       for (Instruction &I : BB) {
         if (Taint.count(&I) || I.getType()->isVoidTy())
           continue;
+        // whether a value is a compile-time constant says nothing about it at run time
+        if (auto *II = dyn_cast<IntrinsicInst>(&I); II && II->getIntrinsicID() == Intrinsic::is_constant)
+          continue;
         for (Value *Op : I.operands())
           if (Taint.count(Op)) {
             Taint.insert(&I);
@@ -3287,6 +3372,11 @@ Value *lowerClflush(Ctx &X) {
   return nullptr;
 }
 
+#include "lower/sse3avx.inc"
+#include "lower/wide512.inc"
+#include "lower/intext.inc"
+#include "lower/float512.inc"
+
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
 // ---------------------------------------------------------------------------
@@ -3298,6 +3388,11 @@ const Rule *classify(StringRef Name) {
   const Rule *E = llvm::lower_bound(ExactRules, Name, [](const Rule &R, StringRef N) { return StringRef(R.Match) < N; });
   if (E != std::end(ExactRules) && Name == E->Match && !Dropped(*E))
     return E;
+  // overloaded names with one rule for their float and double results (not FP16 ones)
+  for (StringRef Base : {"llvm.x86.avx512.sitofp.round", "llvm.x86.avx512.uitofp.round"})
+    if (Name.size() > Base.size() && Name.starts_with(Base) && !Name.contains("f16.") &&
+        (Name.ends_with(".v8i64") || Name.ends_with(".v16i32")))
+      return classify(Base);
   for (const Rule &R : PrefixRules)
     if (Name.starts_with(R.Match) && !Dropped(R))
       return &R;
@@ -3306,6 +3401,11 @@ const Rule *classify(StringRef Name) {
 
 // Two instructions have rules as well, under names in the style of an intrinsic.
 const char *halfKey(const Instruction &I) {
+  if (auto *CI = dyn_cast<CallInst>(&I); CI && I.getType()->getScalarType()->isHalfTy() && CI->getCalledFunction()) {
+    Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
+    if (ID == Intrinsic::fma || ID == Intrinsic::fmuladd)
+      return "llvm.fma.half"; // vfmadd*ph/sh
+  }
   if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
     return "llvm.fpext.half";
   // double to half is a library call (__truncdfhf2) with F16C, too
@@ -3327,10 +3427,15 @@ const Rule *genericRule(const Instruction &I, const TargetInfo &T, bool HadFMA, 
                         function_ref<bool(StringRef)> Had) {
   if (const char *Key = halfKey(I)) {
     const Rule *R = classify(Key);
-    return R && T.has("sse2") && Had(R->Feature) && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
+    // half llvm.fma is one rounding wherever it comes from: any function with a fused
+    // multiply-add, not only AVX512-FP16 (without this rule the double helpers would get it)
+    bool Compiled = R && (Had(R->Feature) || (HadFMA && StringRef(Key) == "llvm.fma.half"));
+    return Compiled && T.has("sse2") && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
   }
   auto *CI = dyn_cast<CallInst>(&I);
-  if (!CI || !CI->getCalledFunction())
+  // x86 names are decided by their full name (an overloaded one, such as
+  // mask.compress.v4f32, must not be judged by the rule of its base name)
+  if (!CI || !CI->getCalledFunction() || CI->getCalledFunction()->getName().starts_with("llvm.x86."))
     return nullptr;
   Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
   const Rule *R = ID == Intrinsic::not_intrinsic ? nullptr : classify(Intrinsic::getBaseName(ID));
@@ -3401,15 +3506,136 @@ std::string rewrittenFeatures(const FnFeatures &FF, const TargetInfo &T) {
   for (const std::string &N : FF.Neg)
     if (!OptDbgDropNegations && Seen.insert("-" + N).second)
       Negs.push_back("-" + N);
+  for (const std::string &N : T.Without)
+    if (OptDbgBaMut != 152 && Seen.insert("-" + N).second)
+      Negs.push_back("-" + N);
   llvm::sort(Negs);
   Out.insert(Out.end(), Negs.begin(), Negs.end()); // negations last: they win
   return join(Out, ",");
 }
 
-void rewriteAttributes(Function &F, const TargetInfo &T) {
+// A rule can name alternatives ("avx512vnni+avx512vl|avxvnni"): code compiled for one of them stays
+// native on a target that has the other one. The backend selects the instruction only if the function
+// has that feature, and with a target given as a feature list no target-cpu brings it.
+std::vector<std::string> otherAlternatives(const TargetInfo &Had, const TargetInfo &T) {
+  static const std::vector<StringRef> Specs = [] {
+    std::vector<StringRef> V;
+    auto Add = [&](const Rule &R) {
+      for (const char *S : {R.Feature, R.NarrowFeature})
+        if (S && StringRef(S).contains('|') && !llvm::is_contained(V, StringRef(S)))
+          V.push_back(S);
+    };
+    for (const Rule &R : ExactRules)
+      Add(R);
+    for (const Rule &R : PrefixRules)
+      Add(R);
+    return V;
+  }();
+  std::vector<std::string> Out;
+  if (OptDbgBaMut == 151)
+    return Out;
+  for (StringRef Spec : Specs) {
+    if (!featuresOK(Had, Spec))
+      continue;
+    SmallVector<StringRef, 3> Alts, Parts;
+    Spec.split(Alts, '|');
+    if (llvm::any_of(Alts, [&](StringRef A) { return featuresOK(Had, A) && featuresOK(T, A); }))
+      continue; // the function keeps the features it was compiled for
+    for (StringRef A : Alts)
+      if (featuresOK(T, A)) {
+        A.split(Parts, '+');
+        for (StringRef P : Parts)
+          Out.push_back(P.str());
+        break;
+      }
+  }
+  return Out;
+}
+
+// The user's -ffast-math speaks about the user's arithmetic. A lowered instruction still has to see a NaN
+// and the sign of a zero as the instruction does, so a function that holds one loses the attributes that
+// let the backend ignore them (the fast-math flags of the user's own operations stay). Inlining keeps such
+// an attribute only if both functions have it.
+void dropNoFPClass(Function &F) {
+#if LLVM_VERSION_MAJOR >= 17
+  F.removeRetAttr(Attribute::NoFPClass);
+  for (unsigned I = 0; I < F.arg_size(); ++I)
+    F.removeParamAttr(I, Attribute::NoFPClass);
+#endif
+}
+
+void keepFPSemantics(Function &F) {
+  if (OptDbgBaMut == 153)
+    return;
+  for (const char *A : {"unsafe-fp-math", "no-nans-fp-math", "no-infs-fp-math", "no-signed-zeros-fp-math",
+                        "approx-func-fp-math"})
+    F.removeFnAttr(A);
+  // "Never a NaN" also stands on the function, on every call, and on the header functions they name
+  // (_mm_loadu_ps; those are done after the last lowering, see run()).
+  dropNoFPClass(F);
+  for (Instruction &I : instructions(F)) {
+    auto *CB = dyn_cast<CallBase>(&I);
+    if (!CB)
+      continue;
+#if LLVM_VERSION_MAJOR >= 17
+    CB->removeRetAttr(Attribute::NoFPClass);
+    for (unsigned A = 0; A < CB->arg_size(); ++A)
+      CB->removeParamAttr(A, Attribute::NoFPClass);
+#endif
+    if (isa<FPMathOperator>(CB) && !isa<IntrinsicInst>(CB)) {
+      CB->setHasNoNaNs(false);
+      CB->setHasNoInfs(false);
+      CB->setHasNoSignedZeros(false);
+    }
+  }
+}
+
+void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) {
   FnFeatures FF = parseFnFeatures(F);
+  for (std::string &P : otherAlternatives(Had, T))
+    FF.Pos.push_back(std::move(P));
   F.addFnAttr("target-features", rewrittenFeatures(FF, T));
   F.addFnAttr("target-cpu", T.CPU);
+}
+
+// A 256 or 512-bit vector passed as a variable argument belongs in memory, aligned to its size: va_arg reads
+// it there. clang leaves that to the backend, which does it only while the function has registers of that
+// width; without them the vector is split into xmm arguments. So the memory copy is made here.
+bool wideVarArgs(Function &F, const TargetInfo &T, function_ref<bool(StringRef)> Had) {
+  if (OptDbgBaMut == 156)
+    return false;
+  const DataLayout &DL = F.getParent()->getDataLayout();
+  SmallVector<std::pair<CallBase *, unsigned>, 4> Args;
+  for (Instruction &I : instructions(F)) {
+    auto *CB = dyn_cast<CallBase>(&I);
+    if (!CB || !CB->getFunctionType()->isVarArg() || CB->isMustTailCall())
+      continue;
+    for (unsigned A = CB->getFunctionType()->getNumParams(); A < CB->arg_size(); ++A) {
+      auto *VT = dyn_cast<FixedVectorType>(CB->getArgOperand(A)->getType());
+      uint64_t Bits = VT ? DL.getTypeSizeInBits(VT).getFixedValue() : 0;
+      if ((Bits == 256 && Had("avx") && !T.has("avx")) || (Bits == 512 && Had("avx512f") && !T.has("avx512f")))
+        Args.push_back({CB, A});
+    }
+  }
+  for (auto [CB, A] : Args) {
+    Value *V = CB->getArgOperand(A);
+    Type *Ty = V->getType();
+    Align Al(DL.getTypeStoreSize(Ty).getFixedValue());
+    IRBuilder<> EB(&*F.getEntryBlock().getFirstInsertionPt());
+    AllocaInst *Slot = EB.CreateAlloca(Ty, nullptr, "swarog.vararg");
+    Slot->setAlignment(Al);
+    IRBuilder<> B(CB);
+    B.CreateAlignedStore(V, Slot, Al);
+    CB->setArgOperand(A, Slot);
+#if LLVM_VERSION_MAJOR >= 17
+    CB->removeParamAttr(A, Attribute::NoFPClass);
+#endif
+    CB->addParamAttr(A, Attribute::getWithByValType(F.getContext(), Ty));
+    CB->addParamAttr(A, Attribute::getWithAlignment(F.getContext(), Al));
+    if (auto *CI = dyn_cast<CallInst>(CB))
+      CI->setTailCallKind(CallInst::TCK_None); // the callee reads this frame's memory
+  }
+  return !Args.empty();
 }
 
 // clang's intrinsic headers wrap each builtin in a small always_inline
@@ -3762,7 +3988,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return false;
     };
     for (const Rule &R : ExactRules)
-      if (!Used.count(&R) && !Generic.count(R.Match) && !StringRef(R.Match).ends_with(".half"))
+      if (!Used.count(&R) && !Generic.count(R.Match) && !Overload(R.Match) && !StringRef(R.Match).ends_with(".half"))
         errs() << "swarog-classes: table key matches no LLVM intrinsic: " << R.Match << "\n";
     for (const Rule &R : PrefixRules)
       if (!Used.count(&R) && !Overload(R.Match))
@@ -3839,6 +4065,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     };
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
+    bool LoweredFP = false;
 
     auto Fail = [&](StringRef Intr, const Function &F, const Twine &Why) {
       std::vector<Site> Sites;
@@ -3853,8 +4080,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       if (F.isDeclaration())
         continue;
       FnFeatures FF = parseFnFeatures(F);
-      // compiled for FMA3 (AVX512F implies it): llvm.fma there would be vfmadd*
-      bool HadFMA = llvm::is_contained(FF.Pos, "fma") || llvm::is_contained(FF.Pos, "avx512f");
+      // compiled for FMA3 (AVX512F implies it) or FMA4: llvm.fma there would be vfmadd*
+      bool HadFMA = llvm::is_contained(FF.Pos, "fma") || llvm::is_contained(FF.Pos, "avx512f") ||
+                    llvm::is_contained(FF.Pos, "fma4");
       bool LowerAllNow = lowerAll();
       // Effective target of THIS function: the target CPU minus the function's
       // own negations (-mno-sse, ...), so a lowering never picks a rung the
@@ -3877,6 +4105,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       }
       const TargetInfo &TF = *TFp;
       auto Had = [&](StringRef Fe) { return CompiledFor(F, FF).has(Fe); };
+      Changed |= wideVarArgs(F, TF, Had);
+      // casts of user code stay as they are (the fix costs vectorization): only vector casts, which
+      // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
+      bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
+                     (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+      if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
+        f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
           llvm::any_of(instructions(F), [](const Instruction &I) {
             return I.getType()->getScalarType()->isHalfTy() ||
@@ -3914,7 +4149,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         if (R->OperandFeature)
           if (const char *Extra = R->OperandFeature(Call); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
-        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
+        bool No32 = Triple(M.getTargetTriple()).isArch32Bit() && f512Only64(Full);
+        if (No32 && !(R->Fn && (R->A == Action::Lower || (R->A == Action::OptIn && allowedKey(R->Key))))) {
+          Fail(Full, F, "requires a 64-bit target");
+          continue;
+        }
+        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow) && !No32) {
           Rep.add(F, Full, "native");
           continue; // legal on the target: stays a native instruction
         }
@@ -3946,6 +4186,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         if (OptVerbose)
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
+        auto IsFP = [](Type *Ty) { return Ty->getScalarType()->isFloatingPointTy(); };
+        if (IsFP(CI->getType()) || llvm::any_of(CI->operands(), [&](const Use &U) { return IsFP(U->getType()); }))
+          keepFPSemantics(F), LoweredFP = true;
         Ctx X{B, *CI, TF, M, *R};
         Value *Res = R->Fn(X);
         if (!X.Err.empty()) {
@@ -3970,6 +4213,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         Changed = true;
       }
     }
+    if (LoweredFP && OptDbgBaMut != 153)
+      for (Function &F : M)
+        if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
+          dropNoFPClass(F);
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {
@@ -4000,7 +4247,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           if (!Gone.empty())
             Rep.Dropped[F.getName().str()] = Gone;
         }
-        rewriteAttributes(F, T);
+        rewriteAttributes(F, T, CompiledFor(F, parseFnFeatures(F)));
         Changed = true;
       }
     }

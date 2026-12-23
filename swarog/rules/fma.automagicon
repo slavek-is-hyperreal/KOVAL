@@ -5,7 +5,7 @@
   "rules": [
     { "id": "generic.fma", "layer": "ir",
       "match": { "exact": ["llvm.fma"] },
-      "requires": "fma", "action": "lower",
+      "requires": "fma|fma4", "action": "lower",
       "replace": { "function": "lowerFmaGeneric", "helpers": ["fma_f32", "fma_f64"] },
       "opt_in": { "key": "fma-unfused",
         "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },
@@ -13,7 +13,7 @@
       "note": "clang emits llvm.fma and llvm.fmuladd for the FMA3 intrinsics; the pass applies the rules only in functions compiled for FMA." },
     { "id": "generic.fmuladd", "layer": "ir",
       "match": { "exact": ["llvm.fmuladd"] },
-      "requires": "fma", "action": "lower",
+      "requires": "fma|fma4", "action": "lower",
       "replace": { "function": "lowerFmaGeneric", "helpers": ["fma_f32", "fma_f64"] },
       "opt_in": { "key": "fma-unfused",
         "reason": "the fused multiply-add becomes a multiply and an add (two roundings): results differ from FMA hardware in the last bits, more under cancellation; NaN results may carry other bits" },

@@ -98,7 +98,7 @@ The one skipped check needs a ggml object. Checks per group (18 and 19; 23 diffe
 | 3 | BMI1/BMI2/TBM: `bextr`, `bextri`, `bzhi`, `pdep`, `pext` (loop, or straight-line code for constant masks), inventory of LZCNT/POPCNT/ADX/MOVBE/MULX (generic IR), tzcnt/lzcnt policy | [stage3-bmi.md](docs/stage3-bmi.md) |
 | 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](docs/stage4-crypto.md) |
 | 5A | The full x86 compatibility matrix (XED inventory, every C intrinsic on 20 rungs) and a test generator; no new lowering | [stage5-matrix.md](docs/stage5-matrix.md), [stage5-generator.md](docs/stage5-generator.md) |
-| 5B (next) | Lowerings, starting with the crashes and differences 5A found | not started |
+| 5B | What 5A found, then SSE3 to AVX for CPUs with SSE2 only, 512-bit integer operations (F, BW, DQ, VL, CD, VBMI2), VNNI, IFMA, VBMI, GFNI, SHA-512, SM3, SM4, and AVX-512 floating point with embedded rounding | [sse3avx](docs/stage5b-sse3avx.md), [wide512](docs/stage5b-wide512.md), [intext](docs/stage5b-intext.md), [float512](docs/stage5b-float512.md) |
 
 Measured on the ggml AVX2 kernels (`quants.c`, [inventory](docs/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. These are the stage-1 figures; re-measured after the 2026-12 fixes with a different pipeline the object is 10366 instructions for Ivy Bridge (native 3953, 961 outside the Ivy Bridge ISA), still 0 outside the target and no libm `fmaf` call (see the end of the inventory). Code size and speed cost are real; the point is correct code on the target, not parity with native.
 
@@ -125,7 +125,7 @@ Limitations:
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see inline assembly; use `scan-asm src`.
-- Tested on LLVM 18, 19 and 23 only; 16, 17 and 20 to 22 are not tested yet (see [docs/llvm-versions.md](docs/llvm-versions.md)).
+- Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [docs/fixes-2026-12.md](docs/fixes-2026-12.md); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
 
@@ -164,11 +164,13 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers matrix`, plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 35). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 badactor matrix` (`badactor`: findings of the [adversarial reviews](../docs/development.md)), plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (mutation checks 1 to 156). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
 ```
+
+At its end `test/run-tests.sh` sorts every compiler crash of the run (`tools/crash-sort.py`): a refusal with the pass's own message, a deliberate test (`test/known-crashes.txt`), a bug of SWARog (fails the run), or a candidate for an LLVM bug.
 
 Environment used by the tools: `LLVM_BIN` (bin directory of the LLVM; without it the scripts use `clang-18`, `opt-18`, ...; see `test/llvm-env.sh`), `PLUGIN` (default `build/SWARogLower-llvm<major>.so`), `SDE`, `WORK` (scratch directory), `CLANG`/`OPT`/`LLC` (single-tool overrides, must be the same major), `SWAROG_XED_DIR` (a clone of Intel XED for `scan-asm`), `SWAROG_DOC_CACHE` (download directory for `doccheck`). Several steps are CPU-heavy; do not run them on a busy shared machine. The Rust matrix needs a private rustup home with a Rust whose LLVM major equals the plugin's; see [rust-matrix/README.md](rust-matrix/README.md).
 

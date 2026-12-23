@@ -329,3 +329,19 @@ the `400 Bad Request` validation path — no route changes are needed.
 | `arm-unknown-linux-gnueabihf` | ARM32 (ARMv6 hard float) | Raspberry Pi 1, Raspberry Pi Zero (ARMv6) | `gcc-arm-linux-gnueabihf` |
 | `wasm32-unknown-unknown` | WebAssembly | Browser and runtime modules | none (installed in the guest image only) |
 | *(none)* | native | Build box architecture | *(no cross-linker needed)* |
+
+---
+
+## 7. Adversarial review before `main`
+
+A change to one of these parts is attacked by a reviewer who did not write it, before it reaches `main`:
+
+- the **sandbox**: microVM, jail, source fetch, build cache, provenance;
+- the **guard**: `swarog doctor` and the server's scan of the results;
+- the **SWARog lowerings**. Here the goal is valid code whose result is silently wrong.
+
+The panel, the site, the documentation and the command line are collected and attacked together before a release.
+
+The rules: every finding becomes a regression test; the report also lists the attacks that failed; a list of known attacks
+is worked through item by item and grows with each finding; only test copies are attacked, never a live server; and a hole
+is described in public only after its fix is deployed (see [SECURITY.md](../SECURITY.md)).

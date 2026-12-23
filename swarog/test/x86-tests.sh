@@ -19,7 +19,9 @@ WORK=${WORK:-$TMPDIR/swarog-x86-work}
 mkdir -p "$TMPDIR" "$WORK"
 export PYTHONDONTWRITEBYTECODE=1
 fail=0
-ulimit -c 0
+# No core dumps, inherited by everything below: 0 does not stop a piped core handler, 1 does. Where the
+# hard limit is already 0 (a container) it cannot be raised, and that is fine.
+prlimit --pid $$ --core=1:1 2> /dev/null || true
 echo "== x86 matrix: committed files"
 python3 -I "$TOOLS/fullmatrix.py" verify || fail=1
 

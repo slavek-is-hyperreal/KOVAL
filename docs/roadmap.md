@@ -157,7 +157,7 @@ The current version of each decision; the date is when it was last changed.
 ## Done
 
 - **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
-- **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, browser UI at `GET /ui`, build log endpoint.
+- **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, build log endpoint.
 - **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection.
 - **Firecracker sandbox.** Each build in its own microVM through the jailer, no network, own uid, cgroup limits, strict output extraction, fail-closed default. Systemd service for the server. Own guest kernel (Linux 6.18) and Debian 13 root filesystems (Rust and C/C++).
 - **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6, wasm32) and PGO (instrument, upload, merge, optimize).
@@ -186,10 +186,14 @@ The current version of each decision; the date is when it was last changed.
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
-   The four packages of SWARog stage 5B that are in progress (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
-   floating point) are finished first; after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
+   The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
+   floating point) are done (2026-12-23); after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
+   Every crash of a compiler in the test runs is now sorted by itself (`swarog/tools/crash-sort.py`): a bug of SWARog, a
+   deliberate negative test, a refusal, or a possible LLVM bug.
+   After Guard: a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a), where a second emulator
+   can stand in for the AMD processors that Intel's SDE does not know. It starts with a trial of half a day.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
 5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
    64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
@@ -335,10 +339,9 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
-**One panel only** (owner, 2026-12-22). The web page the server still serves at `/` and `/ui` (`server/static/index.html`)
-is older than the OxiUI panel and will be removed. Before that the panel gets what only the old page has: webhooks (add,
-list, delete) and API tokens (create, revoke, restore; administrators). Then `/` and `/ui` no longer serve a page. The Bend 2
-playground that lived in the old page left the project on 2026-12-22.
+**One panel only** (owner, 2026-12-22). The web page at `/` and `/ui`, older than the OxiUI panel, was removed on 2026-12-23.
+Webhooks (add, list, delete) and API tokens (create, revoke, restore; administrators) are in the command line; the panel gets
+them next.
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
@@ -471,9 +474,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
    and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
-   **5A (matrix and test generator, no new lowering) is on the branch `swarog-stage5a`**
-   (2026-12-22), not merged and not deployed: `swarog/docs/stage5-matrix.md` (generated) and
-   `swarog/docs/stage5-generator.md`. Stage 5B (lowerings) starts from the bugs it found.
+   **5A** is the matrix and the test generator (2026-12-22): `swarog/docs/stage5-matrix.md` (generated) and
+   `swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
+   packages (`swarog/docs/stage5b-*.md`). FP16 arithmetic, BF16, AMX and a few smaller sets are still refused.
 
 
 Verification additions (2026-12-18):

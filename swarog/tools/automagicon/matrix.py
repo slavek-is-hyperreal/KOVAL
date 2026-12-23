@@ -124,7 +124,8 @@ def uncallable(llc, cells, probes):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(ir)
                 for alt in alts:
-                    attrs = ",".join("+" + a for a in alt.split("+") if a)
+                    # a rule for an MMX form names only its other feature (ssse3); llc needs both
+                    attrs = ",".join("+" + a for a in ["mmx", *alt.split("+")] if a)
                     if selects([llc, "-mtriple=i686-unknown-linux-gnu", "-mattr=" + attrs, "-filetype=null", path]):
                         ok = True
                         break
@@ -509,7 +510,7 @@ def main(argv):
         sde = a.cmd == "update" or (a.evidence and not a.no_sde)
         evidence = read_evidence(a.evidence, a.plugin, sde) if a.evidence else {}
         if a.evidence:
-            wanted = {o for r in rules for o in r.get("oracle", []) if "/" in o}
+            wanted = {o for r in automagicon.for_llvm(rules, a.llvm) for o in r.get("oracle", []) if "/" in o}
             if wanted - set(evidence):
                 raise RuleError("no evidence of %s: run the equivalence groups first" % ", ".join(sorted(wanted - set(evidence))))
             tests, rungs = plan(evidence)

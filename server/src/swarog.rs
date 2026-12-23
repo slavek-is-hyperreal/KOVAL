@@ -51,7 +51,7 @@ const REPORT_MAX_FILES: usize = 20_000;
 const REPORT_MAX_FILE_BYTES: u64 = 4 << 20;
 const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
 /// Largest file the scanner reads.
-const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
+pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
 const SCAN_LIST_MAX: usize = 20;
 
@@ -520,6 +520,9 @@ pub struct Plan {
     /// The project sets `CC`/`CXX` itself; SWARog cannot be applied.
     pub compiler_overridden: Option<String>,
     pub plugin: Option<PluginIdentity>,
+    /// `-mcpu` of the pass, and the guest's compiler wrappers (`ctarget`).
+    pub target_cpu: &'static str,
+    pub compilers: (&'static str, &'static str),
 }
 
 impl Plan {
@@ -547,7 +550,7 @@ impl Plan {
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
-        if self.features.is_empty() {
+        if self.features.is_empty() && self.target_cpu == "x86-64" {
             return Err("the target is not x86 or the hardware profile has no x86 features".to_string());
         }
         Ok(())
@@ -558,8 +561,8 @@ impl Plan {
     /// script sets `RUSTC_WRAPPER`.)
     pub fn guest_env(&self) -> Vec<(String, String)> {
         let mut e = self.pass_env();
-        e.push(("CC".to_string(), GUEST_CC.to_string()));
-        e.push(("CXX".to_string(), GUEST_CXX.to_string()));
+        e.push(("CC".to_string(), self.compilers.0.to_string()));
+        e.push(("CXX".to_string(), self.compilers.1.to_string()));
         e
     }
 
@@ -568,7 +571,7 @@ impl Plan {
     pub fn pass_env(&self) -> Vec<(String, String)> {
         let mut e = vec![
             ("KOVAL_SWAROG".to_string(), "1".to_string()),
-            ("SWAROG_TARGET_CPU".to_string(), "x86-64".to_string()),
+            ("SWAROG_TARGET_CPU".to_string(), self.target_cpu.to_string()),
             ("SWAROG_TARGET_FEATURES".to_string(), features_env(&self.features)),
         ];
         if !self.policy.allow.is_empty() {
@@ -591,8 +594,15 @@ pub fn plan(
 ) -> Plan {
     let features = target_features(profile, target);
     let compiler_overridden = ["CC", "CXX"].iter().find(|k| env.contains_key(**k)).map(|k| k.to_string());
-    let x86 = !features.is_empty();
+    // Every 32-bit x86 triple, also the Rust musl one: the C table only says which CPU name and wrappers go
+    // with 32 bits.
+    let is_32_bit = target.is_some_and(|t| t.starts_with("i686-") || t.starts_with("i586-"));
+    let ct = &crate::ctarget::C_TARGETS[usize::from(is_32_bit)];
+    // A 32-bit build is scanned also when the profile names nothing above its baseline.
+    let x86 = !features.is_empty() || (is_32_bit && hwdefaults::profile_family(profile) == Some(Family::X86));
     Plan {
+        target_cpu: ct.swarog_cpu(profile),
+        compilers: ct.swarog_compilers(),
         scan: policy.enable != Enable::Off && x86,
         first_with_swarog: policy.enable == Enable::On,
         features,
@@ -608,7 +618,7 @@ pub fn plan(
 
 /// The ISA feature table is shared with `swarog doctor` (crate
 /// `swarog-doctor`), so the scan and the doctor agree on what a target lacks.
-use swarog_doctor::isa::feature_flags;
+use swarog_doctor::isa;
 
 /// One instruction the target cannot execute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -710,14 +720,8 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
             return;
         }
         r.instructions += 1;
-        let mut missing: Vec<String> = Vec::new();
-        for f in ins.cpuid_features() {
-            match feature_flags(*f) {
-                None => {}
-                Some(names) if !names.is_empty() && has(names) => {}
-                Some(_) => missing.push(format!("{:?}", f).to_ascii_lowercase()),
-            }
-        }
+        let lacks = isa::missing(ins, profile_flags);
+        let missing: Vec<String> = lacks.iter().map(|m| m.name.clone()).collect();
         if missing.is_empty() {
             return;
         }
@@ -725,12 +729,9 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
             r.tzcnt_on_non_bmi += 1;
             return;
         }
-        if ins.mnemonic() == Mnemonic::Prefetchw && missing == ["prefetchw"] {
-            use swarog_doctor::isa;
-            if isa::is_prefetchw_hint(ins, &isa::missing(ins, profile_flags), profile_flags) {
-                r.prefetchw_as_hint += 1;
-                return;
-            }
+        if isa::is_prefetchw_hint(ins, &lacks, profile_flags) {
+            r.prefetchw_as_hint += 1;
+            return;
         }
         r.outside += 1;
         text.clear();
@@ -1326,6 +1327,19 @@ mod tests {
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         assert!(plan(Policy::default(), &profile(IVY), None, &cc, Some(plugin)).can_apply().unwrap_err().contains("CC"));
         assert!(plan(Policy::default(), &profile(IVY), None, &env, None).can_apply().unwrap_err().contains("plugin"));
+    }
+
+    /// A CPU with nothing above SSE2: a 32-bit build is still scanned, also for Rust's musl target.
+    #[test]
+    fn a_32_bit_build_for_a_baseline_cpu_is_scanned_in_both_languages() {
+        let celeron = profile(&["fpu", "mmx", "sse", "sse2", "cmov"]);
+        for target in ["i686-unknown-linux-gnu", "i686-unknown-linux-musl"] {
+            let p = plan(parse_policy("").unwrap(), &celeron, Some(target), &Default::default(), None);
+            assert!(p.scan, "{}", target);
+            assert_eq!(p.target_cpu, "pentium-m", "{}", target);
+        }
+        let p = plan(parse_policy("").unwrap(), &celeron, Some("x86_64-unknown-linux-gnu"), &Default::default(), None);
+        assert_eq!(p.target_cpu, "x86-64");
     }
 
     /// Minimal ELF64 x86-64 file with one executable section and one symbol.
