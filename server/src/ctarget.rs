@@ -331,6 +331,32 @@ mod tests {
         }
     }
 
+    /// The section headers are only a description: a program whose section table was cut off (`sstrip`) starts
+    /// as before, so the versions it needs must still be found (the dynamic segment names them) or it is refused.
+    #[test]
+    fn versions_are_found_without_section_headers() {
+        let mut exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let before = needed_versions(&exe).unwrap();
+        assert!(!before.is_empty());
+        exe[0x28..0x30].fill(0); // e_shoff
+        exe[0x3a..0x40].fill(0); // e_shentsize, e_shnum, e_shstrndx
+        if let Ok(after) = needed_versions(&exe) {
+            assert!(!after.is_empty(), "a program without section headers seems to need no library version");
+        }
+    }
+
+    /// `-Wl,-z,pack-relative-relocs` makes a program need the version `GLIBC_ABI_DT_RELR`, which glibc has from
+    /// 2.36 on: the installer must not hear that an older one is enough.
+    #[test]
+    fn packed_relocations_need_glibc_2_36() {
+        let t = get(Some(I686)).unwrap();
+        let mut n = Requirements::default();
+        for v in ["GLIBC_2.34", "GLIBC_ABI_DT_RELR"] {
+            note(t, "f", v, &mut n).unwrap();
+        }
+        assert_eq!(n.glibc_required.as_deref(), Some("2.36"));
+    }
+
     /// The test program itself is 64-bit and needs glibc versions.
     #[test]
     fn reads_the_versions_of_a_real_binary_and_refuses_its_class() {
