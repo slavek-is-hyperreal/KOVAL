@@ -1455,7 +1455,6 @@ Value *fmaHw(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> Ne
   Type *ST = Ty->getScalarType();
   unsigned W = ST->getPrimitiveSizeInBits();
   unsigned N = Ty->isVectorTy() ? asVec(Ty)->getNumElements() : 1;
-  Type *IT = Ty->isVectorTy() ? (Type *)vty(B.getIntNTy(W), N) : B.getIntNTy(W);
   Value *Cs;
   bool AllSame = llvm::all_of(NegC, [&](bool F) { return F == NegC[0]; });
   if (AllSame)

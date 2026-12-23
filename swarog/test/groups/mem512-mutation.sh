@@ -26,7 +26,7 @@ m5_mutate() { # number name defines (-DONLY_*: both builds; others: the oracle o
     echo "control FAILED (build)"; fail=1; return; fi
   local which rc
   for which in 0 $n; do
-    SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -swarog-debug-mem512-mutation=$which \
+    SWAROG_TARGET_CPU=$cpu $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower "-swarog-debug-${opt:-mem512}-mutation=$which" \
       "m$n.bc" -o "m$n.$which.bc" 2> "m$n.err" && $CLANG -O2 "m$n.$which.bc" -o "m$n.$which.bin" 2>> "m$n.err" ||
       { echo "control FAILED (lowered)"; fail=1; return; }
     m5_run $cpu "m$n.$which.bin" "m$n.$which.out" 2> /dev/null; rc=$?
@@ -53,3 +53,5 @@ m5_mutate 186 fmarc "-DFMA_ASM_ORACLE" core2 "integer fma ignores FTZ" "fmadd_ps
 m5_mutate 187 fmarc "-DFMA_ASM_ORACLE" core2 "integer fma ignores DAZ" "fmadd_ps fmadd_pd"
 m5_mutate 188 fmarc "-DFMA_ASM_ORACLE" haswell "hardware fma: embedded rounding not set" "fmadd_ps_9 fmsub_pd_10 fnmsub_ss"
 m5_mutate 189 fmarc "-DFMA_ASM_ORACLE" haswell "hardware fma: MXCSR not restored" "fmadd_ps_9"
+# the int64 conversions by name share their code with float512: its mutation 131 (rounding nearest)
+opt=f512 m5_mutate 131 cvt64 "-DCVT_ASM_ORACLE" core2 "int64 to float ignores MXCSR.RC" "s2d-rd u4d-ru s4f-rz"

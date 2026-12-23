@@ -65,3 +65,7 @@ a compiler may pick another form for an intrinsic). Rungs: core2, x86-64, ivybri
 | 184 | masked half conversions ignore the source |
 | 185, 186, 187 | integer FMA: rounding nearest, FTZ ignored, DAZ ignored |
 | 188, 189 | hardware FMA: rounding not set, MXCSR not restored |
+| f512 131 (cvt64) | int64 to float rounds to nearest whatever MXCSR says |
+
+`mem512_const.c` repeats the operations with constant operands and compares with the same ones on values read
+at run time.

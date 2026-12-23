@@ -16,5 +16,6 @@ run_mem512() {
   group_equiv gs "$HERE/mem512_gs.c" "$AFE" "$SKX" "${R[@]}"
   group_equiv half "$HERE/mem512_half.c" "$AFE" "$SKX" "${R[@]}"
   ORACLE_FE="-DFMA_ASM_ORACLE" group_equiv fmarc "$HERE/mem512_fmarc.c" "$AFE" "$SKX" "${R[@]}"
+  group_equiv const "$HERE/mem512_const.c" "$AFE" "$SKX" "${R[@]}" # constant operands
   ORACLE_FE="-DCVT_ASM_ORACLE" group_equiv cvt64 "$HERE/mem512_cvt64.c" "$AFE" "$SKX" "${R[@]}"
 }
