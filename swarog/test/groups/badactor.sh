@@ -123,4 +123,7 @@ badactor_round2() {
   if $CLANG -O0 -w -fsanitize=memory "$HERE/badactor3_msan.c" -o "$B/msan.n" 2> /dev/null && "$B/msan.n" 2> /dev/null; then
     ba2_run "badactor/3.3 a struct of __bf16 with an unset member under MemorySanitizer" core2 -O0 "-fsanitize=memory" "$HERE/badactor3_msan.c"
   else skip "badactor/3.3 MemorySanitizer" "no runtime, or the native program does not run"; fi
+  for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
+    check "badactor/3.4 the target's own vcvtneps2bf16 stays: $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx2 -mavxneconvert -c $HERE/badactor3_ne.c -o $B/ne3.o"
+  done; done
 }
