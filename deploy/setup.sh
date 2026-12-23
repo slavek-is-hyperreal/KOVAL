@@ -90,6 +90,10 @@ ask() {   # ask <variable> <default> <question en> <question pl> <explanation en
     fi
     printf -v "$1" '%s' "$value"
 }
+is_yes_no() { case ${1,,} in y|yes|t|tak|n|no|nie) return 0 ;; *) return 1 ;; esac; }
+yes_means() {   # yes_means <variable> <offer>: "yes" to a question for a value accepts the offer
+    if is_yes "${!1}"; then printf -v "$1" '%s' "$2"; out "  taking $2" "  przyjmuję $2"; fi
+}
 is_yes() { case ${1,,} in y|yes|t|tak) return 0 ;; *) return 1 ;; esac; }
 confirm() {   # confirm <en> <pl>: default no
     local value
@@ -324,7 +328,7 @@ look() {
 # ---- questions ---------------------------------------------------------------------------------------------
 data_dir_problem() {
     local d=$1
-    safe_path "$d" || { say "a plain absolute path, without spaces" "zwykła ścieżka od /, bez spacji"; return; }
+    safe_path "$d" || { say "that is not a directory path: it starts with / and has no spaces, for example $DATA_DEFAULT" "to nie jest ścieżka katalogu: zaczyna się od / i nie ma spacji, np. $DATA_DEFAULT"; return; }
     case $d in /|/home|/home/*|/root|/root/*|/run/user/*|/tmp|/tmp/*)
         say "the service cannot see home directories and /tmp: choose e.g. $DATA_DEFAULT" "usługa nie widzi katalogów domowych ani /tmp: wybierz np. $DATA_DEFAULT"; return ;;
     esac
@@ -335,12 +339,15 @@ data_dir_problem() {
 }
 questions() {
     head1 "A few questions" "Kilka pytań"
-    local problem default
+    local problem default offer   # the offer stays the same after a wrong answer
+    out "Enter accepts the value in brackets." "Enter przyjmuje wartość z nawiasu."
     if [ "$INSTALL" != existing ] && [ -z "$JAIL_DATA" ]; then
+        offer=$DATA
         while :; do
-            ask DATA "$DATA" "Data directory" "Katalog na dane" \
+            ask DATA "$offer" "Data directory" "Katalog na dane" \
                 "Builds, results and the database live there; put it on a large disk, outside /home." \
                 "Tu będą budowania, wyniki i baza; wybierz duży dysk, poza /home."
+            yes_means DATA "$offer"
             problem=$(data_dir_problem "$DATA")
             [ -n "$problem" ] || break
             printf '  %s\n' "$problem"
@@ -351,9 +358,14 @@ questions() {
     fi
     default=$(pick keycloak yes)
     [ "$KC_BUSY" = 0 ] || [ -n "${A[keycloak]:-}" ] || default=no
-    ask KEYCLOAK "$default" "Keycloak (yes/no)" "Keycloak (yes/no, czyli tak/nie)" \
-        "With Keycloak everyone has an account and administrators must use a second factor; without it, one secret token and no second factor." \
-        "Z Keycloakiem każdy ma swoje konto, a administrator musi mieć drugi składnik; bez niego jest jeden tajny token i żadnego drugiego składnika."
+    while :; do
+        ask KEYCLOAK "$default" "Keycloak (yes/no)" "Keycloak (yes/no, czyli tak/nie)" \
+            "With Keycloak everyone has an account and administrators must use a second factor; without it, one secret token and no second factor." \
+            "Z Keycloakiem każdy ma swoje konto, a administrator musi mieć drugi składnik; bez niego jest jeden tajny token i żadnego drugiego składnika."
+        ! is_yes_no "$KEYCLOAK" || break
+        out "  please answer yes or no" "  odpowiedz tak albo nie"
+        [ "$YES" = 0 ] || exit 1
+    done
     if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; else KEYCLOAK=no; fi
     if [ $KEYCLOAK = yes ] && ! keycloak_up && ! kc_installed; then
         [ "$KC_BUSY" = 0 ] || die "port 8180 is taken by another program; stop it and run me again, or answer no to Keycloak" \
@@ -361,10 +373,12 @@ questions() {
         have docker && docker compose version >/dev/null 2>&1 ||
             die "Keycloak needs Docker with the compose plugin: install it, then run me again" "Keycloak wymaga Dockera z wtyczką compose: zainstaluj i uruchom mnie ponownie"
     fi
+    offer=$LISTEN
     while :; do
-        ask LISTEN "$LISTEN" "Server address (address:port)" "Adres serwera (adres:port)" \
+        ask LISTEN "$offer" "Server address (address:port)" "Adres serwera (adres:port)" \
             "127.0.0.1 means this computer only; from another one use:  ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 <this computer>" \
             "127.0.0.1 to tylko ten komputer; z innego połącz się tak:  ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 <ten komputer>"
+        yes_means LISTEN "$offer"
         BASE=http://${LISTEN/#0.0.0.0/127.0.0.1}
         if ! [[ "$LISTEN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:([0-9]{1,5})$ ]] || [ "${LISTEN##*:}" -gt 65535 ]; then
             out "  write it like 127.0.0.1:8090" "  napisz to tak: 127.0.0.1:8090"

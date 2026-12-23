@@ -428,6 +428,13 @@ s = System()
 rc, out = s.run("--yes")
 check("this computer only: no public address", "KOVAL_PUBLIC_URL" not in s.get("etc/koval/server.env", True), out)
 
+s = System()   # what a first visitor typed on 2026-12-23: "t", a word, Enter
+rc, out = s.run(lang="pl_PL.UTF-8", stdin="bud\n\nmoze\nt\ntak\nn\n")
+check("a wrong answer is not offered back; Enter then takes the good value",
+      out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "Z Keycloakiem" in out, out)
+check("Keycloak: neither yes nor no is asked again", "odpowiedz tak albo nie" in out, out)
+check("yes to the address accepts the offered one", "przyjmuję 127.0.0.1:8090" in out, out)
+
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)
 sys.exit(1 if failed else 0)
