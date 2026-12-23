@@ -139,8 +139,8 @@ static void run_bin(const char *name, binfn f, int kind, int bytes) {
 
 // ---- dp_ps 256, every immediate -----------------------------------------------------------
 // Two lines: dp_ps256 with every NaN result replaced by one pattern, dp_ps256_nan with the exact
-// bits. Which NaN dpps returns differs between CPU vendors; with -DDP_NO_PAYLOAD (a host that
-// is not Intel) the second line is not compared.
+// bits. Which NaN dpps returns differs between processors; with -DDP_NO_PAYLOAD (a host with
+// another order, dpps-nan-order.sh) the second line is not compared.
 #define DP(i)                                                                                       \
   NOINL static void dp##i(const Block *a, const Block *b, Block *o) { ST8(o, _mm256_dp_ps(LD8(a), LD8(b), 0x##i)); }
 #define R16(M, p) M(p##0) M(p##1) M(p##2) M(p##3) M(p##4) M(p##5) M(p##6) M(p##7)                   \

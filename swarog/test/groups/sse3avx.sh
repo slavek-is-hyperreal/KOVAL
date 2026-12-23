@@ -5,10 +5,10 @@
 run_sse3avx() {
   echo "== sse3avx"
   local NL="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
-  # the oracle runs on this machine's dpps: its NaN payloads are compared on Intel only
+  # the oracle runs on this machine's dpps: its NaN payloads are compared where they come in the usual order
   local DP=""
-  grep -q GenuineIntel /proc/cpuinfo 2> /dev/null || DP=-DDP_NO_PAYLOAD
-  [ -z "$DP" ] || skip "sse3avx/dp_ps256 NaN payloads" "not an Intel CPU"
+  if [ $HAVE_SDE = 1 ] && ! SDE=$SDE CLANG=$CLANG "$HERE/dpps-nan-order.sh" "$WORK"; then DP=-DDP_NO_PAYLOAD
+    skip "sse3avx/dp_ps256 NaN payloads" "this processor returns the NaNs of vdpps in another order"; fi
   group_equiv ops "$HERE/sse3avx_equiv.c" "-mavx -Wall -Wno-unused-function $DP" -hsw \
     "pentium-m-m32|pentium-m|-O2 $NL|-p4" \
     "pentium-m-m32-nat|pentium-m|-O2 $NL|native" \
