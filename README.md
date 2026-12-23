@@ -205,13 +205,13 @@ Limits a new user meets first:
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
 - A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
 
-Trials of 2026-12-21/22 for an Ivy Bridge CPU, on a test server with the current code; the failures partly on an earlier commit:
+Trials of 2026-12-21 to 23 for an Ivy Bridge CPU, on a test server with the current code; the failures partly on an earlier commit:
 
 | Result | Projects |
 |---|---|
-| Built with default options | llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0 |
+| Built with default options | llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0; xxHash 0.8.3 (2026-12-23, with SWARog) |
 | Built with options in the request | zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries) |
-| Failed, ISA scan | zstd 1.5.7 with default options, xxHash 0.8.3 |
+| Failed, ISA scan | zstd 1.5.7 with default options |
 | Failed, other | BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
 
 ---

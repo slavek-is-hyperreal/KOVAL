@@ -180,7 +180,7 @@ The current version of each decision; the date is when it was last changed.
 **Order of work** (2026-12-22). The sections below describe the items; this list is the order.
 
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
-   C and C++ builds for 32-bit x86 (in progress, owner, 2026-12-22);
+   C and C++ builds for 32-bit x86 (done, deployed 2026-12-23);
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
