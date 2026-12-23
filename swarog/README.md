@@ -125,7 +125,7 @@ Limitations:
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see inline assembly; use `scan-asm src`.
-- Tested on LLVM 18, 19 and 23 only; 16, 17 and 20 to 22 are not tested yet (see [docs/llvm-versions.md](docs/llvm-versions.md)).
+- Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [docs/fixes-2026-12.md](docs/fixes-2026-12.md); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
 

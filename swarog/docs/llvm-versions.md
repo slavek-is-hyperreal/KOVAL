@@ -8,8 +8,8 @@ one plugin build per LLVM major (`SWARogLower-llvm<major>.so`). The tests always
 clang, opt, llc and llvm-tblgen of the same LLVM as the plugin (`test/llvm-env.sh`
 refuses a mixed set). Tested: LLVM 18.1.3 (Debian/Ubuntu `llvm-18` packages, shared
 libLLVM), 19.1.7 and 23.1.8 (official release binaries, statically linked tools).
-Other majors (16, 17, 20 to 22) are not tested yet; the guards name the major that
-changed each API, so they are expected to build, but nothing is claimed.
+20, 21 and 22 build (2026-12-23) but are not tested. 16 and 17 do not build: `MCSubtargetInfo` does not list
+the processors and features there.
 
 ## Build
 
@@ -205,6 +205,6 @@ two old-IR checks of `bmi` (pdep/pext AutoUpgrade, removed `rcp28`) and the AES
 sentinel (1).
 
 Not done: the Rust intrinsic matrix (`rust-matrix/`) still defaults to LLVM 18 and was
-not run on 19 or 23 (next roadmap step); 16, 17 and 20 to 22 are untested. GCC 13 at
+not run on 19 or 23 (next roadmap step); 20 to 22 build and are untested; 16 and 17 do not build. GCC 13 at
 `-O2` (CMake `Release`) prints `-Wmaybe-uninitialized` for a few `Imm`/`Rc` locals of
 existing lowerings (all paths set them before use; not changed by the port).
