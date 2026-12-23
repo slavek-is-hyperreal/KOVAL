@@ -81,7 +81,9 @@ def representative(entry):
 
 # An ordinary Linux program, not freestanding: there SWARog Runtime may ask the system (docs/runtime.md).
 # The macro keeps immintrin.h from including mm_malloc.h, which needs a C library.
-HOSTED = ["-D__MM_MALLOC_H" if f == "-ffreestanding" else f for f in common.FRONT]
+# clang reports a sampled immediate outside the documented range as an error only beside other errors in
+# the file, although -w lets it pass alone: without this option such a function would look absent.
+HOSTED = ["-D__MM_MALLOC_H" if f == "-ffreestanding" else f for f in common.FRONT] + ["-Wno-argument-outside-range"]
 
 
 def front_end(clang, opt, work, cat, units, bits):
