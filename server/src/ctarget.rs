@@ -256,7 +256,8 @@ fn verneed_of_the_loader(e: &swarog_doctor::elf::Elf, bytes: &[u8]) -> Result<Op
     const DT_NULL: u64 = 0;
     const DT_STRTAB: u64 = 5;
     const DT_VERNEED: u64 = 0x6fff_fffe;
-    let Some(seg) = e.segments.iter().find(|s| s.typ == PT_DYNAMIC) else { return Ok(None) };
+    // the loader keeps the last one it meets
+    let Some(seg) = e.segments.iter().rev().find(|s| s.typ == PT_DYNAMIC) else { return Ok(None) };
     let word = if e.bitness == 64 { 8 } else { 4 };
     let at = |o: usize| {
         let b = bytes.get(o..o.checked_add(word)?)?;
