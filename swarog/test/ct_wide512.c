@@ -15,3 +15,6 @@ PROBE __m512i swarog_ct_probe_perm2d(__m512i a, __m512i i, __m512i b) { return _
 PROBE __m512 swarog_ct_probe_permil(__m512 a, __m512i i) { return _mm512_permutevar_ps(a, i); }
 PROBE __m512i swarog_ct_probe_compress(__m512i a, __m512i p, unsigned short m) { return _mm512_mask_compress_epi32(p, m, a); }
 PROBE __m512i swarog_ct_probe_expand(__m512i a, __m512i p, unsigned short m) { return _mm512_mask_expand_epi32(p, m, a); }
+PROBE __m512i swarog_ct_probe_compressb(__m512i a, __m512i p, __mmask64 m) { return _mm512_mask_compress_epi8(p, m, a); }
+PROBE __m512i swarog_ct_probe_expandb(__m512i a, __m512i p, __mmask64 m) { return _mm512_mask_expand_epi8(p, m, a); }
+PROBE __m512i swarog_ct_probe_expandw(__m512i a, __m512i p, __mmask32 m) { return _mm512_mask_expand_epi16(p, m, a); }
