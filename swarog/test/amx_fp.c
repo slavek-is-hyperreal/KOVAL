@@ -59,6 +59,14 @@ static uint16_t element(int fp16, int kind, int base) {
   if (e > top - 1) e = top - 1;
   return (uint16_t)(sign | (e << shift) | frac);
 }
+// A negative denormal destination of TDPFP16PS: the manual gives the last addition DAZ, but SDE 10.17 on an Intel
+// host without FMA keeps the denormal there and flushes it to -0 (on an AMD host it gives the manual's +0). So the
+// comparison with SDE does not use them for FP16; amx_hw.c does, on a real processor.
+static void no_negative_denormals(void) {
+  for (int i = 0; i < 256; i++)
+    if (!(Cin[i] & 0x7f800000u) && (Cin[i] & 0x007fffffu))
+      Cin[i] &= 0x7fffffffu;
+}
 static void fill(int fp16, int kind) {
   // BF16 bounds: the biased exponents sum to 128 below and to 380 above
   int sum = kind == 2 ? pick(377, 383) : kind == 7 ? pick(128, 140) : pick(116, 134);
@@ -81,6 +89,8 @@ static void fill(int fp16, int kind) {
     }
     Cin[i] = v;
   }
+  if (fp16)
+    no_negative_denormals();
 }
 
 static uint64_t hash(uint64_t h, const void *p, unsigned n) {
@@ -137,6 +147,7 @@ static uint64_t test_mix(void) {
   for (int i = 0; i < 300; i++) {
     int m = pick(1, 16);
     fill((int)(rnd() & 1) & FP16, 0);
+    no_negative_denormals();
     setup(0, m, m, m);
     load(1, A, 64);
     load(2, B, 64);
@@ -149,6 +160,7 @@ static uint64_t test_mix(void) {
         dpf(what & FP16, 0, 1, 2);
       if (!(rnd() % 4)) {
         fill((int)(rnd() & 1) & FP16, 0);
+        no_negative_denormals();
         load(2, B, 64);
       }
       memset(out, 0, sizeof out);
