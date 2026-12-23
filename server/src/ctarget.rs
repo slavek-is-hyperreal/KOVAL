@@ -263,7 +263,8 @@ fn verneed_of_the_loader(e: &swarog_doctor::elf::Elf, bytes: &[u8]) -> Result<Op
         Some(b.iter().rev().fold(0u64, |v, x| v << 8 | u64::from(*x)))
     };
     let bad = || "a malformed dynamic segment".to_string();
-    let mut o = e.vaddr_to_off(seg.vaddr).ok_or_else(bad)?;
+    // through the program headers only, as the loader maps the file
+    let mut o = e.load_offset(seg.vaddr).ok_or_else(bad)?;
     let (mut table, mut strings) = (None, None);
     loop {
         let (tag, value) = (at(o).ok_or_else(bad)?, at(o + word).ok_or_else(bad)?);
@@ -276,8 +277,17 @@ fn verneed_of_the_loader(e: &swarog_doctor::elf::Elf, bytes: &[u8]) -> Result<Op
         o += 2 * word;
     }
     let Some(table) = table else { return Ok(None) };
-    let off = |v: u64| e.vaddr_to_off(v).ok_or_else(bad);
+    let off = |v: u64| e.load_offset(v).ok_or_else(bad);
     Ok(Some((off(table)?, off(strings.ok_or_else(bad)?)?)))
+}
+
+/// Every loaded section but the notes has lost its contents.
+fn only_debug_information(e: &swarog_doctor::elf::Elf) -> bool {
+    const SHT_NOTE: u32 = 7;
+    const SHT_NOBITS: u32 = 8;
+    const SHF_ALLOC: u64 = 2;
+    let mut loaded = e.sections.iter().filter(|s| s.flags & SHF_ALLOC != 0 && s.typ != SHT_NOTE).peekable();
+    loaded.peek().is_some() && loaded.all(|s| s.typ == SHT_NOBITS)
 }
 
 /// The versions of other libraries an ELF file needs (none for another file).
@@ -287,7 +297,12 @@ pub fn needed_versions(bytes: &[u8]) -> Result<Vec<String>, String> {
     let u16at = |o: usize| bytes.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32at = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let mut out = Vec::new();
-    let mut tables: Vec<(usize, usize)> = verneed_of_the_loader(&e, bytes)?.into_iter().collect();
+    let mut tables: Vec<(usize, usize)> = match verneed_of_the_loader(&e, bytes) {
+        Ok(t) => t.into_iter().collect(),
+        // `objcopy --only-keep-debug` leaves the program headers and takes the contents away: no program.
+        Err(_) if only_debug_information(&e) => return Ok(Vec::new()),
+        Err(m) => return Err(m),
+    };
     for s in e.sections.iter().filter(|s| s.typ == SHT_GNU_VERNEED) {
         let table = (s.off, e.sections.get(s.link as usize).ok_or_else(bad)?.off);
         if !tables.contains(&table) {
@@ -401,6 +416,48 @@ mod tests {
         }
         assert_eq!(n.glibc_required.as_deref(), Some("2.36"));
         assert!(note(t, "f", "GLIBC_ABI_SOMETHING_NEW", &mut n).is_err());
+    }
+
+    /// The loader maps the dynamic segment through the program headers. Section headers that name another file
+    /// offset for it, and another type for the version table, change nothing for the loader.
+    #[test]
+    fn section_headers_cannot_hide_the_versions() {
+        let mut exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let u = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) as usize;
+        let (sh, n) = (u(&exe, 0x28), u16::from_le_bytes([exe[0x3c], exe[0x3d]]) as usize);
+        // room for an empty dynamic section: zero bytes at the end of the file
+        let zeros = exe.len();
+        for i in 0..n {
+            let h = sh + 64 * i;
+            match u32::from_le_bytes(exe[h + 4..h + 8].try_into().unwrap()) {
+                6 => exe[h + 24..h + 32].copy_from_slice(&(zeros as u64).to_le_bytes()),
+                SHT_GNU_VERNEED => exe[h + 4..h + 8].copy_from_slice(&1u32.to_le_bytes()),
+                _ => {}
+            }
+        }
+        exe.extend([0u8; 4096]);
+        let out = std::env::temp_dir().join(format!("koval_versions_{}", std::process::id()));
+        std::fs::write(&out, &exe).unwrap();
+        std::fs::set_permissions(&out, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let run = std::process::Command::new(&out).args(["--list", "no-such-test"]).output().unwrap();
+        std::fs::remove_file(&out).ok();
+        assert!(run.status.success(), "the changed program must still start");
+        assert!(!needed_versions(&exe).is_ok_and(|v| v.is_empty()), "a running program seems to need no version");
+    }
+
+    /// Separate debug information (`objcopy --only-keep-debug`) keeps the program headers, not the contents:
+    /// it is no program and needs no version.
+    #[test]
+    fn debug_files_are_no_programs() {
+        let out = std::env::temp_dir().join(format!("koval_debug_{}", std::process::id()));
+        let done = std::process::Command::new("objcopy").arg("--only-keep-debug").arg(std::env::current_exe().unwrap()).arg(&out).status();
+        if !done.is_ok_and(|s| s.success()) {
+            eprintln!("skipped: no objcopy");
+            return;
+        }
+        let bytes = std::fs::read(&out).unwrap();
+        std::fs::remove_file(&out).ok();
+        assert_eq!(needed_versions(&bytes).unwrap(), Vec::<String>::new());
     }
 
     /// The test program itself is 64-bit and needs glibc versions.
