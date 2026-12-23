@@ -37,7 +37,7 @@ class Keycloak:
         host = urllib.parse.urlsplit(url).hostname
         if not url.startswith("https://") and host not in ("127.0.0.1", "localhost", "::1"):
             raise Stop(say("KC_URL must be https or this machine", "KC_URL musi być https albo wskazywać ten komputer"))
-        self.url, self.token = url.rstrip("/"), None
+        self.url, self.token, self.who = url.rstrip("/"), None, None
 
     def call(self, method, path, body=None, form=None):
         data, headers = None, {}
@@ -53,6 +53,7 @@ class Keycloak:
         return json.loads(text) if text else None
 
     def login(self, user, password):
+        self.token, self.who = None, (user, password)
         try:
             self.token = self.call("POST", "/realms/master/protocol/openid-connect/token", form={
                 "grant_type": "password", "client_id": "admin-cli", "username": user, "password": password})["access_token"]
@@ -61,7 +62,15 @@ class Keycloak:
                            "Keycloak nie przyjmuje hasła z keycloak.env (czy było zmieniane?)"))
 
     def admin(self, method, path, body=None):
-        return self.call(method, "/admin/realms/" + REALM + path, body)
+        """The token lives for a minute and a person types longer than that: on 401 log in again, once."""
+        path = "/admin/realms/" + REALM + path
+        try:
+            return self.call(method, path, body)
+        except urllib.error.HTTPError as e:
+            if e.code != 401 or not self.who:
+                raise
+        self.login(*self.who)
+        return self.call(method, path, body)
 
 
 FLOW, ADMIN_STEP = "koval browser", "koval administrators: second factor"

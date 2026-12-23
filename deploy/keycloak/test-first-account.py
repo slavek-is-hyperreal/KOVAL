@@ -16,8 +16,9 @@ def check(name, ok, detail=""):
     print("%-66s %s %s" % (name, "PASS" if ok else "FAIL", "" if ok else str(detail)[:300]))
 
 
-def script(answers):
-    """Runs the script on a terminal, gives one answer per question; returns the screen and the exit code."""
+def script(answers, slow=0):
+    """Runs the script on a terminal, gives one answer per question; returns the screen and the exit code.
+    slow: seconds before the first answer, as a person who thinks."""
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["LC_ALL"] = "C.UTF-8"
@@ -35,6 +36,8 @@ def script(answers):
         screen += data
         if answers and re.search(r"(: |\] )$", screen[last:]):
             last = len(screen)
+            time.sleep(slow)
+            slow = 0
             os.write(fd, (answers.pop(0) + "\n").encode())
     return screen, os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
 
@@ -89,7 +92,7 @@ def token(code):
 
 
 mail = "first%d@example.org" % time.time()
-screen, rc = script(["not an address", mail, "Anna", "Nowak", "short", PASSWORD, "something else", PASSWORD, PASSWORD])
+screen, rc = script(["not an address", mail, "Anna", "Nowak", "short", PASSWORD, "something else", PASSWORD, PASSWORD], slow=75)
 check("the script creates an administrator", rc == 0 and "Done." in screen, screen)
 check("a bad address, a short and a mistyped password are asked again", all(x in screen for x in ("does not look", "too short", "different")), screen)
 check("the password is not on the screen", PASSWORD not in screen)
