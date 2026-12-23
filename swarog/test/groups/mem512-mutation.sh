@@ -15,9 +15,10 @@ m5_run() { # cpu binary out: a CPU above this processor runs under SDE
     *) "./$2" > "$3" ;;
   esac
 }
-m5_mutate() { # number name oracle-defines cpu description "line prefixes that must differ"
+m5_mutate() { # number name defines (-DONLY_*: both builds; others: the oracle only) cpu description "line prefixes that must differ"
   local n=$1 name=mem512_$2 def=$3 cpu=$4
   local flags="-mavx512f -mavx512vl -mavx512dq"
+  case $def in -DONLY_*) flags="$flags $def" ;; esac
   echo "== mutation $n: $5"
   if ! { grep -qw avx512dq /proc/cpuinfo || { [ -n "${SDE:-}" ] && [ -x "${SDE:-}" ]; }; }; then echo "SKIP (no AVX-512 and SDE unset)"; return; fi
   if ! { $CLANG -O2 $flags $def "$HERE/$name.c" -o "m$n.oracle" && m5_oracle "m$n.oracle" "m$n.oracle.out" &&
