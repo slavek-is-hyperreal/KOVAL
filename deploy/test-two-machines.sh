@@ -228,8 +228,8 @@ The login page opens by itself in a separate browser window. Have the phone with
   $SERVER_IP:8090   żeby widziała go druga maszyna.
 Strona logowania otworzy się sama w osobnym oknie przeglądarki. Przygotuj telefon z aplikacją do kodów."
     remote="export LANG=C.UTF-8 LC_MESSAGES=$([ $PL = 1 ] && echo pl_PL.UTF-8 || echo C.UTF-8) PATH=\$HOME/.local/bin:\$PATH; KOVAL/deploy/setup.sh --answers answers; echo; echo '$(
-        say "You are inside machine 1. Try:  koval build https://github.com/lz4/lz4 --output result    or  koval --help.  The wizard again:  KOVAL/deploy/setup.sh --answers answers.  Go on to machine 2:  exit" \
-            "Jesteś w maszynie 1. Spróbuj:  koval build https://github.com/lz4/lz4 --output wynik    albo  koval --help.  Kreator jeszcze raz:  KOVAL/deploy/setup.sh --answers answers.  Dalej, do maszyny 2:  exit")'; exec bash"
+        say "You are inside machine 1. Try:  koval build https://github.com/lz4/lz4 --output result  (the programs are in result/*.tar.gz),  koval --help,  koval job list.  The wizard again:  KOVAL/deploy/setup.sh --answers answers.  Go on to machine 2:  exit" \
+            "Jesteś w maszynie 1. Spróbuj:  koval build https://github.com/lz4/lz4 --output wynik  (programy są w wynik/*.tar.gz),  koval --help,  koval job list.  Kreator jeszcze raz:  KOVAL/deploy/setup.sh --answers answers.  Dalej, do maszyny 2:  exit")'; exec bash"
     printf -v cmd '%q ' ssh "${SSH[@]}" -t -p $PORT1 developer@127.0.0.1 "$remote"
     script -q -f -e -c "$cmd" "$D/screen" || true
 else
