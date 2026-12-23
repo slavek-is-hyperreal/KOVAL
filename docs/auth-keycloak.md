@@ -246,6 +246,22 @@ Decided (see [roadmap.md](roadmap.md)): Keycloak runs next to Koval, starts and
 stops with it and is reachable only locally; classical token signatures are
 accepted until Keycloak ships ML-DSA, on P-384 with fast rotation.
 
+## The login pages (theme `koval`)
+
+`deploy/keycloak/themes/koval/` gives Keycloak's login pages KOVAL's mark, colours and words, in English and Polish,
+light and dark. It extends Keycloak's own `keycloak.v2` theme and copies no template: colours come from
+`docs/brand/tokens.json` (`docs/brand/build.py` writes `css/koval-tokens.css`), the rest is one CSS file, the messages,
+and a small script that connects labels and errors with their fields for screen readers.
+
+- `compose.yaml` mounts it, `install.sh` copies it, and `realm-koval.json` selects it for a **new** realm.
+- An **existing** realm gets it from `use_koval_theme(kc)` in `deploy/keycloak/theme.py`: it checks that Keycloak has the
+  theme, adds English and Polish to the realm's languages, and can run repeatedly. A Keycloak that was running before
+  the update must be restarted first (`systemctl restart koval-keycloak`), so that it gets the new mount.
+- To go back, set the realm's login theme to `keycloak.v2` in the admin console.
+- After an update of Keycloak, look at every page again: the CSS relies on the class names of its templates.
+- The messages for a locked account must stay equal to those for a wrong password or code; a different text would tell a
+  stranger that the account exists.
+
 ## Deployment (repo vs. installation)
 
 - Repository (`deploy/keycloak/`): definitions only, no secrets: `compose.yaml`
