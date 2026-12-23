@@ -59,9 +59,9 @@ static uint16_t element(int fp16, int kind, int base) {
   if (e > top - 1) e = top - 1;
   return (uint16_t)(sign | (e << shift) | frac);
 }
-// A negative denormal destination of TDPFP16PS: the manual gives the last addition DAZ, but SDE 10.17 on an Intel
-// host without FMA keeps the denormal there and flushes it to -0 (on an AMD host it gives the manual's +0). So the
-// comparison with SDE does not use them for FP16; amx_hw.c does, on a real processor.
+// A negative denormal destination of TDPFP16PS or a complex product: the manual gives the last addition DAZ, but
+// SDE 10.17 on an Intel host without FMA keeps the denormal there and flushes it to -0 (for TDPBF16PS it treats it
+// as zero). So the comparison with SDE does not use them for these; amx_hw.c does for FP16, on a real processor.
 static void no_negative_denormals(void) {
   for (int i = 0; i < 256; i++)
     if (!(Cin[i] & 0x7f800000u) && (Cin[i] & 0x007fffffu))

@@ -232,7 +232,9 @@ static cl::opt<int> OptDbgAmxMut(
              "vpdpbusds, 177 zero skipping looks at half a dword, 178 BF16 fast path from "
              "exponent sum 120, 179 NaN of b before a, 180 MXCSR not restored, 181 no column mask, 182 a float "
              "product takes any split form, 183 no NaN order in the last two additions, 184 the accumulation order "
-             "of VDPBF16PS, 185 MXCSR not set. Not mutations, for measurements: 1000 never "
+             "of VDPBF16PS, 185 MXCSR not set, 186 the real part adds its second term, 187 "
+             "the imaginary part pairs the halves as the real one, 190 ties of float to BF16 away from even, 191 "
+             "the high form written into the low half, 192 int to float under the caller's rounding. Not mutations, for measurements: 1000 never "
              "skip zeros, 1001 always, 1002 no VNNI kernel"),
     cl::init(0));
 static cl::opt<bool> OptDbgAmxEmit(

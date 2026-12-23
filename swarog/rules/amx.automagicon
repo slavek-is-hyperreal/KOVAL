@@ -1,7 +1,7 @@
 {
   "format": "automagicon",
   "version": 0,
-  "description": "AMX tile instructions in software (SWARog Runtime, stage R6, docs/stage6-amx.md): tile state, loads, stores and the INT8, BF16 and FP16 products; the other forms are not written yet.",
+  "description": "AMX tile instructions in software (SWARog Runtime, stage R6, docs/stage6-amx.md): tile state, loads, stores and the INT8, BF16, FP16 and complex products, the row forms and the MOVRS loads; the FP8 products are not written yet.",
   "rules": [
     {"id": "amx.ldtilecfg", "layer": "ir", "match": {"exact": ["llvm.x86.ldtilecfg"]}, "requires": "amx-tile", "action": "lower", "replace": {"function": "lowerAmxState", "args": {"op": "ldtilecfg"}}, "oracle": ["amx/tiles"]},
     {"id": "amx.sttilecfg", "layer": "ir", "match": {"exact": ["llvm.x86.sttilecfg"]}, "requires": "amx-tile", "action": "lower", "replace": {"function": "lowerAmxState", "args": {"op": "sttilecfg"}}, "oracle": ["amx/tiles"]},
@@ -19,15 +19,18 @@
     {"id": "amx.tdpfp16ps", "layer": "ir", "match": {"exact": ["llvm.x86.tdpfp16ps"]}, "requires": "amx-fp16", "action": "lower", "replace": {"function": "lowerAmxDpFloat", "args": {"type": "fp16"}}, "oracle": ["amx/fp"]},
     {"id": "amx.values-bf16", "layer": "ir", "match": {"exact": ["llvm.x86.tdpbf16ps.internal"]}, "requires": "amx-bf16", "action": "lower", "replace": {"function": "lowerAmxValue"}, "oracle": ["amx/fp"]},
     {"id": "amx.values-fp16", "layer": "ir", "match": {"exact": ["llvm.x86.tdpfp16ps.internal"]}, "requires": "amx-fp16", "action": "lower", "replace": {"function": "lowerAmxValue"}, "oracle": ["amx/fp"]},
-    { "id": "amx-avx512", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.tcvtrow", "llvm.x86.tilemovrow"] }, "llvm": { "min": 23 },
-      "requires": "amx-avx512+avx10.2", "action": "error",
-      "reason": "AMX tiles in software: this form is not written yet",
-      "note": "Feature specs of the AMX families new in LLVM 23 were checked against llc 23: it selects with the spec and fails without any one part (docs/llvm-versions.md)." },
-    { "id": "tileloaddrs", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.tileloaddrs"] }, "llvm": { "min": 23 },
-      "requires": "amx-movrs", "action": "error",
-      "reason": "AMX tiles in software: this form is not written yet" },
+    {"id": "amx.tcmmrlfp16ps", "layer": "ir", "match": {"exact": ["llvm.x86.tcmmrlfp16ps"]}, "requires": "amx-complex", "action": "lower", "replace": {"function": "lowerAmxDpFloat", "args": {"type": "cmmrl"}}, "oracle": ["amx/complex"]},
+    {"id": "amx.tcmmimfp16ps", "layer": "ir", "match": {"exact": ["llvm.x86.tcmmimfp16ps"]}, "requires": "amx-complex", "action": "lower", "replace": {"function": "lowerAmxDpFloat", "args": {"type": "cmmim"}}, "oracle": ["amx/complex"]},
+    {"id": "amx.values-complex", "layer": "ir", "match": {"exact": ["llvm.x86.tcmmrlfp16ps.internal", "llvm.x86.tcmmimfp16ps.internal"]}, "requires": "amx-complex", "action": "lower", "replace": {"function": "lowerAmxValue"}, "oracle": ["amx/complex"]},
+    {"id": "amx.tilemovrow", "layer": "ir", "match": {"exact": ["llvm.x86.tilemovrow", "llvm.x86.tilemovrowi"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "move"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.tcvtrowd2ps", "layer": "ir", "match": {"exact": ["llvm.x86.tcvtrowd2ps", "llvm.x86.tcvtrowd2psi"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "d2ps"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.tcvtrowps2bf16h", "layer": "ir", "match": {"exact": ["llvm.x86.tcvtrowps2bf16h", "llvm.x86.tcvtrowps2bf16hi"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "bf16h"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.tcvtrowps2bf16l", "layer": "ir", "match": {"exact": ["llvm.x86.tcvtrowps2bf16l", "llvm.x86.tcvtrowps2bf16li"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "bf16l"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.tcvtrowps2phh", "layer": "ir", "match": {"exact": ["llvm.x86.tcvtrowps2phh", "llvm.x86.tcvtrowps2phhi"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "phh"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.tcvtrowps2phl", "layer": "ir", "match": {"exact": ["llvm.x86.tcvtrowps2phl", "llvm.x86.tcvtrowps2phli"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxRow", "args": {"op": "phl"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.values-rows", "layer": "ir", "match": {"exact": ["llvm.x86.tilemovrow.internal", "llvm.x86.tcvtrowd2ps.internal", "llvm.x86.tcvtrowps2bf16h.internal", "llvm.x86.tcvtrowps2bf16l.internal", "llvm.x86.tcvtrowps2phh.internal", "llvm.x86.tcvtrowps2phl.internal"]}, "llvm": {"min": 23}, "requires": "amx-avx512+avx10.2", "action": "lower", "replace": {"function": "lowerAmxValue"}, "oracle": ["amx/rows"]},
+    {"id": "amx.tileloaddrs", "layer": "ir", "match": {"exact": ["llvm.x86.tileloaddrs64", "llvm.x86.tileloaddrst164"]}, "llvm": {"min": 23}, "requires": "amx-movrs", "action": "lower", "replace": {"function": "lowerAmxState", "args": {"op": "tileloadd"}}, "oracle": ["amx/rows"]},
+    {"id": "amx.values-movrs", "layer": "ir", "match": {"exact": ["llvm.x86.tileloaddrs64.internal", "llvm.x86.tileloaddrst164.internal"]}, "llvm": {"min": 23}, "requires": "amx-movrs", "action": "lower", "replace": {"function": "lowerAmxValue"}, "oracle": ["amx/rows"]},
     { "id": "amx-fp8", "layer": "ir",
       "match": { "prefix": ["llvm.x86.tdpbf8ps", "llvm.x86.tdpbhf8ps", "llvm.x86.tdphbf8ps", "llvm.x86.tdphf8ps"] }, "llvm": { "min": 23 },
       "requires": "amx-fp8", "action": "error",
@@ -35,10 +38,6 @@
     { "id": "ldtilecfg-internal", "layer": "ir",
       "match": { "exact": ["llvm.x86.ldtilecfg.internal"] },
       "requires": "amx-tile", "action": "error",
-      "reason": "compiler-internal intrinsic of the tile configuration; no program emits it" },
-    { "id": "tcmm", "layer": "ir",
-      "match": { "prefix": ["llvm.x86.tcmm"] },
-      "requires": "amx-complex", "action": "error",
-      "reason": "AMX tiles in software: this form is not written yet" }
+      "reason": "compiler-internal intrinsic of the tile configuration; no program emits it" }
   ]
 }

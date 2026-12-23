@@ -87,6 +87,34 @@ if [ -n "${SDE:-}" ]; then
   expect_fp 184 fp "" 'tdpbf16ps' "the accumulation order of VDPBF16PS"
   expect_fp 185 fp "" 'tdpbf16ps|mxcsr' "the caller's MXCSR rounds the products"
 
+  echo "== complex products"
+  $CLANG -O2 $AMXFP -mamx-complex -I"$HERE" "$HERE/amx_cx.c" -o amx.cx.oracle && "$SDE" -gnr -- ./amx.cx.oracle > amx.cx.expect 2> /dev/null
+  amx_cx_run() {
+    amx_mutant $1 -O2 -mamx-bf16 -mamx-fp16 -mamx-complex "$HERE/amx_cx.c" -o amx.cx 2> amx.err || return 2
+    { ./amx.cx > amx.cx.out; } 2> /dev/null
+    DIFFS=$(diff amx.cx.expect amx.cx.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s amx.cx.expect ] && cmp -s amx.cx.expect amx.cx.out
+  }
+  if amx_cx_run 0; then echo "amx control: the complex products equal the oracle (ok)"; else echo "amx control FAILED (complex): $DIFFS"; fail=1; fi
+  for n in 186 187; do
+    echo "== mutation $n: a wrong term of a complex part"
+    if amx_cx_run $n; then echo "MUTATION NOT DETECTED"; fail=1; else echo "detected: differing tests: $DIFFS"; fi
+  done
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    ROWFE="$AMXFE -mamx-movrs -mamx-avx512 -mavx10.2 -mavx512f"
+    $CLANG -O2 $ROWFE -I"$HERE" "$HERE/amx_rows.c" -o amx.rows.oracle && "$SDE" -dmr -- ./amx.rows.oracle > amx.rows.expect 2> /dev/null
+    amx_rows_run() {
+      amx_mutant $1 -O2 -mamx-movrs -mamx-avx512 -mavx10.2 -mavx512f "$HERE/amx_rows.c" -o amx.rows 2> amx.err || return 2
+      { ./amx.rows > amx.rows.out; } 2> /dev/null
+      [ -s amx.rows.expect ] && cmp -s amx.rows.expect amx.rows.out
+    }
+    if amx_rows_run 0; then echo "amx control: the row forms equal the oracle (ok)"; else echo "amx control FAILED (rows)"; fail=1; fi
+    for n in 190 191 192; do
+      echo "== mutation $n: a wrong row conversion"
+      if amx_rows_run $n; then echo "MUTATION NOT DETECTED"; fail=1; else echo detected; fi
+    done
+  else echo "== mutations 190-192 SKIPPED (the row forms need LLVM 23)"; fi
+
   echo "== mutation 162: a load drops the split form only after the copy (fault in the middle)"
   amx_state() { amx_mutant $1 -O2 "$HERE/amx_state.c" -o amx.state 2> amx.err || return 2; { ./amx.state > amx.state.out 2>&1; } 2> /dev/null; grep -c ' ok$' amx.state.out; }
   [ "$(amx_state 0)" = 4 ] && echo "control: 4 checks ok" || { echo "control FAILED"; fail=1; }
@@ -108,4 +136,4 @@ if [ -n "${SDE:-}" ]; then
     for k in 0 2 3 5 7 9 11; do { ./amx.fault $k > /dev/null 2>&1; echo "$k $?" >> amx.fault.got; } 2> /dev/null; done; grep -c ' 139$' amx.fault.got; }
   [ "$(amx_fault 0)" = 7 ] && echo "control: 7 of 7 configurations raise #GP (ok)" || { echo "control FAILED"; fail=1; }
   if [ "$(amx_fault 168)" = 0 ]; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
-else echo "== mutations 160-185 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi
+else echo "== mutations 160-192 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi

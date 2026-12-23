@@ -614,11 +614,16 @@ Function *amxSplitFloatFn(Module &M, const TargetInfo &T, bool FP16) {
 
 // kernel(c, a, split of b, rows of c, dwords per row of a, columns): the arithmetic alone. It must run under the
 // MXCSR set by the caller, so it is never inlined into the function that sets it.
-Function *amxFloatKernel(Module &M, const TargetInfo &T, bool FP16, bool Exact) {
+// Form: 0 BF16, 1 FP16, 2 and 3 the real and imaginary part of the complex FP16 product (tcmmrlfp16ps,
+// tcmmimfp16ps: elements are (real, imaginary) pairs; the two sums are the two terms of the part).
+constexpr const char *AmxFormName[] = {"bf16", "fp16", "cmmrl", "cmmim"};
+
+Function *amxFloatKernel(Module &M, const TargetInfo &T, int Form, bool Exact) {
+  bool FP16 = Form != 0;
   LLVMContext &C = M.getContext();
   Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, Twine(FP16 ? "fp16" : "bf16") + (Exact ? ".exact" : ".fast"),
+  Function *F = amxFunction(M, T, Twine(AmxFormName[Form]) + (Exact ? ".exact" : ".fast"),
                             {Ptr, Ptr, Ptr, I32, I32, I32}, New);
   if (!New)
     return F;
@@ -628,11 +633,14 @@ Function *amxFloatKernel(Module &M, const TargetInfo &T, bool FP16, bool Exact) 
   Type *Flt = vty(B.getFloatTy(), Lanes), *Dbl = vty(B.getDoubleTy(), Lanes);
   Value *Cp = F->getArg(0), *Ap = F->getArg(1), *Bs = F->getArg(2), *Rows = F->getArg(3), *K = F->getArg(4),
         *Cols = F->getArg(5);
-  // one step of a running sum: Sum + X * Y
-  auto Step = [&](Value *X, Value *Y, Value *Sum) -> Value * {
-    if (!Exact)
-      return B.CreateFAdd(Sum, B.CreateFMul(X, Y));
-    Value *V = B.CreateFAdd(B.CreateFMul(B.CreateFPExt(X, Dbl), B.CreateFPExt(Y, Dbl)), B.CreateFPExt(Sum, Dbl));
+  // one step of a running sum: Sum + X * Y, or Sum - X * Y with Minus (a NaN keeps its own sign either way)
+  auto Step = [&](Value *X, Value *Y, Value *Sum, bool Minus = false) -> Value * {
+    if (!Exact) {
+      Value *P = B.CreateFMul(X, Y);
+      return Minus ? B.CreateFSub(Sum, P) : B.CreateFAdd(Sum, P);
+    }
+    Value *P = B.CreateFMul(B.CreateFPExt(X, Dbl), B.CreateFPExt(Y, Dbl));
+    Value *V = Minus ? B.CreateFSub(B.CreateFPExt(Sum, Dbl), P) : B.CreateFAdd(P, B.CreateFPExt(Sum, Dbl));
     Value *R = B.CreateFPTrunc(V, Flt);
     Value *First = amxMut(179) ? Y : X, *Second = amxMut(179) ? X : Y;
     return amxFirstNaN(B, First, amxFirstNaN(B, Second, amxFirstNaN(B, Sum, R)));
@@ -656,8 +664,10 @@ Function *amxFloatKernel(Module &M, const TargetInfo &T, bool FP16, bool Exact) 
         if (OneSum) {
           V[N] = Step(Ae, Be, Step(Ao, Bo, V[N]));
         } else {
-          V[N] = Step(Ae, Be, V[N]);
-          V[Chunks + N] = Step(Ao, Bo, V[Chunks + N]);
+          // imaginary part: a.re * b.im, then a.im * b.re; real part: a.re * b.re, then minus a.im * b.im
+          bool Cross = Form == 3 && !amxMut(187);
+          V[N] = Step(Ae, Cross ? Bo : Be, V[N]);
+          V[Chunks + N] = Step(Ao, Cross ? Be : Bo, V[Chunks + N], Form == 2 && !amxMut(186));
         }
       }
     });
@@ -701,8 +711,9 @@ std::pair<Value *, Value *> amxExponents(IRBuilder<> &B, Value *Data, Value *Row
 // c += a * b in binary floating point: A is the first operand's tile, Split the split form of the second.
 // Sets MXCSR (round to nearest, FTZ, DAZ, everything masked), chooses the arithmetic and puts MXCSR back, which
 // also drops the flags the arithmetic raised.
-void amxFloatMultiply(IRBuilder<> &B, Module &M, const TargetInfo &T, bool FP16, Value *Cp, Value *Ap, Value *Raw,
+void amxFloatMultiply(IRBuilder<> &B, Module &M, const TargetInfo &T, int Form, Value *Cp, Value *Ap, Value *Raw,
                       Value *Split, Value *Rows, Value *K, Value *Cols) {
+  bool FP16 = Form != 0;
   LLVMContext &C = M.getContext();
   Function *F = B.GetInsertBlock()->getParent();
   IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
@@ -727,7 +738,7 @@ void amxFloatMultiply(IRBuilder<> &B, Module &M, const TargetInfo &T, bool FP16,
   B.CreateCondBr(Fast, Quick, Slow);
   for (bool Exact : {false, true}) {
     B.SetInsertPoint(Exact ? Slow : Quick);
-    B.CreateCall(amxFloatKernel(M, T, FP16, Exact), {Cp, Ap, Split, Rows, K, Cols});
+    B.CreateCall(amxFloatKernel(M, T, Form, Exact), {Cp, Ap, Split, Rows, K, Cols});
     B.CreateBr(End);
   }
   B.SetInsertPoint(End);
@@ -750,12 +761,15 @@ std::array<Value *, 3> amxCheckProduct(IRBuilder<> &B, Value *S, Value *D, Value
   return {Rd, Rb, Cd};
 }
 
-// TDPBF16PS and TDPFP16PS on the tile state: (destination, first, second).
-Function *amxDpFloat(Module &M, const TargetInfo &T, bool FP16) {
+// The floating-point products on the tile state: (destination, first, second).
+constexpr const char *AmxFloatOp[] = {"tdpbf16ps", "tdpfp16ps", "tcmmrlfp16ps", "tcmmimfp16ps"};
+
+Function *amxDpFloat(Module &M, const TargetInfo &T, int Form) {
+  bool FP16 = Form != 0;
   LLVMContext &C = M.getContext();
   Type *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, FP16 ? "tdpfp16ps" : "tdpbf16ps", {I32, I32, I32}, New);
+  Function *F = amxFunction(M, T, AmxFloatOp[Form], {I32, I32, I32}, New);
   if (!New)
     return F;
   IRBuilder<> B(&F->getEntryBlock());
@@ -775,7 +789,7 @@ Function *amxDpFloat(Module &M, const TargetInfo &T, bool FP16) {
     amxFence(B);
     B.CreateAlignedStore(B.getInt8(Want), KindPtr, Align(1), true);
   });
-  amxFloatMultiply(B, M, T, FP16, amxTileAt(B, S, D), amxTileAt(B, S, A), amxTileAt(B, S, Bt), Sp, Rd, Rb,
+  amxFloatMultiply(B, M, T, Form, amxTileAt(B, S, D), amxTileAt(B, S, A), amxTileAt(B, S, Bt), Sp, Rd, Rb,
                    B.CreateLShr(Cd, 2));
   amxSetStartRow(B, S);
   B.CreateRetVoid();
@@ -783,11 +797,12 @@ Function *amxDpFloat(Module &M, const TargetInfo &T, bool FP16) {
 }
 
 // The same on values: (result = a copy of c, a, b, rows, colsb of c, colsb of a).
-Function *amxDpFloatValue(Module &M, const TargetInfo &T, bool FP16) {
+Function *amxDpFloatValue(Module &M, const TargetInfo &T, int Form) {
+  bool FP16 = Form != 0;
   LLVMContext &C = M.getContext();
   Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, FP16 ? "value.tdpfp16ps" : "value.tdpbf16ps", {Ptr, Ptr, Ptr, I32, I32, I32}, New);
+  Function *F = amxFunction(M, T, Twine("value.") + AmxFloatOp[Form], {Ptr, Ptr, Ptr, I32, I32, I32}, New);
   if (!New)
     return F;
   IRBuilder<> B(&F->getEntryBlock());
@@ -799,7 +814,7 @@ Function *amxDpFloatValue(Module &M, const TargetInfo &T, bool FP16) {
   amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(ColsbA, B.getInt32(3)), B.getInt32(0)));
   Value *K = B.CreateLShr(ColsbA, 2);
   B.CreateCall(amxSplitFloatFn(M, T, FP16), {Sp, F->getArg(2), K});
-  amxFloatMultiply(B, M, T, FP16, F->getArg(0), F->getArg(1), F->getArg(2), Sp, Rows, K, B.CreateLShr(Colsb, 2));
+  amxFloatMultiply(B, M, T, Form, F->getArg(0), F->getArg(1), F->getArg(2), Sp, Rows, K, B.CreateLShr(Colsb, 2));
   B.CreateRetVoid();
   return F;
 }
@@ -904,6 +919,161 @@ Function *amxDpValue(Module &M, const TargetInfo &T, bool ASigned, bool BSigned)
   return F;
 }
 
+// ---- TILEMOVROW and TCVTROW* (AMX-AVX512, LLVM 23) ---------------------------------------------
+// One row of a tile as a 512-bit value, converted. A row index of rows or more is #GP (so are bits 16..31, which
+// select a further 64 bytes of a row that has none). The conversions round to nearest even whatever MXCSR says
+// and raise no flag; float to BF16 takes denormals as zero.
+enum class AmxRow { Move, D2Ps, Bf16High, Bf16Low, PhHigh, PhLow };
+
+// out[0..15] = the row, converted. Inside: which dwords are within colsb.
+Function *amxRowConvert(Module &M, const TargetInfo &T, AmxRow Op) {
+  static const char *const Name[] = {"row.move", "row.d2ps", "row.ps2bf16h", "row.ps2bf16l", "row.ps2phh", "row.ps2phl"};
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Name[(int)Op], {Ptr, Ptr, I32}, New);
+  if (!New)
+    return F;
+  F->addFnAttr(Attribute::NoInline); // d2ps runs under the MXCSR its caller sets
+  IRBuilder<> B(&F->getEntryBlock());
+  Type *Vec = vty(I32, 16), *Flt = vty(B.getFloatTy(), 16);
+  auto K = [&](uint32_t V) { return ConstantInt::get(Vec, V); };
+  Value *Out = F->getArg(0), *V = B.CreateAlignedLoad(Vec, F->getArg(1), Align(64));
+  SmallVector<Constant *, 16> Index;
+  for (unsigned L = 0; L < 16; ++L)
+    Index.push_back(B.getInt32(L));
+  V = B.CreateSelect(B.CreateICmpULT(ConstantVector::get(Index), B.CreateVectorSplat(16, F->getArg(2))), V, K(0));
+  Value *R = V;
+  if (Op == AmxRow::D2Ps) {
+    R = B.CreateBitCast(B.CreateSIToFP(V, Flt), Vec);
+  } else if (Op == AmxRow::Bf16High || Op == AmxRow::Bf16Low) {
+    Value *Nan = B.CreateICmpUGT(B.CreateAnd(V, K(0x7fffffff)), K(0x7f800000));
+    Value *Den = B.CreateICmpEQ(B.CreateAnd(V, K(0x7f800000)), K(0));
+    Value *Odd = B.CreateAnd(B.CreateLShr(V, K(16)), K(1));
+    Value *Up = amxMut(190) ? static_cast<Value *>(K(0x8000)) : B.CreateAdd(K(0x7fff), Odd);
+    R = B.CreateLShr(B.CreateAdd(V, Up), K(16));
+    R = B.CreateSelect(Nan, B.CreateOr(B.CreateLShr(V, K(16)), K(0x40)), R);
+    R = B.CreateSelect(Den, B.CreateAnd(B.CreateLShr(V, K(16)), K(0x8000)), R);
+  } else if (Op == AmxRow::PhHigh || Op == AmxRow::PhLow) {
+    Value *Sign = B.CreateAnd(B.CreateLShr(V, K(16)), K(0x8000)), *A = B.CreateAnd(V, K(0x7fffffff));
+    Value *E = B.CreateLShr(A, K(23));
+    Value *Normal = B.CreateLShr(
+        B.CreateAdd(B.CreateSub(A, K(0x38000000)), B.CreateAdd(K(0xfff), B.CreateAnd(B.CreateLShr(A, K(13)), K(1)))), K(13));
+    // a half denormal: the value in units of 2^-24, ties to even
+    Value *Mant = B.CreateOr(B.CreateAnd(A, K(0x7fffff)), K(0x800000));
+    Value *Ok = B.CreateAnd(B.CreateICmpUGE(E, K(102)), B.CreateICmpULE(E, K(112)));
+    Value *Sh = B.CreateSelect(Ok, B.CreateSub(K(126), E), K(24));
+    Value *Half = B.CreateSub(B.CreateShl(K(1), B.CreateSub(Sh, K(1))), K(1));
+    Value *Tie = B.CreateAnd(B.CreateLShr(Mant, Sh), K(1));
+    Value *Tiny = B.CreateLShr(B.CreateAdd(Mant, B.CreateAdd(Half, Tie)), Sh);
+    Tiny = B.CreateSelect(B.CreateICmpULT(E, K(102)), K(0), Tiny);
+    R = B.CreateSelect(B.CreateICmpULT(A, K(0x38800000)), Tiny, Normal);
+    R = B.CreateSelect(B.CreateICmpUGE(A, K(0x477ff000)), K(0x7c00), R);
+    Value *Payload = B.CreateOr(K(0x7e00), B.CreateAnd(B.CreateLShr(A, K(13)), K(0x3ff)));
+    R = B.CreateSelect(B.CreateICmpUGT(A, K(0x7f800000)), Payload, R);
+    R = B.CreateOr(R, Sign);
+  }
+  if (Op == AmxRow::Bf16High || Op == AmxRow::PhHigh)
+    R = B.CreateShl(R, K(amxMut(191) ? 0 : 16));
+  B.CreateAlignedStore(R, Out, Align(64));
+  B.CreateRetVoid();
+  return F;
+}
+
+// #GP, as ldtilecfg raises it
+void amxGpIf(IRBuilder<> &B, Value *Cond) {
+  amxIf(B, Cond, [&] {
+    Function *F = B.GetInsertBlock()->getParent();
+    BasicBlock *Halt = BasicBlock::Create(B.getContext(), "gp", F);
+    B.CreateBr(Halt);
+    B.SetInsertPoint(Halt);
+    B.CreateCall(InlineAsm::get(FunctionType::get(B.getVoidTy(), false), "hlt", "~{dirflag},~{fpsr},~{flags}", true));
+    B.CreateBr(Halt);
+  });
+}
+
+// Converts the row at Data (64 bytes a row) into Out, under MXCSR 0x1f80 where the conversion reads it.
+void amxRowInto(IRBuilder<> &B, Module &M, const TargetInfo &T, AmxRow Op, Value *Out, Value *Data, Value *Row, Value *Colsb) {
+  Value *At = amxAt(B, Data, B.CreateShl(Row, 6));
+  Value *Dwords = B.CreateLShr(Colsb, 2);
+  if (Op != AmxRow::D2Ps || amxMut(192)) {
+    B.CreateCall(amxRowConvert(M, T, Op), {Out, At, Dwords});
+    return;
+  }
+  Function *F = B.GetInsertBlock()->getParent();
+  IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+  Value *Old = EB.CreateAlloca(B.getInt32Ty()), *Ours = EB.CreateAlloca(B.getInt32Ty());
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_stmxcsr), {Old});
+  B.CreateStore(B.getInt32(0x1f80), Ours);
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_ldmxcsr), {Ours});
+  B.CreateCall(amxRowConvert(M, T, Op), {Out, At, Dwords});
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_ldmxcsr), {Old});
+}
+
+// on the tile state: (out, tile, row)
+Function *amxRowState(Module &M, const TargetInfo &T, AmxRow Op) {
+  static const char *const Name[] = {"tilemovrow", "tcvtrowd2ps", "tcvtrowps2bf16h", "tcvtrowps2bf16l", "tcvtrowps2phh",
+                                     "tcvtrowps2phl"};
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Name[(int)Op], {PointerType::getUnqual(C), I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  Value *Out = F->getArg(0), *Tile = F->getArg(1), *Row = F->getArg(2);
+  amxNeedConfig(B, S);
+  Value *Rows = amxRows(B, S, Tile), *Colsb = amxColsb(B, S, Tile);
+  amxTrapIf(B, B.CreateICmpEQ(Rows, B.getInt32(0)));
+  amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(Colsb, B.getInt32(3)), B.getInt32(0)));
+  amxGpIf(B, B.CreateICmpUGE(Row, Rows));
+  amxRowInto(B, M, T, Op, Out, amxTileAt(B, S, Tile), Row, Colsb);
+  amxSetStartRow(B, S);
+  B.CreateRetVoid();
+  return F;
+}
+
+// on a value: (out, tile data, row, rows, colsb)
+Function *amxRowValue(Module &M, const TargetInfo &T, AmxRow Op) {
+  static const char *const Name[] = {"value.tilemovrow", "value.tcvtrowd2ps", "value.tcvtrowps2bf16h",
+                                     "value.tcvtrowps2bf16l", "value.tcvtrowps2phh", "value.tcvtrowps2phl"};
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Name[(int)Op], {Ptr, Ptr, I32, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  amxCheckShape(B, F->getArg(3), F->getArg(4));
+  amxGpIf(B, B.CreateICmpUGE(F->getArg(2), F->getArg(3)));
+  amxRowInto(B, M, T, Op, F->getArg(0), F->getArg(1), F->getArg(2), F->getArg(4));
+  B.CreateRetVoid();
+  return F;
+}
+
+// A call of fn(out, ...) in place of an instruction with a 512-bit result.
+Value *amxRowResult(IRBuilder<> &B, Function *F, Function *Fn, ArrayRef<Value *> Args, Type *Result) {
+  IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+  AllocaInst *Out = EB.CreateAlloca(vty(EB.getInt32Ty(), 16));
+  Out->setAlignment(Align(64));
+  SmallVector<Value *, 5> All{Out};
+  All.append(Args.begin(), Args.end());
+  B.CreateCall(Fn, All);
+  return B.CreateBitCast(B.CreateAlignedLoad(vty(B.getInt32Ty(), 16), Out, Align(64)), Result);
+}
+
+// AmxRow of a name such as "tcvtrowps2bf16hi.internal"
+AmxRow amxRowOp(StringRef N) {
+  if (N.starts_with("tilemovrow"))
+    return AmxRow::Move;
+  if (N.starts_with("tcvtrowd2ps"))
+    return AmxRow::D2Ps;
+  if (N.starts_with("tcvtrowps2bf16"))
+    return N[14] == 'h' ? AmxRow::Bf16High : AmxRow::Bf16Low;
+  return N.starts_with("tcvtrowps2phh") ? AmxRow::PhHigh : AmxRow::PhLow;
+}
+
 // ---- lowerings ---------------------------------------------------------------------------
 enum class AmxOp { LdConfig, StConfig, Release, Zero, Load, Store };
 
@@ -951,14 +1121,22 @@ Value *lowerAmxState(Ctx &X, AmxOp Op) {
   return nullptr;
 }
 
-Value *lowerAmxDpFloat(Ctx &X, bool FP16) {
+Value *lowerAmxRow(Ctx &X, AmxRow Op) {
+  if (!amxUsable(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  Value *Tile = B.CreateZExt(X.arg(0), B.getInt32Ty()), *Row = X.arg(1);
+  return amxRowResult(B, X.CI.getFunction(), amxRowState(X.M, X.T, Op), {Tile, Row}, X.CI.getType());
+}
+
+Value *lowerAmxDpFloat(Ctx &X, int Form) {
   if (!amxUsable(X))
     return nullptr;
   IRBuilder<> &B = X.B;
   Value *Arg[3];
   for (unsigned I = 0; I < 3; ++I)
     Arg[I] = B.CreateZExt(X.arg(I), B.getInt32Ty());
-  B.CreateCall(amxDpFloat(X.M, X.T, FP16), Arg);
+  B.CreateCall(amxDpFloat(X.M, X.T, Form), Arg);
   return nullptr;
 }
 
@@ -989,6 +1167,10 @@ bool isAmxValueName(StringRef N) {
     return true;
   if (!N.consume_back(".internal"))
     return false;
+  if (N.starts_with("tilemovrow") || N.starts_with("tcvtrow"))
+    return true;
+  if (N == "tileloaddrs64" || N == "tileloaddrst164" || N == "tcmmrlfp16ps" || N == "tcmmimfp16ps")
+    return true;
   return N == "tileloadd64" || N == "tileloaddt164" || N == "tilestored64" || N == "tilezero" || N == "tdpbssd" ||
          N == "tdpbsud" || N == "tdpbusd" || N == "tdpbuud" || N == "tdpbf16ps" || N == "tdpfp16ps";
 }
@@ -1055,6 +1237,10 @@ bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, 
       } else {
         CI->replaceAllUsesWith(B.CreateAlignedLoad(CI->getType(), From, Align(64)));
       }
+    } else if (N.starts_with("tilemovrow") || N.starts_with("tcvtrow")) { // (rows, colsb, tile, row)
+      CI->replaceAllUsesWith(amxRowResult(B, &F, amxRowValue(M, T, amxRowOp(N)),
+                                          {Slot.lookup(CI->getArgOperand(2)), CI->getArgOperand(3), Shape(0), Shape(1)},
+                                          CI->getType()));
     } else if (N.starts_with("tileload")) {
       B.CreateCall(amxMoveValue(M, T, true), {Slot[CI], CI->getArgOperand(2), Stride(3), Shape(0), Shape(1)});
     } else if (N.starts_with("tilestored")) {
@@ -1067,8 +1253,9 @@ bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, 
       AllocaInst *Acc = Slot.lookup(CI->getArgOperand(3)), *Res = Slot[CI];
       if (!amxMut(167))
         B.CreateMemCpy(Res, Align(64), Acc, Align(64), AmxTile);
-      bool Float = N.starts_with("tdpbf16") || N.starts_with("tdpfp16");
-      B.CreateCall(Float ? amxDpFloatValue(M, T, N[3] == 'f') : amxDpValue(M, T, ASigned, BSigned),
+      int Form = N.starts_with("tdpbf16") ? 0 : N.starts_with("tdpfp16") ? 1 : N.starts_with("tcmmrl") ? 2
+                 : N.starts_with("tcmmim") ? 3 : -1;
+      B.CreateCall(Form >= 0 ? amxDpFloatValue(M, T, Form) : amxDpValue(M, T, ASigned, BSigned),
                    {Res, Slot.lookup(CI->getArgOperand(4)), Slot.lookup(CI->getArgOperand(5)), Shape(0), Shape(1), Shape(2)});
     }
     Dead.push_back(CI);
@@ -1171,6 +1358,6 @@ void amxEmitForTest(Module &M, const TargetInfo &T) {
   for (bool A : {false, true})
     for (bool Bs : {false, true})
       Export(amxDp(M, T, A, Bs), Twine("tdpb") + (A ? "s" : "u") + (Bs ? "s" : "u") + "d");
-  Export(amxDpFloat(M, T, false), "tdpbf16ps");
-  Export(amxDpFloat(M, T, true), "tdpfp16ps");
+  for (int Form = 0; Form < 4; ++Form)
+    Export(amxDpFloat(M, T, Form), AmxFloatOp[Form]);
 }

@@ -12,12 +12,16 @@ checked. Rules: `rules/amx.automagicon`.
 | `_tile_loadconfig`, `_tile_storeconfig`, `_tile_release`, `_tile_zero` | tile numbers |
 | `_tile_loadd`, `_tile_stream_loadd`, `_tile_stored` | tile numbers |
 | `_tile_dpbssd`, `_tile_dpbsud`, `_tile_dpbusd`, `_tile_dpbuud` | tile numbers |
-| `_tile_dpbf16ps`, `_tile_dpfp16ps` | tile numbers |
-| `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*`, `__tile_dpbf16ps`, `__tile_dpfp16ps` | the tile type of clang |
+| `_tile_dpbf16ps`, `_tile_dpfp16ps`, `_tile_cmmrlfp16ps`, `_tile_cmmimfp16ps` | tile numbers |
+| `_tile_loaddrs`, `_tile_stream_loaddrs` (LLVM 23) | tile numbers and the tile type |
+| `_tile_movrow[i]`, `_tile_cvtrowd2ps[i]`, `_tile_cvtrowps2bf16h/l[i]`, `_tile_cvtrowps2phh/l[i]` (LLVM 23) | tile numbers and `__tile_*` |
+| `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*`, `__tile_dpbf16ps`, `__tile_dpfp16ps`, `__tile_cmmrlfp16ps`, `__tile_cmmimfp16ps` | the tile type of clang |
 | the same from Rust (`core::arch`, unstable feature `x86_amx_intrinsics`) | both families |
 
-Refused as "not written yet": complex, FP8, the AVX512 and MOVRS forms.
-`amx-permission` (below) is not implemented.
+Refused as "not written yet": the FP8 products (`_tile_dpbf8ps`, `_tile_dpbhf8ps`, `_tile_dphbf8ps`,
+`_tile_dphf8ps`, LLVM 23). SDE `-dmr` can run them, but their arithmetic (order of the four byte
+products, rounding, NaN) has not been established from a description. `amx-permission` (below) is not
+implemented.
 
 Refused for good reasons: freestanding and kernel code (the tiles live in thread-local memory),
 functions without SSE2, systems other than x86-64 Linux, and every 32-bit program: AMX instructions
@@ -69,6 +73,15 @@ Every other tile goes through `double`, which is exact here. The second operand 
 once and kept with the tile. MXCSR is saved, set and restored around the arithmetic, which also
 drops the flags it raised; the instruction raises none.
 
+**Complex products** are the FP16 kernel with other terms: elements are (real, imaginary) pairs; the
+imaginary part adds `a.re * b.im` to the first sum and `a.im * b.re` to the second, the real part
+adds `a.re * b.re` to the first and subtracts `a.im * b.im` from the second (a NaN keeps its sign).
+
+**Row forms** (`AMX-AVX512`). A row index of `rows` or more, or any of bits 16 to 31 set, is #GP. The
+conversions round to nearest even whatever MXCSR says and raise no flag; float to BF16 treats a
+denormal as zero, float to half does not. int32 to float runs under a saved and restored MXCSR, the
+rest is integer arithmetic. MOVRS loads are ordinary loads.
+
 ## The operating system and CPUID
 
 The program is told the truth: CPUID, XGETBV and `arch_prctl` are not changed, so a program that
@@ -114,7 +127,7 @@ targets are named after.
 | skylake-avx512 | 512 | 720 | 715 | 400 |
 | icelake-server (VNNI) | 512 | - | 345 | 345 |
 
-BF16 and FP16 have not been timed.
+BF16, FP16, complex and the row forms have not been timed.
 
 The count of zeros costs nothing measurable on the x86-64 and skylake-avx512 builds, about 4 % on
 haswell and about 9 % on ivybridge. VNNI is about 1.9 times faster than the `pmaddwd` kernel built
@@ -131,14 +144,16 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | the same with `-DAMX_RT` | the runtime called from C, built for x86-64 and for a 32-bit Pentium M: equal results, no instruction outside that CPU |
 | `amx_fp.c` | the BF16 and FP16 products: every K and N, numbers at both bounds of the exponent sum, denormals, signed zeros, cancellation, Inf and NaN, a second operand kept and reused across INT8, BF16 and FP16, `__tile_*`, another MXCSR; also the runtime built for a 32-bit Pentium M. Every NaN counts as the same NaN, except in the next row |
 | the same with `-DNANBITS` | which NaN comes out, only on a host where SDE agrees with the order the kernels are written for (below) |
+| `amx_cx.c` | the complex products on the same data, state and `__tile_*`, against SDE `-gnr` |
+| `amx_rows.c` | the row forms and MOVRS loads, both families, at the ties and limits of the conversions, under other MXCSR values; five fault cases; SDE `-dmr`, LLVM 23 |
 | `amx_fault.c` | 39 fault and no-fault cases, one process each, as under SDE |
 | `amx_state.c`, `amx_alias.c` | faults left with `siglongjmp` or returned from; aliased `__tile` operands (checked against the software itself: SDE cannot) |
 | `amx_threads.c`, `amx_multi.c` | four threads and a fork; one state across objects and shared libraries |
 | `amx_hw.c` | the tests native and lowered in one program against a real processor with AMX, plus a scalar model of which NaN `TDPBF16PS` and `TDPFP16PS` return. Skips with the reason where `/proc/cpuinfo` has no `amx_tile`; `.github/workflows/swarog-amx-hw.yml` runs it on sixteen runners by hand |
-| `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise) |
+| `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise; BF16, FP16 and the new forms are not used from Rust) |
 | warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
 
-Mutations 160 to 185 (`test/groups/amx-mutation.sh`) need SDE.
+Mutations 160 to 192 (`test/groups/amx-mutation.sh`) need SDE.
 
 **Which NaN comes out is not proven.** The manual does not say. The kernels take operand A, then B,
 then the running sum; the even sum before the odd one; the destination before both, each quieted.
@@ -149,6 +164,12 @@ sum first, destination last): SDE computes with the host's instructions there, s
 payloads. A processor with AMX has not been asked yet; `amx_hw.c` does that and prints all 24
 orders, and the rule is in one place (`amxFirstNaN` and its callers). Whether a result is a NaN at
 all, and every number, do not depend on this.
+
+**SDE and the last addition of TDPFP16PS and the complex forms.** The manual gives the addition to
+the destination DAZ and FTZ. SDE 10.17 on an Ivy Bridge host does that for TDPBF16PS, but for
+TDPFP16PS and the complex forms it keeps a negative denormal destination and returns `-0` where the
+sums are `+0`. The software follows the manual; the comparisons with SDE leave such destinations out
+for these instructions, and `amx_hw.c` asks a real processor about FP16.
 
 **Not checked:** real AMX hardware until `amx_hw.c` has run on one; Core 2, Haswell and Pentium M
 processors (their code runs here on SDE or on an Ivy Bridge); Rust below LLVM 23.

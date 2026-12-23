@@ -4,7 +4,7 @@ Some instructions ask the processor for something no calculation can give: a ran
 number of the processor the program runs on. SWARog Runtime gets it from the operating system. The
 plan with all stages is in the [roadmap](../../docs/roadmap.md#swarog-runtime). This page describes what
 exists: **stage R2**, described here, and the first part of **stage R6**, AMX tiles in software
-([stage6-amx.md](stage6-amx.md): tile state, loads, stores, the INT8, BF16 and FP16 products for x86-64 Linux;
+([stage6-amx.md](stage6-amx.md): tile state, loads, stores and every tile product but FP8, for x86-64 Linux;
 a program that asks the processor or Linux is still told that there is no AMX).
 
 | Instruction | Replacement | When |

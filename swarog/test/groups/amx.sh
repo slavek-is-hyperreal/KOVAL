@@ -23,8 +23,36 @@ run_amx() {
     "ivb-O2|ivybridge|-O2|-ivb" "ivb-O0|ivybridge|-O0|-ivb" "hsw-O2|haswell|-O2|-hsw" \
     "skx-O2|skylake-avx512|-O2|-skx" "skx-O0|skylake-avx512|-O0|-skx"
 
+  group_equiv complex "$HERE/amx_cx.c" "$AMXFP -mamx-complex" -gnr \
+    "x86-64-O2|x86-64|-O2|-p4p" "core2-O0|core2|-O0|-mrm" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O0|haswell|-O0|-hsw" \
+    "skx-O2|skylake-avx512|-O2|-skx"
+  local ROWFE="$AMXFE -mamx-movrs -mamx-avx512 -mavx10.2 -mavx512f"
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    group_equiv rows "$HERE/amx_rows.c" "$ROWFE" -dmr \
+      "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|native" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O0|haswell|-O0|-hsw" \
+      "skx-O2|skylake-avx512|-O2|-skx"
+  else skip "amx/rows" "AMX-AVX512 and AMX-MOVRS need the clang of LLVM 23"; fi
+
   local B="$WORK/amx" o cpu run k
   mkdir -p "$B"
+  if [ "$LLVM_MAJOR" -ge 23 ] && [ $HAVE_SDE = 1 ]; then
+    if $CLANG -O1 $ROWFE -I"$HERE" "$HERE/amx_rows.c" -o "$B/rows.oracle" 2> "$B/rows.err" &&
+       amx_build x86-64 -O2 $ROWFE -I"$HERE" "$HERE/amx_rows.c" -o "$B/rows" 2>> "$B/rows.err"; then
+      : > "$B/rows.expect"; : > "$B/rows.got"
+      for k in $(seq 0 6); do
+        sde -dmr "$B/rows.oracle" $k > "$B/rows.o.out" 2>&1
+        if grep -q '^#UD' "$B/rows.o.out"; then run=UD; elif grep -q '^#GP' "$B/rows.o.out"; then run=GP
+        elif grep -q -x 'no fault' "$B/rows.o.out"; then run=none; elif grep -q -x 'end' "$B/rows.o.out"; then run=end
+        else run="?"; fi
+        echo "$k $run" >> "$B/rows.expect"
+        { "$B/rows" $k > "$B/rows.l.out" 2>&1; run=$?; } 2> /dev/null
+        case $run in 132) run=UD ;; 139) run=GP ;;
+          0) if grep -q -x 'end' "$B/rows.l.out"; then run=end; else run=none; fi ;; *) run="exit$run" ;; esac
+        echo "$k $run" >> "$B/rows.got"
+      done
+      check "amx/row faults: as under SDE" bash -c "[ \$(grep -c -E ' (UD|GP)$' $B/rows.expect) = 5 ] && diff $B/rows.expect $B/rows.got"
+    else bad "amx/row faults build" "$(head -c 300 "$B/rows.err")"; fi
+  fi
   # the runtime by itself, for x86-64 and for a 32-bit Pentium M (what Emu64 will call): the same results
   local RT="-O2 -DAMX_RT -I$HERE -Wall -Wno-unused-function -Xclang -load -Xclang $PLUGIN -mllvm -swarog-debug-amx-emit-runtime"
   local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
@@ -206,9 +234,11 @@ run_amx() {
     "cannot lower llvm.x86.ldtilecfg in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd.internal in function .*freestanding"
-  expect_error amx/not-written x86-64 "" "-mamx-complex -O2" "$HERE/amx_refused.c" \
-    "cannot lower llvm.x86.tcmmimfp16ps in function f: AMX tiles in software: this form is not written yet" \
-    "cannot lower llvm.x86.tcmmrlfp16ps in function f"
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    expect_error amx/not-written x86-64 "" "-mamx-fp8 -O2" "$HERE/amx_refused.c" \
+      "cannot lower llvm.x86.tdpbf8ps in function f: AMX tiles in software: this form is not written yet" \
+      "cannot lower llvm.x86.tdphf8ps in function f"
+  else skip "amx/not-written" "no FP8 intrinsics before LLVM 23"; fi
   check "amx/32-bit IR is refused" bash -c "! SWAROG_TARGET_CPU=pentium-m $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $HERE/amx_32.ll -disable-output 2> $B/32.err && grep -q 'AMX exists only in 64-bit mode' $B/32.err"
 
   # programs without tiles, and targets with tiles, get nothing of the runtime

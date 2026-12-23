@@ -89,7 +89,9 @@ FUNCTIONS.update({
                              "tilezero": "AmxOp::Zero", "tileloadd": "AmxOp::Load", "tilestored": "AmxOp::Store"}},
     "lowerAmxDp": {"left": {"signed": "true", "unsigned": "false"}, "right": {"signed": "true", "unsigned": "false"}},
     "lowerAmxValue": {},
-    "lowerAmxDpFloat": {"type": {"bf16": "false", "fp16": "true"}},
+    "lowerAmxDpFloat": {"type": {"bf16": "0", "fp16": "1", "cmmrl": "2", "cmmim": "3"}},
+    "lowerAmxRow": {"op": {"move": "AmxRow::Move", "d2ps": "AmxRow::D2Ps", "bf16h": "AmxRow::Bf16High",
+                           "bf16l": "AmxRow::Bf16Low", "phh": "AmxRow::PhHigh", "phl": "AmxRow::PhLow"}},
 })
 # stage 5B, package wide512 (lib/lower/wide512.inc)
 FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil

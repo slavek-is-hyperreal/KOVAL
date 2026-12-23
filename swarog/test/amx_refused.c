@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Koval contributors
 //
-// Forms that are not written yet must stay refused.
+// The forms that are not written must stay refused: the FP8 products (LLVM 23).
 #include <immintrin.h>
 void f(void) {
-  _tile_cmmimfp16ps(0, 1, 2);
-  _tile_cmmrlfp16ps(3, 4, 5);
+  _tile_dpbf8ps(0, 1, 2);
+  _tile_dphf8ps(3, 4, 5);
 }
