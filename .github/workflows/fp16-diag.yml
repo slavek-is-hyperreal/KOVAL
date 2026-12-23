@@ -20,14 +20,6 @@ jobs:
           grep -m1 'model name' /proc/cpuinfo; grep -m1 microcode /proc/cpuinfo
           grep -qw avx512_fp16 /proc/cpuinfo || { echo "no AVX512-FP16 here"; exit 0; }
           grep -m1 flags /proc/cpuinfo | tr " " "\n" | grep -E "amx|fp16" | tr "\n" " "; echo
-          curl -fsSL -o "$RUNNER_TEMP/sde.tar.xz" https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-lin.tar.xz
-          echo "3e09681a4580a9385fb9446b949797ac2a36478aa0af6486ccab96481361035c  $RUNNER_TEMP/sde.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP"; SDE=$(ls -d "$RUNNER_TEMP"/sde-external*/sde64); sudo sysctl -q -w kernel.yama.ptrace_scope=0
-          for c in gcc-14 clang-18 clang-17 clang-16; do
-            command -v $c > /dev/null || continue
-            $c -O2 -mavx512fp16 -mavx512vl -mavx512bw swarog/test/float512_fmahalf.c -o fh -lm 2> /dev/null || { echo "$c: no build"; continue; }
-            for i in 1 2; do ./fh > n$i; "$SDE" -spr -- ./fh > e$i; done
-            cmp -s n1 n2 && echo "$c native runs agree"; cmp -s e1 e2 && echo "$c emulator runs agree"
-            echo "$c lines where the emulator on this machine differs from the processor: $(diff n1 e1 | grep -c '^<')"; diff n1 e1 | head -4 || true
-            md5sum n1 e1
-          done
+          gcc-14 -O2 -mavx512fp16 -mavx512vl swarog/test/fp16_fma_special.c -o sp && ./sp > hw.txt
+          echo "differences: $(diff swarog/test/fp16_fma_special.sde hw.txt | grep -c '^<')"; diff swarog/test/fp16_fma_special.sde hw.txt | grep '^[<>]' | sort -k2,5 | head -60 || true
+          gcc-14 -O2 -mavx512fp16 -mavx512vl -mavx512bw swarog/test/float512_fmahalf.c -o fh -lm && ./fh | sed 's/^/FH /'
