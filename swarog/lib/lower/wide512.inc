@@ -13,7 +13,7 @@
 
 static cl::opt<int> OptDbgW512Mut(
     "swarog-debug-wide512-mutation", cl::init(0), cl::Hidden,
-    cl::desc("MUTATION TEST ONLY (test/groups/wide512-mutation.sh): breaks one lowering, 1 to 10"));
+    cl::desc("MUTATION TEST ONLY (test/groups/wide512-mutation.sh): breaks one lowering, 1 to 11"));
 
 // ---- pieces ------------------------------------------------------------------
 
@@ -458,7 +458,7 @@ Value *w5Down(IRBuilder<> &B, Value *V, unsigned S) {
 Value *w5PrefixBelow(IRBuilder<> &B, Value *V) {
   unsigned N = nelts(V);
   V = w5Up(B, V, 1);
-  for (unsigned S = 1; S < N; S *= 2)
+  for (unsigned S = 1; S < (OptDbgW512Mut == 11 ? N / 2 : N); S *= 2)
     V = B.CreateAdd(V, w5Up(B, V, S));
   return V;
 }
@@ -486,13 +486,16 @@ Value *lowerW5Compress(Ctx &X) {
   return B.CreateBitCast(B.CreateSelect(F, V, w5Int(B, Pass)), A->getType());
 }
 
+Value *permuteBytes(Ctx &X, ArrayRef<Value *> Sources, Value *Idx); // intext.inc
+
 // Element i of the result, where the mask is set, is source element number
 // (set mask bits below i); elsewhere the passthru.
 Value *lowerW5Expand(Ctx &X) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Pass = X.arg(1), *F = X.arg(2);
   Value *V = w5Int(B, A);
-  Value *R = w5Table(X, {V}, w5PrefixBelow(B, B.CreateZExt(F, V->getType())));
+  Value *Below = w5PrefixBelow(B, B.CreateZExt(F, V->getType()));
+  Value *R = eltBits(V) == 8 ? permuteBytes(X, {V}, Below) : w5Table(X, {V}, Below);
   return B.CreateBitCast(B.CreateSelect(F, R, w5Int(B, Pass)), A->getType());
 }
 

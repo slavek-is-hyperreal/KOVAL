@@ -116,16 +116,6 @@
     { "id": "avx512bmm-256", "layer": "ir",
       "match": { "prefix": ["llvm.x86.avx512.vbmacor.v16hi", "llvm.x86.avx512.vbmacxor.v16hi"] }, "llvm": { "min": 23 },
       "requires": "avx512bmm+avx512vl", "action": "native",
-      "note": "The GCC-style mode v16hi is 256 bits wide." },
-    { "id": "avx512vbmi2", "layer": "ir",
-      "match": { "prefix": [
-          "llvm.x86.avx512.mask.compress.v16i8", "llvm.x86.avx512.mask.compress.v32i8",
-          "llvm.x86.avx512.mask.compress.v64i8", "llvm.x86.avx512.mask.compress.v8i16",
-          "llvm.x86.avx512.mask.compress.v16i16", "llvm.x86.avx512.mask.compress.v32i16",
-          "llvm.x86.avx512.mask.expand.v16i8", "llvm.x86.avx512.mask.expand.v32i8",
-          "llvm.x86.avx512.mask.expand.v64i8", "llvm.x86.avx512.mask.expand.v8i16",
-          "llvm.x86.avx512.mask.expand.v16i16", "llvm.x86.avx512.mask.expand.v32i16"] },
-      "requires": "avx512vbmi2", "requires_narrow": "avx512vbmi2+avx512vl", "action": "native",
-      "note": "Compress and expand of bytes and words; the d/q/ps/pd forms are AVX512F." }
+      "note": "The GCC-style mode v16hi is 256 bits wide." }
   ]
 }

@@ -2,7 +2,7 @@
 
 Code: [lib/lower/wide512.inc](../lib/lower/wide512.inc), rules:
 [rules/wide512.automagicon](../rules/wide512.automagicon), group `wide512`
-(`test/groups/wide512.sh`), mutations 110 to 119.
+(`test/groups/wide512.sh`), mutations 110 to 119, 140 and 141.
 
 ## What is lowered
 
@@ -19,11 +19,11 @@ refused below AVX-512), for targets without the feature:
 | permutevar_ps/pd | 512 | F |
 | vpmov, vpmovs, vpmovus, all six size pairs, register and masked store | 128, 256, 512 | F, BW (words to bytes), VL |
 | compress and expand of 32 and 64-bit elements, float, double (register forms) | 128, 256, 512 | F (+VL) |
+| compress and expand of bytes and words (register forms) | 128, 256, 512 | VBMI2 (+VL) |
 | kadd, ktestz, ktestc | 8 to 64 bits | DQ (8, 16), BW (32, 64) |
 | conflict (vpconflictd/q) | 128, 256, 512 | CD (+VL) |
 
-Not here: byte permutes and `vpmultishiftqb` (VBMI), compress and expand of bytes and
-words (VBMI2). `llvm.x86.avx512.broadcastm*` stays native-only: clang does not emit it
+Not here: byte permutes and `vpmultishiftqb` (VBMI, [stage5b-intext.md](stage5b-intext.md)). `llvm.x86.avx512.broadcastm*` stays native-only: clang does not emit it
 (the C functions are generic IR). Compress stores and expand loads do not reach the pass as `llvm.x86.*`.
 
 Rust (stdarch of rustc 1.100.1, LLVM 23): the only integer `llvm.x86.avx512.*` link
@@ -47,7 +47,8 @@ compress and expand names are upgraded by LLVM; compress stores and expand loads
   `pshufb` with saturating index arithmetic on SSSE3 and AVX2 (16 bit), else compares
   and AND/OR as in `pshufb128`. Constant indices become a plain shuffle.
 - **Compress** moves each element down by the number of clear mask bits below it, in
-  steps of 1, 2, 4 and 8; **expand** looks up element "number of set bits below".
+  steps of 1, 2, 4, ... (up to 32 for 64 bytes); **expand** looks up element "number of
+  set bits below", bytes with the routine of `vpermb`.
 - **Narrowing stores** are LLVM's masked store: masked-out elements are not written.
   Without AVX-512 it may branch on the mask bits (the hardware instruction does not).
 
@@ -61,10 +62,10 @@ narrowing store is the exception named above.
 ## Verification
 
 `wide512_lanes.c`, `wide512_shift.c`, `wide512_perm.c`, `wide512_narrow.c` against
-Intel SDE Skylake-X on pentium-m (32-bit), x86-64, core2 (-O2, -O0), ivybridge and
+Intel SDE Skylake-X, `wide512_vbmi2.c` against SDE Ice Lake, on pentium-m (32-bit), x86-64, core2 (-O2, -O0), ivybridge and
 haswell; on a CPU with AVX-512 the group also compares the oracle programs with the
 real hardware. Every index value appears in every position of the shuffles, every
-mask of up to 16 bits in compress and expand, every `dbpsadbw` immediate. The stores
+mask of up to 16 bits in compress and expand (32 and 64 bits: runs, single bits, random), every `dbpsadbw` immediate. The stores
 end at an inaccessible page.
 
 ## Cost

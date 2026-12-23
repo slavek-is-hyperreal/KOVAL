@@ -14,6 +14,7 @@ run_wide512() {
   group_equiv shift "$HERE/wide512_shift.c" "$FE" -skx "${RUNGS[@]}"
   group_equiv perm "$HERE/wide512_perm.c" "$FE" -skx "${RUNGS[@]}"
   group_equiv narrow "$HERE/wide512_narrow.c" "$FE" -skx "${RUNGS[@]}"
+  group_equiv vbmi2 "$HERE/wide512_vbmi2.c" "$FE -mavx512vbmi2" -icl "${RUNGS[@]}"
   # on a CPU that has AVX-512, the oracle programs also run on the real hardware
   local t
   for t in lanes shift perm narrow; do
@@ -22,9 +23,13 @@ run_wide512() {
         bash -c "./$t.oracle > $t.hw.out && cmp $t.oracle.out $t.hw.out"
     else skip "equiv/$t: real AVX-512 CPU" "no SDE, or a CPU without it"; fi
   done
+  if [ $HAVE_SDE = 1 ] && grep -qw avx512_vbmi2 /proc/cpuinfo; then
+    check "equiv/vbmi2: the real AVX512-VBMI2 CPU agrees with the SDE oracle" \
+      bash -c "./vbmi2.oracle > vbmi2.hw.out && cmp vbmi2.oracle.out vbmi2.hw.out"
+  else skip "equiv/vbmi2: real AVX512-VBMI2 CPU" "no SDE, or a CPU without it"; fi
 
   # constant time: the variable shuffles, compress and expand (ct_wide512.c)
-  local B="$WORK/wide512ct" SF="-O2 -mavx512f -mavx512bw -mavx512vl -w" cpu o tgt extra n=9
+  local B="$WORK/wide512ct" SF="-O2 -mavx512f -mavx512bw -mavx512vl -mavx512vbmi2 -w" cpu o tgt extra n=12
   mkdir -p "$B"
   $CLANG $SF -S -emit-llvm "$HERE/ct_wide512.c" -o "$B/sh.ll" || { bad "ct/wide512 front end"; return; }
   for cpu in core2 x86-64 ivybridge haswell; do
