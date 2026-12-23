@@ -4,6 +4,7 @@
 //! contract: 0 ok, 1 build failed, 2 usage/environment, 5 policy refusal;
 //! 3 and 4 are reserved and never used.
 
+use crate::lang::Text;
 use serde::Serialize;
 use std::fmt;
 
@@ -232,6 +233,14 @@ impl ErrorCode {
     pub fn exit(self) -> ExitCode {
         self.info().exit
     }
+    /// What the code means, in Polish.
+    pub fn summary_pl(self) -> &'static str {
+        crate::error_pl::polish(self).0
+    }
+    /// What to do about it, in Polish.
+    pub fn hint_pl(self) -> &'static str {
+        crate::error_pl::polish(self).1
+    }
     /// Every code in the catalogue.
     pub fn all() -> impl Iterator<Item = &'static CodeInfo> {
         CATALOG.iter().map(|(_, i)| i)
@@ -250,8 +259,12 @@ impl ErrorCode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct KovalError {
     pub code: ErrorCode,
+    /// English; the text of machine output.
     pub message: String,
     pub hint: Option<String>,
+    /// The same for a person who reads Polish, where there is such a text.
+    pub message_pl: Option<String>,
+    pub hint_pl: Option<String>,
     pub retry_after_s: Option<u64>,
     pub http_status: Option<u16>,
     /// Structured detail for the JSON error document (`details`), e.g. the
@@ -260,13 +273,44 @@ pub struct KovalError {
 }
 
 impl KovalError {
-    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        KovalError { code, message: message.into(), hint: None, retry_after_s: None, http_status: None, details: None }
+    pub fn new(code: ErrorCode, message: impl Into<Text>) -> Self {
+        let Text { en, pl } = message.into();
+        KovalError { code, message: en, hint: None, message_pl: pl, hint_pl: None, retry_after_s: None, http_status: None, details: None }
     }
 
-    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
+    pub fn with_hint(mut self, hint: impl Into<Text>) -> Self {
+        let Text { en, pl } = hint.into();
+        self.hint = Some(en);
+        self.hint_pl = pl;
         self
+    }
+
+    /// The message for a person, in the chosen language.
+    pub fn shown_message(&self) -> &str {
+        match &self.message_pl {
+            Some(pl) if crate::lang::polish() => pl,
+            _ => &self.message,
+        }
+    }
+
+    /// The hint for a person, in the chosen language.
+    pub fn shown_hint(&self) -> &str {
+        if crate::lang::polish() {
+            self.effective_hint_pl()
+        } else {
+            self.effective_hint()
+        }
+    }
+
+    /// The Polish message, else the English one.
+    pub fn message_or_en(&self) -> &str {
+        self.message_pl.as_deref().unwrap_or(&self.message)
+    }
+
+    /// The Polish hint; a hint that exists only in English wins over the
+    /// general Polish one, because it is about this very error.
+    pub fn effective_hint_pl(&self) -> &str {
+        self.hint_pl.as_deref().or(self.hint.as_deref()).unwrap_or(self.code.hint_pl())
     }
 
     pub fn exit(&self) -> ExitCode {
@@ -306,7 +350,12 @@ impl KovalError {
         });
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
-        KovalError { code, message, hint: None, retry_after_s, http_status: Some(status), details: None }
+        // The server speaks English; the catalogue says what its answer means.
+        let message_pl = Some(match (code.summary_pl(), body.is_empty()) {
+            (what, true) => format!("{what} (HTTP {status})"),
+            (what, false) => format!("{what} Odpowiedź serwera: {body}"),
+        });
+        KovalError { code, message, hint: None, message_pl, hint_pl: None, retry_after_s, http_status: Some(status), details: None }
     }
 }
 
@@ -380,6 +429,23 @@ mod tests {
         assert_eq!(KovalError::from_http(404, r#"{"code":"KV-X9999","message":"m"}"#, None).code, ErrorCode::NotFound);
         assert_eq!(KovalError::from_http(401, "Invalid token", None).code, ErrorCode::Unauthorized);
         assert_eq!(KovalError::from_http(429, r#"{"schema":1,"code":"KV-R0001","message":"slow down"}"#, Some(5)).retry_after_s, Some(5));
+    }
+
+    #[test]
+    fn every_code_has_its_own_polish_text() {
+        let mut seen = std::collections::HashSet::new();
+        for (code, info) in CATALOG {
+            let (summary, hint) = (code.summary_pl(), code.hint_pl());
+            assert!(seen.insert(summary), "{}: a copied summary", info.code);
+            assert!(!hint.is_empty() && summary != info.summary && hint != info.hint, "{}", info.code);
+        }
+    }
+
+    #[test]
+    fn the_english_message_does_not_depend_on_the_polish_one() {
+        let e = KovalError::new(ErrorCode::NoToken, crate::text!("no token in {}", "brak tokenu w {}", "x")).with_hint("do it");
+        assert_eq!((e.message.as_str(), e.shown_message(), e.message_or_en()), ("no token in x", "no token in x", "brak tokenu w x"));
+        assert_eq!((e.effective_hint(), e.effective_hint_pl()), ("do it", "do it"));
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 use crate::config::Config;
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::Text;
+use crate::text;
 use schema::AuthConfigResponse;
 
 pub const SOURCE_MANUAL: &str = "manual";
@@ -43,7 +45,19 @@ pub fn validate_issuer(raw: &str, from: &str) -> Result<String, KovalError> {
     if schema::issuer_url_is_acceptable(&v) {
         Ok(v)
     } else {
-        Err(KovalError::new(ErrorCode::IssuerInvalid, format!("OIDC issuer from {from} is not acceptable: '{v}' (must be https, or http on loopback)")))
+        let from_pl = match from {
+            "the command line" => "wiersz poleceń",
+            "the config file" => "plik ustawień",
+            "the server (/auth/config)" => "serwer (/auth/config)",
+            other => other,
+        };
+        Err(KovalError::new(
+            ErrorCode::IssuerInvalid,
+            Text::both(
+                format!("OIDC issuer from {from} is not acceptable: '{v}' (must be https, or http on loopback)"),
+                format!("adres serwera logowania „{v}” jest niedopuszczalny (źródło: {from_pl}); musi być https albo http na tym samym komputerze"),
+            ),
+        ))
     }
 }
 
@@ -54,12 +68,12 @@ pub fn fetch_auth_config(server_url: &str) -> Result<AuthConfigResponse, KovalEr
     let resp = http
         .get(&url)
         .send()
-        .map_err(|e| KovalError::new(ErrorCode::Network, format!("cannot fetch {url}: {e}")))?;
+        .map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", "nie udało się pobrać {url}: {e}")))?;
     if !resp.status().is_success() {
         return Err(KovalError::from_http(resp.status().as_u16(), "", None));
     }
     resp.json::<AuthConfigResponse>()
-        .map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("bad /auth/config document: {e}")))
+        .map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("bad /auth/config document: {e}", "zły dokument /auth/config: {e}")))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,9 +112,9 @@ pub fn resolve(
         if c != found && !accept_new {
             return Err(KovalError::new(
                 ErrorCode::IssuerChanged,
-                format!("the server now announces issuer '{found}', but '{c}' is cached in the config file"),
+                text!("the server now announces issuer '{found}', but '{c}' is cached in the config file", "serwer podaje teraz serwer logowania „{found}”, a w ustawieniach zapamiętano „{c}”"),
             )
-            .with_hint("Possible server compromise or misconfiguration. If the change is expected, run: koval login --accept-new-issuer"));
+            .with_hint(text!("Possible server compromise or misconfiguration. If the change is expected, run: koval login --accept-new-issuer", "To może być włamanie na serwer albo błąd w jego ustawieniach. Jeśli zmiana była planowana, uruchom: koval login --accept-new-issuer")));
         }
     }
     let cache = cached.map(|c| c.trim_end_matches('/') != found).unwrap_or(true);

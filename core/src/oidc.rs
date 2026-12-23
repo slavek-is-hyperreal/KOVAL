@@ -5,6 +5,8 @@
 //! `verification_uri_complete` and `user_code` from [`DeviceAuthorization`].
 
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::{io_pl, Text};
+use crate::text;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use reqwest::blocking::Client;
@@ -62,19 +64,19 @@ impl OidcSettings {
     }
 }
 
-fn err(code: ErrorCode, msg: impl Into<String>) -> KovalError {
+fn err(code: ErrorCode, msg: impl Into<Text>) -> KovalError {
     KovalError::new(code, msg)
 }
 
 fn net(e: reqwest::Error) -> KovalError {
-    err(ErrorCode::Network, format!("identity provider request failed: {e}"))
+    err(ErrorCode::Network, text!("identity provider request failed: {e}", "nie udało się połączyć z serwerem logowania: {e}"))
 }
 
 pub fn http_client() -> Result<Client, KovalError> {
     Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| err(ErrorCode::Network, format!("cannot build http client: {e}")))
+        .map_err(|e| err(ErrorCode::Network, text!("cannot build http client: {e}", "nie udało się przygotować połączenia HTTP: {e}")))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,11 +91,11 @@ pub fn discover(http: &Client, issuer: &str) -> Result<Discovery, KovalError> {
     let url = format!("{issuer}/.well-known/openid-configuration");
     let resp = http.get(&url).send().map_err(net)?;
     if !resp.status().is_success() {
-        return Err(err(ErrorCode::Network, format!("OIDC discovery failed: HTTP {}", resp.status().as_u16())));
+        return Err(err(ErrorCode::Network, text!("OIDC discovery failed: HTTP {}", "serwer logowania nie podał swoich ustawień: HTTP {}", resp.status().as_u16())));
     }
-    let d: Discovery = resp.json().map_err(|e| err(ErrorCode::BadResponse, format!("bad discovery document: {e}")))?;
+    let d: Discovery = resp.json().map_err(|e| err(ErrorCode::BadResponse, text!("bad discovery document: {e}", "serwer logowania podał złe ustawienia: {e}")))?;
     if d.issuer != issuer {
-        return Err(err(ErrorCode::BadResponse, "discovery issuer does not match KOVAL_OIDC_ISSUER"));
+        return Err(err(ErrorCode::BadResponse, text!("discovery issuer does not match KOVAL_OIDC_ISSUER", "serwer logowania podaje inny adres niż KOVAL_OIDC_ISSUER")));
     }
     Ok(d)
 }
@@ -107,7 +109,7 @@ pub fn pkce_challenge(verifier: &str) -> String {
 /// 32 random bytes, base64url: a 43-character verifier (RFC 7636 4.1).
 pub fn pkce_verifier() -> Result<String, KovalError> {
     let mut b = [0u8; 32];
-    getrandom::getrandom(&mut b).map_err(|e| err(ErrorCode::LocalIo, format!("no system randomness: {e}")))?;
+    getrandom::getrandom(&mut b).map_err(|e| err(ErrorCode::LocalIo, text!("no system randomness: {e}", "system nie dał liczb losowych: {e}")))?;
     Ok(B64.encode(b))
 }
 
@@ -142,9 +144,9 @@ pub fn load_session(path: &Path) -> Option<StoredSession> {
 /// Writes the session with mode 0600 from the first byte (no chmod race),
 /// through a temporary file and an atomic rename.
 pub fn save_session(path: &Path, s: &StoredSession) -> Result<(), KovalError> {
-    let io = |what: &str, e: std::io::Error| err(ErrorCode::LocalIo, format!("{what}: {e}"));
+    let io = |en: &str, pl: &str, e: std::io::Error| err(ErrorCode::LocalIo, Text::both(format!("{en}: {e}"), format!("{pl}: {}", io_pl(&e))));
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| io("cannot create config directory", e))?;
+        std::fs::create_dir_all(parent).map_err(|e| io("cannot create config directory", "nie udało się utworzyć katalogu ustawień", e))?;
     }
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -158,11 +160,11 @@ pub fn save_session(path: &Path, s: &StoredSession) -> Result<(), KovalError> {
     let json = serde_json::to_string_pretty(s).map_err(|e| err(ErrorCode::LocalIo, e.to_string()))?;
     {
         use std::io::Write;
-        let mut f = opts.open(&tmp).map_err(|e| io("cannot write session file", e))?;
-        f.write_all(json.as_bytes()).map_err(|e| io("cannot write session file", e))?;
-        f.sync_all().map_err(|e| io("cannot write session file", e))?;
+        let mut f = opts.open(&tmp).map_err(|e| io("cannot write session file", "nie udało się zapisać logowania", e))?;
+        f.write_all(json.as_bytes()).map_err(|e| io("cannot write session file", "nie udało się zapisać logowania", e))?;
+        f.sync_all().map_err(|e| io("cannot write session file", "nie udało się zapisać logowania", e))?;
     }
-    std::fs::rename(&tmp, path).map_err(|e| io("cannot store session file", e))
+    std::fs::rename(&tmp, path).map_err(|e| io("cannot store session file", "nie udało się zapisać logowania", e))
 }
 
 fn now_unix() -> u64 {
@@ -205,12 +207,12 @@ fn post_form(http: &Client, s: &OidcSettings, url: &str, form: &[(&str, &str)]) 
     let status = resp.status();
     let body = resp.text().map_err(net)?;
     if status.is_success() {
-        let t: TokenResponse = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, format!("bad token response: {e}")))?;
+        let t: TokenResponse = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad token response: {e}", "zła odpowiedź serwera logowania: {e}")))?;
         return Ok(TokenReply::Ok(t));
     }
     match serde_json::from_str::<OAuthError>(&body) {
         Ok(e) => Ok(TokenReply::Err(e)),
-        Err(_) => Err(err(ErrorCode::Infra, format!("identity provider returned HTTP {}", status.as_u16()))),
+        Err(_) => Err(err(ErrorCode::Infra, text!("identity provider returned HTTP {}", "serwer logowania odpowiedział HTTP {}", status.as_u16()))),
     }
 }
 
@@ -250,7 +252,7 @@ struct DeviceReply {
 /// the `koval-cli` client requires.
 pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<DeviceAuthorization, KovalError> {
     let d = discover(http, &s.issuer)?;
-    let url = d.device_authorization_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, "the identity provider has no device authorization endpoint"))?;
+    let url = d.device_authorization_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, text!("the identity provider has no device authorization endpoint", "serwer logowania nie obsługuje logowania kodem")))?;
     let verifier = pkce_verifier()?;
     let challenge = pkce_challenge(&verifier);
     let resp = http
@@ -262,9 +264,9 @@ pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<Dev
     let body = resp.text().map_err(net)?;
     if !status.is_success() {
         let detail = serde_json::from_str::<OAuthError>(&body).map(|e| describe(&e)).unwrap_or_else(|_| format!("HTTP {}", status.as_u16()));
-        return Err(err(ErrorCode::AccessDenied, format!("device authorization refused: {detail}")));
+        return Err(err(ErrorCode::AccessDenied, text!("device authorization refused: {detail}", "serwer logowania nie wydał kodu: {detail}")));
     }
-    let r: DeviceReply = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, format!("bad device authorization response: {e}")))?;
+    let r: DeviceReply = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad device authorization response: {e}", "zła odpowiedź serwera logowania z kodem: {e}")))?;
     Ok(DeviceAuthorization {
         device_code: r.device_code,
         user_code: r.user_code,
@@ -295,9 +297,9 @@ pub fn poll_device_once(http: &Client, s: &OidcSettings, token_endpoint: &str, a
         TokenReply::Err(e) => match e.error.as_str() {
             "authorization_pending" => Ok(DevicePoll::Pending),
             "slow_down" => Ok(DevicePoll::SlowDown),
-            "access_denied" => Err(err(ErrorCode::AccessDenied, "the login was denied")),
-            "expired_token" => Err(err(ErrorCode::DeviceCodeExpired, "the login code expired before it was approved")),
-            _ => Err(err(ErrorCode::AccessDenied, format!("login failed: {}", describe(&e)))),
+            "access_denied" => Err(err(ErrorCode::AccessDenied, text!("the login was denied", "logowanie odrzucono"))),
+            "expired_token" => Err(err(ErrorCode::DeviceCodeExpired, text!("the login code expired before it was approved", "kod logowania wygasł, zanim został potwierdzony"))),
+            _ => Err(err(ErrorCode::AccessDenied, text!("login failed: {}", "logowanie się nie udało: {}", describe(&e)))),
         },
     }
 }
@@ -323,7 +325,7 @@ pub fn poll_device_token(
             DevicePoll::SlowDown => interval += SLOW_DOWN_STEP_S,
         }
         if elapsed >= a.expires_in {
-            return Err(err(ErrorCode::DeviceCodeExpired, "the login code expired before it was approved"));
+            return Err(err(ErrorCode::DeviceCodeExpired, text!("the login code expired before it was approved", "kod logowania wygasł, zanim został potwierdzony")));
         }
     }
 }
@@ -333,7 +335,7 @@ fn session_from(s: &OidcSettings, t: TokenResponse, old_refresh: Option<&str>) -
     let refresh = t
         .refresh_token
         .or_else(|| old_refresh.map(|r| r.to_string()))
-        .ok_or_else(|| err(ErrorCode::BadResponse, "the identity provider returned no refresh token (is offline access / refresh enabled for the client?)"))?;
+        .ok_or_else(|| err(ErrorCode::BadResponse, text!("the identity provider returned no refresh token (is offline access / refresh enabled for the client?)", "serwer logowania nie dał tokenu odświeżania (czy ten klient ma go włączony?)")))?;
     Ok(StoredSession {
         issuer: s.issuer.clone(),
         client_id: s.client_id.clone(),
@@ -366,9 +368,9 @@ pub fn refresh_session(http: &Client, s: &OidcSettings, sess: &StoredSession) ->
     match post_form(http, s, &d.token_endpoint, &[("grant_type", "refresh_token"), ("refresh_token", &sess.refresh_token)])? {
         TokenReply::Ok(t) => session_from(s, t, Some(&sess.refresh_token)),
         TokenReply::Err(e) if e.error == "invalid_grant" => {
-            Err(err(ErrorCode::LoginRequired, "the stored login expired or was revoked").with_hint("Run: koval login"))
+            Err(err(ErrorCode::LoginRequired, text!("the stored login expired or was revoked", "logowanie wygasło albo zostało cofnięte")).with_hint("Run: koval login"))
         }
-        TokenReply::Err(e) => Err(err(ErrorCode::Infra, format!("token refresh failed: {}", describe(&e)))),
+        TokenReply::Err(e) => Err(err(ErrorCode::Infra, text!("token refresh failed: {}", "nie udało się odnowić logowania: {}", describe(&e)))),
     }
 }
 
@@ -380,13 +382,13 @@ pub fn fresh_access_token(sess: &StoredSession) -> Option<&str> {
 /// Revokes the refresh token at the provider.
 pub fn revoke_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> Result<(), KovalError> {
     let d = discover(http, &s.issuer)?;
-    let url = d.revocation_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, "the identity provider has no revocation endpoint"))?;
+    let url = d.revocation_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, text!("the identity provider has no revocation endpoint", "serwer logowania nie umie unieważniać logowań")))?;
     let form = [client_fields(s), vec![("token", sess.refresh_token.as_str()), ("token_type_hint", "refresh_token")]].concat();
     let resp = http.post(&url).form(&form).send().map_err(net)?;
     if resp.status().is_success() {
         Ok(())
     } else {
-        Err(err(ErrorCode::Infra, format!("revocation failed: HTTP {}", resp.status().as_u16())))
+        Err(err(ErrorCode::Infra, text!("revocation failed: HTTP {}", "unieważnienie się nie udało: HTTP {}", resp.status().as_u16())))
     }
 }
 
@@ -396,8 +398,11 @@ pub fn revoke_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> 
 pub fn logout(http: &Client, s: &OidcSettings, path: &Path) -> Result<bool, KovalError> {
     let Some(sess) = load_session(path) else { return Ok(false) };
     let revoke = revoke_session(http, s, &sess);
-    std::fs::remove_file(path).map_err(|e| err(ErrorCode::LocalIo, format!("cannot delete session file: {e}")))?;
-    revoke.map(|_| true).map_err(|e| KovalError::new(e.code, format!("local session removed, but the server-side revoke failed: {}", e.message)))
+    std::fs::remove_file(path).map_err(|e| err(ErrorCode::LocalIo, text!("cannot delete session file: {e}", "nie udało się usunąć zapisanego logowania: {e}")))?;
+    revoke.map(|_| true).map_err(|e| KovalError::new(e.code, Text::both(
+            format!("local session removed, but the server-side revoke failed: {}", e.message),
+            format!("logowanie usunięto z tego komputera, ale serwer go nie unieważnił: {}", e.message_or_en()),
+        )))
 }
 
 // ---- client credentials ----
@@ -414,7 +419,7 @@ pub fn client_credentials(http: &Client, issuer: &str, client_id: &str, secret: 
     let d = discover(http, issuer)?;
     match post_form(http, &s, &d.token_endpoint, &[("grant_type", "client_credentials")])? {
         TokenReply::Ok(t) => Ok(CachedAccess { token: t.access_token, expires_at: now_unix() + t.expires_in.unwrap_or(60) }),
-        TokenReply::Err(e) => Err(err(ErrorCode::Unauthorized, format!("client credentials rejected: {}", describe(&e)))),
+        TokenReply::Err(e) => Err(err(ErrorCode::Unauthorized, text!("client credentials rejected: {}", "serwer logowania odrzucił konto usługi: {}", describe(&e)))),
     }
 }
 
@@ -424,10 +429,10 @@ pub fn cached_is_fresh(c: &CachedAccess) -> bool {
 
 /// Reads the client secret from a file (first line, trimmed).
 pub fn read_secret_file(path: &str) -> Result<String, KovalError> {
-    let s = std::fs::read_to_string(path).map_err(|e| err(ErrorCode::LocalIo, format!("cannot read KOVAL_OIDC_CLIENT_SECRET_FILE: {e}")))?;
+    let s = std::fs::read_to_string(path).map_err(|e| err(ErrorCode::LocalIo, text!("cannot read KOVAL_OIDC_CLIENT_SECRET_FILE: {e}", "nie da się odczytać pliku z KOVAL_OIDC_CLIENT_SECRET_FILE: {e}")))?;
     let s = s.lines().next().unwrap_or("").trim().to_string();
     if s.is_empty() {
-        return Err(err(ErrorCode::LocalIo, "KOVAL_OIDC_CLIENT_SECRET_FILE is empty"));
+        return Err(err(ErrorCode::LocalIo, text!("KOVAL_OIDC_CLIENT_SECRET_FILE is empty", "plik z KOVAL_OIDC_CLIENT_SECRET_FILE jest pusty")));
     }
     Ok(s)
 }
