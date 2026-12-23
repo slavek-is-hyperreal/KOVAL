@@ -485,7 +485,8 @@ def cover(rules, major, oracle, ir):
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
-               if n not in called and not any(c.startswith(n + ".") for c in called
+               # one tile cast per front end's vector type (clang <256 x i32>, Rust <1024 x i8>): either counts
+               if n not in called and not any(c.startswith(re.sub(r"(cast\..*?)\.v\d+i\d+$", r"\1", n) + ".") for c in called
                                                  if not n.startswith("llvm.x86.") or n.endswith("itofp.round") or n.startswith("llvm.x86.cast."))]
     if missing:
         raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))

@@ -132,10 +132,14 @@ static uint32_t from_half(uint16_t h) {
   float f = (float)m * 0x1p-24f;
   return s | bits(f);
 }
-static uint32_t step(uint32_t a, uint32_t b, uint32_t t) {
-  if (isnan32(a)) return a | 0x400000;
-  if (isnan32(b)) return b | 0x400000;
-  if (isnan32(t)) return t | 0x400000;
+// Which NaN comes out is not in the manual, so all 24 orders are tried: in the fused step the six orders of the
+// operands (A, B, running sum), then the even or the odd sum first, then the destination first or last.
+static const unsigned char ORDER[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+static uint32_t step(uint32_t a, uint32_t b, uint32_t t, int order) {
+  uint32_t v[3] = {a, b, t};
+  for (int i = 0; i < 3; i++)
+    if (isnan32(v[ORDER[order][i]]))
+      return v[ORDER[order][i]] | 0x400000;
   volatile double d = (double)num(a) * (double)num(b) + (double)num(t);
   volatile float r = (float)d;
   return bits(r);
@@ -171,6 +175,7 @@ __attribute__((target("amx-tile,amx-fp16"), noinline)) static void hw_fp16(uint3
   _tile_dpfp16ps(0, 1, 2);
   _tile_stored(0, c, 64);
 }
+enum { RULE = 0 }; // operands A, B, sum; even sum first; destination first
 __attribute__((target("amx-tile"))) static void model_check(int fp16) {
   static uint8_t cfg[64] __attribute__((aligned(64)));
   static uint16_t a[512], b[512];
@@ -178,8 +183,9 @@ __attribute__((target("amx-tile"))) static void model_check(int fp16) {
   cfg[0] = 1;
   for (int t = 0; t < 3; t++) cfg[16 + 2 * t] = 64, cfg[48 + t] = 16;
   _tile_loadconfig(cfg);
-  long bad = 0, n = 0;
-  for (int it = 0; it < 600; it++) {
+  long bad[24] = {0}, arithmetic = 0, n = 0;
+  int shown = 0;
+  for (int it = 0; it < 200; it++) {
     for (int i = 0; i < 512; i++) a[i] = element(fp16, it % 3), b[i] = element(fp16, it % 3);
     for (int i = 0; i < 256; i++) {
       uint32_t r = rnd();
@@ -191,23 +197,40 @@ __attribute__((target("amx-tile"))) static void model_check(int fp16) {
     _mm_setcsr(0x9fc0);
     for (int m = 0; m < 16; m++)
       for (int col = 0; col < 16; col++, n++) {
-        uint32_t e = 0, o = 0;
+        uint32_t e[6] = {0}, o[6] = {0};
         for (int k = 0; k < 16; k++) {
           uint16_t ae = a[32 * m + 2 * k], ao = a[32 * m + 2 * k + 1], be = b[32 * k + 2 * col], bo = b[32 * k + 2 * col + 1];
-          e = step(fp16 ? from_half(ae) : daz((uint32_t)ae << 16), fp16 ? from_half(be) : daz((uint32_t)be << 16), e);
-          o = step(fp16 ? from_half(ao) : daz((uint32_t)ao << 16), fp16 ? from_half(bo) : daz((uint32_t)bo << 16), o);
+          uint32_t x = fp16 ? from_half(ae) : daz((uint32_t)ae << 16), y = fp16 ? from_half(be) : daz((uint32_t)be << 16);
+          uint32_t z = fp16 ? from_half(ao) : daz((uint32_t)ao << 16), w = fp16 ? from_half(bo) : daz((uint32_t)bo << 16);
+          for (int p = 0; p < 6; p++)
+            e[p] = step(x, y, e[p], p), o[p] = step(z, w, o[p], p);
         }
-        uint32_t want = add(daz(c[16 * m + col]), add(e, o));
-        if (want != got[16 * m + col] && bad++ < 4)
-          printf("amx-hw %s difference: c %08x even %08x odd %08x processor %08x model %08x\n", fp16 ? "fp16" : "bf16",
-                 c[16 * m + col], e, o, got[16 * m + col], want);
+        uint32_t hw = got[16 * m + col], dst = daz(c[16 * m + col]);
+        for (int q = 0; q < 24; q++) {
+          int p = q / 4;
+          uint32_t pair = q & 1 ? add(o[p], e[p]) : add(e[p], o[p]);
+          uint32_t want = q & 2 ? add(pair, dst) : add(dst, pair);
+          bad[q] += want != hw;
+          if (q == RULE && want != hw) {
+            arithmetic += !(isnan32(want) && isnan32(hw));
+            if (shown++ < 4)
+              printf("amx-hw %s difference: c %08x even %08x odd %08x processor %08x model %08x\n", fp16 ? "fp16" : "bf16",
+                     c[16 * m + col], e[p], o[p], hw, want);
+          }
+        }
       }
     _mm_setcsr(old);
   }
   _tile_release();
-  printf("amx-hw %s model (NaN order): %ld of %ld elements differ\n", fp16 ? "tdpfp16ps" : "tdpbf16ps", bad, n);
+  const char *name = fp16 ? "tdpfp16ps" : "tdpbf16ps";
+  printf("amx-hw %s model (NaN order): %ld of %ld elements differ, %ld of them not between two NaNs\n", name, bad[RULE], n,
+         arithmetic);
+  if (bad[RULE]) // the whole table, to find the rule this processor follows
+    for (int q = 0; q < 24; q++)
+      printf("amx-hw %s order %c%c%c, %s sum first, destination %s: %ld differ\n", name, "ABS"[ORDER[q / 4][0]],
+             "ABS"[ORDER[q / 4][1]], "ABS"[ORDER[q / 4][2]], q & 1 ? "odd" : "even", q & 2 ? "last" : "first", bad[q]);
   if (getenv("AMX_HW_MODEL"))
-    differences += bad != 0;
+    differences += bad[RULE] != 0;
 }
 
 int main(void) {

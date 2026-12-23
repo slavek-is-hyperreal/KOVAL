@@ -611,7 +611,8 @@ bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, 
     if (N.starts_with("cast.vector.to.tile.")) {
       Value *V = CI->getArgOperand(0);
       auto *L = dyn_cast<LoadInst>(V);
-      if (L && L->isSimple() && L->hasOneUse()) { // copy where the program loads, without the 1 KB register value
+      // (both shortcuts only within one block: across blocks, a loop could have written the slot again in between)
+      if (L && L->isSimple() && L->hasOneUse() && L->getParent() == CI->getParent()) { // copy where the program loads, without the 1 KB register value
         IRBuilder<> LB(L);
         LB.CreateMemCpy(Slot[CI], Align(64), L->getPointerOperand(), L->getAlign(), AmxTile);
         Dead.push_back(CI);
@@ -622,7 +623,7 @@ bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, 
     } else if (N.starts_with("cast.tile.to.vector.")) {
       AllocaInst *From = Slot.lookup(CI->getArgOperand(0));
       auto *S = CI->hasOneUse() ? dyn_cast<StoreInst>(CI->user_back()) : nullptr;
-      if (S && S->isSimple() && S->getValueOperand() == CI) {
+      if (S && S->isSimple() && S->getValueOperand() == CI && S->getParent() == CI->getParent()) {
         IRBuilder<> SB(S);
         SB.CreateMemCpy(S->getPointerOperand(), S->getAlign(), From, Align(64), AmxTile);
         Dead.push_back(S);

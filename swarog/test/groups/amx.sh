@@ -23,19 +23,42 @@ run_amx() {
   local M32="-m32 -DSWAROG_NOLIBC -D__MM_MALLOC_H"
   if ! amx_build x86-64 $RT "$HERE/amx_tiles.c" -o "$B/rt64" 2> "$B/rt64.err" || ! "$B/rt64" > "$B/rt64.out"; then
     bad "amx/runtime x86-64" "$(head -c 300 "$B/rt64.err")"
-  elif ! amx_build pentium-m $RT $M32 -c "$HERE/amx_tiles.c" -o "$B/rt32.o" 2> "$B/rt32.err" ||
-       ! $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2>> "$B/rt32.err" ||
-       ! ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$B/rt32.o" "$B/start32.o" \
-            /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$B/rt32" 2>> "$B/rt32.err"; then
-    bad "amx/runtime pentium-m -m32 build" "$(head -c 300 "$B/rt32.err")"
   else
-    "$B/rt32" > "$B/rt32.out"
-    check "amx/runtime: 32-bit Pentium M gives the results of x86-64 ($(wc -l < "$B/rt64.out") tests)" \
-      bash -c "[ \$(wc -l < $B/rt64.out) = 8 ] && cmp $B/rt64.out $B/rt32.out"
-    check "amx/runtime: the Pentium M program has no instruction outside the CPU" "$CHECKISA" "$B/rt32" pentium-m
     if [ $HAVE_SDE = 1 ] && [ -s tiles.oracle.out ]; then
       check "amx/runtime x86-64 equals the SDE oracle" bash -c "grep -v '^values ' tiles.oracle.out | cmp - $B/rt64.out"
     else skip "amx/runtime against the oracle" "SDE unset"; fi
+    if [ ! -e /usr/lib32/libc.so.6 ] || [ ! -e /usr/lib32/libgcc_s.so.1 ]; then
+      skip "amx/runtime pentium-m -m32" "no 32-bit C library (/usr/lib32)"
+    elif ! amx_build pentium-m $RT $M32 -c "$HERE/amx_tiles.c" -o "$B/rt32.o" 2> "$B/rt32.err" ||
+         ! $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2>> "$B/rt32.err" ||
+         ! ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$B/rt32.o" "$B/start32.o" \
+              /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$B/rt32" 2>> "$B/rt32.err"; then
+      bad "amx/runtime pentium-m -m32 build" "$(head -c 300 "$B/rt32.err")"
+    else
+      "$B/rt32" > "$B/rt32.out"
+      check "amx/runtime: 32-bit Pentium M gives the results of x86-64" \
+        bash -c "[ \$(wc -l < $B/rt64.out) = 8 ] && cmp $B/rt64.out $B/rt32.out"
+      check "amx/runtime: the Pentium M program has no instruction outside the CPU" "$CHECKISA" "$B/rt32" pentium-m
+    fi
+  fi
+
+  # Rust: core::arch casts tiles through <1024 x i8>. Needs a rustc on the plugin's LLVM that has the (unstable)
+  # AMX intrinsics: the one that built the helpers, from LLVM 23 on.
+  local RS; RS=$(sed -n 's/^SWAROG_HELPER_RUSTC:[A-Z]*=//p' "$(dirname "$PLUGIN")/CMakeCache.txt" 2> /dev/null)
+  RS=${SWAROG_AMX_RUSTC:-$RS}
+  local RF="--edition 2021 -Copt-level=2"
+  if [ $HAVE_SDE = 0 ]; then skip "amx/rust" "SDE unset"
+  elif [ "$LLVM_MAJOR" -lt 23 ] || [ ! -x "$RS" ]; then skip "amx/rust" "no rustc on LLVM 23 with the AMX intrinsics"
+  elif ! RUSTC_BOOTSTRAP=1 "$RS" $RF "$HERE/amx_rust.rs" -o "$B/rs.oracle" 2> "$B/rs.err" ||
+       ! sde -spr "$B/rs.oracle" > "$B/rs.expect"; then bad "amx/rust oracle" "$(head -c 300 "$B/rs.err")"
+  else
+    for cpu in x86-64 haswell; do
+      if RUSTC_BOOTSTRAP=1 SWAROG_TARGET_CPU=$cpu "$RS" $RF -Zllvm-plugins="$PLUGIN" "$HERE/amx_rust.rs" -o "$B/rs.$cpu" 2> "$B/rs.err"; then
+        if [ $cpu = haswell ]; then sde -hsw "$B/rs.$cpu" > "$B/rs.$cpu.out"; else "$B/rs.$cpu" > "$B/rs.$cpu.out"; fi
+        check "amx/rust $cpu: both intrinsic families as under SDE" bash -c \
+          "[ \$(wc -l < $B/rs.expect) = 2 ] && diff $B/rs.expect $B/rs.$cpu.out && ! objdump -d --no-show-raw-insn $B/rs.$cpu | grep -q -P '\\t(tdpb|tileload|ldtilecfg)[a-z0-9]*\\s'"
+      else bad "amx/rust $cpu build" "$(head -c 300 "$B/rs.err")"; fi
+    done
   fi
 
   # faults, one process each: SDE names the class, the lowered program dies of the signal for it

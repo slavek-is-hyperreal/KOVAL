@@ -13,7 +13,7 @@ checked. Rules: `rules/amx.automagicon`.
 | `_tile_loadd`, `_tile_stream_loadd`, `_tile_stored` | tile numbers |
 | `_tile_dpbssd`, `_tile_dpbsud`, `_tile_dpbusd`, `_tile_dpbuud` | tile numbers |
 | `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*` | the tile type of clang |
-| the same `llvm.x86.*` names from Rust | |
+| the same from Rust (`core::arch`, unstable feature `x86_amx_intrinsics`) | both families |
 
 Refused as "not written yet": BF16, FP16, complex, FP8, the AVX512 and MOVRS forms.
 `amx-permission` (below) is not implemented.
@@ -95,19 +95,21 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | `amx_state.c`, `amx_alias.c` | faults left with `siglongjmp` or returned from; aliased `__tile` operands (checked against the software itself: SDE cannot) |
 | `amx_threads.c`, `amx_multi.c` | four threads and a fork; one state across objects and shared libraries |
 | `amx_hw.c` | the tests native and lowered in one program against a real processor with AMX, plus a scalar model of which NaN `TDPBF16PS` and `TDPFP16PS` return. Skips with the reason where `/proc/cpuinfo` has no `amx_tile`; `.github/workflows/swarog-amx-hw.yml` runs it on sixteen runners by hand |
+| `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise) |
 | warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
 
 Mutations 160 to 173 (`test/groups/amx-mutation.sh`) need SDE.
 
 **The NaN of BF16 and FP16 is open.** `amx_hw.c` carries the rule the design found (operand A, then
 B, then the running sum; the even sum before the odd one; the destination before both). Under SDE
-10.17 `-gnr` on an Intel host all 153,600 elements agree with it for both instructions; on an AMD
-(Zen 4) host the same binary and SDE give other NaNs (85,916 elements differ for BF16, 113,737 for
-FP16), so SDE cannot decide this and only a real processor can. Settle it before writing those
-kernels.
+10.17 `-gnr` on an Ivy Bridge host (Intel, no FMA) all elements agreed with it for both
+instructions; on an EPYC Genoa host (AMD Zen 4) the same binary under the same SDE gave other NaNs
+(of 153,600 elements 85,916 differed for BF16, 113,737 for FP16). The cause is unknown. SDE cannot
+decide this; only a real processor with AMX can. The program prints the mismatches of all 24 orders.
+Settle it before writing those kernels.
 
 **Not checked:** real AMX hardware until `amx_hw.c` has run on one; Core 2, Haswell and Pentium M
-processors (their code runs here on SDE or on an Ivy Bridge); Rust programs.
+processors (their code runs here on SDE or on an Ivy Bridge); Rust below LLVM 23.
 
 ## What Emu64 will still need
 
