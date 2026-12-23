@@ -88,7 +88,11 @@ MXCSR in generic IR is listed but does not fail: LLVM assumes the default floati
 Run time: the MXCSR modes are round down, up, toward zero, FTZ+DAZ, FTZ and DAZ. Not combined: DAZ
 with a directed rounding mode.
 
-## Findings of stage 5A (tested with LLVM 18; not fixed here)
+## Findings of stage 5A (tested with LLVM 18)
+
+Fixed since (the rows below describe the state stage 5A found): the `inChunks` bug (first row, R2 and R5) by the
+`fix-inchunks` branch; R1, R3, R4, the FMA4 row, the `_mm_femms` row by stage 5B
+([stage5b-float512.md](stage5b-float512.md)). The "R" reproducers stay as regression programs.
 
 Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states.
 
@@ -103,15 +107,12 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 | FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |
 | `_mm_femms` on a CPU without 3DNow!: the pass keeps it, llc cannot compile it; the support matrix says `native` | all rungs without 3DNow! | compile `_m_femms()` with the pass for core2 |
 
-**Until 2026-12-22 the invalid-IR bug did not stop a build** (the pass now verifies its result and stops it). `opt` verifies the module and aborts, which is why the states say
-`crash`; `clang -fpass-plugin` does not verify here and compiles the invalid IR. In R5 the program builds without a
-message and lanes 24 to 31 are wrong, with a Release build of the plugin (as the C guest image builds it) on LLVM 18,
-19 and 23. `llvm.floor.v16f32` and `llvm.floor.v8f64` give the same invalid IR; in the one sample run their values
-were right, which is luck. Intrinsics in the state `crash` were left out of the result runs.
+**Until 2026-12-22 an invalid-IR lowering did not stop a build.** `opt` verifies the module and aborts, which is why such
+states say `crash`; `clang -fpass-plugin` does not verify and compiled the invalid IR. The pass now verifies what it lowered
+and stops the build.
 
-The cause is in `inChunks` (`lib/SWARogLower.cpp`): the loop that joins the chunks reads `nelts(Parts[0])` for the
-mask length after it has replaced `Parts[0]` with a joined vector. With `nelts(Parts[2 * I])` instead (tried on a copy,
-not on this branch) R2 and R5 and the two `floor` calls are correct. R1 is a different bug and stays.
+The cause of the first row was in `inChunks` (`lib/SWARogLower.cpp`): the loop that joins the chunks took the mask
+length from a part it had already replaced. Fixed; R5 and R2 give the native values.
 
 R5, `-mavx512fp16 -mavx512vl`, lowered for core2; native lanes 24..31 are `4400 4420 ... 44e0`, lowered prints
 `4300 4340 4380 43c0` twice:

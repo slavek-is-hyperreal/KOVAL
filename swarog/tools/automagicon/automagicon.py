@@ -31,7 +31,7 @@ SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
 LAYERS_DONE = ("ir", "link")
 REWRITES = ("lower", "opt-in")
 # Rules for instructions, not intrinsics: their names and how they appear in IR text.
-INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b"}
+INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b", "llvm.fma.half": r"call [^\n]*@llvm\.(fma|fmuladd)\.(v\d+)?f16\("}
 
 # ---- what a rule may name ------------------------------------------------------
 # Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
@@ -44,7 +44,9 @@ PLAIN = """lowerPmaddUbSw lowerPmaddWd lowerPsign lowerPshufb128 lowerPshufb256 
   lowerRound lowerRoundScalar lowerRoundGeneric lowerFpExtHalf lowerFpTruncHalf lowerCvtPs2Dq256 lowerCvtPs2Ph lowerFmaGeneric lowerFmaAddSub lowerFmaRound
   lowerBlendvFp lowerDpps lowerDppd lowerInsertps lowerPhminposuw lowerBextr lowerBextri lowerBzhi
   lowerPternlog lowerAesImc lowerAesKeygen lowerPclmul lowerSha1Rnds4 lowerSha1Nexte lowerSha1Msg1 lowerSha1Msg2
-  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop""".split()
+  lowerSha256Rnds2 lowerSha256Msg1 lowerSha256Msg2 lowerRdtscp lowerRdpid lowerRandom lowerClflush lowerZero lowerNop
+  lowerF512FmaHalf lowerF512Femms
+  lowerF512Arith lowerF512Cmp lowerF512Cvt lowerF512Special lowerF512Approx""".split()
 FUNCTIONS = {f: {} for f in PLAIN}
 FUNCTIONS.update({
     "lowerPack": {"saturation": UNSIGNED},
@@ -100,7 +102,7 @@ FUNCTIONS.update({
 SPLIT = "split128"
 SPLIT_RE = re.compile(r"llvm\.(x86\.[a-z0-9.]+)")
 # 'requires_operand': const char *f(const CallInst *)
-OPERAND_FUNCTIONS = ("sseCmpPredicate",)
+OPERAND_FUNCTIONS = ("sseCmpPredicate", "f512IntSource")
 
 
 class RuleError(Exception):
@@ -476,7 +478,8 @@ def cover(rules, major, oracle, ir):
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
-               if n not in called and not any(c.startswith(n + ".") for c in called if not n.startswith("llvm.x86."))]
+               if n not in called and not any(c.startswith(n + ".") for c in called
+                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round"))]
     if missing:
         raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))
 

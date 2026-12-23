@@ -197,6 +197,14 @@ static cl::opt<int> OptDbgFpMut(
              "cvtps2dq (depends on MXCSR.RC), 7 half to float does not quiet a signalling NaN, "
              "8 float to half ignores MXCSR.DAZ, 9 half to float gives -0 for +0 under RC = down"),
     cl::init(0));
+static cl::opt<int> OptDbgF512Mut(
+    "swarog-debug-f512-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (stage 5B float512): 130 vcvtps2ph ignores DAZ with a directed immediate, "
+             "131 unsigned to fp keeps -0 and embedded rounding of int to fp is nearest, 132 half fma ignores MXCSR.RC, 133 embedded rounding not set, "
+             "134 MXCSR not restored, 135 float to integer range one bit too narrow and compare predicate reduced to 3 bits, 136 rndscale ignores the "
+             "scale, 137 scalef ignores FTZ, 138 range -0/+0 order, fpclass denormal, fixupimm +1 token, "
+             "139 getmant exponent parity and getexp of zero"),
+    cl::init(0));
 static cl::opt<int> OptDbgFmaMut(
     "swarog-debug-fma-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY: 1 no NaN fix-up (plain llvm.fma, the old behaviour), "
@@ -1789,11 +1797,22 @@ Value *readMxcsr(Ctx &X) {
   return X.B.CreateLoad(X.B.getInt32Ty(), Slot);
 }
 
+// Denormal elements of a float vector become zeros of their sign where Daz (i1) is set.
+Value *dazPs(IRBuilder<> &B, Value *V, Value *Daz) {
+  unsigned N = nelts(V);
+  auto *IT = vty(B.getInt32Ty(), N);
+  Value *I = B.CreateBitCast(V, IT);
+  Value *Den = B.CreateICmpEQ(B.CreateAnd(I, ConstantInt::get(IT, 0x7F800000)), Constant::getNullValue(IT));
+  Value *Z = B.CreateAnd(Den, B.CreateVectorSplat(N, Daz));
+  return B.CreateBitCast(B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I), V->getType());
+}
+
 Value *lowerCvtPs2Ph(Ctx &X) {
   IRBuilder<> &B = X.B;
   uint64_t Imm;
   if (!constImm(X, 1, "vcvtps2ph", Imm))
     return nullptr;
+  Value *Csr = X.T.has("sse") ? readMxcsr(X) : nullptr; // RC (imm bit 2) and DAZ
   Value *Mode;
   if (Imm & 4) {
     // MXCSR.RC at run time. MXCSR exists only with SSE.
@@ -1801,7 +1820,7 @@ Value *lowerCvtPs2Ph(Ctx &X) {
       X.Err = "vcvtps2ph imm8 bit 2 (rounding from MXCSR.RC) needs MXCSR, and the target has no SSE";
       return nullptr;
     }
-    Mode = B.CreateAnd(B.CreateLShr(readMxcsr(X), 13), 3);
+    Mode = B.CreateAnd(B.CreateLShr(Csr, 13), 3);
     if (OptDbgFpMut == 3)
       Mode = B.getInt32(0);
   } else {
@@ -1809,6 +1828,9 @@ Value *lowerCvtPs2Ph(Ctx &X) {
   }
   Value *A = X.arg(0);
   unsigned N = nelts(A);
+  // the instruction reads a denormal input as zero under MXCSR.DAZ, whatever the immediate
+  if (Csr && !(OptDbgF512Mut == 130 && !(Imm & 4)))
+    A = dazPs(B, A, B.CreateICmpNE(B.CreateAnd(Csr, 0x40), B.getInt32(0)));
   Value *I = cvtPs2PhInt(B, A, Mode);
   if (N == 8)
     return I;
@@ -1827,12 +1849,7 @@ Value *lowerFpTruncHalf(Ctx &X) {
   if (OptDbgFpMut == 8)
     Daz = B.getFalse();
   Value *R = inChunks(B, V, 4, [&](Value *P) {
-    auto *IT = vty(B.getInt32Ty(), 4);
-    Value *I = B.CreateBitCast(P, IT);
-    Value *Den = B.CreateICmpEQ(B.CreateAnd(I, ConstantInt::get(IT, 0x7F800000)), Constant::getNullValue(IT));
-    Value *Z = B.CreateAnd(Den, B.CreateVectorSplat(4, Daz));
-    I = B.CreateSelect(Z, B.CreateAnd(I, ConstantInt::get(IT, 0x80000000u)), I);
-    return cvtPs2PhInt(B, B.CreateBitCast(I, P->getType()), Mode);
+    return cvtPs2PhInt(B, dazPs(B, P, Daz), Mode);
   });
   return B.CreateBitCast(R, X.CI.getType());
 }
@@ -3303,6 +3320,11 @@ const Rule *classify(StringRef Name) {
   const Rule *E = llvm::lower_bound(ExactRules, Name, [](const Rule &R, StringRef N) { return StringRef(R.Match) < N; });
   if (E != std::end(ExactRules) && Name == E->Match && !Dropped(*E))
     return E;
+  // overloaded names with one rule for their float and double results (not FP16 ones)
+  for (StringRef Base : {"llvm.x86.avx512.sitofp.round", "llvm.x86.avx512.uitofp.round"})
+    if (Name.size() > Base.size() && Name.starts_with(Base) && !Name.contains("f16.") &&
+        (Name.ends_with(".v8i64") || Name.ends_with(".v16i32")))
+      return classify(Base);
   for (const Rule &R : PrefixRules)
     if (Name.starts_with(R.Match) && !Dropped(R))
       return &R;
@@ -3311,6 +3333,11 @@ const Rule *classify(StringRef Name) {
 
 // Two instructions have rules as well, under names in the style of an intrinsic.
 const char *halfKey(const Instruction &I) {
+  if (auto *CI = dyn_cast<CallInst>(&I); CI && I.getType()->getScalarType()->isHalfTy() && CI->getCalledFunction()) {
+    Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
+    if (ID == Intrinsic::fma || ID == Intrinsic::fmuladd)
+      return "llvm.fma.half"; // vfmadd*ph/sh
+  }
   if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
     return "llvm.fpext.half";
   // double to half is a library call (__truncdfhf2) with F16C, too
@@ -3332,7 +3359,10 @@ const Rule *genericRule(const Instruction &I, const TargetInfo &T, bool HadFMA, 
                         function_ref<bool(StringRef)> Had) {
   if (const char *Key = halfKey(I)) {
     const Rule *R = classify(Key);
-    return R && T.has("sse2") && Had(R->Feature) && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
+    // half llvm.fma is one rounding wherever it comes from: any function with a fused
+    // multiply-add, not only AVX512-FP16 (without this rule the double helpers would get it)
+    bool Compiled = R && (Had(R->Feature) || (HadFMA && StringRef(Key) == "llvm.fma.half"));
+    return Compiled && T.has("sse2") && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
   }
   auto *CI = dyn_cast<CallInst>(&I);
   // x86 names are decided by their full name (an overloaded one, such as
@@ -3860,8 +3890,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       if (F.isDeclaration())
         continue;
       FnFeatures FF = parseFnFeatures(F);
-      // compiled for FMA3 (AVX512F implies it): llvm.fma there would be vfmadd*
-      bool HadFMA = llvm::is_contained(FF.Pos, "fma") || llvm::is_contained(FF.Pos, "avx512f");
+      // compiled for FMA3 (AVX512F implies it) or FMA4: llvm.fma there would be vfmadd*
+      bool HadFMA = llvm::is_contained(FF.Pos, "fma") || llvm::is_contained(FF.Pos, "avx512f") ||
+                    llvm::is_contained(FF.Pos, "fma4");
       bool LowerAllNow = lowerAll();
       // Effective target of THIS function: the target CPU minus the function's
       // own negations (-mno-sse, ...), so a lowering never picks a rung the
@@ -3884,6 +3915,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       }
       const TargetInfo &TF = *TFp;
       auto Had = [&](StringRef Fe) { return CompiledFor(F, FF).has(Fe); };
+      // casts of user code stay as they are (the fix costs vectorization): only vector casts, which
+      // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
+      bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
+                     (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+      if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
+        f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
           llvm::any_of(instructions(F), [](const Instruction &I) {
             return I.getType()->getScalarType()->isHalfTy() ||
@@ -3921,7 +3958,12 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         if (R->OperandFeature)
           if (const char *Extra = R->OperandFeature(Call); *Extra)
             Need = Need.empty() ? Extra : Need + "+" + Extra;
-        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow)) {
+        bool No32 = Triple(M.getTargetTriple()).isArch32Bit() && f512Only64(Full);
+        if (No32 && !(R->Fn && (R->A == Action::Lower || (R->A == Action::OptIn && allowedKey(R->Key))))) {
+          Fail(Full, F, "requires a 64-bit target");
+          continue;
+        }
+        if (featuresOK(TF, Need) && !(R->Fn && LowerAllNow) && !No32) {
           Rep.add(F, Full, "native");
           continue; // legal on the target: stays a native instruction
         }
