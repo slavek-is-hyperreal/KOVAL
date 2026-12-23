@@ -104,7 +104,9 @@ def selects(argv):
     llc 20 to 23 do so on the 64-bit rdrand for a 32-bit target (older ones crash; it stopped CI runners)."""
     def limit():
         resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        # 1, not 0: with a core_pattern that is a pipe, 0 still writes a dump
+        hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+        resource.setrlimit(resource.RLIMIT_CORE, (1 if hard else 0, hard))
     try:
         return subprocess.run(argv, capture_output=True, preexec_fn=limit, timeout=60).returncode == 0
     except subprocess.TimeoutExpired:
