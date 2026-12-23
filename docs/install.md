@@ -82,7 +82,7 @@ The wizard runs these; you can too.
 cargo build --release --locked -p server -p koval-cli
 sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
 sudo deploy/firecracker/selftest.sh <vmlinux> <rootfs.squashfs>
-sudo KOVAL_FETCH_SYSROOT=/path/outside/home/to/rust deploy/systemd/install-service.sh target/release/server
+sudo KOVAL_FETCH_SYSROOT=/opt/pinned-rust-toolchain deploy/systemd/install-service.sh target/release/server
 sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
 ```
 
