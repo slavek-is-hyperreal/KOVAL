@@ -45,7 +45,7 @@ line="$*"; line=${line//"$REPO/"/}
 echo "$line" >> "$FAKE/sudo.log"
 if [ -s "$FAKE/fail" ] && grep -qF -- "$(cat "$FAKE/fail")" <<< "$line"; then echo "fake: it broke" >&2; exit 1; fi
 if [ "$1" = env ]; then shift; while [[ $1 == *=* ]]; do export "${1?}"; shift; done; fi
-unit() { mkdir -p "$R/etc/systemd/system"; : > "$R/etc/systemd/system/$1"; }
+unit() { mkdir -p "$(dirname "$R/etc/systemd/system/$1")"; : > "$R/etc/systemd/system/$1"; }
 answer_server() { sed -n 's/^KOVAL_AUTH_MODE=//p' "$R/etc/koval/server.env" | grep . > "$FAKE/server_mode" || echo legacy > "$FAKE/server_mode"; }
 case $1 in
     */setup-lib/root.sh) exec "$@" ;;
@@ -62,7 +62,7 @@ case $1 in
         unit koval.service; answer_server ;;
     docker) [ "$2" = pull ] || { echo "fake: unexpected docker $*" >&2; exit 1; } ;;
     */keycloak/install.sh)
-        unit koval-keycloak.service; : > "$FAKE/kc_up"
+        unit koval-keycloak.service; : > "$FAKE/kc_up"; unit koval.service.d/keycloak.conf
         mkdir -p "$R$KOVAL_DATA_DIR/keycloak"; printf 'KC_BOOTSTRAP_ADMIN_USERNAME=a\nKC_BOOTSTRAP_ADMIN_PASSWORD=b\n' > "$R$KOVAL_DATA_DIR/keycloak/keycloak.env" ;;
     systemctl) case "$2 $3" in
         "start koval-keycloak.service") : > "$FAKE/kc_up" ;;
@@ -290,6 +290,33 @@ for broken in ("setup-host.sh", "copy-toolchain", "copy-images", "env-set", "ins
     if broken not in ("setup-host.sh",):
         ok2 = ok2 and not any("setup-host.sh" in l for l in s.sudo())
     check("broken at %s: says where; the next run finishes" % broken, ok and ok2, out + "\n-----\n" + out2)
+
+# ---- the images arrive later --------------------------------------------------------------------------------
+s = System()
+del s.answers["images_dir"]
+rc, out = s.run("--yes")
+check("without images: installs, and says that builds do not work", rc == 0 and "BUILDS DO NOT WORK YET" in out
+      and "images=no" in s.get("etc/koval/setup.state", True), out)
+s.set("sudo.log", "")
+s.answers["images_dir"] = s.images
+rc, out = s.run("--yes")
+done = s.sudo()
+check("images added later: saved, copied, named to the server, tested", rc == 0 and "root.sh backup" in done[0] and
+      any("copy-images" in l for l in done) and any("selftest" in l for l in done) and
+      not any("install-service" in l or "setup-host" in l for l in done) and
+      "koval-rust-1.100.1-swarog-abc" in s.get("etc/koval/server.env", True) and
+      "images=yes" in s.get("etc/koval/setup.state", True), out)
+
+# ---- a Keycloak installation stopped between its unit and its drop-in --------------------------------------
+s = System()
+s.set("fail", "keycloak/install.sh")
+s.run("--yes")
+s.put("etc/systemd/system/koval-keycloak.service", "")
+s.set("kc_up", "1")
+s.set("fail", "")
+s.set("sudo.log", "")
+rc, out = s.run("--yes")
+check("a half-made Keycloak installation is finished", rc == 0 and any("keycloak/install.sh" in l for l in s.sudo()), out)
 
 # ---- an old installation ------------------------------------------------------------------------------------
 s = System()

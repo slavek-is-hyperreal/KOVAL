@@ -106,4 +106,6 @@ systemctl daemon-reload
 for u in $WANTS; do systemctl enable "$u"; done
 systemctl start $WANTS
 systemctl --no-pager --lines=3 status $WANTS || true
-echo "Keycloak: http://127.0.0.1:8180 (admin password in $KOVAL_DATA_DIR/keycloak/keycloak.env)"
+echo "Keycloak: http://127.0.0.1:8180"
+echo "Your own account (an administrator, with a second factor): deploy/setup.sh --account"
+echo "(the password in $KOVAL_DATA_DIR/keycloak/keycloak.env is for the scripts; you do not log in with it)"
