@@ -234,7 +234,8 @@ static cl::opt<int> OptDbgAmxMut(
              "product takes any split form, 183 no NaN order in the last two additions, 184 the accumulation order "
              "of VDPBF16PS, 185 MXCSR not set, 186 the real part adds its second term, 187 "
              "the imaginary part pairs the halves as the real one, 190 ties of float to BF16 away from even, 191 "
-             "the high form written into the low half, 192 int to float under the caller's rounding. Not mutations, for measurements: 1000 never "
+             "the high form written into the low half, 192 int to float under the caller's rounding, 193 FP8 sum in one double, 194 FP8 destination added "
+             "before the sum is rounded, 195 HF8 and BF8 swapped in the mixed forms. Not mutations, for measurements: 1000 never "
              "skip zeros, 1001 always, 1002 no VNNI kernel"),
     cl::init(0));
 static cl::opt<bool> OptDbgAmxEmit(

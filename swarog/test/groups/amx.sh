@@ -26,6 +26,11 @@ run_amx() {
   group_equiv complex "$HERE/amx_cx.c" "$AMXFP -mamx-complex" -gnr \
     "x86-64-O2|x86-64|-O2|-p4p" "core2-O0|core2|-O0|-mrm" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O0|haswell|-O0|-hsw" \
     "skx-O2|skylake-avx512|-O2|-skx"
+  if [ "$LLVM_MAJOR" -ge 23 ]; then
+    group_equiv fp8 "$HERE/amx_fp8.c" "$AMXFE -mamx-fp8" -dmr \
+      "x86-64-O2|x86-64|-O2|-p4p" "core2-O0|core2|-O0|-mrm" "ivb-O2|ivybridge|-O2|-ivb" "hsw-O0|haswell|-O0|-hsw" \
+      "skx-O2|skylake-avx512|-O2|-skx"
+  else skip "amx/fp8" "AMX-FP8 needs the clang of LLVM 23"; fi
   local ROWFE="$AMXFE -mamx-movrs -mamx-avx512 -mavx10.2 -mavx512f"
   if [ "$LLVM_MAJOR" -ge 23 ]; then
     group_equiv rows "$HERE/amx_rows.c" "$ROWFE" -dmr \
@@ -83,6 +88,15 @@ run_amx() {
           bash -c "[ \$(wc -l < $B/fp64.out) = 4 ] && cmp $B/fp64.out $B/fp32.out"
         check "amx/runtime BF16 and FP16: no instruction outside the Pentium M" "$CHECKISA" "$B/fp32" pentium-m
       else bad "amx/runtime BF16 and FP16 -m32" "$(head -c 300 "$B/fp.err")"; fi
+      if [ "$LLVM_MAJOR" -ge 23 ]; then
+        if amx_build x86-64 $RT -msse2 "$HERE/amx_fp8.c" -o "$B/f8.64" 2> "$B/f8.err" && "$B/f8.64" > "$B/f8.64.out" &&
+           amx_build pentium-m $RT $M32 -msse2 -c "$HERE/amx_fp8.c" -o "$B/f8.o" 2>> "$B/f8.err" &&
+           ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$B/f8.o" "$B/start32.o" \
+                /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$B/f8.32" 2>> "$B/f8.err" && "$B/f8.32" > "$B/f8.32.out"; then
+          check "amx/runtime FP8: 32-bit Pentium M gives the results of x86-64" \
+            bash -c "[ \$(wc -l < $B/f8.64.out) = 4 ] && cmp $B/f8.64.out $B/f8.32.out"
+        else bad "amx/runtime FP8 -m32" "$(head -c 300 "$B/f8.err")"; fi
+      fi
     fi
   fi
 
@@ -164,6 +178,11 @@ run_amx() {
       check "amx/hardware program under SDE -gnr: the three lowered variants equal the tile instructions" bash -c \
         "[ \$(grep -c 'amx-hw tiles .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'amx-hw products .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'NaN order' $B/hw.sde) = 2 ]"
       grep 'NaN order' "$B/hw.sde"
+      # a processor with AMX but without AMX-FP16 (Sapphire Rapids): the program must not execute an FP16 tile product
+      AMX_HW_UNCHECKED=1 AMX_NOFP16=1 sde -spr "$B/hw/amx-hw" > "$B/hw.spr" 2>&1
+      check "amx/hardware program without AMX-FP16 (SDE -spr): runs to the end, everything equal" bash -c \
+        "[ $? = 0 ] && grep -q -x 'amx-hw: all equal' $B/hw.spr && grep -q 'fp16 model: skipped' $B/hw.spr"
+      grep 'denormal destination' "$B/hw.sde"
       # the NaN payloads: only where this SDE, on this host, agrees with the order the kernels are written for
       if [ "$(grep -c 'NaN order): 0 of' "$B/hw.sde")" = 2 ]; then
         if $CLANG -O2 $AMXFP -DNANBITS -I"$HERE" "$HERE/amx_fp.c" -o "$B/bits.oracle" 2> "$B/bits.err" &&
@@ -234,11 +253,6 @@ run_amx() {
     "cannot lower llvm.x86.ldtilecfg in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd.internal in function .*freestanding"
-  if [ "$LLVM_MAJOR" -ge 23 ]; then
-    expect_error amx/not-written x86-64 "" "-mamx-fp8 -O2" "$HERE/amx_refused.c" \
-      "cannot lower llvm.x86.tdpbf8ps in function f: AMX tiles in software: this form is not written yet" \
-      "cannot lower llvm.x86.tdphf8ps in function f"
-  else skip "amx/not-written" "no FP8 intrinsics before LLVM 23"; fi
   check "amx/32-bit IR is refused" bash -c "! SWAROG_TARGET_CPU=pentium-m $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $HERE/amx_32.ll -disable-output 2> $B/32.err && grep -q 'AMX exists only in 64-bit mode' $B/32.err"
 
   # programs without tiles, and targets with tiles, get nothing of the runtime

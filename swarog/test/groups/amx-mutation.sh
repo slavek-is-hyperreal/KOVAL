@@ -70,7 +70,15 @@ if [ -n "${SDE:-}" ]; then
     [ -s amx.$2.expect ] && cmp -s amx.$2.expect amx.fp.out
   }
   if amx_fp_run 0 fp; then echo "amx control: BF16 and FP16 equal the oracle (ok)"; else echo "amx control FAILED (fp): $DIFFS"; fail=1; fi
-  if amx_fp_run 0 bits -DNANBITS; then echo "amx control: the NaN payloads equal the oracle (ok)"; else echo "amx control FAILED (NaN bits): $DIFFS"; fail=1; fi
+  # which NaN comes out can be compared only where this SDE, on this host, follows the order written for (amx_hw.c)
+  NANSDE=0
+  if "$HERE/amx-hardware.sh" "$PLUGIN" amx.hw "$CLANG" > amx.hw.build 2>&1; then
+    AMX_HW_UNCHECKED=1 AMX_HW_FP16=1 "$SDE" -gnr -- ./amx.hw/amx-hw > amx.hw.out 2>&1
+    [ "$(grep -c 'NaN order): 0 of' amx.hw.out)" = 2 ] && NANSDE=1
+  else echo "amx control FAILED (hardware program build)"; fail=1; fi
+  if [ $NANSDE = 0 ]; then echo "== mutations 179, 183 SKIPPED (SDE on this host gives another NaN order)"
+  elif amx_fp_run 0 bits -DNANBITS; then echo "amx control: the NaN payloads equal the oracle (ok)"
+  else echo "amx control FAILED (NaN bits): $DIFFS"; fail=1; fi
   # expect_fp <number> <fp|bits> <define> <tests that must differ> <text>
   expect_fp() {
     echo "== mutation $1: $5"
@@ -79,10 +87,10 @@ if [ -n "${SDE:-}" ]; then
     else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
   }
   expect_fp 178 fp "" 'tdpbf16ps|values-bf16' "BF16 takes mulps + addps from exponent sum 120"
-  expect_fp 179 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "the NaN of the second operand before that of the first"
+  [ $NANSDE = 0 ] || expect_fp 179 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "the NaN of the second operand before that of the first"
   expect_fp 180 fp "" 'mxcsr' "MXCSR is not restored"
   expect_fp 182 fp "" 'mix' "a float product takes any split form of the tile"
-  expect_fp 183 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "no NaN order in the last two additions"
+  [ $NANSDE = 0 ] || expect_fp 183 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "no NaN order in the last two additions"
   expect_fp 184 fp "" 'tdpbf16ps' "the accumulation order of VDPBF16PS"
   expect_fp 185 fp "" 'tdpbf16ps|mxcsr' "the caller's MXCSR rounds the products"
 
@@ -108,11 +116,23 @@ if [ -n "${SDE:-}" ]; then
       [ -s amx.rows.expect ] && cmp -s amx.rows.expect amx.rows.out
     }
     if amx_rows_run 0; then echo "amx control: the row forms equal the oracle (ok)"; else echo "amx control FAILED (rows)"; fail=1; fi
+    $CLANG -O2 $AMXFE -mamx-fp8 -I"$HERE" "$HERE/amx_fp8.c" -o amx.f8.oracle && "$SDE" -dmr -- ./amx.f8.oracle > amx.f8.expect 2> /dev/null
+    amx_f8_run() {
+      amx_mutant $1 -O2 -mamx-fp8 "$HERE/amx_fp8.c" -o amx.f8 2> amx.err || return 2
+      { ./amx.f8 > amx.f8.out; } 2> /dev/null
+      DIFFS=$(diff amx.f8.expect amx.f8.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+      [ -s amx.f8.expect ] && cmp -s amx.f8.expect amx.f8.out
+    }
+    if amx_f8_run 0; then echo "amx control: the FP8 products equal the oracle (ok)"; else echo "amx control FAILED (fp8): $DIFFS"; fail=1; fi
+    for n in 193 194 195; do
+      echo "== mutation $n: a wrong FP8 sum"
+      if amx_f8_run $n; then echo "MUTATION NOT DETECTED"; fail=1; else echo "detected: differing tests: $DIFFS"; fi
+    done
     for n in 190 191 192; do
       echo "== mutation $n: a wrong row conversion"
       if amx_rows_run $n; then echo "MUTATION NOT DETECTED"; fail=1; else echo detected; fi
     done
-  else echo "== mutations 190-192 SKIPPED (the row forms need LLVM 23)"; fi
+  else echo "== mutations 190-195 SKIPPED (the row forms and FP8 need LLVM 23)"; fi
 
   echo "== mutation 162: a load drops the split form only after the copy (fault in the middle)"
   amx_state() { amx_mutant $1 -O2 "$HERE/amx_state.c" -o amx.state 2> amx.err || return 2; { ./amx.state > amx.state.out 2>&1; } 2> /dev/null; grep -c ' ok$' amx.state.out; }
@@ -135,4 +155,4 @@ if [ -n "${SDE:-}" ]; then
     for k in 0 2 3 5 7 9 11; do { ./amx.fault $k > /dev/null 2>&1; echo "$k $?" >> amx.fault.got; } 2> /dev/null; done; grep -c ' 139$' amx.fault.got; }
   [ "$(amx_fault 0)" = 7 ] && echo "control: 7 of 7 configurations raise #GP (ok)" || { echo "control FAILED"; fail=1; }
   if [ "$(amx_fault 168)" = 0 ]; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
-else echo "== mutations 160-192 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi
+else echo "== mutations 160-195 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi

@@ -1074,6 +1074,172 @@ AmxRow amxRowOp(StringRef N) {
   return N.starts_with("tcvtrowps2phh") ? AmxRow::PhHigh : AmxRow::PhLow;
 }
 
+// ---- TDPBF8PS, TDPBHF8PS, TDPHBF8PS, TDPHF8PS (AMX-FP8, LLVM 23) ------------------------------
+// Per element the 4 * K products of 8-bit floats are summed exactly, the sum is rounded to float once, and that is
+// added to the destination (RNE, denormals zero and flushed, MXCSR neither read nor written). Every NaN, whatever
+// it came from, is the default NaN; a zero sum is +0. Not in the manual read for this pass: established against
+// Intel SDE 10.17 -dmr (docs/stage6-amx.md).
+//
+// A value is HF8 (E4M3: no infinity, NaN x1111111, largest 448) or BF8 (E5M2, as half). A product is exact in
+// float. The sum is exact as two doubles: products below 64 are multiples of 2^-32 and sum to less than 2^12, the
+// others are multiples of 1/2 and sum to less than 2^38. TwoSum of the two and rounding to odd make the step to
+// float a single rounding (53 >= 24 + 2).
+constexpr const char *AmxFp8Name[] = {"tdpbf8ps", "tdpbhf8ps", "tdphbf8ps", "tdphf8ps"};
+bool amxFp8LeftBf8(int Form) { return Form == 0 || Form == 1; }
+bool amxFp8RightBf8(int Form) { return Form == 0 || Form == 2; }
+
+// byte Byte of every dword of V as a float
+Value *amxFp8Float(IRBuilder<> &B, Value *V, unsigned Byte, bool BF8) {
+  auto *IT = cast<FixedVectorType>(V->getType());
+  Type *FT = vty(B.getFloatTy(), IT->getNumElements());
+  auto K = [&](uint32_t C) { return ConstantInt::get(IT, C); };
+  Value *X = B.CreateAnd(B.CreateLShr(V, K(8 * Byte)), K(255));
+  unsigned Mant = BF8 ? 2 : 3;
+  Value *Sign = B.CreateShl(B.CreateAnd(X, K(0x80)), K(24));
+  Value *E = B.CreateAnd(B.CreateLShr(X, K(Mant)), K(BF8 ? 31 : 15)), *Frac = B.CreateAnd(X, K((1u << Mant) - 1));
+  Value *Moved = B.CreateShl(Frac, K(23 - Mant));
+  Value *Normal = B.CreateOr(B.CreateShl(B.CreateAdd(E, K(BF8 ? 112 : 120)), K(23)), Moved);
+  Value *Tiny = B.CreateBitCast(B.CreateFMul(B.CreateSIToFP(Frac, FT), ConstantFP::get(FT, BF8 ? 0x1p-16 : 0x1p-9)), IT);
+  Value *Bits = B.CreateSelect(B.CreateICmpEQ(E, K(0)), Tiny, Normal);
+  Value *Special = BF8 ? B.CreateICmpEQ(E, K(31)) : B.CreateICmpEQ(B.CreateAnd(X, K(127)), K(127));
+  Value *Other = BF8 ? B.CreateOr(K(0x7f800000), Moved) : static_cast<Value *>(K(0x7fc00000));
+  Bits = B.CreateSelect(Special, Other, Bits);
+  return B.CreateBitCast(B.CreateOr(Sign, Bits), FT);
+}
+
+// kernel(c, a, b, rows of c, dwords per row of a, columns): the arithmetic, under the MXCSR of the caller
+Function *amxFp8Kernel(Module &M, const TargetInfo &T, int Form) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Twine("fp8.") + AmxFp8Name[Form], {Ptr, Ptr, Ptr, I32, I32, I32}, New);
+  if (!New)
+    return F;
+  F->addFnAttr(Attribute::NoInline);
+  IRBuilder<> B(&F->getEntryBlock());
+  unsigned Width = amxWidth(T), Bytes = Width / 8, Lanes = Width / 32, Chunks = 64 / Bytes;
+  Type *Int = vty(I32, Lanes), *Flt = vty(B.getFloatTy(), Lanes), *Dbl = vty(B.getDoubleTy(), Lanes);
+  Type *Long = vty(B.getInt64Ty(), Lanes);
+  bool LeftBf8 = amxFp8LeftBf8(Form), RightBf8 = amxFp8RightBf8(Form);
+  if (amxMut(195) && LeftBf8 != RightBf8)
+    std::swap(LeftBf8, RightBf8);
+  Value *Cp = F->getArg(0), *Ap = F->getArg(1), *Bp = F->getArg(2), *Rows = F->getArg(3), *K = F->getArg(4),
+        *Cols = F->getArg(5);
+  Value *Zero = Constant::getNullValue(Dbl);
+  auto Magnitude = [&](Value *V) {
+    return B.CreateBitCast(B.CreateAnd(B.CreateBitCast(V, Long), ConstantInt::get(Long, ~(1ull << 63))), Dbl);
+  };
+  amxLoop(B, B.getInt32(0), Rows, {}, [&](Value *R, SmallVectorImpl<Value *> &) {
+    Value *Row = B.CreateShl(R, 6);
+    SmallVector<Value *, 8> Sums(2 * Chunks, Zero); // large products, then small ones
+    Sums = amxLoop(B, B.getInt32(0), K, Sums, [&](Value *J, SmallVectorImpl<Value *> &V) {
+      Value *Word = B.CreateAlignedLoad(I32, amxAt(B, Ap, B.CreateAdd(Row, B.CreateShl(J, 2))), Align(4));
+      Value *Splat = B.CreateVectorSplat(Lanes, Word);
+      Value *Left[4];
+      for (unsigned Q = 0; Q < 4; ++Q)
+        Left[Q] = amxFp8Float(B, Splat, Q, LeftBf8);
+      for (unsigned N = 0; N < Chunks; ++N) {
+        Value *Right =
+            B.CreateAlignedLoad(Int, amxAt(B, Bp, B.CreateAdd(B.CreateShl(J, 6), B.getInt32(N * Bytes))), Align(Bytes));
+        for (unsigned Q = 0; Q < 4; ++Q) {
+          Value *P = B.CreateFPExt(B.CreateFMul(Left[Q], amxFp8Float(B, Right, Q, RightBf8)), Dbl);
+          Value *Small = B.CreateFCmpOLT(Magnitude(P), ConstantFP::get(Dbl, 64.0));
+          if (amxMut(193))
+            Small = B.CreateVectorSplat(Lanes, B.getFalse()); // one double for everything
+          V[N] = B.CreateFAdd(V[N], B.CreateSelect(Small, Zero, P));
+          V[Chunks + N] = B.CreateFAdd(V[Chunks + N], B.CreateSelect(Small, P, Zero));
+        }
+      }
+    });
+    for (unsigned N = 0; N < Chunks; ++N) {
+      Value *Hi = Sums[N], *Lo = Sums[Chunks + N];
+      Value *S = B.CreateFAdd(Hi, Lo);
+      Value *Bv = B.CreateFSub(S, Hi);
+      Value *Err = B.CreateFAdd(B.CreateFSub(Hi, B.CreateFSub(S, Bv)), B.CreateFSub(Lo, Bv));
+      Value *Bits = B.CreateBitCast(S, Long);
+      // inexact (false for Inf and NaN) and the last bit even: one step towards the error, which is then odd
+      Value *Step = B.CreateSelect(B.CreateICmpEQ(B.CreateFCmpOGT(Err, Zero), B.CreateFCmpOGT(S, Zero)),
+                                   ConstantInt::get(Long, 1), ConstantInt::get(Long, -1ull, true));
+      Value *Odd = B.CreateAnd(B.CreateFCmpONE(Err, Zero),
+                               B.CreateICmpEQ(B.CreateAnd(Bits, ConstantInt::get(Long, 1)), ConstantInt::get(Long, 0)));
+      Value *Rounded = B.CreateBitCast(B.CreateSelect(Odd, B.CreateAdd(Bits, Step), Bits), Dbl);
+      Value *At = amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(N * Bytes)));
+      Value *Dst = B.CreateAlignedLoad(Flt, At, Align(Bytes));
+      Value *Res = B.CreateFAdd(Dst, B.CreateFPTrunc(Rounded, Flt));
+      if (amxMut(194)) // the destination joins before the sum is rounded
+        Res = B.CreateFPTrunc(B.CreateFAdd(Rounded, B.CreateFPExt(Dst, Dbl)), Flt);
+      Value *Default = B.CreateBitCast(ConstantInt::get(Int, 0xffc00000u), Flt);
+      Res = B.CreateSelect(B.CreateFCmpUNO(Res, Res), Default, Res);
+      SmallVector<Constant *, 16> Index;
+      for (unsigned L = 0; L < Lanes; ++L)
+        Index.push_back(B.getInt32(N * Lanes + L));
+      Value *Inside = B.CreateICmpULT(ConstantVector::get(Index), B.CreateVectorSplat(Lanes, Cols));
+      B.CreateAlignedStore(B.CreateSelect(Inside, Res, Constant::getNullValue(Flt)), At, Align(Bytes));
+    }
+  });
+  B.CreateRetVoid();
+  return F;
+}
+
+// MXCSR round to nearest, FTZ, DAZ around the kernel, then as it was
+void amxFp8Multiply(IRBuilder<> &B, Module &M, const TargetInfo &T, int Form, Value *Cp, Value *Ap, Value *Bp,
+                    Value *Rows, Value *K, Value *Cols) {
+  Function *F = B.GetInsertBlock()->getParent();
+  IRBuilder<> EB(&*F->getEntryBlock().getFirstInsertionPt());
+  Value *Old = EB.CreateAlloca(B.getInt32Ty()), *Ours = EB.CreateAlloca(B.getInt32Ty());
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_stmxcsr), {Old});
+  B.CreateStore(B.getInt32(0x9fc0), Ours);
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_ldmxcsr), {Ours});
+  B.CreateCall(amxFp8Kernel(M, T, Form), {Cp, Ap, Bp, Rows, K, Cols});
+  B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse_ldmxcsr), {Old});
+}
+
+// on the tile state: (destination, first, second)
+Function *amxDpFp8(Module &M, const TargetInfo &T, int Form) {
+  Type *I32 = Type::getInt32Ty(M.getContext());
+  bool New;
+  Function *F = amxFunction(M, T, AmxFp8Name[Form], {I32, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  Value *D = F->getArg(0), *A = F->getArg(1), *Bt = F->getArg(2);
+  std::array<Value *, 3> Shape = amxCheckProduct(B, S, D, A, Bt);
+  amxForget(B, S, D);
+  amxFp8Multiply(B, M, T, Form, amxTileAt(B, S, D), amxTileAt(B, S, A), amxTileAt(B, S, Bt), Shape[0], Shape[1],
+                 B.CreateLShr(Shape[2], 2));
+  amxSetStartRow(B, S);
+  B.CreateRetVoid();
+  return F;
+}
+
+// on values: (result = a copy of c, a, b, rows, colsb of c, colsb of a)
+Function *amxDpFp8Value(Module &M, const TargetInfo &T, int Form) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Twine("value.") + AmxFp8Name[Form], {Ptr, Ptr, Ptr, I32, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *Rows = F->getArg(3), *Colsb = F->getArg(4), *ColsbA = F->getArg(5);
+  amxCheckShape(B, Rows, Colsb);
+  amxTrapIf(B, B.CreateICmpUGT(B.CreateSub(ColsbA, B.getInt32(1)), B.getInt32(63)));
+  amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(ColsbA, B.getInt32(3)), B.getInt32(0)));
+  amxFp8Multiply(B, M, T, Form, F->getArg(0), F->getArg(1), F->getArg(2), Rows, B.CreateLShr(ColsbA, 2),
+                 B.CreateLShr(Colsb, 2));
+  B.CreateRetVoid();
+  return F;
+}
+
+// 0..3 for tdpbf8ps, tdpbhf8ps, tdphbf8ps, tdphf8ps (also with ".internal"), else -1
+int amxFp8Form(StringRef N) {
+  for (int Form = 0; Form < 4; ++Form)
+    if (N == AmxFp8Name[Form] || (N.starts_with(AmxFp8Name[Form]) && N.ends_with(".internal")))
+      return Form;
+  return -1;
+}
+
 // ---- lowerings ---------------------------------------------------------------------------
 enum class AmxOp { LdConfig, StConfig, Release, Zero, Load, Store };
 
@@ -1140,6 +1306,17 @@ Value *lowerAmxDpFloat(Ctx &X, int Form) {
   return nullptr;
 }
 
+Value *lowerAmxDpFp8(Ctx &X, int Form) {
+  if (!amxUsable(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  Value *Arg[3];
+  for (unsigned I = 0; I < 3; ++I)
+    Arg[I] = B.CreateZExt(X.arg(I), B.getInt32Ty());
+  B.CreateCall(amxDpFp8(X.M, X.T, Form), Arg);
+  return nullptr;
+}
+
 Value *lowerAmxDp(Ctx &X, bool ASigned, bool BSigned) {
   if (!amxUsable(X))
     return nullptr;
@@ -1169,6 +1346,9 @@ bool isAmxValueName(StringRef N) {
     return false;
   if (N.starts_with("tilemovrow") || N.starts_with("tcvtrow"))
     return true;
+  for (const char *Fp8 : AmxFp8Name)
+    if (N == Fp8)
+      return true;
   if (N == "tileloaddrs64" || N == "tileloaddrst164" || N == "tcmmrlfp16ps" || N == "tcmmimfp16ps")
     return true;
   return N == "tileloadd64" || N == "tileloaddt164" || N == "tilestored64" || N == "tilezero" || N == "tdpbssd" ||
@@ -1255,7 +1435,10 @@ bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, 
         B.CreateMemCpy(Res, Align(64), Acc, Align(64), AmxTile);
       int Form = N.starts_with("tdpbf16") ? 0 : N.starts_with("tdpfp16") ? 1 : N.starts_with("tcmmrl") ? 2
                  : N.starts_with("tcmmim") ? 3 : -1;
-      B.CreateCall(Form >= 0 ? amxDpFloatValue(M, T, Form) : amxDpValue(M, T, ASigned, BSigned),
+      int Fp8 = amxFp8Form((N + ".internal").str());
+      B.CreateCall(Fp8 >= 0 ? amxDpFp8Value(M, T, Fp8)
+                   : Form >= 0 ? amxDpFloatValue(M, T, Form)
+                               : amxDpValue(M, T, ASigned, BSigned),
                    {Res, Slot.lookup(CI->getArgOperand(4)), Slot.lookup(CI->getArgOperand(5)), Shape(0), Shape(1), Shape(2)});
     }
     Dead.push_back(CI);
@@ -1360,4 +1543,6 @@ void amxEmitForTest(Module &M, const TargetInfo &T) {
       Export(amxDp(M, T, A, Bs), Twine("tdpb") + (A ? "s" : "u") + (Bs ? "s" : "u") + "d");
   for (int Form = 0; Form < 4; ++Form)
     Export(amxDpFloat(M, T, Form), AmxFloatOp[Form]);
+  for (int Form = 0; Form < 4; ++Form)
+    Export(amxDpFp8(M, T, Form), AmxFp8Name[Form]);
 }

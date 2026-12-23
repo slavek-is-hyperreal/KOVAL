@@ -90,6 +90,7 @@ FUNCTIONS.update({
     "lowerAmxDp": {"left": {"signed": "true", "unsigned": "false"}, "right": {"signed": "true", "unsigned": "false"}},
     "lowerAmxValue": {},
     "lowerAmxDpFloat": {"type": {"bf16": "0", "fp16": "1", "cmmrl": "2", "cmmim": "3"}},
+    "lowerAmxDpFp8": {"type": {"tdpbf8ps": "0", "tdpbhf8ps": "1", "tdphbf8ps": "2", "tdphf8ps": "3"}},
     "lowerAmxRow": {"op": {"move": "AmxRow::Move", "d2ps": "AmxRow::D2Ps", "bf16h": "AmxRow::Bf16High",
                            "bf16l": "AmxRow::Bf16Low", "phh": "AmxRow::PhHigh", "phl": "AmxRow::PhLow"}},
 })

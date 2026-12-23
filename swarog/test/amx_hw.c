@@ -263,6 +263,30 @@ __attribute__((target("amx-tile"))) static void model_check(int fp16) {
     differences += bad[RULE] != 0;
 }
 
+// The one place where SDE and the manual disagree: a negative denormal destination and sums of +0. The manual
+// gives the last addition DAZ, so the result is +0. SDE 10.17 on an Intel host without FMA returns -0 for
+// TDPFP16PS. Reported on its own; it fails the run only with AMX_HW_MODEL=1.
+__attribute__((target("amx-tile"))) static void denormal_destination(int fp16) {
+  static uint8_t cfg[64] __attribute__((aligned(64)));
+  static uint16_t zero[512];
+  static uint32_t c[256], got[256];
+  cfg[0] = 1;
+  for (int t = 0; t < 3; t++) cfg[16 + 2 * t] = 64, cfg[48 + t] = 16;
+  _tile_loadconfig(cfg);
+  for (int i = 0; i < 256; i++)
+    c[i] = i & 1 ? 0x80000001u : 0x802c8d96u;
+  memcpy(got, c, sizeof c);
+  if (fp16) hw_fp16(got, zero, zero); else hw_bf16(got, zero, zero);
+  _tile_release();
+  int bad = 0;
+  for (int i = 0; i < 256; i++)
+    bad += got[i] != 0;
+  printf("amx-hw %s negative denormal destination: %s (%08x %08x)\n", fp16 ? "tdpfp16ps" : "tdpbf16ps",
+         bad ? "NOT +0, against the manual" : "+0, as the manual", got[0], got[1]);
+  if (getenv("AMX_HW_MODEL"))
+    differences += bad != 0;
+}
+
 int main(void) {
   setvbuf(stdout, 0, _IOLBF, 0);
   int unchecked = getenv("AMX_HW_UNCHECKED") != 0;
@@ -281,11 +305,11 @@ int main(void) {
   if (!unchecked)
     faults();
   if (unchecked || has_flag(flags, "amx_bf16"))
-    model_check(0);
+    model_check(0), denormal_destination(0);
   else
     puts("amx-hw tdpbf16ps model: skipped, no amx_bf16");
   if (has_flag(flags, "amx_fp16") || getenv("AMX_HW_FP16"))
-    model_check(1);
+    model_check(1), denormal_destination(1);
   else
     puts("amx-hw tdpfp16ps model: skipped, no amx_fp16");
   printf("amx-hw: %s\n", differences ? "DIFFERENT" : "all equal");
