@@ -43,9 +43,8 @@ Behaviour found on the way (SDE): `range` with two quiet NaNs returns the first 
 the scalar `fixupimm` takes its upper elements from the second operand; `reduce` subtracts with the immediate's
 rounding mode, which decides the sign of a zero.
 
-Left refused: the AVX-512F and VL half conversions (`mask.vcvtph2ps.512`, `mask.vcvtps2ph.128/.256/.512`);
-`rcp28`, `rsqrt28`, `exp2` (AVX512ER, another package); embedded rounding of the fused multiply-add
-forms (as before). LLVM 18 finding, not in SWARog: the native build of `_mm_mask_sqrt_round_ss` with the current
+Left refused: `rcp28`, `rsqrt28`, `exp2` (AVX512ER, another package). The AVX-512F and VL half
+conversions and the fused multiply-add with embedded rounding: [mem512](stage5b-mem512.md). LLVM 18 finding, not in SWARog: the native build of `_mm_mask_sqrt_round_ss` with the current
 direction emits `vsqrtss` with its two sources swapped (clang writes the call as generic `llvm.sqrt`); the lowered
 build follows the IR, so the test leaves that one form out.
 
