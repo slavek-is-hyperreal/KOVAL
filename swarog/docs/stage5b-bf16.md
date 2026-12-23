@@ -1,7 +1,7 @@
 # Stage 5B, package bf16: AVX512_BF16 and AVX-NE-CONVERT
 
 Code: `lib/lower/bf16.inc`. Rules: `rules/bf16.automagicon`. Tests: group `bf16`
-(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 190 to 202.
+(`test/groups/bf16.sh`, `test/bf16_*.c`), mutations 190 to 206.
 
 ## What is lowered
 
@@ -63,25 +63,46 @@ The bits of float inputs pass through an empty asm (`bf16Opaque`) before the int
 NaN and denormal tests (inside `bf16MulAddSeq` for its operands). Without it InstCombine writes such a test as `fcmp`, which raises
 invalid on a signalling NaN (a trap, when unmasked) and obeys DAZ.
 
-## bfloat values on targets without bf16 hardware
+## bfloat values on targets without AVX512_BF16
 
-LLVM 18 to 23 keep a `bfloat` as a float on such a target: passing, returning or
-blending `__m128bh` calls `__truncsfbf2` per element, which quiets NaNs and flushes
-denormals. After the lowering, where the target has neither AVX512_BF16 nor
-AVX-NE-CONVERT, every `bfloat` of the module becomes `half`: the backend keeps its 16 bits
-and the x86-64 psABI passes both in the same registers. Instructions that only move a
-value (loads, stores, calls, selects, shuffles) just change type. Every other operation is
-first written the way the backend does it: operands become floats, the operation is done
-in float, the result is converted back with `__truncsfbf2` (`__truncdfbf2` from double,
-`vcvtneps2bf16` in functions compiled for bf16). `fneg`, `fabs` and `copysign` are bit
-operations. An operation that is not covered is refused. `nnan`, `ninf` and `nofpclass`
-are removed from what becomes half: bf16 numbers from 2^121 up read as half are
-infinities or NaNs.
+LLVM 18 to 23 keep a `bfloat` as a float on a target without bf16 hardware: passing,
+returning or blending `__m128bh` calls `__truncsfbf2` per element, which quiets NaNs and
+flushes denormals. With AVX-NE-CONVERT alone the values stay, but instruction selection
+has holes (no blend, no broadcast: a compiler crash). So after the lowering, where the
+target has SSE2 and no AVX512_BF16, no `bfloat` is left but the operands of native
+instructions:
 
-The test programs `bf16_plain.c` (plain `__bf16` arithmetic, compares, casts,
-classification) and `bf16_fast.c` (`-ffast-math`) are compared with their native builds
-(mutations 201 and 202). LLVM 19 and 23 use a kept promise to turn an exponent test in
-`bf16_fast.c` into false; LLVM 18 does not, so mutation 202 looks for the promises in the IR.
+- Inside functions and in memory a `bfloat` is an `i16`, a vector of bf16 a vector of
+  `i16`. No optimization can see a floating-point value in it.
+- Where the calling convention needs a floating-point type (arguments, returns, calls,
+  varargs) it is a `half`, which the x86 psABI passes like `bfloat`. Every such value
+  crosses an empty asm, so the optimizer never derives the integer from the half. Without
+  it InstCombine writes a sign mask as `fabs half`, which the backend computes through
+  float (finite bf16 numbers that read as signalling NaNs change), and a bit test as a
+  class test of a half.
+- Overloaded intrinsics (masked moves, vector insert and extract) get their `i16` form.
+  Vector operands of inline asm are vectors of `i16`, scalar ones `half`.
+
+Operations that compute with a `bfloat` are first written the way the backend does them:
+operands become floats, the operation is done in float, the result is converted back with
+`__truncsfbf2` (`__truncdfbf2`, `__truncxfbf2`, `__trunctfbf2` from the wider types), or
+with `vcvtneps2bf16` in functions compiled for bf16 and on targets with AVX-NE-CONVERT.
+`fneg`, `fabs` and `copysign` are bit operations. Strict conversions
+(`-ffp-model=strict`), `atomicrmw` `xchg`, `fadd`, `fsub`, `fmax`, `fmin`,
+`__builtin_constant_p` and `__arithmetic_fence` are accepted. Refused, with a message: an
+intrinsic on `bfloat` that is not in that list (reductions, for example), other atomic
+operations, a `bfloat` result of `callbr`.
+
+`nnan`, `ninf` and `nofpclass` are removed from what becomes half: bf16 numbers from 2^121
+up read as half are infinities or NaNs. Function attributes such as `no-nans-fp-math`
+stay: nothing but the call boundary sees the half.
+
+The test programs `bf16_plain.c`, `bf16_fast.c` and `badactor2_*.c` are compared with
+their native builds or check themselves.
+
+With `-ffp-model=strict` the native build of LLVM 18 converts such sums with the half
+functions (`__truncsfhf2`), so its values are wrong and the lowered object needs
+`__truncsfbf2`, which the native one does not.
 
 Limits:
 
@@ -92,10 +113,10 @@ Limits:
 - The native build of LLVM 18 itself converts a scalar `__bf16` argument to float and
   back (flushing denormals, quieting NaNs); the lowered code keeps the bits. The test
   `bf16_ir.c` compares scalars only on values where both agree.
-- The native build of LLVM 18 at `-O0` converts a returned `__bf16` a second time (it
-  passes the bf16 bits to `__truncsfbf2` as a float), so a function such as
-  `__bf16 f(float)` returns zero to its caller. The lowered code does not. The oracle of
-  `bf16_plain.c` is therefore built with `-O2`.
+- The native builds of LLVM 18 and 19 at `-O0` convert a returned `__bf16` a second time (it
+  pass the bf16 bits to `__truncsfbf2` as a float), so a function such as
+  `__bf16 f(float)` returns zero to its caller (23 is fixed). The lowered code does not.
+  The oracle of `bf16_plain.c` is therefore built with `-O2`.
 
 ## Not done
 

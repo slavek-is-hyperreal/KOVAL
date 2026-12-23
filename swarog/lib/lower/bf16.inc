@@ -13,7 +13,9 @@ static cl::opt<int> OptDbgBf16Mut(
              "194: NaN of the second source before the first; 195: subnormal results not flushed; 196: float to "
              "bf16 rounds ties away from zero; 197: float to bf16 does not quiet a NaN; 198: even and odd "
              "elements swapped; 199: denormal half read as zero; 200: bfloat values kept (not rewritten to half); 201: fptrunc to bfloat not expanded; "
-             "202: fast-math flags and nofpclass kept on what becomes half"));
+             "202: fast-math flags and nofpclass kept on what becomes half; "
+             "203: values cross the calling convention without the empty asm; 204: bfloat kept with "
+             "AVX-NE-CONVERT; 205: intrinsics keep their bfloat form; 206: asm operands as vectors of half"));
 
 // ---- bf16 and half elements, in integers --------------------------------------
 // The bits of <N x i32> (N a multiple of 4) as far as the optimizer knows: an empty asm.
@@ -258,53 +260,60 @@ Value *lowerNeCvt(Ctx &X, bool Half, int Pick) {
 }
 
 // ---- bfloat values on a target without bf16 hardware -----------------------------
-// Without AVX512_BF16 or AVX-NE-CONVERT the backend keeps a bfloat value as a float: every
-// call, return and blend of __m128bh & co. goes through __truncsfbf2 element by element,
-// which changes NaNs (and is a library call). Half is kept as its 16 bits, and the x86-64
-// psABI passes both types in the same registers, so after the lowering every bfloat of the
-// module becomes half. Before that every operation that computes with a bfloat (rather than
-// moving it) is written out on float, see expandOps.
+// Without AVX512_BF16 the backend keeps a bfloat value as a float (no AVX-NE-CONVERT:
+// every call, return and blend of __m128bh & co. goes through __truncsfbf2, which changes
+// NaNs and is a library call) or has holes in instruction selection (with AVX-NE-CONVERT).
+// So after the lowering a bfloat is carried as its 16 bits:
+//  * inside functions and in memory it is an i16, a vector of bf16 a vector of i16;
+//  * only where the calling convention needs a floating-point type (arguments, returns,
+//    calls, varargs) it is a half, which the x86 psABI passes like bfloat. Every such
+//    value crosses an empty asm (bf16Opaque), so no optimization ever derives an integer
+//    from a half: InstCombine would write a mask of its sign as fabs, which the backend
+//    computes through float, and a test of its bits as a class test of half.
+// Before that every operation that computes with a bfloat (rather than moving it) is
+// written out on float, see expandOps.
 struct Bf16Retype {
   Module &M;
-  Type *Half;
-  std::map<Type *, Type *> Types;
+  Type *Half, *I16, *BF;
+  std::map<std::pair<Type *, Type *>, Type *> Types;
   std::vector<std::string> &Errors;
 
-  Type *map(Type *T) {
-    auto It = Types.find(T);
+  // T with every bfloat replaced by Leaf (i16, half or bfloat).
+  Type *map(Type *T, Type *Leaf) {
+    auto It = Types.find({T, Leaf});
     if (It != Types.end())
       return It->second;
     Type *R = T;
     if (T->isBFloatTy())
-      R = Half;
+      R = Leaf;
     else if (auto *V = dyn_cast<FixedVectorType>(T))
-      R = FixedVectorType::get(map(V->getElementType()), V->getNumElements());
+      R = FixedVectorType::get(map(V->getElementType(), Leaf), V->getNumElements());
     else if (auto *A = dyn_cast<ArrayType>(T))
-      R = ArrayType::get(map(A->getElementType()), A->getNumElements());
+      R = ArrayType::get(map(A->getElementType(), Leaf), A->getNumElements());
     else if (auto *F = dyn_cast<FunctionType>(T)) {
       SmallVector<Type *, 8> P;
       for (Type *E : F->params())
-        P.push_back(map(E));
-      R = FunctionType::get(map(F->getReturnType()), P, F->isVarArg());
+        P.push_back(map(E, Leaf));
+      R = FunctionType::get(map(F->getReturnType(), Leaf), P, F->isVarArg());
     } else if (auto *S = dyn_cast<StructType>(T); S && !S->isOpaque()) {
       SmallVector<Type *, 8> E;
       bool Changed = false;
       for (Type *X : S->elements()) {
-        E.push_back(map(X));
+        E.push_back(map(X, Leaf));
         Changed |= E.back() != X;
       }
       if (Changed)
         R = S->isLiteral() ? StructType::get(M.getContext(), E, S->isPacked())
                            : StructType::create(E, (S->getName() + ".swarog").str(), S->isPacked());
     }
-    Types[T] = R;
+    Types[{T, Leaf}] = R;
     return R;
   }
+  bool has(Type *T) { return map(T, I16) != T; }
 
-  // A constant of the new type with the same bits; null if it cannot be rebuilt.
-  Constant *constant(Constant *C) {
-    Type *T = C->getType(), *N = map(T);
-    if (T == N)
+  // The constant C as type N, with the same bits; null if it cannot be rebuilt.
+  Constant *constant(Constant *C, Type *N) {
+    if (C->getType() == N)
       return C;
     if (isa<PoisonValue>(C))
       return PoisonValue::get(N);
@@ -312,25 +321,36 @@ struct Bf16Retype {
       return UndefValue::get(N);
     if (isa<ConstantAggregateZero>(C))
       return Constant::getNullValue(N);
-    if (auto *F = dyn_cast<ConstantFP>(C); F && T->isBFloatTy())
-      return ConstantFP::get(M.getContext(), APFloat(APFloat::IEEEhalf(), F->getValueAPF().bitcastToAPInt()));
+    if (!N->isVectorTy() && !N->isAggregateType()) {
+      APInt Bits;
+      if (auto *F = dyn_cast<ConstantFP>(C))
+        Bits = F->getValueAPF().bitcastToAPInt();
+      else if (auto *K = dyn_cast<ConstantInt>(C))
+        Bits = K->getValue();
+      else
+        return ConstantExpr::getBitCast(C, N);
+      if (N->isIntegerTy())
+        return ConstantInt::get(N, Bits);
+      return ConstantFP::get(M.getContext(), APFloat(N->getFltSemantics(), Bits));
+    }
     unsigned Count = 0;
-    if (auto *V = dyn_cast<FixedVectorType>(T))
+    if (auto *V = dyn_cast<FixedVectorType>(N))
       Count = V->getNumElements();
-    else if (auto *A = dyn_cast<ArrayType>(T))
+    else if (auto *A = dyn_cast<ArrayType>(N))
       Count = A->getNumElements();
-    else if (auto *S = dyn_cast<StructType>(T))
-      Count = S->getNumElements();
+    else
+      Count = cast<StructType>(N)->getNumElements();
     SmallVector<Constant *, 32> E;
     for (unsigned I = 0; I < Count; ++I) {
+      Type *Elt = isa<FixedVectorType>(N)    ? cast<FixedVectorType>(N)->getElementType()
+                  : isa<ArrayType>(N)        ? cast<ArrayType>(N)->getElementType()
+                                             : cast<StructType>(N)->getElementType(I);
       Constant *X = C->getAggregateElement(I);
-      X = X ? constant(X) : nullptr;
+      X = X ? constant(X, Elt) : nullptr;
       if (!X)
         return nullptr;
       E.push_back(X);
     }
-    if (!Count)
-      return nullptr;
     if (isa<VectorType>(N))
       return ConstantVector::get(E);
     if (auto *A = dyn_cast<ArrayType>(N))
@@ -338,19 +358,64 @@ struct Bf16Retype {
     return ConstantStruct::get(cast<StructType>(N), E);
   }
 
+  // i16 or <N x i16>, as far as the optimizer knows a new value.
+  Value *opaque16(IRBuilder<> &B, Value *V) {
+    bool Scalar = !V->getType()->isVectorTy();
+    if (Scalar)
+      V = B.CreateInsertElement(Constant::getNullValue(vty(I16, 8)), V, B.getInt32(0));
+    unsigned N = asVec(V->getType())->getNumElements(), W = (N + 7) & ~7u;
+    SmallVector<int, 64> Up, Down;
+    for (unsigned K = 0; K < W; ++K)
+      Up.push_back(std::min(K, N));
+    for (unsigned K = 0; K < N; ++K)
+      Down.push_back(K);
+    if (W != N)
+      V = shuf(B, V, Constant::getNullValue(V->getType()), Up);
+    V = bf16Opaque(B, B.CreateBitCast(V, vty(B.getInt32Ty(), W / 2)));
+    V = B.CreateBitCast(V, vty(I16, W));
+    if (Scalar)
+      return B.CreateExtractElement(V, B.getInt32(0));
+    return W != N ? shuf(B, V, V, Down) : V;
+  }
+
+  // V, of type Orig with the bfloats replaced by something of 16 bits, as map(Orig, Leaf).
+  Value *convert(IRBuilder<> &B, Value *V, Type *Orig, Type *Leaf) {
+    if (!has(Orig))
+      return V;
+    Type *N = map(Orig, Leaf);
+    if (auto *C = dyn_cast<Constant>(V))
+      if (Constant *K = constant(C, N))
+        return K;
+    if (Orig->isStructTy() || Orig->isArrayTy()) {
+      Value *R = PoisonValue::get(N);
+      unsigned Count = Orig->isStructTy() ? Orig->getStructNumElements() : (unsigned)Orig->getArrayNumElements();
+      for (unsigned I = 0; I < Count; ++I) {
+        Type *E = Orig->isStructTy() ? Orig->getStructElementType(I) : Orig->getArrayElementType();
+        R = B.CreateInsertValue(R, convert(B, B.CreateExtractValue(V, I), E, Leaf), I);
+      }
+      return R;
+    }
+    V = B.CreateBitCast(V, map(Orig, I16));
+    if (OptDbgBf16Mut != 203)
+      V = opaque16(B, V);
+    return B.CreateBitCast(V, N);
+  }
+
   bool uses(const Function &F) {
-    if (map(F.getFunctionType()) != F.getFunctionType())
+    if (has(F.getFunctionType()))
       return true;
     for (const BasicBlock &BB : F)
       for (const Instruction &I : BB) {
-        if (map(I.getType()) != I.getType())
+        if (has(I.getType()))
           return true;
         for (const Use &U : I.operands())
-          if (map(U->getType()) != U->getType())
+          if (has(U->getType()))
             return true;
-        if (auto *A = dyn_cast<AllocaInst>(&I); A && map(A->getAllocatedType()) != A->getAllocatedType())
+        if (auto *A = dyn_cast<AllocaInst>(&I); A && has(A->getAllocatedType()))
           return true;
-        if (auto *G = dyn_cast<GetElementPtrInst>(&I); G && map(G->getSourceElementType()) != G->getSourceElementType())
+        if (auto *G = dyn_cast<GetElementPtrInst>(&I); G && has(G->getSourceElementType()))
+          return true;
+        if (auto *C = dyn_cast<CallBase>(&I); C && has(C->getFunctionType()))
           return true;
       }
     return false;
@@ -360,13 +425,16 @@ struct Bf16Retype {
   static bool moves(const Instruction &I) {
     if (auto *C = dyn_cast<IntrinsicInst>(&I)) {
       StringRef N = C->getCalledFunction()->getName();
-      for (StringRef P : {"llvm.masked.", "llvm.vector.insert", "llvm.vector.extract", "llvm.vector.reverse",
+      for (StringRef P : {"llvm.masked.", "llvm.is.constant.", "llvm.ssa.copy.", "llvm.vector.insert",
+                          "llvm.vector.extract", "llvm.vector.reverse",
                           "llvm.vector.splice", "llvm.vector.interleave", "llvm.vector.deinterleave",
                           "llvm.experimental.vector.", "llvm.lifetime.", "llvm.dbg.", "llvm.invariant."})
         if (N.starts_with(P))
           return true;
       return false;
     }
+    if (auto *A = dyn_cast<AtomicRMWInst>(&I))
+      return A->getOperation() == AtomicRMWInst::Xchg;
     return isa<LoadInst, StoreInst, PHINode, SelectInst, ShuffleVectorInst, ExtractElementInst, InsertElementInst,
                BitCastInst, FreezeInst, ReturnInst, CallBase, ExtractValueInst, InsertValueInst, AllocaInst,
                GetElementPtrInst>(I);
@@ -376,7 +444,8 @@ struct Bf16Retype {
   // bf16 instructions: the operands become float (their bits moved up), the operation is done
   // in float, the result is converted back. That conversion is __truncsfbf2 (__truncdfbf2
   // from double) as in the native build, or vcvtneps2bf16 in a function compiled for bf16.
-  // fneg, fabs and copysign are bit operations.
+  // fneg, fabs and copysign are bit operations. What this writes is still typed bfloat; the
+  // rewrite below turns it into i16.
   void expandOps(Function &F, bool Compiled) {
     SmallVector<Instruction *, 16> Ops;
     for (BasicBlock &BB : F)
@@ -440,34 +509,31 @@ struct Bf16Retype {
           W = B.CreateExtractElement(W, B.getInt32(0));
         return B.CreateBitCast(W, Like(B.getBFloatTy(), From));
       }
-      // the library function returns in the register of a half
-      FunctionCallee Fn = M.getOrInsertFunction(Single ? "__truncsfbf2" : "__truncdfbf2", Half, From->getScalarType());
-      FunctionType *FT = FunctionType::get(Half, {From->getScalarType()}, false);
+      // the library function: __truncsfbf2 and its double, x87 and quad forms
+      StringRef Lib = Single ? "__truncsfbf2"
+                      : From->getScalarType()->isDoubleTy()  ? "__truncdfbf2"
+                      : From->getScalarType()->isX86_FP80Ty() ? "__truncxfbf2"
+                                                              : "__trunctfbf2";
+      FunctionType *FT = FunctionType::get(B.getBFloatTy(), {From->getScalarType()}, false);
+      FunctionCallee Fn = M.getOrInsertFunction(Lib, FT);
+      auto Call = [&](Value *E) {
+        CallInst *C = B.CreateCall(FT, Fn.getCallee(), {E});
+        if (I.getFunction()->hasFnAttribute(Attribute::StrictFP))
+          C->addFnAttr(Attribute::StrictFP);
+        return C;
+      };
       if (!Vector)
-        return B.CreateBitCast(B.CreateCall(FT, Fn.getCallee(), {V}), B.getBFloatTy());
-      Value *R = PoisonValue::get(vty(B.getInt16Ty(), N));
-      for (unsigned K = 0; K < N; ++K) {
-        Value *E = B.CreateCall(FT, Fn.getCallee(), {B.CreateExtractElement(V, B.getInt32(K))});
-        R = B.CreateInsertElement(R, B.CreateBitCast(E, B.getInt16Ty()), B.getInt32(K));
-      }
-      return B.CreateBitCast(R, Like(B.getBFloatTy(), From));
+        return Call(V);
+      Value *R = PoisonValue::get(vty(B.getBFloatTy(), N));
+      for (unsigned K = 0; K < N; ++K)
+        R = B.CreateInsertElement(R, Call(B.CreateExtractElement(V, B.getInt32(K))), B.getInt32(K));
+      return R;
     };
     Type *Wide = Ty->getScalarType()->isBFloatTy() ? Like(B.getFloatTy(), Ty) : Ty;
     Value *R = nullptr;
     auto *C = dyn_cast<IntrinsicInst>(&I);
     Intrinsic::ID ID = C ? C->getIntrinsicID() : Intrinsic::not_intrinsic;
     auto Int16 = [&](uint16_t K) { return ConstantInt::get(Like(B.getInt16Ty(), Ty), K); };
-    // A sign operation on the bits, then out of the optimizer's sight: it would write an and or
-    // xor of the sign of a half as fabs or fneg again, which LLVM 18 does through float.
-    auto Sign = [&](Value *V) -> Value * {
-      Value *W = B.CreateZExt(V, Like(B.getInt32Ty(), Ty));
-      if (!Ty->isVectorTy())
-        W = B.CreateInsertElement(PoisonValue::get(vty(B.getInt32Ty(), 1)), W, B.getInt32(0));
-      W = bf16Opaque(B, W);
-      if (!Ty->isVectorTy())
-        W = B.CreateExtractElement(W, B.getInt32(0));
-      return B.CreateBitCast(B.CreateTrunc(W, Like(B.getInt16Ty(), Ty)), Ty);
-    };
     if (isa<FPExtInst>(I)) {
       Value *V = Ext(I.getOperand(0));
       R = V->getType() == Ty ? V : B.CreateFPExt(V, Ty); // double: cvtps2pd
@@ -475,15 +541,59 @@ struct Bf16Retype {
       if (OptDbgBf16Mut == 201)
         return; // MUTATION TEST ONLY
       Type *From = I.getOperand(0)->getType()->getScalarType();
-      if (From->isFloatTy() || From->isDoubleTy())
+      if (From->isFloatTy() || From->isDoubleTy() || From->isX86_FP80Ty() || From->isFP128Ty())
         R = Trunc(I.getOperand(0));
     } else if (I.getOpcode() == Instruction::FNeg) {
-      R = Sign(B.CreateXor(Bits(I.getOperand(0)), Int16(0x8000)));
+      R = B.CreateBitCast(B.CreateXor(Bits(I.getOperand(0)), Int16(0x8000)), Ty);
     } else if (ID == Intrinsic::fabs) {
-      R = Sign(B.CreateAnd(Bits(C->getArgOperand(0)), Int16(0x7fff)));
+      R = B.CreateBitCast(B.CreateAnd(Bits(C->getArgOperand(0)), Int16(0x7fff)), Ty);
     } else if (ID == Intrinsic::copysign) {
-      R = Sign(B.CreateOr(B.CreateAnd(Bits(C->getArgOperand(0)), Int16(0x7fff)),
-                          B.CreateAnd(Bits(C->getArgOperand(1)), Int16(0x8000))));
+      R = B.CreateBitCast(B.CreateOr(B.CreateAnd(Bits(C->getArgOperand(0)), Int16(0x7fff)),
+                                     B.CreateAnd(Bits(C->getArgOperand(1)), Int16(0x8000))),
+                          Ty);
+    } else if (ID == Intrinsic::arithmetic_fence) {
+      R = C->getArgOperand(0); // the value is only moved; integers are not reassociated
+    } else if (ID == Intrinsic::experimental_constrained_fpext && Ty != Wide) {
+      // not a conversion to bfloat: there is none
+    } else if (ID == Intrinsic::experimental_constrained_fpext) {
+      Value *V = Ext(C->getArgOperand(0)); // strict code: exact, the bits moved up
+      R = V->getType() == Ty ? V : B.CreateConstrainedFPCast(ID, V, Ty);
+    } else if (ID == Intrinsic::experimental_constrained_fptrunc && Ty != Wide) {
+      R = Trunc(C->getArgOperand(0));
+    } else if (auto *RMW = dyn_cast<AtomicRMWInst>(&I)) {
+      // the compare-exchange loop the backend would make, on the 16 bits
+      auto Op = RMW->getOperation();
+      if (!Ty->isVectorTy() && (Op == AtomicRMWInst::FAdd || Op == AtomicRMWInst::FSub ||
+                                Op == AtomicRMWInst::FMax || Op == AtomicRMWInst::FMin)) {
+        BasicBlock *Head = I.getParent(), *Tail = Head->splitBasicBlock(RMW);
+        BasicBlock *Loop = BasicBlock::Create(M.getContext(), "swarog.bf16.rmw", Head->getParent(), Tail);
+        Head->getTerminator()->setSuccessor(0, Loop);
+        B.SetInsertPoint(Head->getTerminator());
+        Value *Ptr = RMW->getPointerOperand();
+        LoadInst *First = B.CreateAlignedLoad(B.getInt16Ty(), Ptr, RMW->getAlign(), RMW->isVolatile());
+        First->setAtomic(AtomicOrdering::Monotonic, RMW->getSyncScopeID());
+        B.SetInsertPoint(Loop);
+        PHINode *Old = B.CreatePHI(B.getInt16Ty(), 2);
+        Value *X = Ext(B.CreateBitCast(Old, Ty)), *Y = Ext(RMW->getValOperand()), *Z;
+        if (Op == AtomicRMWInst::FAdd)
+          Z = B.CreateFAdd(X, Y);
+        else if (Op == AtomicRMWInst::FSub)
+          Z = B.CreateFSub(X, Y);
+        else
+          Z = B.CreateBinaryIntrinsic(Op == AtomicRMWInst::FMax ? Intrinsic::maxnum : Intrinsic::minnum, X, Y);
+        Value *New = Bits(Trunc(Z));
+        AtomicCmpXchgInst *CX = B.CreateAtomicCmpXchg(
+            Ptr, Old, New, RMW->getAlign(), RMW->getOrdering(),
+            AtomicCmpXchgInst::getStrongestFailureOrdering(RMW->getOrdering()), RMW->getSyncScopeID());
+        CX->setVolatile(RMW->isVolatile());
+        Value *Seen = B.CreateExtractValue(CX, 0), *Done = B.CreateExtractValue(CX, 1);
+        BasicBlock *Latch = B.GetInsertBlock();
+        Old->addIncoming(First, Head);
+        Old->addIncoming(Seen, Latch);
+        B.CreateCondBr(Done, Tail, Loop);
+        B.SetInsertPoint(RMW);
+        R = B.CreateBitCast(Seen, Ty);
+      }
     } else if (isa<BinaryOperator>(I)) {
       R = Trunc(B.CreateBinOp(cast<BinaryOperator>(I).getOpcode(), Ext(I.getOperand(0)), Ext(I.getOperand(1))));
     } else if (auto *Cmp = dyn_cast<FCmpInst>(&I)) {
@@ -505,7 +615,9 @@ struct Bf16Retype {
                ID == Intrinsic::maximum || ID == Intrinsic::sqrt || ID == Intrinsic::fma ||
                ID == Intrinsic::fmuladd || ID == Intrinsic::floor || ID == Intrinsic::ceil || ID == Intrinsic::trunc ||
                ID == Intrinsic::rint || ID == Intrinsic::nearbyint || ID == Intrinsic::round ||
-               ID == Intrinsic::roundeven || ID == Intrinsic::canonicalize)
+               ID == Intrinsic::roundeven || ID == Intrinsic::canonicalize || ID == Intrinsic::exp ||
+               ID == Intrinsic::exp2 || ID == Intrinsic::log || ID == Intrinsic::log2 || ID == Intrinsic::log10 ||
+               ID == Intrinsic::sin || ID == Intrinsic::cos || ID == Intrinsic::pow)
         Over = {Wide};
       if (!Over.empty()) {
         R = B.CreateCall(swarog_compat::intrinsicDecl(&M, ID, Over), Args);
@@ -532,102 +644,261 @@ struct Bf16Retype {
     return AL;
   }
 
-  void retype(Instruction &I) {
-    for (Use &U : I.operands())
-      if (auto *C = dyn_cast<Constant>(U.get()); C && !isa<GlobalValue>(C) && map(C->getType()) != C->getType()) {
-        if (Constant *N = constant(C))
-          U.set(N);
-        else
-          Errors.push_back("swarog: a bfloat constant that cannot be rewritten in function " +
-                           I.getFunction()->getName().str());
+  // byval, sret and the like describe memory: there a bfloat is an i16.
+  AttributeList memoryTypes(AttributeList AL, unsigned Args) {
+    for (unsigned K = 0; K < Args; ++K)
+      for (Attribute::AttrKind Kind : {Attribute::ByVal, Attribute::StructRet, Attribute::ByRef, Attribute::ElementType}) {
+        unsigned Idx = AttributeList::FirstArgIndex + K;
+        if (!AL.hasAttributeAtIndex(Idx, Kind))
+          continue;
+        if (Type *T = AL.getAttributeAtIndex(Idx, Kind).getValueAsType(); T && has(T))
+          AL = AL.replaceAttributeTypeAtIndex(M.getContext(), Idx, Kind, map(T, I16));
       }
-    I.mutateType(map(I.getType()));
-    // nnan, ninf and nofpclass spoke of the bfloat value; read as half the same bits can be an
-    // infinity or a NaN (0x7c00 to 0x7f7f are ordinary bf16 numbers)
-    if (OptDbgBf16Mut != 202 && isa<FPMathOperator>(I) && I.getType()->getScalarType()->isHalfTy())
-      I.copyFastMathFlags(FastMathFlags());
-    if (auto *A = dyn_cast<AllocaInst>(&I))
-      A->setAllocatedType(map(A->getAllocatedType()));
-    if (auto *G = dyn_cast<GetElementPtrInst>(&I)) {
-      G->setSourceElementType(map(G->getSourceElementType()));
-      G->setResultElementType(map(G->getResultElementType()));
-    }
-    if (auto *CB = dyn_cast<CallBase>(&I)) {
-      auto *FT = cast<FunctionType>(map(CB->getFunctionType()));
-      CB->mutateFunctionType(FT);
-      AttributeList AL = CB->getAttributes();
-      for (unsigned K = 0; K < CB->arg_size(); ++K)
-        for (Attribute::AttrKind Kind : {Attribute::ByVal, Attribute::StructRet, Attribute::ByRef, Attribute::ElementType})
-          if (Type *T = CB->getParamAttr(K, Kind).isValid() ? CB->getParamAttr(K, Kind).getValueAsType() : nullptr;
-              T && map(T) != T)
-            AL = AL.replaceAttributeTypeAtIndex(M.getContext(), AttributeList::FirstArgIndex + K, Kind, map(T));
-      CB->setAttributes(withoutFPClass(AL, CB->arg_size()));
-    }
+    return AL;
   }
 
-  // Replaces F by a function of the new type (same body, name and attributes).
+  // Replaces F by a function with half where the old one had bfloat (same body, name and
+  // attributes). Its arguments become i16 at once.
   Function *signature(Function *F) {
-    auto *FT = cast<FunctionType>(map(F->getFunctionType()));
-    if (FT == F->getFunctionType())
-      return F;
+    FunctionType *Old = F->getFunctionType();
+    auto *FT = cast<FunctionType>(map(Old, Half));
     Function *N = Function::Create(FT, F->getLinkage(), F->getAddressSpace());
     M.getFunctionList().insert(F->getIterator(), N);
     N->copyAttributesFrom(F);
     N->setComdat(F->getComdat());
     N->copyMetadata(F, 0);
     N->takeName(F);
-    AttributeList AL = N->getAttributes();
-    for (unsigned K = 0; K < N->arg_size(); ++K)
-      for (Attribute::AttrKind Kind : {Attribute::ByVal, Attribute::StructRet, Attribute::ByRef})
-        if (N->hasParamAttribute(K, Kind))
-          AL = AL.replaceAttributeTypeAtIndex(M.getContext(), AttributeList::FirstArgIndex + K, Kind,
-                                              map(N->getParamAttribute(K, Kind).getValueAsType()));
-    N->setAttributes(withoutFPClass(AL, N->arg_size()));
+    N->setAttributes(withoutFPClass(memoryTypes(N->getAttributes(), N->arg_size()), N->arg_size()));
     N->splice(N->begin(), F);
-    for (auto [Old, New] : llvm::zip(F->args(), N->args())) {
-      New.takeName(&Old);
-      Old.mutateType(New.getType());
-      Old.replaceAllUsesWith(&New);
+    Instruction *At = N->empty() ? nullptr : &*N->getEntryBlock().getFirstInsertionPt();
+    for (auto [I, A] : llvm::enumerate(F->args())) {
+      Argument *New = N->getArg(I);
+      New->takeName(&A);
+      Type *T = Old->getParamType(I);
+      A.mutateType(map(T, I16));
+      if (A.use_empty())
+        continue;
+      Value *In = New;
+      if (has(T)) {
+        IRBuilder<> B(At);
+        In = convert(B, New, T, I16);
+      }
+      A.replaceAllUsesWith(In);
     }
     F->replaceAllUsesWith(N);
     F->eraseFromParent();
     return N;
+  }
+
+  // Memory, locals, constants: every bfloat of the instruction becomes i16.
+  void retype(Instruction &I) {
+    for (Use &U : I.operands())
+      if (auto *C = dyn_cast<Constant>(U.get()); C && !isa<GlobalValue>(C) && has(C->getType())) {
+        if (Constant *N = constant(C, map(C->getType(), I16)))
+          U.set(N);
+        else
+          Errors.push_back("swarog: a bfloat constant that cannot be rewritten in function " +
+                           I.getFunction()->getName().str());
+      }
+    if (has(I.getType())) {
+      if (isa<FPMathOperator>(I))
+        I.copyFastMathFlags(FastMathFlags());
+      I.mutateType(map(I.getType(), I16));
+    }
+    if (auto *A = dyn_cast<AllocaInst>(&I))
+      A->setAllocatedType(map(A->getAllocatedType(), I16));
+    if (auto *G = dyn_cast<GetElementPtrInst>(&I)) {
+      G->setSourceElementType(map(G->getSourceElementType(), I16));
+      G->setResultElementType(map(G->getResultElementType(), I16));
+    }
+  }
+
+  // The result of CB, now of type Produced, converted to i16 for its users.
+  void result(CallBase *CB, Type *Orig, Type *Produced) {
+    SmallVector<Use *, 8> Users;
+    for (Use &U : CB->uses())
+      Users.push_back(&U);
+    CB->mutateType(Produced);
+    if (Users.empty())
+      return;
+    Instruction *At = CB->getNextNode();
+    if (auto *Inv = dyn_cast<InvokeInst>(CB)) { // a block of its own on the normal edge
+      BasicBlock *Dest = Inv->getNormalDest();
+      BasicBlock *Edge = BasicBlock::Create(M.getContext(), "swarog.bf16", Dest->getParent(), Dest);
+      At = BranchInst::Create(Dest, Edge);
+      Inv->setNormalDest(Edge);
+      for (PHINode &P : Dest->phis())
+        P.replaceIncomingBlockWith(Inv->getParent(), Edge);
+    } else if (!At) {
+      Errors.push_back("swarog: a bfloat result of callbr in function " + CB->getFunction()->getName().str());
+      return;
+    }
+    IRBuilder<> B(At);
+    Value *In = convert(B, CB, Orig, I16);
+    for (Use *U : Users)
+      U->set(In);
+  }
+
+  // A call as it was before the rewrite.
+  struct Site {
+    CallBase *CB;
+    FunctionType *Type;
+    SmallVector<llvm::Type *, 8> Args;
+  };
+
+  void call(Site &S) {
+    CallBase *CB = S.CB;
+    llvm::Type *Ret = S.Type->getReturnType();
+    bool Any = has(S.Type);
+    for (llvm::Type *T : S.Args)
+      Any |= has(T);
+    if (!Any)
+      return;
+    IRBuilder<> B(CB);
+    Function *Callee = CB->getCalledFunction();
+    auto ArgsAs = [&](llvm::Type *Leaf) {
+      for (unsigned K = 0; K < S.Args.size(); ++K)
+        if (has(S.Args[K]))
+          CB->setArgOperand(K, convert(B, CB->getArgOperand(K), S.Args[K], Leaf));
+    };
+    if (Callee && Callee->getName().starts_with("llvm.x86.")) { // a native instruction keeps bfloat
+      ArgsAs(BF);
+      if (has(Ret))
+        result(CB, Ret, Ret);
+      return;
+    }
+    if (Callee && Callee->isIntrinsic()) { // an overloaded intrinsic: the form for i16
+      if (OptDbgBf16Mut == 205)
+        return;
+      auto *FT = cast<FunctionType>(map(S.Type, I16));
+      Intrinsic::ID ID = Callee->getIntrinsicID();
+      SmallVector<llvm::Type *, 4> Over;
+#if LLVM_VERSION_MAJOR >= 23
+      bool Fits = Intrinsic::isSignatureValid(ID, FT, Over);
+#else
+      SmallVector<Intrinsic::IITDescriptor, 8> Table;
+      Intrinsic::getIntrinsicInfoTableEntries(ID, Table);
+      ArrayRef<Intrinsic::IITDescriptor> Ref = Table;
+      bool Fits = Intrinsic::matchIntrinsicSignature(FT, Ref, Over) == Intrinsic::MatchIntrinsicTypes_Match;
+#endif
+      Function *F = Fits ? swarog_compat::intrinsicDecl(&M, ID, Over) : nullptr;
+      if (!F || F->getFunctionType() != FT) {
+        Errors.push_back("swarog: cannot lower " + Callee->getName().str() + " on bfloat in function " +
+                         CB->getFunction()->getName().str() + " (target without bf16 hardware)");
+        return;
+      }
+      CB->setCalledFunction(F);
+      return;
+    }
+    if (auto *Asm = dyn_cast<InlineAsm>(CB->getCalledOperand())) {
+      // a vector operand stays a vector of i16 (no register class takes a vector of half
+      // without AVX512-FP16); a scalar one is a half, in an XMM register like a bfloat
+      auto Leaf = [&](llvm::Type *T) { return T->isVectorTy() || OptDbgBf16Mut == 206 ? I16 : Half; };
+      auto As = [&](llvm::Type *T) { return OptDbgBf16Mut == 206 ? map(T, Half) : map(T, Leaf(T)); };
+      SmallVector<llvm::Type *, 8> P;
+      for (llvm::Type *T : S.Type->params())
+        P.push_back(As(T));
+      auto *FT = FunctionType::get(As(Ret), P, S.Type->isVarArg());
+      auto *New = InlineAsm::get(FT, std::string(Asm->getAsmString()), std::string(Asm->getConstraintString()),
+                                 Asm->hasSideEffects(), Asm->isAlignStack(), Asm->getDialect(), Asm->canThrow());
+      for (unsigned K = 0; K < S.Args.size(); ++K)
+        if (has(S.Args[K]) && As(S.Args[K]) != map(S.Args[K], I16))
+          CB->setArgOperand(K, convert(B, CB->getArgOperand(K), S.Args[K], Half));
+      CB->mutateFunctionType(FT);
+      CB->setCalledOperand(New);
+      CB->setAttributes(memoryTypes(CB->getAttributes(), CB->arg_size()));
+      if (has(Ret)) {
+        if (As(Ret) != map(Ret, I16))
+          result(CB, Ret, As(Ret));
+        else
+          CB->mutateType(As(Ret));
+      }
+      return;
+    }
+    // the calling convention
+    ArgsAs(Half);
+    CB->mutateFunctionType(cast<FunctionType>(map(S.Type, Half)));
+    if (isa<FPMathOperator>(CB))
+      CB->copyFastMathFlags(FastMathFlags());
+    CB->setAttributes(withoutFPClass(memoryTypes(CB->getAttributes(), CB->arg_size()), CB->arg_size()));
+    if (has(Ret)) {
+      if (auto *C = dyn_cast<CallInst>(CB); C && C->isMustTailCall())
+        CB->mutateType(map(Ret, Half)); // the return below passes it on untouched
+      else
+        result(CB, Ret, map(Ret, Half));
+    }
+  }
+
+  void run(ArrayRef<Function *> Work) {
+    std::vector<Site> Sites;
+    std::vector<Instruction *> Insts;
+    std::vector<std::pair<ReturnInst *, llvm::Type *>> Returns;
+    SmallVector<Function *, 16> Changed;
+    for (Function *F : Work) {
+      llvm::Type *Ret = F->getReturnType();
+      for (BasicBlock &BB : *F)
+        for (Instruction &I : BB) {
+          Insts.push_back(&I);
+          if (auto *CB = dyn_cast<CallBase>(&I)) {
+            Site S{CB, CB->getFunctionType(), {}};
+            for (Value *A : CB->args())
+              S.Args.push_back(A->getType());
+            Sites.push_back(std::move(S));
+          } else if (auto *R = dyn_cast<ReturnInst>(&I); R && R->getReturnValue() && has(Ret))
+            Returns.push_back({R, Ret});
+        }
+      if (!F->isIntrinsic() && has(F->getFunctionType()))
+        Changed.push_back(F);
+    }
+    for (Function *F : Changed)
+      signature(F);
+    for (Instruction *I : Insts)
+      retype(*I);
+    for (Site &S : Sites)
+      call(S);
+    for (auto &[R, Ret] : Returns) {
+      Value *V = R->getReturnValue();
+      auto *C = dyn_cast<CallInst>(V->stripPointerCasts());
+      if (auto *Cast = dyn_cast<BitCastInst>(V))
+        C = dyn_cast<CallInst>(Cast->getOperand(0));
+      if (C && C->isMustTailCall()) {
+        R->setOperand(0, C);
+        if (V != C && V->use_empty())
+          cast<Instruction>(V)->eraseFromParent();
+        continue;
+      }
+      IRBuilder<> B(R);
+      R->setOperand(0, convert(B, V, Ret, Half));
+    }
   }
 };
 
 // True when the module was changed. CompiledBf16(F): was F compiled for bf16 instructions?
 bool bf16AsHalf(Module &M, const TargetInfo &T, function_ref<bool(const Function &)> CompiledBf16,
                 std::vector<std::string> &Errors) {
-  if (!T.has("sse2") || T.has("avx512bf16") || T.has("avxneconvert") || OptDbgBf16Mut == 200)
+  bool Ne = T.has("avxneconvert") && OptDbgBf16Mut != 204;
+  if (!T.has("sse2") || T.has("avx512bf16") || (T.has("avxneconvert") && !Ne) || OptDbgBf16Mut == 200)
     return false;
-  Bf16Retype R{M, Type::getHalfTy(M.getContext()), {}, Errors};
-  SmallVector<Function *, 16> Work;
-  for (Function &F : M)
-    if (!F.getName().starts_with("llvm.x86.") && R.uses(F))
-      Work.push_back(&F);
+  LLVMContext &C = M.getContext();
+  Bf16Retype R{M, Type::getHalfTy(C), Type::getInt16Ty(C), Type::getBFloatTy(C), {}, Errors};
+  auto Users = [&] {
+    SmallVector<Function *, 16> Work;
+    for (Function &F : M)
+      if (!F.getName().starts_with("llvm.x86.") && R.uses(F))
+        Work.push_back(&F);
+    return Work;
+  };
+  SmallVector<Function *, 16> Work = Users();
   if (Work.empty())
     return false;
-  for (Function *F : Work)
-    R.expandOps(*F, CompiledBf16(*F));
-  llvm::erase_if(Work, [](Function *F) {
-    if (!F->isIntrinsic() || !F->use_empty())
-      return false;
+  for (Function *F : Work) // on a target with AVX-NE-CONVERT the conversion is the instruction's
+    R.expandOps(*F, Ne || CompiledBf16(*F));
+  R.run(Users());
+  SmallVector<Function *, 8> Dead; // intrinsic declarations for bfloat
+  for (Function &F : M)
+    if (F.isIntrinsic() && F.use_empty() && !F.getName().starts_with("llvm.x86.") && R.has(F.getFunctionType()))
+      Dead.push_back(&F);
+  for (Function *F : Dead)
     F->eraseFromParent();
-    return true;
-  });
-  for (Function *&F : Work) {
-    bool Intr = F->isIntrinsic();
-    F = R.signature(F);
-    if (Intr) // an overloaded name such as llvm.vector.insert.v32bf16
-      if (auto New = Intrinsic::remangleIntrinsicFunction(F)) {
-        F->replaceAllUsesWith(*New);
-        F->eraseFromParent();
-        F = *New;
-      }
-  }
-  for (Function *F : Work)
-    for (BasicBlock &BB : *F)
-      for (Instruction &I : BB)
-        R.retype(I);
   return true;
 }

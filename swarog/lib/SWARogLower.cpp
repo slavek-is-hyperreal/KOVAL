@@ -3428,6 +3428,11 @@ const char *halfKey(const Instruction &I) {
   }
   if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
     return "llvm.fpext.half";
+  // the same conversion in strictfp code (-ffp-model=strict, -frounding-math)
+  if (auto *C = dyn_cast<IntrinsicInst>(&I);
+      C && C->getIntrinsicID() == Intrinsic::experimental_constrained_fpext &&
+      C->getArgOperand(0)->getType()->getScalarType()->isHalfTy())
+    return "llvm.fpext.half";
   // double to half is a library call (__truncdfhf2) with F16C, too
   if (isa<FPTruncInst>(I) && I.getType()->getScalarType()->isHalfTy() &&
       I.getOperand(0)->getType()->getScalarType()->isFloatTy())
@@ -4151,7 +4156,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         auto *Call = dyn_cast<CallInst>(CI);
         Function *Callee = Call ? Call->getCalledFunction() : nullptr;
         IRBuilder<> B(CI);
-        StringRef Full = Callee ? Callee->getName() : StringRef(halfKey(*CI));
+        StringRef Full = Callee && Callee->getIntrinsicID() != Intrinsic::experimental_constrained_fpext
+                             ? Callee->getName()
+                             : StringRef(halfKey(*CI));
         // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
         // AVX512ER/PF since 19) parses as a plain external function: never keep it.
         if (Callee && Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
