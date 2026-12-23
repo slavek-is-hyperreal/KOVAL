@@ -140,7 +140,7 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
   - **browser** (Object or Null, Optional): browser capabilities, sent by the web UI probe.
 - **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused.
-- **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`).
+- **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`), or `"HEAD"` for the project's default branch. It is resolved to a commit before anything else, and the build cache is keyed by the commit.
 - **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
 - **binary** (String, Optional): The name of a specific binary target to compile (e.g. `"server"`). If omitted or `null`, Koval automatically builds the target package, or all workspace/package binaries if not specified.
 - **target** (String, Optional): The cross-compilation target triple. Supported triples are:
@@ -956,7 +956,7 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 - **project** (String, Required): URL-encoded `https://` repository URL (e.g. `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`); a job for any other URL fails. Public endpoint: no token is needed to download the script.
 
 ##### Query Parameters
-- **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"main"`).
+- **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).
 - **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
 
 - **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`.

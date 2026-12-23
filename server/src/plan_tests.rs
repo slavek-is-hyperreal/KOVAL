@@ -193,6 +193,19 @@ fn real_rust_job_in_vm_mode_uses_this_key() {
     assert_job_uses_key(&d.0, vm_sandbox(&d.0), job(&url), &key);
 }
 
+/// A job for `HEAD` takes the default branch and is cached under its commit.
+#[test]
+fn a_job_for_head_uses_the_key_of_the_default_branch_commit() {
+    let d = Dir::new();
+    let (url, commit) = rust_remote(&d.0);
+    let repo = PathBuf::from(crate::worker::test_remotes::resolve(&url));
+    git(&repo, &["branch", "-m", "dev"]);
+    let key = rust_key(&url, &commit, &image_id("rust image"), true);
+    let mut j = job(&url);
+    j.git_ref = "HEAD".to_string();
+    assert_job_uses_key(&d.0, vm_sandbox(&d.0), j, &key);
+}
+
 #[test]
 fn real_rust_job_on_the_host_uses_this_key() {
     let d = Dir::new();

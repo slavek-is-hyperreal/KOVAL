@@ -133,6 +133,8 @@ koval build https://github.com/you/my-project --output out --wait
 
 `koval build <project>` starts an ordinary build (`POST /build`, needs the build role) and takes **exactly the options of `koval plan`** (section 9): `--ref`, `--profile`, `--target`, `--binary`, `--package`, `--cmake-arg`, `--configure-arg`, `--make-arg`, `--submodules`, `--bin`, `--swarog`, `--swarog-allow`, `--pgo-instrument`.
 
+**The branch.** Without `--ref` the project's own default branch is built (`HEAD`), whatever its name; `koval plan` shows the commit it resolves to. A branch, tag or commit that does not exist gives a failed build whose hint names `--ref`.
+
 **The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
 
 Without other options the command returns as soon as the job is queued:
@@ -268,7 +270,7 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 
 ### A. Submit Instrumentation Job
 ```bash
-koval pgo instrument "https://github.com/org/proj.git" --git-ref "main" --cpu "native"
+koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0" --cpu "native"
 ```
 `--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
 *Expected Output:*
@@ -401,7 +403,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
 - `koval probe` shows the hardware profile of this machine, measured now: `--level quick|standard|full` (default `quick`; see [probe.md](probe.md)), `--cache <file>`, `--save <file>` (the profile, for `koval plan --profile`). `--read <file>` shows a saved profile instead, for example the one the installer keeps. With `--json`: `"type": "hardware_profile"`, the document of [hardware-profile.md](hardware-profile.md) under `profile`. Needs no server.
-- `koval plan <project>` is a dry run of a build (`POST /plan`, see [api.md](api.md)): the resolved commit, backend, every flag with the rule or default that gave it, the SWARog mode, the guest image and whether the build cache has the result. Options: `--ref` (default `main`), `--profile <file>` (the JSON written by `koval-probe` on the target machine; without it the plan is for a machine with no known CPU features, and says so in `warnings`), `--target`, `--binary`, `--package`, `--cmake-arg -DNAME=VALUE`, `--configure-arg ARG`, `--make-arg VAR=VALUE`, `--bin NAME` (the last four repeatable), `--submodules true|false`, `--swarog auto|true`, `--swarog-allow KEY` (repeatable), `--pgo-instrument`. With `--json` the document has `"type": "build_plan"`. A build that would fail gives exit 1 with its `KV-B` code; the client waits up to 630 s.
+- `koval plan <project>` is a dry run of a build (`POST /plan`, see [api.md](api.md)): the resolved commit, backend, every flag with the rule or default that gave it, the SWARog mode, the guest image and whether the build cache has the result. Options: `--ref` (default `HEAD`, the default branch), `--profile <file>` (the JSON written by `koval-probe` on the target machine; without it the plan is for a machine with no known CPU features, and says so in `warnings`), `--target`, `--binary`, `--package`, `--cmake-arg -DNAME=VALUE`, `--configure-arg ARG`, `--make-arg VAR=VALUE`, `--bin NAME` (the last four repeatable), `--submodules true|false`, `--swarog auto|true`, `--swarog-allow KEY` (repeatable), `--pgo-instrument`. With `--json` the document has `"type": "build_plan"`. A build that would fail gives exit 1 with its `KV-B` code; the client waits up to 630 s.
 - `swarog doctor <binary> --target <cpu|profile.json> [--json]` is a separate, local tool (the `swarog` binary of the `swarog-doctor` crate; no server needed) with the same conventions: one JSON document with `"schema"` and `"type": "doctor"`, `KV-U0001`/`KV-U0005` errors, exit 0 nothing to do, 1 findings, 2 usage. Contract: [swarog-doctor.md](swarog-doctor.md).
 
 ### Exit codes
@@ -453,7 +455,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `main`, `--cpu` default `native`). |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`, `--cpu` default `native`). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |

@@ -552,3 +552,28 @@ fn extraction_has_limits_that_can_be_raised() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert_eq!(files(&d), ["j1", "j1.tar.gz"]);
 }
+
+#[test]
+fn without_ref_the_default_branch_is_asked_for_and_a_missing_ref_names_the_option() {
+    let d = temp("ref");
+    let failed = r#"{"status":"failed","queued_at":"t0","started_at":null,"finished_at":null,"error_msg":"Failed to fetch git ref: nope","position":null,"job_type":"standard"}"#;
+    let (srv, seen) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/status", ok(failed)),
+        ("POST /plan", reply("422 Unprocessable Entity", r#"{"schema":1,"code":"KV-B0001","message":"Failed to fetch git ref: nope"}"#)),
+    ]);
+    let p = profile(&d);
+    let url = "https://example.invalid/p";
+    let sent = |i: usize| {
+        let request = seen.lock().unwrap()[i].clone();
+        serde_json::from_str::<schema::JobRequest>(request.rsplit("\r\n").next().unwrap()).unwrap().git_ref
+    };
+    assert_eq!(koval(&srv, &["build", url, "--profile", &p]).status.code(), Some(0));
+    assert_eq!(koval(&srv, &["build", url, "--profile", &p, "--ref", "main"]).status.code(), Some(0));
+    assert_eq!((sent(0).as_str(), sent(1).as_str()), ("HEAD", "main"));
+    for args in [&["build", url, "--profile", &p, "--ref", "nope", "--wait", "--json"][..], &["plan", url, "--ref", "nope", "--json"][..]] {
+        let o = koval(&srv, args);
+        assert_eq!(failure(&o), (Some(1), "KV-B0001".to_string()), "{}", text(&o));
+        assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("--ref"), "{}", text(&o));
+    }
+}

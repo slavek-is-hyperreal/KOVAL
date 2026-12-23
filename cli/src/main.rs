@@ -125,8 +125,8 @@ enum Commands {
 struct RequestArgs {
     /// Project git URL
     project: String,
-    /// Git reference (branch, tag, or commit SHA)
-    #[arg(long = "ref", alias = "git-ref", default_value = "main")]
+    /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+    #[arg(long = "ref", alias = "git-ref", default_value = "HEAD")]
     git_ref: String,
     /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it `build` measures this machine and `plan` assumes a machine with no known CPU features
     #[arg(long, value_name = "FILE")]
@@ -324,8 +324,8 @@ enum PgoSubcommands {
     Instrument {
         /// Project git URL
         project: String,
-        /// Git reference (branch, tag, or commit SHA)
-        #[arg(long, default_value = "main")]
+        /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+        #[arg(long, default_value = "HEAD")]
         git_ref: String,
         /// target architecture target triple
         #[arg(long)]
@@ -522,7 +522,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             "failed" => {
                 finish(&spinner);
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                return Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}")));
+                return Err(ref_hint(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}"))));
             }
             "cancelled" => {
                 finish(&spinner);
@@ -628,6 +628,15 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Str
                 .with_hint(format!("Resume with: koval job log {job} --follow")));
         }
         std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Points at `--ref` when the server could not fetch what was asked for.
+fn ref_hint(e: KovalError) -> KovalError {
+    if e.message.contains("Failed to fetch git ref") || e.message.contains("Failed to checkout git ref") {
+        e.with_hint("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built).")
+    } else {
+        e
     }
 }
 
@@ -915,7 +924,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             };
             let req = args.into_request(hardware);
             let api = client(&config, &tokens)?;
-            let mut plan = api.plan(&req).map_err(|e| {
+            let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
                 if e.http_status == Some(404) {
                     e.with_hint("The server has no plan endpoint; it is older than this CLI.")
                 } else {

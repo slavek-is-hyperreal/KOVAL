@@ -2051,6 +2051,14 @@ mod tests {
         assert_eq!(sha, first_sha);
         assert_eq!(std::fs::read_to_string(d3.join("file.txt")).unwrap(), "main 1");
 
+        // HEAD is the default branch, whatever its name; "main" stays "main".
+        let status = std::process::Command::new("git").args(["checkout", "-q", "feature"]).current_dir(&src).status().unwrap();
+        assert!(status.success());
+        let d5 = root.join("d5");
+        assert_eq!(fetch_source(&url, "HEAD", &d5).expect("fetching HEAD must succeed"), feature_sha);
+        let d6 = root.join("d6");
+        assert_ne!(fetch_source(&url, "main", &d6).unwrap(), feature_sha);
+
         // Unknown ref fails cleanly.
         let d4 = root.join("d4");
         assert!(fetch_source(&url, "no-such-branch", &d4).is_err());
