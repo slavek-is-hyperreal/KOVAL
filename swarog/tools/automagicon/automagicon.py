@@ -97,6 +97,10 @@ FUNCTIONS.update({
     "lowerW5PmovMem": {"saturation": _W5SAT},
     "lowerW5Ktest": {"flag": {"z": "false", "c": "true"}},
 })
+# stage 5B, package bf16 (lib/lower/bf16.inc)
+FUNCTIONS.update({"lowerBf16Dp": {}, "lowerBf16Cvt": {},
+                  "lowerNeCvt": {"element": {"bf16": "false", "half": "true"},
+                                 "pick": {"even": "0", "odd": "1", "broadcast": "2"}}})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"

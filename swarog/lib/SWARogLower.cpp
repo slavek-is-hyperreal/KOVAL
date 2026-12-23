@@ -3376,6 +3376,7 @@ Value *lowerClflush(Ctx &X) {
 #include "lower/wide512.inc"
 #include "lower/intext.inc"
 #include "lower/float512.inc"
+#include "lower/bf16.inc"
 
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
@@ -4217,6 +4218,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       for (Function &F : M)
         if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
           dropNoFPClass(F);
+    // bfloat values become half where the backend would not keep their bits (lower/bf16.inc)
+    if (bf16AsHalf(M, T, [&](const Function &F) {
+          FnFeatures FF = parseFnFeatures(F);
+          const TargetInfo &Had = CompiledFor(F, FF);
+          return Had.has("avx512bf16") || Had.has("avxneconvert");
+        }, Errors))
+      Changed = true;
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {
