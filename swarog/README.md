@@ -170,6 +170,8 @@ Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skippe
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh
 ```
 
+At its end `test/run-tests.sh` sorts every compiler crash of the run (`tools/crash-sort.py`): a refusal with the pass's own message, a deliberate test (`test/known-crashes.txt`), a bug of SWARog (fails the run), or a candidate for an LLVM bug.
+
 Environment used by the tools: `LLVM_BIN` (bin directory of the LLVM; without it the scripts use `clang-18`, `opt-18`, ...; see `test/llvm-env.sh`), `PLUGIN` (default `build/SWARogLower-llvm<major>.so`), `SDE`, `WORK` (scratch directory), `CLANG`/`OPT`/`LLC` (single-tool overrides, must be the same major), `SWAROG_XED_DIR` (a clone of Intel XED for `scan-asm`), `SWAROG_DOC_CACHE` (download directory for `doccheck`). Several steps are CPU-heavy; do not run them on a busy shared machine. The Rust matrix needs a private rustup home with a Rust whose LLVM major equals the plugin's; see [rust-matrix/README.md](rust-matrix/README.md).
 
 ## References

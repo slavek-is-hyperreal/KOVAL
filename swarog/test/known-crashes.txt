@@ -1,0 +1,5 @@
+# Compiler crashes that a test makes on purpose, for tools/crash-sort.py.
+# <file below the work directory> | <regex on the message and the dump> | <reason>
+# Write \x7c for a vertical bar inside the regex.
+table-mutant/crc_feat.err | Cannot select.*crc32 | mutation 31: the plugin is built without the crc32 rule
+*/table-mutant/crc_feat.err | Cannot select.*crc32 | mutation 31: the plugin is built without the crc32 rule
