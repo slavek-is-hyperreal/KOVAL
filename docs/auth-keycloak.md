@@ -248,6 +248,8 @@ accepted until Keycloak ships ML-DSA, on P-384 with fast rotation.
 
 ## Deployment (repo vs. installation)
 
+`deploy/setup.sh` installs all of this and creates the first administrator ([install.md](install.md)).
+
 - Repository (`deploy/keycloak/`): definitions only, no secrets: `compose.yaml`
   (image pinned by digest), `realm-koval.json` (realm template: roles, clients
   `koval-api`, `koval-cli`, `koval-panel`; no client secrets), `setup.sh`.

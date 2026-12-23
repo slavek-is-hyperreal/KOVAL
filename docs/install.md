@@ -1,0 +1,105 @@
+# Install
+
+## With the wizard
+
+On the machine that will build (Linux x86_64 with KVM and systemd), from a fresh checkout, as yourself
+(not with `sudo`):
+
+```bash
+deploy/setup.sh --check    # only looks: what is there, what is missing, what to do about it
+deploy/setup.sh            # asks a few questions, shows the plan, asks once, does it
+```
+
+It ends with your own administrator account (with a second factor), your `koval` logged in, the server's
+address and one command to try. It speaks Polish with a Polish locale, else English.
+
+- It shows every command that runs as root before anything changes, and asks for `sudo` only for those.
+- Stopped or failed? Run it again: finished steps are skipped.
+- An existing installation is not overwritten. Before a change to it, settings and the database are saved
+  (`/etc/koval/backup-<stamp>`, `<data dir>/backup/<stamp>`).
+- It asks before downloading anything: system packages (apt), Rust libraries (crates.io), Rust
+  (static.rust-lang.org), Firecracker (GitHub), the Keycloak image (quay.io).
+- You need no password from any file. You make your account in the wizard and set up the second factor at
+  the first login, with an authenticator app.
+
+You need beforehand: `rustup` (to build KOVAL and for the toolchain of Rust builds), and Docker with the
+compose plugin if you want accounts (Keycloak).
+
+### Only the account
+
+For an installation that exists:
+
+```bash
+deploy/setup.sh --account
+```
+
+Run it as the user who installed Keycloak. It installs and restarts nothing: it saves the realm's login
+settings (without users), creates the account, updates your `koval` command if it cannot log in, and logs
+you in. If the server does not take account logins yet, run `deploy/setup.sh`.
+
+### Unattended
+
+```bash
+deploy/setup.sh --yes --answers answers.txt
+```
+
+`key=value` lines: `data_dir`, `keycloak` (yes/no), `listen` (ADDRESS:PORT), `download` (yes/no, default
+no), `images_dir`, `firecracker_dir`, `rust_toolchain`, `server_binary`, `cli_binary`, `pause_lock`. Never a
+password: the account needs a person, so finish with `deploy/setup.sh --account` on a terminal. `sudo` must
+work without a password.
+
+## Guest kernel and images
+
+Builds run in virtual machines that need a kernel and root filesystems. **Nobody publishes them**; build
+them yourself. Without them the server installs and runs, but no build works.
+
+| File | What | Size | How |
+|---|---|---|---|
+| `vmlinux*` | guest kernel | | Linux 6.18 from kernel.org with Firecracker's microVM configuration, no modules ([details](deployment-firecracker.md#guest-images)). **The script for it is not in the repository yet.** |
+| `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `deploy/images/build-rust-image.sh KEYRING MMDEBSTRAP` |
+| `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `deploy/images/build-c-image.sh KEYRING MMDEBSTRAP` |
+
+What the two scripts need is written at their top (a Debian keyring, `mmdebstrap`, `uidmap`, network).
+Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
+without them, run `deploy/setup.sh` again and name the directory.
+
+## Where it listens
+
+The server listens on `127.0.0.1:8090` and Keycloak on `127.0.0.1:8180`. From another computer:
+
+```bash
+ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
+```
+
+A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
+machine itself or through such a tunnel.
+
+## By hand
+
+The wizard runs these; you can too.
+
+```bash
+cargo build --release --locked -p server -p koval-cli
+sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
+sudo deploy/firecracker/selftest.sh <vmlinux> <rootfs.squashfs>
+sudo KOVAL_FETCH_SYSROOT=/path/outside/home/to/rust deploy/systemd/install-service.sh target/release/server
+sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
+```
+
+Then add to `/etc/koval/server.env` and restart `koval.service` (without this the server does not accept
+accounts):
+
+```bash
+KOVAL_AUTH_MODE=oidc
+KOVAL_OIDC_ISSUER=http://127.0.0.1:8180/realms/koval
+```
+
+And make the account and log in:
+
+```bash
+deploy/keycloak/first-account.sh
+koval config set-server http://127.0.0.1:8090
+koval login
+```
+
+More: [deployment-firecracker.md](deployment-firecracker.md), [auth-keycloak.md](auth-keycloak.md).
