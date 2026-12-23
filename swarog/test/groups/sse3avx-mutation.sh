@@ -19,6 +19,9 @@ elif grep -q -w avx /proc/cpuinfo 2> /dev/null; then s3a_oracle() { ./s3a.oracle
 else s3a_oracle() { return 99; }; fi
 if $CLANG -O2 -mavx "$HERE/sse3avx_equiv.c" -o s3a.oracle 2> s3a.err && s3a_oracle | s3a_lines > s3a.oracle.out && [ -s s3a.oracle.out ]; then
   if s3a_run; then echo "sse3avx control: x86-64 lowering equals the oracle (ok)"; else echo "control FAILED: sse3avx"; fail=1; fi
+  # clang 20 and later write the MMX functions with SSE operations: the MMX lowerings are not called
+  $CLANG -O1 -mavx -S -emit-llvm "$HERE/sse3avx_equiv.c" -o s3a.ll 2>> s3a.err
+  s3a_mmx=0; grep -q 'call .*@llvm\.x86\.ssse3\.pshuf\.b(' s3a.ll && s3a_mmx=1
   for m in "100 hadd_ps" "101 addsub_ps" "102 maskmov_ps" "103 maskmov_ps" "104 permilvar_pd" "105 vtest_ps256" \
            "106 vtest_ps" "107 cvttpd2dq256" "108 shuffle_pi8" "109 dp_ps256_nan" \
            "110 blendv256" "111 movmsk_ps256" "112 lddqu128" "113 rcp256" "114 rsqrt256" "115 abs_pi8" \
@@ -26,6 +29,8 @@ if $CLANG -O2 -mavx "$HERE/sse3avx_equiv.c" -o s3a.oracle 2> s3a.err && s3a_orac
     read -r n line <<<"$m"
     if [ $n = 109 ] && ! grep -q GenuineIntel /proc/cpuinfo 2> /dev/null; then
       echo "mutation 109 SKIPPED (changes NaN payloads only, and this CPU is not the Intel order)"; continue; fi
+    case $line in *_pi8|*_pi16) if [ $s3a_mmx = 0 ]; then
+      echo "mutation $n SKIPPED (this clang emits no MMX intrinsic for $line)"; continue; fi ;; esac
     s3a_run -swarog-debug-sse3avx-mutation=$n; rc=$?
     # the first line that differs or is missing (a mutated load or store may fault)
     first=$(diff s3a.oracle.out s3a.out | sed -n 's/^< \([^ ]*\).*/\1/p' | head -1)
