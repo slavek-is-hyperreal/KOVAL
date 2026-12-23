@@ -220,6 +220,18 @@ static cl::opt<int> OptDbgFmaMut(
              "as 'bits | 1' instead of a step towards the error, 9 f32 FMA fast path without "
              "the midpoint test, 10 f32 FMA fast path also for denormal results"),
     cl::init(0));
+static cl::opt<int> OptDbgAmxMut(
+    "swarog-debug-amx-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (test/groups/amx-mutation.sh): 160 a load keeps the split form, 161 a zeroed or "
+             "written destination keeps it, 162 a load drops it only after the copy, 163 unsigned bytes split as "
+             "signed, 164 a new configuration does not zero the tiles, 165 start_row stays, 166 the tile state is "
+             "private to the object, 167 a __tile product does not start from its accumulator, 168 ldtilecfg takes "
+             "any configuration, 170 a partial row copies 64 bytes, 171 start_row ignored by loads and stores, "
+             "172 split form of the other signedness reused, 173 signedness of the operands swapped"),
+    cl::init(0));
+static cl::opt<bool> OptDbgAmxEmit(
+    "swarog-debug-amx-emit-runtime", cl::Hidden,
+    cl::desc("TEST ONLY: add the AMX runtime to the module under the names swarog_amx_test_*"), cl::init(false));
 static cl::opt<std::string> OptFmaImpl(
     "swarog-fma-impl", cl::Hidden,
     cl::desc("Exact f32 FMA implementation: auto (default: round-to-odd in double where the "
@@ -3376,6 +3388,7 @@ Value *lowerClflush(Ctx &X) {
 #include "lower/wide512.inc"
 #include "lower/intext.inc"
 #include "lower/float512.inc"
+#include "lower/amx.inc"
 
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
@@ -4077,7 +4090,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     };
 
     for (Function &F : M) {
-      if (F.isDeclaration())
+      if (F.isDeclaration() || F.getName().starts_with("swarog.rt.amx."))
         continue;
       FnFeatures FF = parseFnFeatures(F);
       // compiled for FMA3 (AVX512F implies it) or FMA4: llvm.fma there would be vfmadd*
@@ -4118,6 +4131,30 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                    (I.getNumOperands() && I.getOperand(0)->getType()->getScalarType()->isHalfTy());
           }) && Had("f16c"))
         expandHalfOps(F);
+      // Tile values (x86_amx) are lowered for a whole function at once, before the calls one by one.
+      if (!TF.has("amx-tile") || LowerAllNow) {
+        SmallVector<CallInst *, 16> Ops;
+        for (Instruction &I : instructions(F))
+          if (auto *CI = dyn_cast<CallInst>(&I))
+            if (Function *Callee = CI->getCalledFunction(); Callee && isAmxValueName(Callee->getName()))
+              if (const Rule *R = classify(Callee->getName()); R && R->Fn)
+                Ops.push_back(CI);
+        if (!Ops.empty()) {
+          SmallVector<std::string, 16> Names;
+          for (CallInst *CI : Ops)
+            Names.push_back(CI->getCalledFunction()->getName().str());
+          std::string Why;
+          if (amxLowerValues(F, TF, Ops, Why)) {
+            for (const std::string &N : Names)
+              Rep.add(F, N, "lowered");
+            Changed = true;
+          } else {
+            for (const std::string &N : Names)
+              Fail(N, F, Why);
+            continue;
+          }
+        }
+      }
       SmallVector<Instruction *, 16> Calls;
       for (BasicBlock &BB : F)
         for (Instruction &I : BB) {
@@ -4217,6 +4254,11 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       for (Function &F : M)
         if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
           dropNoFPClass(F);
+    amxSignalWarnings(M, Warnings);
+    if (OptDbgAmxEmit) {
+      amxEmitForTest(M, T);
+      Changed = true;
+    }
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {

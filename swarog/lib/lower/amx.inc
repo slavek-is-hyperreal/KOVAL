@@ -1,0 +1,747 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Koval contributors
+//
+// SWARog Runtime, stage R6: AMX tiles in software (docs/stage6-amx.md). Included by SWARogLower.cpp inside
+// its namespace. The functions are built here, one internal copy per module, and share one thread-local block.
+//
+// Nothing below needs a 64-bit register or an 8-byte pointer: counters are i32, addresses and strides have the
+// pointer's width, and the block's layout is the same for both. So the runtime and the 128-bit kernel also
+// compile for i686 (32-bit AMX intrinsics stay refused; Emu64 will use this, see the document).
+
+// ---- the thread block ----------------------------------------------------------------
+// Offsets in bytes. The layout is part of the name of the symbol: objects built by different
+// versions of the pass must not share a block with another layout.
+constexpr const char *AmxStateName = "swarog.rt.amx.state.v1";
+constexpr unsigned AmxTile = 1024;           // tile t: 1024 * t; bytes beyond rows/colsb are 0
+constexpr unsigned AmxCfg = 8192;            // the STTILECFG image; byte 0 == 0: not configured
+constexpr unsigned AmxKind = 8256;           // 8 bytes: what split form of tile t is valid (AmxSplit*)
+constexpr unsigned AmxSplitData = 8320;      // per tile 2048 bytes of split data and 64 bytes of column sums
+constexpr unsigned AmxSplitStride = 2112;    //   (the column sums are for the VNNI kernels, not written yet)
+constexpr unsigned AmxStateBytes = AmxSplitData + 8 * AmxSplitStride;
+// Split forms of a tile used as the second operand. 1024 bytes of "even" then 1024 bytes of "odd" elements:
+// for INT8 the i16 extensions of bytes 0, 2 and of bytes 1, 3 of every dword, row after row (64 bytes a row).
+enum AmxSplit : unsigned { AmxSplitNone = 0, AmxSplitS8 = 1, AmxSplitU8 = 2 }; // 3, 4: BF16, FP16 (not written yet)
+
+// Mutation-test hook (test/groups/amx-mutation.sh), 160..: see the description of the option.
+bool amxMut(int N) { return OptDbgAmxMut == N; }
+
+GlobalVariable *amxState(Module &M) {
+  if (GlobalVariable *G = M.getNamedGlobal(AmxStateName))
+    return G;
+  auto *Ty = ArrayType::get(Type::getInt8Ty(M.getContext()), AmxStateBytes);
+  auto *G = new GlobalVariable(M, Ty, false, amxMut(166) ? GlobalValue::InternalLinkage : GlobalValue::LinkOnceODRLinkage,
+                               ConstantAggregateZero::get(Ty), AmxStateName, nullptr,
+                               GlobalValue::GeneralDynamicTLSModel);
+  G->setAlignment(Align(64));
+  if (!amxMut(166))
+    G->setComdat(M.getOrInsertComdat(AmxStateName));
+  // as the front end does for a thread_local of an executable: local-exec there, __tls_get_addr only in PIC code
+  if (M.getPICLevel() == PICLevel::NotPIC || M.getPIELevel() != PIELevel::Default)
+    G->setDSOLocal(true);
+  return G;
+}
+
+// ---- building blocks -----------------------------------------------------------------
+// Vector width of the kernels in bits, by the features of the function that uses them.
+unsigned amxWidth(const TargetInfo &T) {
+  return T.has("avx512bw") ? 512 : T.has("avx2") ? 256 : 128;
+}
+
+// A new internal runtime function with the features of its callers, or the existing one. The name carries the
+// vector width, so functions of one module with different features each get their own copy.
+Function *amxFunction(Module &M, const TargetInfo &T, const Twine &Base, ArrayRef<Type *> Params, bool &New) {
+  std::string Name = ("swarog.rt.amx." + Base + "." + Twine(amxWidth(T))).str();
+  Function *F = M.getFunction(Name);
+  New = !F;
+  if (F)
+    return F;
+  LLVMContext &C = M.getContext();
+  F = Function::Create(FunctionType::get(Type::getVoidTy(C), Params, false), GlobalValue::InternalLinkage, Name, &M);
+  F->addFnAttr(Attribute::NoUnwind);
+  std::string Fs;
+  for (const std::string &S : T.Sorted)
+    if (S != "rdtscp" && S != "amx-tile" && !StringRef(S).starts_with("amx-"))
+      Fs += (Fs.empty() ? "+" : ",+") + S;
+  // a wider target-cpu must not put wider instructions into the copy of a function that negates them
+  if (amxWidth(T) < 512)
+    Fs += ",-avx512f";
+  if (!T.has("avx"))
+    Fs += ",-avx";
+  F->addFnAttr("target-features", Fs);
+  F->addFnAttr("target-cpu", T.CPU);
+  BasicBlock::Create(C, "entry", F);
+  return F;
+}
+
+// for (I = Lo; I < Hi; ++I) Body(I, V), where V are the values carried around the loop. B ends behind the loop;
+// the result are the carried values there.
+SmallVector<Value *, 4> amxLoop(IRBuilder<> &B, Value *Lo, Value *Hi, ArrayRef<Value *> Init,
+                                function_ref<void(Value *, SmallVectorImpl<Value *> &)> Body) {
+  Function *F = B.GetInsertBlock()->getParent();
+  BasicBlock *Pre = B.GetInsertBlock();
+  BasicBlock *Head = BasicBlock::Create(B.getContext(), "head", F);
+  BasicBlock *In = BasicBlock::Create(B.getContext(), "body", F);
+  BasicBlock *Out = BasicBlock::Create(B.getContext(), "done", F);
+  B.CreateBr(Head);
+  B.SetInsertPoint(Head);
+  PHINode *I = B.CreatePHI(B.getInt32Ty(), 2);
+  I->addIncoming(Lo, Pre);
+  SmallVector<PHINode *, 4> Phis;
+  for (Value *V : Init) {
+    PHINode *P = B.CreatePHI(V->getType(), 2);
+    P->addIncoming(V, Pre);
+    Phis.push_back(P);
+  }
+  B.CreateCondBr(B.CreateICmpULT(I, Hi), In, Out);
+  B.SetInsertPoint(In);
+  SmallVector<Value *, 4> V(Phis.begin(), Phis.end());
+  Body(I, V);
+  BasicBlock *Latch = B.GetInsertBlock();
+  I->addIncoming(B.CreateAdd(I, B.getInt32(1)), Latch);
+  for (unsigned K = 0; K < Phis.size(); ++K)
+    Phis[K]->addIncoming(V[K], Latch);
+  B.CreateBr(Head);
+  B.SetInsertPoint(Out);
+  return SmallVector<Value *, 4>(Phis.begin(), Phis.end());
+}
+
+// if (Cond) Then(); -- Then may end the block itself (a trap)
+void amxIf(IRBuilder<> &B, Value *Cond, function_ref<void()> Then) {
+  Function *F = B.GetInsertBlock()->getParent();
+  BasicBlock *Yes = BasicBlock::Create(B.getContext(), "if", F);
+  BasicBlock *Next = BasicBlock::Create(B.getContext(), "next", F);
+  B.CreateCondBr(Cond, Yes, Next);
+  B.SetInsertPoint(Yes);
+  Then();
+  if (BasicBlock *Last = B.GetInsertBlock(); Last->empty() || !Last->back().isTerminator())
+    B.CreateBr(Next);
+  B.SetInsertPoint(Next);
+}
+
+// #UD: ud2, SIGILL, as the instruction.
+void amxTrapIf(IRBuilder<> &B, Value *Cond) {
+  amxIf(B, Cond, [&] {
+    B.CreateCall(swarog_compat::intrinsicDecl(B.GetInsertBlock()->getModule(), Intrinsic::trap));
+    B.CreateUnreachable();
+  });
+}
+
+Value *amxAt(IRBuilder<> &B, Value *Base, Value *Offset) { return B.CreateGEP(B.getInt8Ty(), Base, Offset); }
+Value *amxAt(IRBuilder<> &B, Value *Base, unsigned Offset) { return amxAt(B, Base, B.getInt32(Offset)); }
+Value *amxTileAt(IRBuilder<> &B, Value *S, Value *T) { return amxAt(B, S, B.CreateMul(T, B.getInt32(AmxTile))); }
+Value *amxByte(IRBuilder<> &B, Value *S, unsigned Offset) {
+  return B.CreateZExt(B.CreateLoad(B.getInt8Ty(), amxAt(B, S, Offset)), B.getInt32Ty());
+}
+Value *amxRows(IRBuilder<> &B, Value *S, Value *T) {
+  Value *P = amxAt(B, S, B.CreateAdd(T, B.getInt32(AmxCfg + 48)));
+  return B.CreateZExt(B.CreateLoad(B.getInt8Ty(), P), B.getInt32Ty());
+}
+Value *amxColsb(IRBuilder<> &B, Value *S, Value *T) {
+  Value *P = amxAt(B, S, B.CreateAdd(B.CreateShl(T, 1), B.getInt32(AmxCfg + 16)));
+  return B.CreateZExt(B.CreateAlignedLoad(B.getInt16Ty(), P, Align(2)), B.getInt32Ty());
+}
+void amxSetStartRow(IRBuilder<> &B, Value *S) {
+  if (!amxMut(165))
+    B.CreateStore(B.getInt8(0), amxAt(B, S, AmxCfg + 1));
+}
+// Order of stores, against the compiler and a signal handler on the same thread.
+void amxFence(IRBuilder<> &B) {
+  B.CreateFence(AtomicOrdering::SequentiallyConsistent, SyncScope::SingleThread);
+}
+// The split form of tile T is no longer valid. Always BEFORE the first byte of the tile changes: a load that
+// faults half-way and is left with siglongjmp must not leave a stale split form behind.
+void amxForget(IRBuilder<> &B, Value *S, Value *T) {
+  B.CreateAlignedStore(B.getInt8(0), amxAt(B, S, B.CreateAdd(T, B.getInt32(AmxKind))), Align(1), true);
+  amxFence(B);
+}
+// Not configured: every tile operation is #UD.
+void amxNeedConfig(IRBuilder<> &B, Value *S) { amxTrapIf(B, B.CreateICmpEQ(amxByte(B, S, AmxCfg), B.getInt32(0))); }
+
+void amxZero(IRBuilder<> &B, Value *P, unsigned Bytes) { B.CreateMemSet(P, B.getInt8(0), Bytes, MaybeAlign(64)); }
+
+// INIT state, or the zeroed tiles of a new configuration.
+void amxClearTiles(IRBuilder<> &B, Value *S) {
+  B.CreateMemSet(amxAt(B, S, AmxKind), B.getInt8(0), 8, MaybeAlign(8), true);
+  amxFence(B);
+  if (!amxMut(164))
+    amxZero(B, S, 8 * AmxTile);
+}
+
+// Copy Colsb bytes (a multiple of 4, at most 64) of one row. User memory is accessed with volatile operations:
+// exactly these bytes, once, in order of the rows, and never turned into a memcpy that reads more.
+void amxCopyRow(IRBuilder<> &B, Value *Dst, Value *Src, Value *Colsb, bool SrcIsUser) {
+  auto Move = [&](Type *Ty, Value *Offset, Align TileAlign) {
+    Value *V = B.CreateAlignedLoad(Ty, amxAt(B, Src, Offset), SrcIsUser ? Align(1) : TileAlign, SrcIsUser);
+    B.CreateAlignedStore(V, amxAt(B, Dst, Offset), SrcIsUser ? TileAlign : Align(1), !SrcIsUser);
+  };
+  Function *F = B.GetInsertBlock()->getParent();
+  BasicBlock *Full = BasicBlock::Create(B.getContext(), "full", F), *Part = BasicBlock::Create(B.getContext(), "part", F);
+  BasicBlock *End = BasicBlock::Create(B.getContext(), "rowend", F);
+  B.CreateCondBr(B.CreateICmpEQ(Colsb, B.getInt32(64)), Full, Part);
+  B.SetInsertPoint(Full);
+  for (unsigned K = 0; K < 4; ++K)
+    Move(vty(B.getInt8Ty(), 16), B.getInt32(16 * K), Align(16));
+  B.CreateBr(End);
+  B.SetInsertPoint(Part);
+  Value *N = amxMut(170) ? static_cast<Value *>(B.getInt32(16)) : B.CreateLShr(Colsb, 2);
+  amxLoop(B, B.getInt32(0), N, {}, [&](Value *J, SmallVectorImpl<Value *> &) {
+    Move(B.getInt32Ty(), B.CreateShl(J, 2), Align(4));
+  });
+  B.CreateBr(End);
+  B.SetInsertPoint(End);
+}
+
+// ---- configuration -------------------------------------------------------------------
+Function *amxLdConfig(Module &M, const TargetInfo &T) {
+  LLVMContext &C = M.getContext();
+  bool New;
+  Function *F = amxFunction(M, T, "ldtilecfg", {PointerType::getUnqual(C)}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *Image = B.CreateAlloca(ArrayType::get(B.getInt8Ty(), 64));
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  for (unsigned K = 0; K < 16; ++K)
+    B.CreateAlignedStore(B.CreateAlignedLoad(B.getInt32Ty(), amxAt(B, F->getArg(0), 4 * K), Align(1), true),
+                         amxAt(B, Image, 4 * K), Align(1));
+  auto Byte = [&](unsigned At) { return amxByte(B, Image, At); };
+  Value *Palette = Byte(0);
+  amxIf(B, B.CreateICmpEQ(Palette, B.getInt32(0)), [&] { // INIT state, the other bytes are ignored
+    amxClearTiles(B, S);
+    amxZero(B, amxAt(B, S, AmxCfg), 64);
+    B.CreateRetVoid();
+  });
+  Value *Bad = B.CreateICmpUGT(Palette, B.getInt32(1));
+  Value *Reserved = B.getInt32(0);
+  for (auto [Lo, Hi] : {std::pair<unsigned, unsigned>{2, 16}, {32, 48}, {56, 64}})
+    for (unsigned At = Lo; At < Hi; ++At)
+      Reserved = B.CreateOr(Reserved, Byte(At));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(Reserved, B.getInt32(0)));
+  for (unsigned I = 0; I < 8; ++I) {
+    Value *Rows = Byte(48 + I);
+    Value *Colsb = B.CreateOr(Byte(16 + 2 * I), B.CreateShl(Byte(17 + 2 * I), 8));
+    Bad = B.CreateOr(Bad, B.CreateICmpUGT(Rows, B.getInt32(16)));
+    Bad = B.CreateOr(Bad, B.CreateICmpUGT(Colsb, B.getInt32(64)));
+    Bad = B.CreateOr(Bad, B.CreateXor(B.CreateICmpEQ(Rows, B.getInt32(0)), B.CreateICmpEQ(Colsb, B.getInt32(0))));
+  }
+  // #GP: the old state stays. HLT is privileged, so it raises #GP here as well (SIGSEGV with address 0). A
+  // handler that returns runs the HLT again (the hardware would read the memory operand again).
+  amxIf(B, amxMut(168) ? B.getFalse() : Bad, [&] {
+    BasicBlock *Halt = BasicBlock::Create(C, "gp", F);
+    B.CreateBr(Halt);
+    B.SetInsertPoint(Halt);
+    B.CreateCall(InlineAsm::get(FunctionType::get(B.getVoidTy(), false), "hlt", "~{dirflag},~{fpsr},~{flags}", true));
+    B.CreateBr(Halt); // a handler that returns finds the fault again
+  });
+  amxClearTiles(B, S);
+  B.CreateMemCpy(amxAt(B, S, AmxCfg), Align(64), Image, Align(1), 64);
+  B.CreateRetVoid();
+  return F;
+}
+
+Function *amxStConfig(Module &M, const TargetInfo &T) {
+  bool New;
+  Function *F = amxFunction(M, T, "sttilecfg", {PointerType::getUnqual(M.getContext())}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  // not configured: the image in the block is all zero, as STTILECFG writes it
+  for (unsigned K = 0; K < 16; ++K)
+    B.CreateAlignedStore(B.CreateAlignedLoad(B.getInt32Ty(), amxAt(B, S, AmxCfg + 4 * K), Align(4)),
+                         amxAt(B, F->getArg(0), 4 * K), Align(1), true);
+  B.CreateRetVoid();
+  return F;
+}
+
+Function *amxRelease(Module &M, const TargetInfo &T) {
+  bool New;
+  Function *F = amxFunction(M, T, "tilerelease", {}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  amxClearTiles(B, S);
+  amxZero(B, amxAt(B, S, AmxCfg), 64);
+  B.CreateRetVoid();
+  return F;
+}
+
+Function *amxTileZero(Module &M, const TargetInfo &T) {
+  bool New;
+  Function *F = amxFunction(M, T, "tilezero", {Type::getInt32Ty(M.getContext())}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M)), *Tile = F->getArg(0);
+  amxNeedConfig(B, S);
+  amxTrapIf(B, B.CreateICmpEQ(amxRows(B, S, Tile), B.getInt32(0)));
+  if (!amxMut(161))
+    amxForget(B, S, Tile);
+  amxZero(B, amxTileAt(B, S, Tile), AmxTile);
+  amxSetStartRow(B, S);
+  B.CreateRetVoid();
+  return F;
+}
+
+// TILELOADD (the T1 form is the same) and TILESTORED: tile, base, stride.
+Function *amxMove(Module &M, const TargetInfo &T, bool Load) {
+  LLVMContext &C = M.getContext();
+  Type *Word = M.getDataLayout().getIntPtrType(C);
+  bool New;
+  Function *F = amxFunction(M, T, Load ? "tileloadd" : "tilestored",
+                            {Type::getInt32Ty(C), PointerType::getUnqual(C), Word}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  Value *Tile = F->getArg(0), *Base = F->getArg(1), *Stride = F->getArg(2);
+  amxNeedConfig(B, S);
+  Value *Rows = amxRows(B, S, Tile), *Colsb = amxColsb(B, S, Tile), *Start = amxByte(B, S, AmxCfg + 1);
+  // an unused tile has rows 0, so start_row >= rows covers it
+  amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(Colsb, B.getInt32(3)), B.getInt32(0)));
+  amxTrapIf(B, B.CreateICmpUGE(Start, Rows));
+  if (Load && !amxMut(160) && !amxMut(162))
+    amxForget(B, S, Tile);
+  Value *Data = amxTileAt(B, S, Tile);
+  amxLoop(B, amxMut(171) ? static_cast<Value *>(B.getInt32(0)) : Start, Rows, {},
+          [&](Value *R, SmallVectorImpl<Value *> &) {
+            Value *Mem = amxAt(B, Base, B.CreateMul(B.CreateZExtOrTrunc(R, Word), Stride));
+            Value *Row = amxAt(B, Data, B.CreateShl(R, 6));
+            amxCopyRow(B, Load ? Row : Mem, Load ? Mem : Row, Colsb, Load);
+          });
+  if (Load && amxMut(162))
+    amxForget(B, S, Tile);
+  amxSetStartRow(B, S);
+  B.CreateRetVoid();
+  return F;
+}
+
+// ---- TDPB[SU][SU]D, kernel K1 ----------------------------------------------------------
+// The second operand is split from bytes into two sets of 16-bit values once; then every dword of the first
+// operand, split in the same way, is multiplied with it by pmaddwd and added with paddd. pmaddwd of values in
+// [-128, 255] cannot saturate or overflow, and the sums wrap as the instruction's do.
+
+// bytes 0 and 2 (Even) or 1 and 3 of every dword, extended to 16 bits
+Value *amxHalf(IRBuilder<> &B, Value *V, bool Even, bool Signed) {
+  if (amxMut(163))
+    Signed = true;
+  if (!Even)
+    return Signed ? B.CreateAShr(V, 8) : B.CreateLShr(V, 8);
+  return Signed ? B.CreateAShr(B.CreateShl(V, 8), 8) : B.CreateAnd(V, ConstantInt::get(V->getType(), 255));
+}
+
+// split(dst 2048 bytes, tile, rows)
+Function *amxSplitFn(Module &M, const TargetInfo &T, bool Signed) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C);
+  bool New;
+  Function *F = amxFunction(M, T, Signed ? "split.s8" : "split.u8", {Ptr, Ptr, Type::getInt32Ty(C)}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  unsigned Bytes = amxWidth(T) / 8;
+  Type *Vec = vty(B.getInt16Ty(), Bytes / 2);
+  Value *Dst = F->getArg(0), *Src = F->getArg(1);
+  Value *N = B.CreateMul(F->getArg(2), B.getInt32(64 / Bytes));
+  amxLoop(B, B.getInt32(0), N, {}, [&](Value *I, SmallVectorImpl<Value *> &) {
+    Value *Off = B.CreateMul(I, B.getInt32(Bytes));
+    Value *V = B.CreateAlignedLoad(Vec, amxAt(B, Src, Off), Align(Bytes));
+    B.CreateAlignedStore(amxHalf(B, V, true, Signed), amxAt(B, Dst, Off), Align(Bytes));
+    B.CreateAlignedStore(amxHalf(B, V, false, Signed), amxAt(B, Dst, B.CreateAdd(Off, B.getInt32(AmxTile))), Align(Bytes));
+  });
+  B.CreateRetVoid();
+  return F;
+}
+
+// kernel(c, a, split of b, rows of c, dwords per row of a): c += a * b. All 16 columns are computed: beyond
+// colsb, b and c are zero.
+Function *amxKernel(Module &M, const TargetInfo &T, bool ASigned) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, ASigned ? "dpb.s" : "dpb.u", {Ptr, Ptr, Ptr, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  unsigned Width = amxWidth(T), Bytes = Width / 8, Chunks = 64 / Bytes;
+  Type *Sum = vty(I32, Width / 32), *Pairs = vty(B.getInt16Ty(), Width / 16);
+  Intrinsic::ID Madd = Width == 512   ? Intrinsic::x86_avx512_pmaddw_d_512
+                       : Width == 256 ? Intrinsic::x86_avx2_pmadd_wd
+                                      : Intrinsic::x86_sse2_pmadd_wd;
+  Function *Mul = swarog_compat::intrinsicDecl(&M, Madd);
+  Value *Cp = F->getArg(0), *Ap = F->getArg(1), *Bs = F->getArg(2), *Rows = F->getArg(3), *K = F->getArg(4);
+  amxLoop(B, B.getInt32(0), Rows, {}, [&](Value *R, SmallVectorImpl<Value *> &) {
+    Value *Row = B.CreateShl(R, 6);
+    SmallVector<Value *, 4> Acc;
+    for (unsigned V = 0; V < Chunks; ++V)
+      Acc.push_back(B.CreateAlignedLoad(Sum, amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(V * Bytes))), Align(Bytes)));
+    Acc = amxLoop(B, B.getInt32(0), K, Acc, [&](Value *J, SmallVectorImpl<Value *> &V) {
+      Value *Word = B.CreateAlignedLoad(I32, amxAt(B, Ap, B.CreateAdd(Row, B.CreateShl(J, 2))), Align(4));
+      Value *Splat = B.CreateBitCast(B.CreateVectorSplat(Width / 32, Word), Pairs);
+      Value *Even = amxHalf(B, Splat, true, ASigned), *Odd = amxHalf(B, Splat, false, ASigned);
+      for (unsigned N = 0; N < Chunks; ++N) {
+        Value *Off = B.CreateAdd(B.CreateShl(J, 6), B.getInt32(N * Bytes));
+        Value *Be = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, Off), Align(Bytes));
+        Value *Bo = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, B.CreateAdd(Off, B.getInt32(AmxTile))), Align(Bytes));
+        V[N] = B.CreateAdd(V[N], B.CreateAdd(B.CreateCall(Mul, {Even, Be}), B.CreateCall(Mul, {Odd, Bo})));
+      }
+    });
+    for (unsigned V = 0; V < Chunks; ++V)
+      B.CreateAlignedStore(Acc[V], amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(V * Bytes))), Align(Bytes));
+  });
+  B.CreateRetVoid();
+  return F;
+}
+
+// The product on the tile state: (destination, first, second).
+Function *amxDp(Module &M, const TargetInfo &T, bool ASigned, bool BSigned) {
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Twine("tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d", {I32, I32, I32}, New);
+  if (!New)
+    return F;
+  Function *Split = amxSplitFn(M, T, BSigned), *Kernel = amxKernel(M, T, ASigned);
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *S = B.CreateThreadLocalAddress(amxState(M));
+  Value *D = F->getArg(0), *A = F->getArg(1), *Bt = F->getArg(2);
+  amxNeedConfig(B, S);
+  amxTrapIf(B, B.CreateOr(B.CreateICmpEQ(D, A), B.CreateOr(B.CreateICmpEQ(D, Bt), B.CreateICmpEQ(A, Bt))));
+  Value *Rd = amxRows(B, S, D), *Ra = amxRows(B, S, A), *Rb = amxRows(B, S, Bt);
+  Value *Cd = amxColsb(B, S, D), *Ca = amxColsb(B, S, A), *Cb = amxColsb(B, S, Bt);
+  Value *Bad = B.CreateOr(B.CreateICmpEQ(Rd, B.getInt32(0)), B.CreateICmpEQ(Rb, B.getInt32(0)));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(B.CreateAnd(B.CreateOr(Cd, B.CreateOr(Ca, Cb)), B.getInt32(3)), B.getInt32(0)));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(Rd, Ra));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(Cd, Cb));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(B.CreateLShr(Ca, 2), Rb));
+  amxTrapIf(B, Bad);
+  if (!amxMut(161))
+    amxForget(B, S, D);
+  Value *Sp = amxAt(B, S, B.CreateAdd(B.getInt32(AmxSplitData), B.CreateMul(Bt, B.getInt32(AmxSplitStride))));
+  Value *KindPtr = amxAt(B, S, B.CreateAdd(Bt, B.getInt32(AmxKind)));
+  unsigned Want = BSigned ? AmxSplitS8 : AmxSplitU8;
+  Value *Kind = B.CreateLoad(B.getInt8Ty(), KindPtr);
+  // mutation 172: any valid split form is taken for the one that is wanted
+  Value *Stale = amxMut(172) ? B.CreateICmpEQ(Kind, B.getInt8(0)) : B.CreateICmpNE(Kind, B.getInt8(Want));
+  amxIf(B, Stale, [&] {
+    B.CreateCall(Split, {Sp, amxTileAt(B, S, Bt), Rb});
+    amxFence(B);
+    B.CreateAlignedStore(B.getInt8(Want), KindPtr, Align(1), true);
+  });
+  B.CreateCall(Kernel, {amxTileAt(B, S, D), amxTileAt(B, S, A), Sp, Rd, Rb});
+  amxSetStartRow(B, S);
+  B.CreateRetVoid();
+  return F;
+}
+
+// ---- the __tile_* family: tiles are values with shapes, no thread state ------------------
+// A shape the compiler could not configure a tile with: rows 1..16, colsb 4..64 in dwords.
+void amxCheckShape(IRBuilder<> &B, Value *Rows, Value *Colsb) {
+  Value *Bad = B.CreateICmpUGT(B.CreateSub(Rows, B.getInt32(1)), B.getInt32(15));
+  Bad = B.CreateOr(Bad, B.CreateICmpUGT(B.CreateSub(Colsb, B.getInt32(1)), B.getInt32(63)));
+  Bad = B.CreateOr(Bad, B.CreateICmpNE(B.CreateAnd(Colsb, B.getInt32(3)), B.getInt32(0)));
+  amxTrapIf(B, Bad);
+}
+
+// (tile 1024 bytes, base, stride, rows, colsb)
+Function *amxMoveValue(Module &M, const TargetInfo &T, bool Load) {
+  LLVMContext &C = M.getContext();
+  Type *Word = M.getDataLayout().getIntPtrType(C), *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Load ? "value.load" : "value.store", {Ptr, Ptr, Word, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *Data = F->getArg(0), *Base = F->getArg(1), *Stride = F->getArg(2), *Rows = F->getArg(3), *Colsb = F->getArg(4);
+  amxCheckShape(B, Rows, Colsb);
+  if (Load)
+    amxZero(B, Data, AmxTile);
+  amxLoop(B, B.getInt32(0), Rows, {}, [&](Value *R, SmallVectorImpl<Value *> &) {
+    Value *Mem = amxAt(B, Base, B.CreateMul(B.CreateZExtOrTrunc(R, Word), Stride));
+    Value *Row = amxAt(B, Data, B.CreateShl(R, 6));
+    amxCopyRow(B, Load ? Row : Mem, Load ? Mem : Row, Colsb, Load);
+  });
+  B.CreateRetVoid();
+  return F;
+}
+
+// (result = a copy of c, a, b, rows, colsb of c, colsb of a)
+Function *amxDpValue(Module &M, const TargetInfo &T, bool ASigned, bool BSigned) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Twine("value.tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d",
+                            {Ptr, Ptr, Ptr, I32, I32, I32}, New);
+  if (!New)
+    return F;
+  Function *Split = amxSplitFn(M, T, BSigned), *Kernel = amxKernel(M, T, ASigned);
+  IRBuilder<> B(&F->getEntryBlock());
+  AllocaInst *Sp = B.CreateAlloca(ArrayType::get(B.getInt8Ty(), 2048));
+  Sp->setAlignment(Align(64));
+  Value *Rows = F->getArg(3), *Colsb = F->getArg(4), *ColsbA = F->getArg(5);
+  amxCheckShape(B, Rows, Colsb);
+  amxTrapIf(B, B.CreateICmpUGT(B.CreateSub(ColsbA, B.getInt32(1)), B.getInt32(63)));
+  amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(ColsbA, B.getInt32(3)), B.getInt32(0)));
+  Value *K = B.CreateLShr(ColsbA, 2);
+  B.CreateCall(Split, {Sp, F->getArg(2), K});
+  B.CreateCall(Kernel, {F->getArg(0), F->getArg(1), Sp, Rows, K});
+  B.CreateRetVoid();
+  return F;
+}
+
+// ---- lowerings ---------------------------------------------------------------------------
+enum class AmxOp { LdConfig, StConfig, Release, Zero, Load, Store };
+
+// Can this function hold tiles in software? Otherwise the reason.
+const char *amxUnusable(const Module &M, const Function &F, const TargetInfo &T) {
+  Triple TT(M.getTargetTriple());
+  if (TT.getArch() != Triple::x86_64 || TT.isX32())
+    return "AMX exists only in 64-bit mode; 32-bit programs are not supported yet";
+  if (!TT.isOSLinux())
+    return "the software tiles are written for x86-64 Linux only";
+  if (F.hasFnAttribute("no-builtins"))
+    return "the software tiles live in thread-local memory, and the code is built freestanding (-ffreestanding or -fno-builtin)";
+  if (F.hasFnAttribute(Attribute::NoRedZone) || M.getCodeModel() == CodeModel::Kernel)
+    return "the software tiles live in thread-local memory, and the code looks like a kernel (no red zone or the kernel code model)";
+  if (!T.has("sse2"))
+    return "the software tiles need SSE2";
+  if (T.has("amx-tile") && !OptLowerAll && !std::getenv("SWAROG_LOWER_ALL"))
+    return "the target has AMX tiles in hardware, which a software operation cannot reach";
+  return nullptr;
+}
+
+bool amxUsable(Ctx &X) {
+  const char *No = amxUnusable(X.M, *X.CI.getFunction(), X.T);
+  if (No)
+    X.Err = No;
+  return !No;
+}
+
+Value *lowerAmxState(Ctx &X, AmxOp Op) {
+  if (!amxUsable(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  auto Tile = [&] { return B.CreateZExt(X.arg(0), B.getInt32Ty()); };
+  switch (Op) {
+  case AmxOp::LdConfig: B.CreateCall(amxLdConfig(X.M, X.T), {X.arg(0)}); break;
+  case AmxOp::StConfig: B.CreateCall(amxStConfig(X.M, X.T), {X.arg(0)}); break;
+  case AmxOp::Release: B.CreateCall(amxRelease(X.M, X.T)); break;
+  case AmxOp::Zero: B.CreateCall(amxTileZero(X.M, X.T), {Tile()}); break;
+  case AmxOp::Load:
+  case AmxOp::Store:
+    B.CreateCall(amxMove(X.M, X.T, Op == AmxOp::Load),
+                 {Tile(), X.arg(1), B.CreateSExtOrTrunc(X.arg(2), X.M.getDataLayout().getIntPtrType(X.C()))});
+    break;
+  }
+  return nullptr;
+}
+
+Value *lowerAmxDp(Ctx &X, bool ASigned, bool BSigned) {
+  if (!amxUsable(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  if (amxMut(173))
+    std::swap(ASigned, BSigned);
+  Value *Arg[3];
+  for (unsigned I = 0; I < 3; ++I)
+    Arg[I] = B.CreateZExt(X.arg(I), B.getInt32Ty());
+  B.CreateCall(amxDp(X.M, X.T, ASigned, BSigned), Arg);
+  return nullptr;
+}
+
+// Reached only if amxLowerValues() did not take the instruction (it takes all of a function, or none).
+Value *lowerAmxValue(Ctx &X) {
+  if (amxUsable(X))
+    X.Err = "tile values are lowered per function, and this one was left over";
+  return nullptr;
+}
+
+bool isAmxValueName(StringRef N) {
+  if (!N.consume_front("llvm.x86."))
+    return false;
+  if (N.starts_with("cast.vector.to.tile.") || N.starts_with("cast.tile.to.vector."))
+    return true;
+  if (!N.consume_back(".internal"))
+    return false;
+  return N == "tileloadd64" || N == "tileloaddt164" || N == "tilestored64" || N == "tilezero" || N == "tdpbssd" ||
+         N == "tdpbsud" || N == "tdpbusd" || N == "tdpbuud";
+}
+
+// All tile values (x86_amx) of one function at once: each becomes 1 KB of stack. They cannot stay SSA values
+// (a <256 x i32> takes 64 registers), and the instructions cannot be replaced one by one, because their type
+// is x86_amx. Clang keeps such a value inside one basic block; a phi or an argument of that type is refused.
+// Returns false and sets Why when nothing was changed.
+bool amxLowerValues(Function &F, const TargetInfo &T, ArrayRef<CallInst *> Ops, std::string &Why) {
+  Module &M = *F.getParent();
+  if (const char *No = amxUnusable(M, F, T)) {
+    Why = No;
+    return false;
+  }
+  SmallPtrSet<const Instruction *, 32> Known(Ops.begin(), Ops.end());
+  auto IsAmx = [](const Value *V) { return V->getType()->isX86_AMXTy(); };
+  for (const Argument &A : F.args())
+    if (IsAmx(&A)) {
+      Why = "a function argument of the tile type is not supported";
+      return false;
+    }
+  for (const Instruction &I : instructions(F))
+    if (!Known.count(&I) && (IsAmx(&I) || llvm::any_of(I.operands(), [&](const Use &U) { return IsAmx(U.get()); }))) {
+      Why = std::string("a tile value is used by '") + I.getOpcodeName() + "', which is not supported";
+      return false;
+    }
+
+  LLVMContext &C = M.getContext();
+  IRBuilder<> EB(&*F.getEntryBlock().getFirstInsertionPt());
+  DenseMap<Value *, AllocaInst *> Slot;
+  for (CallInst *CI : Ops)
+    if (IsAmx(CI)) {
+      AllocaInst *A = EB.CreateAlloca(ArrayType::get(EB.getInt8Ty(), AmxTile), nullptr, "swarog.tile");
+      A->setAlignment(Align(64));
+      Slot[CI] = A;
+    }
+  Type *Word = M.getDataLayout().getIntPtrType(C);
+  SmallVector<Instruction *, 16> Dead;
+  SmallPtrSet<Value *, 16> Stored; // cast.tile.to.vector calls whose stores became copies
+  for (CallInst *CI : Ops) {
+    StringRef N = CI->getCalledFunction()->getName().drop_front(9);
+    IRBuilder<> B(CI);
+    auto Shape = [&](unsigned I) { return B.CreateZExt(CI->getArgOperand(I), B.getInt32Ty()); };
+    auto Stride = [&](unsigned I) { return B.CreateSExtOrTrunc(CI->getArgOperand(I), Word); };
+    if (N.starts_with("cast.vector.to.tile.")) {
+      Value *V = CI->getArgOperand(0);
+      auto *L = dyn_cast<LoadInst>(V);
+      if (L && L->isSimple() && L->hasOneUse()) { // copy where the program loads, without the 1 KB register value
+        IRBuilder<> LB(L);
+        LB.CreateMemCpy(Slot[CI], Align(64), L->getPointerOperand(), L->getAlign(), AmxTile);
+        Dead.push_back(CI);
+        Dead.push_back(L);
+        continue;
+      }
+      B.CreateAlignedStore(V, Slot[CI], Align(64));
+    } else if (N.starts_with("cast.tile.to.vector.")) {
+      AllocaInst *From = Slot.lookup(CI->getArgOperand(0));
+      auto *S = CI->hasOneUse() ? dyn_cast<StoreInst>(CI->user_back()) : nullptr;
+      if (S && S->isSimple() && S->getValueOperand() == CI) {
+        IRBuilder<> SB(S);
+        SB.CreateMemCpy(S->getPointerOperand(), S->getAlign(), From, Align(64), AmxTile);
+        Dead.push_back(S);
+      } else {
+        CI->replaceAllUsesWith(B.CreateAlignedLoad(CI->getType(), From, Align(64)));
+      }
+    } else if (N.starts_with("tileload")) {
+      B.CreateCall(amxMoveValue(M, T, true), {Slot[CI], CI->getArgOperand(2), Stride(3), Shape(0), Shape(1)});
+    } else if (N.starts_with("tilestored")) {
+      B.CreateCall(amxMoveValue(M, T, false),
+                   {Slot.lookup(CI->getArgOperand(4)), CI->getArgOperand(2), Stride(3), Shape(0), Shape(1)});
+    } else if (N.starts_with("tilezero")) {
+      B.CreateMemSet(Slot[CI], B.getInt8(0), AmxTile, MaybeAlign(64));
+    } else { // tdpb??d.internal(rows, colsb, colsb of a, c, a, b)
+      bool ASigned = N[4] == 's', BSigned = N[5] == 's';
+      AllocaInst *Acc = Slot.lookup(CI->getArgOperand(3)), *Res = Slot[CI];
+      if (!amxMut(167))
+        B.CreateMemCpy(Res, Align(64), Acc, Align(64), AmxTile);
+      B.CreateCall(amxDpValue(M, T, ASigned, BSigned),
+                   {Res, Slot.lookup(CI->getArgOperand(4)), Slot.lookup(CI->getArgOperand(5)), Shape(0), Shape(1), Shape(2)});
+    }
+    Dead.push_back(CI);
+  }
+  for (Instruction *I : Dead)
+    if (!I->getType()->isVoidTy())
+      I->replaceAllUsesWith(PoisonValue::get(I->getType()));
+  for (Instruction *I : Dead)
+    I->eraseFromParent();
+  return true;
+}
+
+// ---- signal handlers ----------------------------------------------------------------------
+// The kernel gives a handler a fresh tile state and restores the old one; ours is one block per thread, so a
+// handler that uses tiles changes the tiles of the code it interrupted. Warn where the module shows it.
+void amxFunctionsIn(const Value *V, SmallPtrSetImpl<const Value *> &Seen, SmallVectorImpl<const Function *> &Out) {
+  if (isa<ConstantData>(V) || !Seen.insert(V).second) // constants such as 0 have no use list (LLVM 21+)
+    return;
+  if (auto *F = dyn_cast<Function>(V)) {
+    Out.push_back(F);
+    return;
+  }
+  if (auto *G = dyn_cast<GlobalVariable>(V)) {
+    if (G->hasInitializer())
+      amxFunctionsIn(G->getInitializer(), Seen, Out);
+  } else if (auto *CA = dyn_cast<ConstantAggregate>(V)) {
+    for (const Use &U : CA->operands())
+      amxFunctionsIn(U.get(), Seen, Out);
+    return;
+  }
+  // what the program writes into a struct sigaction (a local or a global one)
+  for (const User *U : V->users()) {
+    if (auto *S = dyn_cast<StoreInst>(U)) {
+      if (S->getPointerOperand() == V)
+        amxFunctionsIn(S->getValueOperand(), Seen, Out);
+    } else if (auto *G = dyn_cast<GEPOperator>(U)) {
+      amxFunctionsIn(G, Seen, Out);
+    } else if (auto *MC = dyn_cast<MemCpyInst>(U)) {
+      if (MC->getRawDest() == V)
+        amxFunctionsIn(MC->getRawSource(), Seen, Out);
+    }
+  }
+}
+
+void amxSignalWarnings(Module &M, std::vector<std::string> &Warnings) {
+  SmallPtrSet<const Function *, 16> Uses; // functions that reach the tile state
+  SmallVector<const Function *, 16> Work;
+  for (Function &F : M)
+    if (F.getName().starts_with("swarog.rt.amx.") && !F.getName().starts_with("swarog.rt.amx.value."))
+      Work.push_back(&F);
+  while (!Work.empty()) {
+    const Function *F = Work.pop_back_val();
+    for (const User *U : F->users())
+      if (auto *CB = dyn_cast<CallBase>(U))
+        if (CB->getCalledFunction() == F && Uses.insert(CB->getFunction()).second)
+          Work.push_back(CB->getFunction());
+  }
+  if (Uses.empty())
+    return;
+  std::set<std::string> Names;
+  for (auto [Name, Arg] : {std::pair<const char *, unsigned>{"signal", 1}, {"bsd_signal", 1}, {"__sysv_signal", 1},
+                           {"sysv_signal", 1}, {"sigset", 1}, {"sigaction", 1}, {"__sigaction", 1}})
+    if (Function *F = M.getFunction(Name))
+      for (const User *U : F->users())
+        if (auto *CB = dyn_cast<CallBase>(U))
+          if (CB->getCalledFunction() == F && CB->arg_size() > Arg) {
+            SmallPtrSet<const Value *, 16> Seen;
+            SmallVector<const Function *, 4> Handlers;
+            amxFunctionsIn(CB->getArgOperand(Arg), Seen, Handlers);
+            for (const Function *H : Handlers)
+              if (Uses.count(H) && !H->getName().starts_with("swarog."))
+                Names.insert(H->getName().str());
+          }
+  for (const std::string &N : Names)
+    Warnings.push_back("swarog: warning: signal handler " + N +
+                       " uses AMX tiles: the tiles emulated in software are one block per thread, so it changes the "
+                       "tiles of the code it interrupts (hardware gives a handler its own)");
+}
+
+// ---- test hook --------------------------------------------------------------------------------
+// The runtime under external names (swarog_amx_test_*), so that a test can call it from C, also in a 32-bit
+// program, where there are no AMX intrinsics to lower.
+void amxEmitForTest(Module &M, const TargetInfo &T) {
+  auto Export = [&](Function *F, const Twine &Name) {
+    std::string Full = ("swarog_amx_test_" + Name).str();
+    if (Function *Declared = M.getFunction(Full)) { // the test's own declaration
+      Declared->replaceAllUsesWith(F);
+      F->takeName(Declared);
+      Declared->eraseFromParent();
+    } else
+      F->setName(Full);
+    F->setLinkage(GlobalValue::ExternalLinkage);
+  };
+  Export(amxLdConfig(M, T), "ldtilecfg");
+  Export(amxStConfig(M, T), "sttilecfg");
+  Export(amxRelease(M, T), "tilerelease");
+  Export(amxTileZero(M, T), "tilezero");
+  Export(amxMove(M, T, true), "tileloadd");
+  Export(amxMove(M, T, false), "tilestored");
+  for (bool A : {false, true})
+    for (bool Bs : {false, true})
+      Export(amxDp(M, T, A, Bs), Twine("tdpb") + (A ? "s" : "u") + (Bs ? "s" : "u") + "d");
+}

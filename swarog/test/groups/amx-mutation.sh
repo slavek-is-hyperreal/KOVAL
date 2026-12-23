@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+#
+# Mutations of group amx (160..). Sourced by run-mutation.sh; a mutation that is not detected sets fail=1.
+if [ -n "${SDE:-}" ]; then
+  AMXFE="-mamx-tile -mamx-int8 -w"
+  AMXCPU=x86-64
+  # amx_mutant <mutation; 0 none> <clang arguments>...
+  amx_mutant() {
+    local n=$1; shift
+    SWAROG_TARGET_CPU=$AMXCPU $CLANG -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" -mllvm -swarog-debug-amx-mutation=$n $AMXFE "$@"
+  }
+  $CLANG -O2 $AMXFE "$HERE/amx_tiles.c" -o amx.oracle && "$SDE" -spr -- ./amx.oracle > amx.oracle.out 2> /dev/null
+  # amx_run <mutation>: the tests of amx_tiles.c that differ from the oracle
+  amx_run() {
+    amx_mutant $1 -O2 "$HERE/amx_tiles.c" -o amx.bin 2> amx.err || return 2
+    { ./amx.bin > amx.out; } 2> /dev/null # a mutant may trap
+    DIFFS=$(diff amx.oracle.out amx.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s amx.oracle.out ] && cmp -s amx.oracle.out amx.out
+  }
+  if amx_run 0; then echo "amx control: the lowering equals the oracle (ok)"; else echo "amx control FAILED: $DIFFS"; fail=1; fi
+  # expect_amx <number> <tests that must differ, one of them> <text>
+  expect_amx() {
+    echo "== mutation $1: $3"
+    if amx_run $1; then echo "MUTATION NOT DETECTED"; fail=1
+    elif printf '%s\n' $DIFFS | grep -qE "^($2)\$"; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  }
+  expect_amx 160 'reuse' "a load keeps the split form of the tile"
+  expect_amx 161 'reuse' "a zeroed or written destination keeps its split form"
+  expect_amx 163 'tdpbsud|tdpbusd|tdpbuud' "unsigned bytes are split as signed"
+  expect_amx 164 'loadstore|startrow' "a new configuration does not zero the tiles"
+  expect_amx 165 'startrow|config' "start_row stays after an operation"
+  expect_amx 167 'values' "a __tile product does not start from its accumulator"
+  expect_amx 170 'loadstore' "a partial row copies 64 bytes"
+  expect_amx 171 'startrow' "loads and stores ignore start_row"
+  expect_amx 172 'reuse' "the split form of the other signedness is reused"
+  expect_amx 173 'tdpbsud|tdpbusd' "signedness of the two operands swapped"
+
+  echo "== mutation 162: a load drops the split form only after the copy (fault in the middle)"
+  amx_state() { amx_mutant $1 -O2 "$HERE/amx_state.c" -o amx.state 2> amx.err || return 2; { ./amx.state > amx.state.out 2>&1; } 2> /dev/null; grep -c ' ok$' amx.state.out; }
+  [ "$(amx_state 0)" = 4 ] && echo "control: 4 checks ok" || { echo "control FAILED"; fail=1; }
+  amx_state 162 > /dev/null
+  if grep -q '^fault-load-longjmp FAIL' amx.state.out; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
+
+  echo "== mutation 166: the tile state is private to each object"
+  amx_objects() {
+    amx_mutant $1 -O2 -DPART_A -c "$HERE/amx_multi.c" -o amx.a.o && amx_mutant $1 -O2 -DPART_B -c "$HERE/amx_multi.c" -o amx.b.o &&
+    amx_mutant $1 -O2 -DMAIN "$HERE/amx_multi.c" amx.a.o amx.b.o -o amx.multi && { ./amx.multi > amx.multi.out; } 2> /dev/null &&
+    cmp -s amx.multi.expect amx.multi.out; }
+  $CLANG -O2 $AMXFE -DPART_A -c "$HERE/amx_multi.c" -o amx.oa.o && $CLANG -O2 $AMXFE -DPART_B -c "$HERE/amx_multi.c" -o amx.ob.o &&
+    $CLANG -O2 $AMXFE -DMAIN "$HERE/amx_multi.c" amx.oa.o amx.ob.o -o amx.multi.oracle && "$SDE" -spr -- ./amx.multi.oracle > amx.multi.expect 2> /dev/null
+  if amx_objects 0; then echo "control: three objects, one state (ok)"; else echo "control FAILED"; fail=1; fi
+  if amx_objects 166; then echo "MUTATION NOT DETECTED"; fail=1; else echo "detected"; fi
+
+  echo "== mutation 168: ldtilecfg takes any configuration"
+  amx_fault() { amx_mutant $1 -O2 "$HERE/amx_fault.c" -o amx.fault 2> amx.err || return 2; : > amx.fault.got
+    for k in 0 2 3 5 7 9 11; do { ./amx.fault $k > /dev/null 2>&1; echo "$k $?" >> amx.fault.got; } 2> /dev/null; done; grep -c ' 139$' amx.fault.got; }
+  [ "$(amx_fault 0)" = 7 ] && echo "control: 7 of 7 configurations raise #GP (ok)" || { echo "control FAILED"; fail=1; }
+  if [ "$(amx_fault 168)" = 0 ]; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
+else echo "== mutations 160-173 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi

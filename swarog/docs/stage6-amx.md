@@ -1,0 +1,127 @@
+# Stage R6: AMX tiles in software
+
+Programs that use the AMX intrinsics run on x86-64 processors without AMX: the pass builds the tile
+registers in thread-local memory and computes the products with SSE2, AVX2 or AVX-512
+(`lib/lower/amx.inc`). This page says what exists, where it differs from the hardware and how it was
+checked. Rules: `rules/amx.automagicon`.
+
+## What is lowered
+
+| Intrinsics | Forms |
+|---|---|
+| `_tile_loadconfig`, `_tile_storeconfig`, `_tile_release`, `_tile_zero` | tile numbers |
+| `_tile_loadd`, `_tile_stream_loadd`, `_tile_stored` | tile numbers |
+| `_tile_dpbssd`, `_tile_dpbsud`, `_tile_dpbusd`, `_tile_dpbuud` | tile numbers |
+| `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*` | the tile type of clang |
+| the same `llvm.x86.*` names from Rust | |
+
+Refused as "not written yet": BF16, FP16, complex, FP8, the AVX512 and MOVRS forms.
+`amx-permission` (below) is not implemented.
+
+Refused for good reasons: freestanding and kernel code (the tiles live in thread-local memory),
+functions without SSE2, systems other than x86-64 Linux, and every 32-bit program: AMX instructions
+exist only in 64-bit mode and no 32-bit front end accepts the intrinsics. A target that has
+`amx-tile` but not the feature of a product (for example `amx-int8`) is refused too: a software
+product cannot reach hardware tiles. A target with AMX keeps the native instructions, and programs
+without AMX get no symbol of the runtime.
+
+## How it works
+
+**State** (`__tile` intrinsics need none): one thread-local block `swarog.rt.amx.state.v1` of 25,216
+bytes, 64-byte aligned, `linkonce_odr` with a COMDAT, so the objects of a program and its shared
+libraries share one. It holds the 8 tiles of 1 KB (bytes beyond rows and `colsb` are always zero),
+the `STTILECFG` image with `start_row`, one byte per tile saying which split form is valid, and
+2,112 bytes per tile for that form. The layout does not depend on the word size.
+
+The TLS model is the default one, as for a `thread_local` of the program: in an executable the
+linker reaches it without a call, in position-independent code through `__tls_get_addr`. Libraries
+built with hidden visibility, or loaded with `dlopen(RTLD_LOCAL)` side by side, get separate states;
+the x86-64 ABI makes tiles caller-saved, so a conforming program does not notice.
+
+**INT8 products.** The second operand is split once from bytes into two sets of 16-bit values (bytes
+0 and 2, bytes 1 and 3 of each dword) and kept with the tile; each dword of the first operand, split
+the same way, is multiplied with it by `pmaddwd` and added by `paddd`. Neither can saturate or
+overflow where the instruction would not. The split form is dropped before the first byte of its tile
+changes, so a load that faults half-way does not leave a stale one. Vectors are 512 bits with
+AVX-512BW, 256 with AVX2, else 128; the split form is the same for all three.
+
+**`__tile_*`.** Each tile value becomes 1 KB of stack. Clang keeps such a value inside one basic
+block; a value that crosses blocks or functions (possible in hand-written or already optimized IR) is
+refused. The second operand is split for every product.
+
+## The operating system and CPUID
+
+The program is told the truth: CPUID, XGETBV and `arch_prctl` are not changed, so a program that
+checks for AMX before using it takes its other path, which is usually the faster one. Code that does
+not check, or is built to require AMX, runs on the software tiles.
+
+Designed, not implemented: an opt-in `amx-permission` that makes a `syscall(SYS_arch_prctl,
+ARCH_REQ_XCOMP_PERM, 18)` the pass can see return 0.
+
+## Where it differs from the hardware
+
+| Case | Hardware | Software |
+|---|---|---|
+| invalid tile operation (#UD) | SIGILL | SIGILL (`ud2`) |
+| invalid configuration (#GP) | SIGSEGV | SIGSEGV (`hlt`); the old configuration stays |
+| a handler repairs the `ldtilecfg` operand and returns | the instruction reads it again | the `hlt` runs again, forever |
+| fault inside a load, handler returns | the load goes on at the row that faulted | the same |
+| fault inside a load, left with `siglongjmp` | `start_row` says where it stopped | `start_row` is unchanged; rows before the fault are new, as in hardware |
+| signal handler that uses tiles | gets fresh tiles; the interrupted ones are restored | shares the tiles of the interrupted code and can corrupt them |
+| `__tile_dpbssd(&c, a, a)` and other aliases | may fault: the compiler can put both operands in one tile, which is #UD | computes the sum |
+| child of `fork` | tile data is not copied | copied |
+| `tileloaddt1` | a cache hint | ignored |
+
+The pass warns when a function that the same module passes to `signal` or `sigaction` reaches the
+tile state ("signal handler ... uses AMX tiles"). A handler installed from another module is not seen.
+`__tile_*` code uses only its own stack and is safe in handlers.
+
+## Speed
+
+Measured values are in the table below; nothing else is claimed. A software product costs thousands
+of ticks where the hardware needs a few dozen.
+
+(table filled from measurements)
+
+## Tests
+
+Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
+
+| Test | What |
+|---|---|
+| `amx_tiles.c` | configuration images; loads and stores of every tile with random shapes, positive, negative and zero strides, unaligned addresses, the exact bytes written; `start_row`; the four products for every K and N from 1 to 16 with random M and M = 16; one second operand reused while it is loaded, zeroed, written and reconfigured; the `__tile_*` family. x86-64, core2, ivybridge, haswell, skylake-avx512, `-O0` and `-O2` |
+| the same with `-DAMX_RT` | the runtime called from C, built for x86-64 and for a 32-bit Pentium M: equal results, no instruction outside that CPU |
+| `amx_fault.c` | 39 fault and no-fault cases, one process each, as under SDE |
+| `amx_state.c`, `amx_alias.c` | faults left with `siglongjmp` or returned from; aliased `__tile` operands (checked against the software itself: SDE cannot) |
+| `amx_threads.c`, `amx_multi.c` | four threads and a fork; one state across objects and shared libraries |
+| `amx_hw.c` | the tests native and lowered in one program against a real processor with AMX, plus a scalar model of which NaN `TDPBF16PS` and `TDPFP16PS` return. Skips with the reason where `/proc/cpuinfo` has no `amx_tile`; `.github/workflows/swarog-amx-hw.yml` runs it on sixteen runners by hand |
+| warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
+
+Mutations 160 to 173 (`test/groups/amx-mutation.sh`) need SDE.
+
+**The NaN of BF16 and FP16 is open.** `amx_hw.c` carries the rule the design found (operand A, then
+B, then the running sum; the even sum before the odd one; the destination before both). Under SDE
+10.17 `-gnr` on an Intel host all 153,600 elements agree with it for both instructions; on an AMD
+(Zen 4) host the same binary and SDE give other NaNs (85,916 elements differ for BF16, 113,737 for
+FP16), so SDE cannot decide this and only a real processor can. Settle it before writing those
+kernels.
+
+**Not checked:** real AMX hardware until `amx_hw.c` has run on one; Core 2, Haswell and Pentium M
+processors (their code runs here on SDE or on an Ivy Bridge); Rust programs.
+
+## What Emu64 will still need
+
+Emu64 is to run lowered 64-bit programs as 32-bit processes, first on a Pentium M with SSE2 only. The
+runtime and the 128-bit kernel already compile for i686 and give the same results (test above): the
+block's layout does not depend on the word size, counters are 32 bits and no 64-bit register or
+8-byte pointer is assumed. Missing:
+
+- a way in: 32-bit code has no AMX intrinsics, so Emu64 must call the runtime functions for the
+  64-bit instructions it translates (today only the test hook `-swarog-debug-amx-emit-runtime` gives
+  them external names);
+- translation of the 64-bit base address and stride to the windows, once per row, in loads, stores
+  and both configuration instructions;
+- faults as the 64-bit program must see them (`ud2` and `hlt` raise 32-bit signals), and `start_row`;
+- the TLS block of a program that Emu64 itself sets up;
+- tuning: the kernel keeps about eight vector registers live but was neither measured nor inspected
+  for spills on a 32-bit CPU.

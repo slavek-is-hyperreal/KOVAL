@@ -83,6 +83,13 @@ FUNCTIONS.update({
 })
 FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
                   lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
+# stage R6, AMX tiles in software (lib/lower/amx.inc)
+FUNCTIONS.update({
+    "lowerAmxState": {"op": {"ldtilecfg": "AmxOp::LdConfig", "sttilecfg": "AmxOp::StConfig", "tilerelease": "AmxOp::Release",
+                             "tilezero": "AmxOp::Zero", "tileloadd": "AmxOp::Load", "tilestored": "AmxOp::Store"}},
+    "lowerAmxDp": {"left": {"signed": "true", "unsigned": "false"}, "right": {"signed": "true", "unsigned": "false"}},
+    "lowerAmxValue": {},
+})
 # stage 5B, package wide512 (lib/lower/wide512.inc)
 FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
   lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
@@ -479,7 +486,7 @@ def cover(rules, major, oracle, ir):
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
                if n not in called and not any(c.startswith(n + ".") for c in called
-                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round"))]
+                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round") or n.startswith("llvm.x86.cast."))]
     if missing:
         raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))
 

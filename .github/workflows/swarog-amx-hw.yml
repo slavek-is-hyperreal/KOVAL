@@ -1,0 +1,46 @@
+# AMX tiles in software against a real processor. About one in six ubuntu-24.04 runners has AMX, so this asks
+# for sixteen; a runner without it says so and ends at once. Started by hand only.
+name: swarog-amx-hw
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - name: Has this machine AMX?
+        run: |
+          if grep -q -w amx_tile /proc/cpuinfo && grep -q -w amx_int8 /proc/cpuinfo; then
+            echo "AMX=1" >> "$GITHUB_ENV"; echo "::notice::this runner has AMX"
+            grep -m1 -o -w -E 'amx_[a-z0-9_]+|avx512bw' /proc/cpuinfo || true
+          else
+            echo "::notice::no amx_tile and amx_int8 in /proc/cpuinfo, nothing to compare with"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.AMX == '1'
+        with:
+          persist-credentials: false
+      - name: Plugin (LLVM 18) and the comparison program
+        if: env.AMX == '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ make python3 binutils llvm-18-dev clang-18 llvm-18-tools
+          rustup toolchain install 1.81.0 --profile minimal
+          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm \
+            -DSWAROG_HELPER_RUSTC="$(rustup which --toolchain 1.81.0 rustc)"
+          cmake --build swarog/build -j"$(nproc)"
+          swarog/test/amx-hardware.sh "$PWD/swarog/build/SWARogLower-llvm18.so" "$RUNNER_TEMP/amx-hw" clang-18
+      - name: Compare
+        if: env.AMX == '1'
+        env:
+          AMX_HW_MODEL: "1"
+        run: |
+          ulimit -c 0
+          "$RUNNER_TEMP/amx-hw/amx-hw" | tee "$RUNNER_TEMP/amx-hw.txt"
+          exit "${PIPESTATUS[0]}"
