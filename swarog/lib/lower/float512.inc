@@ -40,9 +40,24 @@ static const F512Fmt F512Half = {11, 5}, F512Single = {24, 8}, F512Double = {53,
 struct F512Val {
   Value *Bits, *Sign, *ExpF, *Frac, *Mag, *Exp, *IsNaN, *IsInf, *IsZero, *IsDen, *IsSNaN;
 };
+// LLVM 18 and older: V, but the optimizer cannot see that it is a constant. With constant lanes these
+// sequences fold to a mix of selects and shifts on which that backend never finishes (without SSE4.1).
+static Value *f512Hide(F512L &L, Value *V) {
+#if LLVM_VERSION_MAJOR < 19
+  if (OptDbgBaMut == 154)
+    return V;
+  IRBuilder<> &B = L.B;
+  Type *I32 = B.getInt32Ty();
+  Value *Zero = B.CreateCall(InlineAsm::get(FunctionType::get(I32, {I32}, false), "", "=r,0", false), {B.getInt32(0)});
+  return B.CreateXor(V, B.CreateZExt(B.CreateVectorSplat(L.N, Zero), L.I64));
+#else
+  return V;
+#endif
+}
 // Daz: scalar i1 or null; a denormal then reads as a zero of its sign.
 static F512Val f512Decode(F512L &L, Value *Bits, const F512Fmt &F, Value *Daz = nullptr) {
   IRBuilder<> &B = L.B;
+  Bits = f512Hide(L, Bits);
   F512Val V;
   V.Sign = L.ne(B.CreateAnd(Bits, L.C(F.sign())), 0);
   V.ExpF = B.CreateAnd(B.CreateLShr(Bits, L.C(F.P - 1)), L.C(F.expMax()));
@@ -540,6 +555,7 @@ static Value *f512ToInt(F512L &L, const F512Val &V, unsigned W, bool Unsigned, V
 // Integer lanes (<N x i64>, sign or zero extended) to F, rounded by Mode.
 static Value *f512FromInt(F512L &L, Value *V, bool Unsigned, const F512Fmt &F, Value *Mode) {
   IRBuilder<> &B = L.B;
+  V = f512Hide(L, V);
   Value *Sign = Unsigned ? L.no() : B.CreateICmpSLT(V, L.C(0));
   Value *Mag = L.sel(Sign, B.CreateSub(L.C(0), V), V);
   return f512Round(L, Sign, Mag, L.C(0), F, OptDbgF512Mut == 131 ? (Value *)B.getInt32(0) : Mode);

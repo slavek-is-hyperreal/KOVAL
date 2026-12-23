@@ -197,6 +197,12 @@ static cl::opt<int> OptDbgFpMut(
              "cvtps2dq (depends on MXCSR.RC), 7 half to float does not quiet a signalling NaN, "
              "8 float to half ignores MXCSR.DAZ, 9 half to float gives -0 for +0 under RC = down"),
     cl::init(0));
+static cl::opt<int> OptDbgBaMut(
+    "swarog-debug-review-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
+             "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select"),
+    cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (stage 5B float512): 130 vcvtps2ph ignores DAZ with a directed immediate, "
@@ -276,6 +282,7 @@ struct TargetInfo {
   std::string CPU;
   StringSet<> Features; // without the leading '+'
   std::vector<std::string> Sorted;
+  std::vector<std::string> Without; // taken away from the CPU by the explicit feature list
   bool has(StringRef F) const { return Features.count(F); }
   void finish() {
     Sorted.clear();
@@ -422,6 +429,10 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
       ExplicitNoAes = true;
   if (hasAesNiCpu(CPU) && !ExplicitNoAes)
     T.Features.insert("aes");
+  // target-cpu brings the features of the CPU back into every function: the minus goes there, too
+  for (const std::string &K : Kept)
+    if (K.size() > 1 && K[0] == '-' && K != "-rdtscp" && !T.has(StringRef(K).drop_front()))
+      T.Without.push_back(K.substr(1));
   T.finish();
   return T;
 }
@@ -1533,9 +1544,28 @@ Value *lowerFmaRound(Ctx &X) {
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
+Value *concat128(IRBuilder<> &B, ArrayRef<Value *> Parts);
+
 Value *lowerFMax(Ctx &X, bool Max) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Bv = X.arg(1);
+  // The 128-bit instruction on both halves: it obeys MXCSR.DAZ. (A compare and select returns the
+  // operand itself, and the optimizer may drop the compare.)
+  bool PS = A->getType()->getScalarType()->isFloatTy();
+  if (X.T.has(PS ? "sse" : "sse2") && !genericOnly() && OptDbgBaMut != 155) {
+    Intrinsic::ID ID = PS ? (Max ? Intrinsic::x86_sse_max_ps : Intrinsic::x86_sse_min_ps)
+                          : (Max ? Intrinsic::x86_sse2_max_pd : Intrinsic::x86_sse2_min_pd);
+    Function *F = swarog_compat::intrinsicDecl(&X.M, ID);
+    unsigned N = nelts(A), H = PS ? 4 : 2;
+    SmallVector<Value *, 4> R;
+    for (unsigned I = 0; I < N; I += H) {
+      SmallVector<int, 4> M;
+      for (unsigned J = 0; J < H; ++J)
+        M.push_back(I + J);
+      R.push_back(B.CreateCall(F, {shuf(B, A, A, M), shuf(B, Bv, Bv, M)}));
+    }
+    return concat128(B, R);
+  }
   // maxps: a > b ? a : b (second operand wins on NaN / equal)
   Value *C = Max ? B.CreateFCmpOGT(A, Bv) : B.CreateFCmpOLT(A, Bv);
   return B.CreateSelect(C, A, Bv);
@@ -1552,7 +1582,16 @@ Value *roundCurrentBody(IRBuilder<> &B, Value *V) {
   bool F32 = Ty->getScalarType()->isFloatTy();
   Constant *Mg = ConstantFP::get(Ty, F32 ? 8388608.0 : 4503599627370496.0);
   Value *Small = B.CreateFCmpOLT(B.CreateUnaryIntrinsic(Intrinsic::fabs, V), Mg);
-  Value *Sg = B.CreateBinaryIntrinsic(Intrinsic::copysign, Mg, V);
+  // The optimizer computes an add of constants in the default direction. V may become a constant
+  // later (inlining), so the magic number goes through an empty asm that hides its value.
+  Type *Sc = Ty->getScalarType();
+  Value *Hidden = B.CreateCall(InlineAsm::get(FunctionType::get(Sc, {Sc}, false), "", "=x,0", false),
+                               {ConstantFP::get(Sc, F32 ? 8388608.0 : 4503599627370496.0)});
+  if (OptDbgBaMut == 150)
+    Hidden = ConstantFP::get(Sc, F32 ? 8388608.0 : 4503599627370496.0);
+  if (auto *VT = dyn_cast<FixedVectorType>(Ty))
+    Hidden = B.CreateVectorSplat(VT->getNumElements(), Hidden);
+  Value *Sg = B.CreateBinaryIntrinsic(Intrinsic::copysign, Hidden, V);
   Value *R = B.CreateFSub(B.CreateFAdd(V, Sg), Sg);
   R = B.CreateBinaryIntrinsic(Intrinsic::copysign, R, V);
   Value *Other = B.CreateSelect(B.CreateFCmpUNO(V, V), B.CreateFAdd(V, V), V);
@@ -3467,13 +3506,94 @@ std::string rewrittenFeatures(const FnFeatures &FF, const TargetInfo &T) {
   for (const std::string &N : FF.Neg)
     if (!OptDbgDropNegations && Seen.insert("-" + N).second)
       Negs.push_back("-" + N);
+  for (const std::string &N : T.Without)
+    if (OptDbgBaMut != 152 && Seen.insert("-" + N).second)
+      Negs.push_back("-" + N);
   llvm::sort(Negs);
   Out.insert(Out.end(), Negs.begin(), Negs.end()); // negations last: they win
   return join(Out, ",");
 }
 
-void rewriteAttributes(Function &F, const TargetInfo &T) {
+// A rule can name alternatives ("avx512vnni+avx512vl|avxvnni"): code compiled for one of them stays
+// native on a target that has the other one. The backend selects the instruction only if the function
+// has that feature, and with a target given as a feature list no target-cpu brings it.
+std::vector<std::string> otherAlternatives(const TargetInfo &Had, const TargetInfo &T) {
+  static const std::vector<StringRef> Specs = [] {
+    std::vector<StringRef> V;
+    auto Add = [&](const Rule &R) {
+      for (const char *S : {R.Feature, R.NarrowFeature})
+        if (S && StringRef(S).contains('|') && !llvm::is_contained(V, StringRef(S)))
+          V.push_back(S);
+    };
+    for (const Rule &R : ExactRules)
+      Add(R);
+    for (const Rule &R : PrefixRules)
+      Add(R);
+    return V;
+  }();
+  std::vector<std::string> Out;
+  if (OptDbgBaMut == 151)
+    return Out;
+  for (StringRef Spec : Specs) {
+    if (!featuresOK(Had, Spec))
+      continue;
+    SmallVector<StringRef, 3> Alts, Parts;
+    Spec.split(Alts, '|');
+    if (llvm::any_of(Alts, [&](StringRef A) { return featuresOK(Had, A) && featuresOK(T, A); }))
+      continue; // the function keeps the features it was compiled for
+    for (StringRef A : Alts)
+      if (featuresOK(T, A)) {
+        A.split(Parts, '+');
+        for (StringRef P : Parts)
+          Out.push_back(P.str());
+        break;
+      }
+  }
+  return Out;
+}
+
+// The user's -ffast-math speaks about the user's arithmetic. A lowered instruction still has to see a NaN
+// and the sign of a zero as the instruction does, so a function that holds one loses the attributes that
+// let the backend ignore them (the fast-math flags of the user's own operations stay). Inlining keeps such
+// an attribute only if both functions have it.
+void dropNoFPClass(Function &F) {
+#if LLVM_VERSION_MAJOR >= 17
+  F.removeRetAttr(Attribute::NoFPClass);
+  for (unsigned I = 0; I < F.arg_size(); ++I)
+    F.removeParamAttr(I, Attribute::NoFPClass);
+#endif
+}
+
+void keepFPSemantics(Function &F) {
+  if (OptDbgBaMut == 153)
+    return;
+  for (const char *A : {"unsafe-fp-math", "no-nans-fp-math", "no-infs-fp-math", "no-signed-zeros-fp-math",
+                        "approx-func-fp-math"})
+    F.removeFnAttr(A);
+  // "Never a NaN" also stands on the function, on every call, and on the header functions they name
+  // (_mm_loadu_ps; those are done after the last lowering, see run()).
+  dropNoFPClass(F);
+  for (Instruction &I : instructions(F)) {
+    auto *CB = dyn_cast<CallBase>(&I);
+    if (!CB)
+      continue;
+#if LLVM_VERSION_MAJOR >= 17
+    CB->removeRetAttr(Attribute::NoFPClass);
+    for (unsigned A = 0; A < CB->arg_size(); ++A)
+      CB->removeParamAttr(A, Attribute::NoFPClass);
+#endif
+    if (isa<FPMathOperator>(CB) && !isa<IntrinsicInst>(CB)) {
+      CB->setHasNoNaNs(false);
+      CB->setHasNoInfs(false);
+      CB->setHasNoSignedZeros(false);
+    }
+  }
+}
+
+void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) {
   FnFeatures FF = parseFnFeatures(F);
+  for (std::string &P : otherAlternatives(Had, T))
+    FF.Pos.push_back(std::move(P));
   F.addFnAttr("target-features", rewrittenFeatures(FF, T));
   F.addFnAttr("target-cpu", T.CPU);
 }
@@ -3905,6 +4025,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     };
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
+    bool LoweredFP = false;
 
     auto Fail = [&](StringRef Intr, const Function &F, const Twine &Why) {
       std::vector<Site> Sites;
@@ -4024,6 +4145,9 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
         if (OptVerbose)
           errs() << "swarog: lowering " << Full << " in " << F.getName() << "\n";
+        auto IsFP = [](Type *Ty) { return Ty->getScalarType()->isFloatingPointTy(); };
+        if (IsFP(CI->getType()) || llvm::any_of(CI->operands(), [&](const Use &U) { return IsFP(U->getType()); }))
+          keepFPSemantics(F), LoweredFP = true;
         Ctx X{B, *CI, TF, M, *R};
         Value *Res = R->Fn(X);
         if (!X.Err.empty()) {
@@ -4048,6 +4172,10 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         Changed = true;
       }
     }
+    if (LoweredFP && OptDbgBaMut != 153)
+      for (Function &F : M)
+        if (F.hasFnAttribute(Attribute::AlwaysInline) && (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()))
+          dropNoFPClass(F);
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {
@@ -4078,7 +4206,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           if (!Gone.empty())
             Rep.Dropped[F.getName().str()] = Gone;
         }
-        rewriteAttributes(F, T);
+        rewriteAttributes(F, T, CompiledFor(F, parseFnFeatures(F)));
         Changed = true;
       }
     }

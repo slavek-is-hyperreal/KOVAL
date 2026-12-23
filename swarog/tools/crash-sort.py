@@ -24,7 +24,7 @@ import re
 import sys
 
 START = re.compile(r"PLEASE submit a bug|^Stack dump:", re.M)
-FRAME = re.compile(r"^ *#\d+ 0x[0-9a-f]+ (?:0x[0-9a-f]+ )?(.*)$", re.M)
+FRAME = re.compile(r"^ *#\d+ 0x[0-9a-f]+ (?:0x[0-9a-f]+ )?(.*)$|^\d+ +(\S+ +0x[0-9a-f]+.*)$", re.M)
 # frames that every crash has
 NOISE = re.compile(r"PrintStackTrace|RunSignalHandlers|SignalHandler|Process::Exit|report_fatal_error|^\(|"
                    r"^(raise|abort|gsignal|pthread_kill|__\w+|_start|main)\b|llvm_unreachable_internal")
@@ -62,9 +62,14 @@ def dumps(text):
         end = s
 
 
+def frames(dump):
+    """The frames, with symbols ("#1 0x.. name(args) (file+0x..)") or without ("1  file 0x.. name + 12")."""
+    return [a or b for a, b in FRAME.findall(dump)]
+
+
 def functions(dump):
     out = []
-    for frame in FRAME.findall(dump):
+    for frame in frames(dump):
         if not NOISE.search(frame):
             out.append(re.sub(r"\(.*", "", frame.replace("(anonymous namespace)::", "")).strip())
     return [f for f in out if f]
@@ -75,12 +80,12 @@ def sort_one(name, message, dump, known):
     for pattern, regex, reason in known:
         if fnmatch.fnmatch(name, pattern) and regex.search(message + dump):
             return "negative", reason
-    on_stack = "SWARogLower" in "\n".join(FRAME.findall(dump))
+    on_stack = "SWARogLower" in "\n".join(frames(dump))
     # what the program said last; older lines belong to earlier commands of the same log
     last = message[-1500:]
     if re.search(r"swarog: internal error", last):
         return "swarog", "internal error of the pass"
-    if on_stack and re.search(r"swarog: |SWARog", last):
+    if (on_stack and re.search(r"swarog: |SWARog", last)) or re.search(r"error in backend: swarog: ", last):
         return "refusal", "message of the pass"
     if on_stack:
         return "swarog", "the pass is on the stack"
@@ -144,6 +149,8 @@ def self_test():
         ("a.err", please + plug + isel, ["llvm"]),
         ("neg/a.err", "LLVM ERROR: Cannot select: x\n" + please + plug + isel, ["negative"]),
         ("a.err", "Stack dump:\n0.\tProgram arguments: llc a.ll\n" + isel + please + plug + ours, ["llvm", "swarog"]),
+        ("a.err", please + plug + "1  SWARogLower-llvm18.so 0x00007f1 pass + 12\n", ["swarog"]),
+        ("a.err", "fatal error: error in backend: swarog: no\n" + please + plug + "1  libLLVM.so 0x00007f1 x + 12\n", ["refusal"]),
         ("a.err", "warning: nothing crashed\n", []),
     ]
     bad = 0
