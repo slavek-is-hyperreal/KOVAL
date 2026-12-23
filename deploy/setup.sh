@@ -441,15 +441,19 @@ note() { [ $PHASE != plan ] || printf '     # %s\n' "$(say "$1" "$2")"; }
 
 wait_for() {   # wait_for <check function> <what en> <what pl>
     [ $PHASE = run ] || return 0
-    local end=$((SECONDS + WAIT))
+    local limit=$WAIT start=$SECONDS told=0
+    [ "$1" != keycloak_up ] || [ -n "${KOVAL_SETUP_WAIT:-}" ] || limit=1200   # its first start makes a database: 2 minutes, 8 on a busy machine
     CURRENT_CMD=""
     printf '     %s' "$(say "waiting for $2" "czekam: $3")"
     until "$1"; do
-        if [ $SECONDS -ge $end ]; then
+        if [ $((SECONDS - start)) -ge "$limit" ]; then
             printf '\n'
-            out "     $2 did not answer in $WAIT s. Look at: systemctl status koval koval-keycloak (a paused container hangs rather than refuses)." \
-                "     $3 nie odpowiada od $WAIT s. Zobacz: systemctl status koval koval-keycloak (wstrzymany kontener wisi, zamiast odmawiać)." >&2
+            out "     $2 did not answer in $limit s. Look at: systemctl status koval koval-keycloak (a paused container hangs rather than refuses)." \
+                "     $3 nie odpowiada od $limit s. Zobacz: systemctl status koval koval-keycloak (wstrzymany kontener wisi, zamiast odmawiać)." >&2
             fail 1
+        fi
+        if [ $told = 0 ] && [ $((SECONDS - start)) -ge 60 ]; then
+            told=1; printf '\n     '; say "(the first start takes a few minutes, longer on a busy computer; I keep waiting)" "(pierwszy start trwa kilka minut, dłużej na zajętym komputerze; czekam dalej)"
         fi
         printf '.'; sleep 1
     done
