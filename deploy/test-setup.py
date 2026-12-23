@@ -237,7 +237,7 @@ rc, out = s.run("--yes")
 check("a password in the answers file is refused", rc != 0 and "never put a password" in out and not s.sudo(), out)
 
 s = System()
-s.answers["data_dir"] = "/home/me/koval"
+s.answers["data_dir"] = "/home/developer/koval"
 rc, out = s.run("--yes")
 check("a data directory the service cannot see is refused", rc != 0 and "home" in out and not s.sudo(), out)
 

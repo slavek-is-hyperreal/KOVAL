@@ -181,6 +181,7 @@ koval job wait <job-id>
 
 | Area | State |
 |---|---|
+| Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Partial: tested against made-up systems and a throwaway Keycloak; its root steps have not been run on a real machine yet |
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
 | One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
