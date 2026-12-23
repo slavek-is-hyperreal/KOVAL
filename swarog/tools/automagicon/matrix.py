@@ -509,7 +509,7 @@ def main(argv):
         sde = a.cmd == "update" or (a.evidence and not a.no_sde)
         evidence = read_evidence(a.evidence, a.plugin, sde) if a.evidence else {}
         if a.evidence:
-            wanted = {o for r in rules for o in r.get("oracle", []) if "/" in o}
+            wanted = {o for r in automagicon.for_llvm(rules, a.llvm) for o in r.get("oracle", []) if "/" in o}
             if wanted - set(evidence):
                 raise RuleError("no evidence of %s: run the equivalence groups first" % ", ".join(sorted(wanted - set(evidence))))
             tests, rungs = plan(evidence)

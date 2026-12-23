@@ -186,12 +186,12 @@ The current version of each decision; the date is when it was last changed.
    [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R6 (AMX), R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
-   The four packages of SWARog stage 5B that are in progress (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
-   floating point) are finished first; after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
+   The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
+   floating point) are done (2026-12-23); after them no new large SWARog work starts before Guard G1 and G2 (owner, 2026-12-22).
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
-   Also right after the four packages, and small: every crash of a compiler in the test runs is sorted by itself into one of
-   three groups, a bug of SWARog, a deliberate negative test, or a possible LLVM bug (owner, 2026-12-23).
+   Every crash of a compiler in the test runs is now sorted by itself (`swarog/tools/crash-sort.py`): a bug of SWARog, a
+   deliberate negative test, a refusal, or a possible LLVM bug.
    After Guard: a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a), where a second emulator
    can stand in for the AMD processors that Intel's SDE does not know. It starts with a trial of half a day.
 4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
@@ -475,9 +475,9 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
    and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
-   **5A (matrix and test generator, no new lowering) is on the branch `swarog-stage5a`**
-   (2026-12-22), not merged and not deployed: `swarog/docs/stage5-matrix.md` (generated) and
-   `swarog/docs/stage5-generator.md`. Stage 5B (lowerings) starts from the bugs it found.
+   **5A** is the matrix and the test generator (2026-12-22): `swarog/docs/stage5-matrix.md` (generated) and
+   `swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
+   packages (`swarog/docs/stage5b-*.md`). FP16 arithmetic, BF16, AMX and a few smaller sets are still refused.
 
 
 Verification additions (2026-12-18):

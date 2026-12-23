@@ -27,8 +27,8 @@ import common  # noqa: E402
 FIRST_PROBE = 1000000
 MAX_COMBOS = 256
 # The last immediate has fewer meaningful values than clang accepts: it does not check the condition of
-# cmpccxadd (4 bits), and the encoding of a larger value is not that instruction.
-LAST_IMMEDIATE = {"_cmpccxadd_epi32": 16, "_cmpccxadd_epi64": 16}
+# cmpccxadd (4 bits), nor (LLVM 18) the element number of pinsrw on an MMX register.
+LAST_IMMEDIATE = {"_cmpccxadd_epi32": 16, "_cmpccxadd_epi64": 16, "_mm_insert_pi16": 4, "_m_pinsrw": 4}
 
 
 def top_level(path):

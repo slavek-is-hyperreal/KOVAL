@@ -60,10 +60,10 @@ def overload(rows, name):
 # a refusal that depends on the value of an immediate: the support matrix has one cell per name
 BY_IMMEDIATE = ("embedded rounding", "is reserved")
 # where the support matrix is wrong and the finding is recorded (docs/stage5-generator.md)
-DISAGREE = {
-    ("llvm.x86.mmx.femms", "native", "not-covered"):
-        "the pass keeps femms on a CPU without 3DNow!, and llc cannot compile it there",
-}
+DISAGREE = {}
+# names that the FP16 functions share with float and double; the half forms have a rule of their own
+# (llvm.fma.half) or none (conversions from integers), and the matrix has one cell for the name
+SHARED_WITH_HALF = {"llvm.fma", "llvm.x86.avx512.sitofp.round", "llvm.x86.avx512.uitofp.round"}
 # rules for generic IR apply only in functions compiled for the feature (docs/rules.md, "Generic IR")
 GENERIC_NEEDS = {"llvm.fma": {"fma", "avx512f", "avx512fp16", "avx512vl"}}
 
@@ -107,7 +107,11 @@ def agreement(major, cat, states, exempt=None):
                 exempt["refused for some immediates only"] += 1
                 continue
             if all((r, worst, mine) in DISAGREE for r in rows):
-                exempt["recorded disagreement: femms"] += 1
+                exempt["recorded disagreement"] += 1
+                continue
+            half = "avx512fp16" in cat["intrinsics"][name]["features"]
+            if half and mine not in ALLOWED[worst] and SHARED_WITH_HALF.intersection(rows):
+                exempt["half form under a shared name"] += 1
                 continue
             if mine not in ALLOWED[worst] and not (dependent and mine in ("lowered", "helper", "native")):
                 bad.append("llvm%d %s on %s: %s, the support matrix says %s (%s)" % (

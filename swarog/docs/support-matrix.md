@@ -29,83 +29,121 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 195 | 164 | 7 | 38 | 7 | 9 | 1061 | 1481 |
-| 18 | x86-64 | 195 | 195 | 15 | 6 | 0 | 9 | 1061 | 1481 |
-| 18 | core2 | 232 | 183 | 15 | 6 | 0 | 9 | 1036 | 1481 |
-| 18 | ivybridge | 364 | 119 | 14 | 2 | 0 | 9 | 973 | 1481 |
-| 18 | haswell | 456 | 34 | 8 | 2 | 0 | 9 | 972 | 1481 |
-| 19 | pentium-m-m32 | 194 | 164 | 7 | 38 | 7 | 9 | 1019 | 1438 |
-| 19 | x86-64 | 194 | 195 | 15 | 6 | 0 | 9 | 1019 | 1438 |
-| 19 | core2 | 231 | 183 | 15 | 6 | 0 | 9 | 994 | 1438 |
-| 19 | ivybridge | 363 | 119 | 14 | 2 | 0 | 9 | 931 | 1438 |
-| 19 | haswell | 455 | 34 | 8 | 2 | 0 | 9 | 930 | 1438 |
-| 23 | pentium-m-m32 | 194 | 164 | 7 | 38 | 5 | 9 | 1305 | 1722 |
-| 23 | x86-64 | 194 | 193 | 15 | 6 | 0 | 9 | 1305 | 1722 |
-| 23 | core2 | 231 | 181 | 15 | 6 | 0 | 9 | 1280 | 1722 |
-| 23 | ivybridge | 363 | 117 | 14 | 2 | 0 | 9 | 1217 | 1722 |
-| 23 | haswell | 453 | 34 | 8 | 2 | 0 | 9 | 1216 | 1722 |
+| 18 | pentium-m-m32 | 194 | 722 | 7 | 46 | 19 | 9 | 505 | 1502 |
+| 18 | x86-64 | 194 | 765 | 15 | 14 | 0 | 9 | 505 | 1502 |
+| 18 | core2 | 231 | 730 | 15 | 14 | 0 | 9 | 503 | 1502 |
+| 18 | nehalem | 273 | 47 | 0 | 670 | 0 | 9 | 503 | 1502 |
+| 18 | westmere | 280 | 9 | 0 | 701 | 0 | 9 | 503 | 1502 |
+| 18 | ivybridge | 363 | 619 | 14 | 10 | 0 | 9 | 487 | 1502 |
+| 18 | haswell | 455 | 534 | 8 | 10 | 0 | 9 | 486 | 1502 |
+| 19 | pentium-m-m32 | 194 | 722 | 7 | 45 | 19 | 9 | 463 | 1459 |
+| 19 | x86-64 | 194 | 765 | 15 | 13 | 0 | 9 | 463 | 1459 |
+| 19 | core2 | 231 | 730 | 15 | 13 | 0 | 9 | 461 | 1459 |
+| 19 | nehalem | 273 | 47 | 0 | 669 | 0 | 9 | 461 | 1459 |
+| 19 | westmere | 280 | 9 | 0 | 700 | 0 | 9 | 461 | 1459 |
+| 19 | ivybridge | 363 | 619 | 14 | 9 | 0 | 9 | 445 | 1459 |
+| 19 | haswell | 455 | 534 | 8 | 9 | 0 | 9 | 444 | 1459 |
+| 23 | pentium-m-m32 | 194 | 720 | 7 | 46 | 32 | 9 | 735 | 1743 |
+| 23 | x86-64 | 194 | 761 | 15 | 29 | 0 | 9 | 735 | 1743 |
+| 23 | core2 | 231 | 742 | 15 | 13 | 0 | 9 | 733 | 1743 |
+| 23 | nehalem | 273 | 47 | 0 | 681 | 0 | 9 | 733 | 1743 |
+| 23 | westmere | 280 | 9 | 0 | 712 | 0 | 9 | 733 | 1743 |
+| 23 | ivybridge | 363 | 631 | 14 | 9 | 0 | 9 | 717 | 1743 |
+| 23 | haswell | 453 | 548 | 8 | 9 | 0 | 9 | 716 | 1743 |
 
 Intrinsics that only some of these LLVM majors have:
 
 | LLVM | intrinsics | not in this LLVM |
 |---|---:|---:|
-| 18 | 1481 | 288 |
-| 19 | 1438 | 331 |
-| 23 | 1722 | 47 |
+| 18 | 1502 | 288 |
+| 19 | 1459 | 331 |
+| 23 | 1743 | 47 |
 
 ## By family
 
 A family is the feature that its rules require (without the AVX512VL part of the 128 and 256-bit
 forms). LLVM majors with the same numbers share a row.
 
-| Rules | Requires | LLVM | pentium-m-m32 | x86-64 | core2 | ivybridge | haswell |
-|---|---|---|---|---|---|---|---|
-| avx | `avx` | 18, 19, 23 | lowered 9, refused 47 | lowered 9, refused 47 | lowered 9, refused 47 | native 56 | native 56 |
-| avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | lowered 77 | lowered 77 | native 77 |
-| avx | `f16c` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | native 4 | native 4 |
-| avx512 | `avx512bw` | 18, 19, 23 | untested 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 | lowered 3, refused 56 |
-| avx512 | `avx512f` | 18, 19, 23 | untested 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 | lowered 8, refused 312 |
-| avx512 | `avx512f+avx512vl` | 18, 19, 23 | untested 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 | lowered 6, refused 65 |
-| bmi | `bmi` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | native 2 |
-| bmi | `bmi2` | 18, 19 | lowered 3, n/a 3 | lowered 6 | lowered 6 | lowered 6 | native 6 |
-| bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | lowered 4 | native 4 |
-| bmi | `tbm` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | lowered 2 | lowered 2 |
-| crypto | `aes` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | native 6 | native 6 |
-| crypto | `pclmul` | 18, 19, 23 | helper 1 | helper 1 | helper 1 | native 1 | native 1 |
-| crypto | `vaes+avx` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
-| crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | lowered 4 | lowered 4 |
-| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | helper 1 | helper 1 |
-| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | helper 1 | helper 1 |
-| fma | `avx512f` | 18, 19, 23 | untested 6 | helper 6 | helper 6 | helper 6 | helper 6 |
-| fma | `fma` | 18, 19, 23 | helper 6 | helper 6 | helper 6 | helper 6 | native 6 |
-| sse | `crc32` | 18, 19, 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | native 4 | native 4 |
-| sse | `mmx+ssse3` | 18, 19, 23 | refused 1 | refused 1 | native 1 | native 1 | native 1 |
-| sse | `sse` | 18, 19, 23 | native 32, lowered 2 | native 32, lowered 2 | native 32, lowered 2 | native 34 | native 34 |
-| sse | `sse2` | 18, 19, 23 | native 58, lowered 2 | native 58, lowered 2 | native 58, lowered 2 | native 60 | native 60 |
-| sse | `sse3` | 18, 19, 23 | refused 9 | refused 9 | native 9 | native 9 | native 9 |
-| sse | `sse4.1` | 18, 19, 23 | lowered 23 | lowered 23 | lowered 23 | native 23 | native 23 |
-| sse | `sse4.2` | 18, 19, 23 | lowered 14 | lowered 14 | lowered 14 | native 14 | native 14 |
-| sse | `ssse3` | 18, 19, 23 | lowered 12, refused 15 | lowered 12, refused 15 | native 27 | native 27 | native 27 |
-| system | `fsgsbase` | 18, 19, 23 | refused 8 | refused 8 | refused 8 | native 8 | native 8 |
-| system | `invpcid` | 18, 19, 23 | refused 1 | refused 1 | refused 1 | refused 1 | native 1 |
-| system | `rdrnd` | 18, 19, 23 | untested 2, n/a 1 | untested 3 | untested 3 | native 3 | native 3 |
-| system | `rdtscp` | 18, 19, 23 | untested 1 | untested 1 | untested 1 | native 1 | native 1 |
-| system | `xsave` | 18, 19, 23 | refused 6 | refused 6 | refused 6 | native 6 | native 6 |
-| system | `xsaveopt` | 18, 19, 23 | refused 2 | refused 2 | refused 2 | native 2 | native 2 |
+| Rules | Requires | LLVM | pentium-m-m32 | x86-64 | core2 | nehalem | westmere | ivybridge | haswell |
+|---|---|---|---|---|---|---|---|---|---|
+| avx | `avx` | 18, 19, 23 | lowered 9 | lowered 9 | lowered 9 | untested 9 | untested 9 | native 9 | native 9 |
+| avx | `avx2` | 18, 19, 23 | lowered 77 | lowered 77 | lowered 77 | untested 77 | untested 77 | lowered 77 | native 77 |
+| avx | `f16c` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | native 4 | native 4 |
+| avx512 | `avx512bw` | 18, 19, 23 | untested 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 |
+| avx512 | `avx512f` | 18, 19, 23 | untested 8, refused 40 | lowered 8, refused 40 | lowered 8, refused 40 | untested 8, refused 40 | untested 8, refused 40 | lowered 8, refused 40 | lowered 8, refused 40 |
+| avx512 | `avx512f+avx512vl` | 18, 19, 23 | untested 6, refused 64 | lowered 6, refused 64 | lowered 6, refused 64 | untested 6, refused 64 | untested 6, refused 64 | lowered 6, refused 64 | lowered 6, refused 64 |
+| bmi | `bmi` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | untested 2 | untested 2 | lowered 2 | native 2 |
+| bmi | `bmi2` | 18, 19 | lowered 3, n/a 3 | lowered 6 | lowered 6 | untested 6 | untested 6 | lowered 6 | native 6 |
+| bmi | `bmi2` | 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | native 4 |
+| bmi | `tbm` | 18, 19, 23 | lowered 1, n/a 1 | lowered 2 | lowered 2 | untested 2 | untested 2 | lowered 2 | lowered 2 |
+| crypto | `aes` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | untested 6 | native 6 | native 6 | native 6 |
+| crypto | `pclmul` | 18, 19, 23 | helper 1 | helper 1 | helper 1 | untested 1 | native 1 | native 1 | native 1 |
+| crypto | `sha` | 18, 19, 23 | lowered 7 | lowered 7 | lowered 7 | untested 7 | untested 7 | lowered 7 | lowered 7 |
+| crypto | `vaes+avx` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | lowered 4 |
+| crypto | `vaes+avx512f` | 18, 19, 23 | untested 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | lowered 4 |
+| crypto | `vpclmulqdq+avx` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | untested 1 | untested 1 | helper 1 | helper 1 |
+| crypto | `vpclmulqdq+avx512f` | 18, 19, 23 | untested 1 | helper 1 | helper 1 | untested 1 | untested 1 | helper 1 | helper 1 |
+| float512 | `avx512dq` | 18, 19, 23 | lowered 20 | lowered 20 | lowered 20 | untested 20 | untested 20 | lowered 20 | lowered 20 |
+| float512 | `avx512dq+avx512vl` | 18, 19, 23 | lowered 30 | lowered 30 | lowered 30 | untested 30 | untested 30 | lowered 30 | lowered 30 |
+| float512 | `avx512f` | 18, 19, 23 | lowered 88, untested 2, n/a 12 | lowered 100, untested 2 | lowered 100, untested 2 | untested 102 | untested 102 | lowered 100, untested 2 | lowered 100, untested 2 |
+| float512 | `avx512f+avx512vl` | 18, 19, 23 | lowered 43, untested 4 | lowered 43, untested 4 | lowered 43, untested 4 | untested 47 | untested 47 | lowered 43, untested 4 | lowered 43, untested 4 |
+| fma | `avx512f` | 18, 19, 23 | untested 6 | helper 6 | helper 6 | untested 6 | untested 6 | helper 6 | helper 6 |
+| fma | `fma` | 18, 19, 23 | helper 4 | helper 4 | helper 4 | untested 4 | untested 4 | helper 4 | native 4 |
+| fma | `fma\|fma4` | 18, 19, 23 | helper 2 | helper 2 | helper 2 | untested 2 | untested 2 | helper 2 | native 2 |
+| intext | `avx10.2` | 23 | lowered 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | lowered 12 | lowered 12 |
+| intext | `avx512bitalg` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 |
+| intext | `avx512ifma` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | untested 6 | untested 6 | lowered 6 | lowered 6 |
+| intext | `avx512vbmi` | 18, 19, 23 | lowered 9 | lowered 9 | lowered 9 | untested 9 | untested 9 | lowered 9 | lowered 9 |
+| intext | `avx512vnni` | 18, 19, 23 | lowered 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | lowered 12 | lowered 12 |
+| intext | `avx512vp2intersect` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | untested 6 | untested 6 | lowered 6 | lowered 6 |
+| intext | `avxvnniint16\|avx10.2` | 18, 19, 23 | lowered 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | lowered 12 | lowered 12 |
+| intext | `avxvnniint8\|avx10.2` | 18, 19, 23 | lowered 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | lowered 12 | lowered 12 |
+| intext | `gfni` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | lowered 3 | lowered 3 | lowered 3 |
+| intext | `gfni+avx` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | lowered 3 | lowered 3 | lowered 3 |
+| intext | `gfni+avx512f` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | lowered 3 | lowered 3 | lowered 3 |
+| intext | `sha512` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 |
+| intext | `sm3` | 18, 19, 23 | lowered 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 |
+| intext | `sm4` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | lowered 4 |
+| intext | `sm4+avx10.2` | 23 | lowered 2 | lowered 2 | lowered 2 | untested 2 | untested 2 | lowered 2 | lowered 2 |
+| sse | `crc32` | 18, 19, 23 | lowered 3, n/a 1 | lowered 4 | lowered 4 | native 4 | native 4 | native 4 | native 4 |
+| sse | `sse` | 18, 19, 23 | native 32, lowered 2 | native 32, lowered 2 | native 32, lowered 2 | native 32, untested 2 | native 32, untested 2 | native 34 | native 34 |
+| sse | `sse2` | 18, 19, 23 | native 58, lowered 2 | native 58, lowered 2 | native 58, lowered 2 | native 58, untested 2 | native 58, untested 2 | native 60 | native 60 |
+| sse | `sse4.1` | 18, 19, 23 | lowered 23 | lowered 23 | lowered 23 | native 23 | native 23 | native 23 | native 23 |
+| sse | `sse4.2` | 18, 19, 23 | lowered 14 | lowered 14 | lowered 14 | native 14 | native 14 | native 14 | native 14 |
+| sse | `ssse3` | 18, 19, 23 | lowered 12 | lowered 12 | native 12 | native 12 | native 12 | native 12 | native 12 |
+| sse3avx | `avx` | 18, 19, 23 | lowered 47 | lowered 47 | lowered 47 | lowered 47 | untested 47 | native 47 | native 47 |
+| sse3avx | `mmx+ssse3` | 18, 19 | lowered 1 | lowered 1 | native 1 | native 1 | native 1 | native 1 | native 1 |
+| sse3avx | `mmx+ssse3` | 23 | untested 1 | untested 1 | native 1 | native 1 | native 1 | native 1 | native 1 |
+| sse3avx | `sse3` | 18, 19, 23 | lowered 7, refused 2 | lowered 7, refused 2 | native 9 | native 9 | native 9 | native 9 | native 9 |
+| sse3avx | `ssse3` | 18, 19 | lowered 15 | lowered 15 | native 15 | native 15 | native 15 | native 15 | native 15 |
+| sse3avx | `ssse3` | 23 | n/a 15 | untested 15 | native 15 | native 15 | native 15 | native 15 | native 15 |
+| system | `fsgsbase` | 18, 19, 23 | refused 8 | refused 8 | refused 8 | refused 8 | refused 8 | native 8 | native 8 |
+| system | `invpcid` | 18, 19, 23 | refused 1 | refused 1 | refused 1 | refused 1 | refused 1 | refused 1 | native 1 |
+| system | `rdrnd` | 18, 19, 23 | untested 2, n/a 1 | untested 3 | untested 3 | untested 3 | untested 3 | native 3 | native 3 |
+| system | `rdtscp` | 18, 19, 23 | untested 1 | untested 1 | untested 1 | native 1 | native 1 | native 1 | native 1 |
+| system | `xsave` | 18, 19, 23 | refused 6 | refused 6 | refused 6 | refused 6 | refused 6 | native 6 | native 6 |
+| system | `xsaveopt` | 18, 19, 23 | refused 2 | refused 2 | refused 2 | refused 2 | refused 2 | native 2 | native 2 |
+| wide512 | `avx512bw` | 18, 19, 23 | lowered 33 | lowered 33 | lowered 33 | untested 33 | untested 33 | lowered 33 | lowered 33 |
+| wide512 | `avx512bw+avx512vl` | 18, 19, 23 | lowered 23 | lowered 23 | lowered 23 | untested 23 | untested 23 | lowered 23 | lowered 23 |
+| wide512 | `avx512cd` | 18, 19, 23 | lowered 2 | lowered 2 | lowered 2 | untested 2 | untested 2 | lowered 2 | lowered 2 |
+| wide512 | `avx512cd+avx512vl` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | lowered 4 |
+| wide512 | `avx512dq` | 18, 19, 23 | lowered 6 | lowered 6 | lowered 6 | untested 6 | untested 6 | lowered 6 | lowered 6 |
+| wide512 | `avx512f` | 18, 19, 23 | lowered 59 | lowered 59 | lowered 59 | untested 59 | untested 59 | lowered 59 | lowered 59 |
+| wide512 | `avx512f+avx512vl` | 18, 19, 23 | lowered 89 | lowered 89 | lowered 89 | untested 89 | untested 89 | lowered 89 | lowered 89 |
+| wide512 | `avx512vbmi2` | 18, 19, 23 | lowered 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | lowered 4 | lowered 4 |
+| wide512 | `avx512vbmi2+avx512vl` | 18, 19, 23 | lowered 8 | lowered 8 | lowered 8 | untested 8 | untested 8 | lowered 8 | lowered 8 |
 
 Families with one state on every rung:
 
 | State | LLVM | Requires, with the number of intrinsics |
 |---|---|---|
-| lowered | 18, 19, 23 | `sha` 7 |
-| native | 18 | `mmx` 54 |
-| native | 18, 19, 23 | `mmx+sse` 13, `mmx+sse2` 3, `sse2+mmx` 3, `(always)` 28, `fxsr` 4 |
-| native | 19, 23 | `mmx` 53 |
+| native | 18, 19, 23 | `mmx` 53, `mmx+sse` 13, `mmx+sse2` 3, `sse2+mmx` 3, `(always)` 28, `fxsr` 4 |
 | opt-in | 18, 19, 23 | `clflushopt` 1, `clwb` 1, `rdseed` 3, `rtm` 4 |
 | refused | 18 | `avx512er` 10, `avx512pf` 8, `3dnow` 19, `3dnowa` 5 |
-| refused | 18, 19, 23 | `amx-bf16` 2, `amx-complex` 4, `amx-fp16` 2, `amx-int8` 8, `amx-tile` 12, `avxneconvert` 14, `avxvnniint16` 12, `avxvnniint8` 12, `avx512bf16` 9, `avx512bitalg` 3, `avx512cd` 12, `avx512dq` 68, `avx512fp16` 154, `avx512ifma` 6, `avx512vbmi` 9, `avx512vbmi2` 12, `avx512vnni` 12, `avx512vp2intersect` 6, `gfni` 3, `gfni+avx` 3, `gfni+avx512f` 3, `kl` 7, `sha512` 3, `sm3` 3, `sm4` 4, `widekl` 4, `sse4a` 4, `xop` 46, `clzero` 1, `cmpccxadd` 2, `enqcmd` 2, `lwp` 6, `movdir64b` 1, `movdiri` 2, `mwaitx` 2, `pku` 2, `ptwrite` 2, `raoint` 8, `rdpru` 1, `serialize` 1, `shstk` 12, `tsxldtrk` 2, `uintr` 4, `usermsr` 2, `waitpkg` 3, `wbnoinvd` 1, `xsavec` 2, `xsaves` 4 |
-| refused | 23 | `amx-avx512+avx10.2` 18, `amx-fp8` 8, `amx-movrs` 4, `avx10.2` 233, `avx512bmm` 2, `avx512bmm+avx512vl` 2, `movrs` 5, `movrs+avx10.2` 12, `sm4+avx10.2` 2 |
-| untested | 18, 19, 23 | `cldemote` 1, `rdpid` 1 |
+| refused | 18, 19, 23 | `amx-bf16` 2, `amx-complex` 4, `amx-fp16` 2, `amx-int8` 8, `amx-tile` 12, `avxneconvert` 14, `avx512bf16` 9, `avx512cd` 6, `avx512dq` 8, `avx512fp16` 154, `kl` 7, `widekl` 4, `sse4a` 4, `xop` 46, `clzero` 1, `cmpccxadd` 2, `enqcmd` 2, `lwp` 6, `movdir64b` 1, `movdiri` 2, `mwaitx` 2, `pku` 2, `ptwrite` 2, `raoint` 8, `rdpru` 1, `serialize` 1, `shstk` 12, `tsxldtrk` 2, `uintr` 4, `usermsr` 2, `waitpkg` 3, `wbnoinvd` 1, `xsavec` 2, `xsaves` 4 |
+| refused | 23 | `amx-avx512+avx10.2` 18, `amx-fp8` 8, `amx-movrs` 4, `avx10.2` 221, `avx512bmm` 2, `avx512bmm+avx512vl` 2, `movrs` 5, `movrs+avx10.2` 12 |
+| untested | 18 | `3dnow` 1 |
+| untested | 18, 19, 23 | `avx512fp16` 1, `cldemote` 1, `rdpid` 1 |
 
 ## Untested cells
 
@@ -113,18 +151,65 @@ Names are without `llvm.x86.`.
 
 | Requires | Rungs | LLVM | Intrinsics |
 |---|---|---|---|
-| `avx512bw` | pentium-m-m32 | 18, 19, 23 | `avx512.pslli.w.512` `avx512.psrai.w.512` `avx512.psrli.w.512` |
-| `avx512f` | pentium-m-m32 | 18, 19, 23 | `avx512.pslli.d.512` `avx512.pslli.q.512` `avx512.psrai.d.512` `avx512.psrai.q.512` `avx512.psrli.d.512` `avx512.psrli.q.512` `avx512.pternlog.d.512` `avx512.pternlog.q.512` `avx512.vfmadd.f32` `avx512.vfmadd.f64` `avx512.vfmadd.pd.512` `avx512.vfmadd.ps.512` `avx512.vfmaddsub.pd.512` `avx512.vfmaddsub.ps.512` |
-| `avx512f+avx512vl` | pentium-m-m32 | 18, 19, 23 | `avx512.psrai.q.128` `avx512.psrai.q.256` `avx512.pternlog.d.128` `avx512.pternlog.d.256` `avx512.pternlog.q.128` `avx512.pternlog.q.256` |
-| `cldemote` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `cldemote` |
-| `rdpid` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `rdpid` |
-| `rdrnd` | pentium-m-m32, x86-64, core2 | 18, 19, 23 | `rdrand.16` `rdrand.32` |
-| `rdrnd` | x86-64, core2 | 18, 19, 23 | `rdrand.64` |
+| `3dnow` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18 | `mmx.femms` |
+| `aes` | nehalem | 18, 19, 23 | `aesni.aesdec` `aesni.aesdeclast` `aesni.aesenc` `aesni.aesenclast` `aesni.aesimc` `aesni.aeskeygenassist` |
+| `avx` | nehalem, westmere | 18, 19, 23 | `avx.cmp.pd.256` `avx.cmp.ps.256` `avx.cvt.ps2dq.256` `avx.max.pd.256` `avx.max.ps.256` `avx.min.pd.256` `avx.min.ps.256` `avx.round.pd.256` `avx.round.ps.256` |
+| `avx` | westmere | 18, 19, 23 | `avx.addsub.pd.256` `avx.addsub.ps.256` `avx.blendv.pd.256` `avx.blendv.ps.256` `avx.cvt.pd2.ps.256` `avx.cvt.pd2dq.256` `avx.cvtt.pd2dq.256` `avx.cvtt.ps2dq.256` `avx.dp.ps.256` `avx.hadd.pd.256` `avx.hadd.ps.256` `avx.hsub.pd.256` `avx.hsub.ps.256` `avx.ldu.dq.256` `avx.maskload.pd` `avx.maskload.pd.256` `avx.maskload.ps` `avx.maskload.ps.256` `avx.maskstore.pd` `avx.maskstore.pd.256` `avx.maskstore.ps` `avx.maskstore.ps.256` `avx.movmsk.pd.256` `avx.movmsk.ps.256` `avx.ptestc.256` `avx.ptestnzc.256` `avx.ptestz.256` `avx.rcp.ps.256` `avx.rsqrt.ps.256` `avx.vpermilvar.pd` `avx.vpermilvar.pd.256` `avx.vpermilvar.ps` `avx.vpermilvar.ps.256` `avx.vtestc.pd` `avx.vtestc.pd.256` `avx.vtestc.ps` `avx.vtestc.ps.256` `avx.vtestnzc.pd` `avx.vtestnzc.pd.256` `avx.vtestnzc.ps` `avx.vtestnzc.ps.256` `avx.vtestz.pd` `avx.vtestz.pd.256` `avx.vtestz.ps` `avx.vtestz.ps.256` `avx.vzeroall` `avx.vzeroupper` |
+| `avx10.2` | nehalem, westmere | 23 | `avx10.vpdpbssd.512` `avx10.vpdpbssds.512` `avx10.vpdpbsud.512` `avx10.vpdpbsuds.512` `avx10.vpdpbuud.512` `avx10.vpdpbuuds.512` `avx10.vpdpwsud.512` `avx10.vpdpwsuds.512` `avx10.vpdpwusd.512` `avx10.vpdpwusds.512` `avx10.vpdpwuud.512` `avx10.vpdpwuuds.512` |
+| `avx2` | nehalem, westmere | 18, 19, 23 | `avx2.gather.d.d` `avx2.gather.d.d.256` `avx2.gather.d.pd` `avx2.gather.d.pd.256` `avx2.gather.d.ps` `avx2.gather.d.ps.256` `avx2.gather.d.q` `avx2.gather.d.q.256` `avx2.gather.q.d` `avx2.gather.q.d.256` `avx2.gather.q.pd` `avx2.gather.q.pd.256` `avx2.gather.q.ps` `avx2.gather.q.ps.256` `avx2.gather.q.q` `avx2.gather.q.q.256` `avx2.maskload.d` `avx2.maskload.d.256` `avx2.maskload.q` `avx2.maskload.q.256` `avx2.maskstore.d` `avx2.maskstore.d.256` `avx2.maskstore.q` `avx2.maskstore.q.256` `avx2.mpsadbw` `avx2.packssdw` `avx2.packsswb` `avx2.packusdw` `avx2.packuswb` `avx2.pavg.b` `avx2.pavg.w` `avx2.pblendvb` `avx2.permd` `avx2.permps` `avx2.phadd.d` `avx2.phadd.sw` `avx2.phadd.w` `avx2.phsub.d` `avx2.phsub.sw` `avx2.phsub.w` `avx2.pmadd.ub.sw` `avx2.pmadd.wd` `avx2.pmovmskb` `avx2.pmul.hr.sw` `avx2.pmulh.w` `avx2.pmulhu.w` `avx2.psad.bw` `avx2.pshuf.b` `avx2.psign.b` `avx2.psign.d` `avx2.psign.w` `avx2.psll.d` `avx2.psll.q` `avx2.psll.w` `avx2.pslli.d` `avx2.pslli.q` `avx2.pslli.w` `avx2.psllv.d` `avx2.psllv.d.256` `avx2.psllv.q` `avx2.psllv.q.256` `avx2.psra.d` `avx2.psra.w` `avx2.psrai.d` `avx2.psrai.w` `avx2.psrav.d` `avx2.psrav.d.256` `avx2.psrl.d` `avx2.psrl.q` `avx2.psrl.w` `avx2.psrli.d` `avx2.psrli.q` `avx2.psrli.w` `avx2.psrlv.d` `avx2.psrlv.d.256` `avx2.psrlv.q` `avx2.psrlv.q.256` |
+| `avx512bitalg` | nehalem, westmere | 18, 19, 23 | `avx512.vpshufbitqmb.128` `avx512.vpshufbitqmb.256` `avx512.vpshufbitqmb.512` |
+| `avx512bw` | nehalem, westmere | 18, 19, 23 | `avx512.dbpsadbw.512` `avx512.kadd.d` `avx512.kadd.q` `avx512.ktestc.d` `avx512.ktestc.q` `avx512.ktestz.d` `avx512.ktestz.q` `avx512.mask.pmov.wb.mem.512` `avx512.mask.pmovs.wb.512` `avx512.mask.pmovs.wb.mem.512` `avx512.mask.pmovus.wb.512` `avx512.mask.pmovus.wb.mem.512` `avx512.packssdw.512` `avx512.packsswb.512` `avx512.packusdw.512` `avx512.packuswb.512` `avx512.pavg.b.512` `avx512.pavg.w.512` `avx512.permvar.hi.512` `avx512.pmaddubs.w.512` `avx512.pmaddw.d.512` `avx512.pmul.hr.sw.512` `avx512.pmulh.w.512` `avx512.pmulhu.w.512` `avx512.psad.bw.512` `avx512.pshuf.b.512` `avx512.psll.w.512` `avx512.psllv.w.512` `avx512.psra.w.512` `avx512.psrav.w.512` `avx512.psrl.w.512` `avx512.psrlv.w.512` `avx512.vpermi2var.hi.512` |
+| `avx512bw` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `avx512.pslli.w.512` `avx512.psrai.w.512` `avx512.psrli.w.512` |
+| `avx512bw+avx512vl` | nehalem, westmere | 18, 19, 23 | `avx512.dbpsadbw.128` `avx512.dbpsadbw.256` `avx512.mask.pmov.wb.128` `avx512.mask.pmov.wb.mem.128` `avx512.mask.pmov.wb.mem.256` `avx512.mask.pmovs.wb.128` `avx512.mask.pmovs.wb.256` `avx512.mask.pmovs.wb.mem.128` `avx512.mask.pmovs.wb.mem.256` `avx512.mask.pmovus.wb.128` `avx512.mask.pmovus.wb.256` `avx512.mask.pmovus.wb.mem.128` `avx512.mask.pmovus.wb.mem.256` `avx512.permvar.hi.128` `avx512.permvar.hi.256` `avx512.psllv.w.128` `avx512.psllv.w.256` `avx512.psrav.w.128` `avx512.psrav.w.256` `avx512.psrlv.w.128` `avx512.psrlv.w.256` `avx512.vpermi2var.hi.128` `avx512.vpermi2var.hi.256` |
+| `avx512cd` | nehalem, westmere | 18, 19, 23 | `avx512.conflict.d.512` `avx512.conflict.q.512` |
+| `avx512cd+avx512vl` | nehalem, westmere | 18, 19, 23 | `avx512.conflict.d.128` `avx512.conflict.d.256` `avx512.conflict.q.128` `avx512.conflict.q.256` |
+| `avx512dq` | nehalem, westmere | 18, 19, 23 | `avx512.fpclass.pd.512` `avx512.fpclass.ps.512` `avx512.kadd.b` `avx512.kadd.w` `avx512.ktestc.b` `avx512.ktestc.w` `avx512.ktestz.b` `avx512.ktestz.w` `avx512.mask.cvtpd2qq.512` `avx512.mask.cvtpd2uqq.512` `avx512.mask.cvtps2qq.512` `avx512.mask.cvtps2uqq.512` `avx512.mask.cvttpd2qq.512` `avx512.mask.cvttpd2uqq.512` `avx512.mask.cvttps2qq.512` `avx512.mask.cvttps2uqq.512` `avx512.mask.fpclass.sd` `avx512.mask.fpclass.ss` `avx512.mask.range.pd.512` `avx512.mask.range.ps.512` `avx512.mask.range.sd` `avx512.mask.range.ss` `avx512.mask.reduce.pd.512` `avx512.mask.reduce.ps.512` `avx512.mask.reduce.sd` `avx512.mask.reduce.ss` |
+| `avx512dq+avx512vl` | nehalem, westmere | 18, 19, 23 | `avx512.fpclass.pd.128` `avx512.fpclass.pd.256` `avx512.fpclass.ps.128` `avx512.fpclass.ps.256` `avx512.mask.cvtpd2qq.128` `avx512.mask.cvtpd2qq.256` `avx512.mask.cvtpd2uqq.128` `avx512.mask.cvtpd2uqq.256` `avx512.mask.cvtps2qq.128` `avx512.mask.cvtps2qq.256` `avx512.mask.cvtps2uqq.128` `avx512.mask.cvtps2uqq.256` `avx512.mask.cvtqq2ps.128` `avx512.mask.cvttpd2qq.128` `avx512.mask.cvttpd2qq.256` `avx512.mask.cvttpd2uqq.128` `avx512.mask.cvttpd2uqq.256` `avx512.mask.cvttps2qq.128` `avx512.mask.cvttps2qq.256` `avx512.mask.cvttps2uqq.128` `avx512.mask.cvttps2uqq.256` `avx512.mask.cvtuqq2ps.128` `avx512.mask.range.pd.128` `avx512.mask.range.pd.256` `avx512.mask.range.ps.128` `avx512.mask.range.ps.256` `avx512.mask.reduce.pd.128` `avx512.mask.reduce.pd.256` `avx512.mask.reduce.ps.128` `avx512.mask.reduce.ps.256` |
+| `avx512f` | nehalem, westmere | 18, 19, 23 | `avx512.add.pd.512` `avx512.add.ps.512` `avx512.cvtsi2sd64` `avx512.cvtsi2ss32` `avx512.cvtsi2ss64` `avx512.cvttsd2si` `avx512.cvttsd2si64` `avx512.cvttsd2usi` `avx512.cvttsd2usi64` `avx512.cvttss2si` `avx512.cvttss2si64` `avx512.cvttss2usi` `avx512.cvttss2usi64` `avx512.cvtusi2ss` `avx512.cvtusi642sd` `avx512.cvtusi642ss` `avx512.div.pd.512` `avx512.div.ps.512` `avx512.mask.add.sd.round` `avx512.mask.add.ss.round` `avx512.mask.cmp.sd` `avx512.mask.cmp.ss` `avx512.mask.compress.v16f32` `avx512.mask.compress.v16i32` `avx512.mask.compress.v8f64` `avx512.mask.compress.v8i64` `avx512.mask.cvtpd2dq.512` `avx512.mask.cvtpd2ps.512` `avx512.mask.cvtpd2udq.512` `avx512.mask.cvtps2dq.512` `avx512.mask.cvtps2pd.512` `avx512.mask.cvtps2udq.512` `avx512.mask.cvtsd2ss.round` `avx512.mask.cvtss2sd.round` `avx512.mask.cvttpd2dq.512` `avx512.mask.cvttpd2udq.512` `avx512.mask.cvttps2dq.512` `avx512.mask.cvttps2udq.512` `avx512.mask.div.sd.round` `avx512.mask.div.ss.round` `avx512.mask.expand.v16f32` `avx512.mask.expand.v16i32` `avx512.mask.expand.v8f64` `avx512.mask.expand.v8i64` `avx512.mask.fixupimm.pd.512` `avx512.mask.fixupimm.ps.512` `avx512.mask.fixupimm.sd` `avx512.mask.fixupimm.ss` `avx512.mask.getexp.pd.512` `avx512.mask.getexp.ps.512` `avx512.mask.getexp.sd` `avx512.mask.getexp.ss` `avx512.mask.getmant.pd.512` `avx512.mask.getmant.ps.512` `avx512.mask.getmant.sd` `avx512.mask.getmant.ss` `avx512.mask.max.sd.round` `avx512.mask.max.ss.round` `avx512.mask.min.sd.round` `avx512.mask.min.ss.round` `avx512.mask.mul.sd.round` `avx512.mask.mul.ss.round` `avx512.mask.pmov.db.512` `avx512.mask.pmov.db.mem.512` `avx512.mask.pmov.dw.512` `avx512.mask.pmov.dw.mem.512` `avx512.mask.pmov.qb.512` `avx512.mask.pmov.qb.mem.512` `avx512.mask.pmov.qd.mem.512` `avx512.mask.pmov.qw.512` `avx512.mask.pmov.qw.mem.512` `avx512.mask.pmovs.db.512` `avx512.mask.pmovs.db.mem.512` `avx512.mask.pmovs.dw.512` `avx512.mask.pmovs.dw.mem.512` `avx512.mask.pmovs.qb.512` `avx512.mask.pmovs.qb.mem.512` `avx512.mask.pmovs.qd.512` `avx512.mask.pmovs.qd.mem.512` `avx512.mask.pmovs.qw.512` `avx512.mask.pmovs.qw.mem.512` `avx512.mask.pmovus.db.512` `avx512.mask.pmovus.db.mem.512` `avx512.mask.pmovus.dw.512` `avx512.mask.pmovus.dw.mem.512` `avx512.mask.pmovus.qb.512` `avx512.mask.pmovus.qb.mem.512` `avx512.mask.pmovus.qd.512` `avx512.mask.pmovus.qd.mem.512` `avx512.mask.pmovus.qw.512` `avx512.mask.pmovus.qw.mem.512` `avx512.mask.rndscale.pd.512` `avx512.mask.rndscale.ps.512` `avx512.mask.rndscale.sd` `avx512.mask.rndscale.ss` `avx512.mask.scalef.pd.512` `avx512.mask.scalef.ps.512` `avx512.mask.scalef.sd` `avx512.mask.scalef.ss` `avx512.mask.sqrt.sd` `avx512.mask.sqrt.ss` `avx512.mask.sub.sd.round` `avx512.mask.sub.ss.round` `avx512.maskz.fixupimm.pd.512` `avx512.maskz.fixupimm.ps.512` `avx512.maskz.fixupimm.sd` `avx512.maskz.fixupimm.ss` `avx512.max.pd.512` `avx512.max.ps.512` `avx512.min.pd.512` `avx512.min.ps.512` `avx512.mul.pd.512` `avx512.mul.ps.512` `avx512.permvar.df.512` `avx512.permvar.di.512` `avx512.permvar.sf.512` `avx512.permvar.si.512` `avx512.psll.d.512` `avx512.psll.q.512` `avx512.psllv.d.512` `avx512.psllv.q.512` `avx512.psra.d.512` `avx512.psra.q.512` `avx512.psrav.d.512` `avx512.psrav.q.512` `avx512.psrl.d.512` `avx512.psrl.q.512` `avx512.psrlv.d.512` `avx512.psrlv.q.512` `avx512.rcp14.pd.512` `avx512.rcp14.ps.512` `avx512.rcp14.sd` `avx512.rcp14.ss` `avx512.rsqrt14.pd.512` `avx512.rsqrt14.ps.512` `avx512.rsqrt14.sd` `avx512.rsqrt14.ss` `avx512.sitofp.round` `avx512.sqrt.pd.512` `avx512.sqrt.ps.512` `avx512.sub.pd.512` `avx512.sub.ps.512` `avx512.uitofp.round` `avx512.vcomi.sd` `avx512.vcomi.ss` `avx512.vcvtsd2si32` `avx512.vcvtsd2si64` `avx512.vcvtsd2usi32` `avx512.vcvtsd2usi64` `avx512.vcvtss2si32` `avx512.vcvtss2si64` `avx512.vcvtss2usi32` `avx512.vcvtss2usi64` `avx512.vpermi2var.d.512` `avx512.vpermi2var.pd.512` `avx512.vpermi2var.ps.512` `avx512.vpermi2var.q.512` `avx512.vpermilvar.pd.512` `avx512.vpermilvar.ps.512` |
+| `avx512f` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `avx512.pslli.d.512` `avx512.pslli.q.512` `avx512.psrai.d.512` `avx512.psrai.q.512` `avx512.psrli.d.512` `avx512.psrli.q.512` `avx512.pternlog.d.512` `avx512.pternlog.q.512` `avx512.vfmadd.f32` `avx512.vfmadd.f64` `avx512.vfmadd.pd.512` `avx512.vfmadd.ps.512` `avx512.vfmaddsub.pd.512` `avx512.vfmaddsub.ps.512` |
+| `avx512f` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `avx512.mask.cmp.pd.512` `avx512.mask.cmp.ps.512` |
+| `avx512f+avx512vl` | nehalem, westmere | 18, 19, 23 | `avx512.mask.compress.v2f64` `avx512.mask.compress.v2i64` `avx512.mask.compress.v4f32` `avx512.mask.compress.v4f64` `avx512.mask.compress.v4i32` `avx512.mask.compress.v4i64` `avx512.mask.compress.v8f32` `avx512.mask.compress.v8i32` `avx512.mask.cvtpd2dq.128` `avx512.mask.cvtpd2ps` `avx512.mask.cvtpd2udq.128` `avx512.mask.cvtpd2udq.256` `avx512.mask.cvtps2udq.128` `avx512.mask.cvtps2udq.256` `avx512.mask.cvttpd2dq.128` `avx512.mask.cvttpd2udq.128` `avx512.mask.cvttpd2udq.256` `avx512.mask.cvttps2udq.128` `avx512.mask.cvttps2udq.256` `avx512.mask.expand.v2f64` `avx512.mask.expand.v2i64` `avx512.mask.expand.v4f32` `avx512.mask.expand.v4f64` `avx512.mask.expand.v4i32` `avx512.mask.expand.v4i64` `avx512.mask.expand.v8f32` `avx512.mask.expand.v8i32` `avx512.mask.fixupimm.pd.128` `avx512.mask.fixupimm.pd.256` `avx512.mask.fixupimm.ps.128` `avx512.mask.fixupimm.ps.256` `avx512.mask.getexp.pd.128` `avx512.mask.getexp.pd.256` `avx512.mask.getexp.ps.128` `avx512.mask.getexp.ps.256` `avx512.mask.getmant.pd.128` `avx512.mask.getmant.pd.256` `avx512.mask.getmant.ps.128` `avx512.mask.getmant.ps.256` `avx512.mask.pmov.db.128` `avx512.mask.pmov.db.256` `avx512.mask.pmov.db.mem.128` `avx512.mask.pmov.db.mem.256` `avx512.mask.pmov.dw.128` `avx512.mask.pmov.dw.256` `avx512.mask.pmov.dw.mem.128` `avx512.mask.pmov.dw.mem.256` `avx512.mask.pmov.qb.128` `avx512.mask.pmov.qb.256` `avx512.mask.pmov.qb.mem.128` `avx512.mask.pmov.qb.mem.256` `avx512.mask.pmov.qd.128` `avx512.mask.pmov.qd.mem.128` `avx512.mask.pmov.qd.mem.256` `avx512.mask.pmov.qw.128` `avx512.mask.pmov.qw.256` `avx512.mask.pmov.qw.mem.128` `avx512.mask.pmov.qw.mem.256` `avx512.mask.pmovs.db.128` `avx512.mask.pmovs.db.256` `avx512.mask.pmovs.db.mem.128` `avx512.mask.pmovs.db.mem.256` `avx512.mask.pmovs.dw.128` `avx512.mask.pmovs.dw.256` `avx512.mask.pmovs.dw.mem.128` `avx512.mask.pmovs.dw.mem.256` `avx512.mask.pmovs.qb.128` `avx512.mask.pmovs.qb.256` `avx512.mask.pmovs.qb.mem.128` `avx512.mask.pmovs.qb.mem.256` `avx512.mask.pmovs.qd.128` `avx512.mask.pmovs.qd.256` `avx512.mask.pmovs.qd.mem.128` `avx512.mask.pmovs.qd.mem.256` `avx512.mask.pmovs.qw.128` `avx512.mask.pmovs.qw.256` `avx512.mask.pmovs.qw.mem.128` `avx512.mask.pmovs.qw.mem.256` `avx512.mask.pmovus.db.128` `avx512.mask.pmovus.db.256` `avx512.mask.pmovus.db.mem.128` `avx512.mask.pmovus.db.mem.256` `avx512.mask.pmovus.dw.128` `avx512.mask.pmovus.dw.256` `avx512.mask.pmovus.dw.mem.128` `avx512.mask.pmovus.dw.mem.256` `avx512.mask.pmovus.qb.128` `avx512.mask.pmovus.qb.256` `avx512.mask.pmovus.qb.mem.128` `avx512.mask.pmovus.qb.mem.256` `avx512.mask.pmovus.qd.128` `avx512.mask.pmovus.qd.256` `avx512.mask.pmovus.qd.mem.128` `avx512.mask.pmovus.qd.mem.256` `avx512.mask.pmovus.qw.128` `avx512.mask.pmovus.qw.256` `avx512.mask.pmovus.qw.mem.128` `avx512.mask.pmovus.qw.mem.256` `avx512.mask.rndscale.pd.128` `avx512.mask.rndscale.pd.256` `avx512.mask.rndscale.ps.128` `avx512.mask.rndscale.ps.256` `avx512.mask.scalef.pd.128` `avx512.mask.scalef.pd.256` `avx512.mask.scalef.ps.128` `avx512.mask.scalef.ps.256` `avx512.maskz.fixupimm.pd.128` `avx512.maskz.fixupimm.pd.256` `avx512.maskz.fixupimm.ps.128` `avx512.maskz.fixupimm.ps.256` `avx512.permvar.df.256` `avx512.permvar.di.256` `avx512.psra.q.128` `avx512.psra.q.256` `avx512.psrav.q.128` `avx512.psrav.q.256` `avx512.rcp14.pd.128` `avx512.rcp14.pd.256` `avx512.rcp14.ps.128` `avx512.rcp14.ps.256` `avx512.rsqrt14.pd.128` `avx512.rsqrt14.pd.256` `avx512.rsqrt14.ps.128` `avx512.rsqrt14.ps.256` `avx512.vpermi2var.d.128` `avx512.vpermi2var.d.256` `avx512.vpermi2var.pd.128` `avx512.vpermi2var.pd.256` `avx512.vpermi2var.ps.128` `avx512.vpermi2var.ps.256` `avx512.vpermi2var.q.128` `avx512.vpermi2var.q.256` |
+| `avx512f+avx512vl` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `avx512.psrai.q.128` `avx512.psrai.q.256` `avx512.pternlog.d.128` `avx512.pternlog.d.256` `avx512.pternlog.q.128` `avx512.pternlog.q.256` |
+| `avx512f+avx512vl` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `avx512.mask.cmp.pd.128` `avx512.mask.cmp.pd.256` `avx512.mask.cmp.ps.128` `avx512.mask.cmp.ps.256` |
+| `avx512fp16` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `llvm.fma.half` |
+| `avx512ifma` | nehalem, westmere | 18, 19, 23 | `avx512.vpmadd52h.uq.128` `avx512.vpmadd52h.uq.256` `avx512.vpmadd52h.uq.512` `avx512.vpmadd52l.uq.128` `avx512.vpmadd52l.uq.256` `avx512.vpmadd52l.uq.512` |
+| `avx512vbmi` | nehalem, westmere | 18, 19, 23 | `avx512.permvar.qi.128` `avx512.permvar.qi.256` `avx512.permvar.qi.512` `avx512.pmultishift.qb.128` `avx512.pmultishift.qb.256` `avx512.pmultishift.qb.512` `avx512.vpermi2var.qi.128` `avx512.vpermi2var.qi.256` `avx512.vpermi2var.qi.512` |
+| `avx512vbmi2` | nehalem, westmere | 18, 19, 23 | `avx512.mask.compress.v32i16` `avx512.mask.compress.v64i8` `avx512.mask.expand.v32i16` `avx512.mask.expand.v64i8` |
+| `avx512vbmi2+avx512vl` | nehalem, westmere | 18, 19, 23 | `avx512.mask.compress.v16i16` `avx512.mask.compress.v16i8` `avx512.mask.compress.v32i8` `avx512.mask.compress.v8i16` `avx512.mask.expand.v16i16` `avx512.mask.expand.v16i8` `avx512.mask.expand.v32i8` `avx512.mask.expand.v8i16` |
+| `avx512vnni` | nehalem, westmere | 18, 19, 23 | `avx512.vpdpbusd.128` `avx512.vpdpbusd.256` `avx512.vpdpbusd.512` `avx512.vpdpbusds.128` `avx512.vpdpbusds.256` `avx512.vpdpbusds.512` `avx512.vpdpwssd.128` `avx512.vpdpwssd.256` `avx512.vpdpwssd.512` `avx512.vpdpwssds.128` `avx512.vpdpwssds.256` `avx512.vpdpwssds.512` |
+| `avx512vp2intersect` | nehalem, westmere | 18, 19, 23 | `avx512.vp2intersect.d.128` `avx512.vp2intersect.d.256` `avx512.vp2intersect.d.512` `avx512.vp2intersect.q.128` `avx512.vp2intersect.q.256` `avx512.vp2intersect.q.512` |
+| `avxvnniint16|avx10.2` | nehalem, westmere | 18, 19, 23 | `avx2.vpdpwsud.128` `avx2.vpdpwsud.256` `avx2.vpdpwsuds.128` `avx2.vpdpwsuds.256` `avx2.vpdpwusd.128` `avx2.vpdpwusd.256` `avx2.vpdpwusds.128` `avx2.vpdpwusds.256` `avx2.vpdpwuud.128` `avx2.vpdpwuud.256` `avx2.vpdpwuuds.128` `avx2.vpdpwuuds.256` |
+| `avxvnniint8|avx10.2` | nehalem, westmere | 18, 19, 23 | `avx2.vpdpbssd.128` `avx2.vpdpbssd.256` `avx2.vpdpbssds.128` `avx2.vpdpbssds.256` `avx2.vpdpbsud.128` `avx2.vpdpbsud.256` `avx2.vpdpbsuds.128` `avx2.vpdpbsuds.256` `avx2.vpdpbuud.128` `avx2.vpdpbuud.256` `avx2.vpdpbuuds.128` `avx2.vpdpbuuds.256` |
+| `bmi` | nehalem, westmere | 18, 19, 23 | `bmi.bextr.32` `bmi.bextr.64` |
+| `bmi2` | nehalem, westmere | 18, 19 | `bmi.pdep.32` `bmi.pdep.64` `bmi.pext.32` `bmi.pext.64` |
+| `bmi2` | nehalem, westmere | 18, 19, 23 | `bmi.bzhi.32` `bmi.bzhi.64` |
+| `bmi2` | nehalem, westmere | 23 | `llvm.pdep` `llvm.pext` |
+| `cldemote` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `cldemote` |
+| `f16c` | nehalem, westmere | 18, 19, 23 | `llvm.fpext.half` `llvm.fptrunc.half` `vcvtps2ph.128` `vcvtps2ph.256` |
+| `fma` | nehalem, westmere | 18, 19, 23 | `fma.vfmaddsub.pd` `fma.vfmaddsub.pd.256` `fma.vfmaddsub.ps` `fma.vfmaddsub.ps.256` |
+| `fma|fma4` | nehalem, westmere | 18, 19, 23 | `llvm.fma` `llvm.fmuladd` |
+| `gfni` | nehalem | 18, 19, 23 | `vgf2p8affineinvqb.128` `vgf2p8affineqb.128` `vgf2p8mulb.128` |
+| `gfni+avx` | nehalem | 18, 19, 23 | `vgf2p8affineinvqb.256` `vgf2p8affineqb.256` `vgf2p8mulb.256` |
+| `gfni+avx512f` | nehalem | 18, 19, 23 | `vgf2p8affineinvqb.512` `vgf2p8affineqb.512` `vgf2p8mulb.512` |
+| `mmx+ssse3` | pentium-m-m32, x86-64 | 23 | `mmx.palignr.b` |
+| `pclmul` | nehalem | 18, 19, 23 | `pclmulqdq` |
+| `rdpid` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `rdpid` |
+| `rdrnd` | pentium-m-m32, x86-64, core2, nehalem, westmere | 18, 19, 23 | `rdrand.16` `rdrand.32` |
+| `rdrnd` | x86-64, core2, nehalem, westmere | 18, 19, 23 | `rdrand.64` |
 | `rdtscp` | pentium-m-m32, x86-64, core2 | 18, 19, 23 | `rdtscp` |
-| `vaes+avx` | pentium-m-m32 | 18, 19, 23 | `aesni.aesdec.256` `aesni.aesdeclast.256` `aesni.aesenc.256` `aesni.aesenclast.256` |
-| `vaes+avx512f` | pentium-m-m32 | 18, 19, 23 | `aesni.aesdec.512` `aesni.aesdeclast.512` `aesni.aesenc.512` `aesni.aesenclast.512` |
-| `vpclmulqdq+avx` | pentium-m-m32 | 18, 19, 23 | `pclmulqdq.256` |
-| `vpclmulqdq+avx512f` | pentium-m-m32 | 18, 19, 23 | `pclmulqdq.512` |
+| `sha` | nehalem, westmere | 18, 19, 23 | `sha1msg1` `sha1msg2` `sha1nexte` `sha1rnds4` `sha256msg1` `sha256msg2` `sha256rnds2` |
+| `sha512` | nehalem, westmere | 18, 19, 23 | `vsha512msg1` `vsha512msg2` `vsha512rnds2` |
+| `sm3` | nehalem, westmere | 18, 19, 23 | `vsm3msg1` `vsm3msg2` `vsm3rnds2` |
+| `sm4` | nehalem, westmere | 18, 19, 23 | `vsm4key4128` `vsm4key4256` `vsm4rnds4128` `vsm4rnds4256` |
+| `sm4+avx10.2` | nehalem, westmere | 23 | `vsm4key4512` `vsm4rnds4512` |
+| `sse` | nehalem, westmere | 18, 19, 23 | `sse.cmp.ps` `sse.cmp.ss` |
+| `sse2` | nehalem, westmere | 18, 19, 23 | `sse2.cmp.pd` `sse2.cmp.sd` |
+| `ssse3` | x86-64 | 23 | `ssse3.pabs.b` `ssse3.pabs.d` `ssse3.pabs.w` `ssse3.phadd.d` `ssse3.phadd.sw` `ssse3.phadd.w` `ssse3.phsub.d` `ssse3.phsub.sw` `ssse3.phsub.w` `ssse3.pmadd.ub.sw` `ssse3.pmul.hr.sw` `ssse3.pshuf.b` `ssse3.psign.b` `ssse3.psign.d` `ssse3.psign.w` |
+| `tbm` | nehalem, westmere | 18, 19, 23 | `tbm.bextri.u32` `tbm.bextri.u64` |
+| `vaes+avx` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `aesni.aesdec.256` `aesni.aesdeclast.256` `aesni.aesenc.256` `aesni.aesenclast.256` |
+| `vaes+avx512f` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `aesni.aesdec.512` `aesni.aesdeclast.512` `aesni.aesenc.512` `aesni.aesenclast.512` |
+| `vpclmulqdq+avx` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `pclmulqdq.256` |
+| `vpclmulqdq+avx512f` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `pclmulqdq.512` |
 
 ## Opt-in cells
 
@@ -132,7 +217,7 @@ Names are without `llvm.x86.`.
 
 | Requires | Rungs | LLVM | Intrinsics |
 |---|---|---|---|
-| `clflushopt` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `clflushopt` |
-| `clwb` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `clwb` |
-| `rdseed` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `rdseed.16` `rdseed.32` `rdseed.64` |
-| `rtm` | pentium-m-m32, x86-64, core2, ivybridge, haswell | 18, 19, 23 | `xabort` `xbegin` `xend` `xtest` |
+| `clflushopt` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `clflushopt` |
+| `clwb` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `clwb` |
+| `rdseed` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `rdseed.16` `rdseed.32` `rdseed.64` |
+| `rtm` | pentium-m-m32, x86-64, core2, nehalem, westmere, ivybridge, haswell | 18, 19, 23 | `xabort` `xbegin` `xend` `xtest` |
