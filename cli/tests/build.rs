@@ -341,6 +341,9 @@ fn extraction_refuses_what_leaves_the_directory_or_is_not_a_file() {
         ("link-self", entry("a.so", b'2', "a.so", b""), "cycle"),
         ("link-named-as-file", entry("app", b'2', "app", b""), "cycle"),
         ("file-named-as-link", [entry("x", b'2', "app", b""), entry("x", b'0', "", b"y")].concat(), "cannot be written"),
+        ("directory-with-data", entry("d", b'5', "", b"y"), "with data"),
+        ("link-with-data", entry("l", b'2', "app", b"y"), "with data"),
+        ("chain-too-long", (0..10).map(|i| entry(&format!("l{i}"), b'2', &if i == 9 { "app".to_string() } else { format!("l{}", i + 1) }, b"")).collect::<Vec<_>>().concat(), "more than 8"),
         ("below-link", [entry("d", b'2', "app", b""), entry("d/f", b'0', "", b"y")].concat(), "passes through the link"),
         ("hardlink", entry("b", b'1', "app", b""), "hard link"),
         ("fifo", entry("pipe", b'6', "", b""), "neither a file"),
@@ -353,6 +356,12 @@ fn extraction_refuses_what_leaves_the_directory_or_is_not_a_file() {
         assert_eq!(files(&d), ["j1.tar.gz"], "{name}");
     }
     assert!(!Path::new("/tmp/koval-hostile").exists());
+    // Data after the end of the archive.
+    let mut tar = good();
+    tar.resize(tar.len() + 3 * (1 << 20), 0);
+    let (d, o) = extract("trailing", &gzip(&tar));
+    assert!(text(&o).contains("after its end"), "{}", text(&o));
+    assert_eq!(files(&d), ["j1.tar.gz"]);
     // Cut short: no end blocks.
     let (d, o) = extract("short", &gzip(&good()));
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
@@ -529,15 +538,17 @@ fn extraction_has_limits_that_can_be_raised() {
     let dir = d.to_str().unwrap();
     let data = archive(&[entry("a", b'0', "", &vec![0u8; 1 << 20]), entry("b", b'0', "", b"x"), entry("c", b'2', "b", b"")]);
     let (srv, _) = server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary(&data))]);
-    let run = |extra: &[&str]| koval(&srv, &[&["job", "download", "j1", "--output", dir, "--extract", "--force", "--json"], extra].concat());
-    for (limit, says) in [(["--max-size", "1"], "larger than 1 MiB"), (["--max-entries", "2"], "more than 2 entries")] {
-        let o = run(&limit);
+    let run = |extra: &[&str]| koval(&srv, &[&["job", "download", "j1", "--output", dir, "--extract", "--json"], extra].concat());
+    // The second refusal and the success need --force, as the hint says: the
+    // archive of the first run is there.
+    for (limit, says) in [(&["--max-size", "1"][..], "larger than 1 MiB"), (&["--max-entries", "2", "--force"][..], "more than 2 entries")] {
+        let o = run(limit);
         assert_eq!(failure(&o), (Some(2), "KV-U0005".to_string()));
         let doc = docs(&o).remove(0);
-        assert!(doc["message"].as_str().unwrap().contains(says) && doc["hint"].as_str().unwrap().contains(limit[0]), "{doc}");
+        assert!(doc["message"].as_str().unwrap().contains(says) && doc["hint"].as_str().unwrap().contains(limit[0]) && doc["hint"].as_str().unwrap().contains("--force"), "{doc}");
         assert_eq!(files(&d), ["j1.tar.gz"]);
     }
-    let o = run(&["--max-size", "2", "--max-entries", "3"]);
+    let o = run(&["--max-size", "2", "--max-entries", "3", "--force"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert_eq!(files(&d), ["j1", "j1.tar.gz"]);
 }

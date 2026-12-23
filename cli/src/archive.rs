@@ -14,6 +14,10 @@ const BLOCK: usize = 512;
 const MAX_RECORD: u64 = 64 * 1024;
 /// Name and link records in a row before an entry.
 const MAX_RECORDS_IN_A_ROW: u32 = 4;
+/// Links followed from a link to its file, as the server allows.
+const MAX_LINK_HOPS: usize = 8;
+/// Padding accepted after the end of the archive.
+const MAX_TRAILING: u64 = 1 << 20;
 /// Default limits; a build in the server's VM returns at most 512 MiB.
 pub const MAX_SIZE_MIB: u64 = 2048;
 pub const MAX_ENTRIES: u64 = 200_000;
@@ -51,11 +55,13 @@ pub fn extract(archive: &Path, into: &Path, limits: Limits) -> Result<(), KovalE
     let mut out = gzip.stdout.take().expect("piped");
     let read = read_tar(&mut out, into, limits);
     // The rest must be read, or gzip cannot finish and report a damaged file.
-    let drained = if read.is_ok() { std::io::copy(&mut out, &mut std::io::sink()).map(|_| ()) } else { Ok(()) };
+    let drained = if read.is_ok() { std::io::copy(&mut (&mut out).take(MAX_TRAILING + 1), &mut std::io::sink()) } else { Ok(0) };
     drop(out);
     let status = gzip.wait().map_err(broken)?;
     read?;
-    drained.map_err(broken)?;
+    if drained.map_err(broken)? > MAX_TRAILING {
+        return Err(refused("there is data after its end"));
+    }
     if !status.success() {
         return Err(refused("the compressed data is damaged"));
     }
@@ -185,6 +191,9 @@ fn make_links(seen: &Seen, into: &Path) -> Result<(), KovalError> {
             if !passed.insert(at.clone()) {
                 return Err(refused(format!("the link '{}' is part of a cycle", shown(path))));
             }
+            if passed.len() > MAX_LINK_HOPS + 1 {
+                return Err(refused(format!("the link '{}' goes through more than {MAX_LINK_HOPS} other links", shown(path))));
+            }
             at = at.with_file_name(next);
         }
         if !seen.files.contains(&at) {
@@ -254,7 +263,7 @@ fn read_tar(tar: &mut impl Read, into: &Path, limits: Limits) -> Result<(), Kova
         let kind = h[156];
         entries += 1;
         if entries > limits.entries {
-            return Err(refused(format!("it has more than {} entries", limits.entries)).with_hint("Raise the limit with --max-entries N."));
+            return Err(refused(format!("it has more than {} entries", limits.entries)).with_hint("Raise the limit with --max-entries N --force (the archive is already downloaded)."));
         }
         let shown = koval_core::text::one_line(&String::from_utf8_lossy(&name));
         let what = match kind {
@@ -265,13 +274,16 @@ fn read_tar(tar: &mut impl Read, into: &Path, limits: Limits) -> Result<(), Kova
         if let Some(what) = what {
             return Err(refused(format!("'{shown}' is {what}")));
         }
+        // Data of a directory or link would be written nowhere and counted nowhere.
+        if matches!(kind, b'2' | b'5') && size != 0 {
+            return Err(refused(format!("'{shown}' is a directory or link with data")));
+        }
         let path = safe_path(&name)?;
         let full = into.join(&path);
         let io = |e: std::io::Error| refused(format!("'{shown}' cannot be written ({e})"));
         seen.below(&path);
         if kind == b'5' {
             std::fs::create_dir_all(&full).map_err(io)?;
-            copy_data(tar, size, &mut std::io::sink())?;
             continue;
         }
         if path.as_os_str().is_empty() || name.ends_with(b"/") {
@@ -291,7 +303,7 @@ fn read_tar(tar: &mut impl Read, into: &Path, limits: Limits) -> Result<(), Kova
         }
         total = total.saturating_add(size);
         if total > limits.size_mib.saturating_mul(1 << 20) {
-            return Err(refused(format!("its files are larger than {} MiB in total", limits.size_mib)).with_hint("Raise the limit with --max-size MIB."));
+            return Err(refused(format!("its files are larger than {} MiB in total", limits.size_mib)).with_hint("Raise the limit with --max-size MIB --force (the archive is already downloaded)."));
         }
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
