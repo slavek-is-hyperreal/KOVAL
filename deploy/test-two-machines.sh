@@ -8,6 +8,8 @@
 #   deploy/test-two-machines.sh            run it; asks before the first download
 #   deploy/test-two-machines.sh --yes      without the question
 #   deploy/test-two-machines.sh --keep     leave both machines running and say how to look inside
+#   deploy/test-two-machines.sh --continue after a failure and a repair: the new checkout goes to the machines that
+#                                          are still running, and the wizard finishes what it began
 #   deploy/test-two-machines.sh --stop     switch them off
 #   deploy/test-two-machines.sh --clean    switch them off and delete their disks (the Ubuntu image stays)
 # Needs: qemu-system-x86, xorriso, ssh, KVM with nested virtualisation, 9 GB of free memory, 30 GB of disk.
@@ -33,10 +35,10 @@ say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; 
 die() { say "koval: $1" "koval: $2" >&2; exit 1; }
 step() { printf '\n== %s == %s\n' "$(date +%H:%M:%S)" "$(say "$1" "$2")"; }
 
-ASK=1 KEEP=0 DO=run
+ASK=1 KEEP=0 AGAIN=0 DO=run
 for a in "$@"; do case $a in
-    --yes) ASK=0 ;; --keep) KEEP=1 ;; --stop) DO=stop ;; --clean) DO=clean ;;
-    -h|--help) sed -n '2,22s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --yes) ASK=0 ;; --keep) KEEP=1 ;; --continue) AGAIN=1 ;; --stop) DO=stop ;; --clean) DO=clean ;;
+    -h|--help) sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option $a" "nieznana opcja $a" ;;
 esac; done
 
@@ -121,7 +123,8 @@ done
 case $(cat /sys/module/kvm_intel/parameters/nested /sys/module/kvm_amd/parameters/nested 2>/dev/null) in
     *Y*|*1*) ;; *) die "nested virtualisation is off: KOVAL builds in virtual machines of its own" "wirtualizacja zagnieżdżona jest wyłączona, a KOVAL buduje we własnych maszynach" ;;
 esac
-running server || running client && die "the machines are running already: --stop or --clean first" "maszyny już działają: najpierw --stop albo --clean"
+if [ $AGAIN = 1 ]; then running server || die "machine 1 is not running" "maszyna 1 nie działa"
+elif running server || running client; then die "the machines are running already: --stop or --clean first" "maszyny już działają: najpierw --stop albo --clean"; fi
 IMAGES=${KOVAL_VM_IMAGES:-} BINARIES=${KOVAL_VM_BINARIES:-$REPO/target/release}
 newest() { local f found=""; for f in "$IMAGES"/$1; do [ -f "$f" ] || continue; [ -n "$found" ] && [ ! "$f" -nt "$found" ] || found=$f; done; echo "$found"; }
 KERNEL=$(newest 'vmlinux*') ROOTFS=$(newest 'koval-rust-*.squashfs') ROOTFS_C=$(newest 'koval-c-*.squashfs')
@@ -132,7 +135,7 @@ SERVER_BIN=$BINARIES/koval-server; [ -x "$SERVER_BIN" ] || SERVER_BIN=$BINARIES/
 RUST=${KOVAL_VM_RUST:-$(rustup run "$RUST_VERSION" rustc --print sysroot 2>/dev/null || true)}
 "$RUST/bin/rustc" --version 2>/dev/null | grep -q "^rustc $RUST_VERSION " || die "KOVAL_VM_RUST must name Rust $RUST_VERSION" "KOVAL_VM_RUST musi wskazywać Rusta $RUST_VERSION"
 mem=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
-[ "$mem" -ge 9 ] || die "only $mem GB of memory are free, 9 are needed" "wolnej pamięci jest tylko $mem GB, potrzeba 9"
+[ "$mem" -ge 9 ] || [ $AGAIN = 1 ] || die "only $mem GB of memory are free, 9 are needed" "wolnej pamięci jest tylko $mem GB, potrzeba 9"
 mkdir -p "$D"
 disk=$(df -PBG "$D" | awk 'NR==2 { sub("G", "", $4); print $4 }')
 [ "$disk" -ge 30 ] || die "only $disk GB are free in $D, 30 are needed" "w $D jest tylko $disk GB, potrzeba 30"
@@ -144,7 +147,7 @@ if [ ! -f "$D/$IMG" ]; then
 fi
 say "Machine 1 itself downloads Docker, system packages, Firecracker and Keycloak (about 0.8 GB), all removed by --clean." \
     "Maszyna 1 sama pobierze Dockera, pakiety, Firecrackera i Keycloaka (ok. 0,8 GB); --clean usuwa to razem z nią."
-if [ $ASK = 1 ]; then
+if [ $ASK = 1 ] && [ $AGAIN = 0 ]; then
     read -r -p "$(say "Go on? [y/N] " "Zaczynamy? [t/N] ")" ok
     case $ok in y|Y|yes|t|T|tak) ;; *) die "nothing was done" "nic nie zrobiłem" ;; esac
 fi
@@ -168,9 +171,10 @@ finish() {
     exit $rc
 }
 trap finish EXIT
-wipe
 
 # ---- machine 1: the server ---------------------------------------------------------------------------------
+if [ $AGAIN = 0 ]; then
+wipe
 step "Machine 1: a clean Ubuntu starts" "Maszyna 1: startuje czyste Ubuntu"
 ssh-keygen -q -t ed25519 -N '' -C koval-vm-test -f "$D/key"
 make_vm server $SERVER_IP 01 60G
@@ -178,13 +182,16 @@ make_vm client $CLIENT_IP 02 10G
 start_vm server 01 $PORT1 7168 4 host on
 wait_vm server $PORT1
 step "Machine 1: this checkout, the images and Docker go in" "Maszyna 1: wchodzą pliki KOVAL-a, obrazy i Docker"
+fi
 git -C "$REPO" archive --format=tar --prefix=KOVAL/ HEAD > "$D/repo.tar"
 on $PORT1 'tar -xf - && mkdir -p in/images in/rust' < "$D/repo.tar"
+if [ $AGAIN = 0 ]; then
 scp -q "${SSH[@]}" -P $PORT1 "$KERNEL" "$ROOTFS" "$ROOTFS_C" tester@127.0.0.1:in/images/
 scp -q "${SSH[@]}" -P $PORT1 "$SERVER_BIN" tester@127.0.0.1:in/koval-server
 scp -q "${SSH[@]}" -P $PORT1 "$BINARIES/koval" tester@127.0.0.1:in/koval
 tar -C "$RUST" -cf - . | on $PORT1 'tar -xf - -C in/rust'
 on $PORT1 'sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1 && docker compose version'
+fi
 cat > "$D/answers" <<ANSWERS
 data_dir=/srv/koval
 keycloak=yes
@@ -206,7 +213,7 @@ on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers" 
 
 # ---- machine 2: a user's computer --------------------------------------------------------------------------
 step "Machine 2: another clean Ubuntu, with an older processor (Nehalem, no AVX)" "Maszyna 2: drugie czyste Ubuntu, ze starszym procesorem (Nehalem, bez AVX)"
-start_vm client 02 $PORT2 1536 2 Nehalem off
+running client || start_vm client 02 $PORT2 1536 2 Nehalem off
 wait_vm client $PORT2
 on $PORT2 "curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -m 5 http://$SERVER_IP:8090/auth/config" && echo
 step "Machine 2: curl ... | sh installs $PROJECT" "Maszyna 2: curl ... | sh instaluje $PROJECT"
