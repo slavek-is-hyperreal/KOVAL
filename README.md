@@ -183,7 +183,7 @@ koval job wait <job-id>
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
 | Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys; no input trust levels, signed images or consistency proofs. Deployed |
-| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one; no starting builds, no admin screens ([docs/panel.md](docs/panel.md)) |
+| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, API tokens (administrators); no starting builds ([docs/panel.md](docs/panel.md)) |
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |

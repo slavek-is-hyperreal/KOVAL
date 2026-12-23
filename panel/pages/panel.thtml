@@ -8,6 +8,7 @@
 .err      { fg: #ff7b72; wrap: word; }
 .logt     { fg: #d7dde5; }
 .ok       { fg: #7ee787; height: 1; }
+.done     { fg: #7ee787; wrap: word; }
 .run      { fg: #79c0ff; height: 1; }
 .wait     { fg: #e3b341; height: 1; }
 .bad      { fg: #ff7b72; height: 1; }
@@ -34,6 +35,8 @@ tr:hover  { background-color: #263445; }
       <text class="brand">KOVAL</text>
       <text class="dim" bind-show="screen=build" bind-state="d_title" style="margin-left: 2;"> </text>
       <text class="dim" bind-show="screen=builds" bind-state="title" style="margin-left: 2;"> </text>
+      <text class="dim" bind-show="screen=webhooks" style="margin-left: 2;">webhooks</text>
+      <text class="dim" bind-show="screen=tokens" style="margin-left: 2;">API tokens</text>
       <text class="dim" bind-show="authed=false" style="margin-left: 2;">hardware-aware builds</text>
     </box>
     <text class="dim" bind-state="who"> </text>
@@ -85,6 +88,8 @@ tr:hover  { background-color: #263445; }
   </box>
   <box bind-show="screen=builds" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="refresh"><text class="txt">Refresh</text></box>
+    <box class="btn" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
+    <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Tokens</text></box>
     <box class="btn" event-htmx="logout"><text class="txt">Log out</text></box>
   </box>
 
@@ -110,7 +115,101 @@ tr:hover  { background-color: #263445; }
   <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
     <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
-    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
     <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">Keep building</text></box>
+    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
+  </box>
+
+  <!-- ==== webhooks ==== -->
+  <box bind-show="screen=webhooks" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <box bind-show="wh_view=list" style="flex-direction: column;">
+      <text class="ok" bind-show="wh_info" bind-state="wh_info"> </text>
+      <text class="dim" bind-state="wh_note"> </text>
+      <table rows="webhooks" row-action="wh_pick" max-col="62" style="width: 78; height: 14; overflow-y: auto; margin-top: 1;">
+        <tr><th width="64">ADDRESS</th><th>ADDED</th></tr>
+      </table>
+    </box>
+    <box bind-show="wh_view=add" style="flex-direction: column;">
+      <text class="txt">Address KOVAL calls when a build of yours ends:</text>
+      <input type="text" name="Webhook address" bind-value="wh_url" placeholder="https://"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="txt" style="margin-top: 1;">Secret that signs the calls (32 characters or more):</text>
+      <input type="password" name="Webhook secret" bind-value="wh_secret" placeholder="type it and press Enter" event-htmx="wh_add"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="dim" style="margin-top: 1;">Keep your own copy: the secret is never shown again.</text>
+    </box>
+    <box bind-show="wh_view=one" style="flex-direction: column;">
+      <text class="txt">Webhook</text>
+      <text class="run" bind-state="wh_sel" style="margin-top: 1; wrap: word;"> </text>
+    </box>
+    <box bind-show="wh_view=sure" style="flex-direction: column;">
+      <text class="bad">Delete this webhook? KOVAL will stop calling it.</text>
+      <text class="run" bind-state="wh_sel" style="margin-top: 1; wrap: word;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+  <box bind-show="screen=webhooks" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="wh_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn-main" bind-show="wh_view=list" event-htmx="wh_new"><text class="txt">Add webhook</text></box>
+    <box class="btn" bind-show="wh_view=list" event-htmx="webhooks"><text class="txt">Refresh</text></box>
+    <box bind-show="wh_view=list" style="flex-direction: row; width: 11;">
+      <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Tokens</text></box>
+    </box>
+    <box class="btn-main" bind-show="wh_view=add" event-htmx="wh_add"><text class="txt">Add</text></box>
+    <box class="btn" bind-show="wh_view=add" event-htmx="wh_back"><text class="txt">Back</text></box>
+    <box class="btn-bad" bind-show="wh_view=one" event-htmx="wh_delete"><text class="txt">Delete</text></box>
+    <box class="btn" bind-show="wh_view=one" event-htmx="wh_back"><text class="txt">Back</text></box>
+    <box class="btn" bind-show="wh_view=sure" event-htmx="wh_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="wh_view=sure" event-htmx="wh_delete_yes"><text class="txt">Yes, delete it</text></box>
+  </box>
+
+  <!-- ==== API tokens (administrators) ==== -->
+  <box bind-show="screen=tokens" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <box bind-show="tk_view=list" style="flex-direction: column;">
+      <text class="done" bind-show="tk_info" bind-state="tk_info"> </text>
+      <text class="dim" bind-state="tk_note"> </text>
+      <table rows="tokens" row-action="tk_pick" max-col="40" style="width: 78; height: 13; overflow-y: auto; margin-top: 1;">
+        <tr><th width="42">NAME</th><th width="11">TYPE</th><th width="10">STATE</th><th>CREATED</th></tr>
+      </table>
+    </box>
+    <box bind-show="tk_view=create" style="flex-direction: column;">
+      <text class="txt">Name of the new token (who or what will use it):</text>
+      <input type="text" name="Token name" bind-value="tk_name" placeholder="for example ci-server, then press Enter" event-htmx="tk_create"
+             style="height: 3; width: 60; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="dim" style="margin-top: 1;">It can build and see its own builds. It is not an administrator.</text>
+    </box>
+    <box bind-show="tk_view=new" style="flex-direction: column;">
+      <box style="flex-direction: row; height: 1;">
+        <text class="ok" style="margin-right: 1;">New token</text>
+        <text class="txt" bind-state="tk_sel"> </text>
+      </box>
+      <text class="brand" bind-state="tk_new" style="margin-top: 1;"> </text>
+      <text class="wait" style="margin-top: 1;">Copy it now. It is shown only this once and cannot be retrieved.</text>
+    </box>
+    <box bind-show="tk_view=one" style="flex-direction: column;">
+      <text class="txt" bind-state="tk_sel"> </text>
+      <text class="dim" bind-state="tk_warn" style="margin-top: 1;"> </text>
+    </box>
+    <box bind-show="tk_view=sure" style="flex-direction: column;">
+      <text class="bad">Revoke it?</text>
+      <text class="txt" bind-state="tk_sel" style="margin-top: 1;"> </text>
+      <text class="wait" bind-state="tk_warn" style="margin-top: 1;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+  <box bind-show="screen=tokens" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="tk_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn-main" bind-show="tk_view=list" event-htmx="tk_new"><text class="txt">New token</text></box>
+    <box class="btn" bind-show="tk_view=list" event-htmx="tokens"><text class="txt">Refresh</text></box>
+    <box class="btn" bind-show="tk_view=list" event-htmx="tk_keycloak"><text class="txt" bind-state="tk_toggle"> </text></box>
+    <box class="btn" bind-show="tk_view=list" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
+    <box class="btn-main" bind-show="tk_view=create" event-htmx="tk_create"><text class="txt">Create</text></box>
+    <box class="btn" bind-show="tk_view=create" event-htmx="tk_back"><text class="txt">Back</text></box>
+    <box class="btn-main" bind-show="tk_view=new" event-htmx="tk_done"><text class="txt">Done, I have copied it</text></box>
+    <box class="btn-bad" bind-show="tk_can=revoke" event-htmx="tk_revoke"><text class="txt">Revoke</text></box>
+    <box class="btn-main" bind-show="tk_can=restore" event-htmx="tk_restore"><text class="txt">Restore</text></box>
+    <box class="btn" bind-show="tk_view=one" event-htmx="tk_back"><text class="txt">Back</text></box>
+    <box class="btn" bind-show="tk_view=sure" event-htmx="tk_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="tk_view=sure" event-htmx="tk_revoke_yes"><text class="txt">Yes, revoke it</text></box>
+    <box class="btn" bind-show="tk_view=denied" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
   </box>
 </box>

@@ -1,8 +1,11 @@
 //! Sessions of the panel: one OxiTerm session, one login, one screen.
 //!
 //! Rules (docs/auth-keycloak.md, "Panel"): tokens live only here, keyed by the
-//! session id, and never enter a state patch. An unknown session is logged
+//! session id, and never enter a state patch (the one exception: a token an
+//! administrator has just created is shown once). An unknown session is logged
 //! out; there is no fallback to another session.
+
+mod account;
 
 use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
@@ -61,6 +64,9 @@ struct Inner {
     jobs: Vec<JobSummary>,
     /// The build on screen; `None` is the list.
     open: Option<JobSummary>,
+    /// Counts the user's actions: a late answer must not change a screen they have left.
+    nav: u64,
+    account: account::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
 }
@@ -102,7 +108,9 @@ fn error_patch(e: &KovalError) -> Patch {
 
 /// The login screen; also clears everything the user could see before.
 fn logged_out(error: &str) -> Patch {
-    let mut p = view::builds(&[], 0);
+    let mut p = view::cleared();
+    p.extend(account::empty());
+    p.extend(view::builds(&[], 0));
     p.extend(LogTail::default().patch());
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
@@ -131,7 +139,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Mutex::new(inner), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -149,14 +157,23 @@ impl Panel {
             }));
         }
         let known = matches!(ev.action.as_str(), "use_token" | "login_token" | "open_login" | "login_stop" | "logout" | "builds" | "refresh" | "cancel" | "cancel_yes" | "cancel_no")
-            || ev.action.starts_with("open_build:");
+            || ev.action.starts_with("open_build:")
+            || account::is_action(&ev.action);
         if !known {
             return None;
         }
         let Some(s) = self.get(ev.session_id) else {
             return Some(logged_out("The panel was restarted or the login ended. Please log in again."));
         };
-        s.inner.lock().unwrap().last_event = Instant::now();
+        {
+            let mut i = s.inner.lock().unwrap();
+            i.last_event = Instant::now();
+            // no second change while one is still being answered
+            if i.account.busy && account::changes(&ev.action) {
+                return None;
+            }
+            i.nav += 1;
+        }
         let out = match ev.action.as_str() {
             "use_token" => {
                 s.inner.lock().unwrap().task = Task::default();
@@ -178,6 +195,7 @@ impl Panel {
             "cancel" => Ok(patch! { "cancel" => "sure" }),
             "cancel_no" => Ok(patch! { "cancel" => "ask" }),
             "cancel_yes" => self.cancel(&s).await,
+            a if account::is_action(a) => self.account(&s, a, &ev.state).await,
             a => self.open_build(&s, a).await,
         };
         Some(out.unwrap_or_else(|e| self.failed(&s, &e)))
@@ -278,12 +296,17 @@ impl Panel {
         #[derive(Deserialize)]
         struct Whoami {
             name: String,
+            #[serde(default)]
+            is_admin: bool,
+            #[serde(default)]
+            sub: String,
         }
         s.inner.lock().unwrap().login = login;
         let me: Whoami = self.koval.get("/whoami", Some(&self.token(s).await?)).await?;
+        s.inner.lock().unwrap().account = account::State::new(me.is_admin, me.sub);
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
-        p.extend(patch! { "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
+        p.extend(patch! { "is_admin" => me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
         Ok(p)
     }
 
@@ -295,7 +318,7 @@ impl Panel {
         if let Login::Keycloak(set, sess) = std::mem::replace(&mut i.login, Login::Out) {
             tokio::spawn(async move {
                 if let Err(e) = blocking(move || oidc::revoke_session(&oidc::http_client()?, &set, &sess)).await {
-                    eprintln!("koval-panel: {e}");
+                    log!("koval-panel: {e}");
                 }
             });
         }
@@ -342,11 +365,17 @@ impl Panel {
     }
 
     async fn show_list(self: &Arc<Self>, s: &Arc<Session>, load: bool) -> Res<Patch> {
+        let nav = s.inner.lock().unwrap().nav;
         if load {
             self.load_jobs(s).await?;
         }
+        if s.inner.lock().unwrap().nav != nav {
+            return Ok(Patch::new());
+        }
+        s.inner.lock().unwrap().account.leave();
         self.follow(s, self.clone().follow_list(s.clone()));
-        let mut p = Self::list_patch(s);
+        let mut p = view::cleared();
+        p.extend(Self::list_patch(s));
         p.extend(patch! { "screen" => "builds", "cancel" => "" });
         Ok(p)
     }
@@ -393,9 +422,15 @@ impl Panel {
         let id = action.strip_prefix("open_build:").unwrap_or("");
         let job = s.inner.lock().unwrap().jobs.iter().find(|j| !id.is_empty() && j.id == id).cloned();
         let Some(job) = job else { return Ok(Patch::new()) };
-        let mut p = LogTail::default().patch();
+        let nav = s.inner.lock().unwrap().nav;
+        s.inner.lock().unwrap().account.leave();
+        let mut p = view::cleared();
+        p.extend(LogTail::default().patch());
         p.extend(patch! { "screen" => "build", "log_note" => "Loading..." });
         p.extend(self.status_patch(s, &job).await?.0);
+        if s.inner.lock().unwrap().nav != nav {
+            return Ok(Patch::new());
+        }
         s.inner.lock().unwrap().open = Some(job.clone());
         // pushed and not returned: the log pushes of the new task must come after it
         if self.push(s, &p).await {
@@ -444,10 +479,13 @@ impl Panel {
             alive = &mut facts => { if alive { log.await; } alive }
             _ = &mut log => facts.await,
         };
-        // keeps noticing that the session is gone
-        if !alive {
-            return;
+        if alive {
+            self.clone().keep_alive(s.clone()).await;
         }
+    }
+
+    /// For a screen with nothing to follow: keeps noticing that the session is gone or unused.
+    async fn keep_alive(self: Arc<Self>, s: Arc<Session>) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             if !self.push(&s, &patch! { "authed" => true }).await {
