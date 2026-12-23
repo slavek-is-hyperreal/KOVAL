@@ -13,9 +13,21 @@
 //! replaces every NaN according to the rules of the instruction.
 
 macro_rules! soft_fma {
-    ($name:ident, $float:ty, $uint:ty, $mantissa:literal) => {
+    ($name:ident, $rc_name:ident, $core:ident, $float:ty, $uint:ty, $mantissa:literal) => {
         #[no_mangle]
         pub extern "C" fn $name(a: $float, b: $float, c: $float) -> $float {
+            $core(a, b, c, 0)
+        }
+
+        /// With embedded rounding: `ctl` bits 0-1 are MXCSR.RC (nearest even, down, up, zero),
+        /// bit 2 is DAZ, bit 3 is FTZ (tiny after rounding with an unbounded exponent).
+        #[no_mangle]
+        pub extern "C" fn $rc_name(a: $float, b: $float, c: $float, ctl: u32) -> $float {
+            $core(a, b, c, ctl)
+        }
+
+        #[inline(always)]
+        fn $core(a: $float, b: $float, c: $float, ctl: u32) -> $float {
             const WIDTH: u32 = <$uint>::BITS;
             const PRECISION: i32 = $mantissa + 1;
             const E_MAX: i32 = (1 << (WIDTH - PRECISION as u32)) - 1;
@@ -44,6 +56,26 @@ macro_rules! soft_fma {
             fn normalize(m: u128, e: i32) -> (u128, i32) {
                 let shift = if m == 0 { 0 } else { m.leading_zeros() as i32 - 2 };
                 (m.wrapping_shl(shift as u32), e - shift)
+            }
+
+            let rc = ctl & 3;
+            // DAZ: a denormal operand is a zero of its sign
+            #[inline(always)]
+            fn daz(x: $float, on: bool) -> $float {
+                let bits = x.to_bits();
+                let denormal = (bits >> $mantissa) as i32 & E_MAX == 0;
+                <$float>::from_bits(if on & denormal { bits & (1 << (WIDTH - 1)) } else { bits })
+            }
+            let (a, b, c) = (daz(a, ctl & 4 != 0), daz(b, ctl & 4 != 0), daz(c, ctl & 4 != 0));
+            // is the magnitude rounded up? `guard`: the rest against half of the last place
+            #[inline(always)]
+            fn round_up(rc: u32, negative: bool, inexact: bool, nearest: bool) -> bool {
+                match rc {
+                    0 => nearest,
+                    1 => negative & inexact,
+                    2 => !negative & inexact,
+                    _ => false,
+                }
             }
 
             let (pa, pb, pc) = (decode(a), decode(b), decode(c));
@@ -75,9 +107,13 @@ macro_rules! soft_fma {
                 small.wrapping_sub(big)
             };
             let zero = sum == 0;
-            // x - x is +0, and (-0) + (-0) is -0
+            // x - x is +0 (-0 when rounding down), and (-0) + (-0) is -0
             let negative = if zero {
-                sign_p & pc.negative
+                if rc == 1 {
+                    sign_p | pc.negative
+                } else {
+                    sign_p & pc.negative
+                }
             } else if same | big_wins {
                 sign_big
             } else {
@@ -89,6 +125,15 @@ macro_rules! soft_fma {
             let sum = sum.wrapping_shl(lz as u32);
             let e = e_big - lz + (127 + BIAS);
             let denormal = e < 1;
+            // FTZ: tiny unless rounding at full precision carries up to the smallest normal
+            let flush = (ctl & 8 != 0) & denormal & !zero && {
+                let s = 128 - PRECISION;
+                let kept = sum >> s;
+                let rest = sum & ((1u128 << s) - 1);
+                let half = 1u128 << (s - 1);
+                let nearest = (rest > half) | ((rest == half) & (kept & 1 != 0));
+                !((e == 0) & (kept == (1u128 << PRECISION) - 1) & round_up(rc, negative, rest != 0, nearest))
+            };
             let shift = 128 - PRECISION + if denormal { 1 - e } else { 0 };
             let e = if denormal { 1 } else { e };
             let below = shift > 127; // less than one bit is left
@@ -96,16 +141,21 @@ macro_rules! soft_fma {
             let kept = if below { 0 } else { sum.wrapping_shr(s) };
             let rest = sum & 1u128.wrapping_shl(s).wrapping_sub(1);
             let half = 1u128.wrapping_shl(s.wrapping_sub(1));
-            let up = if below {
+            let nearest = if below {
                 (shift == 128) & (sum > 1 << 127)
             } else {
                 (rest > half) | ((rest == half) & (kept & 1 != 0))
             };
+            // (below: all of the sum is lost, `rest` does not hold its top bit)
+            let inexact = if below { !zero } else { rest != 0 };
+            let up = round_up(rc, negative, inexact, nearest);
             // a carry out of the fraction moves into the exponent
-            let magnitude = if zero {
+            let magnitude = if zero | flush {
                 0
             } else if e >= E_MAX {
-                (E_MAX as $uint) << $mantissa
+                // infinity, or the largest finite value where the mode rounds towards zero
+                let infinity = (E_MAX as $uint) << $mantissa;
+                if round_up(rc, negative, true, true) { infinity } else { infinity - 1 }
             } else {
                 (((e - 1) as $uint) << $mantissa).wrapping_add(kept as $uint).wrapping_add(up as $uint)
             };
@@ -120,8 +170,8 @@ macro_rules! soft_fma {
     };
 }
 
-soft_fma!(swarog_fma_f32, f32, u32, 23);
-soft_fma!(swarog_fma_f64, f64, u64, 52);
+soft_fma!(swarog_fma_f32, swarog_fma_rc_f32, fma_core_f32, f32, u32, 23);
+soft_fma!(swarog_fma_f64, swarog_fma_rc_f64, fma_core_f64, f64, u64, 52);
 
 /// The model is `mul_add` of the host: libm's `fma` is exact, and so is the instruction.
 /// The comparison with the instruction itself is the test group `fp` (Intel SDE).

@@ -97,6 +97,8 @@ FUNCTIONS.update({
     "lowerW5PmovMem": {"saturation": _W5SAT},
     "lowerW5Ktest": {"flag": {"z": "false", "c": "true"}},
 })
+# stage 5B, package mem512 (lib/lower/mem512.inc)
+FUNCTIONS.update({f: {} for f in "lowerMem512Gather lowerMem512Scatter lowerMem512Ps2Ph lowerMem512Ph2Ps".split()})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
