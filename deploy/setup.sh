@@ -1,0 +1,767 @@
+#!/bin/bash
+# The installation wizard of KOVAL: from a fresh checkout to a running server with your own administrator
+# account. Run it as yourself, not with sudo; it asks for sudo only for the commands its plan marks so.
+#   deploy/setup.sh                       look, ask, show the plan, ask once, do it, check, first account
+#   deploy/setup.sh --check               only look; changes nothing
+#   deploy/setup.sh --account             only the account step, for an installation that exists
+#   deploy/setup.sh --yes --answers FILE  unattended; FILE holds key=value lines, never a password:
+#       data_dir, keycloak (yes|no), listen (ADDRESS:PORT), download (yes|no), images_dir,
+#       firecracker_dir, rust_toolchain, server_binary, cli_binary, pause_lock
+# It can be stopped at any point and run again: every step first looks whether it is done.
+# An existing installation is never overwritten; settings and database are saved before a change.
+# Language: Polish when the locale is Polish, else English.
+set -euo pipefail
+umask 022
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+cd "$REPO"
+R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only: prefix of the system files the wizard looks at
+KC_URL=${KC_URL:-http://127.0.0.1:8180}
+KC_REALM_URL=$KC_URL/realms/koval
+WAIT=${KOVAL_SETUP_WAIT:-300}
+STAMP=$(date +%Y%m%d-%H%M%S)
+STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/koval-setup
+CONFIG=${KOVAL_CONFIG:-$HOME/.config/koval/config.json}
+SESSION=${KOVAL_OIDC_SESSION:-$(dirname "$CONFIG")/oidc-session.json}
+LIBK=/usr/local/lib/koval
+FC_VERSION=v1.18.0
+FC_URL=https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-x86_64.tgz
+RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' deploy/images/build-rust-image.sh)
+KC_IMAGE=$(sed -n 's/^ *image: *//p' deploy/keycloak/compose.yaml)
+
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
+say() { if [ "$PL" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+out() { printf '%s\n' "$(say "$1" "$2")"; }
+die() { printf 'koval: %s\n' "$(say "$1" "$2")" >&2; exit 1; }
+head1() { printf '\n== %s ==\n' "$(say "$1" "$2")"; }
+
+MODE=full; YES=0; ANSWERS=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        --check) MODE=check ;;
+        --account) MODE=account ;;
+        --yes) YES=1 ;;
+        --answers) [ $# -ge 2 ] || die "--answers needs a file" "--answers wymaga pliku"; ANSWERS=$2; shift ;;
+        -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) die "unknown option $1 (see --help)" "nieznana opcja $1 (zobacz --help)" ;;
+    esac
+    shift
+done
+
+# ---- answers -----------------------------------------------------------------------------------------------
+declare -A A=()
+if [ -n "$ANSWERS" ]; then
+    [ -r "$ANSWERS" ] || die "cannot read $ANSWERS" "nie mogę odczytać $ANSWERS"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in ''|'#'*) continue ;; *=*) ;; *) die "answers: not key=value: $line" "odpowiedzi: to nie jest klucz=wartość: $line" ;; esac
+        k=${line%%=*}
+        case $k in
+            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock) A[$k]=${line#*=} ;;
+            *password*|*secret*|*token*|*haslo*) die "answers: never put a password or token in this file ($k)" "odpowiedzi: nigdy nie wpisuj tu hasła ani tokenu ($k)" ;;
+            *) die "answers: unknown key $k" "odpowiedzi: nieznany klucz $k" ;;
+        esac
+    done < "$ANSWERS"
+fi
+
+[ "$(id -u)" -ne 0 ] || [ -z "${SUDO_USER:-}" ] ||
+    die "run the wizard without sudo; it asks for sudo itself where needed" "uruchom instalator bez sudo; sam poprosi o sudo tam, gdzie trzeba"
+OPERATOR=$(id -un)
+SUDO=(sudo); [ "$YES" = 0 ] || SUDO=(sudo -n)
+[ "$(id -u)" -ne 0 ] || SUDO=()
+
+safe_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]*$ ]]; }
+have() { PATH="$PATH:$R/usr/sbin:$R/sbin" command -v "$1" >/dev/null 2>&1; }
+http_get() { curl -sf --max-time 5 "$1" 2>/dev/null; }
+koval_server_at() { http_get "$1/auth/config" | grep -q '"cli_client_id"'; }
+keycloak_up() { http_get "$KC_REALM_URL/.well-known/openid-configuration" | grep -q '"issuer"'; }
+port_busy() { ss -ltnH 2>/dev/null | awk -v p=":$1" '{ n = length($4) - length(p); if (n >= 0 && substr($4, n + 1) == p) f = 1 } END { exit !f }'; }
+server_mode() { http_get "$BASE/auth/config" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p'; }
+state_get() { [ -r "$R/etc/koval/setup.state" ] && sed -n "s/^$1=//p" "$R/etc/koval/setup.state" | head -1; }
+
+ask() {   # ask <variable> <default> <question en> <question pl> <explanation en> <explanation pl>
+    local value=""
+    printf '\n%s\n' "$(say "$5" "$6")"
+    if [ "$YES" = 1 ]; then
+        value=$2; printf '%s: %s\n' "$(say "$3" "$4")" "$value"
+    else
+        read -r -p "$(say "$3" "$4") [$2]: " value || die "stopped, nothing was changed" "przerwane, nic nie zmieniłem"
+        value=${value:-$2}
+    fi
+    printf -v "$1" '%s' "$value"
+}
+is_yes() { case ${1,,} in y|yes|t|tak) return 0 ;; *) return 1 ;; esac; }
+confirm() {   # confirm <en> <pl>: default no
+    local value
+    read -r -p "$(say "$1 [y/N] " "$2 [t/N] ")" value || return 1
+    is_yes "$value"
+}
+
+# ---- looking (changes nothing) -----------------------------------------------------------------------------
+BLOCKERS=0
+ROWS=()
+row() {   # row <OK|MISSING|NOTE|BLOCK> <item> <what to do>
+    ROWS+=("$1"$'\t'"$2"$'\t'"$3")
+    [ "$1" != BLOCK ] || BLOCKERS=$((BLOCKERS + 1))
+}
+pad() { local LC_ALL=C.UTF-8 s=$1; printf '%s%*s' "$s" $(($2 > ${#s} ? $2 - ${#s} : 0)) ''; }
+print_table() {
+    local r status item todo
+    for r in "${ROWS[@]}"; do
+        IFS=$'\t' read -r status item todo <<< "$r"
+        case $status in
+            OK) status=$(say OK OK) ;; MISSING) status=$(say missing brak) ;;
+            NOTE) status=$(say note uwaga) ;; BLOCK) status=$(say STOPS STOP) ;;
+        esac
+        printf '  %s %s %s\n' "$(pad "$status" 8)" "$(pad "$item" 30)" "$todo"
+    done
+}
+
+DATA_DEFAULT=/srv/koval
+JAIL_DATA=""
+if [ -r "$R/etc/koval/jail.conf" ]; then
+    jobs=$(sed -n 's/^JOBS_BASE=//p' "$R/etc/koval/jail.conf")
+    [ -z "$jobs" ] || JAIL_DATA=$(dirname "$jobs")
+fi
+STATUS=$(state_get status || true)
+INSTALL=new
+if [ -e "$R/etc/koval/server.env" ] || [ -e "$R/etc/systemd/system/koval.service" ] || [ -e "$R$LIBK/koval-server" ]; then
+    INSTALL=existing
+fi
+[ "$STATUS" != in-progress ] || INSTALL=resume
+
+pick() { if [ -n "${A[$1]:-}" ]; then echo "${A[$1]}"; elif [ -n "$(state_get "$1" || true)" ]; then state_get "$1"; else echo "$2"; fi; }
+DATA=${JAIL_DATA:-$(pick data_dir "${KOVAL_DATA_DIR:-$DATA_DEFAULT}")}
+saved_url=""
+[ ! -r "$CONFIG" ] || saved_url=$(sed -n 's/.*"server_url": *"\([^"]*\)".*/\1/p' "$CONFIG")
+listen_default=127.0.0.1:8090
+[ "$INSTALL" != existing ] || { case $saved_url in http://*) listen_default=${saved_url#http://}; listen_default=${listen_default%/} ;; esac; }
+LISTEN=$(pick listen "$listen_default")
+BASE=http://${LISTEN/#0.0.0.0/127.0.0.1}
+IMAGES=$LIBK/images
+
+newest() {   # newest <dir> <pattern>
+    local f found=""
+    for f in "$1"/$2; do
+        [ -f "$f" ] || continue
+        if [ -z "$found" ] || [ "$f" -nt "$found" ]; then found=$f; fi
+    done
+    echo "$found"
+}
+find_images() {
+    KERNEL=""; ROOTFS=""; ROOTFS_C=""; IMG_SRC=""
+    local d
+    for d in "${A[images_dir]:-$(state_get images_dir || true)}" "$R$IMAGES"; do
+        [ -n "$d" ] && [ -d "$d" ] || continue
+        KERNEL=$(newest "$d" 'vmlinux*'); ROOTFS=$(newest "$d" 'koval-rust-*.squashfs'); ROOTFS_C=$(newest "$d" 'koval-c-*.squashfs')
+        if [ -n "$KERNEL$ROOTFS$ROOTFS_C" ]; then IMG_SRC=$d; break; fi
+    done
+}
+images_ready() { [ -n "$KERNEL" ] && [ -n "$ROOTFS" ]; }
+images_to_copy() {
+    local f
+    for f in "$KERNEL" "$ROOTFS" "$ROOTFS_C"; do
+        [ -z "$f" ] || [ -e "$R$IMAGES/$(basename "$f")" ] || return 0
+    done
+    return 1
+}
+
+find_binaries() {
+    SERVER_BIN=${A[server_binary]:-}
+    CLI_BIN=${A[cli_binary]:-}
+    NEED_BUILD=0
+    local target=${CARGO_TARGET_DIR:-$REPO/target}
+    if [ -z "$SERVER_BIN" ]; then SERVER_BIN=$target/release/server; ! have cargo || NEED_BUILD=1; fi
+    if [ -z "$CLI_BIN" ]; then CLI_BIN=$target/release/koval; ! have cargo || NEED_BUILD=1; fi
+    # an existing installation builds only when a command line is needed and there is none
+    [ "$INSTALL" != existing ] || { [ -x "$CLI_BIN" ] && NEED_BUILD=0; } || true
+}
+find_cli() {   # the koval this person runs
+    CLI=$(command -v koval 2>/dev/null || true)
+    [ -n "$CLI" ] || { [ ! -x "$HOME/.local/bin/koval" ] || CLI=$HOME/.local/bin/koval; }
+    CLI_STATE=none
+    [ -z "$CLI" ] || { if "$CLI" login --help >/dev/null 2>&1; then CLI_STATE=ok; else CLI_STATE=old; fi; }
+}
+find_toolchain() {
+    SYSROOT_SRC=""; NEED_TOOLCHAIN=0
+    if [ -n "${A[rust_toolchain]:-}" ]; then SYSROOT_SRC=${A[rust_toolchain]}
+    elif have rustup && rustup toolchain list 2>/dev/null | grep -q "^$RUST_VERSION-"; then
+        SYSROOT_SRC=$(rustup run "$RUST_VERSION" rustc --print sysroot)
+    elif have rustc && rustc --version 2>/dev/null | grep -q "^rustc $RUST_VERSION "; then
+        SYSROOT_SRC=$(rustc --print sysroot)
+    elif have rustup; then NEED_TOOLCHAIN=1
+    fi
+}
+find_firecracker() {
+    FC_INSTALLED=0; FC_DIR=""
+    [ -x "$R$LIBK/firecracker/firecracker" ] && [ -e "$R/etc/systemd/system/koval-cgroup.service" ] && [ -n "$JAIL_DATA" ] && FC_INSTALLED=1
+    local d
+    for d in "${A[firecracker_dir]:-}" "$REPO/release-$FC_VERSION-x86_64" "$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64"; do
+        if [ -n "$d" ] && [ -f "$d/firecracker-$FC_VERSION-x86_64" ]; then FC_DIR=$d; break; fi
+    done
+}
+kc_installed() { [ -e "$R/etc/systemd/system/koval-keycloak.service" ]; }
+
+MISSING_PKGS=()
+look() {
+    ROWS=(); BLOCKERS=0; MISSING_PKGS=()
+    find_images; find_binaries; find_cli; find_toolchain; find_firecracker
+    local new=0; [ "$INSTALL" = existing ] || new=1
+    local bad=BLOCK; [ "$new" = 1 ] || bad=NOTE   # what stops a new installation is a remark on an old one
+
+    case $INSTALL in
+        new) row OK "$(say "KOVAL installation" "instalacja KOVAL-a")" "$(say "none yet: a new one" "jeszcze nie ma: zrobię nową")" ;;
+        resume) row NOTE "$(say "KOVAL installation" "instalacja KOVAL-a")" "$(say "stopped halfway: I will finish it" "przerwana w połowie: dokończę")" ;;
+        existing) row OK "$(say "KOVAL installation" "instalacja KOVAL-a")" "$(say "exists: I will not overwrite it" "już jest: nie nadpiszę jej")" ;;
+    esac
+    if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] && have systemctl; then
+        row OK "$(say system system)" "Linux x86_64, systemd"
+    else
+        row BLOCK "$(say system system)" "$(say "KOVAL needs Linux x86_64 with systemd" "KOVAL wymaga Linuksa x86_64 z systemd")"
+    fi
+    if [ -e "$R/sys/fs/cgroup/cgroup.controllers" ]; then row OK "cgroup v2" ""
+    else row $bad "cgroup v2" "$(say "boot with the unified cgroup hierarchy" "uruchom system z jednolitą hierarchią cgroup (v2)")"; fi
+    if [ -e "$R/dev/kvm" ]; then row OK "KVM (/dev/kvm)" ""
+    else row $bad "KVM (/dev/kvm)" "$(say "enable VT-x/AMD-V in the firmware, or nested virtualisation" "włącz VT-x/AMD-V w BIOS-ie albo wirtualizację zagnieżdżoną")"; fi
+
+    local at=$DATA free mem
+    while [ ! -d "$R$at" ] && [ "$at" != / ]; do at=$(dirname "$at"); done
+    free=$(df -PBG "$R$at" 2>/dev/null | awk 'NR==2 { sub("G", "", $4); print $4 }')
+    free=${free:-0}
+    local freetext; freetext="$free GB $(say "free for" "wolne dla") $DATA"
+    if [ "$free" -lt 10 ]; then row $bad "$(say disk dysk)" "$freetext: $(say "at least 10 GB is needed, 40 is comfortable" "trzeba co najmniej 10 GB, wygodnie jest przy 40")"
+    elif [ "$free" -lt 40 ]; then row NOTE "$(say disk dysk)" "$freetext: $(say "enough to start, builds fill it" "na start wystarczy, budowania go zapełnią")"
+    else row OK "$(say disk dysk)" "$freetext"; fi
+    mem=$(awk '/^MemTotal:/ { print int(($2 + 524288) / 1048576) }' "$R/proc/meminfo" 2>/dev/null || true); mem=${mem:-0}
+    if [ "$mem" -lt 6 ]; then row NOTE "$(say memory pamięć)" "$mem GB: $(say "a build VM takes 4 GB, Keycloak 1 GB" "maszyna budująca bierze 4 GB, Keycloak 1 GB")"
+    else row OK "$(say memory pamięć)" "$mem GB"; fi
+
+    local tool pkg
+    for tool in git:git bwrap:bubblewrap unsquashfs:squashfs-tools mkfs.ext4:e2fsprogs python3:python3 curl:curl cc:build-essential visudo:sudo; do
+        pkg=${tool#*:}; tool=${tool%:*}
+        have "$tool" || MISSING_PKGS+=("$pkg")
+    done
+    if [ ${#MISSING_PKGS[@]} -eq 0 ]; then row OK "$(say "system programs" "programy systemowe")" "git, bwrap, squashfs, mkfs.ext4, python3, curl, cc"
+    elif have apt-get; then row MISSING "$(say "system programs" "programy systemowe")" "$(say "I will install" "zainstaluję"): ${MISSING_PKGS[*]}"
+    else row BLOCK "$(say "system programs" "programy systemowe")" "$(say "install these with your package manager" "zainstaluj je swoim menedżerem pakietów"): ${MISSING_PKGS[*]}"; fi
+
+    if have docker && docker compose version >/dev/null 2>&1; then row OK "Docker + compose" "$(say "for Keycloak (logins)" "dla Keycloaka (logowanie)")"
+    else row MISSING "Docker + compose" "$(say "needed only with Keycloak: install Docker Engine and the compose plugin" "potrzebne tylko z Keycloakiem: zainstaluj Docker Engine i wtyczkę compose")"; fi
+
+    if [ "$new" = 1 ]; then
+        if have cargo; then row OK "$(say "Rust (cargo)" "Rust (cargo)")" "$(say "builds KOVAL from this checkout" "zbuduje KOVAL-a z tego katalogu")"
+        elif [ -x "$SERVER_BIN" ] && [ -x "$CLI_BIN" ]; then row OK "$(say "KOVAL programs" "programy KOVAL-a")" "$(say "already built" "już zbudowane")"
+        else row BLOCK "Rust (cargo)" "$(say "install Rust with rustup (https://rustup.rs), then run me again" "zainstaluj Rusta przez rustup (https://rustup.rs) i uruchom mnie ponownie")"; fi
+        if [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ]; then row OK "$(say "Rust $RUST_VERSION for builds" "Rust $RUST_VERSION do budowania")" "$LIBK/rust-$RUST_VERSION"
+        elif [ -n "$SYSROOT_SRC" ]; then row OK "$(say "Rust $RUST_VERSION for builds" "Rust $RUST_VERSION do budowania")" "$(say "I will copy it where the server can read it" "skopiuję tam, gdzie serwer może go czytać")"
+        elif [ $NEED_TOOLCHAIN = 1 ]; then row MISSING "$(say "Rust $RUST_VERSION for builds" "Rust $RUST_VERSION do budowania")" "$(say "I will download it with rustup" "pobiorę przez rustup")"
+        else row BLOCK "$(say "Rust $RUST_VERSION for builds" "Rust $RUST_VERSION do budowania")" "$(say "install rustup, or give rust_toolchain= in an answers file" "zainstaluj rustup albo podaj rust_toolchain= w pliku odpowiedzi")"; fi
+        if [ $FC_INSTALLED = 1 ]; then row OK "Firecracker" "$(say "installed" "zainstalowany")"
+        elif [ -n "$FC_DIR" ]; then row OK "Firecracker $FC_VERSION" "$FC_DIR"
+        else row MISSING "Firecracker $FC_VERSION" "$(say "I will download it from GitHub" "pobiorę z GitHuba")"; fi
+    fi
+
+    if images_ready; then
+        row OK "$(say "guest kernel and images" "jądro i obrazy maszyn")" "$IMG_SRC$([ -n "$ROOTFS_C" ] || say " (no C/C++ image)" " (brak obrazu C/C++)")"
+    elif [ "$new" = 1 ]; then
+        row MISSING "$(say "guest kernel and images" "jądro i obrazy maszyn")" "$(say "nobody publishes them: build them (docs/install.md), or builds will not work" "nikt ich nie publikuje: zbuduj je (docs/install.md), inaczej budowanie nie zadziała")"
+    else
+        row NOTE "$(say "guest kernel and images" "jądro i obrazy maszyn")" "$(say "set by the installation; not checked" "ustawione w instalacji; nie sprawdzam")"
+    fi
+
+    local port=${LISTEN##*:}
+    if koval_server_at "$BASE"; then row OK "$(say "server address" "adres serwera") $LISTEN" "$(say "KOVAL answers there" "KOVAL tam odpowiada")"
+    elif port_busy "$port"; then
+        row $bad "$(say "port" "port") $port" "$(say "taken by another program: stop it or choose another address" "zajęty przez inny program: zatrzymaj go albo wybierz inny adres")"
+    elif [ "$new" = 1 ]; then row OK "$(say "port" "port") $port" "$(say free wolny)"
+    else row NOTE "$(say "server address" "adres serwera") $LISTEN" "$(say "KOVAL does not answer: I will start it" "KOVAL nie odpowiada: uruchomię go")"; fi
+    KC_BUSY=0
+    if keycloak_up; then row OK "Keycloak $KC_URL" "$(say "answers" "odpowiada")"
+    elif kc_installed; then row NOTE "Keycloak" "$(say "installed but not answering: I will start it" "zainstalowany, ale nie odpowiada: uruchomię go")"
+    elif port_busy 8180; then KC_BUSY=1; row NOTE "$(say "port" "port") 8180" "$(say "taken: Keycloak cannot be installed (the port is fixed)" "zajęty: Keycloaka nie da się zainstalować (port jest na stałe)")"
+    else row MISSING "Keycloak" "$(say "logins with accounts; I can install it" "logowanie na konta; mogę zainstalować")"; fi
+
+    case $CLI_STATE in
+        ok) row OK "$(say "the koval command" "polecenie koval")" "$CLI" ;;
+        old) row NOTE "$(say "the koval command" "polecenie koval")" "$(say "$CLI is old (no login): I will replace it and keep a copy" "$CLI jest stare (bez logowania): zastąpię je, zachowując kopię")" ;;
+        none) row MISSING "$(say "the koval command" "polecenie koval")" "$(say "I will put it in ~/.local/bin" "wstawię je do ~/.local/bin")" ;;
+    esac
+}
+
+# ---- questions ---------------------------------------------------------------------------------------------
+data_dir_problem() {
+    local d=$1
+    safe_path "$d" || { say "a plain absolute path, without spaces" "zwykła ścieżka od /, bez spacji"; return; }
+    case $d in /|/home|/home/*|/root|/root/*|/run/user/*|/tmp|/tmp/*)
+        say "the service cannot see home directories and /tmp: choose e.g. $DATA_DEFAULT" "usługa nie widzi katalogów domowych ani /tmp: wybierz np. $DATA_DEFAULT"; return ;;
+    esac
+    # setup-host.sh makes this directory root's: only an empty one, or KOVAL's own
+    if [ -d "$R$d" ] && [ -n "$(ls -A "$R$d" 2>/dev/null)" ] && [ ! -e "$R$d/jobs" ] && [ ! -e "$R$d/jail" ] && [ ! -e "$R$d/keycloak" ]; then
+        say "this directory holds other files; the installation takes it over, so choose an empty one" "w tym katalogu są inne pliki; instalacja przejmuje go na własność, więc wybierz pusty"
+    fi
+}
+questions() {
+    head1 "A few questions" "Kilka pytań"
+    local problem default
+    if [ "$INSTALL" != existing ] && [ -z "$JAIL_DATA" ]; then
+        while :; do
+            ask DATA "$DATA" "Data directory" "Katalog na dane" \
+                "Builds, results and the database live there; put it on a large disk, outside /home." \
+                "Tu będą budowania, wyniki i baza; wybierz duży dysk, poza /home."
+            problem=$(data_dir_problem "$DATA")
+            [ -n "$problem" ] || break
+            printf '  %s\n' "$problem"
+            [ "$YES" = 0 ] || exit 1
+        done
+    else
+        [ "$INSTALL" = existing ] || safe_path "$DATA" || die "bad data directory: $DATA" "zły katalog danych: $DATA"
+    fi
+    default=$(pick keycloak yes)
+    [ "$KC_BUSY" = 0 ] || [ -n "${A[keycloak]:-}" ] || default=no
+    ask KEYCLOAK "$default" "Keycloak (yes/no)" "Keycloak (yes/no, czyli tak/nie)" \
+        "With Keycloak everyone has an account and administrators must use a second factor; without it, one secret token and no second factor." \
+        "Z Keycloakiem każdy ma swoje konto, a administrator musi mieć drugi składnik; bez niego jest jeden tajny token i żadnego drugiego składnika."
+    if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; else KEYCLOAK=no; fi
+    if [ $KEYCLOAK = yes ] && ! keycloak_up && ! kc_installed; then
+        [ "$KC_BUSY" = 0 ] || die "port 8180 is taken by another program; stop it and run me again, or answer no to Keycloak" \
+            "port 8180 zajmuje inny program; zatrzymaj go i uruchom mnie ponownie albo odpowiedz „nie” na Keycloaka"
+        have docker && docker compose version >/dev/null 2>&1 ||
+            die "Keycloak needs Docker with the compose plugin: install it, then run me again" "Keycloak wymaga Dockera z wtyczką compose: zainstaluj i uruchom mnie ponownie"
+    fi
+    while :; do
+        ask LISTEN "$LISTEN" "Server address (address:port)" "Adres serwera (adres:port)" \
+            "127.0.0.1 means this computer only; from another one use:  ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 <this computer>" \
+            "127.0.0.1 to tylko ten komputer; z innego połącz się tak:  ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 <ten komputer>"
+        BASE=http://${LISTEN/#0.0.0.0/127.0.0.1}
+        if ! [[ "$LISTEN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:([0-9]{1,5})$ ]] || [ "${LISTEN##*:}" -gt 65535 ]; then
+            out "  write it like 127.0.0.1:8090" "  napisz to tak: 127.0.0.1:8090"
+        elif [ "$INSTALL" != existing ] && ! koval_server_at "$BASE" && port_busy "${LISTEN##*:}"; then
+            out "  that port is taken by another program" "  ten port zajmuje inny program"
+        else
+            break
+        fi
+        [ "$YES" = 0 ] || exit 1
+    done
+    case $LISTEN in
+        127.*) ;;
+        *) out "  Note: KOVAL speaks plain HTTP. Over a network put a TLS proxy in front; accounts (Keycloak) work only on this computer or through ssh." \
+               "  Uwaga: KOVAL mówi zwykłym HTTP. W sieci postaw przed nim proxy z TLS; konta (Keycloak) działają tylko na tym komputerze albo przez ssh." ;;
+    esac
+    if [ "$INSTALL" != existing ] && ! images_ready; then
+        ask IMGDIR "${IMG_SRC:-none}" "Directory with the kernel and images (or none)" "Katalog z jądrem i obrazami (albo none = brak)" \
+            "Files vmlinux*, koval-rust-*.squashfs, koval-c-*.squashfs (about 0.9 GB and 0.4 GB); they are built here, not downloaded." \
+            "Pliki vmlinux*, koval-rust-*.squashfs, koval-c-*.squashfs (ok. 0,9 GB i 0,4 GB); buduje się je samemu, nie ma skąd pobrać."
+        if [ "$IMGDIR" != none ]; then A[images_dir]=$IMGDIR; find_images
+            images_ready || out "  no kernel and Rust image there; I go on without them" "  nie ma tam jądra i obrazu Rusta; idę dalej bez nich"
+        fi
+    fi
+    plan_downloads
+    if [ ${#DOWNLOADS[@]} -gt 0 ]; then
+        head1 "What has to be downloaded" "Co trzeba pobrać"
+        printf '  - %s\n' "${DOWNLOADS[@]}"
+        local ok=${A[download]:-}
+        [ -n "$ok" ] || { if [ "$YES" = 1 ]; then ok=no; else ok=no; ! confirm "Download these?" "Pobrać to?" || ok=yes; fi; }
+        is_yes "$ok" || die "without these downloads I cannot go on; nothing was changed (unattended: download=yes)" \
+            "bez tych pobrań nie pójdę dalej; nic nie zmieniłem (bez obsługi: download=yes)"
+    fi
+}
+
+# ---- the plan and its execution: one description of every step ---------------------------------------------
+PHASE=plan
+STEP_TITLE=""
+CURRENT_CMD=""
+DONE_STEPS=()
+show() {   # show <sudo|""> command...
+    local prefix=$1 a line=""; shift
+    for a in "$@"; do
+        a=${a//"$REPO/"/}
+        if [[ "$a" =~ ^[A-Za-z0-9_.,:/=+@%-]+$ ]]; then line+=" $a"; else line+=" $(printf '%q' "$a")"; fi
+    done
+    printf '%s%s' "$prefix" "$line"
+}
+fail() {   # fail <exit status>
+    printf '\n%s\n' "$(say "FAILED in step: $STEP_TITLE" "NIE UDAŁO SIĘ w kroku: $STEP_TITLE")" >&2
+    [ -z "$CURRENT_CMD" ] || printf '  %s (%s %s)\n' "$CURRENT_CMD" "$(say "exit status" "kod wyjścia")" "$1" >&2
+    if [ ${#DONE_STEPS[@]} -gt 0 ]; then
+        printf '%s\n' "$(say "Done before it:" "Zrobione wcześniej:")" >&2
+        printf '  - %s\n' "${DONE_STEPS[@]}" >&2
+    else
+        out "Nothing was finished before it." "Wcześniej nic nie zostało skończone." >&2
+    fi
+    [ -z "${BACKUP_MADE:-}" ] || out "Settings from before are saved (stamp $STAMP)." "Poprzednie ustawienia są zapisane (znacznik $STAMP)." >&2
+    out "The rest is not done. Fix what the message above says and run deploy/setup.sh again: finished steps are skipped." \
+        "Reszta nie jest zrobiona. Popraw to, o czym mówi komunikat wyżej, i uruchom deploy/setup.sh jeszcze raz: gotowe kroki pominę." >&2
+    exit 1
+}
+cmd() {
+    if [ $PHASE = plan ]; then printf '     %s\n' "$(show '' "$@")"; return; fi
+    CURRENT_CMD=$(show '' "$@")
+    "$@" || fail $?
+}
+root() {
+    local label="sudo"; [ ${#SUDO[@]} -gt 0 ] || label="(root)"
+    if [ $PHASE = plan ]; then printf '     %s\n' "$(show "$label" "$@")"; return; fi
+    CURRENT_CMD=$(show "$label" "$@")
+    "${SUDO[@]}" "$@" || fail $?
+}
+note() { [ $PHASE != plan ] || printf '     # %s\n' "$(say "$1" "$2")"; }
+
+wait_for() {   # wait_for <check function> <what en> <what pl>
+    [ $PHASE = run ] || return 0
+    local end=$((SECONDS + WAIT))
+    CURRENT_CMD=""
+    printf '     %s' "$(say "waiting for $2" "czekam: $3")"
+    until "$1"; do
+        if [ $SECONDS -ge $end ]; then
+            printf '\n'
+            out "     $2 did not answer in $WAIT s. Look at: systemctl status koval koval-keycloak (a paused container hangs rather than refuses)." \
+                "     $3 nie odpowiada od $WAIT s. Zobacz: systemctl status koval koval-keycloak (wstrzymany kontener wisi, zamiast odmawiać)." >&2
+            fail 1
+        fi
+        printf '.'; sleep 1
+    done
+    printf ' OK\n'
+}
+server_up() { koval_server_at "$BASE"; }
+
+DOWNLOADS=()
+plan_downloads() {
+    DOWNLOADS=()
+    if [ ${#MISSING_PKGS[@]} -gt 0 ]; then DOWNLOADS+=("$(say "packages ${MISSING_PKGS[*]} from your distribution (apt)" "pakiety ${MISSING_PKGS[*]} z repozytorium dystrybucji (apt)")"); fi
+    if [ $NEED_BUILD = 1 ]; then DOWNLOADS+=("$(say "Rust libraries from crates.io to build KOVAL (the build takes a few GB of disk)" "biblioteki Rusta z crates.io do zbudowania KOVAL-a (budowanie zajmie kilka GB na dysku)")"); fi
+    if [ "$INSTALL" != existing ]; then
+        if [ $NEED_TOOLCHAIN = 1 ] && [ ! -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ]; then
+            DOWNLOADS+=("$(say "Rust $RUST_VERSION from static.rust-lang.org (a few hundred MB)" "Rust $RUST_VERSION ze static.rust-lang.org (kilkaset MB)")"); fi
+        if [ $FC_INSTALLED = 0 ] && [ -z "$FC_DIR" ]; then
+            DOWNLOADS+=("Firecracker $FC_VERSION: $FC_URL $(say "(some MB; its checksum is verified before installing)" "(kilka-kilkadziesiąt MB; suma kontrolna sprawdzana przed instalacją)")"); fi
+    fi
+    if [ "$KEYCLOAK" = yes ] && ! keycloak_up && ! kc_installed; then
+        DOWNLOADS+=("$(say "the Keycloak container image from quay.io (about 475 MB)" "obraz kontenera Keycloaka z quay.io (ok. 475 MB)")"); fi
+}
+
+fetch_firecracker() {
+    local cache=$HOME/.cache/koval-setup
+    cmd mkdir -p "$cache"
+    cmd curl -fL --progress-bar -o "$cache/firecracker.tgz" "$FC_URL"
+    cmd tar -xzf "$cache/firecracker.tgz" -C "$cache"
+}
+
+# Every step: id, "is it needed?" and what it does. steps() runs them in order, for the plan and for real.
+STEPS=()
+step() {   # step <title en> <title pl> <function>
+    STEPS+=("$(say "$1" "$2")"$'\t'"$3")
+}
+s_packages() { root apt-get install -y "${MISSING_PKGS[@]}"; }
+s_toolchain() { cmd rustup toolchain install "$RUST_VERSION" --profile minimal; }
+s_build() {
+    cmd cargo build --release --locked -p server -p koval-cli
+}
+s_backup() { root "$REPO/deploy/setup-lib/root.sh" backup "$DATA" "$STAMP"; BACKUP_MADE=$([ $PHASE = run ] && echo 1 || true); }
+s_marker() { root "$REPO/deploy/setup-lib/root.sh" state in-progress "data_dir=$DATA" "keycloak=$KEYCLOAK" "listen=$LISTEN" "images_dir=$IMG_SRC"; }
+s_host() {
+    [ -n "$FC_DIR" ] || { fetch_firecracker; FC_DIR=$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64; }
+    root env "KOVAL_DATA_DIR=$DATA" "$REPO/deploy/firecracker/setup-host.sh" "$FC_DIR"
+}
+s_sysroot() {
+    local src=$SYSROOT_SRC
+    if [ -z "$src" ]; then
+        if [ $PHASE = plan ]; then src="<rustup: $RUST_VERSION>"; else src=$(rustup run "$RUST_VERSION" rustc --print sysroot) || fail $?; fi
+    fi
+    root "$REPO/deploy/setup-lib/root.sh" copy-toolchain "$src" "$LIBK/rust-$RUST_VERSION"
+}
+s_images() {
+    local files=()
+    local f; for f in "$KERNEL" "$ROOTFS" "$ROOTFS_C"; do [ -z "$f" ] || files+=("$f"); done
+    root "$REPO/deploy/setup-lib/root.sh" copy-images "$IMAGES" "${files[@]}"
+}
+server_settings() {
+    SETTINGS=("KOVAL_BIND=${LISTEN%:*}" "KOVAL_PORT=${LISTEN##*:}" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION")
+    if [ "$KEYCLOAK" = yes ]; then SETTINGS+=("KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"); else SETTINGS+=("KOVAL_AUTH_MODE=legacy"); fi
+    [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
+    [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
+    [ -z "$ROOTFS_C" ] || SETTINGS+=("KOVAL_FC_ROOTFS_C=$IMAGES/$(basename "$ROOTFS_C")")
+}
+s_settings() { server_settings; root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${SETTINGS[@]}"; }
+s_service() {
+    root env "KOVAL_DATA_DIR=$DATA" "KOVAL_IMAGES_DIR=$IMAGES" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION" \
+        "$REPO/deploy/systemd/install-service.sh" "$SERVER_BIN"
+    wait_for server_up "the KOVAL server" "serwer KOVAL"
+}
+s_keycloak() {
+    local env=("KOVAL_DATA_DIR=$DATA" "OPERATOR=$OPERATOR")
+    [ -z "${A[pause_lock]:-}" ] || env+=("KOVAL_PAUSE_LOCK=${A[pause_lock]}")
+    root docker pull "$KC_IMAGE"
+    root env "${env[@]}" "$REPO/deploy/keycloak/install.sh"
+    wait_for keycloak_up Keycloak Keycloak
+    note "switch the signing keys to P-384 now (a timer does it from then on)" "od razu klucze podpisu P-384 (potem pilnuje tego zegar)"
+    cmd env "KOVAL_DATA_DIR=$R$DATA" "KC_URL=$KC_URL" "$REPO/deploy/keycloak/rotate-keys.sh"
+}
+s_kc_start() { root systemctl start koval-keycloak.service; wait_for keycloak_up Keycloak Keycloak; }
+s_add_login() {
+    note "accounts are not switched on yet; old tokens keep working (mode both, no second factor for them)" \
+         "konta nie są jeszcze włączone; stare tokeny nadal działają (tryb both, bez drugiego składnika)"
+    root "$REPO/deploy/setup-lib/root.sh" env-set "KOVAL_AUTH_MODE=both" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"
+    root systemctl restart koval.service
+    wait_for server_up "the KOVAL server" "serwer KOVAL"
+}
+s_start() { root systemctl start koval.service; wait_for server_up "the KOVAL server" "serwer KOVAL"; }
+s_selftest() {
+    note "one small job in the build sandbox (a virtual machine that says hello)" "jedno małe zadanie w piaskownicy (maszyna wirtualna mówi hello)"
+    root "$REPO/deploy/firecracker/selftest.sh" "$R$IMAGES/$(basename "$KERNEL")" "$R$IMAGES/$(basename "$ROOTFS")"
+    if [ $PHASE = run ]; then mkdir -p "$STATE_DIR"; echo "$(basename "$KERNEL") $(basename "$ROOTFS")" > "$STATE_DIR/selftest-ok"; fi
+}
+s_cli() {
+    local to=$HOME/.local/bin/koval
+    cmd mkdir -p "$HOME/.local/bin"
+    [ ! -e "$to" ] || cmd mv -- "$to" "$to.old-$STAMP"
+    cmd install -m 0755 "$CLI_BIN" "$to"
+}
+
+build_steps() {
+    STEPS=()
+    local want_kc=0; [ "$KEYCLOAK" != yes ] || want_kc=1
+    [ ${#MISSING_PKGS[@]} -eq 0 ] || step "Install system programs" "Instalacja programów systemowych" s_packages
+    if [ "$INSTALL" != existing ]; then
+        [ $NEED_TOOLCHAIN = 0 ] || [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Download Rust $RUST_VERSION" "Pobranie Rusta $RUST_VERSION" s_toolchain
+        [ $NEED_BUILD = 0 ] || step "Build KOVAL (a few minutes)" "Zbudowanie KOVAL-a (kilka minut)" s_build
+        [ "$STATUS" = in-progress ] && [ "$(state_get listen)" = "$LISTEN" ] && [ "$(state_get keycloak)" = "$KEYCLOAK" ] ||
+            step "Note what is being installed" "Zapisanie, co instaluję" s_marker
+        [ $FC_INSTALLED = 1 ] || step "Prepare the host: Firecracker, user koval, directories" "Przygotowanie maszyny: Firecracker, użytkownik koval, katalogi" s_host
+        [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Copy Rust for builds" "Skopiowanie Rusta do budowania" s_sysroot
+        if images_ready && images_to_copy; then step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images; fi
+        if ! server_up || [ "$STATUS" != in-progress ]; then
+            step "Server settings" "Ustawienia serwera" s_settings
+            step "Install and start the server" "Instalacja i start serwera" s_service
+        fi
+    else
+        local change=0
+        if [ $want_kc = 1 ]; then
+            case $(server_mode) in both|oidc) ;; *) change=1 ;; esac
+            kc_installed || keycloak_up || change=1
+        fi
+        [ $change = 0 ] || step "Save settings and database first" "Najpierw kopia ustawień i bazy" s_backup
+        server_up || step "Start the server" "Start serwera" s_start
+        [ -x "$CLI_BIN" ] || [ $CLI_STATE = ok ] || [ $NEED_BUILD = 0 ] || step "Build the koval command" "Zbudowanie polecenia koval" s_build
+    fi
+    if [ $want_kc = 1 ]; then
+        if ! kc_installed && ! keycloak_up; then step "Install Keycloak (logins)" "Instalacja Keycloaka (logowanie)" s_keycloak
+        elif ! keycloak_up; then step "Start Keycloak" "Start Keycloaka" s_kc_start; fi
+        if [ "$INSTALL" = existing ]; then
+            case $(server_mode) in both|oidc) ;; *) step "Switch accounts on in the server" "Włączenie kont w serwerze" s_add_login ;; esac
+        fi
+    fi
+    if [ "$INSTALL" != existing ] && images_ready &&
+        [ "$(cat "$STATE_DIR/selftest-ok" 2>/dev/null || true)" != "$(basename "$KERNEL") $(basename "$ROOTFS")" ]; then
+        step "Test the build sandbox" "Próba piaskownicy budowania" s_selftest
+    fi
+    [ $CLI_STATE = ok ] || step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli
+}
+run_steps() {   # run_steps <plan|run>
+    PHASE=$1
+    local i=0 s title fn
+    for s in "${STEPS[@]}"; do
+        i=$((i + 1)); title=${s%%$'\t'*}; fn=${s#*$'\t'}
+        printf '[%d/%d] %s\n' "$i" "${#STEPS[@]}" "$title"
+        STEP_TITLE=$title; CURRENT_CMD=""
+        $fn
+        [ $PHASE = plan ] || DONE_STEPS+=("$title")
+    done
+    PHASE=run; STEP_TITLE=""; CURRENT_CMD=""
+}
+
+# ---- the first account and the person's koval --------------------------------------------------------------
+helper() { KOVAL_DATA_DIR=$R$DATA KC_URL=$KC_URL python3 -I "$REPO/deploy/setup-lib/helper.py" "$@"; }
+BACKUP_NOTE=""
+account_keycloak() {
+    head1 "The first account" "Pierwsze konto"
+    STEP_TITLE=$(say "the first account" "pierwsze konto")
+    keycloak_up || die "Keycloak does not answer at $KC_URL (is it running, or paused?)" "Keycloak pod $KC_URL nie odpowiada (działa? nie jest wstrzymany?)"
+    [ -r "$R$DATA/keycloak/keycloak.env" ] || die "cannot read $DATA/keycloak/keycloak.env: run me as the user who installed Keycloak" \
+        "nie mogę odczytać $DATA/keycloak/keycloak.env: uruchom mnie jako użytkownik, który instalował Keycloaka"
+    local state
+    state=$(helper kc-state) || fail $?
+    if [ $MODE != account ] && [[ $state =~ admins=([1-9][0-9]*)\ second_factor=yes ]]; then
+        out "An administrator with a second factor exists (${BASH_REMATCH[1]}). For another one: deploy/setup.sh --account" \
+            "Administrator z drugim składnikiem już jest (${BASH_REMATCH[1]}). Kolejnego dodasz: deploy/setup.sh --account"
+        theme; return 0
+    fi
+    if [ "$YES" = 1 ] || [ ! -t 0 ]; then
+        out "A password and a second factor need a person. Later, on a terminal:  deploy/setup.sh --account" \
+            "Hasło i drugi składnik wymagają człowieka. Później, w terminalu:  deploy/setup.sh --account"
+        ACCOUNT_LEFT=1; return 0
+    fi
+    if [ "$INSTALL" = existing ]; then
+        local file=$R$DATA/keycloak/realm-backup-$STAMP.json
+        helper kc-backup "$file" || fail $?
+        BACKUP_NOTE=$file
+        out "Login settings saved first (without users): $file" "Najpierw zapisałem ustawienia logowania (bez użytkowników): $file"
+    fi
+    theme
+    out "You need no password from any file: you make your own account now." \
+        "Nie potrzebujesz hasła z żadnego pliku: teraz zakładasz własne konto."
+    local rc=0
+    KOVAL_DATA_DIR=$R$DATA KC_URL=$KC_URL bash "$REPO/deploy/keycloak/first-account.sh" || rc=$?
+    if [ $rc != 0 ]; then
+        case $state in
+            admins=0*) out "No account was made. Run again when ready: deploy/setup.sh --account" "Konto nie powstało. Gdy zechcesz: deploy/setup.sh --account"; fail $rc ;;
+            *) out "No account changed; an administrator already exists." "Konta bez zmian; administrator już jest." ;;
+        esac
+    fi
+}
+theme() {
+    [ -f "$REPO/deploy/keycloak/theme.py" ] || return 0
+    helper kc-theme || out "Note: KOVAL's look of the login page was not set; logging in works without it." \
+        "Uwaga: nie ustawiłem wyglądu KOVAL-a na stronie logowania; logowanie działa i bez niego."
+}
+account_token() {
+    head1 "The administrator token" "Token administratora"
+    out "Without Keycloak there is no account: one secret token is the administrator, with no second factor." \
+        "Bez Keycloaka nie ma kont: administratorem jest jeden tajny token, bez drugiego składnika."
+    if [ -r "$CONFIG" ] && grep -q '"token": *"' "$CONFIG"; then out "Your koval already has a token." "Twój koval ma już token."; return 0; fi
+    local file=$DATA/db/admin_token
+    local read_it=("${SUDO[@]}" cat "$file")
+    if [ "$YES" = 0 ]; then
+        printf '     %s | python3 … config-set %s token\n' "$(show '' "${read_it[@]}")" "$CONFIG"
+        confirm "Put the server's admin token into your koval?" "Wpisać token administratora serwera do Twojego kovala?" || { ACCOUNT_LEFT=1; return 0; }
+    fi
+    # through a pipe: the token is never an argument of a program
+    if "${read_it[@]}" | python3 -I "$REPO/deploy/setup-lib/helper.py" config-set "$CONFIG" token; then
+        out "Done. The file $file can now be deleted: sudo rm $file" "Gotowe. Plik $file możesz teraz usunąć: sudo rm $file"
+    else
+        out "The token file could not be read. A temporary one: sudo -u koval env KOVAL_DB=$DATA/db/koval.db $LIBK/koval-server admin break-glass" \
+            "Nie udało się odczytać pliku z tokenem. Tymczasowy: sudo -u koval env KOVAL_DB=$DATA/db/koval.db $LIBK/koval-server admin break-glass"
+        ACCOUNT_LEFT=1
+    fi
+}
+client_setup() {   # server address and login for this person
+    head1 "Your koval" "Twój koval"
+    STEP_TITLE="koval"
+    find_cli
+    if [ $CLI_STATE != ok ]; then
+        out "There is no koval command that can log in; run deploy/setup.sh." "Nie ma polecenia koval z logowaniem; uruchom deploy/setup.sh."
+        ACCOUNT_LEFT=1; return 0
+    fi
+    CURRENT_CMD="$CLI config set-server $BASE"
+    "$CLI" config set-server "$BASE" >/dev/null || fail $?
+    out "Server address saved: $BASE" "Adres serwera zapisany: $BASE"
+    [ "$KEYCLOAK" = yes ] || return 0
+    case $(server_mode) in
+        both|oidc) ;;
+        *) out "The server does not take account logins yet. Run deploy/setup.sh (without --account) to switch them on." \
+               "Serwer nie przyjmuje jeszcze logowania na konta. Włączy je deploy/setup.sh (bez --account)."
+           ACCOUNT_LEFT=1; return 0 ;;
+    esac
+    if [ -s "$SESSION" ] && "$CLI" --json job list >/dev/null 2>&1; then
+        out "You are logged in already." "Jesteś już zalogowany(-a)."; return 0
+    fi
+    if [ "$YES" = 1 ] || [ ! -t 0 ]; then LOGIN_LEFT=1; return 0; fi
+    out "Now log in: open the address shown below. The first time an administrator sets up a second factor:
+have an authenticator app ready (Aegis, FreeOTP, Google Authenticator, 1Password...)." \
+        "Teraz zaloguj się: otwórz adres, który się zaraz pokaże. Za pierwszym razem administrator ustawia drugi
+składnik: przygotuj aplikację z kodami (Aegis, FreeOTP, Google Authenticator, 1Password...)."
+    if ! "$CLI" login; then
+        out "Not logged in. Try again with:  koval login" "Nie zalogowano. Spróbuj ponownie:  koval login"
+        LOGIN_LEFT=1
+    fi
+}
+
+finish() {
+    head1 "Done" "Gotowe"
+    local works try
+    works=$(say "KOVAL server" "serwer KOVAL")
+    [ "$KEYCLOAK" != yes ] || works+=$(say ", logins (Keycloak)" ", logowanie (Keycloak)")
+    if [ "$INSTALL" = existing ]; then works+=$(say ", builds as before" ", budowanie jak dotąd")
+    elif images_ready; then works+=$(say ", builds in the sandbox" ", budowanie w piaskownicy")
+    else
+        works+=$(say "; BUILDS DO NOT WORK YET (no kernel and images, see docs/install.md)" "; BUDOWANIE JESZCZE NIE DZIAŁA (brak jądra i obrazów, patrz docs/install.md)")
+    fi
+    if [ $ACCOUNT_LEFT = 1 ]; then try="deploy/setup.sh --account"
+    elif [ $LOGIN_LEFT = 1 ]; then try="koval login"
+    elif ! { [ "$INSTALL" = existing ] || images_ready; }; then try="koval job list"
+    elif [ -n "$CLI" ] && "$CLI" build --help >/dev/null 2>&1; then try="koval build https://github.com/lz4/lz4 --ref HEAD --output wynik"
+    else try="koval probe --save hw.json && koval plan https://github.com/lz4/lz4 --ref v1.10.0 --profile hw.json"; fi
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) [[ $CLI != "$HOME"/.local/bin/* ]] || out "(add ~/.local/bin to your PATH to type just 'koval')" "(dodaj ~/.local/bin do PATH, żeby wpisywać samo „koval”)" ;;
+    esac
+    printf '%s %s\n' "$(say "Works:        " "Działa:        ")" "$works"
+    printf '%s %s\n' "$(say "Address:      " "Adres:         ")" "$BASE"
+    printf '%s %s\n' "$(say "Try first:    " "Na początek:   ")" "$try"
+}
+
+# ---- the three ways in -------------------------------------------------------------------------------------
+trap 'printf "\n" >&2; CURRENT_CMD=${CURRENT_CMD:-}; STEP_TITLE=${STEP_TITLE:-$(say "stopped by you" "przerwane przez Ciebie")}; fail 130' INT TERM
+ACCOUNT_LEFT=0
+LOGIN_LEFT=0
+head1 "KOVAL installation" "Instalacja KOVAL-a"
+
+if [ $MODE = account ]; then
+    [ "$INSTALL" != new ] || die "no installation here; run deploy/setup.sh" "nie ma tu instalacji; uruchom deploy/setup.sh"
+    out "Only the account. Nothing is installed or restarted." "Tylko konto. Niczego nie instaluję ani nie restartuję."
+    DATA=${KOVAL_DATA_DIR:-${JAIL_DATA:-$(pick data_dir "$DATA_DEFAULT")}}
+    find_images; find_cli; find_binaries
+    KEYCLOAK=${A[keycloak]:-}
+    [ -n "$KEYCLOAK" ] || { if keycloak_up || kc_installed || [ -e "$R$DATA/keycloak/keycloak.env" ]; then KEYCLOAK=yes; else KEYCLOAK=no; fi; }
+    if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; account_keycloak; else account_token; fi
+    if [ $CLI_STATE != ok ]; then
+        STEPS=()
+        [ -x "$CLI_BIN" ] || { have cargo && step "Build the koval command (downloads Rust libraries)" "Zbudowanie polecenia koval (pobiera biblioteki Rusta)" s_build; } || true
+        step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli
+        head1 "The koval command" "Polecenie koval"
+        run_steps plan
+        if [ "$YES" = 1 ] || confirm "Do this?" "Zrobić to?"; then run_steps run; fi
+    fi
+    client_setup
+    finish
+    [ -z "$BACKUP_NOTE" ] || out "Saved before the change: $BACKUP_NOTE" "Kopia sprzed zmiany: $BACKUP_NOTE"
+    exit 0
+fi
+
+head1 "What is here" "Co tu jest"
+look
+print_table
+if [ $MODE = check ]; then
+    if [ $BLOCKERS = 0 ]; then out $'\nNothing stands in the way. Nothing was changed.' $'\nNic nie stoi na przeszkodzie. Niczego nie zmieniłem.'; exit 0; fi
+    out $'\nSolve the lines marked STOPS first. Nothing was changed.' $'\nNajpierw rozwiąż wiersze oznaczone STOP. Niczego nie zmieniłem.'; exit 1
+fi
+[ $BLOCKERS = 0 ] || die "solve the lines marked STOPS, then run me again; nothing was changed" "rozwiąż wiersze oznaczone STOP i uruchom mnie ponownie; nic nie zmieniłem"
+
+questions
+if [ "$INSTALL" != existing ] && ! images_ready; then
+    out $'\nWithout a kernel and images the server installs, but cannot build. How to make them: docs/install.md.' \
+        $'\nBez jądra i obrazów serwer się zainstaluje, ale nie będzie budować. Jak je zrobić: docs/install.md.'
+fi
+build_steps
+
+head1 "The plan" "Plan"
+if [ ${#STEPS[@]} -eq 0 ]; then
+    out "Everything is installed; only the account and your koval are checked." "Wszystko jest zainstalowane; sprawdzę tylko konto i Twojego kovala."
+else
+    out "Lines with sudo run as root. Nothing has been changed yet." "Wiersze z sudo działają jako root. Jeszcze nic nie zmieniłem."
+    run_steps plan
+fi
+if [ "$KEYCLOAK" = yes ]; then out "Then: the first administrator (you), and logging your koval in." "Potem: pierwszy administrator (Ty) i zalogowanie Twojego kovala."
+else out "Then: the administrator token for your koval." "Potem: token administratora dla Twojego kovala."; fi
+if [ "$YES" = 0 ]; then
+    confirm $'\nDo it?' $'\nZrobić to?' || { out "Nothing was changed." "Niczego nie zmieniłem."; exit 0; }
+fi
+
+if [ ${#STEPS[@]} -gt 0 ]; then
+    head1 "Doing it" "Robię"
+    if [ ${#SUDO[@]} -gt 0 ] && [ "$YES" = 1 ] && ! sudo -n true 2>/dev/null; then
+        die "unattended use needs sudo without a password; nothing was changed" "tryb bez obsługi wymaga sudo bez hasła; nic nie zmieniłem"
+    fi
+    run_steps run
+fi
+
+head1 "Check" "Sprawdzenie"
+STEP_TITLE=$(say check sprawdzenie)
+wait_for server_up "the KOVAL server" "serwer KOVAL"
+[ "$KEYCLOAK" != yes ] || wait_for keycloak_up Keycloak Keycloak
+if [ "$KEYCLOAK" = yes ]; then account_keycloak; else account_token; fi
+client_setup
+if [ "$INSTALL" != existing ]; then
+    STEP_TITLE=$(say "marking the installation complete" "oznaczenie instalacji jako skończonej"); PHASE=run
+    root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "keycloak=$KEYCLOAK" "listen=$LISTEN"
+fi
+finish
+[ -z "$BACKUP_NOTE" ] || out "Saved before the change: $BACKUP_NOTE" "Kopia sprzed zmiany: $BACKUP_NOTE"

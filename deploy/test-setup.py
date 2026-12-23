@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Test of setup.sh against made-up systems: every command that could touch a machine is a fake one in PATH
+(an unexpected use of sudo or docker fails), and the system files it looks at live under a fake root.
+  deploy/test-setup.py            (no root, no network, no Docker)"""
+import os, re, shutil, sqlite3, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+failed = 0
+REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env tar "
+        "mktemp tr cut sort touch").split()
+
+
+def check(name, ok, detail=""):
+    global failed
+    failed += not ok
+    print("%-72s %s" % (name, "PASS" if ok else "FAIL\n" + str(detail)[-3000:]))
+
+
+def write(path, text, mode=0o755):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+KOVAL = r'''#!/bin/bash
+# a fake koval
+case "$*" in
+    "login --help") exit 0 ;;
+    "build --help") [ -e "$FAKE/has_build" ] ;;
+    "config set-server "*) "$REAL_PYTHON" "$REPO/deploy/setup-lib/helper.py" config-set "$KOVAL_CONFIG" server_url <<< "$3" ;;
+    "--json job list") exit 0 ;;
+    *) echo "fake koval: $*" >&2; exit 2 ;;
+esac
+'''
+OLD_KOVAL = '#!/bin/bash\necho "error: unrecognized subcommand" >&2; exit 2\n'
+
+SUDO = r'''#!/bin/bash
+# a fake sudo: records the call, and does to the fake system what the real command would do to a real one
+[ "$1" != -n ] || shift
+[ "$1" != true ] || exit 0
+R=$KOVAL_SETUP_TEST_ROOT
+line="$*"; line=${line//"$REPO/"/}
+echo "$line" >> "$FAKE/sudo.log"
+if [ -s "$FAKE/fail" ] && grep -qF -- "$(cat "$FAKE/fail")" <<< "$line"; then echo "fake: it broke" >&2; exit 1; fi
+if [ "$1" = env ]; then shift; while [[ $1 == *=* ]]; do export "${1?}"; shift; done; fi
+unit() { mkdir -p "$R/etc/systemd/system"; : > "$R/etc/systemd/system/$1"; }
+answer_server() { sed -n 's/^KOVAL_AUTH_MODE=//p' "$R/etc/koval/server.env" | grep . > "$FAKE/server_mode" || echo legacy > "$FAKE/server_mode"; }
+case $1 in
+    */setup-lib/root.sh) exec "$@" ;;
+    apt-get) shift 3; for p in "$@"; do case $p in
+        bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
+    */setup-host.sh)
+        mkdir -p "$R/etc/koval" "$R/usr/local/lib/koval/firecracker" "$R$KOVAL_DATA_DIR/jobs" "$R$KOVAL_DATA_DIR/jail"
+        : > "$R/usr/local/lib/koval/firecracker/firecracker"; chmod +x "$R/usr/local/lib/koval/firecracker/firecracker"
+        printf 'SERVICE_USER=koval\nJOBS_BASE=%s/jobs\n' "$KOVAL_DATA_DIR" > "$R/etc/koval/jail.conf"
+        unit koval-cgroup.service ;;
+    */install-service.sh)
+        mkdir -p "$R/usr/local/lib/koval" "$R$KOVAL_DATA_DIR/db"; cp "$2" "$R/usr/local/lib/koval/koval-server"
+        echo legacy-token-0123 > "$R$KOVAL_DATA_DIR/db/admin_token"
+        unit koval.service; answer_server ;;
+    docker) [ "$2" = pull ] || { echo "fake: unexpected docker $*" >&2; exit 1; } ;;
+    */keycloak/install.sh)
+        unit koval-keycloak.service; : > "$FAKE/kc_up"
+        mkdir -p "$R$KOVAL_DATA_DIR/keycloak"; printf 'KC_BOOTSTRAP_ADMIN_USERNAME=a\nKC_BOOTSTRAP_ADMIN_PASSWORD=b\n' > "$R$KOVAL_DATA_DIR/keycloak/keycloak.env" ;;
+    systemctl) case "$2 $3" in
+        "start koval-keycloak.service") : > "$FAKE/kc_up" ;;
+        "start koval.service"|"restart koval.service") answer_server ;;
+        *) echo "fake: unexpected systemctl $*" >&2; exit 1 ;; esac ;;
+    */selftest.sh) [ -f "$2" ] && [ -f "$3" ] ;;
+    cat) cat "$R$2" ;;
+    *) echo "fake: unexpected sudo $*" >&2; exit 1 ;;
+esac
+'''
+
+FAKES = {
+    "uname": '[ "$1" = -m ] && echo x86_64 || echo Linux',
+    "df": 'printf "Filesystem 1G-blocks Used Available Capacity Mounted\\nx 500G 1G %sG 1%% /\\n" "$(cat "$FAKE/free")"',
+    "ss": 'while read -r p; do echo "LISTEN 0 128 127.0.0.1:$p 0.0.0.0:*"; done < "$FAKE/ports"',
+    "curl": r'''url=${@: -1}
+case $url in
+    */protocol/openid-connect/token) cat > /dev/null; echo '{"access_token":"t"}' ;;
+    */auth/config) [ -s "$FAKE/server_mode" ] || exit 7
+        echo "{\"schema\":1,\"mode\":\"$(cat "$FAKE/server_mode")\",\"cli_client_id\":\"koval-cli\"}" ;;
+    */.well-known/openid-configuration) [ -e "$FAKE/kc_up" ] || exit 7; echo '{"issuer":"x"}' ;;
+    *) echo "fake: unexpected curl $*" >&2; exit 7 ;;
+esac''',
+    "docker": '[ "$1 $2" = "compose version" ] || { echo "fake: unexpected docker $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1; }',
+    "systemctl": 'echo "fake: unexpected systemctl $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1',
+    "cargo": r'''echo "cargo $*" >> "$FAKE/user.log"; mkdir -p "$CARGO_TARGET_DIR/release"
+cp "$FAKE/ok" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"''',
+    "rustup": r'''case "$1 $2" in
+    "toolchain list") [ -e "$FAKE/toolchain" ] && echo "1.100.1-x86_64-unknown-linux-gnu"; true ;;
+    "toolchain install") echo "rustup $*" >> "$FAKE/user.log"; : > "$FAKE/toolchain" ;;
+    "run 1.100.1") echo "$FAKE/sysroot" ;;
+esac''',
+    "python3": r'''[ "$1 $2" != "-I -" ] || { cat > /dev/null; exit 0; }   # the script inside rotate-keys.sh
+for a in "$@"; do
+    case $a in kc-state) cat "$FAKE/kc_state"; exit ;; kc-backup|kc-theme) exit 0 ;; esac
+done
+exec REAL_PYTHON "$@"''',
+    "apt-get": "exit 1",
+}
+for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
+    FAKES[name] = "exit 0"
+
+
+class System:
+    """A made-up machine. By default: everything a new installation needs, nothing installed."""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="koval-setup-test-")
+        self.fake, self.root, self.home = (os.path.join(self.dir, n) for n in ("fake", "root", "home"))
+        bin_ = os.path.join(self.fake, "bin")
+        os.makedirs(bin_)
+        os.makedirs(self.home)
+        for name in REAL:
+            os.symlink(shutil.which(name), os.path.join(bin_, name))
+        for name, body in FAKES.items():
+            write(os.path.join(bin_, name), "#!/bin/bash\n" + body.replace("REAL_PYTHON", sys.executable) + "\n")
+        write(os.path.join(bin_, "sudo"), SUDO)
+        write(self.fake + "/ok", "#!/bin/bash\nexit 0\n")
+        write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
+        write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
+        for name, text in (("free", "200"), ("ports", ""), ("server_mode", ""), ("kc_state", "admins=0 second_factor=no"),
+                           ("toolchain", ""), ("sudo.log", ""), ("user.log", ""), ("fail", ""), ("bad", "")):
+            write(os.path.join(self.fake, name), text + "\n" if text else "", 0o644)
+        self.put("dev/kvm", "")
+        self.put("sys/fs/cgroup/cgroup.controllers", "cpu memory pids\n")
+        self.put("proc/meminfo", "MemTotal:       16000000 kB\n")
+        self.images = os.path.join(self.dir, "images")
+        for f in ("vmlinux-6.18.68-koval", "koval-rust-1.100.1-swarog-abc-trixie.squashfs", "koval-c-swarog-abc-trixie.squashfs"):
+            write(os.path.join(self.images, f), "x", 0o644)
+        fc = self.dir + "/release-v1.18.0-x86_64"
+        write(fc + "/firecracker-v1.18.0-x86_64", "")
+        self.answers = {"data_dir": "/srv/koval", "keycloak": "yes", "download": "yes", "images_dir": self.images,
+                        "firecracker_dir": fc}
+
+    def put(self, path, text):
+        write(os.path.join(self.root, path), text, 0o644)
+
+    def set(self, name, text):
+        write(os.path.join(self.fake, name), text + "\n" if text else "", 0o644)
+
+    def get(self, name, under_root=False):
+        try:
+            with open(os.path.join(self.root if under_root else self.fake, name)) as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def run(self, *args, lang="C.UTF-8", stdin=""):
+        env = {"PATH": self.fake + "/bin", "HOME": self.home, "LANG": lang, "FAKE": self.fake, "REPO": REPO,
+               "KOVAL_SETUP_TEST_ROOT": self.root, "KOVAL_SETUP_WAIT": "3", "CARGO_TARGET_DIR": self.dir + "/target",
+               "KOVAL_CONFIG": self.home + "/.config/koval/config.json", "KC_URL": "http://127.0.0.1:1"}  # nothing listens there: never a real Keycloak
+        if "--yes" in args:
+            path = self.dir + "/answers"
+            write(path, "".join("%s=%s\n" % kv for kv in self.answers.items()), 0o600)
+            args = args + ("--answers", path)
+        p = subprocess.run([shutil.which("bash"), REPO + "/deploy/setup.sh", *args], env=env, input=stdin,
+                           capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout + p.stderr
+
+    def sudo(self):
+        return self.get("sudo.log").splitlines()
+
+    def snapshot(self):
+        return sorted((os.path.relpath(os.path.join(d, f), self.dir), os.path.getsize(os.path.join(d, f)))
+                      for d, _, files in os.walk(self.dir) for f in files if not os.path.islink(os.path.join(d, f)))
+
+    def existing(self, mode="legacy", keycloak=False):
+        self.put("etc/koval/server.env", "KOVAL_PORT=8090\nKOVAL_DB=/srv/koval/db/koval.db\n# mine\nMY=1\n")
+        self.put("etc/koval/jail.conf", "JOBS_BASE=/srv/koval/jobs\n")
+        self.put("etc/systemd/system/koval.service", "[Unit]\n")
+        self.put("usr/local/lib/koval/koval-server", "the old server")
+        os.makedirs(self.root + "/srv/koval/db")
+        with sqlite3.connect(self.root + "/srv/koval/db/koval.db") as db:
+            db.execute("create table jobs (id)")
+            db.execute("insert into jobs values (7)")
+        self.set("server_mode", mode)
+        self.set("ports", "8090")
+        if keycloak:
+            self.put("etc/systemd/system/koval-keycloak.service", "")
+            self.put("srv/koval/keycloak/keycloak.env", "x=y\n")
+            self.set("kc_up", "1")
+
+
+def planned(screen):
+    """The commands with sudo of the printed plan, as the fake sudo records them."""
+    plan = screen.split("== The plan ==")[1].split("== Doing it ==")[0]
+    return [l.strip()[5:].replace("\\", "") for l in plan.splitlines() if l.strip().startswith("sudo ")]
+
+
+# ---- looking ------------------------------------------------------------------------------------------------
+s = System()
+for f in ("cargo", "rustup", "docker", "bwrap", "unsquashfs"):
+    os.remove(s.fake + "/bin/" + f)
+before = s.snapshot()
+rc, out = s.run("--check")
+check("nothing there: the table says what is missing and what stops", rc == 1 and re.search(r"STOPS +Rust \(cargo\)", out)
+      and re.search(r"missing +Docker", out) and re.search(r"missing +guest kernel", out) and "bubblewrap squashfs-tools" in out, out)
+check("--check changes nothing and never calls sudo", s.snapshot() == before and not s.sudo(), s.sudo())
+
+s = System()
+rc, out = s.run("--check")
+check("a ready machine: nothing stands in the way", rc == 0 and "Nothing stands in the way" in out and "STOPS" not in out, out)
+rc, out = s.run("--check", lang="pl_PL.UTF-8")
+check("Polish by the locale", "Co tu jest" in out and "Niczego nie zmieniłem" in out, out)
+columns = {len(re.match(r"  .{8} .{30} ", l).group(0)) for l in out.splitlines() if re.match(r"  (OK|uwaga|brak|STOP) ", l)}
+check("the Polish table is aligned", columns == {42} and "adres serwera 127.0.0.1:8090" not in out, out)
+
+s = System()
+os.remove(s.root + "/dev/kvm")
+rc, out = s.run("--yes")
+check("no KVM: says so and stops before changing anything", rc != 0 and re.search(r"STOPS +KVM", out) and not s.sudo(), out)
+
+s = System()
+s.set("ports", "8090")
+rc, out = s.run("--yes")
+check("port taken by another program", rc != 0 and re.search(r"STOPS +port 8090 +taken", out) and not s.sudo(), out)
+
+s = System()
+s.set("ports", "8180")
+rc, out = s.run("--yes")
+check("Keycloak's port taken: stops and says why", rc != 0 and "8180" in out and not s.sudo(), out)
+
+s = System()
+s.set("free", "4")
+rc, out = s.run("--yes")
+check("little disk", rc != 0 and re.search(r"STOPS +disk +4 GB", out) and not s.sudo(), out)
+
+# ---- answers ------------------------------------------------------------------------------------------------
+s = System()
+s.answers["admin_password"] = "x"
+rc, out = s.run("--yes")
+check("a password in the answers file is refused", rc != 0 and "never put a password" in out and not s.sudo(), out)
+
+s = System()
+s.answers["data_dir"] = "/home/me/koval"
+rc, out = s.run("--yes")
+check("a data directory the service cannot see is refused", rc != 0 and "home" in out and not s.sudo(), out)
+
+s = System()
+s.put("srv/koval/photos.jpg", "x")
+rc, out = s.run("--yes")
+check("a directory with other files is not taken over", rc != 0 and "other files" in out and not s.sudo(), out)
+
+s = System()
+del s.answers["download"]
+rc, out = s.run("--yes")
+check("unattended: no download without download=yes", rc != 0 and "download=yes" in out and not s.sudo(), out)
+
+# ---- a new installation -------------------------------------------------------------------------------------
+s = System()
+rc, out = s.run(stdin="\n\n\nnone\ny\nn\n")
+check("answering no at the plan changes nothing", rc == 0 and "Nothing was changed" in out and not s.sudo(), out)
+
+s = System()
+rc, out = s.run("--yes")
+check("a new installation goes through", rc == 0 and "== Done ==" in out, out)
+done = [l for l in s.sudo() if not l.startswith("cat ")]
+check("what ran as root is exactly what the plan showed (and the closing mark)",
+      planned(out) == done[:-1] and "state complete" in done[-1], "\n".join(planned(out) + ["---"] + done))
+env = s.get("etc/koval/server.env", True)
+check("accounts are on, in oidc mode, with the images found", all(x in env for x in (
+    "KOVAL_AUTH_MODE=oidc", "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval",
+    "koval-rust-1.100.1-swarog-abc-trixie.squashfs", "KOVAL_FETCH_SYSROOT=/usr/local/lib/koval/rust-1.100.1")), env)
+check("a password-less run leaves the account to --account, and says so",
+      "Try first:     deploy/setup.sh --account" in out and "status=complete" in s.get("etc/koval/setup.state", True), out)
+rc, out = s.run("--check")
+check("run again: it is an existing installation", rc == 0 and "I will not overwrite it" in out, out)
+s.set("sudo.log", "")
+s.set("kc_state", "admins=1 second_factor=yes")
+rc, out = s.run("--yes")
+check("run again: nothing is installed twice, the account is seen",
+      rc == 0 and not s.sudo() and "Everything is installed" in out and "Try first:     koval login" in out, out)
+
+# ---- stopped halfway and run again --------------------------------------------------------------------------
+for broken in ("setup-host.sh", "copy-toolchain", "copy-images", "env-set", "install-service.sh", "docker pull",
+               "keycloak/install.sh", "selftest.sh"):
+    s = System()
+    s.set("fail", broken)
+    rc, out = s.run("--yes")
+    ok = rc == 1 and "FAILED in step:" in out and "run deploy/setup.sh again" in out
+    s.set("fail", "")
+    s.set("sudo.log", "")
+    rc2, out2 = s.run("--yes")
+    ok2 = rc2 == 0 and "status=complete" in s.get("etc/koval/setup.state", True)
+    if broken not in ("setup-host.sh",):
+        ok2 = ok2 and not any("setup-host.sh" in l for l in s.sudo())
+    check("broken at %s: says where; the next run finishes" % broken, ok and ok2, out + "\n-----\n" + out2)
+
+# ---- an old installation ------------------------------------------------------------------------------------
+s = System()
+s.existing()
+write(s.home + "/.local/bin/koval", OLD_KOVAL)
+s.answers = {"keycloak": "yes", "download": "yes"}
+rc, out = s.run("--yes")
+done = s.sudo()
+check("old installation: goes through, no installer of the server runs", rc == 0 and done and not any(
+    x in l for l in done for x in ("setup-host", "install-service", "copy-", "env-set --replace", "selftest")), out)
+check("settings and database are saved before any other root command", done and "root.sh backup" in done[0], done)
+backups = [d for d in os.listdir(s.root + "/etc/koval") if d.startswith("backup-")]
+saved = s.get("etc/koval/%s/server.env" % backups[0], True) if backups else ""
+copies = [os.path.join(d, f) for d, _, fs in os.walk(s.root + "/srv/koval/backup") for f in fs]
+check("the saved copies hold what was there", "MY=1" in saved and "OIDC" not in saved and copies and
+      sqlite3.connect(copies[0]).execute("select id from jobs").fetchone() == (7,), (saved, copies))
+env = s.get("etc/koval/server.env", True)
+check("old settings stay, accounts are added in mode both", "MY=1" in env and "KOVAL_PORT=8090" in env and
+      "KOVAL_AUTH_MODE=both" in env and "KOVAL_ROOTFS" not in env, env)
+kept = [f for f in os.listdir(s.home + "/.local/bin") if f.startswith("koval.old-")]
+check("an old koval without login is replaced, and kept", kept and s.run("--check")[1].count("is old") == 0, out)
+check("the server program is not touched", s.get("usr/local/lib/koval/koval-server", True) == "the old server")
+
+s = System()
+s.existing("oidc", keycloak=True)
+write(s.home + "/.local/bin/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
+s.answers = {}
+before = s.snapshot()
+rc, out = s.run("--account", "--yes")
+check("--account on an installation: no root, nothing installed", rc == 0 and not s.sudo() and not s.get("user.log"), out)
+check("--account leaves the server's files as they were",
+      [x for x in s.snapshot() if x[0].startswith("root/")] == [x for x in before if x[0].startswith("root/")], out)
+
+s = System()
+rc, out = s.run("--account")
+check("--account without an installation says what to run", rc != 0 and "deploy/setup.sh" in out, out)
+
+s = System()
+s.answers["keycloak"] = "no"
+rc, out = s.run("--yes")
+config = open(s.home + "/.config/koval/config.json").read()
+check("without Keycloak: legacy mode, the token goes to koval through a pipe",
+      rc == 0 and "legacy-token-0123" in config and "legacy-token-0123" not in out and
+      "KOVAL_AUTH_MODE=legacy" in s.get("etc/koval/server.env", True) and not any("deploy/keycloak" in l or "docker" in l for l in s.sudo()), out)
+
+check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
+print("failed: %d" % failed)
+sys.exit(1 if failed else 0)
