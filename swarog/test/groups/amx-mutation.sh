@@ -81,7 +81,6 @@ if [ -n "${SDE:-}" ]; then
   expect_fp 178 fp "" 'tdpbf16ps|values-bf16' "BF16 takes mulps + addps from exponent sum 120"
   expect_fp 179 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "the NaN of the second operand before that of the first"
   expect_fp 180 fp "" 'mxcsr' "MXCSR is not restored"
-  expect_fp 181 fp "" 'tdpbf16ps|tdpfp16ps' "no mask of the columns beyond colsb"
   expect_fp 182 fp "" 'mix' "a float product takes any split form of the tile"
   expect_fp 183 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "no NaN order in the last two additions"
   expect_fp 184 fp "" 'tdpbf16ps' "the accumulation order of VDPBF16PS"

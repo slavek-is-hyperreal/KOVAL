@@ -675,13 +675,13 @@ Function *amxFloatKernel(Module &M, const TargetInfo &T, int Form, bool Exact) {
       Value *At = amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(N * Bytes)));
       Value *Res = OneSum ? Sums[N]
                           : amxAddF(B, B.CreateAlignedLoad(Flt, At, Align(Bytes)), amxAddF(B, Sums[N], Sums[Chunks + N]));
-      // columns beyond colsb stay zero: 0 * Inf there would be a NaN
+      // Columns beyond colsb stay zero (0 * Inf there would be a NaN): the invariant of the tiles. No instruction
+      // can see them (stores and movrow take colsb bytes), so no test can either.
       SmallVector<Constant *, 16> Index;
       for (unsigned L = 0; L < Lanes; ++L)
         Index.push_back(B.getInt32(N * Lanes + L));
       Value *Inside = B.CreateICmpULT(ConstantVector::get(Index), B.CreateVectorSplat(Lanes, Cols));
-      if (!amxMut(181))
-        Res = B.CreateSelect(Inside, Res, Zero);
+      Res = B.CreateSelect(Inside, Res, Zero);
       B.CreateAlignedStore(Res, At, Align(Bytes));
     }
   });

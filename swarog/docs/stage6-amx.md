@@ -153,7 +153,9 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise; BF16, FP16 and the new forms are not used from Rust) |
 | warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
 
-Mutations 160 to 192 (`test/groups/amx-mutation.sh`) need SDE.
+Mutations 160 to 192 (`test/groups/amx-mutation.sh`, without 169, 181, 188 and 189) need SDE. No
+mutation covers the mask of the columns beyond `colsb` in the floating-point kernels: no instruction
+can observe them.
 
 **Which NaN comes out is not proven.** The manual does not say. The kernels take operand A, then B,
 then the running sum; the even sum before the odd one; the destination before both, each quieted.

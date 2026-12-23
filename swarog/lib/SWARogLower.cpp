@@ -230,7 +230,7 @@ static cl::opt<int> OptDbgAmxMut(
              "172 split form of the other signedness reused, 173 signedness of the operands swapped, "
              "174 VNNI without the column sums (ssd), 175 VNNI without the row sum (uud), 176 the saturating "
              "vpdpbusds, 177 zero skipping looks at half a dword, 178 BF16 fast path from "
-             "exponent sum 120, 179 NaN of b before a, 180 MXCSR not restored, 181 no column mask, 182 a float "
+             "exponent sum 120, 179 NaN of b before a, 180 MXCSR not restored, 182 a float "
              "product takes any split form, 183 no NaN order in the last two additions, 184 the accumulation order "
              "of VDPBF16PS, 185 MXCSR not set, 186 the real part adds its second term, 187 "
              "the imaginary part pairs the halves as the real one, 190 ties of float to BF16 away from even, 191 "
