@@ -25,12 +25,12 @@ ix_run() { # test program, extra clang options...; 0 when the output equals the 
 declare -A IXF IXC
 IXF[vnni]="-mavx512f -mavx512bw -mavx512vl -mavx512vnni"; IXC[vnni]=-icl
 IXF[ifma]="-mavx512f -mavx512bw -mavx512vl -mavx512ifma"; IXC[ifma]=-icl
-IXF[gfni]="-mavx512f -mavx512bw -mavx512vl -mgfni -maes"; IXC[gfni]=-icl
+IXF[gfni]="-mavx512f -mavx512bw -mavx512vl -mgfni"; IXC[gfni]=-icl
 IXF[vbmi]="-mavx512f -mavx512bw -mavx512vl -mavx512vbmi -mavx512bitalg"; IXC[vbmi]=-icl
 IXF[vp2]="-mavx512f -mavx512vl -mavx512vp2intersect"; IXC[vp2]=-tgl
 IXF[int16]="-mavx2 -mavxvnniint16"; IXC[int16]=-lnl
 IXF[int8]="-mavx2 -mavxvnniint8"; IXC[int8]=-lnl
-IXF[hash]="-mavx2 -msha512 -msm3 -msm4 -maes"; IXC[hash]=-lnl
+IXF[hash]="-mavx2 -msha512 -msm3 -msm4"; IXC[hash]=-lnl
 ix_tests="vnni ifma gfni vbmi vp2 int8"; [ "$LLVM_MAJOR" -ge 17 ] && ix_tests="$ix_tests int16 hash"
 for t in $ix_tests; do
   $CLANG -O2 ${IXF[$t]} "$HERE/intext_$t.c" -o "ix.$t.oracle" && "$SDE" ${IXC[$t]} -- "./ix.$t.oracle" > "ix.$t.oracle.out" &&
@@ -38,7 +38,7 @@ for t in $ix_tests; do
 done
 ix_mut() { # number, test program, what, lines (regex of their names), how many of them must differ
   case " $ix_tests " in *" $2 "*) ;; *) return ;; esac
-  SWAROG_TARGET_CPU=core2 ix_run "$2" -mllvm "-swarog-debug-intext-mutation=$1"; local rc=$? n=0
+  SWAROG_TARGET_CPU=${IXCPU:-core2} ix_run "$2" -mllvm "-swarog-debug-${IXOPT:-intext}-mutation=$1"; local rc=$? n=0
   [ $rc = 1 ] && n=$(diff "ix.$2.oracle.out" "ix.$2.out" | grep -c -E "^> ($4) ")
   if [ "$n" = "$5" ]; then echo "detected ($1, $3): $n of $5 expected lines of intext_$2 differ"
   else echo "MUTATION NOT DETECTED ($1, $3): $n of $5 expected lines of intext_$2 differ, rc=$rc"; fail=1; fi
@@ -57,4 +57,16 @@ ix_mut 126 vbmi "top index bit" "[a-z0-9_]*perm[a-z0-9_]+" 24
 ix_mut 127 vbmi "multishift: next byte" "(mask_|const_)?multishift[0-9]+" 9
 ix_mut 127 vbmi "vpshufbitqmb: wrong byte" "(mask_)?shufbitqmb[0-9]+" 6
 ix_mut 128 vp2 "one rotation" "intersect_[dq][0-9]+" 6
+# SM4 and the constant affine form (-swarog-debug-sm4-mutation). The controls above ran on core2
+# (pshufb); the SSE2 bit planes need their own.
+if [ "$LLVM_MAJOR" -ge 17 ]; then
+  for c in x86-64; do
+    SWAROG_TARGET_CPU=$c ix_run hash && echo "control: intext_hash on $c equals the instructions (ok)" || { echo "control FAILED (intext_hash on $c)"; fail=1; }
+  done
+  SM4ALL="sm4[a-z0-9_]+|kat_sm4[a-z0-9_]+"
+  IXOPT=sm4 ix_mut 1 hash "SM4, pshufb inverse with 1/0 = 0" "$SM4ALL" 6
+  IXOPT=sm4 ix_mut 2 hash "SM4, high nibble ignored (pshufb)" "$SM4ALL" 6
+  IXOPT=sm4 ix_mut 3 gfni "constant matrix of the second quadword (pshufb)" "constant_matrices" 1
+  IXOPT=sm4 IXCPU=x86-64 ix_mut 4 hash "SM4, constant of the output map (SSE2)" "$SM4ALL" 6
+fi
 fi
