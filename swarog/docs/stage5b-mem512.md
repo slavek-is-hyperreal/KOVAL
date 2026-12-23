@@ -23,10 +23,14 @@ Code: `lib/lower/mem512.inc`; rules: `rules/mem512.automagicon` (and `avx512.fma
   scatter below the faulting one are written and none above (hardware may also complete some above). A
   signal handler does not see a partly filled destination register or mask, and the faulting instruction is
   an ordinary load or store. On a target with AVX2 the backend may use `vpgather*` for a gather instead.
-* **Embedded rounding** overrides MXCSR.RC and raises and flags no exception; MXCSR.DAZ and FTZ still apply
+* **Embedded rounding** overrides MXCSR.RC; MXCSR.DAZ and FTZ still apply
   (FTZ: a result that is tiny after rounding becomes a zero of its sign, also when it is exact). MXCSR is
   the same afterwards. NaN results follow the other FMA lowerings: the first NaN of a, b, c, quieted,
   never negated; 0 × ∞ without a NaN gives the default NaN.
+* **Exception flags** are not modelled. The hardware forms with embedded rounding raise and flag nothing;
+  so does the `asm` for a target with FMA, but the integer path compares NaN operands and computes infinite
+  cases with plain SSE operations, which can set MXCSR flags (and trap where the program unmasked an
+  exception). The tests do not compare the flags.
 * Rounding operand 4 (current direction) is unchanged: see [fixes](fixes-2026-12.md), with its documented
   limits under MXCSR.RC other than nearest and DAZ.
 * The opt-in `fma-unfused` does not apply to the forms with embedded rounding.

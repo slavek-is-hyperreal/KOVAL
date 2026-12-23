@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Koval contributors
 //
 // The FMA intrinsics that carry an AVX-512 rounding operand: llvm.x86.avx512.vfmaddsub.{ps,pd}.512
-// and llvm.x86.avx512.vfmadd.{ps.512,pd.512,f32,f64}, with operand 4 (current direction, the only one
-// the pass lowers). Clang turns the vfmadd forms into llvm.fma for that operand, but Rust and
+// and llvm.x86.avx512.vfmadd.{ps.512,pd.512,f32,f64}, with operand 4 (current direction; the embedded
+// roundings are in mem512_fmarc.c). Clang turns the vfmadd forms into llvm.fma for that operand, but Rust and
 // hand-written IR call them, so they are reached by name (asm label). Every other FMA form is in
 // fp_equiv.c; the oracle uses fixed 231 instructions for the reason given there (-DFMA_ASM_ORACLE).
 #include "equiv_common.h"

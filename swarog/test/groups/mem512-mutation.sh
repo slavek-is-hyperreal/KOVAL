@@ -40,8 +40,10 @@ m5_mutate() { # number name oracle-defines cpu description "line prefixes that m
   for pre in $6; do grep -q "^> $pre" "m$n.diff" || { echo "MUTATION NOT DETECTED ($pre)"; fail=1; miss=1; }; done
   [ $miss = 1 ] || echo "detected: $(wc -l < "m$n.diff") lines differ"
 }
-m5_mutate 180 gs "" core2 "gather and scatter ignore the mask" "g_"
-m5_mutate 181 gs "" core2 "dword indices zero extended" "g_dpd g_siv4sf s_dps"
+m5_mutate 180 gs "" core2 "gather ignores the mask" "g_"
+m5_mutate 181 gs "" core2 "gather: dword indices zero extended" "g_dpd g_siv4sf"
+m5_mutate 180 gs "-DONLY_SCATTER" core2 "scatter ignores the mask" "s_"
+m5_mutate 181 gs "-DONLY_SCATTER" core2 "scatter: dword indices zero extended" "s_dps s_siv4sf"
 m5_mutate 182 gs "" core2 "scatter from the highest element down" "s_dps s_raw_siv2di s_qpq"
 m5_mutate 183 gs "" core2 "masked gather gives zero, not the source" "g_dpd g_raw_div4si"
 m5_mutate 184 half "" core2 "masked half conversions ignore the source" "ph512m ph256m ph128m psrm"

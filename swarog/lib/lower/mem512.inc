@@ -150,7 +150,7 @@ static Value *lowerMem512Ph2Ps(Ctx &X) {
 // A target with FMA runs the instruction under that mode; else the integer helpers compute it.
 
 // NegP and NegC select among the four forms (no NaN is negated, unlike with an fneg);
-// AddSub: even elements subtract, odd ones add (NegC[0] false gives that, true the reverse).
+// AddSub (the flags differ per element): NegC[0] true is fmaddsub (even elements subtract), false fmsubadd.
 static Value *mem512FmaAsm(Ctx &X, Value *A, Value *Bv, Value *C, bool NegP, ArrayRef<bool> NegC, unsigned Rc) {
   IRBuilder<> &B = X.B;
   Type *Ty = A->getType();

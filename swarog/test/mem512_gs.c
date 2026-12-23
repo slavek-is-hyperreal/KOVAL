@@ -236,7 +236,12 @@ int main(void) {
     abort();
   tab = p + AREA + AREA / 2;
   static const int scales[4] = {1, 2, 4, 8};
-  for (unsigned k = 0; k < sizeof gathers / sizeof gathers[0]; k++)
+#ifdef ONLY_SCATTER // for the mutations: a broken gather must not end the program before the scatters
+  const unsigned gathers_run = 0;
+#else
+  const unsigned gathers_run = sizeof gathers / sizeof gathers[0];
+#endif
+  for (unsigned k = 0; k < gathers_run && k < sizeof gathers / sizeof gathers[0]; k++)
     for (int s = 0; s < 4; s++)
       for (int raw = 0; raw < 2; raw++) {
         uint64_t h = 0xCBF29CE484222325ull;
