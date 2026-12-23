@@ -174,7 +174,8 @@ pub async fn install_script_handler(
     };
     let template = include_str!("../assets/install.sh");
 
-    let git_ref = params.git_ref.unwrap_or_else(|| "main".to_string());
+    // Without ?ref=: the project's default branch, whatever its name.
+    let git_ref = params.git_ref.unwrap_or_else(|| "HEAD".to_string());
     let token = params.token.unwrap_or_default();
 
     let choice = ProbeChoice {
@@ -688,6 +689,15 @@ mod tests {
     }
 
     /// The switch is off unless the server is told otherwise.
+    #[tokio::test]
+    async fn the_installer_builds_the_default_branch_unless_a_ref_is_given() {
+        for (query, sent) in [("", "&ref=HEAD"), ("?ref=main", "&ref=main")] {
+            let (status, script) = get_install(&format!("/install/p{query}"), "localhost:8090").await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(script.contains(sent), "{query:?}: no {sent} in the script");
+        }
+    }
+
     #[tokio::test]
     async fn the_installer_does_not_ask_by_default() {
         let (status, script) = get_install("/install/p?probe=full", "localhost:8090").await;

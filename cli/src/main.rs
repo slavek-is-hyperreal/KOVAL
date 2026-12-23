@@ -2,11 +2,15 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use koval_core::error::{ErrorCode, ExitCode, KovalError};
 use koval_core::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_core::oidc::{self, OidcSettings};
+use koval_core::text::one_line;
 use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 use koval_core::{ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
+mod archive;
+mod download;
+mod interrupt;
 mod meta;
 mod mode;
 mod probecmd;
@@ -43,51 +47,19 @@ enum Commands {
     Webhook(WebhookArgs),
     /// Profile-Guided Optimization (PGO) operations
     Pgo(PgoArgs),
-    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
-    Plan {
-        /// Project git URL
-        project: String,
-        /// Git reference (branch, tag, or commit SHA)
-        #[arg(long = "ref", alias = "git-ref", default_value = "main")]
-        git_ref: String,
-        /// Hardware profile of the target machine (JSON written by koval-probe). Without it the plan is for a machine with no known CPU features
-        #[arg(long, value_name = "FILE")]
-        profile: Option<String>,
-        /// Compilation target triple. Default: the build host's; C/C++ builds take
-        /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
+    /// Build a project for a machine. Without --profile the machine is this one, measured now
+    Build {
+        #[command(flatten)]
+        request: RequestArgs,
+        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
         #[arg(long)]
-        target: Option<String>,
-        /// Build only this binary
-        #[arg(long)]
-        binary: Option<String>,
-        /// Build only this package
-        #[arg(long)]
-        package: Option<String>,
-        /// Extra CMake cache definition -DNAME=VALUE (repeatable)
-        #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
-        cmake_args: Vec<String>,
-        /// Argument of ./configure, such as --enable-avx (repeatable)
-        #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
-        configure_args: Vec<String>,
-        /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
-        #[arg(long = "make-arg", value_name = "VAR=VALUE")]
-        make_args: Vec<String>,
-        /// Fetch git submodules, or not (default: what koval.toml says)
-        #[arg(long)]
-        submodules: Option<bool>,
-        /// Return these binaries (repeatable; not with --binary)
-        #[arg(long = "bin", value_name = "NAME")]
-        binaries: Vec<String>,
-        /// Always build with SWARog ("true") or rebuild when needed ("auto")
-        #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
-        swarog: Option<String>,
-        /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
-        #[arg(long = "swarog-allow", value_name = "KEY")]
-        swarog_allow: Vec<String>,
-        /// Plan the instrumented build of PGO
-        #[arg(long)]
-        pgo_instrument: bool,
+        wait: bool,
+        /// Download the result into this directory when the build is done (implies --wait)
+        #[arg(long, value_name = "DIR")]
+        output: Option<String>,
     },
+    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
+    Plan(RequestArgs),
     /// Hardware profile of this machine (measured now), or of a saved profile file
     Probe {
         /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
@@ -146,6 +118,75 @@ enum Commands {
     Logout,
     /// Print CLI and output-contract versions
     Version,
+}
+
+/// The options that make a build request: the same for `build` and `plan`.
+#[derive(Args, Debug)]
+struct RequestArgs {
+    /// Project git URL
+    project: String,
+    /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+    #[arg(long = "ref", alias = "git-ref", default_value = "HEAD")]
+    git_ref: String,
+    /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it `build` measures this machine and `plan` assumes a machine with no known CPU features
+    #[arg(long, value_name = "FILE")]
+    profile: Option<String>,
+    /// Compilation target triple. Default: the build host's; C/C++ builds take
+    /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
+    #[arg(long)]
+    target: Option<String>,
+    /// Build only this binary
+    #[arg(long)]
+    binary: Option<String>,
+    /// Build only this package
+    #[arg(long)]
+    package: Option<String>,
+    /// Extra CMake cache definition -DNAME=VALUE (repeatable)
+    #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
+    cmake_args: Vec<String>,
+    /// Argument of ./configure, such as --enable-avx (repeatable)
+    #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
+    configure_args: Vec<String>,
+    /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
+    #[arg(long = "make-arg", value_name = "VAR=VALUE")]
+    make_args: Vec<String>,
+    /// Fetch git submodules, or not (default: what koval.toml says)
+    #[arg(long)]
+    submodules: Option<bool>,
+    /// Return these binaries (repeatable; not with --binary)
+    #[arg(long = "bin", value_name = "NAME")]
+    binaries: Vec<String>,
+    /// Always build with SWARog ("true") or rebuild when needed ("auto")
+    #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
+    swarog: Option<String>,
+    /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
+    #[arg(long = "swarog-allow", value_name = "KEY")]
+    swarog_allow: Vec<String>,
+    /// The instrumented build of PGO
+    #[arg(long)]
+    pgo_instrument: bool,
+}
+
+impl RequestArgs {
+    fn into_request(self, hardware: schema::HardwareProfile) -> schema::JobRequest {
+        schema::JobRequest {
+            hardware,
+            project: self.project,
+            git_ref: self.git_ref,
+            binary: self.binary,
+            package: self.package,
+            target: self.target,
+            pgo_phase: self.pgo_instrument.then(|| "instrument".to_string()),
+            cmake_args: (!self.cmake_args.is_empty()).then_some(self.cmake_args),
+            options: schema::BuildOptions {
+                configure_args: self.configure_args,
+                make_args: self.make_args,
+                submodules: self.submodules,
+                binaries: self.binaries,
+                swarog: swarog_request(self.swarog, self.swarog_allow),
+            },
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -215,6 +256,28 @@ enum JobSubcommands {
         /// Stream the log live (Server-Sent Events) until the job ends
         #[arg(long, short = 'f')]
         follow: bool,
+        /// Write the log bytes as the build produced them, control characters included
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Download the result of a finished job as <DIR>/<job_id>.tar.gz, checking its SHA-256
+    Download {
+        job_id: String,
+        /// Directory to write into (made if missing)
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        output: String,
+        /// Also unpack the archive into <DIR>/<job_id>/
+        #[arg(long)]
+        extract: bool,
+        /// Largest total size of the unpacked files, in MiB
+        #[arg(long, value_name = "MIB", default_value_t = archive::MAX_SIZE_MIB, requires = "extract")]
+        max_size: u64,
+        /// Largest number of files, directories and links unpacked
+        #[arg(long, value_name = "N", default_value_t = archive::MAX_ENTRIES, requires = "extract")]
+        max_entries: u64,
+        /// Replace the file and the unpacked directory if they exist
+        #[arg(long)]
+        force: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
@@ -261,8 +324,8 @@ enum PgoSubcommands {
     Instrument {
         /// Project git URL
         project: String,
-        /// Git reference (branch, tag, or commit SHA)
-        #[arg(long, default_value = "main")]
+        /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+        #[arg(long, default_value = "HEAD")]
         git_ref: String,
         /// target architecture target triple
         #[arg(long)]
@@ -388,7 +451,12 @@ fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
 
 /// Poll a job until it reaches a terminal state. Intermediate changes are
 /// emitted as events; the final state is returned as the command result.
-fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u64) -> Result<Output, KovalError> {
+/// `connect` makes a client with a token that is valid now: a wait can
+/// outlive an access token.
+fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64) -> Result<Output, KovalError> {
+    let mut api = connect()?;
+    // Whether the current client was accepted at least once.
+    let mut accepted = false;
     let start = Instant::now();
     let spinner = if r.mode.progress {
         let pb = indicatif::ProgressBar::new_spinner();
@@ -405,7 +473,15 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
     };
     loop {
         let view = match api.job_status(job) {
-            Ok(v) => v,
+            Ok(v) => {
+                accepted = true;
+                v
+            }
+            Err(e) if e.code == ErrorCode::Unauthorized && accepted => {
+                api = connect()?;
+                accepted = false;
+                continue;
+            }
             // Rate limited: back off (honouring Retry-After) and keep waiting;
             // only the deadline ends the wait.
             Err(e) if e.code == ErrorCode::RateLimited => {
@@ -446,7 +522,7 @@ fn job_wait(api: &ApiClient, r: &Renderer, job: &str, timeout: u64, interval: u6
             "failed" => {
                 finish(&spinner);
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                return Err(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}")));
+                return Err(ref_hint(KovalError::new(ErrorCode::BuildFailed, format!("job {job} failed: {msg}"))));
             }
             "cancelled" => {
                 finish(&spinner);
@@ -477,7 +553,22 @@ fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
 /// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
 /// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
 /// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
-fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, KovalError> {
+fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
+    let status = follow_log(api, r, job, raw)?;
+    final_status(job, &status)
+}
+
+/// Writes to stdout past the renderer, which would remove escape sequences.
+fn write_raw(text: &str) -> Result<(), KovalError> {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    out.write_all(text.as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot write the log: {e}")))
+}
+
+/// Streams the log until the job ends and returns its final status.
+fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<String, KovalError> {
     let silence = Duration::from_secs(60);
     let mut last: Option<String> = None;
     let mut failures = 0;
@@ -509,7 +600,11 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
             match ev.name.as_str() {
                 "log" => {
                     let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                    r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                    if raw && !r.mode.json {
+                        write_raw(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+                    } else {
+                        r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                    }
                 }
                 "gap" => {
                     let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
@@ -523,7 +618,7 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
                     let o = Output::JobEvent { job: job.to_string(), status: text("status"), position: None };
                     if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
                 }
-                "end" => return final_status(job, &text("status")),
+                "end" => return Ok(text("status")),
                 _ => {}
             }
         }
@@ -534,6 +629,88 @@ fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str) -> Result<Output, Ko
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Points at `--ref` when the server could not fetch what was asked for.
+fn ref_hint(e: KovalError) -> KovalError {
+    if e.message.contains("Failed to fetch git ref") || e.message.contains("Failed to checkout git ref") {
+        e.with_hint("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built).")
+    } else {
+        e
+    }
+}
+
+/// A job id as a path and URL segment.
+fn check_job_id(id: &str) -> Result<(), KovalError> {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        Ok(())
+    } else {
+        Err(KovalError::new(ErrorCode::UsageGeneric, format!("'{id}' is not a job id")))
+    }
+}
+
+/// `koval build`: submit (never retried), and with `--wait` or `--output`
+/// follow the job to its end.
+fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, wait: bool, output: Option<String>) -> Result<Output, KovalError> {
+    let saved = args.profile.as_deref().map(read_profile).transpose()?;
+    let api = client(config, tokens)?;
+    // A directory that cannot be made must not cost a build.
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, format!("cannot use the output directory '{dir}': {e}")))?;
+    }
+    let hardware = match saved {
+        Some(p) => p,
+        None => {
+            if !r.mode.json {
+                eprintln!("Measuring this machine (for another machine use --profile)...");
+            }
+            probecmd::measure("quick", None, r.mode.progress)?
+        }
+    };
+    let req = args.into_request(hardware);
+    let job = api
+        .submit_job(&req)
+        .map_err(|e| match e.code {
+            ErrorCode::RateLimited => e,
+            _ if e.exit().retryable() => e.with_hint("The build may have been queued: look at `koval job list` before you send it again."),
+            _ => e,
+        })?
+        .id;
+    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("the server answered with a bad job id: {}", e.message)))?;
+    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
+    if !wait && output.is_none() {
+        return Ok(submitted);
+    }
+    // Before the job id is shown: from then on Ctrl+C has an answer.
+    interrupt::watch(r.mode, interrupt::waiting(&job));
+    if r.mode.json {
+        r.emit(&submitted);
+    } else {
+        eprintln!("Build queued: job {job}");
+    }
+    follow_and_fetch(&api, config, tokens, r, &job, output).map_err(|e| match e.code {
+        ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        _ => {
+            let hint = format!("{} The job is {job}: koval job wait {job}, then koval job download {job}.", e.effective_hint());
+            e.with_hint(hint)
+        }
+    })
+}
+
+/// What `build --wait` does after the job is queued.
+fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, output: Option<String>) -> Result<Output, KovalError> {
+    // The stream is a convenience: whatever breaks it, the status tells how
+    // the job ends.
+    if let Err(e) = follow_log(api, r, job, false) {
+        if !r.mode.json {
+            eprintln!("The live log is not available ({}); waiting for the status.", one_line(&e.message));
+        }
+    }
+    let connect = || client(config, tokens);
+    let result = job_wait(&connect, r, job, u64::MAX, 4)?;
+    let Some(dir) = output else { return Ok(result) };
+    r.emit(&result);
+    download::run(r, &connect, job, &dir, None, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -562,12 +739,12 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
             .with_hint("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal."));
     }
     // Show where the user is about to authenticate before anything is sent.
-    eprintln!("Identity provider: {} (from {})", settings.issuer, resolved.source.label());
+    eprintln!("Identity provider: {} (from {})", one_line(&settings.issuer), resolved.source.label());
     let http = oidc::http_client()?;
     let auth = oidc::start_device_authorization(&http, &settings)?;
     match &auth.verification_uri_complete {
-        Some(u) => eprintln!("To sign in, open:\n  {u}\nand confirm the code {}.", auth.user_code),
-        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", auth.verification_uri, auth.user_code),
+        Some(u) => eprintln!("To sign in, open:\n  {}\nand confirm the code {}.", one_line(u), one_line(&auth.user_code)),
+        None => eprintln!("To sign in, open:\n  {}\nand enter the code {}.", one_line(&auth.verification_uri), one_line(&auth.user_code)),
     }
     eprintln!("Waiting for approval (the code expires in {} s)...", auth.expires_in);
     let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
@@ -672,13 +849,30 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     let status = api.job_status(&job_id)?;
                     Output::JobStatus { job: job_id, status }
                 }
-                JobSubcommands::Wait { job_id, timeout, interval } => job_wait(&api, r, &job_id, timeout, interval)?,
+                JobSubcommands::Wait { job_id, timeout, interval } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
+                }
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force } => {
+                    let unpack = extract.then_some(archive::Limits { size_mib: max_size, entries: max_entries });
+                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force)?
+                }
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
                 }
-                JobSubcommands::Log { job_id, follow: false } => Output::JobLog { text: api.job_log(&job_id)?, job: job_id },
-                JobSubcommands::Log { job_id, follow: true } => job_log_follow(&api, r, &job_id)?,
+                JobSubcommands::Log { job_id, follow: false, raw } => {
+                    let text = api.job_log(&job_id)?;
+                    if raw && !r.mode.json {
+                        write_raw(&text)?;
+                        return Ok(None);
+                    }
+                    Output::JobLog { text, job: job_id }
+                }
+                JobSubcommands::Log { job_id, follow: true, raw } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_log_follow(&api, r, &job_id, raw)?
+                }
             }
         }
         Commands::Webhook(w) => {
@@ -722,24 +916,15 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Plan { project, git_ref, profile, target, binary, package, cmake_args, configure_args, make_args, submodules, binaries, swarog, swarog_allow, pgo_instrument } => {
+        Commands::Plan(args) => {
+            let profile = args.profile.clone();
             let hardware = match &profile {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
             };
-            let req = schema::JobRequest {
-                hardware,
-                project,
-                git_ref,
-                binary,
-                package,
-                target,
-                pgo_phase: pgo_instrument.then(|| "instrument".to_string()),
-                cmake_args: (!cmake_args.is_empty()).then_some(cmake_args),
-                options: schema::BuildOptions { configure_args, make_args, submodules, binaries, swarog: swarog_request(swarog, swarog_allow) },
-            };
+            let req = args.into_request(hardware);
             let api = client(&config, &tokens)?;
-            let mut plan = api.plan(&req).map_err(|e| {
+            let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
                 if e.http_status == Some(404) {
                     e.with_hint("The server has no plan endpoint; it is older than this CLI.")
                 } else {
@@ -747,10 +932,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             })?;
             if profile.is_none() {
-                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ".to_string());
+                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
             }
             Output::Plan(Box::new(plan))
         }
+        Commands::Build { request, wait, output } => build(&config, &tokens, r, request, wait, output)?,
         Commands::Probe { level, read, cache, save } => {
             let profile = match read {
                 Some(path) => read_profile(&path)?,
@@ -803,12 +989,35 @@ fn main() {
 
     let mode = Mode::resolve(cli.json, cli.color, &env, stdout_tty, stderr_tty);
     let renderer = Renderer { mode };
-    match run(cli, &renderer) {
+    let result = run(cli, &renderer);
+    // If Ctrl+C is being answered, its document is the only one.
+    let _last = interrupt::hold();
+    match result {
         Ok(Some(out)) => renderer.emit(&out),
         Ok(None) => {}
         Err(e) => {
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_takes_exactly_the_options_of_plan_plus_wait_and_output() {
+        let ids = |name: &str| {
+            let root = Cli::command();
+            let c = root.find_subcommand(name).unwrap();
+            let mut v: Vec<String> = c.get_arguments().map(|a| a.get_id().to_string()).collect();
+            v.sort();
+            v
+        };
+        let mut want = ids("plan");
+        want.extend(["output".to_string(), "wait".to_string()]);
+        want.sort();
+        assert_eq!(ids("build"), want);
     }
 }

@@ -15,14 +15,16 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("token_deleted", "token delete", &["id"]),
     ("token_restored", "token restore", &["id"]),
     ("jobs", "job list", &["count", "jobs"]),
-    ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "artifact_sha256"]),
-    ("status", "job wait, job log --follow (NDJSON event)", &["job", "status", "position"]),
-    ("result", "job wait (final NDJSON line)", &["job", "status", "queued_at", "finished_at", "error_msg", "artifact_sha256"]),
+    ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "artifact_sha256", "build_metadata"]),
+    ("status", "build --wait, job wait, job log --follow (NDJSON event)", &["job", "status", "position"]),
+    ("result", "job wait (final NDJSON line), build --wait", &["job", "status", "queued_at", "finished_at", "error_msg", "artifact_sha256", "build_metadata"]),
+    ("build_submitted", "build (with --wait the first NDJSON line)", &["job", "project", "git_ref"]),
+    ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "verify_command"]),
     ("job_cancel", "job cancel", &["job", "status"]),
     ("job_log", "job log", &["job", "lines"]),
-    ("log", "job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),
-    ("gap", "job log --follow (NDJSON event: lines the client missed)", &["job", "from", "to"]),
-    ("reset", "job log --follow (NDJSON event: discard the lines so far, the full log follows)", &["job", "reason"]),
+    ("log", "build --wait, job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),
+    ("gap", "build --wait, job log --follow (NDJSON event: lines the client missed)", &["job", "from", "to"]),
+    ("reset", "build --wait, job log --follow (NDJSON event: discard the lines so far, the full log follows)", &["job", "reason"]),
     ("log_end", "job log --follow (final NDJSON line, job done)", &["job", "status"]),
     ("webhook_created", "webhook create", &["webhook"]),
     ("webhooks", "webhook list", &["count", "webhooks"]),
@@ -155,7 +157,7 @@ mod tests {
         let v = schema(&root, Section::All, None).unwrap().to_json();
         assert_eq!(v["schema"], 1);
         let names: Vec<&str> = v["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-        for n in ["config", "token", "job", "webhook", "pgo", "schema", "explain", "plan", "login", "logout"] {
+        for n in ["build", "config", "token", "job", "webhook", "pgo", "schema", "explain", "plan", "login", "logout"] {
             assert!(names.contains(&n), "missing {n}");
         }
         let plan = v["commands"].as_array().unwrap().iter().find(|c| c["name"] == "plan").unwrap();

@@ -16,6 +16,8 @@ anstream = "0.6"
 anstyle = "1"
 indicatif = "0.17"
 koval-core = { path = "../core" }
+libc = "0.2"
+sha2 = "0.10"
 probe = { path = "../probe" }
 schema = { path = "../schema" }
 

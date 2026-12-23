@@ -532,3 +532,35 @@ fn probe_shows_a_saved_profile() {
     assert_eq!(koval(&["probe", "--level", "max"], &[]).status.code(), Some(2));
     std::fs::remove_file(path).ok();
 }
+
+// ---- text from builds and users ----
+
+#[test]
+fn control_characters_of_a_build_or_of_another_user_do_not_reach_the_terminal() {
+    const HOSTILE: &str = "\u{202e}\u{200b}\u{1b}]0;title\u{7}\u{1b}[2J\u{9b}31m\r";
+    let clean = |o: &Output| {
+        let all = [o.stdout.as_slice(), o.stderr.as_slice()].concat();
+        let text = String::from_utf8(all).unwrap();
+        assert!(!text.chars().any(|c| (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{200b}' | '\u{202e}')), "{text:?}");
+        assert!(text.contains("title"), "{text:?}");
+    };
+    let body = |v: serde_json::Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+    let msg = format!("{HOSTILE}\nsecond line");
+    // stored log, job list, job status, error body
+    let (srv, _) = sse_server(vec![("200 OK", "text/plain", Box::leak(msg.clone().into_boxed_str()))]);
+    clean(&koval(&["job", "log", "j1"], &env_for(&srv)));
+    let raw = koval(&["job", "log", "j1", "--raw"], &env_for(&srv));
+    assert_eq!(raw.stdout, msg.as_bytes());
+    let jobs = body(serde_json::json!([{"id":"j1","project":HOSTILE,"git_ref":HOSTILE,"status":"done","queued_at":"t","started_at":null,"finished_at":null}]));
+    let (srv, _) = scripted_server(vec![("200 OK", "", jobs)]);
+    clean(&koval(&["job", "list", "--color", "never"], &env_for(&srv)));
+    let status = body(serde_json::json!({"status":"failed","queued_at":"t","started_at":null,"finished_at":null,"error_msg":msg,"position":null,"job_type":"standard"}));
+    let (srv, _) = scripted_server(vec![("200 OK", "", status)]);
+    let o = koval(&["job", "status", "j1"], &env_for(&srv));
+    clean(&o);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\nsecond line"));
+    clean(&koval(&["job", "wait", "j1"], &env_for(&srv)));
+    let error = body(serde_json::json!({"schema":1,"code":"KV-U0004","message":HOSTILE}));
+    let (srv, _) = scripted_server(vec![("400 Bad Request", "", error)]);
+    clean(&koval(&["job", "status", "j1"], &env_for(&srv)));
+}

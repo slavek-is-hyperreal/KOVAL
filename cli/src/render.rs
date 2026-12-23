@@ -5,6 +5,7 @@
 use crate::mode::Mode;
 use anstyle::{AnsiColor, Style};
 use koval_core::error::{ErrorCode, KovalError};
+use koval_core::text::{one_line, plain};
 use koval_core::{JobStatusView, SCHEMA_VERSION};
 use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenResponse, WebhookRecord};
 use serde_json::{json, Value};
@@ -23,6 +24,8 @@ pub enum Output {
     JobEvent { job: String, status: String, position: Option<usize> },
     JobResult { job: String, status: JobStatusView },
     JobCancel { job: String, status: String },
+    BuildSubmitted { job: String, project: String, git_ref: String },
+    Downloaded(crate::download::Downloaded),
     JobLog { job: String, text: String },
     LogLines { job: String, seq: u64, first: u64, lines: Vec<String> },
     LogGap { job: String, from: u64, to: u64 },
@@ -93,15 +96,9 @@ fn status_json(job: &str, s: &JobStatusView) -> Value {
     v
 }
 
-/// Text from the project (flags, names, messages) without control characters,
-/// so that it cannot drive the terminal.
-pub(crate) fn printable(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
-}
-
 fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     let mut out = String::new();
-    let mut line = |label: &str, value: String| out.push_str(&format!("{label:<12}{}\n", printable(&value)));
+    let mut line = |label: &str, value: String| out.push_str(&format!("{label:<12}{}\n", one_line(&value)));
     line("Project:", format!("{} @ {}", plan.project, plan.git_ref));
     line("Commit:", plan.commit.clone());
     for s in &plan.submodules {
@@ -145,10 +142,10 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
         out.push_str("  none\n");
     }
     for f in &plan.flags {
-        out.push_str(&format!("  {:<15}{}\n                 {}\n", f.kind, printable(&f.value), p.dim(&printable(&f.source))));
+        out.push_str(&format!("  {:<15}{}\n                 {}\n", f.kind, one_line(&f.value), p.dim(&one_line(&f.source))));
     }
     for w in &plan.warnings {
-        out.push_str(&format!("{} {}\n", p.yellow("warning:"), printable(w)));
+        out.push_str(&format!("{} {}\n", p.yellow("warning:"), one_line(w)));
     }
     out
 }
@@ -168,6 +165,8 @@ impl Output {
             Output::JobEvent { .. } => "status",
             Output::JobResult { .. } => "result",
             Output::JobCancel { .. } => "job_cancel",
+            Output::BuildSubmitted { .. } => "build_submitted",
+            Output::Downloaded(_) => "downloaded",
             Output::JobLog { .. } => "job_log",
             Output::LogLines { .. } => "log",
             Output::LogGap { .. } => "gap",
@@ -202,6 +201,8 @@ impl Output {
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
             Output::JobCancel { job, status } => json!({ "job": job, "status": status }),
+            Output::BuildSubmitted { job, project, git_ref } => json!({ "job": job, "project": project, "git_ref": git_ref }),
+            Output::Downloaded(d) => serde_json::to_value(d).unwrap_or_else(|_| json!({})),
             Output::JobLog { job, text } => json!({ "job": job, "lines": text.lines().collect::<Vec<_>>() }),
             Output::LogLines { job, seq, first, lines } => json!({ "job": job, "seq": seq, "first": first, "lines": lines }),
             Output::LogGap { job, from, to } => json!({ "job": job, "from": from, "to": to }),
@@ -232,16 +233,17 @@ impl Output {
 
     pub fn to_human(&self, p: Painter) -> String {
         match self {
-            Output::ConfigSaved { key, value } if *key == "server_url" => format!("Server URL successfully saved: {value}\n"),
-            Output::ConfigSaved { key, value } if *key == "oidc_issuer" => format!("OIDC issuer successfully saved: {value}\n"),
+            Output::ConfigSaved { key, value } if *key == "server_url" => format!("Server URL successfully saved: {}\n", one_line(value)),
+            Output::ConfigSaved { key, value } if *key == "oidc_issuer" => format!("OIDC issuer successfully saved: {}\n", one_line(value)),
             Output::ConfigSaved { .. } => "Bearer token successfully saved.\n".to_string(),
             Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => format!(
-                "Config file: {path}\nServer URL:  {}\nToken:       {}\nOIDC issuer: {}\n",
-                server_url.as_deref().unwrap_or("<not set>"),
+                "Config file: {}\nServer URL:  {}\nToken:       {}\nOIDC issuer: {}\n",
+                one_line(path),
+                one_line(server_url.as_deref().unwrap_or("<not set>")),
                 if *token_set { "********" } else { "<not set>" },
                 match (oidc_issuer, oidc_issuer_source) {
-                    (Some(i), Some(s)) => format!("{i} ({s})"),
-                    (Some(i), None) => i.clone(),
+                    (Some(i), Some(s)) => format!("{} ({s})", one_line(i)),
+                    (Some(i), None) => one_line(i),
                     _ => "<not set; discovered from the server on login>".to_string(),
                 }
             ),
@@ -250,9 +252,9 @@ impl Output {
                 format!(
                     "{bar}\n  {}\n  Name:      {}\n  ID:        {}\n  Token:     {}\n{bar}\n  {}\n  be shown again and cannot be retrieved!\n{bar}\n",
                     p.green("TOKEN CREATED SUCCESSFULLY"),
-                    t.name,
+                    one_line(&t.name),
                     t.id,
-                    t.plaintext_token,
+                    one_line(&t.plaintext_token),
                     p.yellow("WARNING: Copy this token immediately. It will NOT"),
                 )
             }
@@ -286,18 +288,27 @@ impl Output {
             }
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_human(job, status, p),
             Output::JobEvent { job, status, position } => match position {
-                Some(pos) => format!("{job}: {status} (position {pos})\n"),
-                None => format!("{job}: {status}\n"),
+                Some(pos) => format!("{}: {} (position {pos})\n", one_line(job), one_line(status)),
+                None => format!("{}: {}\n", one_line(job), one_line(status)),
             },
-            Output::JobCancel { job, status } if status == "cancelling" => format!("Job {job}: cancel requested; it is being stopped and will end {}.\n", p.status("cancelled")),
-            Output::JobCancel { job, .. } => format!("Job {job}: {}.\n", p.status("cancelled")),
-            Output::JobLog { text, .. } if text.is_empty() || text.ends_with('\n') => text.clone(),
-            Output::JobLog { text, .. } => format!("{text}\n"),
-            Output::LogLines { lines, .. } => lines.iter().map(|l| format!("{l}\n")).collect(),
+            Output::JobCancel { job, status } if status == "cancelling" => format!("Job {job}: cancel requested; it is being stopped and will end {}.\n", p.status("cancelled"), job = one_line(job)),
+            Output::JobCancel { job, .. } => format!("Job {}: {}.\n", one_line(job), p.status("cancelled")),
+            Output::BuildSubmitted { job, project, git_ref } => {
+                let job = one_line(job);
+                format!(
+                    "Build queued: job {job}\n  Project: {} @ {}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n",
+                    one_line(project),
+                    one_line(git_ref)
+                )
+            }
+            Output::Downloaded(d) => d.human(p),
+            Output::JobLog { text, .. } if text.is_empty() || text.ends_with('\n') => plain(text),
+            Output::JobLog { text, .. } => format!("{}\n", plain(text)),
+            Output::LogLines { lines, .. } => lines.iter().map(|l| format!("{}\n", plain(l))).collect(),
             Output::LogGap { from, to, .. } => p.dim(&format!("[koval: lines {from} to {to} were skipped: the client fell behind the server's buffer]\n")),
             Output::LogReset { reason, .. } if reason == "second_build" => p.dim("[koval: the project is built a second time; the log starts again with both builds]\n"),
             Output::LogReset { .. } => p.dim("[koval: the live view was incomplete; the full log follows from line 1]\n"),
-            Output::LogEnd { job, status } => p.dim(&format!("[koval: job {job} ended: {status}]\n")),
+            Output::LogEnd { job, status } => p.dim(&format!("[koval: job {} ended: {}]\n", one_line(job), one_line(status))),
             Output::WebhookCreated(_) => "Webhook registered successfully.\n".to_string(),
             Output::Webhooks(v) if v.is_empty() => "No webhooks registered.\n".to_string(),
             Output::Webhooks(v) => {
@@ -309,29 +320,29 @@ impl Output {
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
-                format!("{bar}\n  {}\n  Job ID: {job}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"))
+                format!("{bar}\n  {}\n  Job ID: {}\n{bar}\n", p.green("PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY"), one_line(job))
             }
             Output::PgoUploaded(r) => {
                 let bar = "=".repeat(55);
                 format!(
                     "{bar}\n  {}\n  Merged Profile URL:   {}\n  Optimization Job ID:  {}\n{bar}\n",
                     p.green("PGO PROFILES UPLOADED & MERGED SUCCESSFULLY"),
-                    r.merged_profile_url,
-                    r.optimization_job_id
+                    one_line(&r.merged_profile_url),
+                    one_line(&r.optimization_job_id)
                 )
             }
-            Output::LoggedIn { source, issuer } => format!("Logged in via {source} ({issuer}).\n"),
+            Output::LoggedIn { source, issuer } => format!("Logged in via {source} ({}).\n", one_line(issuer)),
             Output::LoggedOut { had_session: true } => "Logged out; the refresh token was revoked.\n".to_string(),
             Output::LoggedOut { had_session: false } => "No stored login to remove.\n".to_string(),
             Output::Version { cli } => format!("koval {cli} (output schema {SCHEMA_VERSION})\n"),
             Output::Verified(v) => {
                 let keys = match &v.keys {
-                    koval_core::verify::KeySource::Pinned(f) => format!("pinned ({f})"),
-                    koval_core::verify::KeySource::Fetched(u) => format!("fetched from {u}, not pinned"),
+                    koval_core::verify::KeySource::Pinned(f) => format!("pinned ({})", one_line(f)),
+                    koval_core::verify::KeySource::Fetched(u) => format!("fetched from {}, not pinned", one_line(u)),
                 };
-                let mut out = format!("{} {}\n  Bundle: {}\n  Keys:   {}\n", p.green("VERIFIED"), v.artifact, v.bundle, keys);
+                let mut out = format!("{} {}\n  Bundle: {}\n  Keys:   {}\n", p.green("VERIFIED"), one_line(&v.artifact), one_line(&v.bundle), keys);
                 for c in &v.report.checks {
-                    out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red("FAIL") }, c.name, c.detail);
+                    out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red("FAIL") }, one_line(&c.name), one_line(&c.detail));
                 }
                 out
             }
@@ -342,21 +353,69 @@ impl Output {
 
 fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
     let st = &s.status;
-    let mut out = format!("{} {}\n  Status:    {}\n  Type:      {}\n  Queued at: {}\n", p.bold("Job"), job, p.status(&st.status), st.job_type, st.queued_at);
+    let mut out = format!("{} {}\n  Status:    {}\n  Type:      {}\n  Queued at: {}\n", p.bold("Job"), one_line(job), p.status(&one_line(&st.status)), one_line(&st.job_type), one_line(&st.queued_at));
     if let Some(x) = &st.started_at {
-        out += &format!("  Started:   {x}\n");
+        out += &format!("  Started:   {}\n", one_line(x));
     }
     if let Some(x) = &st.finished_at {
-        out += &format!("  Finished:  {x}\n");
+        out += &format!("  Finished:  {}\n", one_line(x));
     }
     if let Some(x) = st.position {
         out += &format!("  Position:  {x}\n");
     }
     if let Some(x) = &st.error_msg {
-        out += &format!("  Error:     {}\n", p.red(x));
+        out += &format!("  Error:     {}\n", p.red(&plain(x)));
     }
     if let Some(x) = &s.artifact_sha256 {
-        out += &format!("  SHA-256:   {x}\n");
+        out += &format!("  SHA-256:   {}\n", one_line(x));
+    }
+    if let Some(m) = &s.build_metadata {
+        out += &metadata_human(m, p);
+    }
+    out
+}
+
+/// The server's `build_metadata` in a few lines. Every member is optional;
+/// the reports written inside the build (`guest_report`) are not shown, as
+/// the server marks them untrusted. `--json` carries the whole document.
+fn metadata_human(m: &Value, p: Painter) -> String {
+    let mut out = String::new();
+    let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<11}{}\n", one_line(&text)));
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+    let texts = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    let mut warnings = Vec::new();
+    let sw = &m["swarog"];
+    if let Some(applied) = sw["applied"].as_bool() {
+        line("SWARog:", format!("{} - {}", if applied { "applied" } else { "not applied" }, sw["decision"].as_str().unwrap_or("no reason given")));
+    }
+    if let Some(scan) = sw["scan"].as_array().filter(|s| !s.is_empty()) {
+        let outside: u64 = scan.iter().filter_map(|f| f["outside"].as_u64()).sum();
+        let mut text = format!("{} file(s), {outside} instruction(s) outside the target CPU", scan.len());
+        for (member, what) in [("guarded", "behind a CPUID test"), ("unproven", "not proven guarded")] {
+            if count(&sw[member]) > 0 {
+                text += &format!(", {} file(s) with some {what}", count(&sw[member]));
+            }
+        }
+        line("Scan:", text);
+    }
+    for e in sw["exceptions"].as_array().into_iter().flatten() {
+        let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
+        line("Exception:", format!("{} until {}: {}", t("file"), t("until"), t("reason")));
+    }
+    warnings.extend(texts(&sw["warnings"]));
+    let tt = &m["time_travel"];
+    if let Some(verdict) = tt["verdict"].as_str() {
+        line("Time test:", format!("{verdict} (real time and {} other instant(s))", count(&tt["instants"])));
+        warnings.extend(texts(&tt["warnings"]));
+    }
+    if count(&m["source"]["submodules"]) > 0 {
+        line("Submodules:", format!("{}", count(&m["source"]["submodules"])));
+    }
+    if let Some(v) = m["c_target"]["glibc_required"].as_str() {
+        line("Needs:", format!("glibc {v} or newer"));
+    }
+    for w in warnings {
+        out.push_str(&format!("  {} {}\n", p.yellow("warning:"), one_line(&w)));
     }
     out
 }
@@ -373,12 +432,14 @@ fn document_human(v: &Value, p: Painter) -> String {
             v["summary"].as_str().unwrap_or(""),
             v["hint"].as_str().unwrap_or("")
         ),
-        _ => serde_json::to_string_pretty(v).unwrap_or_default() + "\n",
+        _ => plain(&serde_json::to_string_pretty(v).unwrap_or_default()) + "\n",
     }
 }
 
 /// ASCII table. `caps[i]` is the maximum width of column i (0 = unlimited).
 fn table(headers: &[&str], rows: Vec<Vec<String>>, caps: &[usize], p: Painter, style: impl Fn(usize, &str) -> String) -> String {
+    // Cells hold names and URLs that other people chose.
+    let rows: Vec<Vec<String>> = rows.into_iter().map(|r| r.iter().map(|c| one_line(c)).collect()).collect();
     let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
     for r in &rows {
         for (i, c) in r.iter().enumerate() {
@@ -454,8 +515,8 @@ pub fn error_json(e: &KovalError) -> Value {
 }
 
 pub fn error_human(e: &KovalError, p: Painter) -> String {
-    let mut s = format!("{} [{}] {}\n", p.red("Error"), e.code.code(), e.message);
-    s += &format!("{} {}\n", p.dim("Hint:"), e.effective_hint());
+    let mut s = format!("{} [{}] {}\n", p.red("Error"), e.code.code(), plain(&e.message));
+    s += &format!("{} {}\n", p.dim("Hint:"), plain(e.effective_hint()));
     if let Some(r) = e.retry_after_s {
         s += &format!("{} {r}s\n", p.dim("Retry after:"));
     }

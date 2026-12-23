@@ -7,14 +7,18 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// `GET /build/{id}/status`: the schema status plus the artifact digest the
-/// server adds once a job is done.
+/// `GET /build/{id}/status`: the schema status plus the artifact digest and
+/// the build metadata the server adds once a job is done.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobStatusView {
     #[serde(flatten)]
     pub status: schema::JobStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_sha256: Option<String>,
+    /// What the server recorded about the build (`docs/api.md`, section 2):
+    /// SWARog decision and scan, time test, needed glibc. Kept as sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_metadata: Option<serde_json::Value>,
 }
 
 /// `POST /build` answer.
@@ -78,6 +82,55 @@ pub fn parse_sse_block(block: &str) -> Option<SseEvent> {
 
 /// Largest SSE event accepted (the server sends at most about 64 KiB).
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
+
+/// Reads a response body on a thread, so that the receiver can tell silence
+/// from a slow transfer.
+fn read_on_a_thread(mut resp: Response) -> std::sync::mpsc::Receiver<Result<Vec<u8>, String>> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::sync_channel(16);
+    std::thread::spawn(move || {
+        let mut chunk = vec![0u8; 16 * 1024];
+        loop {
+            match resp.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(chunk[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+    rx
+}
+
+/// `GET /build/{id}/binary`: the body, chunk by chunk.
+pub struct ArtifactStream {
+    /// The `x-sha256` header: what the server says the file is.
+    pub sha256: Option<String>,
+    /// `Content-Length`.
+    pub length: Option<u64>,
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+impl ArtifactStream {
+    /// The next piece; `Ok(None)` when the body ended. Fails when the
+    /// connection breaks or `silence` passes without a byte.
+    pub fn next_chunk(&mut self, silence: Duration) -> Result<Option<Vec<u8>>, KovalError> {
+        match self.rx.recv_timeout(silence) {
+            Ok(Ok(chunk)) => Ok(Some(chunk)),
+            Ok(Err(e)) => Err(KovalError::new(ErrorCode::Network, format!("download interrupted: {e}"))),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                Err(KovalError::new(ErrorCode::Network, format!("download interrupted: no data for {} s", silence.as_secs())))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+        }
+    }
+}
 
 /// `GET /build/{id}/log/stream`, read on a thread so that silence can be
 /// detected (the server sends a keep-alive at least every 15 s).
@@ -238,31 +291,30 @@ impl ApiClient {
     /// `GET /build/{id}/log/stream`, resuming after the event
     /// with the id `last_event_id` (ids are opaque to the client).
     pub fn log_stream(&self, job_id: &str, last_event_id: Option<&str>) -> Result<LogStream, KovalError> {
-        use std::io::Read;
         let mut req = self.stream_client.get(self.url(&format!("/build/{job_id}/log/stream"))).header("accept", "text/event-stream");
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);
         }
-        let mut resp = check(req.send().map_err(net_err)?)?;
-        let (tx, rx) = std::sync::mpsc::sync_channel(16);
-        std::thread::spawn(move || {
-            let mut chunk = vec![0u8; 16 * 1024];
-            loop {
-                match resp.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if tx.send(Ok(chunk[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e.to_string()));
-                        break;
-                    }
-                }
-            }
-        });
+        let rx = read_on_a_thread(check(req.send().map_err(net_err)?)?);
         Ok(LogStream { rx, buf: Vec::new(), closed: false })
+    }
+
+    /// `GET /build/{id}/binary`: the result of a finished job. There is no
+    /// limit on the whole transfer; the answer must start within 120 s.
+    pub fn artifact(&self, job_id: &str) -> Result<ArtifactStream, KovalError> {
+        let req = self.stream_client.get(self.url(&format!("/build/{job_id}/binary")));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(req.send());
+        });
+        let resp = rx
+            .recv_timeout(Duration::from_secs(120))
+            .map_err(|_| KovalError::new(ErrorCode::Network, "download: the server did not answer within 120 s"))?
+            .map_err(net_err)?;
+        let resp = check(resp)?;
+        let sha256 = resp.headers().get("x-sha256").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let length = resp.content_length();
+        Ok(ArtifactStream { sha256, length, rx: read_on_a_thread(resp) })
     }
 
     /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
@@ -322,6 +374,7 @@ mod tests {
         .unwrap();
         assert_eq!(v.status.status, "done");
         assert_eq!(v.artifact_sha256.as_deref(), Some("ab"));
+        assert!(v.build_metadata.is_none() && !serde_json::to_string(&v).unwrap().contains("build_metadata"));
     }
 
     #[test]
