@@ -36,7 +36,6 @@ This document describes the current design. Parts that are designed but not impl
 | API client | `core/` | schema, provenance | cli, panel |
 | CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
-| Older web page at `/` and `/ui` | `server/static/` | the API directly | browsers; not the panel, new screens do not go here |
 | Signatures and transparency log | `provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `swarog/` | LLVM | the guest images |

@@ -157,7 +157,7 @@ The current version of each decision; the date is when it was last changed.
 ## Done
 
 - **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
-- **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, browser UI at `GET /ui`, build log endpoint.
+- **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, build log endpoint.
 - **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection.
 - **Firecracker sandbox.** Each build in its own microVM through the jailer, no network, own uid, cgroup limits, strict output extraction, fail-closed default. Systemd service for the server. Own guest kernel (Linux 6.18) and Debian 13 root filesystems (Rust and C/C++).
 - **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6, wasm32) and PGO (instrument, upload, merge, optimize).
@@ -339,10 +339,9 @@ A per-user OxiUI panel as a separate App Server process, authenticated through t
 
 **First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, admin screens, then the log through OxiUI's list operations (U.PatchOps).
 
-**One panel only** (owner, 2026-12-22). The web page the server still serves at `/` and `/ui` (`server/static/index.html`)
-is older than the OxiUI panel and will be removed. Before that the panel gets what only the old page has: webhooks (add,
-list, delete) and API tokens (create, revoke, restore; administrators). Then `/` and `/ui` no longer serve a page. The Bend 2
-playground that lived in the old page left the project on 2026-12-22.
+**One panel only** (owner, 2026-12-22). The web page at `/` and `/ui`, older than the OxiUI panel, was removed on 2026-12-23.
+Webhooks (add, list, delete) and API tokens (create, revoke, restore; administrators) are in the command line; the panel gets
+them next.
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 

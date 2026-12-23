@@ -23,7 +23,6 @@ serde_json = "1.0"
 tower = "0.5"
 # Already in the dependency tree (through axum); used for the SSE log stream.
 futures-util = { version = "0.3", default-features = false }
-tower-http = { version = "0.5", features = ["fs", "trace"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 hmac = "0.12"
 jsonwebtoken = { version = "9.3", default-features = false }

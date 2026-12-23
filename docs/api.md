@@ -25,7 +25,7 @@ Required permission per endpoint (Keycloak role, each role includes the one abov
 
 | Permission | Endpoints |
 |---|---|
-| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /ui` (and `GET /`, with its static scripts) |
+| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
@@ -936,26 +936,10 @@ curl -X GET http://localhost:8080/jobs \
 
 ---
 
-### 7. Web UI Dashboard
+### 7. Root
 
-Serves the web UI dashboard directly from the server.
-
-#### Serve Web Dashboard Page
-`GET /ui` (also `GET /`)
-
-Serves the standalone HTML/JS single-page application dashboard interface. The panel of KOVAL is the OxiUI application ([panel.md](panel.md)); this older page goes away once the panel has webhooks and tokens ([roadmap.md](roadmap.md#panel)).
-
-##### Request Headers
-*No authentication headers required to load the static interface.*
-
-##### Security Configuration
-Authentication details (the user's Bearer token) are keyed securely via standard browser fields, stored only inside `sessionStorage` in the client's memory space, and injected as an `Authorization` header dynamically during internal REST fetch requests.
-
-##### Example Command
-```bash
-# Serves application index HTML to browser clients
-curl -X GET http://localhost:8080/ui
-```
+`GET /` answers one line of text. The server has no web page of its own: the panel is the program `koval-panel`
+([panel.md](panel.md)). Until 2026-12-23 an older page stood at `/` and `/ui`.
 
 ---
 

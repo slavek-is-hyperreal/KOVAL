@@ -8,7 +8,6 @@ pub mod status;
 pub mod binary;
 pub mod webhooks;
 pub mod tokens;
-pub mod ui;
 pub mod jobs;
 pub mod install;
 pub mod pgo;
