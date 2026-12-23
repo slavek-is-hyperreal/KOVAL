@@ -205,6 +205,8 @@ ANSWERS
 on $PORT1 'cat > answers' < "$D/answers"
 step "Machine 1: the installation wizard" "Maszyna 1: kreator instalacji"
 on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers"
+on $PORT1 'curl -fsS http://127.0.0.1:8180/realms/koval/device | grep -q /login/koval/' ||
+    die "the login page does not have KOVAL's look" "strona logowania nie ma wyglądu KOVAL-a"
 step "Machine 1: a second run must change nothing" "Maszyna 1: drugie uruchomienie nie może nic zmienić"
 before=$(on $PORT1 'sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/koval-server; systemctl show -p MainPID koval.service')
 on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers" | tail -n 8

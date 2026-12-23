@@ -1,0 +1,83 @@
+/* Made by docs/brand/build.py from docs/brand/tokens.json; change it there. */
+:root {
+  color-scheme: light dark;
+  --koval-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
+  --koval-mono: "Noto Sans Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --koval-size-small: .875rem;
+  --koval-size-body: 1.0625rem;
+  --koval-size-lead: 1.15rem;
+  --koval-size-h3: 1.1rem;
+  --koval-size-h2: 1.35rem;
+  --koval-size-h1: 2.1rem;
+  --koval-line-body: 1.6;
+  --koval-line-head: 1.2;
+  --koval-radius: .5rem;
+  --koval-radius-card: .6rem;
+  --koval-border: 1px;
+  --koval-focus-width: 2px;
+  --koval-focus-gap: 2px;
+  --koval-touch: 44px;
+  --koval-gap-1: .25rem;
+  --koval-gap-2: .5rem;
+  --koval-gap-3: 1rem;
+  --koval-gap-4: 1.5rem;
+  --koval-gap-5: 2.5rem;
+  --koval-bg: #f1f3f5;
+  --koval-surface: #ffffff;
+  --koval-bar: #e4e8ec;
+  --koval-hover: #e4e8ec;
+  --koval-line: #d3d8de;
+  --koval-control: #6b7683;
+  --koval-text: #1a1f26;
+  --koval-dim: #4a5360;
+  --koval-accent: #9c3510;
+  --koval-link: #1f4e9c;
+  --koval-done: #1a6b2e;
+  --koval-building: #1f4e9c;
+  --koval-queued: #7a5200;
+  --koval-failed: #b3211a;
+  --koval-cancelled: #4a5360;
+  --koval-warn-bg: #fff3e0;
+  --koval-failed-bg: #fdeceb;
+  --koval-done-bg: #e8f5ea;
+  --koval-action: #1f4e9c;
+  --koval-action-hover: #173d7c;
+  --koval-action-text: #ffffff;
+  --koval-focus: #1f4e9c;
+  --koval-mark-body: #141414;
+  --koval-mark-hammer: #1f4e9c;
+  --koval-mark-spark-1: #e9a800;
+  --koval-mark-spark-2: #e26a12;
+  --koval-mark-spark-3: #c9281c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --koval-bg: #0f151d;
+    --koval-surface: #16202b;
+    --koval-bar: #1b2430;
+    --koval-hover: #1f2b39;
+    --koval-line: #2a3a4c;
+    --koval-control: #6b8097;
+    --koval-text: #d7dde5;
+    --koval-dim: #8492a3;
+    --koval-accent: #ffb454;
+    --koval-link: #79c0ff;
+    --koval-done: #7ee787;
+    --koval-building: #79c0ff;
+    --koval-queued: #e3b341;
+    --koval-failed: #ff7b72;
+    --koval-cancelled: #8492a3;
+    --koval-warn-bg: #3a2c14;
+    --koval-failed-bg: #3b1d1d;
+    --koval-done-bg: #12301b;
+    --koval-action: #ffb454;
+    --koval-action-hover: #ffc980;
+    --koval-action-text: #0f151d;
+    --koval-focus: #ffb454;
+    --koval-mark-body: #e6edf3;
+    --koval-mark-hammer: #e6edf3;
+    --koval-mark-spark-1: #ffb454;
+    --koval-mark-spark-2: #ffb454;
+    --koval-mark-spark-3: #ffb454;
+  }
+}

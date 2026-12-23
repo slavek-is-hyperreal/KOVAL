@@ -17,6 +17,7 @@ services:
     volumes:
       - ${KOVAL_DATA_DIR}/keycloak/data:/opt/keycloak/data/h2
       - ./realm-koval.json:/opt/keycloak/data/import/realm-koval.json:ro
+      - ./themes/koval:/opt/keycloak/themes/koval:ro   # the login pages
     cpus: 1.0
     mem_limit: 900m
     restart: "no"              # lifecycle is owned by systemd (starts and stops with koval.service)
