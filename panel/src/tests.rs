@@ -28,6 +28,10 @@ struct World {
     created: Mutex<u32>,
     /// Creating a token takes this long.
     slow_ms: Mutex<u64>,
+    /// Creating a token answers with something that is not JSON.
+    broken_create: Mutex<bool>,
+    /// Revoke and restore fail.
+    fail_change: Mutex<bool>,
     /// Alice has lost the admin role since the login.
     demoted: Mutex<bool>,
     /// OxiTerm refuses every push, which the panel logs.
@@ -94,9 +98,9 @@ fn account_routes() -> Router<Arc<World>> {
             StatusCode::NO_CONTENT.into_response()
         }))
         .route("/tokens", get(|State(w): W, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
-            if let Err(e) = admin(&w, &h) { return e; }
             let oidc = q.contains_key("include_oidc");
             w.calls.lock().unwrap().push(format!("GET /tokens oidc={oidc}"));
+            if let Err(e) = admin(&w, &h) { return e; }
             let mut rows = vec![
                 json!({"id": 1, "name": "alice", "created_at": "2026-12-01T10:00:00Z"}),
                 json!({"id": 2, "name": "ci-server", "created_at": "2026-12-02T10:00:00Z"}),
@@ -106,21 +110,30 @@ fn account_routes() -> Router<Arc<World>> {
             }
             Json(rows).into_response()
         }).post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
-            if let Err(e) = admin(&w, &h) { return e; }
             w.calls.lock().unwrap().push(format!("POST /tokens {}", b["name"].as_str().unwrap()));
+            if let Err(e) = admin(&w, &h) { return e; }
             let ms = *w.slow_ms.lock().unwrap();
             tokio::time::sleep(Duration::from_millis(ms)).await;
             let n = { let mut n = w.created.lock().unwrap(); *n += 1; *n };
+            if *w.broken_create.lock().unwrap() {
+                return (StatusCode::CREATED, "half an ans").into_response();
+            }
             (StatusCode::CREATED, Json(json!({"id": 10 + n, "name": b["name"], "plaintext_token": new_token(n)}))).into_response()
         }))
         .route("/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
-            if let Err(e) = admin(&w, &h) { return e; }
             w.calls.lock().unwrap().push(format!("DELETE /tokens/{id}"));
+            if let Err(e) = admin(&w, &h) { return e; }
+            let ms = *w.slow_ms.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
             StatusCode::NO_CONTENT.into_response()
         }))
         .route("/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
-            if let Err(e) = admin(&w, &h) { return e; }
             w.calls.lock().unwrap().push(format!("POST /tokens/{id}/restore"));
+            if let Err(e) = admin(&w, &h) { return e; }
+            let ms = *w.slow_ms.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
             StatusCode::NO_CONTENT.into_response()
         }))
 }
@@ -356,8 +369,11 @@ async fn only_an_administrator_has_the_token_screen() {
     // the button is not there; a forged click still gets a plain answer and asks KOVAL nothing
     let s = r.go(2, "tokens").await;
     assert_eq!((&s["tk_view"], &s["error"]), (&json!("denied"), &json!("Only an administrator can manage API tokens.")));
+    for action in ["tk_keycloak", "tk_new", "tk_pick:1", "tk_revoke", "tk_revoke_yes", "tk_restore", "tk_done"] {
+        assert_eq!(r.go(2, action).await["tk_view"], "denied", "{action}");
+    }
     r.click(2, "tk_create", json!({"tk_name": "x"})).await;
-    assert_eq!(r.calls("GET /tokens") + r.calls("POST /tokens"), 0);
+    assert!(r.world.calls.lock().unwrap().is_empty(), "{:?}", r.world.calls.lock().unwrap());
 
     // the role taken away after the login: KOVAL answers 403
     assert_eq!(r.login(1, "secret-alice").await["is_admin"], true);
@@ -446,6 +462,7 @@ async fn neither_tokens_nor_secrets_are_logged() {
     r.go(1, "webhooks").await;
     r.go(1, "wh_new").await;
     r.click(1, "wh_add", json!({"wh_url": HOOK_URL, "wh_secret": HOOK_SECRET})).await;
+    assert_eq!((*r.world.created.lock().unwrap(), r.calls("POST /webhooks")), (1, 1), "no token or secret was in play");
     let logged = crate::LOGGED.lock().unwrap().clone();
     assert!(logged.contains("refused a patch"), "nothing was logged: the test proves nothing");
     for secret in ["secret-alice", HOOK_SECRET, "koval_newtoken_"] {
@@ -457,4 +474,59 @@ async fn neither_tokens_nor_secrets_are_logged() {
             assert!(!source.contains(print), "{print}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_token_that_may_exist_unseen_is_reported() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    r.go(1, "tokens").await;
+    r.go(1, "tk_new").await;
+    *r.world.broken_create.lock().unwrap() = true;
+    let s = r.click(1, "tk_create", json!({"tk_name": "laptop"})).await;
+    // `error` is shown in every view; the view is still the form
+    assert_eq!(s["tk_view"], "create");
+    assert!(s["error"].as_str().unwrap().contains("\"laptop\" is in the token list, revoke it"), "{s:?}");
+    r.go(1, "tk_back").await;
+    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("\"laptop\""));
+}
+
+#[tokio::test]
+async fn a_second_yes_or_leaving_does_not_hide_what_happened() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    *r.world.slow_ms.lock().unwrap() = 400;
+    let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
+    let (s, _) = tokio::join!(r.go(1, "tk_revoke_yes"), async {
+        pause(100).await;
+        r.go(1, "tk_revoke_yes").await
+    });
+    assert_eq!((r.calls("DELETE"), &s["tk_view"], &s["tk_info"]), (1, &json!("list"), &json!("Revoked.")));
+
+    *r.world.fail_change.lock().unwrap() = true;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    let (_, s) = tokio::join!(r.go(1, "tk_revoke_yes"), async {
+        pause(100).await;
+        r.go(1, "builds").await
+    });
+    assert_eq!(s["screen"], "builds");
+    let s = r.world.screens.lock().unwrap()[&1].clone();
+    assert!(s["error"].as_str().unwrap().starts_with("The token was NOT revoked"), "{s:?}");
+    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("NOT revoked"));
+}
+
+#[tokio::test]
+async fn a_refused_restore_leaves_no_button_behind() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    r.go(1, "tokens").await;
+    r.go(1, "tk_keycloak").await;
+    assert_eq!(r.go(1, "tk_pick:3").await["tk_can"], "restore");
+    *r.world.demoted.lock().unwrap() = true;
+    let s = r.go(1, "tk_restore").await;
+    assert_eq!((&s["tk_view"], &s["tk_can"], &s["is_admin"]), (&json!("denied"), &json!(""), &json!(false)));
 }

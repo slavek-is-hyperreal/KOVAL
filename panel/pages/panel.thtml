@@ -8,6 +8,7 @@
 .err      { fg: #ff7b72; wrap: word; }
 .logt     { fg: #d7dde5; }
 .ok       { fg: #7ee787; height: 1; }
+.done     { fg: #7ee787; wrap: word; }
 .run      { fg: #79c0ff; height: 1; }
 .wait     { fg: #e3b341; height: 1; }
 .bad      { fg: #ff7b72; height: 1; }
@@ -150,7 +151,9 @@ tr:hover  { background-color: #263445; }
     <box class="btn" bind-show="wh_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
     <box class="btn-main" bind-show="wh_view=list" event-htmx="wh_new"><text class="txt">Add webhook</text></box>
     <box class="btn" bind-show="wh_view=list" event-htmx="webhooks"><text class="txt">Refresh</text></box>
-    <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Tokens</text></box>
+    <box bind-show="wh_view=list" style="flex-direction: row; width: 11;">
+      <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Tokens</text></box>
+    </box>
     <box class="btn-main" bind-show="wh_view=add" event-htmx="wh_add"><text class="txt">Add</text></box>
     <box class="btn" bind-show="wh_view=add" event-htmx="wh_back"><text class="txt">Back</text></box>
     <box class="btn-bad" bind-show="wh_view=one" event-htmx="wh_delete"><text class="txt">Delete</text></box>
@@ -162,9 +165,9 @@ tr:hover  { background-color: #263445; }
   <!-- ==== API tokens (administrators) ==== -->
   <box bind-show="screen=tokens" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
     <box bind-show="tk_view=list" style="flex-direction: column;">
-      <text class="ok" bind-show="tk_info" bind-state="tk_info"> </text>
+      <text class="done" bind-show="tk_info" bind-state="tk_info"> </text>
       <text class="dim" bind-state="tk_note"> </text>
-      <table rows="tokens" row-action="tk_pick" max-col="40" style="width: 78; height: 14; overflow-y: auto; margin-top: 1;">
+      <table rows="tokens" row-action="tk_pick" max-col="40" style="width: 78; height: 13; overflow-y: auto; margin-top: 1;">
         <tr><th width="42">NAME</th><th width="11">TYPE</th><th width="10">STATE</th><th>CREATED</th></tr>
       </table>
     </box>

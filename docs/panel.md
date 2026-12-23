@@ -50,7 +50,9 @@ sometimes in a hurry.
 | A token or secret stays on screen or in the page | every way off a screen empties it; the webhook secret is emptied after each try, also a refused one |
 | The wrong row is deleted or revoked | a row only opens it; then `Delete` / `Revoke`, then `Yes`, with its name or address in view |
 | An administrator revokes the token in use | the screen says so before `Yes` (API tokens; a Keycloak login is not recognised) |
-| An answer arrives after the user moved on | it changes nothing; a token created that way is not shown and the user is told to revoke it |
+| An answer arrives after the user moved on | it does not move the screen; a failed delete, revoke or restore is still reported; a token created that way is not shown and the user is told to revoke it |
+| `Yes` or `Create` is pressed twice | one change at a time: the second press does nothing |
+| The answer to `Create` is lost or broken | the user is told a token with that name may exist and should be revoked |
 | No build role, no admin role | a sentence that says which role is needed, not an error code alone |
 
 The buttons at the bottom of each screen lead to the others, so a keyboard is enough (Tab, Shift-Tab, Enter).

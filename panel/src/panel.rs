@@ -1,7 +1,8 @@
 //! Sessions of the panel: one OxiTerm session, one login, one screen.
 //!
 //! Rules (docs/auth-keycloak.md, "Panel"): tokens live only here, keyed by the
-//! session id, and never enter a state patch. An unknown session is logged
+//! session id, and never enter a state patch (the one exception: a token an
+//! administrator has just created is shown once). An unknown session is logged
 //! out; there is no fallback to another session.
 
 mod account;
@@ -167,8 +168,8 @@ impl Panel {
         {
             let mut i = s.inner.lock().unwrap();
             i.last_event = Instant::now();
-            // a second press while the first one is still being answered
-            if i.account.busy && account::creates(&ev.action) {
+            // no second change while one is still being answered
+            if i.account.busy && account::changes(&ev.action) {
                 return None;
             }
             i.nav += 1;
