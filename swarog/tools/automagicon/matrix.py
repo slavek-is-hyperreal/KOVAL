@@ -124,7 +124,8 @@ def uncallable(llc, cells, probes):
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(ir)
                 for alt in alts:
-                    attrs = ",".join("+" + a for a in alt.split("+") if a)
+                    # a rule for an MMX form names only its other feature (ssse3); llc needs both
+                    attrs = ",".join("+" + a for a in ["mmx", *alt.split("+")] if a)
                     if selects([llc, "-mtriple=i686-unknown-linux-gnu", "-mattr=" + attrs, "-filetype=null", path]):
                         ok = True
                         break

@@ -43,7 +43,7 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 | 19 | westmere | 280 | 9 | 0 | 700 | 0 | 9 | 461 | 1459 |
 | 19 | ivybridge | 363 | 619 | 14 | 9 | 0 | 9 | 445 | 1459 |
 | 19 | haswell | 455 | 534 | 8 | 9 | 0 | 9 | 444 | 1459 |
-| 23 | pentium-m-m32 | 194 | 720 | 7 | 46 | 32 | 9 | 735 | 1743 |
+| 23 | pentium-m-m32 | 194 | 720 | 7 | 61 | 17 | 9 | 735 | 1743 |
 | 23 | x86-64 | 194 | 761 | 15 | 29 | 0 | 9 | 735 | 1743 |
 | 23 | core2 | 231 | 742 | 15 | 13 | 0 | 9 | 733 | 1743 |
 | 23 | nehalem | 273 | 47 | 0 | 681 | 0 | 9 | 733 | 1743 |
@@ -116,7 +116,7 @@ forms). LLVM majors with the same numbers share a row.
 | sse3avx | `mmx+ssse3` | 23 | untested 1 | untested 1 | native 1 | native 1 | native 1 | native 1 | native 1 |
 | sse3avx | `sse3` | 18, 19, 23 | lowered 7, refused 2 | lowered 7, refused 2 | native 9 | native 9 | native 9 | native 9 | native 9 |
 | sse3avx | `ssse3` | 18, 19 | lowered 15 | lowered 15 | native 15 | native 15 | native 15 | native 15 | native 15 |
-| sse3avx | `ssse3` | 23 | n/a 15 | untested 15 | native 15 | native 15 | native 15 | native 15 | native 15 |
+| sse3avx | `ssse3` | 23 | untested 15 | untested 15 | native 15 | native 15 | native 15 | native 15 | native 15 |
 | system | `fsgsbase` | 18, 19, 23 | refused 8 | refused 8 | refused 8 | refused 8 | refused 8 | native 8 | native 8 |
 | system | `invpcid` | 18, 19, 23 | refused 1 | refused 1 | refused 1 | refused 1 | refused 1 | refused 1 | native 1 |
 | system | `rdrnd` | 18, 19, 23 | untested 2, n/a 1 | untested 3 | untested 3 | untested 3 | untested 3 | native 3 | native 3 |
@@ -204,7 +204,7 @@ Names are without `llvm.x86.`.
 | `sm4+avx10.2` | nehalem, westmere | 23 | `vsm4key4512` `vsm4rnds4512` |
 | `sse` | nehalem, westmere | 18, 19, 23 | `sse.cmp.ps` `sse.cmp.ss` |
 | `sse2` | nehalem, westmere | 18, 19, 23 | `sse2.cmp.pd` `sse2.cmp.sd` |
-| `ssse3` | x86-64 | 23 | `ssse3.pabs.b` `ssse3.pabs.d` `ssse3.pabs.w` `ssse3.phadd.d` `ssse3.phadd.sw` `ssse3.phadd.w` `ssse3.phsub.d` `ssse3.phsub.sw` `ssse3.phsub.w` `ssse3.pmadd.ub.sw` `ssse3.pmul.hr.sw` `ssse3.pshuf.b` `ssse3.psign.b` `ssse3.psign.d` `ssse3.psign.w` |
+| `ssse3` | pentium-m-m32, x86-64 | 23 | `ssse3.pabs.b` `ssse3.pabs.d` `ssse3.pabs.w` `ssse3.phadd.d` `ssse3.phadd.sw` `ssse3.phadd.w` `ssse3.phsub.d` `ssse3.phsub.sw` `ssse3.phsub.w` `ssse3.pmadd.ub.sw` `ssse3.pmul.hr.sw` `ssse3.pshuf.b` `ssse3.psign.b` `ssse3.psign.d` `ssse3.psign.w` |
 | `tbm` | nehalem, westmere | 18, 19, 23 | `tbm.bextri.u32` `tbm.bextri.u64` |
 | `vaes+avx` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `aesni.aesdec.256` `aesni.aesdeclast.256` `aesni.aesenc.256` `aesni.aesenclast.256` |
 | `vaes+avx512f` | pentium-m-m32, nehalem, westmere | 18, 19, 23 | `aesni.aesdec.512` `aesni.aesdeclast.512` `aesni.aesenc.512` `aesni.aesenclast.512` |
