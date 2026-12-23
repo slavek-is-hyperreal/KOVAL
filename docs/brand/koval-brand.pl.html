@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Księga znaku KOVAL‑a</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --koval-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
+  --koval-mono: "Noto Sans Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --koval-size-small: .875rem;
+  --koval-size-body: 1.0625rem;
+  --koval-size-lead: 1.15rem;
+  --koval-size-h3: 1.1rem;
+  --koval-size-h2: 1.35rem;
+  --koval-size-h1: 2.1rem;
+  --koval-line-body: 1.6;
+  --koval-line-head: 1.2;
+  --koval-radius: .5rem;
+  --koval-radius-card: .6rem;
+  --koval-border: 1px;
+  --koval-focus-width: 2px;
+  --koval-focus-gap: 2px;
+  --koval-touch: 44px;
+  --koval-gap-1: .25rem;
+  --koval-gap-2: .5rem;
+  --koval-gap-3: 1rem;
+  --koval-gap-4: 1.5rem;
+  --koval-gap-5: 2.5rem;
+  --koval-bg: #f1f3f5;
+  --koval-surface: #ffffff;
+  --koval-bar: #e4e8ec;
+  --koval-hover: #e4e8ec;
+  --koval-line: #d3d8de;
+  --koval-control: #6b7683;
+  --koval-text: #1a1f26;
+  --koval-dim: #4a5360;
+  --koval-accent: #9c3510;
+  --koval-link: #1f4e9c;
+  --koval-done: #1a6b2e;
+  --koval-building: #1f4e9c;
+  --koval-queued: #7a5200;
+  --koval-failed: #b3211a;
+  --koval-cancelled: #4a5360;
+  --koval-warn-bg: #fff3e0;
+  --koval-failed-bg: #fdeceb;
+  --koval-done-bg: #e8f5ea;
+  --koval-action: #1f4e9c;
+  --koval-action-hover: #173d7c;
+  --koval-action-text: #ffffff;
+  --koval-focus: #1f4e9c;
+  --koval-mark-body: #141414;
+  --koval-mark-hammer: #1f4e9c;
+  --koval-mark-spark-1: #e9a800;
+  --koval-mark-spark-2: #e26a12;
+  --koval-mark-spark-3: #c9281c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --koval-bg: #0f151d;
+    --koval-surface: #16202b;
+    --koval-bar: #1b2430;
+    --koval-hover: #1f2b39;
+    --koval-line: #2a3a4c;
+    --koval-control: #6b8097;
+    --koval-text: #d7dde5;
+    --koval-dim: #8492a3;
+    --koval-accent: #ffb454;
+    --koval-link: #79c0ff;
+    --koval-done: #7ee787;
+    --koval-building: #79c0ff;
+    --koval-queued: #e3b341;
+    --koval-failed: #ff7b72;
+    --koval-cancelled: #8492a3;
+    --koval-warn-bg: #3a2c14;
+    --koval-failed-bg: #3b1d1d;
+    --koval-done-bg: #12301b;
+    --koval-action: #ffb454;
+    --koval-action-hover: #ffc980;
+    --koval-action-text: #0f151d;
+    --koval-focus: #ffb454;
+    --koval-mark-body: #e6edf3;
+    --koval-mark-hammer: #e6edf3;
+    --koval-mark-spark-1: #ffb454;
+    --koval-mark-spark-2: #ffb454;
+    --koval-mark-spark-3: #ffb454;
+  }
+}
+.koval-light {
+  color-scheme: light;
+  --koval-bg: #f1f3f5;
+  --koval-surface: #ffffff;
+  --koval-bar: #e4e8ec;
+  --koval-hover: #e4e8ec;
+  --koval-line: #d3d8de;
+  --koval-control: #6b7683;
+  --koval-text: #1a1f26;
+  --koval-dim: #4a5360;
+  --koval-accent: #9c3510;
+  --koval-link: #1f4e9c;
+  --koval-done: #1a6b2e;
+  --koval-building: #1f4e9c;
+  --koval-queued: #7a5200;
+  --koval-failed: #b3211a;
+  --koval-cancelled: #4a5360;
+  --koval-warn-bg: #fff3e0;
+  --koval-failed-bg: #fdeceb;
+  --koval-done-bg: #e8f5ea;
+  --koval-action: #1f4e9c;
+  --koval-action-hover: #173d7c;
+  --koval-action-text: #ffffff;
+  --koval-focus: #1f4e9c;
+  --koval-mark-body: #141414;
+  --koval-mark-hammer: #1f4e9c;
+  --koval-mark-spark-1: #e9a800;
+  --koval-mark-spark-2: #e26a12;
+  --koval-mark-spark-3: #c9281c;
+}
+.koval-dark {
+  color-scheme: dark;
+  --koval-bg: #0f151d;
+  --koval-surface: #16202b;
+  --koval-bar: #1b2430;
+  --koval-hover: #1f2b39;
+  --koval-line: #2a3a4c;
+  --koval-control: #6b8097;
+  --koval-text: #d7dde5;
+  --koval-dim: #8492a3;
+  --koval-accent: #ffb454;
+  --koval-link: #79c0ff;
+  --koval-done: #7ee787;
+  --koval-building: #79c0ff;
+  --koval-queued: #e3b341;
+  --koval-failed: #ff7b72;
+  --koval-cancelled: #8492a3;
+  --koval-warn-bg: #3a2c14;
+  --koval-failed-bg: #3b1d1d;
+  --koval-done-bg: #12301b;
+  --koval-action: #ffb454;
+  --koval-action-hover: #ffc980;
+  --koval-action-text: #0f151d;
+  --koval-focus: #ffb454;
+  --koval-mark-body: #e6edf3;
+  --koval-mark-hammer: #e6edf3;
+  --koval-mark-spark-1: #ffb454;
+  --koval-mark-spark-2: #ffb454;
+  --koval-mark-spark-3: #ffb454;
+}
+* { box-sizing: border-box; }
+html { background: var(--koval-bg); color: var(--koval-text); font: var(--koval-size-body)/var(--koval-line-body) var(--koval-sans); scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0 auto; max-width: 62rem; padding: 1.25rem 1.25rem 4rem; }
+a { color: var(--koval-link); text-underline-offset: .15em; }
+:is(a, [tabindex]):focus-visible { outline: var(--koval-focus-width) solid var(--koval-focus); outline-offset: var(--koval-focus-gap); border-radius: 2px; }
+code, .mono, td b { font-family: var(--koval-mono); font-size: .9em; font-variant-numeric: tabular-nums; }
+svg { max-width: 100%; }
+small { color: var(--koval-dim); font-size: .85rem; }
+.top { display: flex; justify-content: space-between; gap: 1rem; color: var(--koval-dim); }
+.hero { padding: 2.5rem 0 2rem; }
+.hero .logo { display: block; width: min(30rem, 100%); }
+.hero .logo svg { display: block; width: 100%; height: auto; }
+.only-dark { display: none; }
+@media (prefers-color-scheme: dark) { .only-dark { display: inline; } .only-light { display: none; } }
+h1 { margin: 2.25rem 0 .75rem; max-width: 24ch; font-size: clamp(1.6rem, 6vw, var(--koval-size-h1)); line-height: var(--koval-line-head); text-wrap: balance; }
+h2 { margin: 4rem 0 1rem; font-size: var(--koval-size-h2); line-height: var(--koval-line-head); text-wrap: balance; scroll-margin-top: 1rem; }
+h2::before { content: ""; display: block; width: 4.5rem; height: 4px; margin-bottom: .9rem;
+  background: linear-gradient(90deg, var(--koval-mark-spark-1) 0 2.25rem, var(--koval-mark-spark-2) 0 3.75rem, var(--koval-mark-spark-3) 0); }
+h3 { margin: 2rem 0 .5rem; font-size: var(--koval-size-h3); }
+p, ul, ol { max-width: 44rem; margin: 0 0 1rem; }
+li { margin: .25rem 0; }
+.lead { font-size: var(--koval-size-lead); }
+nav ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 0; list-style: none; border-block: 1px solid var(--koval-line); }
+nav a { display: block; padding: .35rem 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem; margin: 1rem 0; }
+figure { margin: 0; min-width: 0; }
+figcaption { padding-top: .5rem; font-size: .95rem; color: var(--koval-dim); }
+.tile { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 1.25rem; min-height: 11rem; padding: 1.5rem; background: var(--koval-surface); color: var(--koval-text); border: 1px solid var(--koval-line); border-radius: var(--koval-radius-card); }
+.tile > svg { width: auto; height: 7rem; }
+.tile > svg.wide, .tile.wide > svg { width: 100%; max-width: 20rem; height: auto; }
+.tile > [class^="only"] svg { display: block; width: auto; height: 7rem; }
+.tile.wide > [class^="only"] { width: 100%; max-width: 20rem; } .tile.wide > [class^="only"] svg { width: 100%; height: auto; }
+.tile.white { background: #fff; color: #000; } .tile.black { background: #000; color: #fff; }
+.tile.koval-dark, .tile.koval-light { background: var(--koval-bg); }
+.construct { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 2rem; align-items: center; }
+@media (max-width: 44rem) { .construct { grid-template-columns: minmax(0, 1fr); } }
+.construct svg { width: 100%; height: auto; }
+.ghost { color: var(--koval-dim); opacity: .55; } .grid-lines, .construct .grid { display: inline; fill: none; stroke: var(--koval-line); stroke-width: 1; }
+.guide { fill: none; stroke: var(--koval-accent); stroke-width: 1.5; }
+.space { fill: var(--koval-accent); opacity: .1; }
+.dim-line { fill: none; stroke: var(--koval-text); stroke-width: 1; } .construct text { fill: var(--koval-text); font: 12px var(--koval-mono); }
+.say { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .75rem 1rem; margin: 0 0 1.25rem; }
+.say p { margin: 0; padding: .8rem 1rem; background: var(--koval-surface); border: 1px solid var(--koval-line); border-radius: var(--koval-radius); overflow-wrap: anywhere; }
+.say b { display: flex; align-items: center; gap: .4rem; margin-bottom: .3rem; font-size: .9rem; }
+.say .good b { color: var(--koval-done); } .say .bad b { color: var(--koval-failed); }
+.scroll { overflow-x: auto; margin: 1rem 0; }
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+th, td { padding: .5rem .7rem .5rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--koval-line); }
+thead th { color: var(--koval-dim); font-weight: 600; }
+tbody th { font-weight: 400; }
+td:has(> .sw) { white-space: nowrap; }
+td small { display: block; padding-left: 1.6rem; white-space: nowrap; }
+.sw { display: inline-block; width: 1.15rem; height: 1.15rem; margin-right: .45rem; vertical-align: -.2em; border: 1px solid var(--koval-control); border-radius: .25rem; }
+.try { display: inline-block; padding: .15rem .5rem; border-radius: .25rem; border: 1px solid var(--koval-line); white-space: nowrap; }
+.btns { display: flex; flex-wrap: wrap; gap: .75rem; }
+.btn { display: inline-flex; align-items: center; min-height: var(--koval-touch); padding: .4rem 1rem; border: 1px solid var(--koval-control); border-radius: var(--koval-radius); font-weight: 600; color: var(--koval-text); }
+.btn.main { background: var(--koval-action); border-color: var(--koval-action); color: var(--koval-action-text); }
+.btn.stop { border-color: var(--koval-failed); }
+.demo { padding: 1.25rem; background: var(--koval-bg); color: var(--koval-text); border: 1px solid var(--koval-line); border-radius: var(--koval-radius-card); min-width: 0; }
+.demo table { font-size: .9rem; } .demo tr:last-child td { border: 0; }
+.state { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; font-family: var(--koval-mono); font-size: .9em; }
+.ico { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; } .ico .f { fill: currentColor; stroke: none; }
+.done { color: var(--koval-done); } .building { color: var(--koval-building); } .queued { color: var(--koval-queued); } .failed { color: var(--koval-failed); } .cancelled { color: var(--koval-cancelled); }
+.term { margin: 1rem 0; padding: 1rem; overflow-x: auto; background: #0f151d; color: #d7dde5; border: 1px solid var(--koval-line); border-radius: var(--koval-radius); font: .9rem/1.5 var(--koval-mono); white-space: pre; }
+.wrong .tile { position: relative; overflow: hidden; } .wrong .tile > * { width: 11rem; height: auto; }
+.wrong .stretch > svg { transform: scale(1.15, .6); } .wrong .turn > svg { transform: rotate(-14deg); }
+.wrong .paint > svg { filter: hue-rotate(120deg) saturate(3); } .wrong .glow > svg { filter: drop-shadow(4px 5px 3px #0009); }
+.wrong .pale { background: #8fa0b3; } .wrong .typed > span { width: auto; font: 700 2.6rem/1 Georgia, serif; }
+.wrong .mix { gap: 0; } .wrong .mix > svg { width: 5.5rem; }
+.note { padding: .9rem 1.1rem; background: var(--koval-warn-bg); border: 1px solid var(--koval-queued); border-radius: var(--koval-radius); max-width: 44rem; }
+.big { font-size: 2rem; line-height: 1.3; overflow-wrap: anywhere; }
+footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--koval-line); color: var(--koval-dim); }
+@media print { html { background: #fff; } h2, figure, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="top"><span>Księga znaku, wersja 1, grudzień 2026</span><a href="koval-brand.en.html" lang="en" hreflang="en">English</a></div>
+<header class="hero">
+<div class="logo"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span></div>
+<h1>KOVAL buduje programy pod komputer, który masz.</h1>
+<p class="lead">Mierzy Twój komputer, buduje program ze źródeł dokładnie pod niego i oddaje gotowy. Nazwa to po prostu kowal: ktoś, kto robi narzędzie do ręki, która będzie go używać.</p>
+<p>KOVAL to hobby i otwarty projekt jednej osoby, Sławka Majchera. Tak ma wyglądać i tak ma mówić: porządna robota, bez popisów.</p>
+</header>
+<nav aria-label="Spis treści"><ol>
+<li><a href="#voice">Jak KOVAL mówi</a><li><a href="#marks">Znaki</a><li><a href="#construction">Budowa i pole ochronne</a><li><a href="#versions">Wersje</a><li><a href="#swarog">KOVAL i SWARog</a><li><a href="#colour">Kolory</a><li><a href="#type">Pismo</a><li><a href="#parts">Przyciski, tabele, stany</a><li><a href="#wrong">Czego nie robić</a><li><a href="#badge">„Built with KOVAL”</a><li><a href="#name">Kto może używać nazwy i znaku</a><li><a href="#files">Pliki i zmienne</a><li><a href="#open">Do decyzji</a>
+</ol></nav>
+<main>
+
+<h2 id="voice">Jak KOVAL mówi</h2>
+<p>Prosto, uczciwie i ciepło. Najpierw co się stało, potem co dalej. Mówi też, czego nie sprawdził. Jeśli wynik ma jakiś warunek, to warunek stoi w tym samym zdaniu, a nie w przypisie.</p>
+<h3>Błąd</h3>
+<div class="say"><p class="good"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg> Tak</b>Te programy potrzebują glibc 2.36 lub nowszego, a ten system ma 2.31. Nic nie zostało zainstalowane.</p><p class="bad"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg> Nie tak</b>Ups! Coś poszło nie tak. Spróbuj ponownie później.</p></div>
+<h3>Powodzenie</h3>
+<div class="say"><p class="good"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg> Tak</b>hexyl jest zbudowany i zainstalowany. Suma kontrolna się zgadza.</p><p class="bad"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg> Nie tak</b>Sukces! Twój błyskawiczny, zoptymalizowany program jest gotowy!</p></div>
+<h3>Ostrzeżenie</h3>
+<div class="say"><p class="good"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg> Tak</b>Ten build nie ma podpisu, bo serwer nie ma kluczy do podpisywania. Suma kontrolna mówi tylko tyle, że plik pobrał się w całości.</p><p class="bad"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg> Nie tak</b>UWAGA: wykryto niezweryfikowany artefakt.</p></div>
+<h3>Obietnica</h3>
+<div class="say"><p class="good"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg> Tak</b>Na tym komputerze llama.cpp działała mniej więcej dwa razy szybciej, głównie dzięki nowszemu kompilatorowi. Inne programy różniły się o kilka procent, a jeden był wolniejszy.</p><p class="bad"><b><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg> Nie tak</b>KOVAL przyspiesza programy dwukrotnie.</p></div>
+<ul>
+<li>Krótkie zdania i zwykłe słowa. Nazwa techniczna zostaje, gdy to prawdziwa nazwa rzeczy: glibc, AVX2.</li>
+<li>Przycisk mówi, co się stanie: „Przerwij build”, a nie „OK”. Ta sama rzecz wszędzie nazywa się tak samo.</li>
+<li>Bez wykrzykników, bez obwiniania, bez żartów w błędach.</li>
+<li>Bez „zrobiłeś” i „zrobiłaś”: zdanie da się ułożyć tak, żeby pasowało do każdego.</li>
+<li>Nazwy piszemy <b>KOVAL</b> i <b>SWARog</b>. W odmianie: KOVAL‑a, KOVAL‑u, KOVAL‑em; SWARoga, SWARogiem. Polecenie to <code>koval</code>, małymi literami, bo tak się je wpisuje.</li>
+</ul>
+
+<h2 id="marks">Znaki</h2>
+<div class="grid">
+<figure><div class="tile"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg></span></div><figcaption><b>KOVAL.</b> Młot uderza w kowadło i lecą trzy iskry. To chwila, w której surowy metal staje się narzędziem: kod źródłowy staje się programem dla jednej maszyny.</figcaption></figure>
+<figure><div class="tile"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#e6edf3" d="M8 144 H248 V176 H8 Z"/><path fill="#ffb454" d="M8 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M72 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M136 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M200 192 h48 v48 h-48 Z"/></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#141414" d="M8 144 H248 V176 H8 Z"/><path fill="#e9a800" d="M8 192 h48 v48 h-48 Z"/><path fill="#e26a12" d="M72 192 h48 v48 h-48 Z"/><path fill="#c9281c" d="M136 192 h48 v48 h-48 Z"/><path fill="#1f4e9c" d="M200 192 h48 v48 h-48 Z"/></svg></span></div><figcaption><b>SWARog.</b> Ten sam młot rozbija jedną szeroką sztabę na cztery małe klocki. Jedna szeroka instrukcja, której procesor nie ma, zamienia się w kilka małych, które ma.</figcaption></figure>
+</div>
+<p>Młot jest w obu znakach ten sam, bo to ta sama robota. Na jasnym tle jest niebieski jak stal, a iskry stygną w locie od żółtej do czerwonej. Na ciemnym tle są tylko dwa kolory: jasny metal i bursztynowe iskry.</p>
+
+<h2 id="construction">Budowa i pole ochronne</h2>
+<div class="construct">
+<svg viewBox="-44 -44 344 344" role="img" aria-label="Znak na siatce, z polem ochronnym"><path class="space" d="M-40 -40H296V296H-40Z M8 8V248H248V8Z" fill-rule="evenodd"/><g class="ghost"><path fill="currentColor" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="currentColor" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="currentColor" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="currentColor" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="currentColor" d="M56 116.0 H32 L56 92.0 Z"/><path fill="currentColor" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></g><g class="grid"><path d="M8 8V248M8 8H248"/><path d="M32 8V248M8 32H248"/><path d="M56 8V248M8 56H248"/><path d="M80 8V248M8 80H248"/><path d="M104 8V248M8 104H248"/><path d="M128 8V248M8 128H248"/><path d="M152 8V248M8 152H248"/><path d="M176 8V248M8 176H248"/><path d="M200 8V248M8 200H248"/><path d="M224 8V248M8 224H248"/><path d="M248 8V248M8 248H248"/></g><g class="guide"><circle cx="80" cy="152" r="48"/><circle cx="104" cy="224" r="24"/><circle cx="224" cy="224" r="24"/><path d="M128 152L248 82.7M128 152L8 92"/></g><path class="dim-line" d="M-40 128H8M-40 122v12M8 122v12"/><text x="-16" y="118" text-anchor="middle">2M</text><path class="dim-line" d="M8 264H32M8 258v12M32 258v12"/><text x="20" y="284" text-anchor="middle">M</text></svg>
+<div>
+<p>Znak stoi na siatce 10 × 10 modułów. Jeden moduł, <b>M</b>, to wysokość stopy kowadła, szerokość trzonka młota i grubość liter.</p>
+<ul>
+<li>Młot spada pod kątem 30°. Kowadło ma tylko linie poziome, pionowe i kawałki koła o promieniu 1M lub 2M.</li>
+<li>Iskry to połówki kwadratów o bokach 1½M, 1M i ½M.</li>
+<li>Litery stoją na tej samej linii co stopa kowadła. Są narysowane, nie wpisane; nie ma do nich pliku z czcionką.</li>
+<li><b>Pole ochronne:</b> co najmniej 2M z każdej strony, czyli jedna piąta wysokości znaku. Nic innego tam nie wchodzi.</li>
+</ul>
+</div></div>
+<h3>Najmniejszy rozmiar</h3>
+<div class="grid">
+<figure><div class="tile koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" style="height:24px;width:auto"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" style="height:48px;width:auto"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg></div><figcaption>Pełny symbol: od 24 px, w druku od 8 mm. Mniejszy gubi trzecią iskrę.</figcaption></figure>
+<figure><div class="tile koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248" style="height:27px;width:auto"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Pełne logo: od 96 px szerokości, w druku od 28 mm.</figcaption></figure>
+<figure><div class="tile"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" style="height:16px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h16v16H0z"/><path fill="#e6edf3" d="M1 9H16V12H14V14H15V16H6V14H7V12H5Q1 12 1 9Z"/><path fill="#e6edf3" d="M5 2h4v6h-4z"/><path fill="#e6edf3" d="M9 4h7v2h-7z"/><path fill="#ffb454" d="M1 5h2v2h-2z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" style="height:32px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h32v32H0z"/><path fill="#e6edf3" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#e6edf3" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#e6edf3" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#ffb454" d="M9 17H4L9 12Z"/><path fill="#ffb454" d="M5 10H1L5 6Z"/></svg></div><figcaption>Poniżej są dwa rysunki zrobione pod rozmiar: na 16 px (jedna iskra, wszystko w całych pikselach) i na 32 px (dwie iskry).</figcaption></figure>
+</div>
+
+<h2 id="versions">Wersje</h2>
+<div class="grid">
+<figure><div class="tile wide koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>koval-light</code>: na jasne tło</figcaption></figure>
+<figure><div class="tile wide koval-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>koval-dark</code>: na ciemne tło</figcaption></figure>
+<figure><div class="tile wide white"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248" role="img"><title>KOVAL</title><path fill="#000000" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#000000" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#000000" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#000000" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#000000" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#000000" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#000000" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#000000" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>koval-black</code>: jeden kolor, na pieczątkę, grawer, wydruk czarno-biały</figcaption></figure>
+<figure><div class="tile wide black"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248" role="img"><title>KOVAL</title><path fill="#ffffff" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#ffffff" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#ffffff" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffffff" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffffff" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffffff" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#ffffff" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#ffffff" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#ffffff" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#ffffff" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#ffffff" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#ffffff" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>koval-white</code>: jeden kolor na ciemnym tle albo na zdjęciu</figcaption></figure>
+<figure><div class="tile koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg></div><figcaption><code>symbol-light</code>: gdy nazwa stoi już obok</figcaption></figure>
+<figure><div class="tile"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img"><title>KOVAL</title><path fill="#0f151d" d="M0 0h512v512H0z"/><g transform="translate(46.40 44.80) scale(1.6)"><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></g></svg></div><figcaption><code>app-icon</code>: pełny kwadrat; rogi zaokrągla telefon. <code>app-icon-maskable</code> ma więcej miejsca dookoła, na okrągłe maski.</figcaption></figure>
+</div>
+<p>Najpierw pełne logo. Sam symbol tylko tam, gdzie nazwa KOVAL stoi blisko albo gdzie nie ma miejsca.</p>
+
+<h2 id="swarog">KOVAL i SWARog</h2>
+<div class="grid">
+<figure><div class="tile wide"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span></div><figcaption>Serwer, panel, strona, instalator</figcaption></figure>
+<figure><div class="tile wide"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 984 256" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#e6edf3" d="M8 144 H248 V176 H8 Z"/><path fill="#ffb454" d="M8 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M72 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M136 192 h48 v48 h-48 Z"/><path fill="#ffb454" d="M200 192 h48 v48 h-48 Z"/><g transform="translate(304 0)"><g transform="translate(0 0)"><path fill="none" stroke="#e6edf3" stroke-width="24" d="M70.19 79.74 A30 30 0 1 0 42 120 A30 30 0 1 1 13.81 160.26"/></g><g transform="translate(100 0)"><path fill="#e6edf3" d="M0 48 H24 L42 138 L60 48 H84 L102 138 L120 48 H144 L114 192 H90 L72 102 L54 192 H30 Z"/></g><g transform="translate(250 0)"><path fill="#e6edf3" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z" fill-rule="evenodd"/></g><g transform="translate(362 0)"><path fill="#e6edf3" d="M0 48 H50 A42 42 0 0 1 63 129.9 L92 192 H65.5 L37 131 H24 V192 H0 Z M24 72 V108 H50 A18 18 0 0 0 50 72 Z" fill-rule="evenodd"/></g><g transform="translate(466 0)"><circle fill="none" stroke="#e6edf3" stroke-width="24" cx="48" cy="144" r="36"/></g><g transform="translate(580 0)"><circle fill="none" stroke="#e6edf3" stroke-width="24" cx="48" cy="144" r="36"/><path fill="none" stroke="#e6edf3" stroke-width="24" d="M84 96 V200 A34 34 0 0 1 50 234 H18"/></g></g></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 984 256" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#141414" d="M8 144 H248 V176 H8 Z"/><path fill="#e9a800" d="M8 192 h48 v48 h-48 Z"/><path fill="#e26a12" d="M72 192 h48 v48 h-48 Z"/><path fill="#c9281c" d="M136 192 h48 v48 h-48 Z"/><path fill="#1f4e9c" d="M200 192 h48 v48 h-48 Z"/><g transform="translate(304 0)"><g transform="translate(0 0)"><path fill="none" stroke="#141414" stroke-width="24" d="M70.19 79.74 A30 30 0 1 0 42 120 A30 30 0 1 1 13.81 160.26"/></g><g transform="translate(100 0)"><path fill="#141414" d="M0 48 H24 L42 138 L60 48 H84 L102 138 L120 48 H144 L114 192 H90 L72 102 L54 192 H30 Z"/></g><g transform="translate(250 0)"><path fill="#141414" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z" fill-rule="evenodd"/></g><g transform="translate(362 0)"><path fill="#141414" d="M0 48 H50 A42 42 0 0 1 63 129.9 L92 192 H65.5 L37 131 H24 V192 H0 Z M24 72 V108 H50 A18 18 0 0 0 50 72 Z" fill-rule="evenodd"/></g><g transform="translate(466 0)"><circle fill="none" stroke="#141414" stroke-width="24" cx="48" cy="144" r="36"/></g><g transform="translate(580 0)"><circle fill="none" stroke="#141414" stroke-width="24" cx="48" cy="144" r="36"/><path fill="none" stroke="#141414" stroke-width="24" d="M84 96 V200 A34 34 0 0 1 50 234 H18"/></g></g></svg></span></div><figcaption>Wtyczka do kompilatora i <code>swarog doctor</code></figcaption></figure>
+</div>
+<ul>
+<li>KOVAL to całość, SWARog to jedno z jego narzędzi. Gdy są oba, KOVAL jest pierwszy.</li>
+<li>Obok siebie mają tę samą wysokość i 4M odstępu. Nigdy nie łączymy ich w jeden znak.</li>
+<li>Na stronie tylko o SWARogu jego znak może stać sam; tekst mówi wtedy „SWARog, część KOVAL‑a”.</li>
+</ul>
+
+<h2 id="colour">Kolory</h2>
+<p>Ciemny zestaw jest wzięty z dzisiejszego panelu i strony. Jasny powstał do tej księgi, z jasnego logo i diagramów, bo ani panel, ani strona nie mają jeszcze jasnego wyglądu. Każdy kolor ma nazwę od tego, do czego służy. Używaj nazwy, nie numeru.</p>
+<h3>Tła i linie</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Tła i linie"><table><thead><tr><th>Nazwa</th><th>Ciemny</th><th>Jasny</th><th>16 kolorów</th><th>Do czego</th></tr></thead><tbody><tr><th scope=row><code>bg</code></th><td><span class="sw koval-dark" style="background:#0f151d"></span><code>#0f151d</code><small>256: 233</small></td><td><span class="sw koval-light" style="background:#f1f3f5"></span><code>#f1f3f5</code><small>256: 255</small></td><td><code>–</code></td><td>tło strony</td></tr>
+<tr><th scope=row><code>surface</code></th><td><span class="sw koval-dark" style="background:#16202b"></span><code>#16202b</code><small>256: 234</small></td><td><span class="sw koval-light" style="background:#ffffff"></span><code>#ffffff</code><small>256: 231</small></td><td><code>–</code></td><td>karty, tabele, okno logowania</td></tr>
+<tr><th scope=row><code>bar</code></th><td><span class="sw koval-dark" style="background:#1b2430"></span><code>#1b2430</code><small>256: 235</small></td><td><span class="sw koval-light" style="background:#e4e8ec"></span><code>#e4e8ec</code><small>256: 254</small></td><td><code>–</code></td><td>pasek tytułu, spokojny komunikat</td></tr>
+<tr><th scope=row><code>hover</code></th><td><span class="sw koval-dark" style="background:#1f2b39"></span><code>#1f2b39</code><small>256: 235</small></td><td><span class="sw koval-light" style="background:#e4e8ec"></span><code>#e4e8ec</code><small>256: 254</small></td><td><code>–</code></td><td>wiersz lub przycisk pod wskaźnikiem</td></tr>
+<tr><th scope=row><code>line</code></th><td><span class="sw koval-dark" style="background:#2a3a4c"></span><code>#2a3a4c</code><small>256: 237</small></td><td><span class="sw koval-light" style="background:#d3d8de"></span><code>#d3d8de</code><small>256: 188</small></td><td><code>–</code></td><td>cienkie linie, które tylko dzielą; nigdy brzeg pola</td></tr>
+<tr><th scope=row><code>control</code></th><td><span class="sw koval-dark" style="background:#6b8097"></span><code>#6b8097</code><small>256: 67</small></td><td><span class="sw koval-light" style="background:#6b7683"></span><code>#6b7683</code><small>256: 243</small></td><td><code>–</code></td><td>brzeg pola i przycisku</td></tr>
+<tr><th scope=row><code>warn-bg</code></th><td><span class="sw koval-dark" style="background:#3a2c14"></span><code>#3a2c14</code><small>256: 236</small></td><td><span class="sw koval-light" style="background:#fff3e0"></span><code>#fff3e0</code><small>256: 255</small></td><td><code>–</code></td><td>tło ostrzeżenia</td></tr>
+<tr><th scope=row><code>failed-bg</code></th><td><span class="sw koval-dark" style="background:#3b1d1d"></span><code>#3b1d1d</code><small>256: 235</small></td><td><span class="sw koval-light" style="background:#fdeceb"></span><code>#fdeceb</code><small>256: 255</small></td><td><code>–</code></td><td>tło błędu</td></tr>
+<tr><th scope=row><code>done-bg</code></th><td><span class="sw koval-dark" style="background:#12301b"></span><code>#12301b</code><small>256: 235</small></td><td><span class="sw koval-light" style="background:#e8f5ea"></span><code>#e8f5ea</code><small>256: 255</small></td><td><code>–</code></td><td>tło powodzenia</td></tr></tbody></table></div>
+<h3>Tekst i działania</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Tekst i działania"><table><thead><tr><th>Nazwa</th><th>Ciemny</th><th>Jasny</th><th>16 kolorów</th><th>Do czego</th></tr></thead><tbody><tr><th scope=row><code>text</code></th><td><span class="sw koval-dark" style="background:#d7dde5"></span><code>#d7dde5</code><small>256: 253</small></td><td><span class="sw koval-light" style="background:#1a1f26"></span><code>#1a1f26</code><small>256: 234</small></td><td><code>default</code></td><td>tekst</td></tr>
+<tr><th scope=row><code>dim</code></th><td><span class="sw koval-dark" style="background:#8492a3"></span><code>#8492a3</code><small>256: 246</small></td><td><span class="sw koval-light" style="background:#4a5360"></span><code>#4a5360</code><small>256: 239</small></td><td><code>2</code></td><td>to, co czyta się w drugiej kolejności: daty, wersje, podpisy</td></tr>
+<tr><th scope=row><code>accent</code></th><td><span class="sw koval-dark" style="background:#ffb454"></span><code>#ffb454</code><small>256: 215</small></td><td><span class="sw koval-light" style="background:#9c3510"></span><code>#9c3510</code><small>256: 88</small></td><td><code>1;33</code></td><td>nazwa, tytuły części, numery kroków</td></tr>
+<tr><th scope=row><code>link</code></th><td><span class="sw koval-dark" style="background:#79c0ff"></span><code>#79c0ff</code><small>256: 75</small></td><td><span class="sw koval-light" style="background:#1f4e9c"></span><code>#1f4e9c</code><small>256: 25</small></td><td><code>94</code></td><td>linki</td></tr>
+<tr><th scope=row><code>action</code></th><td><span class="sw koval-dark" style="background:#ffb454"></span><code>#ffb454</code><small>256: 215</small></td><td><span class="sw koval-light" style="background:#1f4e9c"></span><code>#1f4e9c</code><small>256: 25</small></td><td><code>–</code></td><td>jedyny główny przycisk</td></tr>
+<tr><th scope=row><code>action-hover</code></th><td><span class="sw koval-dark" style="background:#ffc980"></span><code>#ffc980</code><small>256: 222</small></td><td><span class="sw koval-light" style="background:#173d7c"></span><code>#173d7c</code><small>256: 25</small></td><td><code>–</code></td><td>ten sam, pod wskaźnikiem</td></tr>
+<tr><th scope=row><code>action-text</code></th><td><span class="sw koval-dark" style="background:#0f151d"></span><code>#0f151d</code><small>256: 233</small></td><td><span class="sw koval-light" style="background:#ffffff"></span><code>#ffffff</code><small>256: 231</small></td><td><code>–</code></td><td>słowa na nim</td></tr>
+<tr><th scope=row><code>focus</code></th><td><span class="sw koval-dark" style="background:#ffb454"></span><code>#ffb454</code><small>256: 215</small></td><td><span class="sw koval-light" style="background:#1f4e9c"></span><code>#1f4e9c</code><small>256: 25</small></td><td><code>–</code></td><td>ramka wokół miejsca, w którym jest klawiatura</td></tr></tbody></table></div>
+<h3>Stany</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Stany"><table><thead><tr><th>Nazwa</th><th>Ciemny</th><th>Jasny</th><th>16 kolorów</th><th>Do czego</th></tr></thead><tbody><tr><th scope=row><code>done</code></th><td><span class="sw koval-dark" style="background:#7ee787"></span><code>#7ee787</code><small>256: 78</small></td><td><span class="sw koval-light" style="background:#1a6b2e"></span><code>#1a6b2e</code><small>256: 22</small></td><td><code>32</code></td><td>build skończony</td></tr>
+<tr><th scope=row><code>building</code></th><td><span class="sw koval-dark" style="background:#79c0ff"></span><code>#79c0ff</code><small>256: 75</small></td><td><span class="sw koval-light" style="background:#1f4e9c"></span><code>#1f4e9c</code><small>256: 25</small></td><td><code>94</code></td><td>build w toku</td></tr>
+<tr><th scope=row><code>queued</code></th><td><span class="sw koval-dark" style="background:#e3b341"></span><code>#e3b341</code><small>256: 221</small></td><td><span class="sw koval-light" style="background:#7a5200"></span><code>#7a5200</code><small>256: 94</small></td><td><code>33</code></td><td>build czeka; ostrzeżenia</td></tr>
+<tr><th scope=row><code>failed</code></th><td><span class="sw koval-dark" style="background:#ff7b72"></span><code>#ff7b72</code><small>256: 210</small></td><td><span class="sw koval-light" style="background:#b3211a"></span><code>#b3211a</code><small>256: 124</small></td><td><code>31</code></td><td>build nieudany; błędy; przerywanie czegoś</td></tr>
+<tr><th scope=row><code>cancelled</code></th><td><span class="sw koval-dark" style="background:#8492a3"></span><code>#8492a3</code><small>256: 246</small></td><td><span class="sw koval-light" style="background:#4a5360"></span><code>#4a5360</code><small>256: 239</small></td><td><code>2</code></td><td>build przerwany przez człowieka</td></tr></tbody></table></div>
+<h3>Znaki</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Kolory znaków"><table><thead><tr><th>Nazwa</th><th>Ciemny</th><th>Jasny</th><th>Do czego</th></tr></thead><tbody><tr><th scope=row><code>mark-body</code></th><td><span class="sw" style="background:#e6edf3"></span><code>#e6edf3</code></td><td><span class="sw" style="background:#141414"></span><code>#141414</code></td><td>kowadło i litery</td></tr>
+<tr><th scope=row><code>mark-hammer</code></th><td><span class="sw" style="background:#e6edf3"></span><code>#e6edf3</code></td><td><span class="sw" style="background:#1f4e9c"></span><code>#1f4e9c</code></td><td>młot</td></tr>
+<tr><th scope=row><code>mark-spark-1</code></th><td><span class="sw" style="background:#ffb454"></span><code>#ffb454</code></td><td><span class="sw" style="background:#e9a800"></span><code>#e9a800</code></td><td>najbliższa, największa iskra</td></tr>
+<tr><th scope=row><code>mark-spark-2</code></th><td><span class="sw" style="background:#ffb454"></span><code>#ffb454</code></td><td><span class="sw" style="background:#e26a12"></span><code>#e26a12</code></td><td>środkowa iskra</td></tr>
+<tr><th scope=row><code>mark-spark-3</code></th><td><span class="sw" style="background:#ffb454"></span><code>#ffb454</code></td><td><span class="sw" style="background:#c9281c"></span><code>#c9281c</code></td><td>najdalsza, najmniejsza iskra</td></tr></tbody></table></div>
+<p>Kolory iskier są dla znaków i ozdób. Żółty i pomarańczowy są za blade na tekst na białym tle.</p>
+<h3>W terminalu</h3>
+<p>„256” to najbliższy kolor terminala z 256 kolorami. „16 kolorów” to kod po <code>ESC[</code>. W terminalu z 16 kolorami o wyglądzie koloru decydują ustawienia człowieka, więc kontrastu nie da się obiecać. To jeszcze jeden powód, żeby stan był zawsze także słowem. Gdy jest ustawione <code>NO_COLOR</code>, kolorów nie ma wcale.</p>
+<h3>Kontrast</h3>
+<p>Najmniej to WCAG AA: 4,5:1 dla tekstu, 3:1 dla brzegów pól i ramki klawiatury. Liczby są policzone z pliku ze zmiennymi. <code>build.py --check</code> zgłasza błąd, gdy któraś spadnie poniżej progu.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Kontrast"><table><thead><tr><th>Para</th><th>Ciemny</th><th>Jasny</th><th>Próg</th></tr></thead><tbody><tr><td><code>text</code> / <code>bg</code></td><td><span class="try" style="color:#d7dde5;background:#0f151d">Aa 12</span> <b>13,41:1</b></td><td><span class="try" style="color:#1a1f26;background:#f1f3f5">Aa 12</span> <b>14,88:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>surface</code></td><td><span class="try" style="color:#d7dde5;background:#16202b">Aa 12</span> <b>12,04:1</b></td><td><span class="try" style="color:#1a1f26;background:#ffffff">Aa 12</span> <b>16,56:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>bar</code></td><td><span class="try" style="color:#d7dde5;background:#1b2430">Aa 12</span> <b>11,45:1</b></td><td><span class="try" style="color:#1a1f26;background:#e4e8ec">Aa 12</span> <b>13,44:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>hover</code></td><td><span class="try" style="color:#d7dde5;background:#1f2b39">Aa 12</span> <b>10,5:1</b></td><td><span class="try" style="color:#1a1f26;background:#e4e8ec">Aa 12</span> <b>13,44:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>dim</code> / <code>bg</code></td><td><span class="try" style="color:#8492a3;background:#0f151d">Aa 12</span> <b>5,78:1</b></td><td><span class="try" style="color:#4a5360;background:#f1f3f5">Aa 12</span> <b>6,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>dim</code> / <code>surface</code></td><td><span class="try" style="color:#8492a3;background:#16202b">Aa 12</span> <b>5,19:1</b></td><td><span class="try" style="color:#4a5360;background:#ffffff">Aa 12</span> <b>7,78:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>dim</code> / <code>bar</code></td><td><span class="try" style="color:#8492a3;background:#1b2430">Aa 12</span> <b>4,93:1</b></td><td><span class="try" style="color:#4a5360;background:#e4e8ec">Aa 12</span> <b>6,32:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>dim</code> / <code>hover</code></td><td><span class="try" style="color:#8492a3;background:#1f2b39">Aa 12</span> <b>4,52:1</b></td><td><span class="try" style="color:#4a5360;background:#e4e8ec">Aa 12</span> <b>6,32:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>accent</code> / <code>bg</code></td><td><span class="try" style="color:#ffb454;background:#0f151d">Aa 12</span> <b>10,39:1</b></td><td><span class="try" style="color:#9c3510;background:#f1f3f5">Aa 12</span> <b>6,44:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>accent</code> / <code>surface</code></td><td><span class="try" style="color:#ffb454;background:#16202b">Aa 12</span> <b>9,33:1</b></td><td><span class="try" style="color:#9c3510;background:#ffffff">Aa 12</span> <b>7,16:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>accent</code> / <code>bar</code></td><td><span class="try" style="color:#ffb454;background:#1b2430">Aa 12</span> <b>8,87:1</b></td><td><span class="try" style="color:#9c3510;background:#e4e8ec">Aa 12</span> <b>5,81:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>link</code> / <code>bg</code></td><td><span class="try" style="color:#79c0ff;background:#0f151d">Aa 12</span> <b>9,42:1</b></td><td><span class="try" style="color:#1f4e9c;background:#f1f3f5">Aa 12</span> <b>7,18:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>link</code> / <code>surface</code></td><td><span class="try" style="color:#79c0ff;background:#16202b">Aa 12</span> <b>8,46:1</b></td><td><span class="try" style="color:#1f4e9c;background:#ffffff">Aa 12</span> <b>7,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>done</code> / <code>bg</code></td><td><span class="try" style="color:#7ee787;background:#0f151d">Aa 12</span> <b>11,93:1</b></td><td><span class="try" style="color:#1a6b2e;background:#f1f3f5">Aa 12</span> <b>5,92:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>done</code> / <code>surface</code></td><td><span class="try" style="color:#7ee787;background:#16202b">Aa 12</span> <b>10,71:1</b></td><td><span class="try" style="color:#1a6b2e;background:#ffffff">Aa 12</span> <b>6,59:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>done</code> / <code>hover</code></td><td><span class="try" style="color:#7ee787;background:#1f2b39">Aa 12</span> <b>9,34:1</b></td><td><span class="try" style="color:#1a6b2e;background:#e4e8ec">Aa 12</span> <b>5,35:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>done-bg</code></td><td><span class="try" style="color:#d7dde5;background:#12301b">Aa 12</span> <b>10,49:1</b></td><td><span class="try" style="color:#1a1f26;background:#e8f5ea">Aa 12</span> <b>14,73:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>done</code> / <code>done-bg</code></td><td><span class="try" style="color:#7ee787;background:#12301b">Aa 12</span> <b>9,33:1</b></td><td><span class="try" style="color:#1a6b2e;background:#e8f5ea">Aa 12</span> <b>5,86:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>building</code> / <code>bg</code></td><td><span class="try" style="color:#79c0ff;background:#0f151d">Aa 12</span> <b>9,42:1</b></td><td><span class="try" style="color:#1f4e9c;background:#f1f3f5">Aa 12</span> <b>7,18:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>building</code> / <code>surface</code></td><td><span class="try" style="color:#79c0ff;background:#16202b">Aa 12</span> <b>8,46:1</b></td><td><span class="try" style="color:#1f4e9c;background:#ffffff">Aa 12</span> <b>7,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>building</code> / <code>hover</code></td><td><span class="try" style="color:#79c0ff;background:#1f2b39">Aa 12</span> <b>7,38:1</b></td><td><span class="try" style="color:#1f4e9c;background:#e4e8ec">Aa 12</span> <b>6,48:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>queued</code> / <code>bg</code></td><td><span class="try" style="color:#e3b341;background:#0f151d">Aa 12</span> <b>9,42:1</b></td><td><span class="try" style="color:#7a5200;background:#f1f3f5">Aa 12</span> <b>6,22:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>queued</code> / <code>surface</code></td><td><span class="try" style="color:#e3b341;background:#16202b">Aa 12</span> <b>8,45:1</b></td><td><span class="try" style="color:#7a5200;background:#ffffff">Aa 12</span> <b>6,92:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>queued</code> / <code>hover</code></td><td><span class="try" style="color:#e3b341;background:#1f2b39">Aa 12</span> <b>7,37:1</b></td><td><span class="try" style="color:#7a5200;background:#e4e8ec">Aa 12</span> <b>5,61:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>warn-bg</code></td><td><span class="try" style="color:#d7dde5;background:#3a2c14">Aa 12</span> <b>9,91:1</b></td><td><span class="try" style="color:#1a1f26;background:#fff3e0">Aa 12</span> <b>15,1:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>queued</code> / <code>warn-bg</code></td><td><span class="try" style="color:#e3b341;background:#3a2c14">Aa 12</span> <b>6,96:1</b></td><td><span class="try" style="color:#7a5200;background:#fff3e0">Aa 12</span> <b>6,31:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>failed</code> / <code>bg</code></td><td><span class="try" style="color:#ff7b72;background:#0f151d">Aa 12</span> <b>7,27:1</b></td><td><span class="try" style="color:#b3211a;background:#f1f3f5">Aa 12</span> <b>5,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>failed</code> / <code>surface</code></td><td><span class="try" style="color:#ff7b72;background:#16202b">Aa 12</span> <b>6,52:1</b></td><td><span class="try" style="color:#b3211a;background:#ffffff">Aa 12</span> <b>6,66:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>failed</code> / <code>hover</code></td><td><span class="try" style="color:#ff7b72;background:#1f2b39">Aa 12</span> <b>5,69:1</b></td><td><span class="try" style="color:#b3211a;background:#e4e8ec">Aa 12</span> <b>5,41:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>text</code> / <code>failed-bg</code></td><td><span class="try" style="color:#d7dde5;background:#3b1d1d">Aa 12</span> <b>11,13:1</b></td><td><span class="try" style="color:#1a1f26;background:#fdeceb">Aa 12</span> <b>14,49:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>failed</code> / <code>failed-bg</code></td><td><span class="try" style="color:#ff7b72;background:#3b1d1d">Aa 12</span> <b>6,03:1</b></td><td><span class="try" style="color:#b3211a;background:#fdeceb">Aa 12</span> <b>5,83:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>cancelled</code> / <code>bg</code></td><td><span class="try" style="color:#8492a3;background:#0f151d">Aa 12</span> <b>5,78:1</b></td><td><span class="try" style="color:#4a5360;background:#f1f3f5">Aa 12</span> <b>6,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>cancelled</code> / <code>surface</code></td><td><span class="try" style="color:#8492a3;background:#16202b">Aa 12</span> <b>5,19:1</b></td><td><span class="try" style="color:#4a5360;background:#ffffff">Aa 12</span> <b>7,78:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>cancelled</code> / <code>hover</code></td><td><span class="try" style="color:#8492a3;background:#1f2b39">Aa 12</span> <b>4,52:1</b></td><td><span class="try" style="color:#4a5360;background:#e4e8ec">Aa 12</span> <b>6,32:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>action-text</code> / <code>action</code></td><td><span class="try" style="color:#0f151d;background:#ffb454">Aa 12</span> <b>10,39:1</b></td><td><span class="try" style="color:#ffffff;background:#1f4e9c">Aa 12</span> <b>7,99:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>action-text</code> / <code>action-hover</code></td><td><span class="try" style="color:#0f151d;background:#ffc980">Aa 12</span> <b>12,15:1</b></td><td><span class="try" style="color:#ffffff;background:#173d7c">Aa 12</span> <b>10,52:1</b></td><td>4,5:1</td></tr>
+<tr><td><code>control</code> / <code>bg</code></td><td><span class="try" style="color:#6b8097;background:#0f151d">Aa 12</span> <b>4,5:1</b></td><td><span class="try" style="color:#6b7683;background:#f1f3f5">Aa 12</span> <b>4,15:1</b></td><td>3:1</td></tr>
+<tr><td><code>control</code> / <code>surface</code></td><td><span class="try" style="color:#6b8097;background:#16202b">Aa 12</span> <b>4,04:1</b></td><td><span class="try" style="color:#6b7683;background:#ffffff">Aa 12</span> <b>4,62:1</b></td><td>3:1</td></tr>
+<tr><td><code>focus</code> / <code>bg</code></td><td><span class="try" style="color:#ffb454;background:#0f151d">Aa 12</span> <b>10,39:1</b></td><td><span class="try" style="color:#1f4e9c;background:#f1f3f5">Aa 12</span> <b>7,18:1</b></td><td>3:1</td></tr>
+<tr><td><code>focus</code> / <code>surface</code></td><td><span class="try" style="color:#ffb454;background:#16202b">Aa 12</span> <b>9,33:1</b></td><td><span class="try" style="color:#1f4e9c;background:#ffffff">Aa 12</span> <b>7,99:1</b></td><td>3:1</td></tr></tbody></table></div>
+
+<h2 id="type">Pismo</h2>
+<div class="grid">
+<figure><div class="tile"><span class="big">Zażółć gęślą jaźń</span></div><figcaption><b>Tekst: Noto Sans</b>, licencja SIL Open Font License 1.1. Gdy jej nie ma, czcionka systemu.<br><code>"Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif</code></figcaption></figure>
+<figure><div class="tile"><span class="big mono">11,3 / 84 0O 1lI</span></div><figcaption><b>Liczby i kod: Noto Sans Mono</b>, licencja SIL Open Font License 1.1. Gdy jej nie ma, stała szerokość z systemu.<br><code>"Noto Sans Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace</code></figcaption></figure>
+</div>
+<ul>
+<li>Żadna strona nie pobiera czcionki z sieci. Z czcionką systemu też wygląda dobrze.</li>
+<li>Dwie grubości: zwykła do tekstu, gruba do tytułów i przycisków.</li>
+<li>Tekst ma 17 px i odstęp wierszy 1,6; wiersz ma najwyżej około 75 znaków. Tytuły mają 36, 23 i 19 px, na telefonie trochę mniej.</li>
+<li>Polecenia, nazwy plików, wersje i zmierzone liczby mają stałą szerokość, żeby kolumny stały równo.</li>
+</ul>
+
+<h2 id="parts">Przyciski, tabele, stany</h2>
+<p>Te kształty są z panelu. W terminalu przycisk to zaokrąglona ramka; w przeglądarce główny przycisk jest wypełniony.</p>
+<div class="grid">
+<div class="demo koval-dark"><p>Ciemny</p><div class="btns"><span class="btn main">Zaloguj się</span><span class="btn">Wróć</span><span class="btn stop">Przerwij build</span></div></div>
+<div class="demo koval-light"><p>Jasny</p><div class="btns"><span class="btn main">Zaloguj się</span><span class="btn">Wróć</span><span class="btn stop">Przerwij build</span></div></div>
+</div>
+<ul>
+<li>Jeden główny przycisk na ekranie. Reszta to ramki.</li>
+<li>To, czego nie da się cofnąć, ma czerwoną ramkę i pyta jeszcze raz: „Tak, przerwij” i „Buduj dalej”.</li>
+<li>Co najmniej 44 px wysokości na stronie, 3 wiersze w terminalu. Ramka klawiatury jest zawsze widoczna.</li>
+</ul>
+<h3>Tabele i stany</h3>
+<div class="grid">
+<div class="demo koval-dark scroll" tabindex="0" role="region" aria-label="Przykład tabeli, ciemny"><table><thead><tr><th>Stan</th><th>Projekt</th><th>Kiedy</th></tr></thead><tbody>
+<tr><td><span class="state building"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path class="f" d="M7 13.5H1.5L7 8ZM10.5 9H7.5l3-3ZM14.5 4.5h-2.5L14.5 2Z"/></svg>buduje się</span></td><td>sharkdp/hexyl</td><td>27 s</td></tr>
+<tr><td><span class="state queued"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path class="f" d="M2 7h2.5v2.5H2zM6.75 7h2.5v2.5h-2.5zM11.5 7H14v2.5h-2.5z"/></svg>czeka</span></td><td>lz4/lz4</td><td>1 min</td></tr>
+<tr><td><span class="state done"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg>gotowy</span></td><td>BurntSushi/ripgrep</td><td>50 min</td></tr>
+<tr><td><span class="state failed"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>nieudany</span></td><td>sharkdp/fd</td><td>1 h</td></tr>
+<tr><td><span class="state cancelled"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>przerwany</span></td><td>madler/zlib</td><td>4 h</td></tr></tbody></table></div>
+<div class="demo koval-light scroll" tabindex="0" role="region" aria-label="Przykład tabeli, jasny"><table><thead><tr><th>Stan</th><th>Projekt</th><th>Kiedy</th></tr></thead><tbody>
+<tr><td><span class="state building"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path class="f" d="M7 13.5H1.5L7 8ZM10.5 9H7.5l3-3ZM14.5 4.5h-2.5L14.5 2Z"/></svg>buduje się</span></td><td>sharkdp/hexyl</td><td>27 s</td></tr>
+<tr><td><span class="state queued"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path class="f" d="M2 7h2.5v2.5H2zM6.75 7h2.5v2.5h-2.5zM11.5 7H14v2.5h-2.5z"/></svg>czeka</span></td><td>lz4/lz4</td><td>1 min</td></tr>
+<tr><td><span class="state done"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg>gotowy</span></td><td>BurntSushi/ripgrep</td><td>50 min</td></tr>
+<tr><td><span class="state failed"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>nieudany</span></td><td>sharkdp/fd</td><td>1 h</td></tr>
+<tr><td><span class="state cancelled"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>przerwany</span></td><td>madler/zlib</td><td>4 h</td></tr></tbody></table></div>
+</div>
+<ul>
+<li>Stan to zawsze słowo. Kolor i ikona tylko pomagają, same nic nie znaczą.</li>
+<li>Stan jest w pierwszej kolumnie. Wiersze dzielą cienkie linie; bez pasków i bez ramek wokół komórek.</li>
+<li>Ikony są nowe, to propozycja. „Buduje się” to trzy iskry, „czeka” to klocki SWARoga. Panel pokazuje dziś same słowa i może tak zostać.</li>
+</ul>
+<div class="term" tabindex="0" role="region" aria-label="Przykład w terminalu"><span style="color:#ffb454;font-weight:700">KOVAL</span>  <span style="color:#8492a3">3 builds</span>
+
+<span style="color:#79c0ff">building</span>   sharkdp/hexyl       <span style="color:#8492a3">27 s</span>
+<span style="color:#7ee787">done</span>       BurntSushi/ripgrep  <span style="color:#8492a3">50 min ago</span>
+<span style="color:#ff7b72">failed</span>     sharkdp/fd          <span style="color:#8492a3">1 h ago</span></div>
+
+<h2 id="wrong">Czego nie robić</h2>
+<div class="grid wrong">
+<figure><div class="tile koval-light stretch"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Nie rozciągaj i nie ściskaj.</figcaption></figure>
+<figure><div class="tile koval-light turn"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Nie obracaj. Młot ma już swój kąt.</figcaption></figure>
+<figure><div class="tile koval-light paint"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Nie zmieniaj kolorów.</figcaption></figure>
+<figure><div class="tile koval-light glow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Bez cieni, poświat i obrysów.</figcaption></figure>
+<figure><div class="tile pale"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption>Nie na średnim odcieniu ani na pstrym zdjęciu. Tam użyj wersji w jednym kolorze albo spokojnego tła.</figcaption></figure>
+<figure><div class="tile koval-light typed"><span class="koval-free">Koval</span></div><figcaption>Nie pisz logo czcionką.</figcaption></figure>
+<figure><div class="tile koval-light mix"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#141414" d="M8 144 H248 V176 H8 Z"/><path fill="#e9a800" d="M8 192 h48 v48 h-48 Z"/><path fill="#e26a12" d="M72 192 h48 v48 h-48 Z"/><path fill="#c9281c" d="M136 192 h48 v48 h-48 Z"/><path fill="#1f4e9c" d="M200 192 h48 v48 h-48 Z"/></svg></div><figcaption>Nie łącz obu znaków w jeden.</figcaption></figure>
+</div>
+
+<h2 id="badge">„Built with KOVAL”</h2>
+<div class="grid">
+<figure><div class="tile koval-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 32" style="height:32px;width:auto" role="img"><title>Built with KOVAL</title><rect x=".5" y=".5" width="163" height="31" rx="5" fill="#0f151d" stroke="#6b8097"/><g transform="translate(9 5) scale(.6875)"><path fill="#e6edf3" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#e6edf3" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#e6edf3" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#ffb454" d="M9 17H4L9 12Z"/><path fill="#ffb454" d="M5 10H1L5 6Z"/></g><path fill="#e6edf3" transform="translate(38 21.4) translate(0 -20)" d="M 4.515,9.29 q 2.01,0 3.03,0.6 1.035,0.585 1.035,2.055 0,0.945 -0.525,1.575 -0.525,0.615 -1.515,0.795 v 0.075 q 0.675,0.105 1.215,0.39 0.555,0.285 0.87,0.81 0.315,0.525 0.315,1.365 0,1.455 -1.005,2.25 Q 6.945,20 5.22,20 H 1.455 V 9.29 Z m 0.27,4.56 q 1.38,0 1.89,-0.435 0.51,-0.45 0.51,-1.32 0,-0.885 -0.63,-1.26 -0.615,-0.39 -1.98,-0.39 h -1.77 v 3.405 z m -1.98,1.125 v 3.885 h 2.16 q 1.425,0 1.98,-0.555 Q 7.5,17.75 7.5,16.85 7.5,16.01 6.915,15.5 6.345,14.975 4.86,14.975 Z M 17.744994,11.96 V 20 h -1.08 l -0.195,-1.065 h -0.06 q -0.39,0.63 -1.08,0.93 -0.69,0.285 -1.47,0.285 -1.455,0 -2.19,-0.69 -0.735,-0.705 -0.735,-2.235 V 11.96 h 1.335 v 5.175 q 0,1.92 1.785,1.92 1.335,0 1.845,-0.75 0.525,-0.75 0.525,-2.16 V 11.96 Z M 20.969995,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 25.484986,20 h -1.32 V 8.6 h 1.32 z M 30.719977,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 42.539982,15.455 q -0.195,-0.615 -0.345,-1.2 -0.135,-0.6 -0.21,-0.93 h -0.06 q -0.06,0.33 -0.195,0.93 -0.135,0.585 -0.345,1.215 l -1.44,4.515 h -1.5 l -2.205,-8.04 h 1.365 l 1.11,4.29 q 0.165,0.645 0.315,1.305 0.15,0.66 0.21,1.095 h 0.06 q 0.06,-0.255 0.135,-0.63 0.09,-0.375 0.195,-0.78 0.105,-0.42 0.21,-0.75 l 1.425,-4.53 h 1.44 l 1.38,4.53 q 0.165,0.51 0.315,1.11 0.165,0.6 0.225,1.035 h 0.06 q 0.045,-0.375 0.195,-1.035 0.165,-0.66 0.345,-1.35 l 1.125,-4.29 h 1.35 l -2.235,8.04 h -1.545 z M 49.814971,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 55.694962,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 59.744963,11.945 q 0,0.6 -0.075,1.125 h 0.09 q 0.39,-0.615 1.05,-0.93 0.675,-0.315 1.455,-0.315 1.47,0 2.205,0.705 0.735,0.69 0.735,2.235 V 20 h -1.305 v -5.145 q 0,-1.935 -1.8,-1.935 -1.35,0 -1.86,0.765 -0.495,0.75 -0.495,2.16 V 20 h -1.32 V 8.6 h 1.32 z"/><g transform="translate(108.5 7.1) scale(.0744)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>badge-dark</code></figcaption></figure>
+<figure><div class="tile koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 32" style="height:32px;width:auto" role="img"><title>Built with KOVAL</title><rect x=".5" y=".5" width="163" height="31" rx="5" fill="#ffffff" stroke="#6b7683"/><g transform="translate(9 5) scale(.6875)"><path fill="#141414" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#141414" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#141414" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#e26a12" d="M9 17H4L9 12Z"/><path fill="#e26a12" d="M5 10H1L5 6Z"/></g><path fill="#141414" transform="translate(38 21.4) translate(0 -20)" d="M 4.515,9.29 q 2.01,0 3.03,0.6 1.035,0.585 1.035,2.055 0,0.945 -0.525,1.575 -0.525,0.615 -1.515,0.795 v 0.075 q 0.675,0.105 1.215,0.39 0.555,0.285 0.87,0.81 0.315,0.525 0.315,1.365 0,1.455 -1.005,2.25 Q 6.945,20 5.22,20 H 1.455 V 9.29 Z m 0.27,4.56 q 1.38,0 1.89,-0.435 0.51,-0.45 0.51,-1.32 0,-0.885 -0.63,-1.26 -0.615,-0.39 -1.98,-0.39 h -1.77 v 3.405 z m -1.98,1.125 v 3.885 h 2.16 q 1.425,0 1.98,-0.555 Q 7.5,17.75 7.5,16.85 7.5,16.01 6.915,15.5 6.345,14.975 4.86,14.975 Z M 17.744994,11.96 V 20 h -1.08 l -0.195,-1.065 h -0.06 q -0.39,0.63 -1.08,0.93 -0.69,0.285 -1.47,0.285 -1.455,0 -2.19,-0.69 -0.735,-0.705 -0.735,-2.235 V 11.96 h 1.335 v 5.175 q 0,1.92 1.785,1.92 1.335,0 1.845,-0.75 0.525,-0.75 0.525,-2.16 V 11.96 Z M 20.969995,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 25.484986,20 h -1.32 V 8.6 h 1.32 z M 30.719977,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 42.539982,15.455 q -0.195,-0.615 -0.345,-1.2 -0.135,-0.6 -0.21,-0.93 h -0.06 q -0.06,0.33 -0.195,0.93 -0.135,0.585 -0.345,1.215 l -1.44,4.515 h -1.5 l -2.205,-8.04 h 1.365 l 1.11,4.29 q 0.165,0.645 0.315,1.305 0.15,0.66 0.21,1.095 h 0.06 q 0.06,-0.255 0.135,-0.63 0.09,-0.375 0.195,-0.78 0.105,-0.42 0.21,-0.75 l 1.425,-4.53 h 1.44 l 1.38,4.53 q 0.165,0.51 0.315,1.11 0.165,0.6 0.225,1.035 h 0.06 q 0.045,-0.375 0.195,-1.035 0.165,-0.66 0.345,-1.35 l 1.125,-4.29 h 1.35 l -2.235,8.04 h -1.545 z M 49.814971,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 55.694962,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 59.744963,11.945 q 0,0.6 -0.075,1.125 h 0.09 q 0.39,-0.615 1.05,-0.93 0.675,-0.315 1.455,-0.315 1.47,0 2.205,0.705 0.735,0.69 0.735,2.235 V 20 h -1.305 v -5.145 q 0,-1.935 -1.8,-1.935 -1.35,0 -1.86,0.765 -0.495,0.75 -0.495,2.16 V 20 h -1.32 V 8.6 h 1.32 z"/><g transform="translate(108.5 7.1) scale(.0744)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>badge-light</code></figcaption></figure>
+<figure><div class="tile white"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 32" style="height:32px;width:auto" role="img"><title>Built with KOVAL</title><rect x=".5" y=".5" width="163" height="31" rx="5" fill="none" stroke="#000000"/><g transform="translate(9 5) scale(.6875)"><path fill="#000000" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#000000" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#000000" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#000000" d="M9 17H4L9 12Z"/><path fill="#000000" d="M5 10H1L5 6Z"/></g><path fill="#000000" transform="translate(38 21.4) translate(0 -20)" d="M 4.515,9.29 q 2.01,0 3.03,0.6 1.035,0.585 1.035,2.055 0,0.945 -0.525,1.575 -0.525,0.615 -1.515,0.795 v 0.075 q 0.675,0.105 1.215,0.39 0.555,0.285 0.87,0.81 0.315,0.525 0.315,1.365 0,1.455 -1.005,2.25 Q 6.945,20 5.22,20 H 1.455 V 9.29 Z m 0.27,4.56 q 1.38,0 1.89,-0.435 0.51,-0.45 0.51,-1.32 0,-0.885 -0.63,-1.26 -0.615,-0.39 -1.98,-0.39 h -1.77 v 3.405 z m -1.98,1.125 v 3.885 h 2.16 q 1.425,0 1.98,-0.555 Q 7.5,17.75 7.5,16.85 7.5,16.01 6.915,15.5 6.345,14.975 4.86,14.975 Z M 17.744994,11.96 V 20 h -1.08 l -0.195,-1.065 h -0.06 q -0.39,0.63 -1.08,0.93 -0.69,0.285 -1.47,0.285 -1.455,0 -2.19,-0.69 -0.735,-0.705 -0.735,-2.235 V 11.96 h 1.335 v 5.175 q 0,1.92 1.785,1.92 1.335,0 1.845,-0.75 0.525,-0.75 0.525,-2.16 V 11.96 Z M 20.969995,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 25.484986,20 h -1.32 V 8.6 h 1.32 z M 30.719977,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 42.539982,15.455 q -0.195,-0.615 -0.345,-1.2 -0.135,-0.6 -0.21,-0.93 h -0.06 q -0.06,0.33 -0.195,0.93 -0.135,0.585 -0.345,1.215 l -1.44,4.515 h -1.5 l -2.205,-8.04 h 1.365 l 1.11,4.29 q 0.165,0.645 0.315,1.305 0.15,0.66 0.21,1.095 h 0.06 q 0.06,-0.255 0.135,-0.63 0.09,-0.375 0.195,-0.78 0.105,-0.42 0.21,-0.75 l 1.425,-4.53 h 1.44 l 1.38,4.53 q 0.165,0.51 0.315,1.11 0.165,0.6 0.225,1.035 h 0.06 q 0.045,-0.375 0.195,-1.035 0.165,-0.66 0.345,-1.35 l 1.125,-4.29 h 1.35 l -2.235,8.04 h -1.545 z M 49.814971,8.945 q 0.3,0 0.525,0.21 0.24,0.195 0.24,0.63 0,0.42 -0.24,0.63 -0.225,0.21 -0.525,0.21 -0.33,0 -0.555,-0.21 -0.225,-0.21 -0.225,-0.63 0,-0.435 0.225,-0.63 0.225,-0.21 0.555,-0.21 z m 0.645,3.015 V 20 h -1.32 v -8.04 z M 55.694962,19.07 q 0.3,0 0.615,-0.045 0.315,-0.06 0.51,-0.12 v 1.005 q -0.21,0.105 -0.6,0.165 -0.39,0.075 -0.75,0.075 -0.63,0 -1.17,-0.21 -0.525,-0.225 -0.855,-0.765 -0.33,-0.54 -0.33,-1.515 v -4.68 h -1.14 v -0.63 l 1.155,-0.525 0.525,-1.71 h 0.78 v 1.845 h 2.325 v 1.02 h -2.325 v 4.65 q 0,0.735 0.345,1.095 0.36,0.345 0.915,0.345 z M 59.744963,11.945 q 0,0.6 -0.075,1.125 h 0.09 q 0.39,-0.615 1.05,-0.93 0.675,-0.315 1.455,-0.315 1.47,0 2.205,0.705 0.735,0.69 0.735,2.235 V 20 h -1.305 v -5.145 q 0,-1.935 -1.8,-1.935 -1.35,0 -1.86,0.765 -0.495,0.75 -0.495,2.16 V 20 h -1.32 V 8.6 h 1.32 z"/><g transform="translate(108.5 7.1) scale(.0744)"><path fill="#000000" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#000000" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#000000" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></div><figcaption><code>badge-mono</code></figcaption></figure>
+</div>
+<p>Plakietka dla programów i instalatorów zrobionych KOVAL‑em. Jest za darmo, nie jest obowiązkowa i można ją wyłączyć. Zwykle ma 32 px wysokości, najmniej 24 px. Napis jest po angielsku wszędzie, żeby plakietka była jedna.</p>
+<p>Mówi tylko, jakim narzędziem zbudowano program. Nie mówi, że program jest bezpieczny, sprawdzony albo podpisany, ani że wydał go autor KOVAL‑a. Nie stawiaj obok niej słów w rodzaju „zweryfikowane przez”. Od dowodów jest <code>koval verify</code>.</p>
+
+<h2 id="name">Kto może używać nazwy i znaku</h2>
+<p class="note"><b>Propozycja. Decyduje właściciel.</b> Kod jest na licencji MIT. Według planu rozwoju nazwa i logo nie są nią objęte, ale plik licencji jeszcze o tym nie mówi. Jeśli właściciel się zgodzi, powinna o tym mówić krótka uwaga w README. Tekst niżej to pomysł zapisany zwykłymi słowami, a nie porada prawna.</p>
+<h3>Można bez pytania</h3>
+<ul><li>pisać, że używasz KOVAL‑a, że coś jest nim zbudowane albo z nim działa;</li><li>pokazywać plakietkę na rzeczach, które zbudował KOVAL;</li><li>pokazać niezmienione logo w artykule, na wykładzie, na lekcji albo na liście narzędzi, obok słów o KOVAL‑u;</li><li>prowadzić własny serwer KOVAL z jego nazwą i wyglądem, dla siebie, znajomych albo firmy.</li></ul>
+<h3>Najpierw zapytaj</h3>
+<ul><li>gdy znak ma być na rzeczach, które sprzedajesz;</li><li>gdy nazwa ma wejść do nazwy Twojego programu, usługi albo domeny.</li></ul>
+<h3>Prosimy tego nie robić</h3>
+<ul><li>nie udawać, że Twój program wydał albo poleca projekt KOVAL;</li><li>nie wydawać zmienionego KOVAL‑a pod tą samą nazwą i znakiem. Licencja pozwala zmieniać kod; daj wynikowi własną nazwę i napisz „na podstawie KOVAL‑a”;</li><li>nie przerabiać znaku i nie robić z niego własnego logo.</li></ul>
+
+<h2 id="files">Pliki i zmienne</h2>
+<p><b>Bierz SVG.</b> To wzór każdego znaku: rysunek wektorowy, ostry w każdym rozmiarze, z literami zamienionymi na kształty, więc nie potrzebuje czcionki. PDF, PNG i ICO robi z niego <code>build.py</code>; nikt nie rysuje ich osobno.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Pliki"><table><thead><tr><th>Do czego</th><th>Który plik</th></tr></thead><tbody>
+<tr><td>Strona, README, slajdy</td><td><code>logo/koval-light.svg</code>, <code>koval-dark.svg</code></td></tr>
+<tr><td>Druk, naklejki, grawer</td><td><code>pdf/koval-light.pdf</code>, w jednym kolorze <code>pdf/koval-black.pdf</code></td></tr>
+<tr><td>Jeden kolor, taki jak tekst dookoła</td><td><code>logo/koval-mono.svg</code> (<code>currentColor</code>)</td></tr>
+<tr><td>Karta przeglądarki</td><td><code>logo/favicon.svg</code>; <code>favicon.ico</code> dla starych przeglądarek</td></tr>
+<tr><td>Telefon albo pulpit</td><td><code>logo/app-icon.svg</code>; gdzie działa tylko zwykły obrazek, <code>png/app-icon-*.png</code></td></tr>
+<tr><td>Program, który nie pokazuje SVG</td><td><code>png/</code>, pierwszy rozmiar większy od potrzebnego</td></tr>
+<tr><td>Plakietka</td><td><code>logo/badge-dark.svg</code>, <code>badge-light.svg</code>, <code>badge-mono.svg</code></td></tr>
+<tr><td>Kolory, pismo i kształty w kodzie</td><td><code>tokens.css</code> (<code>var(--koval-text)</code>) albo <code>tokens.json</code></td></tr>
+</tbody></table></div>
+<p>Pliki PDF też są wektorowe, w kolorach ekranu (RGB). Nikt ich jeszcze nie sprawdził w drukarni, więc nie ma tu numerów CMYK ani Pantone. Poproś drukarnię o próbny wydruk.</p>
+<p>Żeby zmienić kolor, zmień <code>tokens.json</code> i uruchom <code>build.py</code>. Ta księga, <code>tokens.css</code> i strony logowania zmienią się same. Strona i panel mają na razie własne kopie.</p>
+
+<h2 id="open">Do decyzji</h2>
+<p>Nic z tej części nie jest jeszcze używane. Oryginały zostają, dopóki właściciel nie powie „tak”.</p>
+<div class="grid">
+<figure><div class="tile koval-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" style="height:112px;width:auto" role="img"><title>SWARog</title><g transform="translate(26 -14)"><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#141414" d="M8 144 H248 V176 H8 Z"/><path fill="#e9a800" d="M8 192 h48 v48 h-48 Z"/><path fill="#e26a12" d="M72 192 h48 v48 h-48 Z"/><path fill="#c9281c" d="M136 192 h48 v48 h-48 Z"/><path fill="#1f4e9c" d="M200 192 h48 v48 h-48 Z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" style="height:112px;width:auto" role="img"><title>SWARog</title><g transform="translate(3 -14)"><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/></g><path fill="#141414" d="M8 144 H248 V176 H8 Z"/><path fill="#e9a800" d="M8 192 h48 v48 h-48 Z"/><path fill="#e26a12" d="M72 192 h48 v48 h-48 Z"/><path fill="#c9281c" d="M136 192 h48 v48 h-48 Z"/><path fill="#1f4e9c" d="M200 192 h48 v48 h-48 Z"/></svg></div><figcaption><b>1. Symbol SWARoga.</b> Pierwszy jest dzisiejszy: koniec trzonka ucina brzeg obrazka. Drugi to ten sam rysunek z młotem przesuniętym tak, że jest cały i stoi nad środkiem sztaby. Polecam.</figcaption></figure>
+<figure><div class="tile"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" style="height:16px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h32v32H0z"/><path fill="#e6edf3" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#e6edf3" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#e6edf3" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#ffb454" d="M9 17H4L9 12Z"/><path fill="#ffb454" d="M5 10H1L5 6Z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" style="height:16px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h16v16H0z"/><path fill="#e6edf3" d="M1 9H16V12H14V14H15V16H6V14H7V12H5Q1 12 1 9Z"/><path fill="#e6edf3" d="M5 2h4v6h-4z"/><path fill="#e6edf3" d="M9 4h7v2h-7z"/><path fill="#ffb454" d="M1 5h2v2h-2z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" style="height:72px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h32v32H0z"/><path fill="#e6edf3" d="M3 19H31V24H29Q27 24 26 26V28H29V31H13V28H16V26Q15 24 13 24H9A6 5 0 0 1 3 19Z"/><path fill="#e6edf3" d="M14 18 L19 15 L13 5 L8 8 Z"/><path fill="#e6edf3" d="M15 9 L29 1 L31 4 L17 12 Z"/><path fill="#ffb454" d="M9 17H4L9 12Z"/><path fill="#ffb454" d="M5 10H1L5 6Z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" style="height:72px;width:auto"><title>KOVAL</title><path fill="#0f151d" d="M0 0h16v16H0z"/><path fill="#e6edf3" d="M1 9H16V12H14V14H15V16H6V14H7V12H5Q1 12 1 9Z"/><path fill="#e6edf3" d="M5 2h4v6h-4z"/><path fill="#e6edf3" d="M9 4h7v2h-7z"/><path fill="#ffb454" d="M1 5h2v2h-2z"/></svg></div><figcaption><b>2. Jedna ikona karty na oba rozmiary.</b> Przeglądarka, która bierze SVG, dostaje rysunek na 32 px i zmniejsza go do 16 px, a wtedy się rozmywa (pierwszy). Proponowany plik sam pokazuje rysunek na 16 px (drugi), gdy jest aż tak mały. Polecam.</figcaption></figure>
+<figure><div class="tile"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" style="height:16px;width:auto" role="img"><title>SWARog</title><path fill="#0f151d" d="M0 0h16v16H0z"/><path fill="#e6edf3" d="M5 1h4v5h-4z"/><path fill="#e6edf3" d="M9 2h6v2h-6z"/><path fill="#e6edf3" d="M1 7h14v3h-14z"/><path fill="#ffb454" d="M1 12h2v2h-2z"/><path fill="#ffb454" d="M5 12h2v2h-2z"/><path fill="#ffb454" d="M9 12h2v2h-2z"/><path fill="#ffb454" d="M13 12h2v2h-2z"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" style="height:96px;width:auto" role="img"><title>SWARog</title><path fill="#0f151d" d="M0 0h16v16H0z"/><path fill="#e6edf3" d="M5 1h4v5h-4z"/><path fill="#e6edf3" d="M9 2h6v2h-6z"/><path fill="#e6edf3" d="M1 7h14v3h-14z"/><path fill="#ffb454" d="M1 12h2v2h-2z"/><path fill="#ffb454" d="M5 12h2v2h-2z"/><path fill="#ffb454" d="M9 12h2v2h-2z"/><path fill="#ffb454" d="M13 12h2v2h-2z"/></svg></div><figcaption><b>3. Mała ikona SWARoga.</b> Dziś jej nie ma. Przyda się dopiero, gdy SWARog dostanie własną stronę albo okno.</figcaption></figure>
+</div>
+<ol start="4">
+<li><b>Brzegi w panelu.</b> Ramki pól i przycisków (<code>#3d5166</code>) mają kontrast 2,2:1, a AA wymaga 3:1. Zmienna <code>control</code> ma 4,5:1. Wiersz pod wskaźnikiem (<code>#263445</code>) robi z szarego tekstu zbyt słaby (3,99:1, poniżej 4,5:1); poprawia to zmienna <code>hover</code>. Polecam.</li>
+<li><b>Jedna pisownia.</b> Strona pisze KOVAL. README, dokumentacja i pomoc polecenia piszą miejscami Koval. Polecam wszędzie KOVAL.</li>
+<li><b>Jasny wygląd</b> strony i panelu. Kolory są tu gotowe. Nie ma pośpiechu.</li>
+<li><b>Zasady używania nazwy i znaku</b>, opisane wyżej.</li>
+</ol>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Ta strona działa bez sieci i niczego nie pobiera.</footer>
+</body>
+</html>

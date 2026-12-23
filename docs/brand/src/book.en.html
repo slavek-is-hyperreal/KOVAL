@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>KOVAL brand book</title>
+<style>
+{{css}}</style>
+</head>
+<body>
+<div class="top"><span>Brand book, version 1, December 2026</span><a href="koval-brand.pl.html" lang="pl" hreflang="pl">Polski</a></div>
+<header class="hero">
+<div class="logo">{{mark:koval}}</div>
+<h1>KOVAL builds programs for the machine you have.</h1>
+<p class="lead">It measures your computer, builds the program from source for exactly that computer, and gives it back. “Kowal” is Polish for blacksmith: someone who makes the tool for the hand that will use it.</p>
+<p>KOVAL is a hobby and an open-source project of one person, Sławek Majcher. It should look and sound like that: careful work, no show.</p>
+</header>
+<nav aria-label="Contents"><ol>
+<li><a href="#voice">How KOVAL speaks</a><li><a href="#marks">The marks</a><li><a href="#construction">Construction and space</a><li><a href="#versions">Versions</a><li><a href="#swarog">KOVAL and SWARog</a><li><a href="#colour">Colours</a><li><a href="#type">Type</a><li><a href="#parts">Buttons, tables, states</a><li><a href="#wrong">What not to do</a><li><a href="#badge">“Built with KOVAL”</a><li><a href="#name">Using the name and mark</a><li><a href="#files">Files and tokens</a><li><a href="#open">Open decisions</a>
+</ol></nav>
+<main>
+
+<h2 id="voice">How KOVAL speaks</h2>
+<p>Plain, honest and warm. Say what happened, then what to do next. Say what was not checked. If a result has a condition, the condition is in the same sentence, not in a footnote.</p>
+<h3>An error</h3>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>These programs need glibc 2.36 or newer; this system has 2.31. Nothing was installed.</p><p class="bad"><b>{{icon:failed}} Not like this</b>Oops! Something went wrong. Please try again later.</p></div>
+<h3>A success</h3>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>hexyl is built and installed. The checksum matches.</p><p class="bad"><b>{{icon:failed}} Not like this</b>Successfully installed your blazing-fast optimized binary!</p></div>
+<h3>A warning</h3>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>This build has no signature, because the server has no signing keys. The checksum shows only that the download is whole.</p><p class="bad"><b>{{icon:failed}} Not like this</b>WARNING: unverified artifact detected.</p></div>
+<h3>A promise</h3>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>llama.cpp ran about twice as fast on this desktop, mostly thanks to a newer compiler. Other programs differed by a few percent, and one was slower.</p><p class="bad"><b>{{icon:failed}} Not like this</b>KOVAL makes your programs twice as fast.</p></div>
+<ul>
+<li>Short sentences and everyday words. A technical name stays when it is the real name of the thing: glibc, AVX2.</li>
+<li>A button says what will happen: “Cancel build”, not “OK”. The same thing has the same name everywhere.</li>
+<li>No exclamation marks, no blame, no jokes in errors.</li>
+<li>The names are written <b>KOVAL</b> and <b>SWARog</b>. The command is <code>koval</code>, in small letters, because that is what you type.</li>
+</ul>
+
+<h2 id="marks">The marks</h2>
+<div class="grid">
+<figure><div class="tile">{{mark:symbol}}</div><figcaption><b>KOVAL.</b> A hammer strikes an anvil, and three sparks fly. This is the moment when raw metal becomes a tool: source code becomes a program for one machine.</figcaption></figure>
+<figure><div class="tile">{{mark:swarog-symbol}}</div><figcaption><b>SWARog.</b> The same hammer splits one wide bar into four small blocks. One wide instruction that the processor lacks becomes several small ones that it has.</figcaption></figure>
+</div>
+<p>The hammer is the same in both marks, because it is the same work. On a light ground it is blue, like steel, and the sparks cool from yellow to red as they fly away. On a dark ground there are only two colours: pale metal and amber sparks.</p>
+
+<h2 id="construction">Construction and space</h2>
+<div class="construct">
+{{construction}}
+<div>
+<p>The symbol stands on a grid of 10 × 10 modules. One module, <b>M</b>, is the height of the anvil’s foot, the width of the hammer’s handle and the thickness of the letters.</p>
+<ul>
+<li>The hammer comes down at 30°. The anvil has only horizontal and vertical lines and parts of a circle of 1M or 2M.</li>
+<li>The sparks are half squares with sides of 1½M, 1M and ½M.</li>
+<li>The letters stand on the same line as the anvil’s foot. They are drawn, not typed; there is no font file.</li>
+<li><b>Clear space:</b> at least 2M on every side, one fifth of the symbol’s height. Nothing else enters it.</li>
+</ul>
+</div></div>
+<h3>Smallest size</h3>
+<div class="grid">
+<figure><div class="tile koval-light">{{sized:symbol-light,24}}{{sized:symbol-light,48}}</div><figcaption>The full symbol: from 24 px, or 8 mm in print. Smaller, the third spark disappears.</figcaption></figure>
+<figure><div class="tile koval-light">{{sized:koval-light,27}}</div><figcaption>The full logo: from 96 px wide, or 28 mm in print.</figcaption></figure>
+<figure><div class="tile">{{sized:favicon-16,16}}{{sized:favicon,32}}</div><figcaption>Below that, two drawings made for the size: one for 16 px (one spark, everything on whole pixels), one for 32 px (two sparks).</figcaption></figure>
+</div>
+
+<h2 id="versions">Versions</h2>
+<div class="grid">
+<figure><div class="tile wide koval-light">{{svg:koval-light}}</div><figcaption><code>koval-light</code>: for light grounds</figcaption></figure>
+<figure><div class="tile wide koval-dark">{{svg:koval-dark}}</div><figcaption><code>koval-dark</code>: for dark grounds</figcaption></figure>
+<figure><div class="tile wide white">{{svg:koval-black}}</div><figcaption><code>koval-black</code>: one colour, for a stamp, engraving, a fax</figcaption></figure>
+<figure><div class="tile wide black">{{svg:koval-white}}</div><figcaption><code>koval-white</code>: one colour on dark or on a photograph</figcaption></figure>
+<figure><div class="tile koval-light">{{svg:symbol-light}}</div><figcaption><code>symbol-light</code>: when the name is already nearby</figcaption></figure>
+<figure><div class="tile">{{svg:app-icon}}</div><figcaption><code>app-icon</code>: a full square; the phone rounds the corners. <code>app-icon-maskable</code> leaves more room for round masks.</figcaption></figure>
+</div>
+<p>Use the full logo first. Use the symbol alone where the name KOVAL stands close by, or where there is no room.</p>
+
+<h2 id="swarog">KOVAL and SWARog</h2>
+<div class="grid">
+<figure><div class="tile wide">{{mark:koval}}</div><figcaption>The server, the panel, the site, the installer</figcaption></figure>
+<figure><div class="tile wide">{{mark:swarog}}</div><figcaption>The compiler plugin and <code>swarog doctor</code></figcaption></figure>
+</div>
+<ul>
+<li>KOVAL is the whole, SWARog is one of its tools. When both appear, KOVAL comes first.</li>
+<li>Side by side they have the same height, with 4M between them. They are never joined into one mark.</li>
+<li>On a page about SWARog only, its mark may stand alone; the text says “SWARog, a part of KOVAL”.</li>
+</ul>
+
+<h2 id="colour">Colours</h2>
+<p>The dark set comes from the panel and the site as they are today. The light set was made for this book from the light logo and the diagrams, because neither the panel nor the site has a light appearance yet. Each colour has a name for its job; use the name, not the number.</p>
+<h3>Grounds and lines</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Grounds and lines"><table><thead><tr><th>Name</th><th>Dark</th><th>Light</th><th>16 colours</th><th>For</th></tr></thead><tbody>{{colours:ground}}</tbody></table></div>
+<h3>Text and actions</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Text and actions"><table><thead><tr><th>Name</th><th>Dark</th><th>Light</th><th>16 colours</th><th>For</th></tr></thead><tbody>{{colours:text,action}}</tbody></table></div>
+<h3>States</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="States"><table><thead><tr><th>Name</th><th>Dark</th><th>Light</th><th>16 colours</th><th>For</th></tr></thead><tbody>{{colours:state}}</tbody></table></div>
+<h3>The marks</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Colours of the marks"><table><thead><tr><th>Name</th><th>Dark</th><th>Light</th><th>For</th></tr></thead><tbody>{{marks}}</tbody></table></div>
+<p>The spark colours are for the marks and for decoration. Yellow and orange are too pale for text on white.</p>
+<h3>In a terminal</h3>
+<p>“256” is the nearest colour of a 256-colour terminal. “16 colours” is the code after <code>ESC[</code>. In a 16-colour terminal the person’s own theme decides how a colour looks, so its contrast cannot be promised. That is one more reason why a state is always also a word. With <code>NO_COLOR</code> set, there is no colour at all.</p>
+<h3>Contrast</h3>
+<p>The floor is WCAG AA: 4.5:1 for text, 3:1 for the edges of fields and for the focus ring. The numbers are computed from the tokens; <code>build.py --check</code> fails when one falls below its floor.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Contrast"><table><thead><tr><th>Pair</th><th>Dark</th><th>Light</th><th>Floor</th></tr></thead><tbody>{{contrast}}</tbody></table></div>
+
+<h2 id="type">Type</h2>
+<div class="grid">
+<figure><div class="tile"><span class="big">Built for this machine</span></div><figcaption><b>Text: Noto Sans</b>, SIL Open Font License 1.1. Without it, the system’s own font.<br><code>{{type:sans}}</code></figcaption></figure>
+<figure><div class="tile"><span class="big mono">11.3 / 84 0O 1lI</span></div><figcaption><b>Numbers and code: Noto Sans Mono</b>, SIL Open Font License 1.1. Without it, the system’s monospace font.<br><code>{{type:mono}}</code></figcaption></figure>
+</div>
+<ul>
+<li>No page loads a font from the network. A page looks right with the system’s font too.</li>
+<li>Two weights: regular for text, bold for titles and buttons.</li>
+<li>Text is 17 px with a line of 1.6, at most about 75 characters wide. Titles are 36, 23 and 19 px, a little smaller on a phone.</li>
+<li>Commands, file names, versions and measured numbers are monospace, so that columns line up.</li>
+</ul>
+
+<h2 id="parts">Buttons, tables, states</h2>
+<p>These shapes come from the panel. In a terminal a button is a rounded frame; in a browser the main button is filled.</p>
+<div class="grid">
+<div class="demo koval-dark"><p>Dark</p><div class="btns"><span class="btn main">Log in</span><span class="btn">Back</span><span class="btn stop">Cancel build</span></div></div>
+<div class="demo koval-light"><p>Light</p><div class="btns"><span class="btn main">Log in</span><span class="btn">Back</span><span class="btn stop">Cancel build</span></div></div>
+</div>
+<ul>
+<li>One main button on a screen. The rest are frames.</li>
+<li>Something that cannot be undone has a red frame and asks once more: “Yes, cancel it” and “Keep building”.</li>
+<li>At least 44 px high on a page, 3 lines in a terminal. The focus ring is always visible.</li>
+</ul>
+<h3>Tables and states</h3>
+<div class="grid">
+<div class="demo koval-dark scroll" tabindex="0" role="region" aria-label="Example of a table, dark"><table><thead><tr><th>Status</th><th>Project</th><th>When</th></tr></thead><tbody>
+<tr><td><span class="state building">{{icon:building}}building</span></td><td>sharkdp/hexyl</td><td>27 s</td></tr>
+<tr><td><span class="state queued">{{icon:queued}}queued</span></td><td>lz4/lz4</td><td>1 min</td></tr>
+<tr><td><span class="state done">{{icon:done}}done</span></td><td>BurntSushi/ripgrep</td><td>50 min</td></tr>
+<tr><td><span class="state failed">{{icon:failed}}failed</span></td><td>sharkdp/fd</td><td>1 h</td></tr>
+<tr><td><span class="state cancelled">{{icon:cancelled}}cancelled</span></td><td>madler/zlib</td><td>4 h</td></tr></tbody></table></div>
+<div class="demo koval-light scroll" tabindex="0" role="region" aria-label="Example of a table, light"><table><thead><tr><th>Status</th><th>Project</th><th>When</th></tr></thead><tbody>
+<tr><td><span class="state building">{{icon:building}}building</span></td><td>sharkdp/hexyl</td><td>27 s</td></tr>
+<tr><td><span class="state queued">{{icon:queued}}queued</span></td><td>lz4/lz4</td><td>1 min</td></tr>
+<tr><td><span class="state done">{{icon:done}}done</span></td><td>BurntSushi/ripgrep</td><td>50 min</td></tr>
+<tr><td><span class="state failed">{{icon:failed}}failed</span></td><td>sharkdp/fd</td><td>1 h</td></tr>
+<tr><td><span class="state cancelled">{{icon:cancelled}}cancelled</span></td><td>madler/zlib</td><td>4 h</td></tr></tbody></table></div>
+</div>
+<ul>
+<li>A state is always a word. Colour and icon only help; they never carry the meaning alone.</li>
+<li>The state is the first column. Thin lines divide rows; no stripes, no frames around cells.</li>
+<li>The icons are new, a proposal. “Building” is the three sparks, “queued” is SWARog’s blocks. The panel shows words only and may stay so.</li>
+</ul>
+<div class="term" tabindex="0" role="region" aria-label="Example in a terminal"><span style="color:#ffb454;font-weight:700">KOVAL</span>  <span style="color:#8492a3">3 builds</span>
+
+<span style="color:#79c0ff">building</span>   sharkdp/hexyl       <span style="color:#8492a3">27 s</span>
+<span style="color:#7ee787">done</span>       BurntSushi/ripgrep  <span style="color:#8492a3">50 min ago</span>
+<span style="color:#ff7b72">failed</span>     sharkdp/fd          <span style="color:#8492a3">1 h ago</span></div>
+
+<h2 id="wrong">What not to do</h2>
+<div class="grid wrong">
+<figure><div class="tile koval-light stretch">{{svg:koval-light}}</div><figcaption>Do not stretch or squeeze.</figcaption></figure>
+<figure><div class="tile koval-light turn">{{svg:koval-light}}</div><figcaption>Do not turn. The hammer already has its angle.</figcaption></figure>
+<figure><div class="tile koval-light paint">{{svg:koval-light}}</div><figcaption>Do not change the colours.</figcaption></figure>
+<figure><div class="tile koval-light glow">{{svg:koval-light}}</div><figcaption>No shadows, glows or outlines.</figcaption></figure>
+<figure><div class="tile pale">{{svg:koval-dark}}</div><figcaption>Not on a middle tone or a busy picture. Use one colour there, or a calm ground.</figcaption></figure>
+<figure><div class="tile koval-light typed"><span class="koval-free">Koval</span></div><figcaption>Do not type the logo in a font.</figcaption></figure>
+<figure><div class="tile koval-light mix">{{svg:symbol-light}}{{svg:swarog-symbol-light}}</div><figcaption>Do not join the two marks.</figcaption></figure>
+</div>
+
+<h2 id="badge">“Built with KOVAL”</h2>
+<div class="grid">
+<figure><div class="tile koval-dark">{{sized:badge-dark,32}}</div><figcaption><code>badge-dark</code></figcaption></figure>
+<figure><div class="tile koval-light">{{sized:badge-light,32}}</div><figcaption><code>badge-light</code></figcaption></figure>
+<figure><div class="tile white">{{sized:badge-mono,32}}</div><figcaption><code>badge-mono</code></figcaption></figure>
+</div>
+<p>A badge for programs and installers made with KOVAL. It is free, it is optional, and it can be switched off. The usual height is 32 px and the smallest is 24 px.</p>
+<p>It says only which tool built the program. It does not say that the program is safe, checked or signed, or that KOVAL’s author published it. Do not put words like “verified by” next to it. For proof there is <code>koval verify</code>.</p>
+
+<h2 id="name">Using the name and mark</h2>
+<p class="note"><b>A proposal. The owner decides.</b> The code is under the MIT licence. According to the roadmap, the name and the logo are not covered by it, but the licence file does not say so yet. If the owner agrees, a short note in the README should. The text below is a suggestion in plain words, not legal advice.</p>
+<h3>You may, without asking</h3>
+<ul><li>write that you use KOVAL, that something was built with it or works with it;</li><li>show the badge on things that KOVAL built;</li><li>show the unchanged logo in an article, a talk, a lesson or a list of tools, next to words about KOVAL;</li><li>run your own KOVAL server with its name and look, for yourself, your friends or your company.</li></ul>
+<h3>Please ask first</h3>
+<ul><li>to put the mark on things you sell;</li><li>to use the name in the name of your own program, service or domain.</li></ul>
+<h3>Please do not</h3>
+<ul><li>make it look as if the KOVAL project published or recommended your program;</li><li>publish a changed version of KOVAL under the same name and mark. The licence lets you change the code; give the result your own name and write “based on KOVAL”;</li><li>change the mark or make your own logo from it.</li></ul>
+
+<h2 id="files">Files and tokens</h2>
+<p><b>Take the SVG.</b> It is the master of every mark: a vector drawing, sharp at any size, with the letters turned into shapes, so it needs no font. PDF, PNG and ICO are made from it by <code>build.py</code>, never drawn separately.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Files"><table><thead><tr><th>For</th><th>Take</th></tr></thead><tbody>
+<tr><td>A web page, a README, slides</td><td><code>logo/koval-light.svg</code>, <code>koval-dark.svg</code></td></tr>
+<tr><td>Print, stickers, engraving</td><td><code>pdf/koval-light.pdf</code>, one colour: <code>pdf/koval-black.pdf</code></td></tr>
+<tr><td>One colour that follows the text around it</td><td><code>logo/koval-mono.svg</code> (<code>currentColor</code>)</td></tr>
+<tr><td>A browser tab</td><td><code>logo/favicon.svg</code>; <code>favicon.ico</code> for old browsers</td></tr>
+<tr><td>A phone or a desktop</td><td><code>logo/app-icon.svg</code>; where only pictures work, <code>png/app-icon-*.png</code></td></tr>
+<tr><td>A program that cannot show SVG</td><td><code>png/</code>, the next size up from what you need</td></tr>
+<tr><td>The badge</td><td><code>logo/badge-dark.svg</code>, <code>badge-light.svg</code>, <code>badge-mono.svg</code></td></tr>
+<tr><td>Colours, type, shapes in code</td><td><code>tokens.css</code> (<code>var(--koval-text)</code>), or <code>tokens.json</code></td></tr>
+</tbody></table></div>
+<p>The PDF files are vector too, in screen colours (RGB). Nobody has checked them on a printing press yet, so there are no CMYK or Pantone numbers here. Ask the printer for a proof.</p>
+<p>To change a colour, change <code>tokens.json</code> and run <code>build.py</code>. This book, <code>tokens.css</code> and the login pages follow. The site and the panel still have their own copies.</p>
+
+<h2 id="open">Open decisions</h2>
+<p>Nothing here is in use yet. The originals stay until the owner says yes.</p>
+<div class="grid">
+<figure><div class="tile koval-light">{{sized:swarog-symbol-light,112}}{{sized:proposal/swarog-symbol-light,112}}</div><figcaption><b>1. SWARog’s symbol.</b> First: today, the end of the handle is cut off by the edge of the picture. Second: the same drawing, the hammer moved so that it is whole and above the middle of the bar. Recommended.</figcaption></figure>
+<figure><div class="tile">{{sized:favicon,16}}{{sized:favicon-16,16}}{{sized:favicon,72}}{{sized:favicon-16,72}}</div><figcaption><b>2. One favicon for both sizes.</b> A browser that takes the SVG gets the 32 px drawing and shrinks it to 16 px, where it blurs (first). The proposed file shows the 16 px drawing (second) by itself when it is that small. Recommended.</figcaption></figure>
+<figure><div class="tile">{{sized:proposal/swarog-favicon-16,16}}{{sized:proposal/swarog-favicon-16,96}}</div><figcaption><b>3. A small icon for SWARog.</b> It has none today. Needed only when SWARog gets its own page or window.</figcaption></figure>
+</div>
+<ol start="4">
+<li><b>Edges in the panel.</b> Frames of fields and buttons (<code>#3d5166</code>) have a contrast of 2.2:1; AA asks for 3:1. The token <code>control</code> has 4.5:1. The row under the pointer (<code>#263445</code>) makes dim text too weak (3.99:1, below 4.5:1); the token <code>hover</code> fixes it. Recommended.</li>
+<li><b>One spelling.</b> The site writes KOVAL. The README, the documentation and the help of the command still say Koval in places. KOVAL everywhere is recommended.</li>
+<li><b>A light appearance</b> of the site and the panel. The colours are ready here. There is no hurry.</li>
+<li><b>The rules for the name and mark</b>, above.</li>
+</ol>
+</main>
+<footer>KOVAL and SWARog, MIT licence. This page works without a network and loads nothing.</footer>
+</body>
+</html>

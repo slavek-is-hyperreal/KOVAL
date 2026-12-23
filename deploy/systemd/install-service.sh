@@ -53,3 +53,4 @@ systemctl restart koval.service
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
 echo "Admin token file (read once, then delete): $D/db/admin_token"
+echo "Accounts and your koval: deploy/setup.sh --account"

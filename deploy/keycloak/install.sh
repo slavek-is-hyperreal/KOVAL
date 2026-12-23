@@ -4,7 +4,7 @@
 #   sudo KOVAL_DATA_DIR=/srv/koval OPERATOR=<user> \
 #        [KOVAL_PAUSE_LOCK=<measurement lock file>] [KOVAL_PAUSE_FLAG=<file>] \
 #        deploy/keycloak/install.sh
-# - copies compose.yaml, realm template and pause-watch.sh to
+# - copies compose.yaml, realm template, login theme and scripts to
 #   /usr/local/lib/koval/keycloak (root-owned: root never runs files from a
 #   user-writable checkout);
 # - creates ${KOVAL_DATA_DIR}/keycloak via setup.sh;
@@ -27,6 +27,8 @@ LIB=/usr/local/lib/koval/keycloak
 install -d -o root -g root -m 0755 "$LIB"
 install -o root -g root -m 0644 "$HERE/compose.yaml" "$HERE/realm-koval.json" "$LIB/"
 install -o root -g root -m 0755 "$HERE/pause-watch.sh" "$HERE/rotate-keys.sh" "$LIB/"
+(cd "$HERE" && find themes -type d -exec install -d -o root -g root -m 0755 "$LIB/{}" \; \
+             -o -type f -exec install -o root -g root -m 0644 {} "$LIB/{}" \;)
 KOVAL_DATA_DIR="$KOVAL_DATA_DIR" OPERATOR="$OPERATOR" "$HERE/setup.sh"
 
 cat > /etc/systemd/system/koval-keycloak.service <<UNIT
@@ -106,4 +108,7 @@ systemctl daemon-reload
 for u in $WANTS; do systemctl enable "$u"; done
 systemctl start $WANTS
 systemctl --no-pager --lines=3 status $WANTS || true
-echo "Keycloak: http://127.0.0.1:8180 (admin password in $KOVAL_DATA_DIR/keycloak/keycloak.env)"
+echo "Keycloak was running already? It sees new files of compose.yaml and the theme after: systemctl restart koval-keycloak"
+echo "Keycloak: http://127.0.0.1:8180"
+echo "Your own account (an administrator, with a second factor): deploy/setup.sh --account"
+echo "(the password in $KOVAL_DATA_DIR/keycloak/keycloak.env is for the scripts; you do not log in with it)"

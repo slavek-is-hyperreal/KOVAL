@@ -123,7 +123,20 @@ Reference: [docs/koval-toml.md](docs/koval-toml.md).
 
 ## Quick start
 
-Requirements for a real deployment: a Linux x86_64 host with KVM, root for the one-time setup, and the Rust toolchain to build the server. The full procedure, including the guest images, is in [docs/deployment-firecracker.md](docs/deployment-firecracker.md). In short:
+On a Linux x86_64 host with KVM, as yourself:
+
+```bash
+deploy/setup.sh --check    # only looks
+deploy/setup.sh            # from a fresh checkout to a running server and your own account
+```
+
+The wizard shows its plan before it changes anything. Guest images are not published: how to build them,
+unattended use and the manual way are in [docs/install.md](docs/install.md).
+
+<details>
+<summary>The manual way</summary>
+
+The full procedure, including the guest images, is in [docs/deployment-firecracker.md](docs/deployment-firecracker.md). In short:
 
 ```bash
 # 1. Build the server, CLI and probe
@@ -156,6 +169,8 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 
 `koval job download <job-id> --extract` fetches the result of an earlier build; see [docs/cli.md](docs/cli.md). The same request can be sent without the CLI ([docs/api.md](docs/api.md)).
 
+</details>
+
 **Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 (all interfaces unless `KOVAL_BIND` is set) when run directly, on 127.0.0.1:8090 under the systemd unit and on 127.0.0.1:8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox, so without `KOVAL_SANDBOX=host-unsafe-dev` jobs fail with "sandbox not configured". See [docs/development.md](docs/development.md).
 
 ---
@@ -166,6 +181,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 
 | Area | State |
 |---|---|
+| Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Working on a clean Ubuntu 26.04: `deploy/test-two-machines.sh` runs it in a fresh virtual machine, and a second one with an older CPU then installs a program from that server (passed 2026-12-23). The guest images still have to be built by hand |
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
 | One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
@@ -253,6 +269,7 @@ side by side and use each other:
 
 ## Documentation
 
+- Installing: [docs/install.md](docs/install.md)
 - Running the probe on a target device: [docs/probe.md](docs/probe.md)
 - Hardware profile format (authoritative spec, JSON Schema): [docs/hardware-profile.md](docs/hardware-profile.md)
 - Adding Koval support to a project: [docs/koval-toml.md](docs/koval-toml.md)

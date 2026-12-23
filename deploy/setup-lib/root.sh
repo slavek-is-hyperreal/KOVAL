@@ -1,0 +1,91 @@
+#!/bin/bash
+# The few things deploy/setup.sh does as root that no other script of deploy/ does. Run through sudo by the
+# wizard, which shows each call in its plan first.
+#   root.sh state <in-progress|complete> [key=value ...]   what the wizard was doing (no secrets)
+#   root.sh env-set [--replace] <key=value> ...            settings of /etc/koval/server.env
+#   root.sh backup <data dir> <stamp>                      settings and database, before a change
+#   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
+#   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
+set -euo pipefail
+umask 022
+R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
+ETC=$R/etc/koval
+own() { [ "$(id -u)" -ne 0 ] || chown "$@"; }
+
+case "${1:-}" in
+state)
+    status=$2; shift 2
+    install -d -m 0755 "$ETC"
+    { echo "status=$status"; printf '%s\n' "$@"; } > "$ETC/setup.state.new"
+    chmod 0644 "$ETC/setup.state.new"; mv -f -- "$ETC/setup.state.new" "$ETC/setup.state"
+    ;;
+env-set)
+    shift; replace=0
+    [ "${1:-}" != --replace ] || { replace=1; shift; }
+    f=$ETC/server.env
+    install -d -m 0755 "$ETC"
+    if [ ! -e "$f" ]; then
+        (umask 027; : > "$f")
+        own "root:koval" "$f"; chmod 0640 "$f"
+    fi
+    for kv in "$@"; do
+        [[ $kv =~ ^[A-Z][A-Z0-9_]*=[^\|\&\\[:cntrl:]]*$ ]] || { echo "not a setting this script writes: ${kv%%=*}" >&2; exit 2; }
+    done
+    for kv in "$@"; do
+        key=${kv%%=*}
+        if ! grep -q "^${key}=" "$f"; then
+            printf '%s\n' "$kv" >> "$f"; echo "server.env: added $key"
+        elif grep -qxF -- "$kv" "$f"; then
+            :
+        elif [ "$replace" = 1 ]; then
+            sed -i "s|^${key}=.*|${kv}|" "$f"; echo "server.env: set $key"
+        else
+            echo "server.env: $key is already set, left as it is"
+        fi
+    done
+    ;;
+backup)
+    data=$2; stamp=$3
+    to=$ETC/backup-$stamp
+    install -d -m 0700 "$to"
+    for f in "$ETC/server.env" "$ETC/jail.conf" "$R/etc/systemd/system/koval.service" \
+             "$R/etc/systemd/system/koval.service.d/keycloak.conf"; do
+        [ ! -e "$f" ] || cp -a -- "$f" "$to/"
+    done
+    echo "settings saved in ${to#"$R"}"
+    if [ -e "$R$data/db/koval.db" ]; then
+        dbto=$R$data/backup/$stamp
+        install -d -m 0755 "$R$data/backup"
+        install -d -m 0700 "$dbto"; own koval:koval "$dbto"
+        # SQLite's own backup, as the service user: consistent while the server runs, and no root-owned files
+        # appear beside the database.
+        as=(); [ "$(id -u)" -ne 0 ] || as=(runuser -u koval --)
+        "${as[@]}" python3 -I -c 'import sqlite3, sys
+a = sqlite3.connect(sys.argv[1], timeout=30); b = sqlite3.connect(sys.argv[2]); a.backup(b); b.close(); a.close()' \
+            "$R$data/db/koval.db" "$dbto/koval.db"
+        echo "database saved in $data/backup/$stamp/koval.db"
+    fi
+    ;;
+copy-toolchain)
+    src=$2; dst=$R$3
+    [ -x "$src/bin/cargo" ] || { echo "no cargo in $src" >&2; exit 1; }
+    [ ! -x "$dst/bin/cargo" ] || { echo "$3 is already there"; exit 0; }
+    [ ! -e "$dst" ] || { echo "$3 exists but has no cargo; look at it and remove it" >&2; exit 1; }
+    install -d -m 0755 "$(dirname "$dst")"
+    [ ! -e "$dst.partial" ] || rm -r --one-file-system -- "$dst.partial"   # left by an interrupted run
+    cp -a -- "$src" "$dst.partial"
+    own -R root:root "$dst.partial"; chmod -R a+rX,go-w "$dst.partial"
+    mv -- "$dst.partial" "$dst"
+    ;;
+copy-images)
+    dst=$R$2; shift 2
+    install -d -m 0755 "$dst"
+    for f in "$@"; do
+        to=$dst/$(basename "$f")
+        if [ -e "$to" ]; then echo "$(basename "$f") is already there"; continue; fi
+        cp -- "$f" "$to.partial"; chmod 0644 "$to.partial"; mv -f -- "$to.partial" "$to"
+    done
+    ;;
+*)
+    echo "usage: see the head of $0" >&2; exit 2 ;;
+esac

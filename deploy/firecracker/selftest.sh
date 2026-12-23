@@ -17,6 +17,8 @@ pass=0; fail=0
 ok()  { echo "PASS: $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $*"; fail=$((fail + 1)); }
 as_svc() { runuser -u "$SVC" -- "$@"; }
+# The checkout is often in a home directory the service user cannot enter: root reads, the service user writes.
+give() { as_svc tee "$2" < "$1" > /dev/null && as_svc chmod 0755 "$2"; }
 jail() { as_svc sudo -n "$HELPER" "$@" >/dev/null 2>&1; echo $?; }
 
 # 1. Refusals.
@@ -48,10 +50,10 @@ J=$JOBS/$H
 [ -d "$J" ] && [ ! -L "$J" ] && rm -r --one-file-system -- "$J"
 W=$(as_svc mktemp -d -p "$JOBS")
 as_svc mkdir "$W/ctl" "$W/in"
-as_svc cp "$HERE/guest-init.sh" "$W/ctl/init.sh"
+give "$HERE/guest-init.sh" "$W/ctl/init.sh"
 printf '%s' 'echo hello-from-koval > "$OUT/hello.txt"' | as_svc tee "$W/ctl/cmd" >/dev/null
 as_svc mkdir -m 0700 "$J"
-as_svc cp "$KERNEL" "$J/vmlinux"; as_svc cp "$ROOTFS" "$J/rootfs.squashfs"
+give "$KERNEL" "$J/vmlinux"; give "$ROOTFS" "$J/rootfs.squashfs"
 as_svc truncate -s 16M "$J/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/ctl" "$J/ctl.img"
 # Large sparse images, as real jobs use: copies must stay sparse.
 as_svc truncate -s 8G "$J/in.img";  as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J/in.img"
@@ -63,7 +65,8 @@ elapsed=$(( $(date +%s) - t0 ))
     || bad "job took ${elapsed}s (sparse copies should take well under 20s)"
 if [ "$rc" = 0 ]; then
     as_svc mkdir "$W/out" "$W/meta"
-    if as_svc python3 -I "$HERE/extract-output.py" "$J/out.img" "$W/out" "$W/meta" >/dev/null \
+    give "$HERE/extract-output.py" "$W/extract-output.py"
+    if as_svc python3 -I "$W/extract-output.py" "$J/out.img" "$W/out" "$W/meta" >/dev/null \
        && [ "$(as_svc cat "$W/out/hello.txt")" = hello-from-koval ]; then
         ok "hello world job returned its output"
     else
