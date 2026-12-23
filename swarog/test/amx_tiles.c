@@ -21,12 +21,14 @@ static int pick(int lo, int hi) { return lo + (int)(rnd() % (unsigned)(hi - lo +
 // random bytes with many extreme ones, or all the same extreme (the largest and smallest sums)
 static void fill(unsigned char *p, unsigned n) {
   static const unsigned char edge[5] = {0, 1, 127, 128, 255};
-  int kind = (int)(rnd() % 8);
+  int kind = (int)(rnd() % 10);
   for (unsigned i = 0; i < n; i++) {
     uint64_t r = rnd();
     p[i] = kind == 0 ? edge[3 + (kind & 1)] : kind == 1 ? 255 : (r & 3) ? (unsigned char)(r >> 8) : edge[(r >> 16) % 5];
     if (kind == 2 && (i / 4) % 3)
       p[i] = 0; // many zero dwords
+    if (kind >= 8 && ((i / 4) % 3 || (kind == 8 ? i % 4 < 2 : i % 4 >= 2)))
+      p[i] = 0; // zero dwords, and dwords with a zero half
   }
 }
 static void refill(void) {

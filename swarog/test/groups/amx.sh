@@ -14,7 +14,8 @@ run_amx() {
   group_equiv tiles "$HERE/amx_tiles.c" "$AMXFE" -spr \
     "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|native" "core2-O2|core2|-O2|-mrm" \
     "ivb-O2|ivybridge|-O2|-ivb" "ivb-O0|ivybridge|-O0|-ivb" "hsw-O2|haswell|-O2|-hsw" "hsw-O0|haswell|-O0|-hsw" \
-    "skx-O2|skylake-avx512|-O2|-skx"
+    "skx-O2|skylake-avx512|-O2|-skx" "icl-O2|icelake-server|-O2|-icl" "icl-O0|icelake-server|-O0|-icl" \
+    "adl-O2|alderlake|-O2|-adl"
 
   local B="$WORK/amx" o cpu run k
   mkdir -p "$B"
@@ -122,6 +123,13 @@ run_amx() {
       grep 'NaN order' "$B/hw.sde"
     else skip "amx/hardware program under SDE" "SDE unset"; fi
   fi
+
+  # on a processor with AVX512-VNNI (none with AMX is needed): the VNNI kernel on the real thing
+  if [ $HAVE_SDE = 1 ] && [ -s tiles.oracle.out ] && grep -q -w avx512_vnni /proc/cpuinfo; then
+    if amx_build icelake-server -O2 $AMXFE "$HERE/amx_tiles.c" -o "$B/vnni" 2> "$B/vnni.err" && "$B/vnni" > "$B/vnni.out"; then
+      check "amx/VNNI kernel on the real processor: the results of the oracle" cmp tiles.oracle.out "$B/vnni.out"
+    else bad "amx/VNNI kernel on the real processor" "$(head -c 300 "$B/vnni.err")"; fi
+  else skip "amx/VNNI kernel on the real processor" "no SDE, or a processor without AVX512-VNNI"; fi
 
   # what SDE cannot be asked: signal handlers around faults, one value as several operands
   for o in "x86-64 -O2" "ivybridge -O0" "core2 -O2"; do

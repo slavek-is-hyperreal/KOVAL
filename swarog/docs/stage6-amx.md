@@ -45,6 +45,15 @@ overflow where the instruction would not. The split form is dropped before the f
 changes, so a load that faults half-way does not leave a stale one. Vectors are 512 bits with
 AVX-512BW, 256 with AVX2, else 128; the split form is the same for all three.
 
+**Zero skipping.** Before a `pmaddwd` product the zero dwords of the first operand are counted; with
+more than a third of them zero, a second kernel is used that does not multiply those. A zero dword
+adds nothing whatever the signs, so the result is the same.
+
+**VNNI.** With AVX512-VNNI (or AVX-VNNI for 256-bit targets) `vpdpbusd` reads the second operand as
+it is, without a split form: `sud` swaps the operands; `ssd` uses `a ^ 0x80` and subtracts 128 times
+the column sums of `b`; `uud` uses `b ^ 0x80` and adds 128 times the sum of each row of `a`. The
+saturating `vpdpbusds` must not be used.
+
 **`__tile_*`.** Each tile value becomes 1 KB of stack. Clang keeps such a value inside one basic
 block; a value that crosses blocks or functions (possible in hand-written or already optimized IR) is
 refused. The second operand is split for every product.
@@ -81,7 +90,23 @@ tile state ("signal handler ... uses AMX tiles"). A handler installed from anoth
 Measured values are in the table below; nothing else is claimed. A software product costs thousands
 of ticks where the hardware needs a few dozen.
 
-(table filled from measurements)
+TSC ticks per full `TDPBSSD` (16 rows, 64 bytes), medians of three runs on a shared EPYC Genoa
+(AMD Zen 4) virtual machine, each target's code run on it. Single runs vary widely there (some are
+2 to 3 times the median), so treat small differences as noise. Not measured: the processors the
+targets are named after.
+
+| Target of the build | Vectors | Without skipping | As built, no zeros | As built, all zeros |
+|---|---|---|---|---|
+| x86-64 (SSE2) | 128 | 1250 | 1270 | 400 |
+| ivybridge (AVX) | 128 | 990 | 1075 | 260 |
+| haswell (AVX2) | 256 | 535 | 555 | 280 |
+| skylake-avx512 | 512 | 720 | 715 | 400 |
+| icelake-server (VNNI) | 512 | - | 345 | 345 |
+
+The count of zeros costs nothing measurable on the x86-64 and skylake-avx512 builds, about 4 % on
+haswell and about 9 % on ivybridge. VNNI is about 1.9 times faster than the `pmaddwd` kernel built
+for the same target (640). Other operations (haswell build): load or store of a tile 45, `tilezero`
+23, `ldtilecfg` 220.
 
 ## Tests
 
@@ -98,7 +123,7 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise) |
 | warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
 
-Mutations 160 to 173 (`test/groups/amx-mutation.sh`) need SDE.
+Mutations 160 to 177 (`test/groups/amx-mutation.sh`) need SDE.
 
 **The NaN of BF16 and FP16 is open.** `amx_hw.c` carries the rule the design found (operand A, then
 B, then the running sum; the even sum before the odd one; the destination before both). Under SDE

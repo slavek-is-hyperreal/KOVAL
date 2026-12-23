@@ -355,21 +355,20 @@ Function *amxSplitFn(Module &M, const TargetInfo &T, bool Signed) {
 }
 
 // kernel(c, a, split of b, rows of c, dwords per row of a): c += a * b. All 16 columns are computed: beyond
-// colsb, b and c are zero.
-Function *amxKernel(Module &M, const TargetInfo &T, bool ASigned) {
+// colsb, b and c are zero. With Skip, a zero dword of a is not multiplied (it adds nothing, whatever the signs).
+Function *amxKernel(Module &M, const TargetInfo &T, bool ASigned, bool Skip) {
   LLVMContext &C = M.getContext();
   Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, ASigned ? "dpb.s" : "dpb.u", {Ptr, Ptr, Ptr, I32, I32}, New);
+  Function *F = amxFunction(M, T, Twine(ASigned ? "dpb.s" : "dpb.u") + (Skip ? ".skip" : ""), {Ptr, Ptr, Ptr, I32, I32}, New);
   if (!New)
     return F;
   IRBuilder<> B(&F->getEntryBlock());
   unsigned Width = amxWidth(T), Bytes = Width / 8, Chunks = 64 / Bytes;
   Type *Sum = vty(I32, Width / 32), *Pairs = vty(B.getInt16Ty(), Width / 16);
-  Intrinsic::ID Madd = Width == 512   ? Intrinsic::x86_avx512_pmaddw_d_512
-                       : Width == 256 ? Intrinsic::x86_avx2_pmadd_wd
-                                      : Intrinsic::x86_sse2_pmadd_wd;
-  Function *Mul = swarog_compat::intrinsicDecl(&M, Madd);
+  Function *Mul = swarog_compat::intrinsicDecl(&M, Width == 512   ? Intrinsic::x86_avx512_pmaddw_d_512
+                                                   : Width == 256 ? Intrinsic::x86_avx2_pmadd_wd
+                                                                  : Intrinsic::x86_sse2_pmadd_wd);
   Value *Cp = F->getArg(0), *Ap = F->getArg(1), *Bs = F->getArg(2), *Rows = F->getArg(3), *K = F->getArg(4);
   amxLoop(B, B.getInt32(0), Rows, {}, [&](Value *R, SmallVectorImpl<Value *> &) {
     Value *Row = B.CreateShl(R, 6);
@@ -378,13 +377,33 @@ Function *amxKernel(Module &M, const TargetInfo &T, bool ASigned) {
       Acc.push_back(B.CreateAlignedLoad(Sum, amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(V * Bytes))), Align(Bytes)));
     Acc = amxLoop(B, B.getInt32(0), K, Acc, [&](Value *J, SmallVectorImpl<Value *> &V) {
       Value *Word = B.CreateAlignedLoad(I32, amxAt(B, Ap, B.CreateAdd(Row, B.CreateShl(J, 2))), Align(4));
-      Value *Splat = B.CreateBitCast(B.CreateVectorSplat(Width / 32, Word), Pairs);
-      Value *Even = amxHalf(B, Splat, true, ASigned), *Odd = amxHalf(B, Splat, false, ASigned);
+      auto Multiply = [&] {
+        Value *Splat = B.CreateBitCast(B.CreateVectorSplat(Width / 32, Word), Pairs);
+        Value *Even = amxHalf(B, Splat, true, ASigned), *Odd = amxHalf(B, Splat, false, ASigned);
+        for (unsigned N = 0; N < Chunks; ++N) {
+          Value *Off = B.CreateAdd(B.CreateShl(J, 6), B.getInt32(N * Bytes));
+          Value *Be = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, Off), Align(Bytes));
+          Value *Bo = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, B.CreateAdd(Off, B.getInt32(AmxTile))), Align(Bytes));
+          V[N] = B.CreateAdd(V[N], B.CreateAdd(B.CreateCall(Mul, {Even, Be}), B.CreateCall(Mul, {Odd, Bo})));
+        }
+      };
+      if (!Skip)
+        return Multiply();
+      SmallVector<Value *, 4> Before(V.begin(), V.end());
+      BasicBlock *From = B.GetInsertBlock();
+      BasicBlock *Some = BasicBlock::Create(C, "some", F), *Merge = BasicBlock::Create(C, "merge", F);
+      Value *Test = amxMut(177) ? B.CreateAnd(Word, B.getInt32(0xffff)) : Word;
+      B.CreateCondBr(B.CreateICmpEQ(Test, B.getInt32(0)), Merge, Some);
+      B.SetInsertPoint(Some);
+      Multiply();
+      BasicBlock *Done = B.GetInsertBlock();
+      B.CreateBr(Merge);
+      B.SetInsertPoint(Merge);
       for (unsigned N = 0; N < Chunks; ++N) {
-        Value *Off = B.CreateAdd(B.CreateShl(J, 6), B.getInt32(N * Bytes));
-        Value *Be = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, Off), Align(Bytes));
-        Value *Bo = B.CreateAlignedLoad(Pairs, amxAt(B, Bs, B.CreateAdd(Off, B.getInt32(AmxTile))), Align(Bytes));
-        V[N] = B.CreateAdd(V[N], B.CreateAdd(B.CreateCall(Mul, {Even, Be}), B.CreateCall(Mul, {Odd, Bo})));
+        PHINode *P = B.CreatePHI(Sum, 2);
+        P->addIncoming(Before[N], From);
+        P->addIncoming(V[N], Done);
+        V[N] = P;
       }
     });
     for (unsigned V = 0; V < Chunks; ++V)
@@ -394,15 +413,138 @@ Function *amxKernel(Module &M, const TargetInfo &T, bool ASigned) {
   return F;
 }
 
+// ---- the VNNI kernel --------------------------------------------------------------------
+// The width of vpdpbusd on this target, or 0. It multiplies unsigned by signed bytes and does not saturate
+// (unlike vpdpbusds), so no split of b is needed:
+//   sud: the operands swap their places; usd: as it is;
+//   ssd: a ^ 0x80 is a + 128, so 128 * (the column sums of b) is subtracted;
+//   uud: b ^ 0x80 is b - 128, so 128 * (the sum of the row of a) is added.
+unsigned amxVnni(const TargetInfo &T) {
+  if (amxMut(1002))
+    return 0;
+  if (amxWidth(T) == 512)
+    return T.has("avx512vnni") ? 512 : 0;
+  return amxWidth(T) == 256 && T.has("avxvnni") ? 256 : 0;
+}
+
+// kernel(c, a, b as it is, rows of c, dwords per row of a)
+Function *amxVnniKernel(Module &M, const TargetInfo &T, bool ASigned, bool BSigned) {
+  LLVMContext &C = M.getContext();
+  Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
+  bool New;
+  Function *F = amxFunction(M, T, Twine("vnni.") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u"),
+                            {Ptr, Ptr, Ptr, I32, I32}, New);
+  if (!New)
+    return F;
+  IRBuilder<> B(&F->getEntryBlock());
+  unsigned Width = amxVnni(T), Bytes = Width / 8, Chunks = 64 / Bytes;
+  Type *Vec = vty(I32, Width / 32);
+  bool Sat = amxMut(176);
+  Function *Dp = swarog_compat::intrinsicDecl(
+      &M, Width == 512 ? (Sat ? Intrinsic::x86_avx512_vpdpbusds_512 : Intrinsic::x86_avx512_vpdpbusd_512)
+                       : (Sat ? Intrinsic::x86_avx512_vpdpbusds_256 : Intrinsic::x86_avx512_vpdpbusd_256));
+  // the operand types differ between LLVM versions (dwords or bytes)
+  auto Dot = [&](Value *Acc, Value *Unsigned, Value *Signed) {
+    FunctionType *Ty = Dp->getFunctionType();
+    return B.CreateCall(Dp, {Acc, B.CreateBitCast(Unsigned, Ty->getParamType(1)), B.CreateBitCast(Signed, Ty->getParamType(2))});
+  };
+  Value *Cp = F->getArg(0), *Ap = F->getArg(1), *Bp = F->getArg(2), *Rows = F->getArg(3), *K = F->getArg(4);
+  Value *Zero = Constant::getNullValue(Vec), *High = B.CreateVectorSplat(Width / 32, B.getInt32(0x80808080u));
+  auto LoadB = [&](Value *J, unsigned N) {
+    return B.CreateAlignedLoad(Vec, amxAt(B, Bp, B.CreateAdd(B.CreateShl(J, 6), B.getInt32(N * Bytes))), Align(Bytes));
+  };
+  SmallVector<Value *, 4> Columns(Chunks, Zero); // ssd: 128 * the column sums of b
+  if (ASigned && BSigned)
+    Columns = amxLoop(B, B.getInt32(0), K, Columns, [&](Value *J, SmallVectorImpl<Value *> &V) {
+      for (unsigned N = 0; N < Chunks; ++N)
+        V[N] = Dot(V[N], High, LoadB(J, N));
+    });
+  amxLoop(B, B.getInt32(0), Rows, {}, [&](Value *R, SmallVectorImpl<Value *> &) {
+    Value *Row = B.CreateShl(R, 6);
+    SmallVector<Value *, 5> Acc;
+    for (unsigned N = 0; N < Chunks; ++N) {
+      Value *V = B.CreateAlignedLoad(Vec, amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(N * Bytes))), Align(Bytes));
+      Acc.push_back(ASigned && BSigned && !amxMut(174) ? B.CreateSub(V, Columns[N]) : V);
+    }
+    Acc.push_back(B.getInt32(0)); // uud: the sum of the bytes of the row of a
+    Acc = amxLoop(B, B.getInt32(0), K, Acc, [&](Value *J, SmallVectorImpl<Value *> &V) {
+      Value *Word = B.CreateAlignedLoad(I32, amxAt(B, Ap, B.CreateAdd(Row, B.CreateShl(J, 2))), Align(4));
+      Value *Splat = B.CreateVectorSplat(Width / 32, Word);
+      if (!ASigned && !BSigned) {
+        Value *One = B.CreateInsertElement(Constant::getNullValue(vty(I32, 4)), Word, B.getInt32(0));
+        Value *Sad = B.CreateCall(swarog_compat::intrinsicDecl(&M, Intrinsic::x86_sse2_psad_bw),
+                                  {B.CreateBitCast(One, vty(B.getInt8Ty(), 16)), Constant::getNullValue(vty(B.getInt8Ty(), 16))});
+        V[Chunks] = B.CreateAdd(V[Chunks], B.CreateTrunc(B.CreateExtractElement(Sad, B.getInt32(0)), I32));
+      }
+      for (unsigned N = 0; N < Chunks; ++N) {
+        Value *Bv = LoadB(J, N);
+        if (ASigned && BSigned)
+          V[N] = Dot(V[N], B.CreateXor(Splat, High), Bv);
+        else if (ASigned)
+          V[N] = Dot(V[N], Bv, Splat);
+        else if (BSigned)
+          V[N] = Dot(V[N], Splat, Bv);
+        else
+          V[N] = Dot(V[N], Splat, B.CreateXor(Bv, High));
+      }
+    });
+    for (unsigned N = 0; N < Chunks; ++N) {
+      Value *V = Acc[N];
+      if (!ASigned && !BSigned && !amxMut(175))
+        V = B.CreateAdd(V, B.CreateVectorSplat(Width / 32, B.CreateShl(Acc[Chunks], 7)));
+      B.CreateAlignedStore(V, amxAt(B, Cp, B.CreateAdd(Row, B.getInt32(N * Bytes))), Align(Bytes));
+    }
+  });
+  B.CreateRetVoid();
+  return F;
+}
+
+// ---- which kernel --------------------------------------------------------------------------
+// call(c, a, b or its split form, rows of c, dwords per row of a): the kernel of this target for one sign form;
+// the pmaddwd kernels count the zero dwords of a first and choose per tile: skipping where more than a third are
+// zero, which pays at every width (docs/stage6-amx.md).
+void amxMultiply(IRBuilder<> &B, Module &M, const TargetInfo &T, bool ASigned, ArrayRef<Value *> Args) {
+  Function *Plain = amxKernel(M, T, ASigned, false);
+  if (amxMut(1000)) {
+    B.CreateCall(Plain, Args);
+    return;
+  }
+  Function *Skipping = amxKernel(M, T, ASigned, true);
+  Value *A = Args[1], *Rows = Args[3], *K = Args[4];
+  Type *Dwords = vty(B.getInt32Ty(), 16);
+  // dwords of a beyond colsb are zero and are taken off again; the count only chooses the kernel
+  Value *Count = amxLoop(B, B.getInt32(0), Rows, {Constant::getNullValue(Dwords)},
+                         [&](Value *R, SmallVectorImpl<Value *> &V) {
+                           Value *Row = B.CreateAlignedLoad(Dwords, amxAt(B, A, B.CreateShl(R, 6)), Align(64));
+                           V[0] = B.CreateSub(V[0], B.CreateSExt(B.CreateICmpEQ(Row, Constant::getNullValue(Dwords)), Dwords));
+                         })[0];
+  Value *Zeros = B.CreateSub(B.CreateAddReduce(Count), B.CreateMul(Rows, B.CreateSub(B.getInt32(16), K)));
+  Value *Sparse = B.CreateICmpSGT(B.CreateMul(Zeros, B.getInt32(3)), B.CreateMul(Rows, K));
+  if (amxMut(1001) || amxMut(177))
+    Sparse = B.getTrue();
+  Function *F = B.GetInsertBlock()->getParent();
+  BasicBlock *S = BasicBlock::Create(M.getContext(), "sparse", F), *D = BasicBlock::Create(M.getContext(), "dense", F);
+  BasicBlock *End = BasicBlock::Create(M.getContext(), "multiplied", F);
+  B.CreateCondBr(Sparse, S, D);
+  B.SetInsertPoint(S);
+  B.CreateCall(Skipping, Args);
+  B.CreateBr(End);
+  B.SetInsertPoint(D);
+  B.CreateCall(Plain, Args);
+  B.CreateBr(End);
+  B.SetInsertPoint(End);
+}
+
 // The product on the tile state: (destination, first, second).
 Function *amxDp(Module &M, const TargetInfo &T, bool ASigned, bool BSigned) {
   LLVMContext &C = M.getContext();
   Type *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, Twine("tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d", {I32, I32, I32}, New);
+  unsigned Vnni = amxVnni(T);
+  Function *F = amxFunction(M, T, Twine("tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d" + (Vnni ? ".vnni" : ""),
+                            {I32, I32, I32}, New);
   if (!New)
     return F;
-  Function *Split = amxSplitFn(M, T, BSigned), *Kernel = amxKernel(M, T, ASigned);
   IRBuilder<> B(&F->getEntryBlock());
   Value *S = B.CreateThreadLocalAddress(amxState(M));
   Value *D = F->getArg(0), *A = F->getArg(1), *Bt = F->getArg(2);
@@ -418,18 +560,25 @@ Function *amxDp(Module &M, const TargetInfo &T, bool ASigned, bool BSigned) {
   amxTrapIf(B, Bad);
   if (!amxMut(161))
     amxForget(B, S, D);
+  if (Vnni) { // no split form: the second operand is read as it is
+    B.CreateCall(amxVnniKernel(M, T, ASigned, BSigned), {amxTileAt(B, S, D), amxTileAt(B, S, A), amxTileAt(B, S, Bt), Rd, Rb});
+    amxSetStartRow(B, S);
+    B.CreateRetVoid();
+    return F;
+  }
   Value *Sp = amxAt(B, S, B.CreateAdd(B.getInt32(AmxSplitData), B.CreateMul(Bt, B.getInt32(AmxSplitStride))));
   Value *KindPtr = amxAt(B, S, B.CreateAdd(Bt, B.getInt32(AmxKind)));
   unsigned Want = BSigned ? AmxSplitS8 : AmxSplitU8;
   Value *Kind = B.CreateLoad(B.getInt8Ty(), KindPtr);
   // mutation 172: any valid split form is taken for the one that is wanted
   Value *Stale = amxMut(172) ? B.CreateICmpEQ(Kind, B.getInt8(0)) : B.CreateICmpNE(Kind, B.getInt8(Want));
+  Function *Split = amxSplitFn(M, T, BSigned);
   amxIf(B, Stale, [&] {
     B.CreateCall(Split, {Sp, amxTileAt(B, S, Bt), Rb});
     amxFence(B);
     B.CreateAlignedStore(B.getInt8(Want), KindPtr, Align(1), true);
   });
-  B.CreateCall(Kernel, {amxTileAt(B, S, D), amxTileAt(B, S, A), Sp, Rd, Rb});
+  amxMultiply(B, M, T, ASigned, {amxTileAt(B, S, D), amxTileAt(B, S, A), Sp, Rd, Rb});
   amxSetStartRow(B, S);
   B.CreateRetVoid();
   return F;
@@ -471,11 +620,11 @@ Function *amxDpValue(Module &M, const TargetInfo &T, bool ASigned, bool BSigned)
   LLVMContext &C = M.getContext();
   Type *Ptr = PointerType::getUnqual(C), *I32 = Type::getInt32Ty(C);
   bool New;
-  Function *F = amxFunction(M, T, Twine("value.tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d",
+  unsigned Vnni = amxVnni(T);
+  Function *F = amxFunction(M, T, Twine("value.tdpb") + (ASigned ? "s" : "u") + (BSigned ? "s" : "u") + "d" + (Vnni ? ".vnni" : ""),
                             {Ptr, Ptr, Ptr, I32, I32, I32}, New);
   if (!New)
     return F;
-  Function *Split = amxSplitFn(M, T, BSigned), *Kernel = amxKernel(M, T, ASigned);
   IRBuilder<> B(&F->getEntryBlock());
   AllocaInst *Sp = B.CreateAlloca(ArrayType::get(B.getInt8Ty(), 2048));
   Sp->setAlignment(Align(64));
@@ -484,8 +633,12 @@ Function *amxDpValue(Module &M, const TargetInfo &T, bool ASigned, bool BSigned)
   amxTrapIf(B, B.CreateICmpUGT(B.CreateSub(ColsbA, B.getInt32(1)), B.getInt32(63)));
   amxTrapIf(B, B.CreateICmpNE(B.CreateAnd(ColsbA, B.getInt32(3)), B.getInt32(0)));
   Value *K = B.CreateLShr(ColsbA, 2);
-  B.CreateCall(Split, {Sp, F->getArg(2), K});
-  B.CreateCall(Kernel, {F->getArg(0), F->getArg(1), Sp, Rows, K});
+  if (Vnni) {
+    B.CreateCall(amxVnniKernel(M, T, ASigned, BSigned), {F->getArg(0), F->getArg(1), F->getArg(2), Rows, K});
+  } else {
+    B.CreateCall(amxSplitFn(M, T, BSigned), {Sp, F->getArg(2), K});
+    amxMultiply(B, M, T, ASigned, {F->getArg(0), F->getArg(1), Sp, Rows, K});
+  }
   B.CreateRetVoid();
   return F;
 }

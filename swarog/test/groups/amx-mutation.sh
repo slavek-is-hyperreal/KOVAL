@@ -37,6 +37,27 @@ if [ -n "${SDE:-}" ]; then
   expect_amx 172 'reuse' "the split form of the other signedness is reused"
   expect_amx 173 'tdpbsud|tdpbusd' "signedness of the two operands swapped"
 
+  expect_amx 177 'tdpbssd|tdpbsud|tdpbusd|tdpbuud' "zero skipping looks at the low half of a dword"
+  # the VNNI kernel, under SDE Ice Lake
+  AMXCPU=icelake-server
+  amx_vnni() {
+    amx_mutant $1 -O2 "$HERE/amx_tiles.c" -o amx.bin 2> amx.err || return 2
+    { "$SDE" -icl -- ./amx.bin > amx.out; } 2> /dev/null
+    DIFFS=$(diff amx.oracle.out amx.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s amx.oracle.out ] && cmp -s amx.oracle.out amx.out
+  }
+  if amx_vnni 0; then echo "amx control: the VNNI lowering equals the oracle (ok)"; else echo "amx control FAILED (VNNI): $DIFFS"; fail=1; fi
+  expect_vnni() {
+    echo "== mutation $1: $3"
+    if amx_vnni $1; then echo "MUTATION NOT DETECTED"; fail=1
+    elif printf '%s\n' $DIFFS | grep -qE "^($2)\$"; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  }
+  expect_vnni 174 'tdpbssd' "VNNI: the column sums of b are not subtracted"
+  expect_vnni 175 'tdpbuud' "VNNI: the row sum of a is not added"
+  expect_vnni 176 'tdpbssd|tdpbsud|tdpbusd|tdpbuud' "VNNI: the saturating vpdpbusds"
+  AMXCPU=x86-64
+
   echo "== mutation 162: a load drops the split form only after the copy (fault in the middle)"
   amx_state() { amx_mutant $1 -O2 "$HERE/amx_state.c" -o amx.state 2> amx.err || return 2; { ./amx.state > amx.state.out 2>&1; } 2> /dev/null; grep -c ' ok$' amx.state.out; }
   [ "$(amx_state 0)" = 4 ] && echo "control: 4 checks ok" || { echo "control FAILED"; fail=1; }
@@ -58,4 +79,4 @@ if [ -n "${SDE:-}" ]; then
     for k in 0 2 3 5 7 9 11; do { ./amx.fault $k > /dev/null 2>&1; echo "$k $?" >> amx.fault.got; } 2> /dev/null; done; grep -c ' 139$' amx.fault.got; }
   [ "$(amx_fault 0)" = 7 ] && echo "control: 7 of 7 configurations raise #GP (ok)" || { echo "control FAILED"; fail=1; }
   if [ "$(amx_fault 168)" = 0 ]; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
-else echo "== mutations 160-173 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi
+else echo "== mutations 160-177 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi

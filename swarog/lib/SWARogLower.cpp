@@ -227,7 +227,10 @@ static cl::opt<int> OptDbgAmxMut(
              "signed, 164 a new configuration does not zero the tiles, 165 start_row stays, 166 the tile state is "
              "private to the object, 167 a __tile product does not start from its accumulator, 168 ldtilecfg takes "
              "any configuration, 170 a partial row copies 64 bytes, 171 start_row ignored by loads and stores, "
-             "172 split form of the other signedness reused, 173 signedness of the operands swapped"),
+             "172 split form of the other signedness reused, 173 signedness of the operands swapped, "
+             "174 VNNI without the column sums (ssd), 175 VNNI without the row sum (uud), 176 the saturating "
+             "vpdpbusds, 177 zero skipping looks at half a dword. Not mutations, for measurements: 1000 never "
+             "skip zeros, 1001 always, 1002 no VNNI kernel"),
     cl::init(0));
 static cl::opt<bool> OptDbgAmxEmit(
     "swarog-debug-amx-emit-runtime", cl::Hidden,
