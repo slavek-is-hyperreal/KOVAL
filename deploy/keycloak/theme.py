@@ -4,7 +4,7 @@ Keycloak of first-account.py. By hand, on the machine of Keycloak: KOVAL_DATA_DI
 import os
 
 THEME, LANGUAGES = "koval", ("en", "pl")
-PL = os.environ.get("LC_ALL", os.environ.get("LC_MESSAGES", os.environ.get("LANG", ""))).lower().startswith("pl")
+PL = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").lower().startswith("pl")
 
 
 def say(en, pl):

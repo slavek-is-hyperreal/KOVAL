@@ -10,7 +10,7 @@ import urllib.request
 
 REALM, API_CLIENT, ROLE = "koval", "koval-api", "koval-admin"
 MIN_PASSWORD = 12
-PL = os.environ.get("LC_ALL", os.environ.get("LC_MESSAGES", os.environ.get("LANG", ""))).lower().startswith("pl")
+PL = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").lower().startswith("pl")
 
 
 def say(en, pl):
