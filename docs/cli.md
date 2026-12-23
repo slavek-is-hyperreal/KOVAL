@@ -125,6 +125,67 @@ Token successfully revoked/deactivated.
 
 ---
 
+## 3a. Starting a Build and Downloading It
+
+```bash
+koval build https://github.com/you/my-project --output out --wait
+```
+
+`koval build <project>` starts an ordinary build (`POST /build`, needs the build role) and takes **exactly the options of `koval plan`** (section 9): `--ref`, `--profile`, `--target`, `--binary`, `--package`, `--cmake-arg`, `--configure-arg`, `--make-arg`, `--submodules`, `--bin`, `--swarog`, `--swarog-allow`, `--pgo-instrument`.
+
+**The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
+
+Without other options the command returns as soon as the job is queued:
+
+```text
+Build queued: job 00000000-0000-0000-0000-000000000000
+  Project: https://github.com/you/my-project @ main
+  Follow:  koval job log 00000000-0000-0000-0000-000000000000 --follow
+  Result:  koval job download 00000000-0000-0000-0000-000000000000
+```
+
+- `--wait` follows the live log until the job ends and then shows its status. Exit 0 done, 1 failed, 14 cancelled.
+- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done (as `job download`, without `--extract`).
+
+With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
+
+```bash
+koval build https://github.com/you/my-project --profile machine.json --output out --json
+```
+
+### Downloading a result
+
+```bash
+koval job download <job_id> [--output DIR] [--extract] [--force]
+```
+
+Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete and its SHA-256 matches what the server states. An existing file is not replaced without `--force`.
+
+`--extract` also unpacks the archive into `DIR/<job_id>/` (needs `gzip`). Only regular files and directories are created, and of the permissions only the executable bit is kept. An archive with an absolute path, a `..`, a link or a special file is refused: nothing of it stays unpacked, the checked archive is kept. **Archives with shared libraries** can contain symbolic links between library names (`libfoo.so` to `libfoo.so.1`); `--extract` refuses those too, so unpack them with `tar` yourself. `--force` replaces the file and the directory `DIR/<job_id>`.
+
+```text
+Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
+  SHA-256: 4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e (matches the server's)
+  Signed; verify with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
+```
+
+The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `verify_command`.
+
+| Situation | Code | Exit |
+|---|---|---|
+| no such job | `KV-N0001` | 7 |
+| not finished | `KV-N0002` | 13 |
+| the build failed / was cancelled | `KV-B0001` / `KV-C0001` | 1 / 14 |
+| SHA-256 differs (the file is removed) | `KV-V0001` | 20 |
+| transfer broke off (the partial file is removed) | `KV-I0002` | 10 |
+| file exists, or the archive is refused | `KV-U0005` | 2 |
+
+### Ctrl+C
+
+Ctrl+C during `build --wait`, `job wait` or `job log --follow` ends `koval`, **not the build**: it says how to cancel it (`koval job cancel <job_id>`). During a download it removes the unfinished file. Both end with `KV-C0003`, exit 130. Before the job is queued, Ctrl+C simply ends `koval`.
+
+---
+
 ## 4. Job History & Status Monitoring
 
 Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included (administrators can add `--all` to list the jobs of every user); `job status` can read any job by id when you are an administrator.
@@ -158,7 +219,9 @@ Job 00000000-0000-0000-0000-000000000000
   Finished:  2026-05-17T18:07:30Z
   SHA-256:   4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e
 ```
-With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` once the job is done.
+With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` and `build_metadata` once the job is done. The human view sums up `build_metadata` in a few lines (the SWARog decision and scan, the time test, the needed glibc); reports written inside the build are only in the JSON.
+
+Text that comes from a build or from another user (logs, error messages, project names) is shown with control characters other than newline and tab replaced, so that it cannot drive your terminal. `koval job log --raw` writes the log unchanged; the JSON output carries the data as it is.
 
 ---
 
@@ -207,7 +270,7 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 ```bash
 koval pgo instrument "https://github.com/org/proj.git" --git-ref "main" --cpu "native"
 ```
-`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). The CLI has no general build command: builds are submitted through the HTTP API or the installer, and PGO instrumentation through this command.
+`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
 *Expected Output:*
 ```text
 =======================================================
@@ -282,7 +345,7 @@ Status polls are counted by the server in a separate, higher bucket (see [api.md
 
 ```bash
 koval job cancel 00000000-0000-0000-0000-000000000000
-koval job log 00000000-0000-0000-0000-000000000000 [--follow]
+koval job log 00000000-0000-0000-0000-000000000000 [--follow] [--raw]
 ```
 
 `job cancel` asks the server to cancel a job (`POST /build/{id}/cancel`, see [api.md](api.md) 3e). A queued job never starts (`cancelled`); a running job is stopped and ends `cancelled` (`cancelling`). Cancelling a cancelled job again is fine. A job that already finished gives `KV-C0002` (exit 2). With `--json`: `{"type": "job_cancel", "job", "status"}`.
@@ -355,8 +418,8 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 10 | infra | yes | Server error, network error, unparsable response |
 | 11 | rate_limited | yes | Too many requests (429) |
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
-| 13 | pending | yes | Not finished yet |
-| 14 | cancelled | no | The job was cancelled (`job wait`, `job log --follow`) |
+| 13 | pending | yes | Not finished yet (`job download`) |
+| 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed |
 | 130 | interrupted | no | Interrupted by the user |
 
@@ -381,10 +444,12 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `token restore` | `<id>` | Unblocks a Keycloak principal revoked by `token delete` (admin; legacy tokens cannot be restored). |
 | `token delete` | `<id>` | Revokes the token with this ID (admin). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
+| `build` | the options of `plan`, `[--wait] [--output <dir>]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
 | `job status` | `<job_id>` | Shows the full status of a job. |
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
-| `job log` | `<job_id> [--follow]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled). |
+| `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled); `--raw` keeps control characters. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--force]` | Downloads the result, checks its SHA-256, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |

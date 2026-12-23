@@ -146,15 +146,15 @@ koval config set-server http://127.0.0.1:8090    # default of the systemd servic
 koval config set-token <admin-token>             # written once to <data dir>/db/admin_token
 # or, with Keycloak deployed:  export KOVAL_OIDC_ISSUER=<realm URL>; koval login
 
-# On the target machine: collect the hardware profile
-./target/release/probe > hardware.json  # (the probe crate's binary)
+# On the target machine: build for this machine, follow the log, download the result
+koval build https://github.com/you/my-project --output out
 
-# Submit (see docs/api.md for the request body), then wait and download
-curl -s -X POST http://127.0.0.1:8090/build \
-     -H "Authorization: Bearer $KOVAL_TOKEN" -H 'Content-Type: application/json' \
-     -d '{"project":"https://github.com/you/my-project","git_ref":"main","hardware":'"$(cat hardware.json)"'}'
-koval job wait <job-id>
+# For another machine: measure it there, then build from anywhere
+koval probe --save machine.json
+koval build https://github.com/you/my-project --profile machine.json --output out
 ```
+
+`koval job download <job-id> --extract` fetches the result of an earlier build; see [docs/cli.md](docs/cli.md). The same request can be sent without the CLI ([docs/api.md](docs/api.md)).
 
 **Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 (all interfaces unless `KOVAL_BIND` is set) when run directly, on 127.0.0.1:8090 under the systemd unit and on 127.0.0.1:8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox, so without `KOVAL_SANDBOX=host-unsafe-dev` jobs fail with "sandbox not configured". See [docs/development.md](docs/development.md).
 
