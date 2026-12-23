@@ -530,3 +530,23 @@ async fn a_refused_restore_leaves_no_button_behind() {
     let s = r.go(1, "tk_restore").await;
     assert_eq!((&s["tk_view"], &s["tk_can"], &s["is_admin"]), (&json!("denied"), &json!(""), &json!(false)));
 }
+
+/// OxiTerm puts the focus on the first button of a screen: after `Delete`, a second Enter must keep things.
+#[test]
+fn the_first_button_of_a_question_changes_nothing() {
+    let page = include_str!("../pages/panel.thtml");
+    for (yes, no) in [("cancel_yes", "cancel_no"), ("wh_delete_yes", "wh_back"), ("tk_revoke_yes", "tk_back")] {
+        let line = |event: &str| {
+            page.lines()
+                .position(|l| l.contains(&format!("event-htmx=\"{event}\"")) && l.contains("=sure\""))
+                .unwrap_or_else(|| panic!("no button {event}"))
+        };
+        assert!(line(no) < line(yes), "{yes} stands before {no}");
+    }
+}
+
+/// The hint on the form is the server's rule.
+#[test]
+fn the_form_names_the_length_of_a_secret() {
+    assert!(include_str!("../pages/panel.thtml").contains("(32 characters or more)"));
+}

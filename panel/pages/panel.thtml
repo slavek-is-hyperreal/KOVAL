@@ -115,8 +115,8 @@ tr:hover  { background-color: #263445; }
   <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
     <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
-    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
     <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">Keep building</text></box>
+    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
   </box>
 
   <!-- ==== webhooks ==== -->
@@ -132,7 +132,7 @@ tr:hover  { background-color: #263445; }
       <text class="txt">Address KOVAL calls when a build of yours ends:</text>
       <input type="text" name="Webhook address" bind-value="wh_url" placeholder="https://"
              style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
-      <text class="txt" style="margin-top: 1;">Secret that signs the calls (16 characters or more):</text>
+      <text class="txt" style="margin-top: 1;">Secret that signs the calls (32 characters or more):</text>
       <input type="password" name="Webhook secret" bind-value="wh_secret" placeholder="type it and press Enter" event-htmx="wh_add"
              style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
       <text class="dim" style="margin-top: 1;">Keep your own copy: the secret is never shown again.</text>
@@ -158,8 +158,8 @@ tr:hover  { background-color: #263445; }
     <box class="btn" bind-show="wh_view=add" event-htmx="wh_back"><text class="txt">Back</text></box>
     <box class="btn-bad" bind-show="wh_view=one" event-htmx="wh_delete"><text class="txt">Delete</text></box>
     <box class="btn" bind-show="wh_view=one" event-htmx="wh_back"><text class="txt">Back</text></box>
-    <box class="btn-bad" bind-show="wh_view=sure" event-htmx="wh_delete_yes"><text class="txt">Yes, delete it</text></box>
     <box class="btn" bind-show="wh_view=sure" event-htmx="wh_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="wh_view=sure" event-htmx="wh_delete_yes"><text class="txt">Yes, delete it</text></box>
   </box>
 
   <!-- ==== API tokens (administrators) ==== -->
@@ -208,8 +208,8 @@ tr:hover  { background-color: #263445; }
     <box class="btn-bad" bind-show="tk_can=revoke" event-htmx="tk_revoke"><text class="txt">Revoke</text></box>
     <box class="btn-main" bind-show="tk_can=restore" event-htmx="tk_restore"><text class="txt">Restore</text></box>
     <box class="btn" bind-show="tk_view=one" event-htmx="tk_back"><text class="txt">Back</text></box>
-    <box class="btn-bad" bind-show="tk_view=sure" event-htmx="tk_revoke_yes"><text class="txt">Yes, revoke it</text></box>
     <box class="btn" bind-show="tk_view=sure" event-htmx="tk_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="tk_view=sure" event-htmx="tk_revoke_yes"><text class="txt">Yes, revoke it</text></box>
     <box class="btn" bind-show="tk_view=denied" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
   </box>
 </box>
