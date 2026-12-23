@@ -5,6 +5,7 @@
 # Oracle: Intel SDE -spr (Sapphire Rapids).
 
 AMXFE="-mamx-tile -mamx-int8 -Wall -Wno-unused-function"
+AMXFP="$AMXFE -mamx-bf16 -mamx-fp16"
 
 # amx_build <cpu> <clang arguments>...: compile or link with the pass
 amx_build() { local cpu=$1; shift; SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin="$PLUGIN" "$@"; }
@@ -16,6 +17,11 @@ run_amx() {
     "ivb-O2|ivybridge|-O2|-ivb" "ivb-O0|ivybridge|-O0|-ivb" "hsw-O2|haswell|-O2|-hsw" "hsw-O0|haswell|-O0|-hsw" \
     "skx-O2|skylake-avx512|-O2|-skx" "icl-O2|icelake-server|-O2|-icl" "icl-O0|icelake-server|-O0|-icl" \
     "adl-O2|alderlake|-O2|-adl"
+
+  group_equiv fp "$HERE/amx_fp.c" "$AMXFP" -gnr \
+    "x86-64-O2|x86-64|-O2|-p4p" "x86-64-O0|x86-64|-O0|native" "core2-O2|core2|-O2|-mrm" \
+    "ivb-O2|ivybridge|-O2|-ivb" "ivb-O0|ivybridge|-O0|-ivb" "hsw-O2|haswell|-O2|-hsw" \
+    "skx-O2|skylake-avx512|-O2|-skx" "skx-O0|skylake-avx512|-O0|-skx"
 
   local B="$WORK/amx" o cpu run k
   mkdir -p "$B"
@@ -40,6 +46,15 @@ run_amx() {
       check "amx/runtime: 32-bit Pentium M gives the results of x86-64" \
         bash -c "[ \$(wc -l < $B/rt64.out) = 8 ] && cmp $B/rt64.out $B/rt32.out"
       check "amx/runtime: the Pentium M program has no instruction outside the CPU" "$CHECKISA" "$B/rt32" pentium-m
+      # the BF16 and FP16 kernels too: NaNs are one and the same in these results
+      if amx_build x86-64 $RT "$HERE/amx_fp.c" -o "$B/fp64" 2> "$B/fp.err" && "$B/fp64" > "$B/fp64.out" &&
+         amx_build pentium-m $RT $M32 -msse2 -c "$HERE/amx_fp.c" -o "$B/fp32.o" 2>> "$B/fp.err" &&
+         ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$B/fp32.o" "$B/start32.o" \
+              /usr/lib32/libc.so.6 /usr/lib32/libgcc_s.so.1 -o "$B/fp32" 2>> "$B/fp.err" && "$B/fp32" > "$B/fp32.out"; then
+        check "amx/runtime BF16 and FP16: 32-bit Pentium M gives the results of x86-64" \
+          bash -c "[ \$(wc -l < $B/fp64.out) = 4 ] && cmp $B/fp64.out $B/fp32.out"
+        check "amx/runtime BF16 and FP16: no instruction outside the Pentium M" "$CHECKISA" "$B/fp32" pentium-m
+      else bad "amx/runtime BF16 and FP16 -m32" "$(head -c 300 "$B/fp.err")"; fi
     fi
   fi
 
@@ -119,8 +134,22 @@ run_amx() {
       # Intel one, so it cannot decide this (docs/stage6-amx.md).
       AMX_HW_UNCHECKED=1 AMX_HW_FP16=1 sde -gnr "$B/hw/amx-hw" > "$B/hw.sde" 2>&1
       check "amx/hardware program under SDE -gnr: the three lowered variants equal the tile instructions" bash -c \
-        "[ \$(grep -c 'equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'NaN order' $B/hw.sde) = 2 ]"
+        "[ \$(grep -c 'amx-hw tiles .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'amx-hw products .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'NaN order' $B/hw.sde) = 2 ]"
       grep 'NaN order' "$B/hw.sde"
+      # the NaN payloads: only where this SDE, on this host, agrees with the order the kernels are written for
+      if [ "$(grep -c 'NaN order): 0 of' "$B/hw.sde")" = 2 ]; then
+        if $CLANG -O2 $AMXFP -DNANBITS -I"$HERE" "$HERE/amx_fp.c" -o "$B/bits.oracle" 2> "$B/bits.err" &&
+           sde -gnr "$B/bits.oracle" > "$B/bits.expect" 2>> "$B/bits.err"; then
+          for o in "x86-64 -O2" "skylake-avx512 -O0"; do
+            set -- $o
+            run=""; [ $1 = skylake-avx512 ] && run="sde -skx"
+            if amx_build $1 $2 $AMXFP -DNANBITS "$HERE/amx_fp.c" -o "$B/bits" 2> "$B/bits.err"; then
+              ${run:-env} "$B/bits" > "$B/bits.got" 2>> "$B/bits.err"
+              check "amx/NaN payloads of BF16 and FP16 $o: as under SDE" bash -c "[ \$(wc -l < $B/bits.expect) = 6 ] && diff $B/bits.expect $B/bits.got"
+            else bad "amx/NaN payloads $o build" "$(head -c 300 "$B/bits.err")"; fi
+          done
+        else bad "amx/NaN payload oracle" "$(head -c 300 "$B/bits.err")"; fi
+      else skip "amx/NaN payloads of BF16 and FP16" "SDE on this host gives another NaN order than the one written for"; fi
     else skip "amx/hardware program under SDE" "SDE unset"; fi
   fi
 
@@ -177,9 +206,9 @@ run_amx() {
     "cannot lower llvm.x86.ldtilecfg in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd in function .*freestanding" \
     "cannot lower llvm.x86.tdpbssd.internal in function .*freestanding"
-  expect_error amx/not-written x86-64 "" "-mamx-bf16 -mamx-fp16 -mamx-complex -O2" "$HERE/amx_refused.c" \
-    "cannot lower llvm.x86.tdpbf16ps in function f: AMX tiles in software: this form is not written yet" \
-    "cannot lower llvm.x86.tdpfp16ps in function f" "cannot lower llvm.x86.tcmmimfp16ps in function f"
+  expect_error amx/not-written x86-64 "" "-mamx-complex -O2" "$HERE/amx_refused.c" \
+    "cannot lower llvm.x86.tcmmimfp16ps in function f: AMX tiles in software: this form is not written yet" \
+    "cannot lower llvm.x86.tcmmrlfp16ps in function f"
   check "amx/32-bit IR is refused" bash -c "! SWAROG_TARGET_CPU=pentium-m $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $HERE/amx_32.ll -disable-output 2> $B/32.err && grep -q 'AMX exists only in 64-bit mode' $B/32.err"
 
   # programs without tiles, and targets with tiles, get nothing of the runtime

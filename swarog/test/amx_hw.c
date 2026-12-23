@@ -23,7 +23,7 @@
 #include <unistd.h>
 
 #define VARIANTS(X) X(native) X(x86_64) X(haswell) X(avx512)
-#define DECLARE(v) int tiles_##v(void); int fault_##v(int, char **);
+#define DECLARE(v) int tiles_##v(void); int fault_##v(int, char **); int fp_##v(void); int bits_##v(void);
 VARIANTS(DECLARE)
 
 static int differences;
@@ -81,6 +81,36 @@ static void tiles(void) {
     if (!same) {
       differences++;
       printf("processor:\n%ssoftware:\n%s", want, got);
+    }
+  }
+}
+
+// BF16 and FP16: the results with all NaNs alike, and their raw bits (which NaN). A difference in the bits alone
+// fails only with AMX_HW_MODEL=1, as the model does (the kernels follow SDE there).
+static void products(void) {
+  static char want[2][8192], got[8192];
+  int (*soft[2][3])(void) = {{fp_x86_64, fp_haswell, fp_avx512}, {bits_x86_64, bits_haswell, bits_avx512}};
+  int (*native[2])(void) = {fp_native, bits_native};
+  const char *name[3] = {"x86-64", "haswell", "skylake-avx512"};
+  int usable[3] = {1, has_flag(flags, "avx2"), has_flag(flags, "avx512bw")};
+  if (!getenv("AMX_HW_UNCHECKED") && !has_flag(flags, "amx_bf16")) {
+    puts("amx-hw products bf16, fp16: skipped, no amx_bf16");
+    return;
+  }
+  if (!getenv("AMX_HW_UNCHECKED") && !has_flag(flags, "amx_fp16"))
+    setenv("AMX_NOFP16", "1", 1);
+  for (int bits = 0; bits < 2; bits++) {
+    capture(native[bits], want[bits], sizeof want[bits]);
+    for (int i = 0; i < 3; i++) {
+      if (!usable[i] && !getenv("AMX_HW_UNCHECKED"))
+        continue;
+      capture(soft[bits][i], got, sizeof got);
+      int same = *want[bits] && !strcmp(want[bits], got);
+      printf("amx-hw %s %s: %s\n", bits ? "NaN bits" : "products", name[i], same ? "equal to the processor" : "DIFFERENT");
+      if (!same) {
+        printf("processor:\n%ssoftware:\n%s", want[bits], got);
+        differences += !bits || getenv("AMX_HW_MODEL");
+      }
     }
   }
 }
@@ -247,6 +277,7 @@ int main(void) {
     return 77;
   }
   tiles();
+  products();
   if (!unchecked)
     faults();
   if (unchecked || has_flag(flags, "amx_bf16"))

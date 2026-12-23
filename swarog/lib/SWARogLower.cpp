@@ -229,7 +229,10 @@ static cl::opt<int> OptDbgAmxMut(
              "any configuration, 170 a partial row copies 64 bytes, 171 start_row ignored by loads and stores, "
              "172 split form of the other signedness reused, 173 signedness of the operands swapped, "
              "174 VNNI without the column sums (ssd), 175 VNNI without the row sum (uud), 176 the saturating "
-             "vpdpbusds, 177 zero skipping looks at half a dword. Not mutations, for measurements: 1000 never "
+             "vpdpbusds, 177 zero skipping looks at half a dword, 178 BF16 fast path from "
+             "exponent sum 120, 179 NaN of b before a, 180 MXCSR not restored, 181 no column mask, 182 a float "
+             "product takes any split form, 183 no NaN order in the last two additions, 184 the accumulation order "
+             "of VDPBF16PS, 185 MXCSR not set. Not mutations, for measurements: 1000 never "
              "skip zeros, 1001 always, 1002 no VNNI kernel"),
     cl::init(0));
 static cl::opt<bool> OptDbgAmxEmit(

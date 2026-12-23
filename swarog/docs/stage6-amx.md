@@ -12,10 +12,11 @@ checked. Rules: `rules/amx.automagicon`.
 | `_tile_loadconfig`, `_tile_storeconfig`, `_tile_release`, `_tile_zero` | tile numbers |
 | `_tile_loadd`, `_tile_stream_loadd`, `_tile_stored` | tile numbers |
 | `_tile_dpbssd`, `_tile_dpbsud`, `_tile_dpbusd`, `_tile_dpbuud` | tile numbers |
-| `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*` | the tile type of clang |
+| `_tile_dpbf16ps`, `_tile_dpfp16ps` | tile numbers |
+| `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*`, `__tile_dpbf16ps`, `__tile_dpfp16ps` | the tile type of clang |
 | the same from Rust (`core::arch`, unstable feature `x86_amx_intrinsics`) | both families |
 
-Refused as "not written yet": BF16, FP16, complex, FP8, the AVX512 and MOVRS forms.
+Refused as "not written yet": complex, FP8, the AVX512 and MOVRS forms.
 `amx-permission` (below) is not implemented.
 
 Refused for good reasons: freestanding and kernel code (the tiles live in thread-local memory),
@@ -57,6 +58,16 @@ saturating `vpdpbusds` must not be used.
 **`__tile_*`.** Each tile value becomes 1 KB of stack. Clang keeps such a value inside one basic
 block; a value that crosses blocks or functions (possible in hand-written or already optimized IR) is
 refused. The second operand is split for every product.
+
+**BF16 and FP16 products.** Per element two running sums (the even and the odd halves) from +0, one
+fused step per k; then even + odd; then destination + that; round to nearest, denormal results
+flushed; BF16 denormals count as zero, FP16 denormals do not. The sum of `VDPBF16PS` accumulates in
+another order, so its lowering is not used. A step is `mulps` + `addps` where that equals the fused
+operation: no Inf or NaN in either operand and, for BF16, the lowest biased exponents of the two
+tiles summing to 128 or more and the highest to 380 or less (every product is then a normal float).
+Every other tile goes through `double`, which is exact here. The second operand is turned into floats
+once and kept with the tile. MXCSR is saved, set and restored around the arithmetic, which also
+drops the flags it raised; the instruction raises none.
 
 ## The operating system and CPUID
 
@@ -103,6 +114,8 @@ targets are named after.
 | skylake-avx512 | 512 | 720 | 715 | 400 |
 | icelake-server (VNNI) | 512 | - | 345 | 345 |
 
+BF16 and FP16 have not been timed.
+
 The count of zeros costs nothing measurable on the x86-64 and skylake-avx512 builds, about 4 % on
 haswell and about 9 % on ivybridge. VNNI is about 1.9 times faster than the `pmaddwd` kernel built
 for the same target (640). Other operations (haswell build): load or store of a tile 45, `tilezero`
@@ -116,6 +129,8 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 |---|---|
 | `amx_tiles.c` | configuration images; loads and stores of every tile with random shapes, positive, negative and zero strides, unaligned addresses, the exact bytes written; `start_row`; the four products for every K and N from 1 to 16 with random M and M = 16; one second operand reused while it is loaded, zeroed, written and reconfigured; the `__tile_*` family. x86-64, core2, ivybridge, haswell, skylake-avx512, `-O0` and `-O2` |
 | the same with `-DAMX_RT` | the runtime called from C, built for x86-64 and for a 32-bit Pentium M: equal results, no instruction outside that CPU |
+| `amx_fp.c` | the BF16 and FP16 products: every K and N, numbers at both bounds of the exponent sum, denormals, signed zeros, cancellation, Inf and NaN, a second operand kept and reused across INT8, BF16 and FP16, `__tile_*`, another MXCSR; also the runtime built for a 32-bit Pentium M. Every NaN counts as the same NaN, except in the next row |
+| the same with `-DNANBITS` | which NaN comes out, only on a host where SDE agrees with the order the kernels are written for (below) |
 | `amx_fault.c` | 39 fault and no-fault cases, one process each, as under SDE |
 | `amx_state.c`, `amx_alias.c` | faults left with `siglongjmp` or returned from; aliased `__tile` operands (checked against the software itself: SDE cannot) |
 | `amx_threads.c`, `amx_multi.c` | four threads and a fork; one state across objects and shared libraries |
@@ -123,15 +138,17 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise) |
 | warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
 
-Mutations 160 to 177 (`test/groups/amx-mutation.sh`) need SDE.
+Mutations 160 to 185 (`test/groups/amx-mutation.sh`) need SDE.
 
-**The NaN of BF16 and FP16 is open.** `amx_hw.c` carries the rule the design found (operand A, then
-B, then the running sum; the even sum before the odd one; the destination before both). Under SDE
-10.17 `-gnr` on an Ivy Bridge host (Intel, no FMA) all elements agreed with it for both
-instructions; on an EPYC Genoa host (AMD Zen 4) the same binary under the same SDE gave other NaNs
-(of 153,600 elements 85,916 differed for BF16, 113,737 for FP16). The cause is unknown. SDE cannot
-decide this; only a real processor with AMX can. The program prints the mismatches of all 24 orders.
-Settle it before writing those kernels.
+**Which NaN comes out is not proven.** The manual does not say. The kernels take operand A, then B,
+then the running sum; the even sum before the odd one; the destination before both, each quieted.
+That is what SDE 10.17 `-gnr` does on an Ivy Bridge host (Intel, no FMA): 0 elements differ from
+this rule. On an EPYC Genoa host (AMD Zen 4) the same binary under the same SDE returns other NaNs,
+following other orders (for BF16: B, A, sum, odd sum first, destination last; for FP16: A, B, sum, odd
+sum first, destination last): SDE computes with the host's instructions there, so it is no oracle for
+payloads. A processor with AMX has not been asked yet; `amx_hw.c` does that and prints all 24
+orders, and the rule is in one place (`amxFirstNaN` and its callers). Whether a result is a NaN at
+all, and every number, do not depend on this.
 
 **Not checked:** real AMX hardware until `amx_hw.c` has run on one; Core 2, Haswell and Pentium M
 processors (their code runs here on SDE or on an Ivy Bridge); Rust below LLVM 23.

@@ -58,6 +58,35 @@ if [ -n "${SDE:-}" ]; then
   expect_vnni 176 'tdpbssd|tdpbsud|tdpbusd|tdpbuud' "VNNI: the saturating vpdpbusds"
   AMXCPU=x86-64
 
+  # BF16 and FP16, under SDE Granite Rapids; with -DNANBITS the raw NaNs count
+  AMXFP="$AMXFE -mamx-bf16 -mamx-fp16"
+  $CLANG -O2 $AMXFP -I"$HERE" "$HERE/amx_fp.c" -o amx.fp.oracle && "$SDE" -gnr -- ./amx.fp.oracle > amx.fp.expect 2> /dev/null
+  $CLANG -O2 $AMXFP -DNANBITS -I"$HERE" "$HERE/amx_fp.c" -o amx.bits.oracle && "$SDE" -gnr -- ./amx.bits.oracle > amx.bits.expect 2> /dev/null
+  # amx_fp_run <mutation> <fp|bits> <define>
+  amx_fp_run() {
+    amx_mutant $1 -O2 -mamx-bf16 -mamx-fp16 $3 "$HERE/amx_fp.c" -o amx.fp 2> amx.err || return 2
+    { ./amx.fp > amx.fp.out; } 2> /dev/null
+    DIFFS=$(diff amx.$2.expect amx.fp.out | grep '^<' | awk '{print $2}' | tr '\n' ' ')
+    [ -s amx.$2.expect ] && cmp -s amx.$2.expect amx.fp.out
+  }
+  if amx_fp_run 0 fp; then echo "amx control: BF16 and FP16 equal the oracle (ok)"; else echo "amx control FAILED (fp): $DIFFS"; fail=1; fi
+  if amx_fp_run 0 bits -DNANBITS; then echo "amx control: the NaN payloads equal the oracle (ok)"; else echo "amx control FAILED (NaN bits): $DIFFS"; fail=1; fi
+  # expect_fp <number> <fp|bits> <define> <tests that must differ> <text>
+  expect_fp() {
+    echo "== mutation $1: $5"
+    if amx_fp_run $1 $2 $3; then echo "MUTATION NOT DETECTED"; fail=1
+    elif printf '%s\n' $DIFFS | grep -qE "^($4)\$"; then echo "detected: differing tests: $DIFFS"
+    else echo "UNEXPECTED set of differing tests: $DIFFS"; fail=1; fi
+  }
+  expect_fp 178 fp "" 'tdpbf16ps|values-bf16' "BF16 takes mulps + addps from exponent sum 120"
+  expect_fp 179 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "the NaN of the second operand before that of the first"
+  expect_fp 180 fp "" 'mxcsr' "MXCSR is not restored"
+  expect_fp 181 fp "" 'tdpbf16ps|tdpfp16ps' "no mask of the columns beyond colsb"
+  expect_fp 182 fp "" 'mix' "a float product takes any split form of the tile"
+  expect_fp 183 bits -DNANBITS 'tdpbf16ps|tdpfp16ps' "no NaN order in the last two additions"
+  expect_fp 184 fp "" 'tdpbf16ps' "the accumulation order of VDPBF16PS"
+  expect_fp 185 fp "" 'tdpbf16ps|mxcsr' "the caller's MXCSR rounds the products"
+
   echo "== mutation 162: a load drops the split form only after the copy (fault in the middle)"
   amx_state() { amx_mutant $1 -O2 "$HERE/amx_state.c" -o amx.state 2> amx.err || return 2; { ./amx.state > amx.state.out 2>&1; } 2> /dev/null; grep -c ' ok$' amx.state.out; }
   [ "$(amx_state 0)" = 4 ] && echo "control: 4 checks ok" || { echo "control FAILED"; fail=1; }
@@ -79,4 +108,4 @@ if [ -n "${SDE:-}" ]; then
     for k in 0 2 3 5 7 9 11; do { ./amx.fault $k > /dev/null 2>&1; echo "$k $?" >> amx.fault.got; } 2> /dev/null; done; grep -c ' 139$' amx.fault.got; }
   [ "$(amx_fault 0)" = 7 ] && echo "control: 7 of 7 configurations raise #GP (ok)" || { echo "control FAILED"; fail=1; }
   if [ "$(amx_fault 168)" = 0 ]; then echo "detected"; else echo "MUTATION NOT DETECTED"; fail=1; fi
-else echo "== mutations 160-177 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi
+else echo "== mutations 160-185 SKIPPED (no SDE: the oracle is Sapphire Rapids under it)"; fi
