@@ -13,17 +13,10 @@
 //! replaces every NaN according to the rules of the instruction.
 
 macro_rules! soft_fma {
-    ($name:ident, $rc_name:ident, $core:ident, $float:ty, $uint:ty, $mantissa:literal) => {
+    ($name:ident, $core:ident, $float:ty, $uint:ty, $mantissa:literal) => {
         #[no_mangle]
         pub extern "C" fn $name(a: $float, b: $float, c: $float) -> $float {
             $core(a, b, c, 0)
-        }
-
-        /// With embedded rounding: `ctl` bits 0-1 are MXCSR.RC (nearest even, down, up, zero),
-        /// bit 2 is DAZ, bit 3 is FTZ (tiny after rounding with an unbounded exponent).
-        #[no_mangle]
-        pub extern "C" fn $rc_name(a: $float, b: $float, c: $float, ctl: u32) -> $float {
-            $core(a, b, c, ctl)
         }
 
         #[inline(always)]
@@ -170,8 +163,23 @@ macro_rules! soft_fma {
     };
 }
 
-soft_fma!(swarog_fma_f32, swarog_fma_rc_f32, fma_core_f32, f32, u32, 23);
-soft_fma!(swarog_fma_f64, swarog_fma_rc_f64, fma_core_f64, f64, u64, 52);
+soft_fma!(swarog_fma_f32, fma_core_f32, f32, u32, 23);
+soft_fma!(swarog_fma_f64, fma_core_f64, f64, u64, 52);
+
+/// With embedded rounding: `ctl` bits 0-1 are MXCSR.RC (nearest even, down, up, zero),
+/// bit 2 is DAZ, bit 3 is FTZ (tiny after rounding with an unbounded exponent).
+/// (One macro call per helper: the rule checker reads the names from these lines.)
+macro_rules! soft_fma_rc {
+    ($name:ident, $core:ident, $float:ty) => {
+        #[no_mangle]
+        pub extern "C" fn $name(a: $float, b: $float, c: $float, ctl: u32) -> $float {
+            $core(a, b, c, ctl)
+        }
+    };
+}
+
+soft_fma_rc!(swarog_fma_rc_f32, fma_core_f32, f32);
+soft_fma_rc!(swarog_fma_rc_f64, fma_core_f64, f64);
 
 /// The model is `mul_add` of the host: libm's `fma` is exact, and so is the instruction.
 /// The comparison with the instruction itself is the test group `fp` (Intel SDE).
