@@ -190,6 +190,10 @@ The current version of each decision; the date is when it was last changed.
    floating point) are done (2026-12-23). Next in SWARog, before Guard G1 and G2 (owner, 2026-12-23): what is still missing in AVX and
    AVX-512 except FP16, then Runtime R6 (AMX). Its per-thread memory is designed so that virtual memory for Emu64 can use it later.
    Faults of the server found in the audit are fixed beside it. No other large SWARog work starts before Guard.
+   After R6: AVX512-FP16 (owner, 2026-12-23). It starts with a trial of multiplication in two ways, through 32-bit floats
+   and in 16-bit integer lanes (twice as many per register), on a CPU without F16C; the faster exact way wins per target.
+   Every operation with two operands is checked for all 2^32 pairs of inputs, in **two complete runs** whose checksums
+   must agree, on two different machines where possible, so that a flipped bit in one run cannot pass as a result.
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
    Every crash of a compiler in the test runs is now sorted by itself (`swarog/tools/crash-sort.py`): a bug of SWARog, a
