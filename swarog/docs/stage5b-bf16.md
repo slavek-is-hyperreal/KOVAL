@@ -80,7 +80,8 @@ infinities or NaNs.
 
 The test programs `bf16_plain.c` (plain `__bf16` arithmetic, compares, casts,
 classification) and `bf16_fast.c` (`-ffast-math`) are compared with their native builds
-(mutations 161 and 162).
+(mutations 161 and 162). LLVM 19 and 23 use a kept promise to turn an exponent test in
+`bf16_fast.c` into false; LLVM 18 does not, so mutation 162 looks for the promises in the IR.
 
 Limits:
 

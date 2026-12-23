@@ -85,5 +85,14 @@ bf_plain() { # number, program, extra flags, what
   else echo "MUTATION NOT DETECTED ($1, $4)"; fail=1; fi
 }
 bf_plain 161 plain "" "fptrunc becomes half"
-# LLVM 16 has no nofpclass attribute
-bf_plain 162 fast -ffast-math "fast-math promises kept"
+# 162 is checked in the IR: whether the optimizer uses a kept promise depends on the major
+# (LLVM 19 and 23 do in bf16_fast, LLVM 18 does not). LLVM 16 has no nofpclass.
+bf_promises() { # extra clang options...; the promises that remain on half values
+  SWAROG_TARGET_CPU=core2 $CLANG -O2 -ffast-math -S -emit-llvm "$HERE/bf16_fast.c" -o bf.fast.ll -fpass-plugin="$PLUGIN" -Xclang -load -Xclang "$PLUGIN" "$@" 2> bf.err || { echo build; return; }
+  grep -c -E 'half [^,()]*nofpclass\(|nofpclass\([a-z ]*\) half' bf.fast.ll
+}
+if [ "$LLVM_MAJOR" -ge 17 ]; then
+  n0=$(bf_promises); n1=$(bf_promises -mllvm -swarog-debug-bf16-mutation=162)
+  if [ "$n0" = 0 ] && [ "${n1:-0}" != build ] && [ "${n1:-0}" -gt 0 ]; then echo "detected (162, fast-math promises kept): $n1 lines with nofpclass on half, 0 without the mutation"
+  else echo "MUTATION NOT DETECTED (162, fast-math promises kept): $n0 lines without, $n1 with"; fail=1; fi
+fi
