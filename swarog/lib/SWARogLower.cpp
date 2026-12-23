@@ -200,7 +200,8 @@ static cl::opt<int> OptDbgFpMut(
 static cl::opt<int> OptDbgBaMut(
     "swarog-debug-review-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
-             "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay"),
+             "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select"),
     cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
@@ -1543,9 +1544,28 @@ Value *lowerFmaRound(Ctx &X) {
 }
 
 // ---- AVX1 / F16C / FMA pieces (lowered only for targets below them) --------
+Value *concat128(IRBuilder<> &B, ArrayRef<Value *> Parts);
+
 Value *lowerFMax(Ctx &X, bool Max) {
   IRBuilder<> &B = X.B;
   Value *A = X.arg(0), *Bv = X.arg(1);
+  // The 128-bit instruction on both halves: it obeys MXCSR.DAZ. (A compare and select returns the
+  // operand itself, and the optimizer may drop the compare.)
+  bool PS = A->getType()->getScalarType()->isFloatTy();
+  if (X.T.has(PS ? "sse" : "sse2") && !genericOnly() && OptDbgBaMut != 155) {
+    Intrinsic::ID ID = PS ? (Max ? Intrinsic::x86_sse_max_ps : Intrinsic::x86_sse_min_ps)
+                          : (Max ? Intrinsic::x86_sse2_max_pd : Intrinsic::x86_sse2_min_pd);
+    Function *F = swarog_compat::intrinsicDecl(&X.M, ID);
+    unsigned N = nelts(A), H = PS ? 4 : 2;
+    SmallVector<Value *, 4> R;
+    for (unsigned I = 0; I < N; I += H) {
+      SmallVector<int, 4> M;
+      for (unsigned J = 0; J < H; ++J)
+        M.push_back(I + J);
+      R.push_back(B.CreateCall(F, {shuf(B, A, A, M), shuf(B, Bv, Bv, M)}));
+    }
+    return concat128(B, R);
+  }
   // maxps: a > b ? a : b (second operand wins on NaN / equal)
   Value *C = Max ? B.CreateFCmpOGT(A, Bv) : B.CreateFCmpOLT(A, Bv);
   return B.CreateSelect(C, A, Bv);
