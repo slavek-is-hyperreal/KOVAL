@@ -377,8 +377,8 @@ questions() {
     done
     case $LISTEN in
         127.*) ;;
-        *) out "  Note: KOVAL speaks plain HTTP. Over a network put a TLS proxy in front; accounts (Keycloak) work only on this computer or through ssh." \
-               "  Uwaga: KOVAL mówi zwykłym HTTP. W sieci postaw przed nim proxy z TLS; konta (Keycloak) działają tylko na tym komputerze albo przez ssh." ;;
+        *) out "  Note: KOVAL speaks plain HTTP: tokens can be read by others on the network. Outside a private one put a TLS proxy in front; accounts (Keycloak) work only on this computer or through ssh." \
+               "  Uwaga: KOVAL mówi zwykłym HTTP: tokeny może odczytać ktoś inny w tej sieci. Poza siecią prywatną postaw przed nim proxy z TLS; konta (Keycloak) działają tylko na tym komputerze albo przez ssh." ;;
     esac
     if { [ "$INSTALL" != existing ] || images_wanted; } && ! images_ready; then
         ask IMGDIR "${IMG_SRC:-none}" "Directory with the kernel and images (or none)" "Katalog z jądrem i obrazami (albo none = brak)" \
@@ -512,6 +512,8 @@ s_images() {
 }
 server_settings() {
     SETTINGS=("KOVAL_BIND=${LISTEN%:*}" "KOVAL_PORT=${LISTEN##*:}" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION")
+    # Install scripts name the server with https unless it is told its address: over a network that was just agreed to.
+    case $LISTEN in 127.*|0.0.0.0:*) ;; *) SETTINGS+=("KOVAL_PUBLIC_URL=http://$LISTEN") ;; esac
     if [ "$KEYCLOAK" = yes ]; then SETTINGS+=("KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"); else SETTINGS+=("KOVAL_AUTH_MODE=legacy"); fi
     [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
     [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")

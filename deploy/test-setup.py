@@ -419,6 +419,15 @@ check("without Keycloak: legacy mode, the token goes to koval through a pipe",
       rc == 0 and "legacy-token-0123" in config and "legacy-token-0123" not in out and
       "KOVAL_AUTH_MODE=legacy" in s.get("etc/koval/server.env", True) and not any("deploy/keycloak" in l or "docker" in l for l in s.sudo()), out)
 
+s = System()
+s.answers["listen"] = "10.77.0.1:8090"
+rc, out = s.run("--yes")
+check("an address in a network: install scripts name it with http, and it is said that tokens are readable",
+      "KOVAL_PUBLIC_URL=http://10.77.0.1:8090" in s.get("etc/koval/server.env", True) and "tokens can be read" in out, out)
+s = System()
+rc, out = s.run("--yes")
+check("this computer only: no public address", "KOVAL_PUBLIC_URL" not in s.get("etc/koval/server.env", True), out)
+
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)
 sys.exit(1 if failed else 0)
