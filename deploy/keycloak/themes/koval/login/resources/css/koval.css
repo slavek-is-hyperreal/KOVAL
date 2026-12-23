@@ -101,7 +101,8 @@ div.pf-v5-c-login__main-header, div.pf-v5-c-login__main-header:has(.pf-v5-c-logi
 .pf-v5-c-form-control > select { padding-inline-end: 2.25rem; }
 .pf-v5-c-form-control > select option { background: var(--koval-surface); color: var(--koval-text); }
 .pf-v5-c-form-control.pf-m-error > input { padding-inline-end: 2.5rem; }
-.pf-v5-c-form-control.pf-m-error::before { border: 2px solid var(--koval-failed); }
+.pf-v5-c-form-control.pf-m-error::before,
+.pf-v5-c-form__group:has([id^="input-error-"].pf-m-error) .pf-v5-c-form-control:not(.pf-m-readonly)::before { border: 2px solid var(--koval-failed); }
 .pf-v5-c-form-control__icon.pf-m-status { color: var(--koval-failed); }
 .pf-v5-c-form-control__utilities { top: 0; height: 100%; padding: 0 .75rem 0 0; align-items: center; }
 .pf-v5-c-form-control__icon, .pf-v5-c-form-control__toggle-icon { padding: 0; line-height: 1; }

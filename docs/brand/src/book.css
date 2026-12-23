@@ -13,14 +13,14 @@ small { color: var(--koval-dim); font-size: .85rem; }
 .hero .logo svg { display: block; width: 100%; height: auto; }
 .only-dark { display: none; }
 @media (prefers-color-scheme: dark) { .only-dark { display: inline; } .only-light { display: none; } }
-h1 { margin: 2.25rem 0 .75rem; max-width: 24ch; font-size: clamp(1.7rem, 6vw, 2.6rem); line-height: 1.15; text-wrap: balance; }
-h2 { margin: 4rem 0 1rem; font-size: 1.6rem; line-height: var(--koval-line-head); text-wrap: balance; scroll-margin-top: 1rem; }
+h1 { margin: 2.25rem 0 .75rem; max-width: 24ch; font-size: clamp(1.6rem, 6vw, var(--koval-size-h1)); line-height: var(--koval-line-head); text-wrap: balance; }
+h2 { margin: 4rem 0 1rem; font-size: var(--koval-size-h2); line-height: var(--koval-line-head); text-wrap: balance; scroll-margin-top: 1rem; }
 h2::before { content: ""; display: block; width: 4.5rem; height: 4px; margin-bottom: .9rem;
   background: linear-gradient(90deg, var(--koval-mark-spark-1) 0 2.25rem, var(--koval-mark-spark-2) 0 3.75rem, var(--koval-mark-spark-3) 0); }
-h3 { margin: 2rem 0 .5rem; font-size: 1.1rem; }
+h3 { margin: 2rem 0 .5rem; font-size: var(--koval-size-h3); }
 p, ul, ol { max-width: 44rem; margin: 0 0 1rem; }
 li { margin: .25rem 0; }
-.lead { font-size: 1.2rem; }
+.lead { font-size: var(--koval-size-lead); }
 nav ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 0; list-style: none; border-block: 1px solid var(--koval-line); }
 nav a { display: block; padding: .35rem 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem; margin: 1rem 0; }
