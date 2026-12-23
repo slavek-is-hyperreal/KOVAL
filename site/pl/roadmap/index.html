@@ -26,14 +26,14 @@
 
 <h1>Roadmapa</h1>
 <p class="lead">Co w KOVAL i SWARogu działa, co powstaje i co jest zaplanowane.</p>
-<p class="dim">Stan na <time datetime="2026-12-22">22 grudnia 2026</time>. Kolejność może się zmienić, terminów nie podajemy.</p>
+<p class="dim">Stan na <time datetime="2026-12-23">23 grudnia 2026</time>. Kolejność może się zmienić, terminów nie podajemy.</p>
 
 <section class="stage stage-done">
 <h2>Działa dziś</h2>
 <p>W gałęzi <code>main</code>, działa na serwerze autora.</p>
 <ul class="steps">
   <li><b>Budowanie pod konkretną maszynę</b> <span class="pill pill-done">gotowe</span><br><span>Programy i biblioteki w C i C++, programy w Ruście, każdy build w osobnej maszynie wirtualnej bez sieci.</span></li>
-  <li><b>SWARog dla SSE4, AVX2, FMA, AES i SHA</b> <span class="pill pill-done">gotowe</span><br><span>Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. AVX-512 jest pokryte częściowo.</span></li>
+  <li><b>SWARog dla SSE3 do AVX-512, FMA, AES i SHA</b> <span class="pill pill-done">gotowe</span><br><span>Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. Pokryta jest też większość AVX-512.</span></li>
   <li><b>Próba na sucho, podróż w czasie, rozmiary cache</b> <span class="pill pill-done">gotowe</span><br><span><code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.</span></li>
 </ul>
 </section>
@@ -45,7 +45,7 @@
   <li><b>Instalator jednym poleceniem</b> <span class="pill pill-now">w toku</span><br><span><code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje. Działa na serwerze autora, następne są próby na innych komputerach.</span></li>
   <li><b>Doctor z mniejszą liczbą białych plam</b> <span class="pill pill-now">w toku</span><br><span>Skan gotowego programu udowadnia więcej rodzajów sprawdzeń procesora.</span></li>
   <li><b>Popularne projekty budują się bez zmian</b> <span class="pill pill-now">w toku</span><br><span>llama.cpp i whisper.cpp budują się bez opcji, zstd i OpenBLAS z kilkoma. Następne: sprawdzone przepisy i zestaw 20 projektów.</span></li>
-  <li><b>C i C++ na 32-bitowe x86</b> <span class="pill pill-now">w toku</span><br><span>Żeby instalator działał też na komputerach takich jak Eee PC. Rust już to potrafi.</span></li>
+  <li><b>C i C++ na 32-bitowe x86</b> <span class="pill pill-done">gotowe</span><br><span>Serwer buduje C i C++ także na 32-bitowe komputery, takie jak Eee PC, tak jak wcześniej Rusta. Następne: instalator na takim komputerze.</span></li>
   <li><b>Obrazy do budowania z klocków</b> <span class="pill pill-next">następne</span><br><span>Brakujące narzędzia dokłada się jako klocki. Pierwszy to Meson, sprawdzian na dav1d.</span></li>
 </ul>
 </section>
@@ -80,7 +80,7 @@
   <li><b>A1: wstawki asemblera</b> <span class="pill pill-next">następne</span><br><span>Proste wstawki w C, C++ i Ruście zamieniane automatycznie.</span></li>
   <li><b>R1: tryby zaokrąglania</b> <span class="pill pill-later">później</span><br><span>Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.</span></li>
   <li><b>A2: pliki asemblera</b> <span class="pill pill-later">później</span><br><span>Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.</span></li>
-  <li><b>R6: AMX</b> <span class="pill pill-later">później</span><br><span>Instrukcje macierzowe najnowszych procesorów serwerowych, trzymane w zwykłej pamięci. Starsze procesory uruchomią takie programy, ale nie przyspieszą.</span></li>
+  <li><b>R6: AMX</b> <span class="pill pill-next">następne</span><br><span>Instrukcje macierzowe najnowszych procesorów serwerowych, trzymane w zwykłej pamięci. Starsze procesory uruchomią takie programy, ale nie przyspieszą.</span></li>
   <li><b>R7: Key Locker bez ochrony</b> <span class="pill pill-later">później</span><br><span>Tylko na życzenie i z wyraźnym ostrzeżeniem: program działa, ale jego klucze nie są chronione tak jak w sprzęcie.</span></li>
   <li><b>R4: brakujące operacje atomowe</b> <span class="pill pill-later">później</span><br><span>Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.</span></li>
   <li><b>Eksperyment: Emu64</b> <span class="pill pill-later">później</span><br><span>64-bitowy kod na 32-bitowym procesorze: najpierw pojedyncze operacje, potem całe programy. Idzie z boku i niczego nie wstrzymuje.</span></li>
@@ -103,10 +103,13 @@
 
 <section class="stage stage-now">
 <h2>Pokrycie SWARoga i dalsze plany</h2>
-<p>Po czterech rozpoczętych paczkach KOVAL Guard ma pierwszeństwo przed dalszymi dużymi pracami nad SWARogiem.</p>
+<p>Cztery duże paczki są gotowe. Teraz ostatnie braki w AVX i AVX-512 oprócz liczb 16-bitowych, potem AMX, a po nim KOVAL Guard.</p>
 <ul class="steps">
   <li><b>Mapa wszystkich instrukcji x86</b> <span class="pill pill-done">gotowe</span><br><span>Każda funkcja i jej stan na pięciu procesorach, dla Rusta, C i C++, są na stronie <a href="/pl/compat/">Zgodność</a>.</span></li>
-  <li><b>SSE3, AVX i AVX-512: uzupełnianie braków</b> <span class="pill pill-now">w toku</span><br><span>Cztery paczki naraz: najstarsze braki, liczby całkowite 512-bit, instrukcje dla AI i kryptografii, liczby zmiennoprzecinkowe.</span></li>
+  <li><b>SSE3, AVX i AVX-512: uzupełnianie braków</b> <span class="pill pill-done">gotowe</span><br><span>Cztery paczki: najstarsze braki, liczby całkowite 512-bit, instrukcje dla AI i kryptografii, liczby zmiennoprzecinkowe.</span></li>
+  <li><b>Awarie kompilatorów oznaczane automatycznie</b> <span class="pill pill-done">gotowe</span><br><span>Awaria w testach dostaje oznaczenie: nasz błąd, celowa próba albo możliwy błąd LLVM.</span></li>
+  <li><b>Liczby 16-bitowe (FP16)</b> <span class="pill pill-later">później</span><br><span>Po AMX. Działania na dwóch liczbach sprawdzimy dla wszystkich 4,3 miliarda par, w dwóch pełnych przebiegach, które muszą się zgodzić, żeby błąd pamięci nie uszedł za wynik.</span></li>
+  <li><b>Złe wyniki w rzadko używanych instrukcjach</b> <span class="pill pill-later">później</span><br><span>Szukanie w starych instrukcjach AMD, z drugim emulatorem do porównania. Po Guardzie.</span></li>
   <li><b>Dowód zamiast testów</b> <span class="pill pill-later">później</span><br><span>Mała próba: jeden zamiennik udowodniony dla każdego możliwego wejścia.</span></li>
   <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-later">później</span><br><span>Najpierw model językowy BitNet, potem wpis na blogu z prawdziwymi czasami i dowodem, że wyniki są poprawne.</span></li>
   <li><b>Katalog klocków</b> <span class="pill pill-later">później</span><br><span>Składanie obrazu do budowania w panelu.</span></li>

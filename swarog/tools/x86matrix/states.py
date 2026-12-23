@@ -113,6 +113,13 @@ def front_end(clang, opt, work, cat, units, bits):
             missing |= {todo[k][0] for k in bad}
             todo = [u for k, u in enumerate(todo) if k not in bad]
         files.append((bc, [u[0] for u in todo]))
+    # "n/a" says that the function does not exist here: believe it only when it also fails alone
+    alone = os.path.join(work, "alone%d.c" % bits)
+    for sym, name, imms in (u for chunk in units for u in chunk if u[0] in missing):
+        with open(alone, "w") as f:
+            f.write(common.PRELUDE + common.wrapper(sym, cat[name], imms) + "\n")
+        if not common.run([clang, "-fsyntax-only", *HOSTED, *(common.M32 if bits == 32 else []), alone]).returncode:
+            sys.exit("front end: %s was left out of its file, but compiles alone" % name)
     return files, missing
 
 
