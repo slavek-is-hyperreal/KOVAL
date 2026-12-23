@@ -27,6 +27,15 @@ run_float512() {
     "pentium-m-m32|pentium-m|-O2 $M32|-p4" "pentium-m-m32-O0|pentium-m|-O0 $M32|native")
   local W="-Wall -Wno-unused-function"
   group_equiv fmahalf "$HERE/float512_fmahalf.c" "-mavx512fp16 -mavx512vl -mavx512bw $W" -spr "${R[@]}"
+  # special values against the table of real processors: needs neither SDE nor AVX-512 here
+  local sc
+  for sc in "core2 -O2" "core2 -O0" "ivybridge -O2"; do
+    local so=${sc#* } sn; sn=fmaspecial.${sc// /}
+    if swarog_cc ${sc% *} "" $so -mavx512fp16 -mavx512vl "$HERE/float512_fmaspecial.c" -o $sn 2> $sn.err; then
+      check "float512/fmaspecial $sc: all triples of special values as on a Xeon with FP16" \
+        bash -c "[ \"\$(./$sn | md5sum | cut -c1-32)\" = 2041ce3b148e219abd2702502827e21b ]"
+    else bad "float512/fmaspecial $sc build" "$(head -c 200 $sn.err)"; fi
+  done
   group_equiv u2f "$HERE/float512_u2f.c" "-mavx512fp16 -mavx512vl -mavx512dq $W" -spr "${R[@]}"
   group_equiv ps2ph "$HERE/float512_ps2ph.c" "-mf16c $W" -ivb "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" \
     "x86-64-O2|x86-64|-O2|-p4p" "pentium-m-m32|pentium-m|-O2 $M32|-p4"

@@ -16,8 +16,9 @@ and `test/float512_*.c`.
 
 Facts found on the way, from Intel SDE (`-spr`):
 
-- the FP16 fused forms give the default NaN for 0 * infinity even when the addend is a NaN (the float and
-  double forms return the addend);
+- an emulating SDE 10.17 gives the default NaN for 0 * infinity in the FP16 fused forms even when the addend is a
+  NaN. Processors return the addend (Xeon 8573C, 6973P-C, 6975P-C, 2026-12-23), as in the float and double forms, and
+  the replacement follows them; `float512_fmaspecial.c` holds the table of real processors and needs no SDE;
 - in the scalar FP16 forms, which of two NaN factors comes out depends on the operand order the compiler
   chooses for the instruction, so two native builds do not agree; the test does not use two NaN factors there.
 

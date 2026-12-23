@@ -582,7 +582,9 @@ run_tzcnt() {
   if [ $HAVE_SDE = 1 ]; then
     $CLANG -O2 "$HERE/asm_tzcnt.c" "$HERE/tzcnt_hand_main.c" -o "$B/hand.bin"
     check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "'$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
-    check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "! '$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
+    # on some machines SDE hands tzcnt and lzcnt to the processor, whatever chip it plays
+    if "$SDE" -mrm -- "$B/hand.bin" | grep -q 'my_tzcnt(0)=32 '; then skip "tzcnt/control on SDE Merom" "SDE executes tzcnt on this processor"
+    else check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "'$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)='"; fi
   fi
   # ---- stage 3: the same questions for LZCNT (F3 0F BD executes as BSR on a CPU without LZCNT)
   for cpu in core2 x86-64; do
@@ -609,6 +611,7 @@ run_tzcnt() {
     $CLANG -O2 "$HERE/asm_lzcnt.c" "$HERE/lzcnt_hand_main.c" -o "$B/lzhand.bin"
     check "lzcnt/control: hand-written lzcnt on SDE Haswell: lzcnt(8)=28 lzcnt(0)=32" bash -c "'$SDE' -hsw -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
     for chip in -mrm -p4p -ivb; do
+      if "$SDE" $chip -- "$B/lzhand.bin" | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'; then skip "lzcnt/control on SDE $chip" "SDE executes lzcnt on this processor"; continue; fi
       check "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" bash -c "'$SDE' $chip -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=3 my_lzcnt(0)=other'"
     done
   fi

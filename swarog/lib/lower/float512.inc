@@ -219,10 +219,11 @@ static Value *lowerF512FmaHalf(Ctx &X) {
   R = L.sel(D[2].IsInf, Inf(SC), R);
   R = L.sel(InfP, Inf(SP), R);
   R = L.sel(InfInf, L.C(F.defaultNaN()), R);
+  // A NaN addend wins over 0 * infinity, as in the float and double forms: so do the processors
+  // (Xeon 6973P-C, 6975P-C). Intel SDE 10.17 returns the default NaN there when it emulates.
+  R = L.sel(ZeroInf, L.C(F.defaultNaN()), R);
   for (int I = 2; I >= 0; --I)
     R = L.sel(D[I].IsNaN, B.CreateOr(D[I].Bits, L.C(F.quiet())), R);
-  // unlike the float and double forms, 0 * infinity wins over a NaN addend (SDE -spr)
-  R = L.sel(ZeroInf, L.C(F.defaultNaN()), R);
   Value *H = B.CreateTrunc(R, vty(B.getInt16Ty(), N));
   if (Scalar)
     H = B.CreateExtractElement(H, B.getInt32(0));

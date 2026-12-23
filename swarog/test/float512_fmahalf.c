@@ -39,6 +39,13 @@ int main(void) {
         // operation), so the native builds do not agree on it: not tested
         if (k >= 6 && (a.u[0] & 0x7FFF) > 0x7C00 && (b.u[0] & 0x7FFF) > 0x7C00)
           b.u[0] = 0x3C00;
+        // 0 * infinity + NaN: an emulating SDE 10.17 and the processors return different NaNs; float512_fmaspecial.c
+        // has these with the results of real processors
+        for (int i = 0; i < 32; i++) {
+          unsigned x = a.u[i] & 0x7FFF, y = b.u[i] & 0x7FFF;
+          if ((c.u[i] & 0x7FFF) > 0x7C00 && ((x == 0 && y == 0x7C00) || (x == 0x7C00 && y == 0)))
+            c.u[i] = 0x3C00;
+        }
         _mm_setcsr(csr_of[m]);
         ops[k].f(&a, &b, &c, &o);
         _mm_setcsr(0x1F80);
