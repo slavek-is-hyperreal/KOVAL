@@ -40,8 +40,9 @@ The rule for plugins that are not crates of this repository is in
 
 ## State
 
-Done: `koval` (the CLI) and the errors of `koval-core`. The installation wizard
+Done: `koval` (the CLI), the errors of `koval-core`, the probe and the program
+installer (`install.sh`, texts in `server/lang/`). The installation wizard
 (`deploy/setup.sh`) is in Polish and English, but not yet with such files. Next:
-the program installer (`install.sh`), the probe, the doctor and the panel.
+the doctor and the panel.
 Messages the server writes itself (a failed build, the reasons of a plan) are
 still English.
