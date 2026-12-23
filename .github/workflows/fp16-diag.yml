@@ -20,5 +20,5 @@ jobs:
           grep -m1 'model name' /proc/cpuinfo; grep -m1 microcode /proc/cpuinfo
           grep -qw avx512_fp16 /proc/cpuinfo || { echo "no AVX512-FP16 here"; exit 0; }
           grep -m1 flags /proc/cpuinfo | tr " " "\n" | grep -E "amx|fp16" | tr "\n" " "; echo
-          gcc-14 -O2 -mavx512fp16 -mavx512vl swarog/test/fp16_fma_special.c -o sp
-          [ "$(./sp | md5sum | cut -d' ' -f1)" = 2041ce3b148e219abd2702502827e21b ] && echo "processor gives the expected table" || echo "ANOTHER TABLE"
+          gcc-14 -O1 -mavx512fp16 -mavx512vl -mfma swarog/test/fp16_fma_nan.c -o n && ./n | sed 's/^/HW /'
+          grep -m1 microcode /proc/cpuinfo; grep -m1 -E 'stepping' /proc/cpuinfo; grep -m1 -E '^model\s' /proc/cpuinfo
