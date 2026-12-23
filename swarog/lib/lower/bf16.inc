@@ -119,7 +119,7 @@ Value *bf16MulAddSeq(Ctx &X, Value *Acc, ArrayRef<Bf16Term> Terms) {
   B.CreateStore(Old, At(4));
 
   bool Vex = X.T.has("avx"), Fma = X.T.has("fma") && !genericOnly();
-  bool Fused = OptDbgBf16Mut != 151;
+  bool Fused = OptDbgBf16Mut != 191;
   std::string V = Vex ? "v" : "", Code = V + "ldmxcsr ($0)\n";
   auto Off = [&](unsigned Op, unsigned Byte) { return std::to_string(16 + Op * Bytes + Byte) + "($0)"; };
   // two-operand SSE form, or the VEX form with the destination repeated
@@ -544,7 +544,7 @@ struct Bf16Retype {
     I.mutateType(map(I.getType()));
     // nnan, ninf and nofpclass spoke of the bfloat value; read as half the same bits can be an
     // infinity or a NaN (0x7c00 to 0x7f7f are ordinary bf16 numbers)
-    if (OptDbgBf16Mut != 162 && isa<FPMathOperator>(I) && I.getType()->getScalarType()->isHalfTy())
+    if (OptDbgBf16Mut != 202 && isa<FPMathOperator>(I) && I.getType()->getScalarType()->isHalfTy())
       I.copyFastMathFlags(FastMathFlags());
     if (auto *A = dyn_cast<AllocaInst>(&I))
       A->setAllocatedType(map(A->getAllocatedType()));
