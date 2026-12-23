@@ -7,6 +7,8 @@
 # your network; they reach the internet through QEMU for packages.
 #   deploy/test-two-machines.sh            run it; asks before the first download
 #   deploy/test-two-machines.sh --yes      without the question
+#   deploy/test-two-machines.sh --by-hand  the machines are prepared, and YOU answer the wizard: directories, address,
+#                                          your account, the code from your phone; then you build and install programs
 #   deploy/test-two-machines.sh --keep     leave both machines running and say how to look inside
 #   deploy/test-two-machines.sh --continue after a failure and a repair: the new checkout goes to the machines that
 #                                          are still running, and the wizard finishes what it began
@@ -27,7 +29,7 @@ IMG_URL=https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-s
 IMG_SHA=3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
 IMG=ubuntu-26.04-server-cloudimg-amd64.img
 PROJECT=${KOVAL_VM_PROJECT:-https://github.com/lz4/lz4} REF=${KOVAL_VM_REF:-v1.10.0}
-SERVER_IP=10.77.0.1 CLIENT_IP=10.77.0.2 PORT1=22801 PORT2=22802
+SERVER_IP=10.77.0.1 CLIENT_IP=10.77.0.2 PORT1=22801 PORT2=22802 PORT_WEB=22803 GUEST_HOME=/home/developer
 RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' "$REPO/deploy/images/build-rust-image.sh")
 
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
@@ -35,10 +37,10 @@ say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; 
 die() { say "koval: $1" "koval: $2" >&2; exit 1; }
 step() { printf '\n== %s == %s\n' "$(date +%H:%M:%S)" "$(say "$1" "$2")"; }
 
-ASK=1 KEEP=0 AGAIN=0 DO=run
+ASK=1 KEEP=0 AGAIN=0 HAND=0 DO=run
 for a in "$@"; do case $a in
-    --yes) ASK=0 ;; --keep) KEEP=1 ;; --continue) AGAIN=1 ;; --stop) DO=stop ;; --clean) DO=clean ;;
-    -h|--help) sed -n '2,24s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --yes) ASK=0 ;; --keep) KEEP=1 ;; --by-hand) HAND=1 KEEP=1 ;; --continue) AGAIN=1 ;; --stop) DO=stop ;; --clean) DO=clean ;;
+    -h|--help) sed -n '2,26s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option $a" "nieznana opcja $a" ;;
 esac; done
 
@@ -56,7 +58,8 @@ stop() {
     done
 }
 wipe() { local n; for n in server client; do rm -f -- "$D/$n.qcow2" "$D/$n.seed.iso" "$D/$n.pid" "$D/$n.console" "$D/$n.user" "$D/$n.net"; done
-    rm -f -- "$D/link.sock" "$D/key" "$D/key.pub" "$D/repo.tar" "$D/known_hosts" "$D/answers"; }
+    rm -f -- "$D/link.sock" "$D/key" "$D/key.pub" "$D/repo.tar" "$D/known_hosts" "$D/answers" "$D/screen"
+    [ ! -d "$D/browser" ] || rm -r --one-file-system -- "$D/browser"; }
 if [ $DO != run ]; then
     stop; [ $DO = stop ] || wipe
     say "The machines are off." "Maszyny są wyłączone."; exit 0
@@ -72,7 +75,7 @@ make_vm() {   # make_vm <name> <private address> <mac> <disk size>
 #cloud-config
 hostname: koval-$1
 users:
-  - name: tester
+  - name: developer
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys: ["$(cat "$D/key.pub")"]
@@ -102,7 +105,7 @@ start_vm() {   # start_vm <name> <mac> <ssh port> <memory MB> <processors> <cpu>
         -device virtio-rng-pci -serial "file:$D/$1.console" -daemonize -pidfile "$D/$1.pid"
 }
 SSH=(-i "$D/key" -o "UserKnownHostsFile=$D/known_hosts" -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o LogLevel=ERROR -o ConnectTimeout=5)
-on() { local p=$1; shift; ssh "${SSH[@]}" -p "$p" tester@127.0.0.1 "$@"; }
+on() { local p=$1; shift; ssh "${SSH[@]}" -p "$p" developer@127.0.0.1 "$@"; }
 wait_vm() {
     local i
     for i in $(seq 90); do
@@ -134,6 +137,12 @@ SERVER_BIN=$BINARIES/koval-server; [ -x "$SERVER_BIN" ] || SERVER_BIN=$BINARIES/
 [ -x "$SERVER_BIN" ] && [ -x "$BINARIES/koval" ] || die "no koval-server and koval in $BINARIES" "nie ma programów koval-server i koval w $BINARIES"
 RUST=${KOVAL_VM_RUST:-$(rustup run "$RUST_VERSION" rustc --print sysroot 2>/dev/null || true)}
 "$RUST/bin/rustc" --version 2>/dev/null | grep -q "^rustc $RUST_VERSION " || die "KOVAL_VM_RUST must name Rust $RUST_VERSION" "KOVAL_VM_RUST musi wskazywać Rusta $RUST_VERSION"
+BROWSER=""
+if [ $HAND = 1 ]; then
+    for t in google-chrome chromium chromium-browser; do [ -n "$BROWSER" ] || BROWSER=$(command -v $t || true); done
+    [ -n "$BROWSER" ] || die "Chrome or Chromium is needed to see the login page of the machine" "potrzebny Chrome albo Chromium, żeby zobaczyć stronę logowania z maszyny"
+    [ -t 0 ] || die "--by-hand needs a terminal" "--by-hand wymaga terminala"
+fi
 mem=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
 [ "$mem" -ge 9 ] || [ $AGAIN = 1 ] || die "only $mem GB of memory are free, 9 are needed" "wolnej pamięci jest tylko $mem GB, potrzeba 9"
 mkdir -p "$D"
@@ -159,14 +168,17 @@ if [ ! -f "$D/$IMG" ]; then
 fi
 
 STARTED=$SECONDS
+WEB_PID="" WATCH_PID=""
 finish() {
     local rc=$?
+    [ -z "$WEB_PID" ] || kill "$WEB_PID" 2>/dev/null || true
+    [ -z "$WATCH_PID" ] || kill "$WATCH_PID" 2>/dev/null || true
     if [ $rc = 0 ] && [ $KEEP = 0 ]; then stop; wipe; exit 0; fi
     if [ $rc != 0 ]; then
         printf '\n'; say "FAILED. The machines are left as they are." "NIE UDAŁO SIĘ. Maszyny zostawiam tak, jak są."
     fi
-    say "Look inside:   ssh -i $D/key -o UserKnownHostsFile=$D/known_hosts -p $PORT1 tester@127.0.0.1   (machine 2: port $PORT2)" \
-        "Zajrzyj tak:   ssh -i $D/key -o UserKnownHostsFile=$D/known_hosts -p $PORT1 tester@127.0.0.1   (maszyna 2: port $PORT2)"
+    say "Look inside:   ssh -i $D/key -o UserKnownHostsFile=$D/known_hosts -p $PORT1 developer@127.0.0.1   (machine 2: port $PORT2)" \
+        "Zajrzyj tak:   ssh -i $D/key -o UserKnownHostsFile=$D/known_hosts -p $PORT1 developer@127.0.0.1   (maszyna 2: port $PORT2)"
     say "Remove them:   deploy/test-two-machines.sh --clean" "Usuń je tak:   deploy/test-two-machines.sh --clean"
     exit $rc
 }
@@ -186,21 +198,50 @@ fi
 git -C "$REPO" archive --format=tar --prefix=KOVAL/ HEAD > "$D/repo.tar"
 on $PORT1 'tar -xf - && mkdir -p in/images in/rust' < "$D/repo.tar"
 if [ $AGAIN = 0 ]; then
-scp -q "${SSH[@]}" -P $PORT1 "$KERNEL" "$ROOTFS" "$ROOTFS_C" tester@127.0.0.1:in/images/
-scp -q "${SSH[@]}" -P $PORT1 "$SERVER_BIN" tester@127.0.0.1:in/koval-server
-scp -q "${SSH[@]}" -P $PORT1 "$BINARIES/koval" tester@127.0.0.1:in/koval
+scp -q "${SSH[@]}" -P $PORT1 "$KERNEL" "$ROOTFS" "$ROOTFS_C" developer@127.0.0.1:in/images/
+scp -q "${SSH[@]}" -P $PORT1 "$SERVER_BIN" developer@127.0.0.1:in/koval-server
+scp -q "${SSH[@]}" -P $PORT1 "$BINARIES/koval" developer@127.0.0.1:in/koval
 tar -C "$RUST" -cf - . | on $PORT1 'tar -xf - -C in/rust'
 on $PORT1 'sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1 && docker compose version'
 fi
+if [ $HAND = 1 ]; then
+    # Only what a visitor cannot know: where the prepared files are. Everything else is asked.
+    printf '%s\n' images_dir="$GUEST_HOME/in/images" rust_toolchain="$GUEST_HOME/in/rust" server_binary="$GUEST_HOME/in/koval-server" \
+        cli_binary="$GUEST_HOME/in/koval" | on $PORT1 'cat > answers'
+    # The login page lives inside the machine at 127.0.0.1:8180. A browser window of its own sees it there, through
+    # ssh, even when this computer has a KOVAL and a Keycloak at the same addresses.
+    ssh "${SSH[@]}" -p $PORT1 -N -D 127.0.0.1:$PORT_WEB developer@127.0.0.1 & WEB_PID=$!
+    : > "$D/screen"
+    ( seen=""
+      while sleep 1; do
+          url=$(grep -aoE 'http://127\.0\.0\.1:8180/[^[:space:]]*user_code=[A-Z0-9-]+' "$D/screen" | tail -n 1 || true)
+          [ -n "$url" ] && [ "$url" != "$seen" ] || continue
+          seen=$url
+          "$BROWSER" --user-data-dir="$D/browser" --no-first-run --no-default-browser-check --new-window \
+              --proxy-server="socks5://127.0.0.1:$PORT_WEB" --proxy-bypass-list='<-loopback>' "$url" >/dev/null 2>&1 &
+      done ) & WATCH_PID=$!
+    step "Machine 1 is yours: the installation wizard" "Maszyna 1 jest Twoja: kreator instalacji"
+    say "Type what you like, or Enter for the value in brackets. One hint: as the server address type
+  $SERVER_IP:8090   so that the second machine can reach it.
+The login page opens by itself in a separate browser window. Have the phone with your code app ready." \
+        "Wpisuj, co chcesz, albo Enter, żeby przyjąć wartość z nawiasu. Jedna podpowiedź: jako adres serwera wpisz
+  $SERVER_IP:8090   żeby widziała go druga maszyna.
+Strona logowania otworzy się sama w osobnym oknie przeglądarki. Przygotuj telefon z aplikacją do kodów."
+    remote="export LANG=C.UTF-8 LC_MESSAGES=$([ $PL = 1 ] && echo pl_PL.UTF-8 || echo C.UTF-8) PATH=\$HOME/.local/bin:\$PATH; KOVAL/deploy/setup.sh --answers answers; echo; echo '$(
+        say "You are inside machine 1. Try:  koval build https://github.com/lz4/lz4 --output result    or  koval --help.  The wizard again:  KOVAL/deploy/setup.sh --answers answers.  Go on to machine 2:  exit" \
+            "Jesteś w maszynie 1. Spróbuj:  koval build https://github.com/lz4/lz4 --output wynik    albo  koval --help.  Kreator jeszcze raz:  KOVAL/deploy/setup.sh --answers answers.  Dalej, do maszyny 2:  exit")'; exec bash"
+    printf -v cmd '%q ' ssh "${SSH[@]}" -t -p $PORT1 developer@127.0.0.1 "$remote"
+    script -q -f -e -c "$cmd" "$D/screen" || true
+else
 cat > "$D/answers" <<ANSWERS
 data_dir=/srv/koval
 keycloak=yes
 listen=$SERVER_IP:8090
 download=yes
-images_dir=/home/tester/in/images
-rust_toolchain=/home/tester/in/rust
-server_binary=/home/tester/in/koval-server
-cli_binary=/home/tester/in/koval
+images_dir=$GUEST_HOME/in/images
+rust_toolchain=$GUEST_HOME/in/rust
+server_binary=$GUEST_HOME/in/koval-server
+cli_binary=$GUEST_HOME/in/koval
 ANSWERS
 on $PORT1 'cat > answers' < "$D/answers"
 step "Machine 1: the installation wizard" "Maszyna 1: kreator instalacji"
@@ -212,19 +253,40 @@ before=$(on $PORT1 'sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/ko
 on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers" | tail -n 8
 [ "$before" = "$(on $PORT1 'sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/koval-server; systemctl show -p MainPID koval.service')" ] ||
     die "the second run changed the installation" "drugie uruchomienie zmieniło instalację"
+fi
 
 # ---- machine 2: a user's computer --------------------------------------------------------------------------
 step "Machine 2: another clean Ubuntu, with an older processor (Nehalem, no AVX)" "Maszyna 2: drugie czyste Ubuntu, ze starszym procesorem (Nehalem, bez AVX)"
 running client || start_vm client 02 $PORT2 1536 2 Nehalem off
 wait_vm client $PORT2
-on $PORT2 "curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -m 5 http://$SERVER_IP:8090/auth/config" && echo
+if ! on $PORT2 "curl -fsS --retry $([ $HAND = 1 ] && echo 2 || echo 10) --retry-delay 2 --retry-all-errors -m 5 http://$SERVER_IP:8090/auth/config"; then
+    die "machine 2 does not reach the server at $SERVER_IP:8090 (did the wizard finish, with that address?)" \
+        "maszyna 2 nie widzi serwera pod $SERVER_IP:8090 (czy kreator doszedł do końca i dostał ten adres?)"
+fi
+echo
+if [ $HAND = 1 ]; then
+    say "What should machine 2 install? The address of a git project." "Co ma zainstalować maszyna 2? Adres projektu git."
+    read -r -p "[$PROJECT]: " typed || typed=""
+    if [ -n "$typed" ] && [ "$typed" != "$PROJECT" ]; then PROJECT=$typed REF=HEAD
+        read -r -p "$(say "Version (tag or branch)" "Wersja (tag albo gałąź)") [$REF]: " typed || typed=""; REF=${typed:-$REF}
+    fi
+fi
+[[ $PROJECT =~ ^https://[A-Za-z0-9._/~-]+$ && $REF =~ ^[A-Za-z0-9._/-]+$ ]] || die "not an address and version I can use" "to nie jest adres i wersja, których mogę użyć"
 step "Machine 2: curl ... | sh installs $PROJECT" "Maszyna 2: curl ... | sh instaluje $PROJECT"
 # a person logs in with an account and a second factor; here a token that ends in an hour stands in. It goes
 # from machine to machine through a pipe and is never shown.
 enc=$(python3 -I -c 'import sys, urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$PROJECT")
-on $PORT1 'cd / && sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin break-glass --ttl 1h >/dev/null &&
-    sudo cat /srv/koval/db/break_glass_token && echo' |
-    on $PORT2 "read -r KOVAL_TOKEN; export KOVAL_TOKEN KOVAL_PROBE_LEVEL=quick; [ -n \"\$KOVAL_TOKEN\" ] || { echo no token >&2; exit 1; }; curl -fsS 'http://$SERVER_IP:8090/install/$enc?ref=$REF' | sh"
+token() { on $PORT1 '. /etc/koval/jail.conf; data=$(dirname "$JOBS_BASE"); cd / &&
+    sudo -u koval env KOVAL_DB="$data/db/koval.db" /usr/local/lib/koval/koval-server admin break-glass --ttl 1h >/dev/null &&
+    sudo cat "$data/db/break_glass_token" && echo'; }
+get="curl -fsS 'http://$SERVER_IP:8090/install/$enc?ref=$REF' | sh"
+if [ $HAND = 1 ]; then
+    token | on $PORT2 'umask 077; cat > token; [ -s token ]' || die "no token from the server" "serwer nie dał tokenu"
+    ssh "${SSH[@]}" -t -p $PORT2 developer@127.0.0.1 "KOVAL_TOKEN=\$(cat token); rm token; export KOVAL_TOKEN PATH=\$HOME/.local/bin:\$PATH; $get; unset KOVAL_TOKEN; echo; echo '$(
+        say "You are inside machine 2; the program is in ~/.local/bin. Leave:  exit" "Jesteś w maszynie 2; program jest w ~/.local/bin. Koniec:  exit")'; exec bash" || true
+    exit 0
+fi
+token | on $PORT2 "read -r KOVAL_TOKEN; export KOVAL_TOKEN KOVAL_PROBE_LEVEL=quick; [ -n \"\$KOVAL_TOKEN\" ] || { echo no token >&2; exit 1; }; $get"
 if [ "$PROJECT" = https://github.com/lz4/lz4 ]; then
     step "Machine 2: does the program work?" "Maszyna 2: czy program działa?"
     on $PORT2 'set -e; L=$HOME/.local/bin/lz4; $L --version; head -c 20000000 /dev/urandom > a; cat /usr/bin/* >> a 2>/dev/null || true; $L -q -f a a.lz4; $L -q -d -f a.lz4 b; cmp a b; ls -l a a.lz4 | awk "{print \$5, \$9}"'
