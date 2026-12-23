@@ -52,17 +52,28 @@ run_badactor() {
 # Second review (mem512 and bf16). The programs check themselves (exit 0), so no oracle is needed.
 badactor_round2() {
   local B="$WORK/badactor" cpu o c n
-  # ba2_run <label> <cpu> <-O> <flags> <src>: natively, on haswell under SDE
+  # ba2_run <label> <cpu> <-O> <flags> <src>: natively, on haswell and ivybridge under SDE
   ba2_run() {
     local label="$1: $2 $3"; local x="$B/ba2.x"
-    if [ "$2" = haswell ] && [ $HAVE_SDE = 0 ]; then skip "$label" "SDE unset"; return; fi
-    local run="$x"; [ "$2" = haswell ] && run="$SDE -hsw -- $x"
+    local run="$x" chip=""
+    case $2 in haswell) chip=-hsw;; ivybridge) chip=-ivb;; esac
+    if [ -n "$chip" ]; then
+      [ $HAVE_SDE = 1 ] || { skip "$label" "SDE unset"; return; }
+      run="$SDE $chip -- $x"
+    fi
     check "$label" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $3 -w $4 $5 -o $x && $run"
   }
   for cpu in core2 x86-64 haswell; do for o in -O0 -O1 -O2; do
     ba2_run "badactor/2.1 sign operations on the bits of a __bf16" $cpu $o "" "$HERE/badactor2_sign.c"
     ba2_run "badactor/2.2 gather and scatter from one object into another" $cpu $o "-mavx512f" "$HERE/badactor2_gather.c"
   done; done
+  for cpu in core2 haswell; do
+    ba2_run "badactor/2.8 integer tests on the bits of a __bf16, -ffinite-math-only" $cpu -O2 "-ffinite-math-only" "$HERE/badactor2_class.c"
+    ba2_run "badactor/2.8 integer tests on the bits of a __bf16, -fdenormal-fp-math" $cpu -O2 "-fdenormal-fp-math=preserve-sign" "$HERE/badactor2_class.c"
+  done
+  for cpu in core2 ivybridge haswell; do
+    ba2_run "badactor/2.9 __bf16 and _Float16 values in one function" $cpu -O2 "" "$HERE/badactor2_mixed.c"
+  done
   for o in -O0 -O2; do
     ba2_run "badactor/2.2 AVX2 gather from one object into another" core2 $o "-mavx2 -DAVX2_ONLY" "$HERE/badactor2_gather.c"
   done
