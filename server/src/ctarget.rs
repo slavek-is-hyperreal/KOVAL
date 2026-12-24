@@ -440,7 +440,17 @@ mod tests {
         let out = std::env::temp_dir().join(format!("koval_versions_{}", std::process::id()));
         std::fs::write(&out, &exe).unwrap();
         std::fs::set_permissions(&out, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let run = std::process::Command::new(&out).args(["--list", "no-such-test"]).output().unwrap();
+        // A process that another test forks meanwhile may still hold the file open for writing (ETXTBSY).
+        let mut tries = 0;
+        let run = loop {
+            match std::process::Command::new(&out).args(["--list", "no-such-test"]).output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                other => break other.unwrap(),
+            }
+        };
         std::fs::remove_file(&out).ok();
         assert!(run.status.success(), "the changed program must still start");
         assert!(!needed_versions(&exe).is_ok_and(|v| v.is_empty()), "a running program seems to need no version");
