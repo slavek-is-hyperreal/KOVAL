@@ -372,7 +372,12 @@ pub fn refresh_session(http: &Client, s: &OidcSettings, sess: &StoredSession) ->
         TokenReply::Err(e) if e.error == "invalid_grant" => {
             Err(err(ErrorCode::LoginRequired, text!("the stored login expired or was revoked")).with_hint("Run: koval login"))
         }
-        TokenReply::Err(e) => Err(err(ErrorCode::Infra, text!("token refresh failed: {why}", why = describe(&e)))),
+        // These answers come again however often one asks (RFC 6749, 5.2);
+        // any other may be a provider that is in trouble.
+        TokenReply::Err(e) => {
+            let lasting = ["invalid_client", "unauthorized_client", "invalid_scope", "unsupported_grant_type", "invalid_request"].contains(&e.error.as_str());
+            Err(err(ErrorCode::Infra, text!("token refresh failed: {why}", why = describe(&e))).lasting_if(lasting))
+        }
     }
 }
 
@@ -640,6 +645,20 @@ mod tests {
         let df = DeviceFlow::new(Some(s), path);
         assert_eq!(df.token().unwrap_err().code, ErrorCode::NoToken);
         assert_eq!(DeviceFlow::new(None, PathBuf::from("/x")).token().unwrap_err().code, ErrorCode::NoToken);
+    }
+
+    #[test]
+    fn a_refused_refresh_is_not_taken_for_an_outage() {
+        for (error, temporary) in [("invalid_client", false), ("unauthorized_client", false), ("invalid_scope", false), ("temporarily_unavailable", true), ("server_error", true)] {
+            let m = Mock::start(Box::new(move |base, path, _b, _n| match path {
+                "/.well-known/openid-configuration" => (200, disc(base)),
+                _ => (400, format!(r#"{{"error":"{error}"}}"#)),
+            }));
+            let s = settings(&m);
+            let sess = StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt".into(), access_token: None, access_expires_at: 0 };
+            let e = refresh_session(&http_client().unwrap(), &s, &sess).unwrap_err();
+            assert_eq!(e.is_temporary(), temporary, "{error}");
+        }
     }
 
     #[test]
