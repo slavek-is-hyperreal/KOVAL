@@ -7,7 +7,7 @@ use koval_core::error::{ErrorCode, KovalError};
 use koval_core::lang;
 use koval_core::{text, tr, word};
 use koval_core::text::one_line;
-use koval_core::verify::{self, Bundle, KeyList, Revocations};
+use koval_core::verify::{self, Bundle, Expected, KeyList, Revocations};
 use koval_core::ApiClient;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -263,7 +263,10 @@ fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
     }
 }
 
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
+/// `asked` is what this client itself requested of the build, if it did; the
+/// job is always the one downloaded.
+#[allow(clippy::too_many_arguments)]
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
     let api = connect()?;
     let server = koval_core::config::Config::load().effective_server_url().unwrap_or_default();
@@ -310,12 +313,14 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         _ => Signature { state: "not_signed", reason: None, keys: None, revocations: None },
     };
     signature.revocations = revocations.clone();
+    // The statement must belong to the requested job.
+    let asked = Expected { job: Some(job.to_string()), ..asked };
     // The check of the signatures: before the file gets its name.
     let check = |part: &Path| -> Result<(), KovalError> {
         let (Some(keys), Some(bundle)) = (&keys, &bundle) else { return Ok(()) };
         let from = PathBuf::from(format!("server:/build/{job}/provenance"));
         let source = verify::KeySource::Pinned(pin_path.display().to_string());
-        verify::verify_artifact_as(part, &target, &from, bundle, keys, source).map(drop).map_err(|mut e| {
+        verify::verify_artifact_as(part, &target, &from, bundle, keys, source).and_then(|v| v.expect(&asked)).map(drop).map_err(|mut e| {
             if let (Some(r), Some(d)) = (&revocations, e.details.as_mut()) {
                 d["revocations"] = serde_json::json!(r);
             }

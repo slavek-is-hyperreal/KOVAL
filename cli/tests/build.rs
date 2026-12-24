@@ -611,17 +611,25 @@ fn keys() -> &'static [SecretKey; 2] {
     KEYS.get_or_init(|| [Algorithm::MlDsa87, Algorithm::SlhDsaSha2_256s].map(|a| SecretKey::generate(a).unwrap()))
 }
 
+type Facts = koval_provenance::statement::BuildFacts;
+
 /// A bundle for `data`, made the way the server makes it.
 fn signed(d: &Path, data: &[u8]) -> Bundle {
+    signed_as(d, data, |_| {})
+}
+
+/// [`signed`] with other facts in the statement.
+fn signed_as(d: &Path, data: &[u8], change: impl FnOnce(&mut Facts)) -> Bundle {
     use koval_provenance::{bundle, merkle};
     let file = d.join("signed-bytes");
     std::fs::write(&file, data).unwrap();
-    let facts = koval_provenance::statement::BuildFacts {
+    let mut facts = Facts {
         artifact_name: "j1.tar.gz".into(),
         artifact_digests: koval_provenance::digest::digest_file(&file).unwrap(),
         job_id: "j1".into(),
         ..Default::default()
     };
+    change(&mut facts);
     std::fs::remove_file(&file).unwrap();
     let [ml, slh] = keys();
     let signers: [&dyn Signer; 2] = [ml, slh];
@@ -913,6 +921,172 @@ fn build_output_signed_with_a_revoked_key_says_what_to_do() {
 }
 
 const PGO: [&str; 3] = ["pgo", "instrument", "https://example.invalid/p"];
+
+// ---- what the statement says was built ----
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_SHA: &str = "ffffffffffffffffffffffffffffffffffffffff";
+
+/// What the server signs for job `j1` of `https://example.invalid/p`.
+fn built(f: &mut Facts) {
+    f.repository = "https://example.invalid/p".into();
+    f.git_ref = "HEAD".into();
+    f.commit = SHA.into();
+    f.cache_status = "built".into();
+    f.builder_id = "urn:koval:builder:test".into();
+    f.builder_version = "9.9".into();
+    f.finished_on = Some("2026-12-24T10:00:00Z".into());
+}
+
+#[test]
+fn a_download_takes_only_the_statement_of_the_requested_job() {
+    let d = temp("who-job");
+    let config = pinned(&d);
+    let data = program();
+    let out = d.join("out");
+    let dir = out.to_str().unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    for cache in ["built", "cache_hit"] {
+        let b = signed_as(&d, &data, |f| {
+            built(f);
+            f.job_id = "j0".into();
+            f.cache_status = cache.into();
+        });
+        let (srv, _) = job(binary(&data), Some(bundle_reply(&b)));
+        std::fs::write(out.join("j1.tar.gz"), b"mine").unwrap();
+        for more in [&["--force", "--extract"][..], &["--force", "--allow-unsigned"][..]] {
+            let mut args = vec!["job", "download", "j1", "--output", dir, "--json"];
+            args.extend(more);
+            let o = with_config(&config, &srv, &args);
+            assert_eq!(failure(&o), (Some(20), "KV-V0001".to_string()), "{cache}: {}", text(&o));
+            let error = docs(&o).pop().unwrap();
+            assert_eq!(error["details"]["first_failure"], "statement.job", "{error}");
+            assert_eq!((files(&out), std::fs::read(out.join("j1.tar.gz")).unwrap()), (vec!["j1.tar.gz".to_string()], b"mine".to_vec()));
+        }
+    }
+    // A cache hit is signed under its own job id.
+    let b = signed_as(&d, &data, |f| {
+        built(f);
+        f.cache_status = "cache_hit".into();
+    });
+    let (srv, _) = job(binary(&data), Some(bundle_reply(&b)));
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--force", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
+#[test]
+fn build_output_takes_only_what_was_asked_for() {
+    let d = temp("who-build");
+    let config = pinned(&d);
+    let data = program();
+    type Change = fn(&mut Facts);
+    // (URL asked for, --ref, what differs from that statement, the failed check)
+    let cases: [(&str, &str, Change, Option<&str>); 8] = [
+        ("https://example.invalid/p", "HEAD", |_| {}, None),
+        ("https://bob:secret@Example.invalid/p.git/", "HEAD", |_| {}, None),
+        ("https://example.invalid/p", SHA, |f| f.git_ref = SHA.into(), None),
+        ("https://example.invalid/p", "HEAD", |f| f.repository = "https://example.invalid/q".into(), Some("statement.project")),
+        ("https://bob:secret@example.invalid/p", "HEAD", |f| f.repository.clear(), Some("statement.project")),
+        ("https://example.invalid/p", "v1", |_| {}, Some("statement.ref")),
+        ("https://example.invalid/p", SHA, |f| (f.git_ref, f.commit) = (SHA.into(), OTHER_SHA.into()), Some("statement.commit")),
+        ("https://example.invalid/p", "HEAD", |f| f.job_id = "j0".into(), Some("statement.job")),
+    ];
+    let p = profile(&d);
+    for (i, (url, git_ref, change, want)) in cases.into_iter().enumerate() {
+        let b = signed_as(&d, &data, |f| {
+            built(f);
+            change(f);
+        });
+        let (srv, _) = server(vec![
+            ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+            ("GET /build/j1/log/stream", log_stream("done")),
+            ("GET /build/j1/status", ok(DONE)),
+            ("GET /build/j1/binary", binary(&data)),
+            ("GET /build/j1/provenance", bundle_reply(&b)),
+        ]);
+        let out = d.join(format!("out{i}"));
+        let o = with_config(&config, &srv, &["build", url, "--ref", git_ref, "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+        let last = docs(&o).pop().unwrap();
+        match want {
+            None => assert_eq!((o.status.code(), last["type"].as_str()), (Some(0), Some("downloaded")), "case {i}: {}", text(&o)),
+            Some(check) => {
+                assert_eq!(failure(&o), (Some(20), "KV-V0001".to_string()), "case {i}: {}", text(&o));
+                assert_eq!(last["details"]["first_failure"], check, "case {i}: {last}");
+                assert!(!last.to_string().contains("secret"), "case {i}: {last}");
+                assert!(files(&out).is_empty(), "case {i}: {:?}", files(&out));
+            }
+        }
+    }
+}
+
+/// The artifact and bundle of `built`, on disk, and the pinned config.
+fn on_disk(name: &str, change: impl FnOnce(&mut Facts)) -> (String, String, PathBuf) {
+    let d = temp(name);
+    let config = pinned(&d);
+    let data = program();
+    let artifact = d.join("j1.tar.gz");
+    std::fs::write(&artifact, &data).unwrap();
+    let b = signed_as(&d, &data, |f| {
+        built(f);
+        change(f);
+    });
+    std::fs::write(d.join("j1.provenance.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+    (config, artifact.to_string_lossy().into_owned(), d)
+}
+
+#[test]
+fn verify_shows_what_was_signed() {
+    let (config, artifact, _) = on_disk("who-shows", |f| {
+        f.repository = "https://example.invalid/a\u{1b}[2J\nb".into();
+        f.target = Some("x86_64-unknown-linux-gnu".into());
+        f.cache_status = "cache_hit".into();
+    });
+    let o = with_config(&config, "http://127.0.0.1:1", &["verify", &artifact]);
+    let shown = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{shown}");
+    for want in ["https://example.invalid/a\u{fffd}[2J\u{fffd}b", SHA, "HEAD", "x86_64-unknown-linux-gnu", "Job:     j1,", "2026-12-24T10:00:00Z", "urn:koval:builder:test", "9.9", "from the cache"] {
+        assert!(shown.contains(want), "missing {want:?} in {shown}");
+    }
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+}
+
+#[test]
+fn verify_demands_the_project_the_commit_and_the_job() {
+    let (config, artifact, d) = on_disk("who-demands", |_| {});
+    let run = |more: &[&str]| {
+        let bundle = d.join("j1.provenance.json");
+        let (srv, _) = server(vec![("GET /build/j1/provenance", ok(std::fs::read(bundle).unwrap())), ("GET /build/j2/provenance", ok(std::fs::read(d.join("j1.provenance.json")).unwrap()))]);
+        let mut args = vec!["verify", &artifact, "--json"];
+        args.extend(more);
+        with_config(&config, &srv, &args)
+    };
+    let upper = SHA.to_uppercase();
+    for more in [
+        &[][..],
+        &["--project", "https://example.invalid/p", "--commit", SHA],
+        &["--project", "HTTPS://u:secret@EXAMPLE.invalid:443/p.git/", "--commit", &upper],
+        &["--job", "j1"],
+    ] {
+        let o = run(more);
+        assert_eq!(o.status.code(), Some(0), "{more:?}: {}", text(&o));
+    }
+    for (more, check) in [
+        (&["--project", "https://u:secret@example.invalid/q"][..], "statement.project"),
+        (&["--project", "https://example.invalid/P"][..], "statement.project"),
+        (&["--commit", OTHER_SHA][..], "statement.commit"),
+        (&["--job", "j2"][..], "statement.job"),
+    ] {
+        let o = run(more);
+        assert_eq!(failure(&o), (Some(20), "KV-V0001".to_string()), "{more:?}: {}", text(&o));
+        let error = docs(&o).pop().unwrap();
+        assert_eq!(error["details"]["first_failure"], check, "{error}");
+        assert!(!error.to_string().contains("secret") && error.get("verified").is_none(), "{error}");
+    }
+    for bad in [&["--commit", "0123456"][..], &["--commit", ""], &["--project", ""]] {
+        let o = run(bad);
+        assert_eq!(failure(&o), (Some(2), "KV-U0001".to_string()), "{bad:?}: {}", text(&o));
+    }
+}
 
 /// The request of the only `POST /build` the server saw.
 fn submitted(seen: &Requests) -> schema::JobRequest {

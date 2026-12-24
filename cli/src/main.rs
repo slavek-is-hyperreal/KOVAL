@@ -3,6 +3,7 @@ use koval_core::error::{ErrorCode, ExitCode, KovalError};
 use koval_core::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_core::oidc::{self, OidcSettings};
 use koval_core::text::one_line;
+use koval_core::verify::{is_full_commit, Expected};
 use koval_core::token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 use koval_core::lang::{self, Text};
 use koval_core::{text, tr, ApiClient, Config};
@@ -100,6 +101,12 @@ enum Commands {
         /// Fetch the public keys from the configured server (trusted for this run only; reported as "fetched")
         #[arg(long, conflicts_with = "keys")]
         fetch_keys: bool,
+        /// Require the signed statement to name this project. Equal: with or without user@, case of scheme and host, :443, a final / and .git
+        #[arg(long, value_name = "URL")]
+        project: Option<String>,
+        /// Require the signed statement to name this commit (the full hash, 40 or 64 hex digits)
+        #[arg(long, value_name = "SHA")]
+        commit: Option<String>,
     },
     /// Print the machine-readable description of commands, exit codes, errors and output types
     Schema {
@@ -727,6 +734,13 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         })?
         .id;
     check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
+    // What the signed statement of the result has to name.
+    let asked = Expected {
+        job: None,
+        project: Some(req.project.clone()),
+        git_ref: Some(req.git_ref.clone()),
+        commit: Some(req.git_ref.clone()).filter(|r| is_full_commit(r)),
+    };
     let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
     if !after.wait && after.output.is_none() {
         return Ok(submitted);
@@ -738,7 +752,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     } else {
         eprintln!("{}", tr!("Build queued: job {job}", job));
     }
-    follow_and_fetch(&api, config, tokens, r, &job, after).map_err(|e| match e.code {
+    follow_and_fetch(&api, config, tokens, r, &job, asked, after).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
         // Fetching the same again is not the answer to a failed check.
         _ if e.exit() == ExitCode::VerifyFailed => e,
@@ -750,7 +764,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
 }
 
 /// What `build --wait` does after the job is queued.
-fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, after: After) -> Result<Output, KovalError> {
+fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, asked: Expected, after: After) -> Result<Output, KovalError> {
     // The stream is a convenience: whatever breaks it, the status tells how
     // the job ends.
     let mut live = if r.mode.progress && !after.log { live::Live::one_line() } else { live::Live::lines() };
@@ -773,7 +787,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
-    download::run(r, &connect, job, &dir, unpack, false, false)
+    download::run(r, &connect, job, asked, &dir, unpack, false, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -821,10 +835,19 @@ fn default_pinned_keys() -> std::path::PathBuf {
     Config::file_path().parent().map(|p| p.join("trusted-keys.json")).unwrap_or_else(|| "trusted-keys.json".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 /// `koval verify`. Keys: `--keys` (pinned), else `--fetch-keys` (fetched
 /// from the server, reported as such), else the default pinned file.
-fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, keys: Option<String>, fetch_keys: bool) -> Result<Output, KovalError> {
+fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, keys: Option<String>, fetch_keys: bool, project: Option<String>, commit: Option<String>) -> Result<Output, KovalError> {
     use koval_core::verify::{self as kv, KeySource};
+    if project.as_deref().is_some_and(|p| p.trim().is_empty()) {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("--project needs a URL")));
+    }
+    if commit.as_deref().is_some_and(|c| !is_full_commit(c)) {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("--commit needs the full commit hash: 40 or 64 hex digits")));
+    }
+    // With --job the bundle must be that job's.
+    let asked = Expected { job: job.clone(), project, git_ref: None, commit };
     let artifact = std::path::Path::new(artifact);
     if !artifact.is_file() {
         return Err(KovalError::new(ErrorCode::LocalIo, text!("artifact '{artifact}' does not exist or is not a file", artifact = artifact.display())));
@@ -862,7 +885,7 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
             if let Some(r) = revocations {
                 v.revocations = r;
             }
-            Ok(Output::Verified(v))
+            v.expect(&asked).map(Output::Verified)
         }
         Err(mut e) => {
             if let (Some(r), Some(d)) = (revocations, e.details.as_mut()) {
@@ -941,7 +964,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
                     let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
-                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force, allow_unsigned)?
+                    download::run(r, &|| client(&config, &tokens), &job_id, Expected::default(), &output, unpack, force, allow_unsigned)?
                 }
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
@@ -1042,7 +1065,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Profile(Box::new(profile))
         }
-        Commands::Verify { artifact, bundle, job, keys, fetch_keys } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys)?,
+        Commands::Verify { artifact, bundle, job, keys, fetch_keys, project, commit } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys, project, commit)?,
         Commands::Schema { commands, errors, output } => {
             let section = if commands { meta::Section::Commands } else if errors { meta::Section::Errors } else { meta::Section::All };
             meta::schema(&Cli::command(), section, output.as_deref())?

@@ -302,7 +302,7 @@ decision "Own transparency log, crypto-agile"), in the server database
 
 ## Verification: `koval verify`
 
-`koval verify <artifact> [--bundle <file> | --job <id>] [--keys <file> | --fetch-keys] [--json]`
+`koval verify <artifact> [--bundle <file> | --job <id>] [--keys <file> | --fetch-keys] [--project <url>] [--commit <sha>] [--json]`
 (`cli.md`) runs the checks in a fixed order and reports each one it ran; a bundle
 or statement signature that cannot be used ends the run early:
 
@@ -319,6 +319,14 @@ or statement signature that cannot be used ends the run early:
 5. `checkpoint.signature.*`: both signatures on the log checkpoint.
 6. `log.inclusion`: the statement's entry proves into the checkpoint root at
    the checkpoint's size.
+
+After these, the statement is compared with what the caller requires
+(`statement.job`, `statement.project`, `statement.ref`, `statement.commit`;
+exit 20, `KV-V0001`): a valid signature alone does not say which project or
+commit was built. `verify` compares the job of `--job` and the values of
+`--project` and `--commit`; the downloads require the requested job, and
+`build --output` also the project, the ref and a full commit hash it sent
+(`cli.md`, "Required values"). A cache hit's statement names its own job.
 
 Keys are **pinned** (`--keys`, or `trusted-keys.json` next to the CLI config
 file) or **fetched** (`--fetch-keys`, `GET /keys` of the configured server,
