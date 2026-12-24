@@ -870,10 +870,15 @@ fn a_rebuild_lost_to_the_server_is_not_cached() {
     let (status, error, meta, launches) = &jobs[0];
     assert_eq!((status.as_str(), *launches), ("done", 2), "{error}");
     assert_eq!(meta["swarog"]["applied"], false, "{meta}");
+    let sw = &meta["swarog"];
+    assert!(sw["rebuild_failed"].as_str().unwrap().contains("firecracker exited"), "{meta}");
+    assert!(sw["decision"].as_str().unwrap().starts_with("auto: the rebuild with SWARog did not happen: "), "{meta}");
+    assert!(sw["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("is not cached")), "{meta}");
     // The same job again is built again: no cache hit.
     let (status, error, meta, launches) = &jobs[1];
     assert_eq!((status.as_str(), *launches), ("done", 4), "{error} {meta}");
     assert_eq!(meta["swarog"]["applied"], true, "{meta}");
+    assert!(meta["swarog"].get("rebuild_failed").is_none(), "{meta}");
     // The good result is cached.
     assert_eq!(jobs[2].3, 4);
     assert_eq!(jobs[2].2["swarog"]["applied"], true);
@@ -888,4 +893,7 @@ fn a_project_that_fails_to_rebuild_is_cached() {
     assert_eq!((jobs[0].0.as_str(), jobs[0].3), ("done", 2), "{}", jobs[0].1);
     assert_eq!((jobs[1].0.as_str(), jobs[1].3), ("done", 2), "{}", jobs[1].1);
     assert_eq!(jobs[1].2, jobs[0].2);
+    let sw = &jobs[0].2["swarog"];
+    assert!(sw.get("rebuild_failed").is_none(), "{sw}");
+    assert!(sw["decision"].as_str().unwrap().contains("SWARog not applied: "), "{sw}");
 }

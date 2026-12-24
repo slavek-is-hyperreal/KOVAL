@@ -213,8 +213,8 @@ msgid "The built binaries contain instructions the target CPU cannot execute and
 msgstr "Zbudowany program ma instrukcje, których docelowy procesor nie zna, i nie udało się dowieść, że ruszają tylko po sprawdzeniu procesora (CPUID). Komunikat mówi dla każdego miejsca, czy brak tam sprawdzenia, czy nie wiadomo, i dlaczego."
 
 #: core/src/error.rs
-msgid "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove."
-msgstr "Pozwól SWARogowi zamienić te instrukcje ([swarog] enable = true w koval.toml), usuń wstawki asemblera dla nowszych procesorów albo ustaw [swarog] on_violation = \"warn\", jeśli kod sprawdza procesor w sposób, którego serwer nie umie dowieść."
+msgid "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove. If the message says that the rebuild did not happen, build again."
+msgstr "Pozwól SWARogowi zamienić te instrukcje ([swarog] enable = true w koval.toml), usuń wstawki asemblera dla nowszych procesorów albo ustaw [swarog] on_violation = \"warn\", jeśli kod sprawdza procesor w sposób, którego serwer nie umie dowieść. Jeśli komunikat mówi, że ponowne budowanie się nie odbyło, zbuduj jeszcze raz."
 
 #: core/src/error.rs
 msgid "SWARog could not be applied or refused an intrinsic (no lowering, a hard error such as RDPKRU, or an opt-in not given)."

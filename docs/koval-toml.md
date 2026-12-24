@@ -495,7 +495,8 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `build_metadata.swarog.rebuild_failed` and a warning say why, and the result
   is not cached: build again. Otherwise the job fails with `KV-B0002` and the
   message says that the rebuild did not happen. A rebuild in which your
-  project fails to compile is a result like any other and is cached.
+  project fails to compile is not such a case: a `done` result after it is
+  cached like any other.
 - A build that still does not fit fails with `KV-B0002` (`isa_violation`),
   naming the instructions and functions. Set `on_violation = "warn"` when the
   out-of-target code only runs after a CPUID check that the server cannot prove.
