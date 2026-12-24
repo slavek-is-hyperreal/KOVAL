@@ -1,9 +1,14 @@
 //! Dependency fetch phase (interim host-side implementation).
 //!
 //! Builds run in microVMs without network, so crates must be vendored first.
-//! `cargo vendor` runs inside a bubblewrap sandbox on the host. It does not
-//! execute build scripts or proc macros, but it parses untrusted manifests and
-//! talks to the network, hence the lockfile policy and the sandbox below.
+//! Cargo runs inside a bubblewrap sandbox on the host, in two steps:
+//!
+//! 1. `cargo fetch`, with network, on a package that is written here from the
+//!    crates.io entries of `Cargo.lock`. The checkout is not mounted.
+//! 2. `cargo vendor --locked --offline` on the checkout, without network.
+//!
+//! So only crates.io is ever contacted, whatever the checkout says. The checks
+//! of the lockfile and the manifests come first and name what is not permitted.
 #![allow(dead_code)]
 
 use crate::worker::{read_project_file, run_with_timeout};
@@ -11,6 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// Where the vendored crates appear inside the build microVM.
 pub const GUEST_VENDOR_DIR: &str = "/run/in/vendor";
@@ -19,6 +25,9 @@ const CRATES_IO_SOURCES: [&str; 2] = [
     "registry+https://github.com/rust-lang/crates.io-index",
     "sparse+https://index.crates.io/",
 ];
+
+/// Most manifests of one project that are looked at.
+const MAX_MANIFESTS: usize = 2000;
 
 #[derive(Debug, Clone)]
 pub struct VendorResult {
@@ -31,6 +40,12 @@ pub struct VendorResult {
 // ---------------------------------------------------------------- lockfile
 
 pub fn check_lockfile(src: &Path) -> Result<(), String> {
+    checked_lock(src).map(|_| ())
+}
+
+/// The text and the parsed form of a `Cargo.lock` that passed the checks of
+/// the lockfile and of every manifest.
+fn checked_lock(src: &Path) -> Result<(String, toml::Value), String> {
     let src = std::fs::canonicalize(src).map_err(|_| "Source directory is not accessible".to_string())?;
     let lock = read_project_file(&src.join("Cargo.lock"))?
         .ok_or_else(|| "Cargo.lock is required (commit it to the repository)".to_string())?;
@@ -42,17 +57,28 @@ pub fn check_lockfile(src: &Path) -> Result<(), String> {
             if let Some(source) = pkg.get("source") {
                 let source = source.as_str().unwrap_or("");
                 if !CRATES_IO_SOURCES.contains(&source) {
+                    // Never the address itself: it may carry credentials.
+                    let kind = match source.split_once('+') {
+                        Some(("git", _)) => "a git repository",
+                        Some(("registry" | "sparse", _)) => "another registry",
+                        _ => "an unknown kind of source",
+                    };
                     return Err(format!(
                         "Package {} {} uses a source that is not allowed ({}); only crates.io is permitted",
-                        name,
-                        version,
-                        source.chars().take(120).collect::<String>()
+                        short(name),
+                        short(version),
+                        kind
                     ));
                 }
             }
         }
     }
-    check_path_dependencies(&src)
+    check_manifests(&src)?;
+    Ok((lock, doc))
+}
+
+fn short(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
 fn lexical_normalize(p: &Path) -> PathBuf {
@@ -83,12 +109,17 @@ fn resolve_inside(root: &Path, base: &Path, rel: &str) -> Result<PathBuf, String
     }
 }
 
-fn check_path_dependencies(root: &Path) -> Result<(), String> {
+/// Looks at the root manifest, every workspace member and every path
+/// dependency: paths stay inside the repository, nothing names another source.
+fn check_manifests(root: &Path) -> Result<(), String> {
     let mut queue = vec![root.to_path_buf()];
     let mut seen: HashSet<PathBuf> = HashSet::new();
     while let Some(dir) = queue.pop() {
-        if !seen.insert(dir.clone()) || seen.len() > 2000 {
+        if !seen.insert(dir.clone()) {
             continue;
+        }
+        if seen.len() > MAX_MANIFESTS {
+            return Err(format!("The project has more than {} Cargo.toml manifests", MAX_MANIFESTS));
         }
         let manifest = dir.join("Cargo.toml");
         let text = match read_project_file(&manifest)? {
@@ -103,7 +134,8 @@ fn check_path_dependencies(root: &Path) -> Result<(), String> {
         let doc: toml::Value =
             toml::from_str(&text).map_err(|e| format!("Cargo.toml is not valid TOML: {}", e.message()))?;
         let mut found: Vec<String> = Vec::new();
-        collect_dep_paths(&doc, &mut found);
+        let file = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy();
+        scan_dependencies(&doc, &short(&file), &mut found)?;
         // Workspace members.
         if let Some(members) = doc.get("workspace").and_then(|w| w.get("members")).and_then(|m| m.as_array()) {
             for m in members.iter().filter_map(|m| m.as_str()) {
@@ -143,44 +175,124 @@ fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>
     }
 }
 
-/// Gathers every `path = "..."` in dependency-like tables, including
-/// target-specific, workspace, `[patch]` and `[replace]` tables.
-fn collect_dep_paths(doc: &toml::Value, out: &mut Vec<String>) {
-    const DEP_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
-    fn table_paths(t: &toml::Value, out: &mut Vec<String>) {
-        if let Some(tbl) = t.as_table() {
-            for (_, dep) in tbl {
-                if let Some(p) = dep.get("path").and_then(|p| p.as_str()) {
-                    out.push(p.to_string());
-                }
+/// Goes over every dependency-like table, including target-specific,
+/// workspace, `[patch]` and `[replace]` tables: gathers each `path = "..."`
+/// and refuses a dependency from anywhere but crates.io or the repository.
+fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<String>) -> Result<(), String> {
+    const DEP_TABLES: [&str; 5] =
+        ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"];
+    let refuse = |name: &str, what: &str| {
+        Err(format!("Dependency '{}' in {} {}; only crates.io is permitted", short(name), file, what))
+    };
+    let mut table = |t: &toml::Value| -> Result<(), String> {
+        for (name, dep) in t.as_table().into_iter().flatten() {
+            if dep.get("git").is_some() {
+                return refuse(name, "comes from a git repository");
+            }
+            let other = |r: &toml::Value| r.as_str() != Some("crates-io");
+            if dep.get("registry-index").is_some() || dep.get("registry").is_some_and(other) {
+                return refuse(name, "comes from another registry");
+            }
+            if let Some(p) = dep.get("path").and_then(|p| p.as_str()) {
+                out.push(p.to_string());
+            }
+        }
+        Ok(())
+    };
+    let targets = doc.get("target").and_then(|t| t.as_table()).into_iter().flatten().map(|(_, cfg)| cfg);
+    for scope in std::iter::once(doc).chain(doc.get("workspace")).chain(targets) {
+        for k in DEP_TABLES {
+            if let Some(t) = scope.get(k) {
+                table(t)?;
             }
         }
     }
-    for k in DEP_TABLES {
-        if let Some(t) = doc.get(k) {
-            table_paths(t, out);
-        }
-    }
-    if let Some(t) = doc.get("workspace").and_then(|w| w.get("dependencies")) {
-        table_paths(t, out);
-    }
-    if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
-        for (_, cfg) in targets {
-            for k in DEP_TABLES {
-                if let Some(t) = cfg.get(k) {
-                    table_paths(t, out);
-                }
+    for (source, t) in doc.get("patch").and_then(|t| t.as_table()).into_iter().flatten() {
+        table(t)?;
+        if source != "crates-io" && source != "https://github.com/rust-lang/crates.io-index" {
+            if let Some(name) = t.as_table().and_then(|t| t.keys().next()) {
+                return refuse(name, "is a patch of a source other than crates.io");
             }
-        }
-    }
-    if let Some(patch) = doc.get("patch").and_then(|t| t.as_table()) {
-        for (_, registry) in patch {
-            table_paths(registry, out);
         }
     }
     if let Some(t) = doc.get("replace") {
-        table_paths(t, out);
+        table(t)?;
+        for (name, dep) in t.as_table().into_iter().flatten() {
+            if dep.get("path").is_none() {
+                return refuse(name, "is replaced by something outside the repository");
+            }
+        }
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- download
+
+/// The package that the download step is run on.
+struct DownloadPackage {
+    manifest: String,
+    lock: String,
+}
+
+/// Writes down the crates.io entries of `lock` as a package of our own: every
+/// one of them a dependency with its exact version, and the lock entries as
+/// they are (so that a yanked but locked version still resolves). `None` when
+/// there is nothing to download.
+fn download_package(lock: &toml::Value) -> Result<Option<DownloadPackage>, String> {
+    use toml::{Table, Value};
+    const NAME: &str = "koval-dependency-download";
+    let plain = |s: &str, extra: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
+    let text = |v: &str| Value::String(v.to_string());
+
+    let (mut dependencies, mut edges, mut packages) = (Table::new(), Vec::new(), Vec::new());
+    for pkg in lock.get("package").and_then(|p| p.as_array()).into_iter().flatten() {
+        if !pkg.get("source").and_then(|s| s.as_str()).is_some_and(|s| CRATES_IO_SOURCES.contains(&s)) {
+            continue;
+        }
+        let name = pkg.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let version = pkg.get("version").and_then(|v| v.as_str()).unwrap_or("");
+        if !plain(name, "-_") || !plain(version, ".-+") {
+            return Err("Cargo.lock has a package with an invalid name or version".to_string());
+        }
+        let mut dep = Table::new();
+        dep.insert("package".into(), text(name));
+        let exact = version.split('+').next().unwrap_or(version);
+        dep.insert("version".into(), text(&format!("={exact}")));
+        dep.insert("default-features".into(), Value::Boolean(false));
+        dependencies.insert(format!("d{}", packages.len()), Value::Table(dep));
+        edges.push(text(&format!("{name} {version}")));
+        packages.push(pkg.clone());
+    }
+    if packages.is_empty() {
+        return Ok(None);
+    }
+
+    let mut package = Table::new();
+    package.insert("name".into(), text(NAME));
+    package.insert("version".into(), text("0.0.0"));
+    let mut own = package.clone();
+    package.insert("edition".into(), text("2021"));
+    let mut lib = Table::new();
+    lib.insert("path".into(), text("lib.rs"));
+    let mut manifest = Table::new();
+    manifest.insert("package".into(), Value::Table(package));
+    manifest.insert("lib".into(), Value::Table(lib));
+    manifest.insert("workspace".into(), Value::Table(Table::new()));
+    manifest.insert("dependencies".into(), Value::Table(dependencies));
+
+    own.insert("dependencies".into(), Value::Array(edges));
+    packages.push(Value::Table(own));
+    let mut locked = Table::new();
+    // `metadata` holds the checksums of the oldest lockfile format.
+    for k in ["version", "metadata"] {
+        if let Some(v) = lock.get(k) {
+            locked.insert(k.into(), v.clone());
+        }
+    }
+    locked.insert("package".into(), Value::Array(packages));
+
+    let write = |t: &Table| toml::to_string(t).map_err(|_| "Cargo.lock cannot be processed".to_string());
+    Ok(Some(DownloadPackage { manifest: write(&manifest)?, lock: write(&locked)? }))
 }
 
 // ----------------------------------------------------------------- sandbox
@@ -238,20 +350,33 @@ pub fn system_dirs() -> Vec<String> {
     a
 }
 
+/// What a sandboxed cargo may reach.
+pub enum Phase<'a> {
+    /// The network, and nothing of the checkout.
+    Download,
+    /// The checkout (read-only, absolute path), and no network.
+    Vendor(&'a Path),
+}
+
 /// bwrap arguments up to, but not including, the command to run.
-/// `src` and `out_dir` must be absolute.
-pub fn bwrap_args(sysroot: &Path, src: &Path, out_dir: &Path) -> Vec<String> {
-    let mut a: Vec<String> = ["--unshare-all", "--share-net", "--die-with-parent", "--clearenv", "--new-session"].map(String::from).to_vec();
+/// `out_dir` must be absolute.
+pub fn bwrap_args(sysroot: &Path, phase: Phase, out_dir: &Path) -> Vec<String> {
+    let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session"].map(String::from).to_vec();
     a.extend(system_dirs());
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
-    for f in ["/etc/ssl", "/etc/resolv.conf", "/etc/hosts"] {
-        if Path::new(f).exists() {
-            push(&["--ro-bind", f, f]);
-        }
-    }
     push(&["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]);
     push(&["--ro-bind", &sysroot.to_string_lossy(), "/toolchain"]);
-    push(&["--ro-bind", &src.to_string_lossy(), "/src"]);
+    match phase {
+        Phase::Download => {
+            push(&["--share-net"]);
+            for f in ["/etc/ssl", "/etc/resolv.conf", "/etc/hosts"] {
+                if Path::new(f).exists() {
+                    push(&["--ro-bind", f, f]);
+                }
+            }
+        }
+        Phase::Vendor(src) => push(&["--ro-bind", &src.to_string_lossy(), "/src"]),
+    }
     push(&["--bind", &out_dir.to_string_lossy(), "/out"]);
     push(&["--chdir", "/out"]);
     for (k, v) in [
@@ -268,32 +393,81 @@ pub fn bwrap_args(sysroot: &Path, src: &Path, out_dir: &Path) -> Vec<String> {
     a
 }
 
+/// Runs cargo in the sandbox. What cargo writes on stderr quotes the checkout
+/// and the network, so it goes to the server's log; the caller gets `failure`.
+fn sandboxed_cargo(
+    sysroot: &Path,
+    phase: Phase,
+    out_dir: &Path,
+    cargo_args: &[&str],
+    deadline: Instant,
+    failure: &str,
+) -> Result<std::process::Output, String> {
+    let mut args = bwrap_args(sysroot, phase, out_dir);
+    args.push("/toolchain/bin/cargo".to_string());
+    args.extend(cargo_args.iter().map(|s| s.to_string()));
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let left = deadline.saturating_duration_since(Instant::now()).as_secs().max(1);
+    let output = run_with_timeout("bwrap", &arg_refs, &HashMap::new(), Path::new("/"), left)
+        .map_err(|e| format!("Dependency fetch failed: {}", e))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        eprintln!("cargo {} failed ({}): {}", cargo_args[0], output.status, tail.trim());
+        return Err(failure.to_string());
+    }
+    Ok(output)
+}
+
+/// Downloads what `lock` takes from crates.io into `out_dir/cargo-home`.
+fn download(sysroot: &Path, lock: &toml::Value, out_dir: &Path, deadline: Instant) -> Result<(), String> {
+    let Some(package) = download_package(lock)? else {
+        return Ok(());
+    };
+    let dir = out_dir.join("download");
+    std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join("Cargo.toml"), package.manifest))
+        .and_then(|_| std::fs::write(dir.join("Cargo.lock"), package.lock))
+        .and_then(|_| std::fs::write(dir.join("lib.rs"), ""))
+        .map_err(|e| format!("Cannot prepare output directory: {}", e))?;
+    sandboxed_cargo(
+        sysroot,
+        Phase::Download,
+        out_dir,
+        &["fetch", "--manifest-path", "/out/download/Cargo.toml"],
+        deadline,
+        "Dependencies could not be downloaded from crates.io; check that every version in Cargo.lock exists there",
+    )
+    .map(|_| ())
+}
+
+/// `cargo vendor` of the checkout from what was downloaded, without network.
+/// Returns the source replacement that cargo printed.
+fn vendor_offline(sysroot: &Path, src: &Path, out_dir: &Path, deadline: Instant) -> Result<String, String> {
+    let output = sandboxed_cargo(
+        sysroot,
+        Phase::Vendor(src),
+        out_dir,
+        &["vendor", "--locked", "--offline", "--manifest-path", "/src/Cargo.toml", "/out/vendor"],
+        deadline,
+        "Dependencies could not be prepared: check that Cargo.lock is up to date with every Cargo.toml \
+         (build locally and commit Cargo.lock) and that every dependency comes from crates.io or the repository",
+    )?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Result<VendorResult, String> {
-    check_lockfile(src)?;
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let (lock, doc) = checked_lock(src)?;
     let src = std::fs::canonicalize(src).map_err(|_| "Source directory is not accessible".to_string())?;
-    let lock = read_project_file(&src.join("Cargo.lock"))?
-        .ok_or_else(|| "Cargo.lock is required (commit it to the repository)".to_string())?;
     let lock_sha256 = format!("{:x}", Sha256::digest(lock.as_bytes()));
 
     std::fs::create_dir_all(out_dir.join("cargo-home")).map_err(|e| format!("Cannot prepare output directory: {}", e))?;
     let out_dir = std::fs::canonicalize(out_dir).map_err(|_| "Output directory is not accessible".to_string())?;
     let sysroot = host_sysroot()?;
 
-    let mut args = bwrap_args(&sysroot, &src, &out_dir);
-    args.extend(
-        ["/toolchain/bin/cargo", "vendor", "--locked", "--manifest-path", "/src/Cargo.toml", "/out/vendor"]
-            .iter()
-            .map(|s| s.to_string()),
-    );
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let output = run_with_timeout("bwrap", &arg_refs, &HashMap::new(), Path::new("/"), timeout_secs)
-        .map_err(|e| format!("Dependency fetch failed: {}", e))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
-        return Err(format!("cargo vendor failed: {}", tail.trim()));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    download(&sysroot, &doc, &out_dir, deadline)?;
+    let stdout = vendor_offline(&sysroot, &src, &out_dir, deadline)?;
     // A project without dependencies vendors nothing; the build still gets an
     // (empty) vendor directory so the guest configuration is uniform.
     std::fs::create_dir_all(out_dir.join("vendor")).map_err(|e| format!("Cannot create vendor directory: {}", e))?;
@@ -472,7 +646,8 @@ mod tests {
         let d = fixture();
         let out = TestDir::new();
         let sysroot = host_sysroot().unwrap();
-        let mut args = bwrap_args(&sysroot, &std::fs::canonicalize(&d.0).unwrap(), &std::fs::canonicalize(&out.0).unwrap());
+        let src = std::fs::canonicalize(&d.0).unwrap();
+        let mut args = bwrap_args(&sysroot, Phase::Vendor(&src), &std::fs::canonicalize(&out.0).unwrap());
         // The server's own source tree is a host path the sandbox must not see.
         let host_only = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
         args.extend(["/usr/bin/ls".to_string(), host_only.to_string_lossy().to_string()]);
@@ -481,7 +656,7 @@ mod tests {
         assert!(!o.status.success(), "host pool must not be visible");
         // The checkout is visible but read-only; /out is writable; /home and /etc/passwd are absent.
         let probe = |script: &str| {
-            let mut a = bwrap_args(&sysroot, &std::fs::canonicalize(&d.0).unwrap(), &std::fs::canonicalize(&out.0).unwrap());
+            let mut a = bwrap_args(&sysroot, Phase::Vendor(&src), &std::fs::canonicalize(&out.0).unwrap());
             a.extend(["/usr/bin/sh".into(), "-c".into(), script.into()]);
             let r: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
             run_with_timeout("bwrap", &r, &HashMap::new(), Path::new("/"), 30).unwrap().status.success()
@@ -569,5 +744,133 @@ mod tests {
         let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
         assert!(e.contains("not allowed"), "{}", e);
         assert!(!out.0.join("vendor").exists());
+    }
+
+    const EMPTY_LOCK: &str = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    const BARE: &str = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+    /// A local server that only counts who connects.
+    fn listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let count = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                seen.fetch_add(1, Ordering::SeqCst);
+                drop(c);
+            }
+        });
+        (port, count)
+    }
+
+    #[test]
+    fn only_crates_io_is_contacted_and_the_dependency_is_named() {
+        let (port, count) = listener();
+        let d = fixture();
+        d.write("Cargo.lock", EMPTY_LOCK);
+        d.write("Cargo.toml", &format!("{BARE}[dependencies]\nelsewhere = {{ git = \"http://127.0.0.1:{port}/r\" }}\n"));
+        let out = TestDir::new();
+        let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0, "{e}");
+        assert!(e.contains("'elsewhere'") && e.contains("crates.io") && !e.contains("127.0.0.1"), "{e}");
+    }
+
+    #[test]
+    fn other_sources_in_any_manifest_are_refused() {
+        let cases = [
+            ("[dependencies]\nbad = { git = \"https://example.invalid/r\" }\n", ""),
+            ("[dependencies]\nbad = { version = \"1\", registry = \"mine\" }\n", ""),
+            ("[dependencies]\nbad = { version = \"1\", registry-index = \"https://example.invalid/i\" }\n", ""),
+            ("[dev_dependencies]\nbad = { git = \"https://example.invalid/r\" }\n", ""),
+            ("[target.'cfg(unix)'.build-dependencies.bad]\ngit = \"https://example.invalid/r\"\n", ""),
+            ("[workspace.dependencies]\nbad = { git = \"https://example.invalid/r\" }\n", ""),
+            ("[patch.crates-io]\nbad = { git = \"https://example.invalid/r\" }\n", ""),
+            ("[patch.'https://example.invalid/r']\nbad = { path = \"m\" }\n", ""),
+            ("[replace]\n\"bad:1.0.0\" = { git = \"https://example.invalid/r\" }\n", ""),
+            ("[workspace]\nmembers = [\"m\"]\n", "[dependencies]\nbad = { git = \"https://example.invalid/r\" }\n"),
+        ];
+        for (root, member) in cases {
+            let d = fixture();
+            d.write("Cargo.lock", EMPTY_LOCK);
+            d.write("Cargo.toml", &format!("{BARE}{root}"));
+            d.write("m/Cargo.toml", &format!("[package]\nname = \"m\"\nversion = \"0.1.0\"\n{member}"));
+            let e = check_lockfile(&d.0).expect_err(root);
+            assert!(e.contains("bad") && e.contains("crates.io") && !e.contains("example.invalid"), "{root}: {e}");
+        }
+    }
+
+    #[test]
+    fn too_many_manifests_are_refused() {
+        let d = fixture();
+        d.write("Cargo.lock", EMPTY_LOCK);
+        d.write("Cargo.toml", &format!("{BARE}[workspace]\nmembers = [\"m/*\"]\n"));
+        for i in 0..=MAX_MANIFESTS {
+            std::fs::create_dir_all(d.0.join(format!("m/{i}"))).unwrap();
+        }
+        assert!(check_lockfile(&d.0).unwrap_err().contains("manifests"));
+    }
+
+    #[test]
+    fn a_lock_source_is_named_by_kind_only() {
+        let d = fixture();
+        d.write("Cargo.lock", &LOCK_OK.replace(
+            "registry+https://github.com/rust-lang/crates.io-index",
+            "git+https://user:secretword@example.invalid/x.git#abc",
+        ));
+        let e = check_lockfile(&d.0).unwrap_err();
+        assert!(e.contains("itoa") && e.contains("git") && !e.contains("secretword"), "{e}");
+    }
+
+    #[test]
+    fn cargo_output_is_not_passed_on() {
+        let d = fixture();
+        d.write("Cargo.lock", EMPTY_LOCK);
+        d.write("Cargo.toml", "[package]\nname = \"sentinel word\"\nversion = \"0.1.0\"\n");
+        let out = TestDir::new();
+        let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
+        assert!(!e.contains("sentinel") && !e.contains("Cargo.toml:"), "{e}");
+        assert!(e.contains("Cargo.lock"), "{e}");
+    }
+
+    /// The checks aside: the step that reads the checkout has no network.
+    #[test]
+    fn the_checkout_is_read_without_network() {
+        let (port, count) = listener();
+        let d = fixture();
+        d.write("Cargo.lock", EMPTY_LOCK);
+        d.write("Cargo.toml", &format!("{BARE}[dependencies]\nelsewhere = {{ git = \"http://127.0.0.1:{port}/r\" }}\n"));
+        let out = TestDir::new();
+        std::fs::create_dir_all(out.0.join("cargo-home")).unwrap();
+        let src = std::fs::canonicalize(&d.0).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        vendor_offline(&host_sysroot().unwrap(), &src, &out.0, deadline).unwrap_err();
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_download_step_sees_nothing_of_the_checkout() {
+        let args = bwrap_args(Path::new("/tc"), Phase::Download, Path::new("/o"));
+        assert!(args.iter().any(|a| a == "--share-net") && !args.iter().any(|a| a == "/src"), "{args:?}");
+        let args = bwrap_args(Path::new("/tc"), Phase::Vendor(Path::new("/s")), Path::new("/o"));
+        assert!(!args.iter().any(|a| a == "--share-net"), "{args:?}");
+    }
+
+    #[test]
+    fn the_download_package_lists_only_crates_io() {
+        let lock: toml::Value = toml::from_str(LOCK_OK).unwrap();
+        let p = download_package(&lock).unwrap().unwrap();
+        let manifest: toml::Value = toml::from_str(&p.manifest).unwrap();
+        assert_eq!(manifest["dependencies"]["d0"]["package"].as_str(), Some("itoa"));
+        assert_eq!(manifest["dependencies"]["d0"]["version"].as_str(), Some("=1.0.11"));
+        assert!(!p.lock.contains("name = \"fx\""), "{}", p.lock);
+        assert!(download_package(&toml::from_str(EMPTY_LOCK).unwrap()).unwrap().is_none());
+        for bad in ["name = \"itoa\\\" }\"", "version = \"1\\n2\""] {
+            let key = bad.split(' ').next().unwrap();
+            let original = if key == "name" { "name = \"itoa\"" } else { "version = \"1.0.11\"" };
+            let lock = toml::from_str(&LOCK_OK.replace(original, bad)).unwrap();
+            assert!(download_package(&lock).is_err(), "{bad}");
+        }
     }
 }

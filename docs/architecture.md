@@ -103,7 +103,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   6. evaluate koval.toml rules, or the default hardware rules
                                   7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
                                   8. compute the cache key; on a hit in the own cache copy that artifact, done
-                                  9. vendor dependencies (Rust: bwrap on the host; Cargo.lock may name only crates.io sources; interim, to move into a VM)
+                                  9. vendor dependencies (Rust: bwrap on the host; crates.io only: downloaded from Cargo.lock alone, then vendored without network; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
                                  11. collect: strict extraction of declared outputs  <------------ (one raw output disk)
