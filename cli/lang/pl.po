@@ -360,6 +360,18 @@ msgstr "przerwano; pobieranie zlecenia {job} nie jest skończone"
 msgid "Download again with: koval job download {job}"
 msgstr "Pobierz jeszcze raz: koval job download {job}"
 
+#: cli/src/link.rs
+msgid "job {job}: no answer from the server for {seconds} s ({why})"
+msgstr "zlecenie {job}: serwer nie odpowiada od {seconds} s ({why})"
+
+#: cli/src/link.rs
+msgid "The connection to the server is lost ({why}); trying again."
+msgstr "Utracono połączenie z serwerem ({why}); próbuję dalej."
+
+#: cli/src/link.rs
+msgid "The connection to the server is back."
+msgstr "Połączenie z serwerem wróciło."
+
 #: cli/src/live.rs cli/src/words.rs
 msgid "building"
 msgstr "buduje się"
@@ -393,6 +405,14 @@ msgid "no .profraw files found in directory '{dir}'"
 msgstr "w katalogu „{dir}” nie ma plików .profraw"
 
 #: cli/src/main.rs
+msgid "job {job} failed: {msg}"
+msgstr "zlecenie {job} się nie udało: {msg}"
+
+#: cli/src/main.rs
+msgid "Read the log: koval job log {job}, then fix the project."
+msgstr "Przeczytaj log: koval job log {job}, a potem popraw projekt."
+
+#: cli/src/main.rs
 msgid "job {job} still not finished after {timeout}s (rate limited by the server)"
 msgstr "zlecenie {job} nie skończyło się przez {timeout} s (serwer ogranicza liczbę zapytań)"
 
@@ -405,12 +425,12 @@ msgid "Rate limited by the server; retrying in {seconds} s"
 msgstr "Serwer ogranicza liczbę zapytań; następna próba za {seconds} s"
 
 #: cli/src/main.rs
-msgid "job {job} failed: {msg}"
-msgstr "zlecenie {job} się nie udało: {msg}"
+msgid "job {job}: no answer from the server when {timeout}s had passed ({why})"
+msgstr "zlecenie {job}: po {timeout} s serwer nadal nie odpowiada ({why})"
 
 #: cli/src/main.rs
-msgid "Read the log: koval job log {job}, then fix the project."
-msgstr "Przeczytaj log: koval job log {job}, a potem popraw projekt."
+msgid "Resume with: koval job wait {job}"
+msgstr "Wróć do czekania: koval job wait {job}"
 
 #: cli/src/main.rs
 msgid "job {job} was cancelled"
@@ -1429,8 +1449,8 @@ msgid "Cancel a job: a queued job never starts, a running job is stopped and end
 msgstr "Anuluj zlecenie: czekające nigdy nie ruszy, trwające zostanie zatrzymane i skończy ze stanem `cancelled`. KV-C0002, jeśli już się skończyło"
 
 #: koval --help
-msgid "Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 14 cancelled"
-msgstr "Pokaż log budowania; --follow pokazuje go na żywo do końca zlecenia (z --json jako NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 14 anulowane"
+msgid "Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled"
+msgstr "Pokaż log budowania; --follow pokazuje go na żywo do końca zlecenia (z --json jako NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 10 przerwane restartem serwera, 14 anulowane"
 
 #: koval --help
 msgid "Stream the log live (Server-Sent Events) until the job ends"
@@ -1469,8 +1489,8 @@ msgid "With pinned keys, accept a job that the server did not sign. A wrong sign
 msgstr "Przy przypiętych kluczach przyjmij zlecenie, którego serwer nie podpisał. Zły podpis nadal jest odrzucany"
 
 #: koval --help
-msgid "Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled"
-msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 12 minął czas, 14 anulowane"
+msgid "Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled"
+msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Serwer, który nie odpowiada, jest pytany ponownie aż do --timeout. Kod wyjścia: 0 gotowe, 1 nieudane, 10 przerwane restartem serwera, 12 minął czas, 14 anulowane"
 
 #: koval --help
 msgid "Give up after this many seconds (job keeps running on the server)"

@@ -23,6 +23,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command", "signature"]),
     ("job_cancel", "job cancel", &["job", "status"]),
     ("job_log", "job log", &["job", "lines"]),
+    ("connection", "build --wait, job wait, job log --follow (NDJSON event: the server does not answer, then answers again)", &["job", "state", "code", "message"]),
     ("log", "build --wait, job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),
     ("gap", "build --wait, job log --follow (NDJSON event: lines the client missed)", &["job", "from", "to"]),
     ("reset", "build --wait, job log --follow (NDJSON event: discard the lines so far, the full log follows)", &["job", "reason"]),

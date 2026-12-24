@@ -285,12 +285,26 @@ pub struct KovalError {
     /// Structured detail for the JSON error document (`details`), e.g. the
     /// checks of `koval verify`.
     pub details: Option<serde_json::Value>,
+    /// Set when the same request would fail the same way again, whatever the
+    /// code says (a certificate that is not accepted).
+    lasting: bool,
+}
+
+/// Whether a failed HTTP request has a cause that waiting does not remove.
+pub(crate) fn is_lasting(e: &reqwest::Error) -> bool {
+    e.is_builder() || e.is_redirect() || certificate_refused(e)
+}
+
+/// The TLS library names the refused certificate only deep in the chain of
+/// causes, and `reqwest` has no question for it.
+fn certificate_refused(e: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(e), |e| e.source()).any(|e| e.to_string().contains("invalid peer certificate"))
 }
 
 impl KovalError {
     pub fn new(code: ErrorCode, message: impl Into<Text>) -> Self {
         let text = message.into();
-        KovalError { code, message: text.english(), shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s: None, http_status: None, details: None }
+        KovalError { code, message: text.english(), shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s: None, http_status: None, details: None, lasting: false }
     }
 
     pub fn with_hint(mut self, hint: impl Into<Text>) -> Self {
@@ -298,6 +312,24 @@ impl KovalError {
         self.hint = Some(hint.english());
         self.shown.hint = Some(hint);
         self
+    }
+
+    /// Marks a failure that asking again does not mend.
+    pub(crate) fn lasting_if(mut self, lasting: bool) -> Self {
+        self.lasting = lasting;
+        self
+    }
+
+    /// Whether the same request may succeed in a moment: the server (or a
+    /// proxy in front of it) is away or in trouble. `429` is not counted: it
+    /// says when to ask again. An answer that cannot be read is not counted.
+    pub fn is_temporary(&self) -> bool {
+        match self.http_status {
+            _ if self.lasting => false,
+            // The status first: a body can name any code.
+            Some(status) => status == 408 || (500..600).contains(&status),
+            None => matches!(self.code, ErrorCode::Network | ErrorCode::Timeout | ErrorCode::Infra),
+        }
     }
 
     /// The same error with another message.
@@ -378,7 +410,7 @@ impl KovalError {
             true => text!("{what} (HTTP {status})", what = code.summary(), status),
             false => text!("{what} The server says: {body}", what = code.summary(), body),
         };
-        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details: None }
+        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details: None, lasting: false }
     }
 }
 
@@ -401,6 +433,46 @@ mod tests {
         for (status, exit) in cases {
             assert_eq!(KovalError::from_http(status, "x", None).exit().code(), exit, "status {status}");
         }
+    }
+
+    #[test]
+    fn temporary_errors_are_those_that_waiting_can_mend() {
+        for (status, body, temporary) in [
+            (500, "x", true),
+            (502, "x", true),
+            (503, r#"{"code":"KV-I0001","message":"m"}"#, true),
+            (504, r#"{"code":"KV-I0004","message":"m"}"#, true),
+            (408, "x", true),
+            (401, "x", false),
+            (403, "x", false),
+            (404, "x", false),
+            (429, "x", false),
+            (400, r#"{"code":"KV-I0001","message":"m"}"#, false),
+        ] {
+            assert_eq!(KovalError::from_http(status, body, None).is_temporary(), temporary, "{status}");
+        }
+        for (code, temporary) in [(ErrorCode::Network, true), (ErrorCode::Timeout, true), (ErrorCode::BadResponse, false), (ErrorCode::LoginRequired, false), (ErrorCode::NoToken, false)] {
+            assert_eq!(KovalError::new(code, text!("x")).is_temporary(), temporary, "{code:?}");
+        }
+        assert!(!KovalError::new(ErrorCode::Network, text!("x")).lasting_if(true).is_temporary());
+    }
+
+    #[test]
+    fn a_refused_certificate_is_found_among_the_causes() {
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("error sending request")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        assert!(certificate_refused(&Outer(std::io::Error::other("invalid peer certificate: UnknownIssuer"))));
+        assert!(!certificate_refused(&Outer(std::io::Error::other("connection refused"))));
     }
 
     #[test]

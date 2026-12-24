@@ -2,48 +2,128 @@
 # Runs `swarog doctor` on every file matching $BINARIES and summarises.
 # Env: SWAROG BINARIES MIN_CPU FAIL_ON CLOSURE; optional GITHUB_STEP_SUMMARY, GITHUB_OUTPUT.
 # Exit: 0 pass or warn, 1 fail, 2 the check itself failed, 3 incomplete: a file
-# was not analysed (whatever fail-on says; that is never a clean result).
+# was not analysed or could not be read (whatever fail-on says; never a clean
+# result).
+# BINARIES is split at blanks; every part must name something that gets checked.
 set -uo pipefail
-: "${SWAROG:?}" "${BINARIES:?}" "${MIN_CPU:=x86-64-v2}" "${FAIL_ON:=unguarded}" "${CLOSURE:=false}"
+: "${SWAROG:?}" "${BINARIES=}" "${MIN_CPU:=x86-64-v2}" "${FAIL_ON:=unguarded}" "${CLOSURE:=false}"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 OUT=${GITHUB_OUTPUT:-/dev/null}
-case "$FAIL_ON" in unguarded|unknown|never) ;; *) echo "::error::fail-on must be unguarded, unknown or never"; exit 2;; esac
-case "$CLOSURE" in true|false) ;; *) echo "::error::closure must be true or false"; exit 2;; esac
-command -v jq >/dev/null || { echo "::error::jq is required"; exit 2; }
-
-shopt -s globstar nullglob
-files=()
-for pat in $BINARIES; do
-  for f in $pat; do [ -f "$f" ] && files+=("$f"); done
-done
-[ ${#files[@]} -gt 0 ] || { echo "::error::no file matches: $BINARIES"; exit 2; }
-
-args=(--target "$MIN_CPU" --json)
-[ "$CLOSURE" = true ] || args+=(--no-closure)
+# The check itself failed: say so in the output too.
+die() { echo "result=fail" >> "$OUT"; exit 2; }
+case "$FAIL_ON" in unguarded|unknown|never) ;; *) echo "::error::fail-on must be unguarded, unknown or never"; die;; esac
+case "$CLOSURE" in true|false) ;; *) echo "::error::closure must be true or false"; die;; esac
+command -v jq >/dev/null || { echo "::error::jq is required"; die; }
 # Names come from the build: no control characters (they would start workflow
 # commands) and nothing Markdown or HTML reads in the summary.
 safe() { printf '%s' "$1" | tr '\000-\037\177`|<>%' '?' | head -c 300; }
+
+shopt -s globstar nullglob
+# What one pattern names, in $matches: what the glob finds, and the file of
+# exactly that name (a[1]). The empty IFS keeps a name with a blank in one piece.
+expand() {
+  local IFS= m
+  matches=($1)
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    for m in ${matches[@]+"${matches[@]}"}; do [ "$m" = "$1" ] && return; done
+    matches+=("$1")
+  fi
+}
+# Directories the glob $1 had to list or to pass and may not, in $blocked: the
+# shell leaves them out without a word.
+declare -A shut=()
+shut_out() {
+  local IFS=/ parts i d before=""
+  blocked=()
+  [[ $1 == *[*?[]* ]] || return 0
+  read -r -d '' -a parts < <(printf '%s\0' "$1")
+  for ((i = 0; i <= ${#parts[@]}; i++)); do
+    local part=${parts[i]-} prefix="${parts[*]:0:i}" list=0
+    [ $i -lt ${#parts[@]} ] || [ "$before" = '**' ] || break
+    if [ $i -eq 0 ]; then prefix=.; elif [ -z "$prefix" ]; then prefix=/; fi
+    [[ $part == *[*?[]* || $before == '**' ]] && list=1
+    before=$part
+    expand "$prefix"
+    for d in ${matches[@]+"${matches[@]}"}; do
+      d=${d%/}; d=${d:-/}
+      [ -d "$d" ] && [ -z "${shut[$d]-}" ] || continue
+      if [ ! -x "$d" ] || { [ $list = 1 ] && [ ! -r "$d" ]; }; then shut[$d]=1; blocked+=("$d"); fi
+    done
+  done
+}
+set -f; patterns=($BINARIES); set +f
+[ ${#patterns[@]} -gt 0 ] || { echo "::error::binaries names nothing"; die; }
+files=()      # to give to the doctor
+unreadable=() # named, but the file cannot be opened
+unmatched=0
+for pat in "${patterns[@]}"; do
+  found=0
+  shut_out "$pat"
+  for d in ${blocked[@]+"${blocked[@]}"}; do unreadable+=("$d"); found=1; done
+  expand "$pat"
+  for f in ${matches[@]+"${matches[@]}"}; do
+    [ -d "$f" ] && continue
+    if [ ! -e "$f" ]; then
+      # A link that leads nowhere, or a glob's find that cannot be looked at;
+      # anything else is a plain word that names nothing.
+      [ -L "$f" ] || [[ $pat == *[*?[]* ]] || continue
+      found=1
+      d=.; [[ $f != */* ]] || d=${f%/*}
+      [ -n "${shut[$d]-}" ] || unreadable+=("$f")  # else the directory is listed
+      continue
+    fi
+    [ -f "$f" ] || continue
+    if ! magic=$(head -c8 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n'); then
+      unreadable+=("$f"); found=1; continue
+    fi
+    case "$magic" in
+      7f454c46*|213c617263683e0a|213c7468696e3e0a) files+=("$f"); found=1 ;;  # ELF, ar, thin ar
+      *) echo "skipping $(safe "$f") (not an ELF file or static library)" ;;
+    esac
+  done
+  if [ $found -eq 0 ]; then
+    unmatched=1
+    echo "::error::binaries: '$(safe "$pat")' matches no ELF file or static library. Blanks separate names: write a blank inside a name as ?, for example my?app."
+  fi
+done
+[ $unmatched -eq 0 ] || die
+
+args=(--target "$MIN_CPU" --json)
+[ "$CLOSURE" = true ] || args+=(--no-closure)
 tg=0 tu=0 tk=0 tw=0 checked=0 bad=0 partial=0
 wrong=""
+noos=""
 skipped=""
 detail=""
 rows=""
-for f in "${files[@]}"; do
+for f in ${unreadable[@]+"${unreadable[@]}"}; do
   name=$(safe "$f")
-  magic=$(head -c8 "$f" | od -An -tx1 | tr -d ' \n')
-  case "$magic" in
-    7f454c46*|213c617263683e0a|213c7468696e3e0a) ;;  # ELF, ar, thin ar
-    *) echo "skipping $name (not an ELF file or static library)"; continue ;;
-  esac
+  partial=$((partial+1))
+  skipped+="- \`$name\`: cannot be read"$'\n'
+  echo "::error::$name was not analysed: it cannot be read"
+done
+for f in ${files[@]+"${files[@]}"}; do
+  name=$(safe "$f")
   json=$("$SWAROG" doctor "$f" "${args[@]}"); rc=$?
-  if { [ $rc -ne 0 ] && [ $rc -ne 1 ] && [ $rc -ne 3 ]; } || ! jq -e '.type == "doctor"' >/dev/null 2>&1 <<<"$json"; then
-    echo "::error::swarog doctor failed on $name: $(safe "$(jq -r '.message // empty' <<<"$json" 2>/dev/null)")"; bad=1; continue
+  # 0: nothing to do; 1: findings or a library not found; 3: not fully
+  # analysed. Any other status, or a report that does not fit, is a failure.
+  case $rc in
+    0|1|3) jq -e --argjson rc $rc '
+      .type == "doctor" and (.files | length > 0) and (.closure.unresolved | type == "array")
+      and ([.files[].counts | .guarded, .unguarded, .unknown] | all(type == "number"))
+      and ($rc != 1 or ([.files[].counts | .unguarded, .unknown] | add) > 0 or (.closure.unresolved | length) > 0)
+      ' >/dev/null 2>&1 <<<"$json"; fits=$? ;;
+    *) fits=1 ;;
+  esac
+  if [ $fits -ne 0 ]; then
+    echo "::error::swarog doctor failed on $name (exit status $rc): $(safe "$(jq -r '.message // empty' <<<"$json" 2>/dev/null)")"; bad=1; continue
   fi
   # What could not be read: per file, and libraries that were not found.
   why=$(jq -r '
     [(.files[] | . as $f | ([.error] + (.not_analysed // []) | map(select(. != null)) | .[]) | "\($f.name | split("/") | last): \(.)"),
      (.closure.unresolved[] | "\(.name): library not found")]
     | .[:8][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json") || { bad=1; continue; }
+  [ $rc -ne 3 ] || why=${why:-the doctor did not analyse all of it (exit status 3) and named no reason}
   if [ -n "$why" ] || [ $rc -eq 3 ]; then
     partial=$((partial+1))
     skipped+="- \`$name\`: ${why//$'\n'/; }"$'\n'
@@ -59,6 +139,14 @@ for f in "${files[@]}"; do
       | "\(.function // "(no function)"): \(.text)"] | .[:3][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json")
     wrong+="- \`$name\`: ${what//$'\n'/; }"$'\n'
     echo "::$([ "$FAIL_ON" = never ] && echo warning || echo error)::$name: a CPU test of the wrong feature: ${what//$'\n'/; }"
+  fi
+  # A guard that asks the CPU but not the operating system: the sites are
+  # guarded and the doctor's exit status does not change, so only this says it.
+  os=$(jq -r '[.files[] | (.name | split("/") | last) as $n | .findings[]? | select(.code=="missing_os_check")
+    | "\($n): \(.function // "(no function)"): \(.text)"] | .[:3][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json") || { bad=1; continue; }
+  if [ -n "$os" ]; then
+    noos+="- \`$name\`: ${os//$'\n'/; }"$'\n'
+    echo "::warning::$name: a guard without the operating system check: ${os//$'\n'/; }"
   fi
   # Counts of every analysed file (the binary, plus libraries when closure is on).
   read -r g u k < <(jq -r '[.files[].counts] | "\(map(.guarded)|add) \(map(.unguarded)|add) \(map(.unknown)|add)"' <<<"$json")
@@ -78,12 +166,12 @@ for f in "${files[@]}"; do
     echo "::group::$name"; echo "unguarded=$u unknown=$k guarded=$g"; echo "::endgroup::"
   fi
 done
-[ $checked -gt 0 ] || { echo "::error::no ELF file among the matches"; bad=1; }
-[ $bad -eq 0 ] || { echo "result=fail" >> "$OUT"; exit 2; }
+[ $bad -eq 0 ] || die
 
 result=pass
 [ $tk -gt 0 ] && result=warn
 [ $tu -gt 0 ] && result=warn
+[ -n "$noos" ] && result=warn
 case "$FAIL_ON" in
   unguarded) [ $tu -gt 0 ] && result=fail ;;
   unknown) [ $((tu+tk)) -gt 0 ] && result=fail ;;
@@ -101,6 +189,7 @@ esac
   printf '%s' "$rows"
   [ -z "$skipped" ] || { echo; echo "**Not fully analysed** (missing findings here do not mean there are none):"; echo; printf '%s' "$skipped"; }
   [ -z "$wrong" ] || { echo; echo "**Wrong CPU test** (\`$MIN_CPU\` passes the test, then meets an instruction it cannot run):"; echo; printf '%s' "$wrong"; }
+  [ -z "$noos" ] || { echo; echo "**Warning: no operating system check** (the CPU feature is tested, but not that the system saves its registers; on a system that does not, the program stops with an illegal instruction):"; echo; printf '%s' "$noos"; }
   [ -z "$detail" ] || { echo; echo "First sites (at most 5 per file):"; printf '%s\n' "$detail"; }
 } >> "$SUMMARY"
 { echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "wrong-test=$tw"; echo "guarded=$tg"; } >> "$OUT"

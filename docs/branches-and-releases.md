@@ -11,9 +11,11 @@ Owner's decision, 2026-12-21.
 | `main` | only commits that passed every required check on `test` | the `promote` workflow, never a person directly |
 
 A push to `test` runs every required workflow (`docs`, `rust`, `supply-chain`, `swarog`,
-`doctor-action`). When all of them succeeded for that commit, `promote` moves `main` to it:
+`doctor-action`, `cacheparams`). When all of them succeeded for that commit (the newest run of each
+decides; a missing or unfinished one counts as not passed), `promote` moves `main` to it:
 fast-forward only, never a merge commit or a force push. If `main` is not an ancestor of the commit,
-nothing moves and a person has to look. `kvm-probe` (informational), `cacheparams`, `swarog-sde` and `rust-latest` are not required.
+nothing moves and a person has to look. `kvm-probe` (informational), `swarog-sde` and `rust-latest`
+are not required.
 
 The Firecracker VM tests do not run on GitHub's runners. They and the SWARog tests with Intel SDE run
 on the build host before a commit is pushed to `test`, and their results are named in the commit or
