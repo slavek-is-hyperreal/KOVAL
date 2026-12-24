@@ -105,7 +105,7 @@ Below is a complete, production-ready `koval.toml` demonstrating vector optimiza
 
 # Rule 1: Enable AVX2 vector optimizations if supported by the CPU
 [[rules]]
-cpu_flags = ["avx2", "sse4.1"]
+cpu_flags = ["avx2", "sse4_1"]
 rustflags = ["-C", "target-feature=+avx2"]
 env = { MY_APP_VECTORIZED = "true" }
 features = ["avx2-acceleration"]
@@ -243,7 +243,7 @@ Koval link flags, make runs as before.
 
 ```toml
 [[rules]]
-cpu_flags = ["avx", "sse4.2"]
+cpu_flags = ["avx", "sse4_2"]
 cflags = ["-O3", "-mavx", "-msse4.2"]
 ldflags = ["-Wl,-O1"]
 ```

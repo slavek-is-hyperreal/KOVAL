@@ -100,7 +100,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 #### Request Body Schema (JSON)
 - **hardware** (Object, Required): The hardware profile of the target device (the probe output; the format is specified in [hardware-profile.md](hardware-profile.md)). `cpu`, `memory`, `storage` and `gpu` are required; a missing required field is rejected with **422**.
   - **cpu** (Object):
-    - **flags** (Array of Strings): Active CPU instruction sets (e.g. `["avx2", "sse4.1"]`).
+    - **flags** (Array of Strings): Active CPU instruction sets (e.g. `["avx2", "sse4_1"]`, as `/proc/cpuinfo` spells them).
     - **cache_topology** (String): CPU cache sizes (e.g. `"L1d:32K, L1i:32K, L2:512K, L3:16M"`).
     - **core_count** (Integer): Number of logical cores.
     - **cache_line_size** (Integer or Null): Cache line size in bytes (e.g. `64`).

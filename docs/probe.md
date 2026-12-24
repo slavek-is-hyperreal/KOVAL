@@ -103,7 +103,7 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
       "avx2",
       "sse",
       "sse2",
-      "sse4.1"
+      "sse4_1"
     ],
     "cache_topology": "L1d:32K, L1i:32K, L2:512K, L3:16M",
     "core_count": 8,
