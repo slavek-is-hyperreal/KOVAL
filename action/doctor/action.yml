@@ -6,7 +6,7 @@ branding:
   color: gray-dark
 inputs:
   binaries:
-    description: Glob of the ELF files to check, relative to the workspace (for example "target/release/myapp" or "build/bin/*"). Several globs may be separated by spaces or newlines.
+    description: Glob of the ELF files to check, relative to the workspace (for example "target/release/myapp" or "build/bin/*"). Several globs may be separated by spaces or newlines, so write a blank inside a name as ?. Every one of them must match an ELF file or static library.
     required: true
   min-cpu:
     description: The lowest CPU you promise to support. x86-64, x86-64-v2, x86-64-v3, x86-64-v4 or a CPU name the doctor accepts (nehalem, ivybridge, haswell, ...).
@@ -18,17 +18,17 @@ inputs:
     description: "Also check the shared libraries the binaries need (true or false). Off by default: system libraries are not yours to fix."
     default: "false"
   doctor-version:
-    description: Tag or commit of the KOVAL repository to build the doctor from. Default is the ref this action was used at.
+    description: Tag, branch or full commit hash of the KOVAL repository to build the doctor from. Default is the ref this action was used at.
     default: ""
   doctor-path:
     description: Path of an existing swarog binary. When set, nothing is installed.
     default: ""
 outputs:
   result:
-    description: pass, warn, fail or incomplete (a file was not fully analysed; exit status 3 whatever fail-on says)
+    description: pass, warn, fail or incomplete (a file could not be read or was not fully analysed; exit status 3 whatever fail-on says)
     value: ${{ steps.run.outputs.result }}
   not-analysed:
-    description: Files that could not be analysed, or only in part
+    description: Files that could not be read or analysed, or only in part
     value: ${{ steps.run.outputs.not-analysed }}
   checked:
     description: Number of files checked
@@ -61,8 +61,10 @@ runs:
           exit 2
         fi
         printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9._/-]+$' || { echo "::error::bad doctor-version"; exit 2; }
+        # A tag or branch can move: cache and build under the commit it names now.
+        COMMIT=$(bash "$GITHUB_ACTION_PATH/resolve.sh" "$VERSION" https://github.com/slavek-is-hyperreal/KOVAL) || exit 2
         echo "skip=false" >> "$GITHUB_OUTPUT"
-        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "version=$COMMIT" >> "$GITHUB_OUTPUT"
     - name: Cache doctor
       if: steps.ver.outputs.skip == 'false'
       id: cache
