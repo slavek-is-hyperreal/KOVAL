@@ -8,7 +8,7 @@
 //! instruction of it is proven guarded.
 
 use crate::elf::{self, Elf, PF_X, PT_LOAD};
-use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind};
+use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind};
 use std::collections::BTreeMap;
 
 /// More loadable segments or sections than any linker writes; more would
@@ -327,6 +327,75 @@ pub fn sweep(
             }
         }
     }
+}
+
+/// The places, in order, where control flow reaches bytes that are not an
+/// instruction the decoder knows: a newer instruction, as far as anybody can
+/// tell. Other undecodable bytes are data or padding in code sections
+/// (tables of hand-written assembly, Go's marker functions), which ordinary
+/// programs and libraries have by the thousand.
+///
+/// The walk starts at every known function, the entry point and the init
+/// functions and follows fall-through and direct branches. `ret`, `jmp`,
+/// `ud2`, `int3` and `hlt` end a path (not `ud0`/`ud1`: in doubt, go on). A
+/// call falls through only inside the same known function: after a call that
+/// never returns, what follows a function need not be code. Indirect branches
+/// are not followed.
+pub fn reached_unknown(e: &Elf, b: &[u8], ranges: &[Range], functions: &[Func]) -> Vec<u64> {
+    let range_of = |a: u64| {
+        let i = ranges.partition_point(|r| r.addr <= a).checked_sub(1)?;
+        (a < ranges[i].bounds().1).then(|| (i, (a - ranges[i].addr) as usize))
+    };
+    let function_of = |a: u64| {
+        let i = functions.partition_point(|f| f.start <= a).checked_sub(1)?;
+        (a < functions[i].end).then_some(i)
+    };
+    // One bit per executable byte, as in `sweep`.
+    let mut seen: Vec<Vec<u64>> = ranges.iter().map(|r| vec![0; r.size / 64 + 1]).collect();
+    let mut todo: Vec<u64> = functions
+        .iter()
+        .map(|f| f.start)
+        .chain(e.init_fini.iter().copied())
+        .chain([e.entry])
+        .filter(|a| *a != 0)
+        .collect();
+    let mut found = Vec::new();
+    let mut ins = Instruction::default();
+    while let Some(from) = todo.pop() {
+        let Some((i, mut at)) = range_of(from) else {
+            continue;
+        };
+        let r = &ranges[i];
+        let code = b.get(r.off..r.off.saturating_add(r.size)).unwrap_or(&[]);
+        let mut d = Decoder::with_ip(e.bitness, code, r.addr, DecoderOptions::NONE);
+        if d.set_position(at).is_err() {
+            continue;
+        }
+        d.set_ip(from);
+        while d.can_decode() && seen[i][at / 64] >> (at % 64) & 1 == 0 {
+            seen[i][at / 64] |= 1 << (at % 64);
+            d.decode_out(&mut ins);
+            if ins.is_invalid() {
+                found.push(ins.ip());
+                break;
+            }
+            if near(&ins) {
+                todo.push(ins.near_branch_target());
+            }
+            let stops = matches!(
+                ins.flow_control(),
+                FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch
+            ) || matches!(ins.mnemonic(), Mnemonic::Ud2 | Mnemonic::Int3 | Mnemonic::Hlt)
+                || (ins.mnemonic() == Mnemonic::Call
+                    && function_of(ins.ip()).is_none_or(|f| ins.next_ip() >= functions[f].end));
+            if stops {
+                break;
+            }
+            at = d.position();
+        }
+    }
+    found.sort_unstable();
+    found
 }
 
 fn near(x: &Instruction) -> bool {

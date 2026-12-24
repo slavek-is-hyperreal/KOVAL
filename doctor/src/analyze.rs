@@ -213,7 +213,13 @@ pub struct FileAnalysis {
     /// `prefetchw` in 64-bit code on a target without it: a hint that runs
     /// there, not counted in `outside` (see `isa::is_prefetchw_hint`).
     pub prefetchw_as_hint: u64,
+    /// Places that are not an instruction the decoder knows: data or padding
+    /// in code sections, or instructions newer than its tables.
     pub undecodable: u64,
+    /// Those that control flow reaches (`code::reached_unknown`). The file is
+    /// then listed in `not_analysed`; the guard states of its other sites
+    /// stand.
+    pub undecodable_reached: u64,
     /// `symtab`, `dynsym` (stripped) or `none`.
     pub symbols: &'static str,
     /// Functions known (symbols and `.eh_frame`).
@@ -418,6 +424,10 @@ pub fn analyze(
             },
         ));
     });
+    let unknown = code::reached_unknown(e, b, &view.ranges, &fs);
+    a.undecodable_reached = unknown.len() as u64;
+    // The sweep does not count what a branch into an instruction reaches.
+    a.undecodable = a.undecodable.max(a.undecodable_reached);
     a.mechanisms.cpuid_functions += cpuid_fns.len();
     let mut unprovable = unprovable;
     if let Some(t) = stray {
@@ -428,6 +438,18 @@ pub fn analyze(
         unprovable = Some((
             "not_fully_analysed",
             "parts of this file could not be read, so no proof covers all of it",
+        ));
+    }
+
+    // Listed after `unprovable` is decided: an unknown instruction makes the
+    // file incomplete, not every proof in it (the proof gives up on the
+    // function that holds it).
+    if !unknown.is_empty() {
+        let first: Vec<String> = unknown.iter().take(3).map(|x| format!("{x:#x}")).collect();
+        a.not_analysed.push(format!(
+            "bytes that the program runs into cannot be decoded ({}: {}): newer instructions than the decoder knows, or data taken for code; what they need is not checked",
+            unknown.len(),
+            first.join(", ")
         ));
     }
 

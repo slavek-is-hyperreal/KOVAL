@@ -87,11 +87,36 @@ A file is **not fully analysed** when something above cannot be trusted:
 - truncated or oversized tables (limits: 4 million symbols, 8 million
   relocations; a name longer than 4 KiB is only cut);
 - more than 512 MiB (a needed library that large is instead listed as not
-  found, exit code 1), a static library.
+  found, exit code 1), a static library;
+- bytes that control flow reaches and that do not decode (below).
 
 Such a file is listed with its reasons (`files[].not_analysed` or
 `files[].error`), what could be decoded is still reported, **nothing in it is
 `guarded`**, and the exit code is 3. Finding nothing in it proves nothing.
+Unknown instructions are the one exception to "nothing in it is `guarded`":
+the other sites keep their state, and only the proof of the function that
+holds such bytes is given up.
+
+### Bytes that do not decode
+
+Code sections often hold bytes that are no instruction: tables of hand-written
+assembly (the AES tables in OpenSSL's libcrypto and in Node.js, libgcrypt's),
+Go's marker functions. A newer instruction than the decoder knows looks the
+same, so the doctor asks whether control flow gets there. It walks from every
+known function, the entry point and the init functions, along fall-through and
+direct branches; `ret`, `jmp`, `ud2`, `int3` and `hlt` end a path, and a call
+falls through only inside the same known function.
+
+- Reached: the file is not fully analysed (`files[].undecodable_reached`, the
+  first addresses in `files[].not_analysed`), exit code 3.
+- Not reached: data or padding as far as this shows. `files[].undecodable`
+  counts them, the text output has a note, exit code unchanged.
+
+Not caught, and only counted in `undecodable`: an unknown instruction reached
+only through an indirect jump or call where no function is known (stripped
+files without `.eh_frame`), after a call outside every known function, after
+another unknown instruction, or in an object file beyond what its start shows.
+
 When the sections are missing, the segments are swept as they are, so data in
 an executable segment can show up as sites that are not real.
 
@@ -293,7 +318,7 @@ What the analysis does not see, or assumes:
 - Indirect branches to the middle of an instruction, self-modifying code and
   code made at run time (JIT, packers that keep their section headers) are not
   seen. An instruction the decoder does not know (newer than its tables)
-  counts as `undecodable`, not as a site.
+  is not a site: what it needs is unknown ("Bytes that do not decode").
 - A file crafted to hide code (executable bytes declared as data in an
   executable segment and reached only indirectly; relocations that differ
   between the section and the dynamic tables) can escape. The tool checks
@@ -365,7 +390,7 @@ included). With `--json`, one JSON document on stdout:
     "path": "bin/libmtmd.so.0", "real_path": "...", "name": "libmtmd.so.0",
     "soname": "libmtmd.so.0", "role": "needed", "found_by": "runpath",
     "needed_by": ["bin/llama-cli"], "error": null, "not_analysed": [],
-    "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0,
+    "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0, "undecodable_reached": 0,
     "symbols": "symtab", "functions_known": 848, "debug_info": "none",
     "mechanisms": {"ifunc_symbols": 0, "irelative_relocations": 0, "cpuid_functions": 1,
                    "cpu_feature_symbols": [],
@@ -435,6 +460,8 @@ Field contract:
   and `via` (otherwise `null` or empty).
 - `files[].not_analysed`: why the file is not fully analysed (empty when it
   is); `files[].error`: why it was not analysed at all.
+- `files[].undecodable`: places in code sections that are no instruction the
+  decoder knows; `undecodable_reached`: those that control flow reaches.
 - `mechanisms.feature_flags`: globals that hold CPU features, the features
   seen in them, and why a flag is not followed (`not_followed`). `runtime` is
   `std_detect`, `cpu_model` or `null`.
