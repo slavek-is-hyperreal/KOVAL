@@ -180,7 +180,7 @@ pub fn profile_family(profile: &HardwareProfile) -> Option<Family> {
 /// Architecture of the machine that runs the builds, used when a job has no
 /// explicit `target`. (A job without a target is compiled for the build host,
 /// not for the profile's machine, so this is not "profile = host".)
-fn build_host_family() -> Option<Family> {
+pub(crate) fn build_host_family() -> Option<Family> {
     match std::env::consts::ARCH {
         "x86_64" | "x86" => Some(Family::X86),
         "aarch64" => Some(Family::Aarch64),

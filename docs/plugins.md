@@ -304,9 +304,11 @@ against the profile. With `[swarog] enable = "auto"` (default) an
 out-of-target build is rebuilt once with `KOVAL_SWAROG=1`. In that mode:
 
 - `CC`/`CXX` are the image's wrappers (`clang-19 -fpass-plugin=...`), with
-  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile. A
+  `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES` from the profile
+  (`+sse2` when the profile names nothing above the baseline). A
   32-bit build uses `/usr/lib/koval/i686/swarog/cc` and `c++` with
-  `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2).
+  `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2, then `-sse2` for an empty
+  list).
 - The guest script checks that the plugin exists and passes `CC`/`CXX` on
   make's command line for plain Makefiles.
 - It returns the pass's reports in `$OUT/.koval-swarog/`, which are not part

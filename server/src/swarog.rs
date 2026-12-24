@@ -14,6 +14,10 @@
 //! - `enable = true`: always build with SWARog (the pass plugin in clang or rustc).
 //! - `enable = false`: no SWARog and no scan (the behaviour before SWARog).
 //!
+//! The target decides whether there is a scan, never what the profile names
+//! above the baseline. A job that was not scanned says so, and why, in
+//! `build_metadata.isa_scan`.
+//!
 //! The guest is untrusted: the verdict on a binary comes from the host scan
 //! (`scan_elf`), never from anything the guest reports. The per-module
 //! reports the pass writes in the guest are recorded as guest claims.
@@ -392,7 +396,8 @@ fn llvm_name(f: CpuFeature) -> &'static str {
 /// hardware features (`hwdefaults::cpu_features`, the set the compiler gets
 /// as `-m` flags) plus `EXTRA_FEATURES` the profile reports. Baseline x86-64
 /// features (sse, sse2, cmov, cx8, fxsr, mmx) come from the CPU name
-/// `x86-64`. Empty when the target or profile is not x86.
+/// `x86-64`. Empty when the target or profile is not x86, and for a profile
+/// that names nothing above that baseline; it says nothing about the scan.
 pub fn target_features(profile: &HardwareProfile, target: Option<&str>) -> Vec<String> {
     let base = hwdefaults::cpu_features(profile, target);
     if base.is_empty() && hwdefaults::profile_family(profile) != Some(Family::X86) {
@@ -537,6 +542,8 @@ pub struct Plan {
     pub policy: Policy,
     /// Scan the returned binaries on the host (x86 targets, SWARog not off).
     pub scan: bool,
+    /// Why this job's result cannot be scanned, whatever the policy says.
+    pub unscannable: Option<String>,
     /// Build with SWARog from the start (`enable = true`).
     pub first_with_swarog: bool,
     /// Target features in LLVM spelling (scan and pass).
@@ -566,6 +573,15 @@ impl Plan {
         )
     }
 
+    /// Why the result is not scanned; `None` when it is.
+    pub fn not_scanned(&self) -> Option<&str> {
+        if self.policy.enable == Enable::Off {
+            Some("[swarog] enable = false: SWARog and the scan are off")
+        } else {
+            self.unscannable.as_deref()
+        }
+    }
+
     /// True when a SWARog build can run at all in this image.
     pub fn can_apply(&self) -> Result<(), String> {
         if self.plugin.is_none() {
@@ -574,8 +590,8 @@ impl Plan {
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
-        if self.features.is_empty() && self.target_cpu == "x86-64" {
-            return Err("the target is not x86 or the hardware profile has no x86 features".to_string());
+        if let Some(why) = &self.unscannable {
+            return Err(why.clone());
         }
         Ok(())
     }
@@ -593,10 +609,17 @@ impl Plan {
     /// The pass's settings for the guest (`KOVAL_SWAROG=1` makes the guest
     /// script check the plugin and collect the reports).
     pub fn pass_env(&self) -> Vec<(String, String)> {
+        // The Rust wrapper refuses an empty list; for a CPU with nothing above
+        // its baseline the list only repeats what the CPU name already says.
+        let features = match (self.features.is_empty(), self.target_cpu) {
+            (false, _) => features_env(&self.features),
+            (true, "i686") => "-sse2".to_string(),
+            (true, _) => "+sse2".to_string(),
+        };
         let mut e = vec![
             ("KOVAL_SWAROG".to_string(), "1".to_string()),
             ("SWAROG_TARGET_CPU".to_string(), self.target_cpu.to_string()),
-            ("SWAROG_TARGET_FEATURES".to_string(), features_env(&self.features)),
+            ("SWAROG_TARGET_FEATURES".to_string(), features),
         ];
         if !self.policy.allow.is_empty() {
             e.push(("SWAROG_ALLOW".to_string(), self.policy.allow.join(",")));
@@ -622,12 +645,19 @@ pub fn plan(
     // with 32 bits.
     let is_32_bit = target.is_some_and(|t| t.starts_with("i686-") || t.starts_with("i586-"));
     let ct = &crate::ctarget::C_TARGETS[usize::from(is_32_bit)];
-    // A 32-bit build is scanned also when the profile names nothing above its baseline.
-    let x86 = !features.is_empty() || (is_32_bit && hwdefaults::profile_family(profile) == Some(Family::X86));
+    // A job without a target is compiled for the build host.
+    let family = match target {
+        Some(t) => hwdefaults::family_of_triple(t),
+        None => hwdefaults::build_host_family(),
+    };
+    let unscannable = (family != Some(Family::X86)).then(|| {
+        format!("the scan reads x86 code only, and the target is {}", target.unwrap_or("the build host's own architecture, which is not x86"))
+    });
     Plan {
         target_cpu: ct.swarog_cpu(profile),
         compilers: ct.swarog_compilers(),
-        scan: policy.enable != Enable::Off && x86,
+        scan: policy.enable != Enable::Off && unscannable.is_none(),
+        unscannable,
         first_with_swarog: policy.enable == Enable::On,
         features,
         compiler_overridden,
@@ -1197,6 +1227,9 @@ pub struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebuild_failed: Option<String>,
     pub warnings: Vec<String>,
+    /// Why the scan looked at no instruction; goes to `build_metadata.isa_scan`.
+    #[serde(skip)]
+    pub not_checked: Option<String>,
 }
 
 #[cfg(test)]
@@ -1368,6 +1401,27 @@ mod tests {
         }
         let p = plan(parse_policy("").unwrap(), &celeron, Some("x86_64-unknown-linux-gnu"), &Default::default(), None);
         assert_eq!(p.target_cpu, "x86-64");
+    }
+
+    /// The target decides whether the result is scanned, never what the profile names above it.
+    #[test]
+    fn every_x86_target_is_scanned_whatever_the_profile_names() {
+        let profiles: [&[&str]; 5] = [&[], &["native"], &["fpu", "sse", "sse2", "lm"], &["no_such_flag"], &["asimd", "aes"]];
+        for flags in profiles {
+            let p = profile(flags);
+            for target in [None, Some("x86_64-unknown-linux-gnu"), Some("x86_64-unknown-linux-musl"), Some("i686-unknown-linux-gnu"), Some("i686-unknown-linux-musl")] {
+                let scan = plan(Policy::default(), &p, target, &Default::default(), None).scan;
+                // The tests run on x86; a job without a target is compiled for the build host.
+                assert_eq!(scan, target.is_some() || cfg!(any(target_arch = "x86_64", target_arch = "x86")), "{flags:?} {target:?}");
+            }
+            for target in ["aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf", "arm-unknown-linux-gnueabihf", "wasm32-unknown-unknown"] {
+                assert!(!plan(Policy::default(), &p, Some(target), &Default::default(), None).scan, "{flags:?} {target}");
+            }
+        }
+        let plugin = PluginIdentity::default();
+        let p = plan(Policy::default(), &profile(&[]), None, &Default::default(), Some(plugin));
+        assert_eq!(p.can_apply(), Ok(()));
+        assert!(p.pass_env().contains(&("SWAROG_TARGET_FEATURES".to_string(), "+sse2".to_string())), "{:?}", p.pass_env());
     }
 
     /// Minimal ELF64 x86-64 file with one executable section and one symbol.

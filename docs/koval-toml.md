@@ -474,6 +474,12 @@ for an Ivy Bridge), Koval rebuilds it once with
 [SWARog](../swarog/README.md), which lowers the intrinsics to what the target
 has, and returns that build if it is clean.
 
+Every result of a build for x86 is scanned, also for a profile that names
+nothing above the baseline (or nothing at all). When nothing was checked, the
+job's `build_metadata.isa_scan` has `status: "not_run"` and says why: `enable =
+false`, a target other than x86, a server without the VM sandbox, or a result
+with no x86 code that could be read.
+
 ```toml
 [swarog]
 enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
