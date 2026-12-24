@@ -56,7 +56,7 @@ because the decision is one Rust release per LLVM major:
 |---|---|---|
 | 18 | 1.81.0 (LLVM 18.1.7) | rustup; the last release on 18 |
 | 19 | 1.86.0 (LLVM 19.1.7) | rustup; the last release on 19. Debian 13 `rustc` (1.85.1) uses the same `libllvm19` as Debian's clang 19 |
-| 23 | 1.100.1 (LLVM 23.1.5) | the rustc of the Rust guest image |
+| 23 | 1.101.0 (LLVM 23.1.8) | rustup, in the CI. The Rust guest image has 1.100.1 (LLVM 23.1.5) until it is built again |
 
 In the guest images: the C/C++ image build installs Debian's `rustc` for the plugin build and purges
 it afterwards, which is simpler than passing in precompiled bitcode with a checksum (a second

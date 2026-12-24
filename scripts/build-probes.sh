@@ -4,12 +4,12 @@
 # Rust: no C cross compiler, no root, no container. Needs rustup and network access the first time.
 #
 # Environment (all optional):
-#   RUST_VERSION       toolchain (default 1.100.1, the one of the Rust build image)
+#   RUST_VERSION       toolchain (default 1.101.0, the one of .github/workflows/rust.yml)
 #   PROBE_WORK         directory for the toolchain and the build (default <repo>/build/probes)
 #   PROBE_RUSTUP_HOME  where the toolchain is installed (default $PROBE_WORK/rustup)
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-RUST_VERSION=${RUST_VERSION:-1.100.1}
+RUST_VERSION=${RUST_VERSION:-1.101.0}
 WORK=${PROBE_WORK:-$REPO/build/probes}
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)

@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  # One fixed version, the one of the Rust guest image (deploy/images): a new Clippy must not stop a
-  # change that has nothing to do with it. Raise it on purpose, in its own commit.
-  RUSTUP_TOOLCHAIN: "1.100.1"
+  # One fixed version: a new Clippy must not stop a change that has nothing to do with it. Raise it on
+  # purpose, in its own commit, with scripts/build-probes.sh; rust-latest.yml tells when a new one is out.
+  RUSTUP_TOOLCHAIN: "1.101.0"
 jobs:
   fmt:
     # Non-blocking while the tree is not rustfmt-clean (see docs/ci.md): the

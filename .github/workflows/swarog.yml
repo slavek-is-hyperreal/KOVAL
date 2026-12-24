@@ -28,7 +28,7 @@ jobs:
             # Decompressor command; tar reads its output on stdin.
             decompress: "xz -dc"
           - llvm: 23
-            rust: 1.100.1
+            rust: 1.101.0
             source: tarball
             url: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.zst
             sha256: d14d3b1a4aa77813d489e79ea27c9dd8f9d560f6be416ece307dffaf8e3a4c0b
