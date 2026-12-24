@@ -721,6 +721,10 @@ nothing was left.
   `lzcnt`, `shlx`, `pdep`) become the matching intrinsic or plain IR, and
   SWARog lowers that. The block itself names its operands and the registers it
   changes. A block with anything else stays as it is and is reported.
+  Every block appears in the report and in `--json` (owner, 2026-12-24):
+  replaced (by what, and which test proves it), refused (why), or in need of a
+  proposal. A person or an AI agent may write the proposal; the comparison with
+  the real instruction decides, never the author of the proposal.
 - **Stage A2, `.S` files** (after Runtime R1): LLVM's assembler parser reads
   the file; each instruction the target lacks is replaced by code that saves
   the registers and flags in use, calls a function with the lowered
