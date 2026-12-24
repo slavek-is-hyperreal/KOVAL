@@ -178,13 +178,15 @@ impl KeyList {
         self.keys.iter().filter(|k| k.keyid == keyid).map(PublicKey::state).max()
     }
 
-    /// Marks as revoked the keys of this list that `other` revokes. It only
-    /// takes trust away: no key is added and no status is lifted, so `other`
-    /// does not need to be trusted.
+    /// Takes over from `other` the statuses that forbid a key of this list:
+    /// `revoked`, and one this version does not know. It only takes trust
+    /// away: no key is added and no status is lifted, so `other` does not need
+    /// to be trusted.
     pub fn take_revocations(&mut self, other: &KeyList) {
         for k in &mut self.keys {
-            if other.state(&k.keyid) == Some(KeyState::Revoked) {
-                k.status = "revoked".to_string();
+            let theirs = other.keys.iter().filter(|o| o.keyid == k.keyid).max_by_key(|o| o.state());
+            if let Some(o) = theirs.filter(|o| o.state() >= KeyState::Unknown && o.state() > k.state()) {
+                k.status = o.status.clone();
             }
         }
     }

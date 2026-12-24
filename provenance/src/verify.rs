@@ -103,10 +103,14 @@ impl TrustedKeys {
     pub fn from_list(list: &KeyList) -> (Self, Vec<String>) {
         let mut t = TrustedKeys::default();
         let mut rejected = Vec::new();
-        // Revocations first, by id alone: they hold for every entry of the
-        // id, also one that is otherwise unusable.
+        // Refusals first, by id alone: they hold for every entry of the id,
+        // also one that is otherwise unusable.
         for k in &list.keys {
             let state = k.state();
+            // Named also when nothing here was signed with it.
+            if state == KeyState::Unknown {
+                t.skipped.push(SkippedKey { keyid: k.keyid.clone(), reason: format!("unknown status {:?}", k.status) });
+            }
             if matches!(state, KeyState::Revoked | KeyState::Unknown) && t.refused.get(&k.keyid).is_none_or(|(s, _)| *s < state) {
                 t.refused.insert(k.keyid.clone(), (state, k.status.clone()));
             }

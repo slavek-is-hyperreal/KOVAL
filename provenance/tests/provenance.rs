@@ -482,3 +482,36 @@ fn an_unknown_algorithm_is_skipped_and_named() {
     let r = verify_with(&[other, slh]);
     assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
 }
+
+/// A list from elsewhere can only restrict: it passes on revocations and
+/// statuses this version does not know, adds no key and lifts nothing.
+#[test]
+fn another_list_only_takes_trust_away() {
+    let [ml, slh] = key_json();
+    let list = |entries: Vec<serde_json::Value>| -> KeyList { serde_json::from_value(serde_json::json!({ "keys": entries })).unwrap() };
+    let merged = |pinned: &str, other: &str| {
+        let mut p = list(vec![with_status(ml.clone(), pinned), slh.clone()]);
+        p.take_revocations(&list(vec![with_status(ml.clone(), other), serde_json::json!({ "keyid": "koval:other", "status": "revoked" })]));
+        assert_eq!(p.keys.len(), 2, "nothing is added");
+        p.keys[0].status.clone()
+    };
+    assert_eq!(merged("active", "compromised"), "compromised");
+    assert_eq!(merged("retired", "compromised"), "compromised");
+    assert_eq!(merged("active", "revoked"), "revoked");
+    assert_eq!(merged("revoked", "compromised"), "revoked");
+    assert_eq!(merged("revoked", "active"), "revoked");
+    assert_eq!(merged("compromised", "active"), "compromised");
+    assert_eq!(merged("retired", "active"), "retired");
+}
+
+/// A key with an unknown status is named even when it signed nothing here.
+#[test]
+fn an_unknown_status_is_named() {
+    let [ml, slh] = key_json();
+    let later = serde_json::json!({ "keyid": "koval:later", "alg": "ML-DSA-87", "status": "suspended" });
+    let r = verify_with(&[ml, slh, later]);
+    assert!(r.verified, "{:#?}", r.checks);
+    let shown = serde_json::to_value(&r).unwrap();
+    assert_eq!(shown["skipped_keys"][0]["keyid"], "koval:later", "{shown}");
+    assert!(shown["skipped_keys"][0]["reason"].as_str().unwrap().contains("suspended"), "{shown}");
+}
