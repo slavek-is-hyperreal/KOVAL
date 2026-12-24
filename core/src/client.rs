@@ -84,6 +84,9 @@ pub fn parse_sse_block(block: &str) -> Option<SseEvent> {
 /// Largest SSE event accepted (the server sends at most about 64 KiB).
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 
+/// How long the log stream may take to start to answer.
+const STREAM_ANSWER: Duration = Duration::from_secs(30);
+
 /// Reads a response body on a thread, so that the receiver can tell silence
 /// from a slow transfer.
 fn read_on_a_thread(mut resp: Response) -> std::sync::mpsc::Receiver<Result<Vec<u8>, String>> {
@@ -171,12 +174,24 @@ impl LogStream {
     }
 }
 
+/// Sends a request of the client without a total timeout, and waits `patience`
+/// for the answer to begin.
+fn send_within(req: reqwest::blocking::RequestBuilder, patience: Duration, late: impl FnOnce() -> KovalError) -> Result<Response, KovalError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(req.send());
+    });
+    rx.recv_timeout(patience).map_err(|_| late())?.map_err(net_err)
+}
+
 fn net_err(e: reqwest::Error) -> KovalError {
-    if e.is_timeout() {
+    let lasting = crate::error::is_lasting(&e);
+    let error = if e.is_timeout() {
         KovalError::new(ErrorCode::Timeout, text!("request timed out: {e}", e))
     } else {
         KovalError::new(ErrorCode::Network, text!("network request failed: {e}", e))
-    }
+    };
+    error.lasting_if(lasting)
 }
 
 /// Turn a non-success response into a typed error.
@@ -195,7 +210,10 @@ fn check(resp: Response) -> Result<Response, KovalError> {
 }
 
 fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
-    resp.json::<R>().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
+    // Read first: a body cut off on the way is a network fault, not an answer
+    // that cannot be understood.
+    let body = resp.bytes().map_err(net_err)?;
+    serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
 impl ApiClient {
@@ -296,7 +314,9 @@ impl ApiClient {
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);
         }
-        let rx = read_on_a_thread(check(req.send().map_err(net_err)?)?);
+        let rx = read_on_a_thread(check(send_within(req, STREAM_ANSWER, || {
+            KovalError::new(ErrorCode::Timeout, text!("log stream: the server did not answer within {seconds} s", seconds = STREAM_ANSWER.as_secs()))
+        })?)?);
         Ok(LogStream { rx, buf: Vec::new(), closed: false })
     }
 
@@ -304,14 +324,9 @@ impl ApiClient {
     /// limit on the whole transfer; the answer must start within 120 s.
     pub fn artifact(&self, job_id: &str) -> Result<ArtifactStream, KovalError> {
         let req = self.stream_client.get(self.url(&format!("/build/{job_id}/binary")));
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(req.send());
-        });
-        let resp = rx
-            .recv_timeout(Duration::from_secs(120))
-            .map_err(|_| KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s")))?
-            .map_err(net_err)?;
+        let resp = send_within(req, Duration::from_secs(120), || {
+            KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s"))
+        })?;
         let resp = check(resp)?;
         let sha256 = resp.headers().get("x-sha256").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let length = resp.content_length();
