@@ -451,6 +451,9 @@ fn metadata_human(m: &Value, p: Painter) -> String {
     if let Some(applied) = sw["applied"].as_bool() {
         line("SWARog:", swarog_line(applied, sw["decision"].as_str()));
     }
+    // Files that can be run or unpacked and that the scan did not read
+    // (absent from an older server).
+    let unread = sw["unread"]["notable"].as_u64().unwrap_or(0);
     if let Some(scan) = sw["scan"].as_array().filter(|s| !s.is_empty()) {
         let outside: u64 = scan.iter().filter_map(|f| f["outside"].as_u64()).sum();
         let mut text = tr!("{count} file(s), {outside} instruction(s) outside the target CPU", count = scan.len(), outside);
@@ -463,7 +466,12 @@ fn metadata_human(m: &Value, p: Painter) -> String {
         if unchecked > 0 {
             text += &tr!(", {count} file(s) not fully checked", count = unchecked);
         }
+        if unread > 0 {
+            text += &tr!(", {count} other file(s) not read", count = unread);
+        }
         line(word!("Scan:"), text);
+    } else if unread > 0 {
+        line(word!("Scan:"), tr!("{count} returned file(s) not read", count = unread));
     }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
@@ -682,6 +690,20 @@ mod tests {
         assert!(metadata_human(&cut, Painter(false)).contains("1 file(s) not fully checked"));
         let table = json!({"swarog": {"scan": [{"outside": 0, "undecodable": 5, "undecodable_reached": 0}]}});
         assert!(!metadata_human(&table, Painter(false)).contains("not fully checked"));
+    }
+
+    #[test]
+    fn the_scan_line_counts_files_that_were_not_read() {
+        let shown = |m: Value| metadata_human(&m, Painter(false));
+        let m = json!({"swarog": {"scan": [{"outside": 0}], "unread": {"total": 9, "notable": 2}}});
+        assert!(shown(m).contains("1 file(s), 0 instruction(s) outside the target CPU, 2 other file(s) not read"));
+        let only = json!({"swarog": {"scan": [], "unread": {"total": 2, "notable": 2}}});
+        assert!(shown(only).contains("2 returned file(s) not read"));
+        // Headers and texts only, and the metadata of an older server.
+        for quiet in [json!({"total": 9, "notable": 0}), Value::Null] {
+            let m = json!({"swarog": {"scan": [{"outside": 0}], "unread": quiet}});
+            assert!(!shown(m).contains("not read"));
+        }
     }
 
     #[test]
