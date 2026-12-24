@@ -1299,6 +1299,8 @@ pub struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebuild_failed: Option<String>,
     pub warnings: Vec<String>,
+    /// Returned files the scan did not read.
+    pub unread: crate::unread::Unread,
     /// Why the scan looked at no instruction; goes to `build_metadata.isa_scan`.
     #[serde(skip)]
     pub not_checked: Option<String>,

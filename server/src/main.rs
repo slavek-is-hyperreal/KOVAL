@@ -25,6 +25,7 @@ pub mod ctarget;
 pub mod targets;
 pub mod pgo;
 pub mod leftout;
+pub mod unread;
 pub mod options;
 pub mod outputs;
 pub mod planning;

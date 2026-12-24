@@ -761,8 +761,9 @@ the three roles are fixed names in the code, and the panel has only screens writ
 
 Steps: (1) each language describes itself and the question "is it C?" goes (P1 below); (2) role mapping, finer
 permissions and a machine-readable description of the API; (3) one manifest for every plugin, with adding and removing;
-(4) APIs of plugins and the enforced list of servers; (5) functional descriptions, drawn by the panel and by `koval`;
-(6) the guide for authors with a working example. Documents that describe the architecture change with the code, not
+(4) APIs of plugins and the enforced list of servers; (5) the guide for authors with a working example; (6) after
+`v0.1.0`: screens drawn from the functional descriptions, in the panel and in `koval`. The descriptions themselves are
+part of the format from the first day. Documents that describe the architecture change with the code, not
 before it.
 
 ### Plugins: what is one and what is not

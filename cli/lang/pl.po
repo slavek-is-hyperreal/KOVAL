@@ -1277,8 +1277,16 @@ msgid ", {count} file(s) not fully checked"
 msgstr ", plików nie w pełni sprawdzonych: {count}"
 
 #: cli/src/render.rs
+msgid ", {count} other file(s) not read"
+msgstr ", innych plików nieprzeczytanych: {count}"
+
+#: cli/src/render.rs
 msgid "Scan:"
 msgstr "Kontrola:"
+
+#: cli/src/render.rs
+msgid "{count} returned file(s) not read"
+msgstr "zwróconych plików nieprzeczytanych: {count}"
 
 #: cli/src/render.rs
 msgid "Exception:"
@@ -1347,6 +1355,10 @@ msgstr "zatrzymywane"
 #: cli/src/words.rs
 msgid "cancelled"
 msgstr "anulowane"
+
+#: cli/src/words.rs
+msgid "{said}; some returned files were not checked"
+msgstr "{said}; części zwróconych plików nie sprawdzono"
 
 #: cli/src/words.rs
 msgid "not used, although the program has instructions the target processor does not know: {why}"

@@ -437,6 +437,13 @@ static libraries are not linked, so these bytes are only counted there, and
 whether they are code is not known; a returned program that links them is
 checked on its own.
 
+**Files nobody read.** The scan reads x86 programs and libraries. Every other
+file of the result is listed in `build_metadata.swarog.unread`
+([api.md](api.md)). Scripts, other executable files, programs for other machines
+or systems, archives and x86 files the scan could not read also get a warning and
+`isa_scan.status = "incomplete"`; headers, texts, pkg-config and CMake files are
+only listed. The job does not fail for this.
+
 One instruction outside the profile is accepted: `prefetchw` in 64-bit code. It
 is only a hint (sources: `swarog-doctor.md`). The job's warnings name the file
 and the count. It is accepted only for a target with SSSE3 (Core 2 or newer) or
