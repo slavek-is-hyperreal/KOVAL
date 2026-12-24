@@ -184,7 +184,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 |---|---|
 | Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Working on a clean Ubuntu 26.04: `deploy/test-two-machines.sh` runs it in a fresh virtual machine, and a second one with an older CPU then installs a program from that server (passed 2026-12-23). The guest images still have to be built by hand |
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (reproducible, checked in CI) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
+| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (CI checks that they belong to the probe source in the tree) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
 | C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |

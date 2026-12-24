@@ -29,7 +29,7 @@ To contribute effectively, your local development system must have:
 
 ## 3. Running the Test Suite
 
-Every pull request must pass our continuous integration suite. Before committing, verify all packages by running our isolated testing container:
+Every pull request must pass our continuous integration suite ([docs/ci.md](docs/ci.md); it runs `cargo` directly, not in a container). Before committing, you can verify all packages in our isolated testing container:
 
 ```bash
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit

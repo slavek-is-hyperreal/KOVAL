@@ -1,5 +1,7 @@
 # Panel (GUI) and CLI: UX design
 
+> Built since, in part: webhooks and API tokens in the panel, and `koval build` ([docs/panel.md](../docs/panel.md), [docs/cli.md](../docs/cli.md)).
+
 Design, 2026-12-22. Nothing here is implemented. It is a proposal until [roadmap.md](../docs/roadmap.md)
 takes it over. Guard comes first (see [koval-guard.md](koval-guard.md)); the other features are shorter.
 

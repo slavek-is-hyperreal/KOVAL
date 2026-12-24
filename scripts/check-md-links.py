@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check relative links and in-file anchors of tracked Markdown files.
+"""Check relative links of tracked Markdown files.
 
-Offline: http(s)/mailto links are ignored. Code fences and inline code are
+Offline: http(s)/mailto links and in-file anchors are ignored. Code fences and inline code are
 skipped. Exit status 1 when a relative target does not exist.
 """
 import os

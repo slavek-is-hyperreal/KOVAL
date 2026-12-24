@@ -287,4 +287,7 @@ and a small script that connects labels and errors with their fields for screen 
   time.
 - On a host that runs timing measurements, `deploy/keycloak/pause-watch.sh`
   freezes the container (`docker compose pause`) while the measurement lock
-  (`KOVAL_PAUSE_LOCK`) is held and unpauses it afterwards.
+  (`KOVAL_PAUSE_LOCK`) is held and unpauses it afterwards. It also needs
+  `KOVAL_DATA_DIR`; `KOVAL_PAUSE_FLAG` (optional file whose presence also means
+  "measuring") and `KOVAL_PAUSE_EVERY` (seconds between looks, default 30) are
+  optional.
