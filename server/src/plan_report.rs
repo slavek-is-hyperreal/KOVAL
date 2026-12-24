@@ -187,7 +187,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
     Ok(out.0)
 }
 
-fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanSwarog {
+fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str, scan_image: Option<bool>) -> PlanSwarog {
     let mut s = PlanSwarog { applied: "no".to_string(), isa_scan: "not_run".to_string(), mode: "off".to_string(), ..Default::default() };
     let Some(p) = swarog else {
         s.reason = "builds without the VM sandbox have no SWARog plugin and are not scanned".to_string();
@@ -211,7 +211,14 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanS
     } else if p.first_with_swarog {
         ("yes", "[swarog] enable = true".to_string())
     } else if p.policy.enable == Enable::Scan {
-        ("no", "enable = \"scan\": the binaries are only scanned".to_string())
+        // `auto` never rebuilds a PGO job.
+        let how = if job_type == "standard" { "[swarog] enable = \"auto\" in koval.toml or --swarog auto" } else { "[swarog] enable = true in koval.toml" };
+        let can = match scan_image {
+            Some(true) => format!("{how} switches SWARog on"),
+            Some(false) => "the build image has no SWARog".to_string(),
+            None => "whether the build image has SWARog could not be read".to_string(),
+        };
+        ("no", format!("enable = \"scan\": the binaries are only scanned; {can}"))
     } else if let Err(e) = p.can_apply() {
         ("no", format!("enable = \"auto\" cannot rebuild with SWARog here: {e}"))
     } else if job_type != "standard" {
@@ -328,7 +335,7 @@ pub fn describe(
         source_date_epoch: plan.source_date_epoch.clone(),
         flags: flags(job, plan, &raw_toml)?,
         cache_defines: plan.cache_defines,
-        swarog: swarog_section(plan.swarog.as_ref(), &job.job_type),
+        swarog: swarog_section(plan.swarog.as_ref(), &job.job_type, plan.scan_image),
         link_rules: plan.ext_link.as_ref().map(|x| x.policy.link.clone()).unwrap_or_default(),
         time_travel: plan.time_travel.as_ref().map(|t| PlanTimeTravel {
             run: t.run.clone(),
@@ -388,10 +395,20 @@ mod tests {
             ("not x86", with(Enable::Auto, &|p| { p.scan = false; p.unscannable = Some("not x86".into()); p.features = Vec::new() }), "standard", "no"),
         ];
         for (name, plan, job_type, want) in cases {
-            let s = swarog_section(Some(&plan), job_type);
+            let s = swarog_section(Some(&plan), job_type, None);
             assert_eq!(s.applied, want, "{name}: {}", s.reason);
             assert_eq!(s.isa_scan == "after_build", plan.scan, "{name}");
         }
-        assert_eq!(swarog_section(None, "standard").applied, "no");
+        assert_eq!(swarog_section(None, "standard", None).applied, "no");
+        let scan = with(Enable::Scan, &same);
+        for (image, job_type, said) in [
+            (Some(true), "standard", "--swarog auto switches SWARog on"),
+            (Some(true), "pgo_instrument", "[swarog] enable = true in koval.toml switches SWARog on"),
+            (Some(false), "standard", "the build image has no SWARog"),
+            (None, "standard", "could not be read"),
+        ] {
+            let s = swarog_section(Some(&scan), job_type, image);
+            assert!(s.reason.contains(said), "{}", s.reason);
+        }
     }
 }

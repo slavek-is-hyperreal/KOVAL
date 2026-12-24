@@ -505,7 +505,10 @@ fn metadata_human(m: &Value, p: Painter) -> String {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
         line(word!("Exception:"), tr!("{file} until {date}: {reason}", file = t("file"), date = t("until"), reason = t("reason")));
     }
-    warnings.extend(texts(&sw["warnings"]));
+    // The server's hint in the person's language; its English warning is then
+    // left out. A verdict this client does not know keeps the server's words.
+    let hint = swarog_hint(&sw["hint"]);
+    warnings.extend(texts(&sw["warnings"]).into_iter().filter(|w| hint.is_none() || !w.starts_with("SWARog hint: ")));
     let tt = &m["time_travel"];
     if let Some(verdict) = tt["verdict"].as_str() {
         line(word!("Time test:"), tr!("{verdict} (real time and {count} other instant(s))", verdict = verdict_word(verdict), count = count(&tt["instants"])));
@@ -520,7 +523,55 @@ fn metadata_human(m: &Value, p: Painter) -> String {
     for w in warnings {
         out.push_str(&format!("  {} {}\n", p.yellow(word!("warning:")), one_line(&w)));
     }
+    // One line each, so that the lines of koval.toml can be copied as they are.
+    for (indent, text) in hint.into_iter().flatten() {
+        out.push_str(&format!("{:indent$}{}\n", "", one_line(&text)));
+    }
     out
+}
+
+/// `build_metadata.swarog.hint` as `(indent, line)`: what SWARog can do for a
+/// Rust project that is only scanned, and how to switch it on.
+fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
+    let list = |k: &str| h[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>().join(", ");
+    let head = match h["verdict"].as_str()? {
+        "can_help" => tr!("SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked)."),
+        "may_help" => tr!("SWARog can be switched on for this project, but it may not remove all of these instructions."),
+        "cannot_help" => tr!("Switching SWARog on would not help here."),
+        _ => return None,
+    };
+    let mut lines = vec![(2, format!("SWARog: {head}"))];
+    for reason in h["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let text = match reason {
+            "no_swarog_in_image" => tr!("The server's Rust build image has no SWARog."),
+            "image_unreadable" => tr!("The server could not tell whether its Rust build image has SWARog."),
+            "no_replacement" => tr!("SWARog has no replacement for: {features}.", features = list("features_without_replacement")),
+            "unknown_features" => tr!("For some of the features it is not known whether SWARog replaces them."),
+            "opt_in" => tr!("Some need an opt-in that changes what the program does: {keys} (see docs/koval-toml.md).", keys = list("opt_ins")),
+            "precompiled_std" => tr!("Some are in the precompiled part of the standard library, which SWARog does not reach."),
+            "std_32_bit" => tr!("On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach."),
+            "not_all_listed" => tr!("There are more places than were examined, so where all of them come from is unknown."),
+            "not_fully_checked" => tr!("Part of the result could not be checked, and SWARog does not change that."),
+            "outside_rust_code" => tr!("Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them."),
+            "no_symbols" => tr!("Some are in code without function names, so where they come from is unknown."),
+            other => other.to_string(),
+        };
+        lines.push((4, text));
+    }
+    if let Some(toml) = h["koval_toml"].as_str() {
+        lines.push((4, tr!("SWARog never reaches inline assembly, .S files or prebuilt objects.")));
+        lines.push((4, tr!("In koval.toml (change the [swarog] table if the project has one):")));
+        lines.extend(toml.lines().map(|l| (6, l.to_string())));
+        if let Some(option) = h["build_option"].as_str() {
+            lines.push((4, tr!("Or for one build: {command}", command = format!("koval build <project> {option}"))));
+        }
+        lines.push((4, if toml.contains("on_violation") {
+            tr!("What remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again.")
+        } else {
+            tr!("If instructions outside the target remain after that, the job fails (KV-B0002).")
+        }));
+    }
+    Some(lines)
 }
 
 /// Free-form documents (schema, explain) render as indented lines.
@@ -718,6 +769,24 @@ mod tests {
         assert!(metadata_human(&cut, Painter(false)).contains("1 file(s) not fully checked"));
         let table = json!({"swarog": {"scan": [{"outside": 0, "undecodable": 5, "undecodable_reached": 0}]}});
         assert!(!metadata_human(&table, Painter(false)).contains("not fully checked"));
+    }
+
+    #[test]
+    fn the_swarog_hint_is_shown_with_lines_that_can_be_copied() {
+        let server = "SWARog hint: SWARog can be switched on...\n[swarog]";
+        let m = |verdict: &str| json!({"swarog": {"warnings": ["x cannot execute", server], "hint": {
+            "verdict": verdict, "reasons": ["opt_in"], "features_without_replacement": [], "opt_ins": ["rtm-abort"],
+            "koval_toml": "[swarog]\nenable = \"auto\"\nallow = [\"rtm-abort\"]", "build_option": "--swarog auto --swarog-allow rtm-abort"}}});
+        let text = metadata_human(&m("can_help"), Painter(false));
+        assert!(text.contains("x cannot execute") && !text.contains("SWARog hint:"), "{text}");
+        assert!(text.contains("can be switched on") && text.contains("changes what the program does: rtm-abort"), "{text}");
+        assert!(text.contains("\n      [swarog]\n      enable = \"auto\"\n      allow = [\"rtm-abort\"]\n"), "{text}");
+        assert!(text.contains("koval build <project> --swarog auto --swarog-allow rtm-abort") && text.contains("KV-B0002"), "{text}");
+        let mut warn = m("may_help");
+        warn["swarog"]["hint"]["koval_toml"] = json!("[swarog]\nenable = true\non_violation = \"warn\"");
+        assert!(metadata_human(&warn, Painter(false)).contains("KV-B0003"));
+        // A verdict from a newer server: its own words.
+        assert!(metadata_human(&m("new"), Painter(false)).contains("SWARog hint:"));
     }
 
     #[test]

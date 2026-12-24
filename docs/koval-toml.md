@@ -513,6 +513,15 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   a warning. Many crates keep fast versions behind `is_x86_feature_detected!`,
   which are safe, but the scan cannot prove every such guard. A Rust project whose intrinsics
   are *not* behind such a check should set `enable = "auto"`.
+- **The hint of a Rust warning.** With that warning the job says whether SWARog
+  can help and how to switch it on: the lines for `koval.toml` and, where one
+  build can be asked for it, `koval build <project> --swarog auto`. It says so
+  when SWARog cannot help (no replacement for the features, only the
+  precompiled standard library, no SWARog in the server's Rust image) and when
+  it cannot tell (code that is not a Rust function, no function names, more
+  places than were examined). It switches nothing on. When something may
+  remain, it suggests `enable = true` with `on_violation = "warn"`: `"auto"`
+  would return the plain build or fail.
 - `"scan"` never rebuilds and never fails a job; `allow` and `on_violation` do
   not apply to it.
 - `"auto"` never changes a build whose binaries fit the target. For C/C++ the

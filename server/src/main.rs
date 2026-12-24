@@ -33,6 +33,7 @@ pub mod planning;
 pub mod plan_report;
 pub mod sandbox;
 pub mod swarog;
+pub mod swarog_hint;
 pub mod isaguard;
 pub mod submodules;
 pub mod source;

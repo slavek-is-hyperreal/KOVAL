@@ -128,6 +128,9 @@ pub struct Plan {
     pub is_c: bool,
     pub c_flags: crate::backend::c::CFlags,
     pub swarog: Option<crate::swarog::Plan>,
+    /// Under `enable = "scan"`, whether the build image has SWARog (`None`: it
+    /// could not be read). The plugin is not part of such a plan.
+    pub scan_image: Option<bool>,
     pub ext_link: Option<crate::extlink::Plan>,
     pub cmake_args: Vec<String>,
     /// Effective `configure` and `make` arguments (C/C++ only).
@@ -367,6 +370,11 @@ pub fn plan(
     });
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
+    let scan_image = swarog
+        .as_ref()
+        .filter(|p| p.policy.enable == crate::swarog::Enable::Scan)
+        .and_then(|_| crate::swarog::plugin_identity(&vm_cfg.rootfs).ok())
+        .map(|p| p.is_some());
     Ok(Plan {
         target: job.target.clone(),
         resolved_sha,
@@ -383,6 +391,7 @@ pub fn plan(
         is_c,
         c_flags,
         swarog,
+        scan_image,
         ext_link,
         cmake_args,
         arguments,

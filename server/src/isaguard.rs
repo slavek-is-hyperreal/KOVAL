@@ -59,6 +59,8 @@ pub struct Site {
     pub state: String,
     pub code: String,
     pub text: String,
+    #[serde(default)]
+    pub origin: crate::swarog_hint::Origin,
 }
 
 /// The answer of the analysis of one file.
@@ -127,6 +129,7 @@ pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
             *p.mnemonics.entry(g.mnemonic.clone()).or_insert(0) += g.count;
             sites.push(Site {
                 function: f.demangled.as_deref().map(clean),
+                origin: crate::swarog_hint::origin(f.name.as_deref()),
                 address: g.addresses.first().cloned().unwrap_or_default(),
                 mnemonic: g.mnemonic.clone(),
                 needs: g.features.clone(),
@@ -166,6 +169,7 @@ fn archive_proof(path: &Path, flags: &[String]) -> Result<Proof, String> {
             .take(LIST_MAX)
             .map(|v| Site {
                 function: v.function.as_deref().map(clean),
+                origin: v.origin,
                 address: v.address.clone(),
                 mnemonic: clean(&v.instruction),
                 needs: v.needs.clone(),
@@ -413,6 +417,8 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
                 function: s.function.clone(),
                 guard: Some(s.state.clone()),
                 reason: Some(format!("{}: {}", s.code, s.text)),
+                origin: s.origin,
+                count: s.count,
             })
             .collect();
         if out.outside > 0 {
