@@ -87,7 +87,7 @@ again. Details: [architecture.md](architecture.md#what-a-restart-does).
 The wizard runs these; you can too. First build the kernel and the images ([above](#guest-kernel-and-images)):
 the two scripts leave `build/rust-image/koval-rust-1.101.0-swarog-<commit12>-trixie.squashfs` and
 `build/c-image/koval-c-swarog-<commit12>-trixie.squashfs`, where `<commit12>` is the commit they were built from.
-In the block below put your file names in place of `<commit12>`, and leave `"$C_IMAGE"` out if you have no C/C++ image.
+In the block below put the path of your kernel; without a C/C++ image leave out the two mentions of `C_IMAGE`.
 
 ```bash
 cargo build --release --locked -p server -p koval-cli
@@ -95,8 +95,8 @@ sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_6
 
 # your three files: the kernel (its name must start with vmlinux) and the images, one of each
 KERNEL=/path/to/vmlinux-6.18.68-koval
-RUST_IMAGE=build/rust-image/koval-rust-1.101.0-swarog-<commit12>-trixie.squashfs
-C_IMAGE=build/c-image/koval-c-swarog-<commit12>-trixie.squashfs
+RUST_IMAGE=$(ls -t build/rust-image/koval-rust-*.squashfs | head -n 1)   # the newest one
+C_IMAGE=$(ls -t build/c-image/koval-c-*.squashfs | head -n 1)
 IMAGES=/usr/local/lib/koval/images              # where the server looks for them
 sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" "$RUST_IMAGE" "$C_IMAGE"
 sudo deploy/firecracker/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$IMAGES/$(basename "$RUST_IMAGE")"
