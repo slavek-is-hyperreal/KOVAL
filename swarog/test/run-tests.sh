@@ -90,6 +90,8 @@ new_symbols() {
 group_equiv() {
   local gname=$1 src=$2 FE=$3 oracle=$4; shift 4
   local RUNGS=("$@")
+  # WORK is kept between runs: nothing an earlier run left may be taken for a result of this one
+  rm -f "$gname.oracle" "$gname".*.out "$gname".*.o "$gname".*.bin
   # Evidence for the support matrix (tools/automagicon/matrix.py): the rungs of this test and,
   # per rung that ran, its result and what the pass did with every intrinsic of the program.
   # It names the plugin and the source it was made with, so old evidence is never taken.
@@ -109,6 +111,7 @@ group_equiv() {
   if [ "$oracle" = native ]; then ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err" # this CPU has it
   else sde "$oracle" ./"$gname.oracle" > "$gname.oracle.out" 2> "$gname.oracle.err"; fi || { bad "equiv/$gname oracle run"; return; }
   wc -l < "$gname.oracle.out"
+  [ -s "$gname.oracle.out" ] && [ ${#RUNGS[@]} -gt 0 ] || { bad "equiv/$gname: nothing to compare (empty oracle output or no rung)"; return; }
   # the front end must leave intrinsic calls for the pass: a newer clang that folds
   # them (constant operands) or turns them into generic IR would make the group
   # test LLVM instead of SWARog without failing
@@ -116,6 +119,7 @@ group_equiv() {
   [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
     bad "equiv/$gname: no llvm.x86.* (or llvm.fma) call left after the front end (folded or generic)"
   local rungs_used=() name cpu flags mode
+  local -A STATUS=() # exit status per rung that was built and run
   for R in "${RUNGS[@]}"; do
     IFS='|' read -r name cpu flags mode <<<"$R"
     local n="$gname.$name"; rungs_used+=("$n")
@@ -132,17 +136,18 @@ group_equiv() {
          ! $CLANG -m32 -c "$HERE/start32.s" -o start32.o 2>> "$n.err" ||
          ! ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 "$n.o" start32.o \
               /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o "$n.bin" 2>> "$n.err"; then
-        echo "$n: BUILD FAIL"; head -5 "$n.err"; continue
+        bad "equiv/$n build"; head -5 "$n.err"; continue
       fi
     elif ! env "${ENVX[@]}" SWAROG_TARGET_CPU=$cpu $CLANG $flags $FE -fpass-plugin="$PLUGIN" -c "$src" -o "$n.o" 2> "$n.err" ||
          ! $CLANG "$n.o" -o "$n.bin" -lm 2>> "$n.err"; then
-      echo "$n: COMPILE FAIL"; head -5 "$n.err"; continue
+      bad "equiv/$n build"; head -5 "$n.err"; continue
     fi
     new_symbols "equiv/$n" "$n.o" "$src" "$flags $FE"
     if [ "$mode" = native ]; then ./"$n.bin" > "$n.out" 2> "$n.rerr"
     elif [[ "$flags" == *-m32* ]]; then sde32 "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"
     else sde "$mode" ./"$n.bin" > "$n.out" 2> "$n.rerr"; fi
-    echo "$n: exit=$? lines=$(wc -l < "$n.out")"
+    STATUS[$n]=$?
+    echo "$n: exit=${STATUS[$n]} lines=$(wc -l < "$n.out")"
     # every lowered binary must contain nothing outside the rung's CPU (XED)
     SCAN_CHECKS=$((${SCAN_CHECKS:-0}+1))
     if ! "$SCAN" bin "$n.bin" --cpu "$cpu" > "$n.scan" 2>&1; then
@@ -165,21 +170,30 @@ group_equiv() {
   done
   echo
   printf '%-26s' test; for n in "${rungs_used[@]}"; do printf ' %-12s' "${n#$gname.}"; done; echo
-  local t h got c=0 f=0
-  while read -r t h; do
-    printf '%-26s' "$t"
+  local line c=0 f=0
+  local -A DIFF=() # rungs for which the table already shows a failure
+  # the table says which lines of the oracle a rung lacks; the verdict below compares everything
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%-26s' "${line%% *}"
     for n in "${rungs_used[@]}"; do
-      if [ ! -s "$n.out" ]; then printf ' %-12s' "-"; f=$((f+1)); c=$((c+1)); continue; fi
       c=$((c+1))
-      got=$(grep "^$t " "$n.out" | cut -d' ' -f2)
-      if [ "$got" = "$h" ]; then printf ' %-12s' PASS; else printf ' %-12s' FAIL; f=$((f+1)); fi
+      if [ -s "$n.out" ] && grep -q -x -F -- "$line" "$n.out"; then printf ' %-12s' PASS
+      else
+        if [ -s "$n.out" ]; then printf ' %-12s' FAIL; else printf ' %-12s' "-"; fi
+        f=$((f+1)); DIFF[$n]=1
+      fi
     done; echo
   done < "$gname.oracle.out"
   echo "equiv/$gname checks: $c, failures: $f"
   for n in "${rungs_used[@]}"; do
-    # passed: the output has exactly the lines of the oracle
+    # passed: built, exit status 0 as the oracle, and exactly the output of the oracle
     name=${n#"$gname."}
-    printf 'result\t%s\t%s\n' "$name" "$(cmp -s "$gname.oracle.out" "$n.out" && echo pass || echo fail)" >> "$EV"
+    local verdict=fail
+    if [ "${STATUS[$n]:-}" = 0 ] && cmp -s "$gname.oracle.out" "$n.out"; then verdict=pass
+    elif [ -n "${STATUS[$n]:-}" ] && [ -z "${DIFF[$n]:-}" ]; then
+      bad "equiv/$n differs" "exit status ${STATUS[$n]}, or output the oracle does not have"
+    fi
+    printf 'result\t%s\t%s\n' "$name" "$verdict" >> "$EV"
     cat "$n.rep"/*.json 2> /dev/null | grep -o '"intrinsic":"[^"]*","action":"[^"]*"' | sort -u |
       sed "s/^\"intrinsic\":\"\(.*\)\",\"action\":\"\(.*\)\"\$/call\t$name\t\1\t\2/" >> "$EV"
   done

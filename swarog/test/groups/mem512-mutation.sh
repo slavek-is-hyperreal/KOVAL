@@ -55,3 +55,6 @@ m5_mutate 188 fmarc "-DFMA_ASM_ORACLE" haswell "hardware fma: embedded rounding 
 m5_mutate 189 fmarc "-DFMA_ASM_ORACLE" haswell "hardware fma: MXCSR not restored" "fmadd_ps_9"
 # the int64 conversions by name share their code with float512: its mutation 131 (rounding nearest)
 opt=f512 m5_mutate 131 cvt64 "-DCVT_ASM_ORACLE" core2 "int64 to float ignores MXCSR.RC" "s2d-rd u4d-ru s4f-rz"
+# constant operands have no mutation in the pass: deliberate errors from outside, through run-tests.sh
+echo "== deliberate errors for mem512/const and the comparison loop of run-tests.sh"
+WORK=$WORK/selftest "$HERE/run-tests-selftest.sh" || fail=1

@@ -71,4 +71,6 @@ a compiler may pick another form for an intrinsic). Rungs: core2, x86-64, ivybri
 | f512 131 (cvt64) | int64 to float rounds to nearest whatever MXCSR says |
 
 `mem512_const.c` repeats the operations with constant operands and compares with the same ones on values read
-at run time.
+at run time. The pass has no mutation for it: `test/run-tests-selftest.sh` (part of the mutation run, needs the
+SDE) makes one constant wrong on the haswell rungs, and also breaks a build, adds an output line, changes the
+exit status and empties the oracle output; `run-tests.sh` must report each.
