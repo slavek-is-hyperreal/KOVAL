@@ -40,7 +40,7 @@
   <tr><td>Mutation tests</td><td>Deliberately broken replacements must make the tests fail, so the tests can see a wrong result.</td></tr>
   <tr><td>Constant time</td><td>Replacements for instructions used in cryptography (AES, PCLMULQDQ, SHA, byte shuffles) by default have no branches and no addresses that depend on the data.</td></tr>
   <tr><td>Real hardware</td><td>The same programs on old physical CPUs that lack the instructions.</td></tr>
-  <tr><td>Scan of the result</td><td>The finished binary is scanned: if it finds instructions your CPU cannot run, the build fails by default.</td></tr>
+  <tr><td>Scan of the result</td><td>The finished binary is scanned: if it finds instructions your CPU cannot run, a C or C++ build fails by default and a Rust build gets a warning.</td></tr>
   <tr><td>Signed provenance</td><td>On a server with signing keys, each build is signed with post-quantum signatures (ML-DSA-87 and SLH-DSA) and recorded in an append-only log. <code>koval verify</code> checks it.</td></tr>
 </table>
 
@@ -48,7 +48,7 @@
 <ul>
   <li>Rust, C and C++ (CMake, autotools, Makefile), cross targets from x86-64 to ARMv6 and WebAssembly, PGO.</li>
   <li>Each build in its own Firecracker microVM: no network, its own user, cgroup limits.</li>
-  <li>Time-travel test: your program runs with the clock set to 2038 and 2106, so a Y2038 bug shows up now.</li>
+  <li>Time-travel test: your program runs with the clock set to 2038, or to another time you choose, so a Y2038 bug shows up now.</li>
   <li><code>swarog doctor</code>: which instructions of a binary your CPU cannot run, and where.</li>
   <li>A command line for people and for agents, and one panel built on OxiUI, in a terminal and in a browser.</li>
 </ul>

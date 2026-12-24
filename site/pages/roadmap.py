@@ -12,7 +12,7 @@ import os
 import re
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-DATE = ("23 December 2026", "23 grudnia 2026", "2026-12-23")
+DATE = ("24 December 2026", "24 grudnia 2026", "2026-12-24")
 S={'en':{'done':'done','now':'in progress','next':'next','later':'later'},'pl':{'done':'gotowe','now':'w toku','next':'następne','later':'później'}}
 # (state, title, text, items); an item is ([state,] English title, Polish title, English text, Polish text)
 G=[
@@ -36,7 +36,7 @@ G=[
  ]),
 ('next',('Panel and command line','Panel i wiersz poleceń'),('A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.','Zasada od teraz: nowa funkcja jest skończona dopiero wtedy, gdy jest w trzech miejscach: w panelu, w wierszu poleceń dla ludzi i w wierszu poleceń dla agentów i skryptów (<code>--json</code>). Każdą zaczyna pytanie, kto jej potrzebuje i co zrobi dalej.'),[
  ('next','Guard in the panel and the command line','Guard w panelu i w wierszu poleceń','Findings, exceptions with an end date, and alerts, together with G1 and G2.','Znalezione podatności, wyjątki z datą końca i alarmy, razem z G1 i G2.'),
- ('next','Start a build','Zlecanie budowania','From the panel and with one command, with a dry run first.','Z panelu i jednym poleceniem, najpierw jako próba na sucho.'),
+ ('next','Start a build','Zlecanie budowania','From the panel, with a dry run first. The command line can do it already: <code>koval build</code>.','Z panelu, najpierw jako próba na sucho. Wiersz poleceń już to potrafi: <code>koval build</code>.'),
  ('later','Results and signatures','Wyniki i podpisy','Files of a build, its signatures, and what SWARog replaced.','Pliki z buildu, jego podpisy i to, co zamienił SWARog.'),
  ]),
 ('now',('SWARog Runtime and assembly','SWARog Runtime i asembler'),('A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.','Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.'),[

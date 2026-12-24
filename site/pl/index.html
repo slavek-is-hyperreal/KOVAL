@@ -40,7 +40,7 @@
   <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
   <tr><td>Stały czas</td><td>Zamiany instrukcji używanych w kryptografii (AES, PCLMULQDQ, SHA, tasowanie bajtów) domyślnie nie mają skoków ani adresów zależnych od danych.</td></tr>
   <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>
-  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: jeśli są w nim instrukcje, których procesor nie wykona, build domyślnie kończy się błędem.</td></tr>
+  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: jeśli są w nim instrukcje, których procesor nie wykona, build w C i C++ domyślnie kończy się błędem, a w Ruście ostrzeżeniem.</td></tr>
   <tr><td>Podpisane pochodzenie</td><td>Na serwerze z kluczami do podpisu każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
 </table>
 
@@ -48,7 +48,7 @@
 <ul>
   <li>Rust, C i C++ (CMake, autotools, Makefile), kompilacja na inne procesory od x86-64 po ARMv6 i WebAssembly, PGO.</li>
   <li>Każdy build w osobnej mikromaszynie Firecracker: bez sieci, z własnym użytkownikiem i limitami.</li>
-  <li>Test podróży w czasie: program działa z zegarem ustawionym na 2038 i 2106, więc błąd roku 2038 widać już dziś.</li>
+  <li>Test podróży w czasie: program działa z zegarem ustawionym na rok 2038 albo inny, który wybierzesz, więc błąd roku 2038 widać już dziś.</li>
   <li><code>swarog doctor</code>: których instrukcji programu Twój procesor nie wykona i gdzie są.</li>
   <li>Wiersz poleceń dla ludzi i dla agentów oraz jeden panel na OxiUI, w terminalu i w przeglądarce.</li>
 </ul>

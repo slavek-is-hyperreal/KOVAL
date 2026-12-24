@@ -20,7 +20,7 @@ import x86map  # noqa: E402
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "swarog", "matrix", "x86")
-DATE = ("23 December 2026", "23 grudnia 2026")
+DATE = ("24 December 2026", "24 grudnia 2026")
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 
 # mark -> (class, English, Polish)
@@ -34,7 +34,7 @@ LANG = [  # row, Rust, C, C++; a cell is (mark, English, Polish) or a mark
     (("Build system", "System budowania"), ("yes", "Cargo", "Cargo"),
      *[("part", "CMake, autotools, Makefile; no Meson yet", "CMake, autotools, Makefile; jeszcze bez Mesona")] * 2),
     (("Dependencies", "Zależności"), ("part", "crates.io, with a Cargo.lock", "crates.io, z plikiem Cargo.lock"),
-     *[("part", "must be in the source tree or be git submodules named in koval.toml", "muszą być w źródłach albo w submodułach git wpisanych w koval.toml")] * 2),
+     *[("part", "must be in the source tree or be git submodules asked for in koval.toml or the request", "muszą być w źródłach albo w submodułach git włączonych w koval.toml lub w zleceniu")] * 2),
     (("Programs as a result", "Programy jako wynik"), "yes", "yes", "yes"),
     (("Libraries as a result", "Biblioteki jako wynik"), "no", "yes", "yes"),
     (("Builds for x86-64", "Budowanie na x86-64"), "yes", "yes", "yes"),
