@@ -1281,6 +1281,82 @@ msgid "glibc {v} or newer"
 msgstr "glibc {v} albo nowszego"
 
 #: cli/src/render.rs
+msgid "SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked)."
+msgstr "Dla tego projektu można włączyć SWARoga, który zastąpi te instrukcje (domyślnie projekt w Ruście jest tylko sprawdzany)."
+
+#: cli/src/render.rs
+msgid "SWARog can be switched on for this project, but it may not remove all of these instructions."
+msgstr "Dla tego projektu można włączyć SWARoga, ale może on nie usunąć wszystkich tych instrukcji."
+
+#: cli/src/render.rs
+msgid "Switching SWARog on would not help here."
+msgstr "Włączenie SWARoga tu nie pomoże."
+
+#: cli/src/render.rs
+msgid "The server's Rust build image has no SWARog."
+msgstr "Obraz budowania dla Rusta na tym serwerze nie ma SWARoga."
+
+#: cli/src/render.rs
+msgid "The server could not tell whether its Rust build image has SWARog."
+msgstr "Serwer nie potrafił ustalić, czy jego obraz budowania dla Rusta ma SWARoga."
+
+#: cli/src/render.rs
+msgid "SWARog has no replacement for: {features}."
+msgstr "SWARog nie ma zamiennika dla: {features}."
+
+#: cli/src/render.rs
+msgid "For some of the features it is not known whether SWARog replaces them."
+msgstr "Dla części rozszerzeń procesora nie wiadomo, czy SWARog je zastępuje."
+
+#: cli/src/render.rs
+msgid "Some need an opt-in that changes what the program does: {keys} (see docs/koval-toml.md)."
+msgstr "Część wymaga zgody, która zmienia działanie programu: {keys} (patrz docs/koval-toml.md)."
+
+#: cli/src/render.rs
+msgid "Some are in the precompiled part of the standard library, which SWARog does not reach."
+msgstr "Część leży w skompilowanej wcześniej części biblioteki standardowej, do której SWARog nie sięga."
+
+#: cli/src/render.rs
+msgid "On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach."
+msgstr "Dla procesora bez CMOV lub SSE2 takie instrukcje może mieć także skompilowana wcześniej biblioteka standardowa, do której SWARog nie sięga."
+
+#: cli/src/render.rs
+msgid "There are more places than were examined, so where all of them come from is unknown."
+msgstr "Miejsc jest więcej, niż zbadano, więc nie wiadomo, skąd pochodzą wszystkie."
+
+#: cli/src/render.rs
+msgid "Part of the result could not be checked, and SWARog does not change that."
+msgstr "Części wyniku nie udało się sprawdzić i SWARog tego nie zmieni."
+
+#: cli/src/render.rs
+msgid "Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them."
+msgstr "Część nie leży w funkcjach Rusta (C lub asembler budowany z projektem albo funkcja #[no_mangle]): SWARog może do nich nie sięgnąć."
+
+#: cli/src/render.rs
+msgid "Some are in code without function names, so where they come from is unknown."
+msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
+
+#: cli/src/render.rs
+msgid "SWARog never reaches inline assembly, .S files or prebuilt objects."
+msgstr "SWARog nigdy nie sięga do wstawek asemblerowych, plików .S ani gotowych plików obiektowych."
+
+#: cli/src/render.rs
+msgid "In koval.toml (change the [swarog] table if the project has one):"
+msgstr "W koval.toml (jeśli projekt ma już tabelę [swarog], zmień ją):"
+
+#: cli/src/render.rs
+msgid "Or for one build: {command}"
+msgstr "Albo dla jednego budowania: {command}"
+
+#: cli/src/render.rs
+msgid "What remains outside the target stays a warning."
+msgstr "To, co zostanie poza możliwościami procesora, pozostanie ostrzeżeniem."
+
+#: cli/src/render.rs
+msgid "If instructions outside the target remain after that, the job fails (KV-B0002)."
+msgstr "Jeśli mimo to zostaną instrukcje poza możliwościami procesora, zadanie się nie powiedzie (KV-B0002)."
+
+#: cli/src/render.rs
 msgid "Exit code"
 msgstr "Kod wyjścia"
 
