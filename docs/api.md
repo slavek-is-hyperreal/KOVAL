@@ -15,7 +15,7 @@ Every request except the ones marked "public" below requires an `Authorization` 
 Authorization: Bearer <token>
 ```
 
-- A missing, invalid, expired or revoked token gets `401`.
+- A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, an invalid API token gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid Keycloak token without enough role gets `403` with the code `KV-A0003` in the body. Legacy API tokens are not role-scoped: they can use every route except the administrator routes, which need the admin flag.
 - A request body that is not valid JSON for the endpoint gets `422`.
 - Request bodies are limited to 50 MiB.
@@ -45,6 +45,8 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
 - **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
 - `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
+- **Failed sign-ins** with an API token are also limited per client address: after 20 within 60 seconds, further ones get the same `429` with `Retry-After`. A valid token is not refused because of failures of others at its address. The address is that of the connection (an IPv6 one counts by its /64); forwarded headers are not read, so everybody behind one reverse proxy shares one count of failures.
+- The first use of an API token made by a server version older than 17 December 2026 may get `429`; try again.
 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:

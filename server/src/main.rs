@@ -17,6 +17,7 @@ pub mod hwdefaults;
 pub mod queue;
 pub mod recovery;
 pub mod routes;
+mod signin;
 pub mod webhook;
 pub mod worker;
 pub mod cache;
@@ -246,6 +247,7 @@ async fn main() {
     let auth = auth::AuthSettings {
         mode: auth_mode,
         oidc: oidc_cfg.map(|c| Arc::new(oidc::OidcVerifier::new(c))),
+        signin: Default::default(),
     };
     // Bind the port now: a clash ends the start before any job is touched.
     // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
@@ -295,7 +297,7 @@ async fn main() {
         plans: Default::default(),
     };
 
-    let app = Router::new()
+    let routes = Router::new()
         .route("/build", post(routes::build::build_handler))
         .route("/plan", post(routes::plan::plan_handler))
         .route("/build/:id/status", get(routes::status::status_handler))
@@ -319,14 +321,16 @@ async fn main() {
         .route("/probe/static/:arch", get(routes::install::static_probe_handler))
         .route("/forge/install", post(routes::install::forge_install_handler))
         .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
-        .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler))
+        .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler));
+    let app = signin::guard(routes, &state)
         .fallback(apierr::not_found_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .with_state(state);
 
     println!("Koval API listening on http://{}...", addr);
-    axum::serve(listener, app).await.expect("Axum engine runtime failure");
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .await.expect("Axum engine runtime failure");
 }
 
 #[cfg(test)]
@@ -343,8 +347,7 @@ mod tests {
         let conn = db::init_db(":memory:").unwrap();
         
         // Setup a test token
-        let token_hash = auth::hash_token("test_bearer").unwrap();
-        db::insert_token(&conn, &token_hash, "Test Client", &crate::clock::now_stored()).unwrap();
+        auth::store_token(&conn, "test_bearer", "Test Client", &crate::clock::now_stored(), false).unwrap();
 
         let shared_conn = Arc::new(Mutex::new(conn));
         let (queue, rx) = JobQueue::new(5);
@@ -1621,8 +1624,7 @@ mod tests {
     #[tokio::test]
     async fn token_equal_to_old_literal_is_not_admin() {
         let conn = db::init_db(":memory:").unwrap();
-        let h = auth::hash_token("koval_tkn_default_admin").unwrap();
-        db::insert_token(&conn, &h, "Plain", &crate::clock::now_stored()).unwrap();
+        auth::store_token(&conn, "koval_tkn_default_admin", "Plain", &crate::clock::now_stored(), false).unwrap();
         let app = tokens_test_app(conn);
         let req = Request::builder()
             .method("GET")
@@ -1696,9 +1698,9 @@ mod tests {
     async fn status_and_binary_denied_for_other_token() {
         let conn = db::init_db(":memory:").unwrap();
         let ts = crate::clock::now_stored();
-        let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
-        db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
-        db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+        let owner = auth::store_token(&conn, "owner_bearer", "Owner", &ts, false).unwrap();
+        auth::store_token(&conn, "other_bearer", "Other", &ts, false).unwrap();
+        auth::store_token(&conn, "admin_bearer", "Admin", &ts, true).unwrap();
         let hw = schema::HardwareProfile { ..Default::default() };
         db::insert_job(&conn, "job-own-1", owner, "https://example.com/r", "main", &hw, &ts, "standard", None).unwrap();
         let artifact = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
@@ -1737,9 +1739,9 @@ mod tests {
         const JOB: &str = "5361e122-9288-48fb-882c-a99b9aff6e5b";
         let conn = db::init_db(":memory:").unwrap();
         let ts = crate::clock::now_stored();
-        let owner = db::insert_token(&conn, &auth::hash_token("owner_bearer").unwrap(), "Owner", &ts).unwrap();
-        db::insert_token(&conn, &auth::hash_token("other_bearer").unwrap(), "Other", &ts).unwrap();
-        db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+        let owner = auth::store_token(&conn, "owner_bearer", "Owner", &ts, false).unwrap();
+        auth::store_token(&conn, "other_bearer", "Other", &ts, false).unwrap();
+        auth::store_token(&conn, "admin_bearer", "Admin", &ts, true).unwrap();
         db::insert_job(&conn, JOB, owner, "https://example.com/r", "main", &schema::HardwareProfile::default(), &ts, "standard", None).unwrap();
         let dir = std::env::temp_dir().join(format!("koval-prov-route-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
