@@ -730,6 +730,17 @@ pub struct ScanResult {
     /// Addresses of the first of them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub undecodable_reached_at: Vec<String>,
+    /// The walk gave up (`swarog_doctor::code::WALK_MAX`): not fully checked,
+    /// and `undecodable_reached` may lack places.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub walk_cut: bool,
+}
+
+impl ScanResult {
+    /// Whether what the file needs is not known in full.
+    pub fn not_fully_checked(&self) -> bool {
+        self.undecodable_reached > 0 || self.walk_cut
+    }
 }
 
 /// An ELF header that names an x86 machine, whatever else it says.
@@ -838,6 +849,8 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
     }
     if !view.relocatable {
         let reached = code::reached_unknown(&e, bytes, &view.ranges, &functions, &invalid);
+        r.walk_cut |= reached.cut;
+        let reached = reached.at;
         r.undecodable_reached += (reached.len() + invalid_dropped) as u64;
         // The sweep does not count what a branch into an instruction reaches.
         r.undecodable = r.undecodable.max(r.undecodable_reached);
@@ -1083,13 +1096,21 @@ pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec
     w
 }
 
-/// One sentence per file whose control flow reaches bytes that do not decode:
-/// it was not fully checked. Proofs and exceptions do not clear this.
+/// One sentence per file that was not fully checked: its control flow reaches
+/// bytes that do not decode, or could not be followed to the end. Proofs and
+/// exceptions do not clear this.
 pub fn not_fully_checked(scans: &[ScanResult]) -> Vec<String> {
     scans
         .iter()
-        .filter(|r| r.undecodable_reached > 0)
+        .filter(|r| r.not_fully_checked())
         .map(|r| {
+            if r.undecodable_reached == 0 {
+                return format!(
+                    "{}: not fully checked: too many branches to follow all of them, so it is not known whether the code \
+                     runs into bytes that cannot be decoded",
+                    r.file
+                );
+            }
             let at = if r.undecodable_reached_at.is_empty() { String::new() } else { format!(": {}", r.undecodable_reached_at.join(", ")) };
             format!(
                 "{}: not fully checked: the code runs into bytes that cannot be decoded ({}{at}): newer instructions than the \
@@ -1586,6 +1607,16 @@ mod tests {
         let r = scan_file(&elf_with_function(&[RET, &[0x06; 64]].concat(), 1));
         assert!(r.undecodable > SCAN_UNDECODABLE_MAX as u64, "{r:?}");
         assert_eq!(r.undecodable_reached, 0, "{r:?}");
+    }
+
+    #[test]
+    fn a_file_with_more_branches_than_the_walk_keeps_is_not_fully_checked() {
+        // `je +0` leaves one more target waiting each time; the limit is 1 << 20.
+        let mut code = [0x74, 0x00].repeat((1 << 20) + 10);
+        code.extend_from_slice(RET);
+        let r = scan_file(&elf_with_function(&code, 0));
+        let said = not_fully_checked(std::slice::from_ref(&r));
+        assert!(said.len() == 1 && said[0].contains("too many branches"), "{said:?}");
     }
 
     #[test]

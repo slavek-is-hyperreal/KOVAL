@@ -114,6 +114,9 @@ function counts as reached.
 - Not reached: data or padding as far as this shows. `files[].undecodable`
   counts them, the text output has a note, exit code unchanged.
 
+The walk keeps at most 1048576 branch targets waiting, far more than a real
+program needs. A file that exceeds this is not fully analysed, whatever it holds.
+
 An object file (`.o`) is not linked and has nothing to walk from: any such
 bytes in it make it not fully analysed.
 

@@ -450,8 +450,8 @@ fn metadata_json(
     let mut doc = serde_json::json!({ "schema": 1 });
     if let Some(m) = m {
         doc["swarog"] = serde_json::json!(m);
-        if m.scan.iter().any(|r| r.undecodable_reached > 0) {
-            let reason = "some returned code could not be decoded (see swarog.warnings)";
+        if m.scan.iter().any(|r| r.not_fully_checked()) {
+            let reason = "some returned code was not fully checked (see swarog.warnings)";
             doc["isa_scan"] = serde_json::json!({ "status": "incomplete", "reason": reason });
         }
     }
