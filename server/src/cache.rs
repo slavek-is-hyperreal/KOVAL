@@ -3,9 +3,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Bump when the set or meaning of key fields changes, so that old cache
-/// entries can never be confused with new ones.
-const CACHE_KEY_VERSION: u32 = 5;
+/// Bump when the set or meaning of key fields changes. (Another server build
+/// already has other keys: see `buildid`.)
+const CACHE_KEY_VERSION: u32 = 6;
 
 /// The inputs of a build artifact that the cache key covers.
 ///
@@ -47,9 +47,7 @@ pub struct CacheKeyInput<'a> {
     pub submodules: &'a str,
     /// `[time_travel]` test of the job (argv, instants, failure policy,
     /// timeout; see `timetravel::Policy::cache_string`); empty without one.
-    /// Left out of the encoding when empty, so the keys of jobs without a
-    /// time-travel test are the same as before the field existed and their
-    /// cache entries stay valid (no `CACHE_KEY_VERSION` bump).
+    /// Left out of the encoding when empty.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub time_travel: &'a str,    /// SWARog Ext link rules of the job (rule ids, the hashes of their files,
     /// the policy; see `extlink::Plan::cache_string`); empty without rules.
@@ -57,7 +55,8 @@ pub struct CacheKeyInput<'a> {
     #[serde(skip_serializing_if = "str::is_empty")]
     pub swarog_ext: &'a str,
     /// Effective `configure` and `make` arguments and the request's list of
-    /// binaries, as JSON; left out when empty, like `time_travel`.
+    /// binaries, as JSON, and `;cargo-package=2` for a cargo job that names a
+    /// package; left out when empty, like `time_travel`.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub options: &'a str,
 }
@@ -65,6 +64,8 @@ pub struct CacheKeyInput<'a> {
 #[derive(Serialize)]
 struct Versioned<'a> {
     v: u32,
+    /// Who builds (`buildid::identity`).
+    server: &'a str,
     #[serde(flatten)]
     input: &'a CacheKeyInput<'a>,
 }
@@ -96,13 +97,20 @@ pub fn normalize_hardware(profile: &HardwareProfile) -> HardwareProfile {
     p
 }
 
+/// The key of a test, with a fixed server identity. The server itself always
+/// names its own (`cache_key_for`).
+#[cfg(test)]
+pub fn compute_cache_key(input: &CacheKeyInput<'_>) -> String {
+    cache_key_for(crate::buildid::TEST_SERVER, input)
+}
+
 /// Computes the cache key as the SHA-256 of a canonical JSON encoding of the
 /// inputs. Struct fields serialize in declaration order and maps are sorted,
 /// so the encoding is deterministic and unambiguous.
-pub fn compute_cache_key(input: &CacheKeyInput<'_>) -> String {
+pub fn cache_key_for(builder: &str, input: &CacheKeyInput<'_>) -> String {
     let mut sorted = input.clone();
     sorted.features.sort_unstable();
-    let encoded = serde_json::to_vec(&Versioned { v: CACHE_KEY_VERSION, input: &sorted })
+    let encoded = serde_json::to_vec(&Versioned { v: CACHE_KEY_VERSION, server: builder, input: &sorted })
         .expect("cache key input is always serializable");
     let mut hasher = Sha256::new();
     hasher.update(&encoded);
@@ -144,16 +152,17 @@ mod tests {
         }
     }
 
-    /// Existing cache entries stay valid only while these do not change.
+    /// The encoding of the key, for a fixed server identity: it changes only on
+    /// purpose.
     #[test]
     fn keys_are_pinned() {
         let mut k = base(hw(&["avx2"], 0.0));
-        assert_eq!(compute_cache_key(&k), "4b7192eba003c543cb51d556eb1cdd90180a3b75e44a2931ba46f9d1fae75a0a");
+        assert_eq!(compute_cache_key(&k), "2e4450989b84d2146fe636a409804467b8aaabbd5f59d0590c5eb92d6fe26473");
         k.backend = "c";
         k.cmake_args = vec!["-DA=1"];
         k.time_travel = "t";
         k.swarog_ext = "x";
-        assert_eq!(compute_cache_key(&k), "ed39d6f607c9e03514f074bacc5549a6b281954dc41fd23e38e570a4bcfa61f2");
+        assert_eq!(compute_cache_key(&k), "14af61952f80c2569fe22dc5be77d1fd853b3b90f87c243c094b8261cd9b1bfb");
     }
 
     fn base<'a>(hardware: HardwareProfile) -> CacheKeyInput<'a> {
@@ -188,12 +197,11 @@ mod tests {
         assert_eq!(compute_cache_key(&a), compute_cache_key(&b));
     }
 
-    /// Golden value of the key for `base()`, captured before optional fields
-    /// were added. Optional fields that are empty must not change the key of
-    /// existing builds (their cache entries stay valid).
+    /// Golden value of the key for `base()`. Optional fields that are empty must
+    /// not change the key.
     #[test]
     fn test_cache_key_golden_for_jobs_without_optional_fields() {
-        assert_eq!(compute_cache_key(&base(hw(&["avx2"], 1.0))), "4b7192eba003c543cb51d556eb1cdd90180a3b75e44a2931ba46f9d1fae75a0a");
+        assert_eq!(compute_cache_key(&base(hw(&["avx2"], 1.0))), "2e4450989b84d2146fe636a409804467b8aaabbd5f59d0590c5eb92d6fe26473");
     }
 
     #[test]
@@ -237,6 +245,12 @@ mod tests {
             f(&mut i);
             assert_ne!(k, compute_cache_key(&i), "variant {} did not change the key", n);
         }
+    }
+
+    #[test]
+    fn test_cache_key_changes_with_the_server_build() {
+        let input = base(hw(&["avx2"], 1.0));
+        assert_ne!(cache_key_for("server=a", &input), cache_key_for("server=b", &input));
     }
 
     #[test]

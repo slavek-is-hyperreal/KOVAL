@@ -337,7 +337,7 @@ from the findings only the instructions **proven** (`evidence.kind` of
 
 With `enable = "scan"` a scan that fails is a warning in the job's metadata
 (`ISA scan failed: ...`), and no `scan` results are recorded: that build was
-not checked.
+not checked, and `build_metadata.isa_scan` says `not_run`.
 
 What was accepted is recorded per file in `build_metadata.swarog.guarded`
 (instructions per feature set and the features the tests prove), the rest in

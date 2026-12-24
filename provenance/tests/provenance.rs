@@ -390,3 +390,128 @@ fn measure_signing_time_and_bundle_size() {
         text.len()
     );
 }
+
+// ---- key states: active, retired, revoked ----
+
+/// The fixture's two signing keys as the JSON of a key list, built from text
+/// so that states and entries from a newer Koval can be written.
+fn key_json() -> [serde_json::Value; 2] {
+    let f = fixture();
+    [&f.ml, &f.slh].map(|k| serde_json::to_value(k.public_key("active", None)).unwrap())
+}
+
+fn verify_with(entries: &[serde_json::Value]) -> Report {
+    let list: KeyList = serde_json::from_value(serde_json::json!({ "keys": entries })).expect("the key list is readable");
+    let trusted = TrustedKeys::from_list(&list).0;
+    verify_bundle(&fixture().bundle, &digest::digest_reader(ARTIFACT).unwrap(), &trusted, &Policy::default())
+}
+
+fn with_status(mut k: serde_json::Value, status: &str) -> serde_json::Value {
+    k["status"] = status.into();
+    k
+}
+
+#[test]
+fn retired_keys_and_keys_without_a_status_still_verify() {
+    let [ml, slh] = key_json();
+    let r = verify_with(&[with_status(ml.clone(), "retired"), with_status(slh.clone(), "retired")]);
+    assert!(r.verified, "{:#?}", r.checks);
+    let shown = serde_json::to_value(&r.checks[0]).unwrap();
+    assert_eq!(shown["key_state"], "retired", "{shown}");
+    assert!(shown["detail"].as_str().unwrap().contains("retired"), "{shown}");
+    let (mut ml, mut slh) = (ml, slh);
+    for k in [&mut ml, &mut slh] {
+        k.as_object_mut().unwrap().remove("status");
+    }
+    let r = verify_with(&[ml, slh]);
+    assert!(r.verified, "{:#?}", r.checks);
+    assert_eq!(serde_json::to_value(&r.checks[0]).unwrap()["key_state"], "active");
+}
+
+/// One revoked key is enough, since both signatures are required; with both
+/// revoked it is still a refused signature, not a missing key list.
+#[test]
+fn a_revoked_key_is_refused() {
+    let [ml, slh] = key_json();
+    let r = verify_with(&[with_status(ml.clone(), "revoked"), slh.clone()]);
+    assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
+    assert!(r.failure().unwrap().1.detail.contains("revoked"));
+    let r = verify_with(&[ml.clone(), with_status(slh.clone(), "revoked")]);
+    assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.SLH-DSA-SHA2-256s");
+    let r = verify_with(&[with_status(ml, "revoked"), with_status(slh, "revoked")]);
+    assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
+}
+
+/// A revocation wins over every other entry of the same id, in either order,
+/// and needs nothing but the id.
+#[test]
+fn revocation_wins_over_another_entry_of_the_same_key() {
+    let [ml, slh] = key_json();
+    let bare = serde_json::json!({ "keyid": ml["keyid"], "status": "revoked" });
+    for entries in [
+        vec![ml.clone(), slh.clone(), bare.clone()],
+        vec![bare.clone(), ml.clone(), slh.clone()],
+        vec![with_status(ml.clone(), "revoked"), ml.clone(), slh.clone()],
+    ] {
+        assert_fails(&verify_with(&entries), FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
+    }
+}
+
+#[test]
+fn an_unknown_status_is_refused() {
+    let [ml, slh] = key_json();
+    for status in ["compromised", "Revoked", ""] {
+        let r = verify_with(&[with_status(ml.clone(), status), slh.clone()]);
+        assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
+    }
+}
+
+/// A later algorithm in the list does not make the list unreadable; a
+/// signature that needs such a key fails.
+#[test]
+fn an_unknown_algorithm_is_skipped_and_named() {
+    let [ml, slh] = key_json();
+    let later = serde_json::json!({ "keyid": "koval:lms:sha384:00", "alg": "LMS", "publicKey": "AAAA", "status": "active", "extra": 1 });
+    let r = verify_with(&[later.clone(), ml.clone(), slh.clone()]);
+    assert!(r.verified, "{:#?}", r.checks);
+    let shown = serde_json::to_value(&r).unwrap();
+    assert_eq!(shown["skipped_keys"][0]["keyid"], "koval:lms:sha384:00", "{shown}");
+    assert!(shown["skipped_keys"][0]["reason"].as_str().unwrap().contains("LMS"), "{shown}");
+    let mut other = ml;
+    other["alg"] = "LMS".into();
+    let r = verify_with(&[other, slh]);
+    assert_fails(&r, FailureKind::UntrustedKey, "statement.signature.ML-DSA-87");
+}
+
+/// A list from elsewhere can only restrict: it passes on revocations and
+/// statuses this version does not know, adds no key and lifts nothing.
+#[test]
+fn another_list_only_takes_trust_away() {
+    let [ml, slh] = key_json();
+    let list = |entries: Vec<serde_json::Value>| -> KeyList { serde_json::from_value(serde_json::json!({ "keys": entries })).unwrap() };
+    let merged = |pinned: &str, other: &str| {
+        let mut p = list(vec![with_status(ml.clone(), pinned), slh.clone()]);
+        p.take_revocations(&list(vec![with_status(ml.clone(), other), serde_json::json!({ "keyid": "koval:other", "status": "revoked" })]));
+        assert_eq!(p.keys.len(), 2, "nothing is added");
+        p.keys[0].status.clone()
+    };
+    assert_eq!(merged("active", "compromised"), "compromised");
+    assert_eq!(merged("retired", "compromised"), "compromised");
+    assert_eq!(merged("active", "revoked"), "revoked");
+    assert_eq!(merged("revoked", "compromised"), "revoked");
+    assert_eq!(merged("revoked", "active"), "revoked");
+    assert_eq!(merged("compromised", "active"), "compromised");
+    assert_eq!(merged("retired", "active"), "retired");
+}
+
+/// A key with an unknown status is named even when it signed nothing here.
+#[test]
+fn an_unknown_status_is_named() {
+    let [ml, slh] = key_json();
+    let later = serde_json::json!({ "keyid": "koval:later", "alg": "ML-DSA-87", "status": "suspended" });
+    let r = verify_with(&[ml, slh, later]);
+    assert!(r.verified, "{:#?}", r.checks);
+    let shown = serde_json::to_value(&r).unwrap();
+    assert_eq!(shown["skipped_keys"][0]["keyid"], "koval:later", "{shown}");
+    assert!(shown["skipped_keys"][0]["reason"].as_str().unwrap().contains("suspended"), "{shown}");
+}

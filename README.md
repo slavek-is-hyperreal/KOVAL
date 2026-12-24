@@ -32,7 +32,7 @@ Koval separates **hardware knowledge** (collected on the target) from **compilat
 1. **Probe.** The probe runs on the target and prints a JSON hardware profile. The format is specified in [docs/hardware-profile.md](docs/hardware-profile.md).
 2. **Submit.** The profile, a project Git URL, a ref, and optionally a binary name, a target triple and CMake arguments go to `POST /build`.
 3. **Flags.** The server maps the profile to compiler flags with the project's `koval.toml` rules. A project without `koval.toml` gets safe default rules derived from the profile's CPU features (flags that never change numeric results). See [docs/koval-toml.md](docs/koval-toml.md).
-4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat is served from the cache.
+4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat by the same user is served from that user's own cache.
 5. **Sandbox.** Dependencies are vendored in a separate fetch step. The build then runs in its own Firecracker microVM, started through the Firecracker jailer, with no network interface. Only declared outputs leave the VM, through a strict extractor.
 6. **Download.** Status, log and the packaged binary come back over the API or the CLI.
 
@@ -87,7 +87,7 @@ llama.cpp `b13418` built by Koval through the API, in a jailed microVM, for an I
 | official release | about 9.1 tok/s | about 6.5 tok/s |
 | built by Koval | about 21.9 tok/s | about 13.3 tok/s |
 
-Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See [docs/results-llama-cpp-2026-12.md](docs/results-llama-cpp-2026-12.md).
+Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See the [report of 2026-12-17](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md).
 
 ---
 
@@ -185,7 +185,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Working on a clean Ubuntu 26.04: `deploy/test-two-machines.sh` runs it in a fresh virtual machine, and a second one with an older CPU then installs a program from that server (passed 2026-12-23). The guest images still have to be built by hand |
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
 | One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (CI checks that they belong to the probe source in the tree) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
-| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
+| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. Every user has an own cache |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
 | C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
@@ -287,8 +287,8 @@ side by side and use each other:
 - `swarog doctor`: [docs/swarog-doctor.md](docs/swarog-doctor.md), GitHub Action [action/doctor](action/doctor/README.md)
 - Cache parameters convention: [cacheparams/SPEC.md](cacheparams/SPEC.md)
 - CI, branches and versions: [docs/ci.md](docs/ci.md), [docs/branches-and-releases.md](docs/branches-and-releases.md)
-- Measured results: [llama.cpp](docs/results-llama-cpp-2026-12.md), [bitnet.cpp](docs/results-bitnet-2026-12.md)
-- Security review: [docs/security-review-2026-12.md](docs/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
+- Measured results (dated reports, archived): [llama.cpp](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md), [bitnet.cpp](archive/2026-12-18-results-bitnet-2026-12/results-bitnet-2026-12.md)
+- Security review: [December 2026, dated report](archive/2026-12-17-security-review-2026-12/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 - SWARog: [swarog/README.md](swarog/README.md)

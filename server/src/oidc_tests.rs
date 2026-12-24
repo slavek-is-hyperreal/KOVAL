@@ -414,6 +414,16 @@ async fn ownership_follows_sub_and_admin_role() {
     assert!(db::job_accessible_to(&conn, "job-a", alice.id).unwrap());
     assert!(!db::job_accessible_to(&conn, "job-a", bob.id).unwrap());
 
+    // the cache follows the principal: both of alice's tokens reach her entry
+    let archive = std::env::temp_dir().join(format!("koval_oidc_cache_{}", uuid::Uuid::new_v4()));
+    std::fs::write(&archive, "a").unwrap();
+    db::update_job_status(&conn, "job-a", "done", None, None, None).unwrap();
+    db::insert_artifact(&conn, "job-a", &archive.to_string_lossy(), 1, "ab").unwrap();
+    db::insert_cache_entry(&conn, "key", "job-a", "2026-01-01T00:00:00Z").unwrap();
+    assert!(crate::worker::lookup_cached_artifact(&conn, alice2.id, "key").is_some());
+    assert!(crate::worker::lookup_cached_artifact(&conn, bob.id, "key").is_none());
+    std::fs::remove_file(&archive).unwrap();
+
     // a koval-admin sees everything, and only while the token says so
     let boss = authn(&s, &conn, &tok("sub-boss", &["koval-admin"]), Need::Build).await.unwrap();
     assert!(db::job_accessible_to(&conn, "job-a", boss.id).unwrap());

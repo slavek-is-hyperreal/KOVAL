@@ -20,7 +20,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("status", "build --wait, job wait, job log --follow (NDJSON event)", &["job", "status", "position"]),
     ("result", "job wait (final NDJSON line), build --wait", &["job", "status", "queued_at", "finished_at", "error_msg", "artifact_sha256", "build_metadata"]),
     ("build_submitted", "build (with --wait the first NDJSON line)", &["job", "project", "git_ref"]),
-    ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command"]),
+    ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command", "signature"]),
     ("job_cancel", "job cancel", &["job", "status"]),
     ("job_log", "job log", &["job", "lines"]),
     ("log", "build --wait, job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),
@@ -37,7 +37,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("version", "version", &["cli"]),
     ("hardware_profile", "probe", &["profile"]),
     ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
-    ("verified", "verify", &["verified", "artifact", "bundle", "keys", "checks", "statement"]),
+    ("verified", "verify", &["verified", "artifact", "bundle", "keys", "revocations", "checks", "skipped_keys", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
     ("error", "any command on failure", &["code", "class", "exit", "message", "hint", "retryable", "docs", "retry_after_s", "http_status", "details"]),
@@ -49,7 +49,7 @@ pub const NOT_YET: &[&str] = &[];
 fn command_json(c: &Command) -> Value {
     let args: Vec<Value> = c
         .get_arguments()
-        .filter(|a| a.get_id() != "help" && a.get_id() != "version")
+        .filter(|a| a.get_id() != "help" && a.get_id() != "version" && !a.is_hide_set())
         .map(|a| {
             json!({
                 "id": a.get_id().as_str(),

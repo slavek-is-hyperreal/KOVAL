@@ -16,9 +16,9 @@ pub fn cache_answer(job_type: &str, key: Option<&str>, stored: bool) -> PlanCach
     } else if key.is_none() {
         ("unknown", "the checkout selects its own toolchain or cargo configuration; without a VM a plan does not run it")
     } else if stored {
-        ("hit", "an artifact is stored under this key; the job verifies its digest before serving it")
+        ("hit", "your cache holds an artifact for this key; the job verifies its digest before serving it")
     } else {
-        ("miss", "no artifact is stored under this key")
+        ("miss", "your cache holds no artifact for this key")
     };
     PlanCache { status: status.to_string(), key: key.map(str::to_string), reason: reason.to_string() }
 }
@@ -190,7 +190,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
 fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanSwarog {
     let mut s = PlanSwarog { applied: "no".to_string(), isa_scan: "not_run".to_string(), mode: "off".to_string(), ..Default::default() };
     let Some(p) = swarog else {
-        s.reason = "builds without the VM sandbox have no SWARog plugin".to_string();
+        s.reason = "builds without the VM sandbox have no SWARog plugin and are not scanned".to_string();
         return s;
     };
     s.mode = match p.policy.enable {
@@ -206,10 +206,8 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanS
     if p.scan {
         s.isa_scan = "after_build".to_string();
     }
-    let (applied, reason) = if p.policy.enable == Enable::Off {
-        ("no", "SWARog is off for this build ([swarog] enable)".to_string())
-    } else if !p.scan {
-        ("no", "the target is not x86 or the profile names no x86 features".to_string())
+    let (applied, reason) = if let Some(why) = p.not_scanned() {
+        ("no", why.to_string())
     } else if p.first_with_swarog {
         ("yes", "[swarog] enable = true".to_string())
     } else if p.policy.enable == Enable::Scan {
@@ -295,10 +293,12 @@ pub fn describe(
             use crate::backend::rust::BuildMode as M;
             match mode {
                 M::Workspace => "cargo, whole workspace".to_string(),
-                M::PackageInWorkspace(p) => format!("cargo, package {p} of the workspace"),
+                M::PackageInWorkspace(p) => format!("cargo, package {p}"),
+                M::PackageBinary(p, b) => format!("cargo, binary {b} of package {p}"),
                 M::SpecificBinary(b) => format!("cargo, binary {b}"),
                 M::MultiBin => "cargo, all binaries".to_string(),
-                M::Binaries(names, _) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, None) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, Some(p)) => format!("cargo, binaries {} of package {p}", names.join(", ")),
                 M::SinglePackage(p) => format!("cargo, package {p}"),
             }
         }
@@ -362,6 +362,7 @@ mod tests {
             compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
+            unscannable: None,
             first_with_swarog: false,
             features: vec!["+sse2".into()],
             compiler_overridden: None,
@@ -384,7 +385,7 @@ mod tests {
             ("on", with(Enable::On, &same), "standard", "yes"),
             ("scan", with(Enable::Scan, &same), "standard", "no"),
             ("off", with(Enable::Off, &same), "standard", "no"),
-            ("not x86", with(Enable::Auto, &|p| { p.scan = false; p.features = Vec::new() }), "standard", "no"),
+            ("not x86", with(Enable::Auto, &|p| { p.scan = false; p.unscannable = Some("not x86".into()); p.features = Vec::new() }), "standard", "no"),
         ];
         for (name, plan, job_type, want) in cases {
             let s = swarog_section(Some(&plan), job_type);

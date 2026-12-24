@@ -23,6 +23,10 @@ pub fn swarog(decision: &str) -> String {
     if let Some(why) = decision.strip_prefix(NOT_APPLIED) {
         return tr!("not used, although the program has instructions the target processor does not know: {why}", why);
     }
+    const NOT_DONE: &str = "auto: the rebuild with SWARog did not happen: ";
+    if let Some(why) = decision.strip_prefix(NOT_DONE) {
+        return tr!("not used, because the second build did not finish; this result is not kept, so build again: {why}", why);
+    }
     match decision {
         "enable = true: built with SWARog" => word!("used, because the settings ask for it: newer instructions were replaced"),
         "scan only: no verdict" => word!("not used; it is not clear whether the target processor knows every instruction of the program"),
@@ -56,6 +60,8 @@ mod tests {
         }
         assert_eq!(seen, 8);
         assert!(server.contains("auto: instructions outside the target, SWARog not applied: "));
+        assert!(server.contains("auto: the rebuild with SWARog did not happen: "));
+        assert_ne!(swarog("auto: the rebuild with SWARog did not happen: x"), "auto: the rebuild with SWARog did not happen: x");
         assert_eq!(swarog("something new"), "something new");
     }
 }

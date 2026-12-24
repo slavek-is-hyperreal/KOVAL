@@ -63,7 +63,7 @@ Two mechanical routes:
    - The same mechanism covers C, C++ and Rust (`core::arch` intrinsics end
      up as the same IR). It fits Koval's shared LLVM layer.
 
-Measured motivation (`docs/results-llama-cpp-2026-12.md`): on Ivy Bridge both
+Measured motivation (`archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md`): on Ivy Bridge both
 the official llama.cpp and Koval's build run the portable
 `ggml_vec_dot_tq2_0_q8_K_generic`, because the hand-written TQ2_0 kernel
 exists only for AVX2/NEON. A mechanically translated AVX2 branch (SSSE3
@@ -108,7 +108,7 @@ NEON.
 ## Stage 2: SSE4.2 and SSE4.1 branch (2026-12-18)
 
 Done on branch `swarog-stage2` (details and the lowering table:
-`swarog/docs/stage2-sse4.md`).
+`archive/2026-12-18-stage2-sse4/stage2-sse4.md`).
 
 - **CRC32C:** `llvm.x86.sse42.crc32.{32.8,32.16,32.32,64.64}` become a
   table-driven CRC32C (Castagnoli, reflected 0x82F63B78). It is **not** the
@@ -133,12 +133,12 @@ Done on branch `swarog-stage2` (details and the lowering table:
   checks (wrong CRC polynomial, broken pcmpstr aggregation, dropped `-sse`,
   dropped retpoline, dead table key) are detected.
 
-Open for stage 3 (BMI): see the end of `swarog/docs/stage2-sse4.md`.
+Open for stage 3 (BMI): see the end of `archive/2026-12-18-stage2-sse4/stage2-sse4.md`.
 
 ## Stage 3: BMI branch (2026-12-18)
 
 Done on branch `swarog-stage3` (details, the inventory and the lowering table:
-`swarog/docs/stage3-bmi.md`).
+`archive/2026-12-18-stage3-bmi/stage3-bmi.md`).
 
 - **Inventory:** of the BMI1/BMI2/LZCNT/POPCNT/TBM/ADX/MOVBE/BSWAP/MULX
   intrinsics only 14 names stay `llvm.x86.*`: `bmi.bextr/bzhi/pdep/pext`
@@ -157,7 +157,7 @@ Done on branch `swarog-stage3` (details, the inventory and the lowering table:
   `rep bsr` idiom), so unlike tzcnt there is no NOTE tier: a `lzcnt` there is
   hand-written and a finding. `scan-asm` had a blind spot (XED decodes F3 0F BD
   as BSR on those chips and passed it); fixed and tested.
-- **Evidence:** see the test numbers in `swarog/docs/stage3-bmi.md`'s commit and the
+- **Evidence:** see the test numbers in `archive/2026-12-18-stage3-bmi/stage3-bmi.md`'s commit and the
   final report; mutation checks (bextr length clamp, bzhi index >= width, pdep bit
   order, unrolled constant-mask shift, pext position) are detected.
 
@@ -165,7 +165,7 @@ Done on branch `swarog-stage3` (details, the inventory and the lowering table:
 ## Stage 4: crypto branch (2026-12-18)
 
 Done on branch `swarog-stage4` (details, inventory, design, evidence:
-`swarog/docs/stage4-crypto.md`).
+`archive/2026-12-18-stage4-crypto/stage4-crypto.md`).
 
 - **Inventory:** of `wmmintrin.h`, `shaintrin.h`, `vaesintrin.h` and `vpclmulqdqintrin.h` exactly 23
   names stay `llvm.x86.*`: `aesni.aes{enc,enclast,dec,declast}` (128 / 256 / 512), `aesni.aesimc`,

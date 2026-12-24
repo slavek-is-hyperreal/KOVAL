@@ -165,6 +165,30 @@ msgid "  Unpacked into {dir}\n"
 msgstr "  Rozpakowano do {dir}\n"
 
 #: cli/src/download.rs
+msgid ""
+"  Signature verified: both signatures of the provenance bundle, made by keys pinned in {keys}, cover the bytes of this file\n"
+"  Check again with: {command}\n"
+msgstr ""
+"  Podpis sprawdzony: oba podpisy paczki provenance, złożone kluczami przypiętymi w {keys}, obejmują bajty tego pliku\n"
+"  Sprawdzisz ponownie tak: {command}\n"
+
+#: cli/src/download.rs
+msgid "  Not signed: the server has no provenance bundle for this job\n"
+msgstr "  Bez podpisu: serwer nie ma paczki provenance dla tego zlecenia\n"
+
+#: cli/src/download.rs
+msgid ""
+"  Signature not verified: no pinned keys\n"
+"  To pin them, get {url} over a channel you trust, save it as {path}, then run: {command}\n"
+msgstr ""
+"  Podpis niesprawdzony: brak przypiętych kluczy\n"
+"  Aby je przypiąć, pobierz {url} drogą, której ufasz, zapisz jako {path} i uruchom: {command}\n"
+
+#: cli/src/download.rs
+msgid "  Signature not verified: the provenance bundle could not be fetched\n"
+msgstr "  Podpis niesprawdzony: nie udało się pobrać paczki provenance\n"
+
+#: cli/src/download.rs
 msgid "  Ready, run it: {command}\n"
 msgstr "  Gotowe, uruchom tak: {command}\n"
 
@@ -175,10 +199,6 @@ msgstr "  Program: {command}\n"
 #: cli/src/download.rs
 msgid "    and {count} more\n"
 msgstr "    i jeszcze: {count}\n"
-
-#: cli/src/download.rs
-msgid "Signed; verify with:"
-msgstr "Podpisane; sprawdzisz tak:"
 
 #: cli/src/download.rs
 msgid "cannot create {path}: {e}"
@@ -227,6 +247,18 @@ msgstr "pobrany plik ma SHA-256 {got}, a serwer podaje {want}; plik usunięto"
 #: cli/src/download.rs
 msgid "Do not use the artifact. Try the download again."
 msgstr "Spróbuj pobrać jeszcze raz."
+
+#: cli/src/download.rs
+msgid "job {job} is not signed: the server has no provenance bundle for it, and keys are pinned in {path}; nothing was downloaded"
+msgstr "zlecenie {job} nie jest podpisane: serwer nie ma dla niego paczki provenance, a klucze są przypięte w {path}; niczego nie pobrano"
+
+#: cli/src/download.rs
+msgid "If you expect this server not to sign, accept it without a check: koval job download {job} --allow-unsigned"
+msgstr "Jeśli ten serwer ma nie podpisywać, przyjmij plik bez sprawdzenia: koval job download {job} --allow-unsigned"
+
+#: cli/src/download.rs
+msgid "{message_text}; the downloaded data was removed, nothing was written to that path"
+msgstr "{message_text}; pobrane dane usunięto, pod tą ścieżką nic nie zapisano"
 
 #: cli/src/download.rs
 msgid "{message_text} (the checked archive is kept: {target})"
@@ -429,10 +461,6 @@ msgid "cannot use the output directory '{dir}': {e}"
 msgstr "nie da się użyć katalogu „{dir}”: {e}"
 
 #: cli/src/main.rs
-msgid "Measuring this machine (for another machine use --profile)..."
-msgstr "Mierzę ten komputer (dla innego użyj --profile)..."
-
-#: cli/src/main.rs
 msgid "The build may have been queued: look at `koval job list` before you send it again."
 msgstr "Zlecenie mogło już trafić do kolejki: zanim wyślesz je drugi raz, sprawdź `koval job list`."
 
@@ -509,12 +537,24 @@ msgid "--fetch-keys needs a server URL"
 msgstr "--fetch-keys wymaga adresu serwera"
 
 #: cli/src/main.rs
+msgid "Repair or remove {path}: the revocations written there apply to fetched keys too."
+msgstr "Napraw albo usuń {path}: zapisane tam unieważnienia obowiązują też klucze pobrane z serwera."
+
+#: cli/src/main.rs
 msgid "no --keys given and no pinned key file at {title}"
 msgstr "nie podano --keys i nie ma zapisanych kluczy w {title}"
 
 #: cli/src/main.rs
 msgid "the command line"
 msgstr "wiersz poleceń"
+
+#: cli/src/main.rs
+msgid "the option --cpu was removed: it never chose a processor"
+msgstr "opcja --cpu została usunięta: nigdy nie wybierała procesora"
+
+#: cli/src/main.rs
+msgid "Leave it out to build for this machine, or use --profile FILE (written by `koval probe --save FILE` on the target machine)."
+msgstr "Pomiń ją, żeby budować dla tego komputera, albo podaj --profile PLIK (zapisany na komputerze docelowym przez `koval probe --save PLIK`)."
 
 #: cli/src/main.rs
 msgid "Uploading {count} .profraw files..."
@@ -547,6 +587,18 @@ msgstr "Listę pokaże: koval schema --errors"
 #: cli/src/probecmd.rs
 msgid "unknown level '{level}' (quick, standard or full)"
 msgstr "nieznany poziom „{level}” (quick, standard albo full)"
+
+#: cli/src/probecmd.rs
+msgid "Measuring this machine (for another machine use --profile)..."
+msgstr "Mierzę ten komputer (dla innego użyj --profile)..."
+
+#: cli/src/probecmd.rs
+msgid "the processor features of this machine cannot be read"
+msgstr "nie da się odczytać cech procesora tego komputera"
+
+#: cli/src/probecmd.rs
+msgid "Use --profile FILE (written by `koval probe --save FILE` on the target machine)."
+msgstr "Podaj --profile PLIK (zapisany na komputerze docelowym przez `koval probe --save PLIK`)."
 
 #: cli/src/probecmd.rs
 msgid "cannot write '{path}': {e}"
@@ -1081,8 +1133,40 @@ msgid "VERIFIED"
 msgstr "ZGADZA SIĘ"
 
 #: cli/src/render.rs
+msgid "  Skipped key: {keyid}: {reason}\n"
+msgstr "  Pominięty klucz: {keyid}: {reason}\n"
+
+#: cli/src/render.rs
 msgid "FAIL"
 msgstr "ŹLE"
+
+#: cli/src/render.rs
+msgid "Revocations: checked with {from}"
+msgstr "Unieważnienia: sprawdzone w {from}"
+
+#: cli/src/render.rs
+msgid "the server was not asked"
+msgstr "nie zapytano serwera"
+
+#: cli/src/render.rs
+msgid "no server is configured"
+msgstr "nie skonfigurowano serwera"
+
+#: cli/src/render.rs
+msgid "no usable key list from the server: {error}"
+msgstr "serwer nie dał listy kluczy, której można użyć: {error}"
+
+#: cli/src/render.rs
+msgid "the key list at {from} does not name the keys that signed"
+msgstr "lista kluczy z {from} nie wymienia kluczy, którymi podpisano"
+
+#: cli/src/render.rs
+msgid "Revocations: {not_checked} ({why}). A key revoked after your key file was saved is still accepted."
+msgstr "Unieważnienia: {not_checked} ({why}). Klucz unieważniony po zapisaniu twojego pliku z kluczami nadal będzie przyjęty."
+
+#: cli/src/render.rs
+msgid "NOT CHECKED"
+msgstr "NIE SPRAWDZONE"
 
 #: cli/src/render.rs
 msgid ""
@@ -1207,6 +1291,10 @@ msgstr "anulowane"
 #: cli/src/words.rs
 msgid "not used, although the program has instructions the target processor does not know: {why}"
 msgstr "nieużyty, choć program ma instrukcje, których docelowy procesor nie zna: {why}"
+
+#: cli/src/words.rs
+msgid "not used, because the second build did not finish; this result is not kept, so build again: {why}"
+msgstr "nieużyty, bo drugie budowanie się nie skończyło; ten wynik nie jest zapamiętany, więc zbuduj jeszcze raz: {why}"
 
 #: cli/src/words.rs
 msgid "used, because the settings ask for it: newer instructions were replaced"
@@ -1369,6 +1457,10 @@ msgid "Replace the file and the unpacked directory if they exist"
 msgstr "Zastąp plik i rozpakowany katalog, jeśli już są"
 
 #: koval --help
+msgid "With pinned keys, accept a job that the server did not sign. A wrong signature is still refused"
+msgstr "Przy przypiętych kluczach przyjmij zlecenie, którego serwer nie podpisał. Zły podpis nadal jest odrzucany"
+
+#: koval --help
 msgid "Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled"
 msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 12 minął czas, 14 anulowane"
 
@@ -1417,8 +1509,8 @@ msgid "target architecture target triple"
 msgstr "Docelowa architektura (target triple)"
 
 #: koval --help
-msgid "cpu profile flag (e.g. native, x86-64-v3)"
-msgstr "Procesor (np. native, x86-64-v3)"
+msgid "Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it this machine is measured. The optimized build uses the same profile"
+msgstr "Profil sprzętu komputera docelowego (JSON zapisany przez `koval probe --save` albo koval-probe). Bez niego mierzony jest ten komputer. Build zoptymalizowany używa tego samego profilu"
 
 #: koval --help
 msgid "Upload profraw files and trigger optimization phase"
@@ -1521,8 +1613,8 @@ msgid "Also write the profile to this file, for `koval plan --profile`"
 msgstr "Zapisz też profil do tego pliku, dla `koval plan --profile`"
 
 #: koval --help
-msgid "Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure"
-msgstr "Sprawdź, czy plik naprawdę pochodzi z serwera: oba podpisy postkwantowe (ML-DSA-87 i SLH-DSA), suma kontrolna i wpis w publicznym dzienniku. Kod wyjścia 20, gdy coś się nie zgadza"
+msgid "Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure. With pinned keys the configured server is asked for revocations"
+msgstr "Sprawdź, czy plik naprawdę pochodzi z serwera: oba podpisy postkwantowe (ML-DSA-87 i SLH-DSA), suma kontrolna i wpis w publicznym dzienniku. Kod wyjścia 20, gdy coś się nie zgadza. Przy przypiętych kluczach pyta skonfigurowany serwer o unieważnienia"
 
 #: koval --help
 msgid "The artifact file, e.g. <job>.tar.gz"

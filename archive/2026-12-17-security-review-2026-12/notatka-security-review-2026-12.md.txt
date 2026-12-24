@@ -1,0 +1,15 @@
+notatka o pliku security-review-2026-12.md (dawniej docs/security-review-2026-12.md)
+
+PL
+Co to było: Przegląd bezpieczeństwa serwera, CLI i probe z 2026-12-17: naprawione błędy i ich testy.
+Kto i kiedy używał: Linkowany z README.md i docs/roadmap.md.
+Dlaczego w archiwum: Raport z jednego dnia; kod zmienił się od tego czasu, a nowsze części (np. piaskownica) nie były w nim sprawdzane. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: SECURITY.md (zgłaszanie), docs/api.md (rada o starych tokenach), docs/deployment-firecracker.md. Nowszego przeglądu w repozytorium nie ma.
+Ostatni commit w starym miejscu: fe404c6 (2026-12-18)
+
+EN
+What it was: The security review of server, CLI and probe of 2026-12-17: fixed findings and their tests.
+Who used it and when: Linked from README.md and docs/roadmap.md.
+Why archived: A report of one day; the code has changed since, and newer parts (the sandbox) were not reviewed by it. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: SECURITY.md (reporting), docs/api.md (advice on old tokens), docs/deployment-firecracker.md. There is no newer review in the repository.
+Last commit in the old place: fe404c6 (2026-12-18)

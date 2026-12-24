@@ -1152,7 +1152,7 @@ Value *lowerGather(Ctx &X) {
 // fma(a, b, c) = (a*b)+c the lowering takes x = a, y = b, z = c (the operand order
 // of the intrinsic definition). The hardware result for two NaN multiplicands also
 // depends on which 132/213/231 form the compiler picked (it may swap a and b), so
-// native code itself is not stable there; see docs/fixes-2026-12.md.
+// native code itself is not stable there; see docs/guarantees.md.
 // The value for non-NaN inputs is computed exactly (fmaSoft), so
 // no libm fmaf/fma is needed (freestanding builds link). Negations written as fneg on an operand (clang and Rust
 // express fmsub/fnmadd/fnmsub that way, the backend folds them into vfmsub/...) are

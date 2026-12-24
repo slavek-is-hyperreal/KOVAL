@@ -1,0 +1,15 @@
+notatka o pliku dev_plans.md (dawniej dev_plans.md)
+
+PL
+Co to było: Plan z 2026-12-03: budowanie dla wielu języków, z pilnymi poprawkami bezpieczeństwa na początku.
+Kto i kiedy używał: Instrukcja dla sesji agentów, które realizowały pierwsze etapy (grudzień 2026).
+Dlaczego w archiwum: Od 2026-12-18 oznaczony w nagłówku jako historyczny; część etapów wykonana. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: docs/roadmap.md (notatka o Go i pola GPU profilu zostały tam przeniesione).
+Ostatni commit w starym miejscu: 213f6e0 (2026-12-18)
+
+EN
+What it was: A plan of 2026-12-03: builds for several languages, with urgent security fixes first.
+Who used it and when: The brief for the agent sessions that did the first stages (December 2026).
+Why archived: Marked historical in its header since 2026-12-18; part of the stages is done. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: docs/roadmap.md (the Go note and the GPU profile fields were moved there).
+Last commit in the old place: 213f6e0 (2026-12-18)

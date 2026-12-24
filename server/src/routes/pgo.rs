@@ -175,9 +175,14 @@ pub async fn upload_profiles_handler(
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
         if let Some(args) = &inherited_cmake_args {
-            db::set_job_cmake_args(&conn, &opt_job.id, args).ok();
+            if let Err(e) = db::set_job_cmake_args(&conn, &opt_job.id, args) {
+                return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
+            }
         }
         if let Err(e) = db::set_job_options(&conn, &opt_job.id, &inherited_options) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
+        }
+        if let Err(e) = db::set_job_request(&conn, &opt_job) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
     }

@@ -191,6 +191,12 @@ direct-io-driver = []
 gpu-accelerated = []
 ```
 
+When a request names a `package`, cargo gets `-p` with it, and the features
+must be declared by that package. One exception: in a workspace that has a
+root package and uses cargo's old resolver (a root edition before 2021 and no
+`resolver = "2"` or newer), cargo gives `--features` to the root package, and
+the named member is built without them, with no error.
+
 ---
 
 ## 5. Local Verification
@@ -468,6 +474,12 @@ for an Ivy Bridge), Koval rebuilds it once with
 [SWARog](../swarog/README.md), which lowers the intrinsics to what the target
 has, and returns that build if it is clean.
 
+Every result of a build for x86 is scanned, also for a profile that names
+nothing above the baseline (or nothing at all). When nothing was checked, the
+job's `build_metadata.isa_scan` has `status: "not_run"` and says why: `enable =
+false`, a target other than x86, a server without the VM sandbox, or a result
+with no x86 code that could be read.
+
 ```toml
 [swarog]
 enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
@@ -488,6 +500,15 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   adds `-ffp-contract=off`. For Rust it uses the same rustc with the plugin
   loaded for the target crates (not for build scripts and proc-macros);
   `#![feature]` stays refused and incremental compilation is off.
+- When the rebuild under `"auto"` does not finish (time limit, the VM did not
+  start, a server error), that says nothing about your project. With
+  `on_violation = "warn"`, or when only static libraries (which are then left
+  out) do not fit, the job is `done` with the plain build,
+  `build_metadata.swarog.rebuild_failed` and a warning say why, and the result
+  is not cached: build again. Otherwise the job fails with `KV-B0002` and the
+  message says that the rebuild did not happen. A rebuild in which your
+  project fails to compile is not such a case: a `done` result after it is
+  cached like any other.
 - A build that still does not fit fails with `KV-B0002` (`isa_violation`),
   naming the instructions and functions. Set `on_violation = "warn"` when the
   out-of-target code only runs after a CPUID check that the server cannot prove.

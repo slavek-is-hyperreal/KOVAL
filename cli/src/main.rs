@@ -84,7 +84,7 @@ enum Commands {
         #[arg(long, value_name = "FILE")]
         save: Option<String>,
     },
-    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
+    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure. With pinned keys the configured server is asked for revocations
     Verify {
         /// The artifact file, e.g. <job>.tar.gz
         artifact: String,
@@ -287,6 +287,9 @@ enum JobSubcommands {
         /// Replace the file and the unpacked directory if they exist
         #[arg(long)]
         force: bool,
+        /// With pinned keys, accept a job that the server did not sign. A wrong signature is still refused
+        #[arg(long)]
+        allow_unsigned: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
@@ -339,9 +342,12 @@ enum PgoSubcommands {
         /// target architecture target triple
         #[arg(long)]
         target: Option<String>,
-        /// cpu profile flag (e.g. native, x86-64-v3)
-        #[arg(long, default_value = "native")]
-        cpu: String,
+        /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it this machine is measured. The optimized build uses the same profile
+        #[arg(long, value_name = "FILE")]
+        profile: Option<String>,
+        // Refused with a hint. Hidden and without help: --help and `koval schema` do not offer it.
+        #[arg(long, hide = true)]
+        cpu: Option<String>,
     },
     /// Upload profraw files and trigger optimization phase
     Upload {
@@ -531,8 +537,11 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             "failed" => {
                 finish(&spinner);
                 let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                let failed = KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed: {msg}", job, msg))
-                    .with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+                let code = ErrorCode::of_failed_job(&msg);
+                let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
+                if code == ErrorCode::BuildFailed {
+                    failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+                }
                 return Err(ref_hint(failed));
             }
             "cancelled" => {
@@ -706,12 +715,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     }
     let hardware = match saved {
         Some(p) => p,
-        None => {
-            if !r.mode.json {
-                eprintln!("{}", tr!("Measuring this machine (for another machine use --profile)..."));
-            }
-            probecmd::measure("quick", None, r.mode.progress)?
-        }
+        None => probecmd::this_machine(r.mode)?,
     };
     let req = args.into_request(hardware);
     let job = api
@@ -736,6 +740,8 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     }
     follow_and_fetch(&api, config, tokens, r, &job, after).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        // Fetching the same again is not the answer to a failed check.
+        _ if e.exit() == ExitCode::VerifyFailed => e,
         _ => {
             let hint = text!("{hint} The job is {job}: koval job wait {job}, then koval job download {job}.", hint = e.effective_hint_text(), job);
             e.with_hint(hint)
@@ -767,7 +773,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
-    download::run(r, &connect, job, &dir, unpack, false)
+    download::run(r, &connect, job, &dir, unpack, false, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -823,11 +829,18 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
     if !artifact.is_file() {
         return Err(KovalError::new(ErrorCode::LocalIo, text!("artifact '{artifact}' does not exist or is not a file", artifact = artifact.display())));
     }
-    let (key_list, source) = if let Some(k) = keys {
+    let (mut key_list, source) = if let Some(k) = keys {
         (kv::read_key_list(std::path::Path::new(&k))?, KeySource::Pinned(k))
     } else if fetch_keys {
         let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("--fetch-keys needs a server URL")))?;
-        (kv::fetch_key_list(&server)?, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))
+        let mut fetched = kv::fetch_key_list(&server)?;
+        // A revocation the user has pinned holds against the server's list.
+        let path = default_pinned_keys();
+        let pinned = download::pinned_keys(&path).map_err(|e| e.with_hint(text!("Repair or remove {path}: the revocations written there apply to fetched keys too.", path = path.display())))?;
+        if let Some(pinned) = pinned {
+            fetched.take_revocations(&pinned);
+        }
+        (fetched, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))
     } else {
         let p = default_pinned_keys();
         if !p.is_file() {
@@ -842,7 +855,22 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
             (kv::read_bundle(&p)?, p)
         }
     };
-    Ok(Output::Verified(kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source)?))
+    // Pinned keys: the server may only take trust away.
+    let revocations = matches!(source, KeySource::Pinned(_)).then(|| kv::check_revocations(config.effective_server_url().as_deref(), &mut key_list, &bundle));
+    match kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source) {
+        Ok(mut v) => {
+            if let Some(r) = revocations {
+                v.revocations = r;
+            }
+            Ok(Output::Verified(v))
+        }
+        Err(mut e) => {
+            if let (Some(r), Some(d)) = (revocations, e.details.as_mut()) {
+                d["revocations"] = serde_json::json!(r);
+            }
+            Err(e)
+        }
+    }
 }
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
@@ -910,10 +938,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
                     job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
                 }
-                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force } => {
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
                     let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
-                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force)?
+                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force, allow_unsigned)?
                 }
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
@@ -945,12 +973,17 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
         }
         Commands::Pgo(p) => {
-            let api = client(&config, &tokens)?;
             match p.command {
-                PgoSubcommands::Instrument { project, git_ref, target, cpu } => {
-                    let hardware = schema::HardwareProfile {
-                        cpu: schema::CpuProfile { flags: vec![cpu], ..Default::default() },
-                        ..Default::default()
+                PgoSubcommands::Instrument { project, git_ref, target, profile, cpu } => {
+                    if cpu.is_some() {
+                        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the option --cpu was removed: it never chose a processor"))
+                            .with_hint(text!("Leave it out to build for this machine, or use --profile FILE (written by `koval probe --save FILE` on the target machine).")));
+                    }
+                    let saved = profile.as_deref().map(read_profile).transpose()?;
+                    let api = client(&config, &tokens)?;
+                    let hardware = match saved {
+                        Some(p) => p,
+                        None => probecmd::this_machine(r.mode)?,
                     };
                     let req = schema::JobRequest {
                         hardware,
@@ -966,6 +999,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     Output::PgoSubmitted { job: api.submit_job(&req)?.id }
                 }
                 PgoSubcommands::Upload { instrument_job_id, profiles_dir } => {
+                    let api = client(&config, &tokens)?;
                     let files = read_profraw_dir(&profiles_dir)?;
                     if !r.mode.json {
                         eprintln!("{}", tr!("Uploading {count} .profraw files...", count = files.len()));

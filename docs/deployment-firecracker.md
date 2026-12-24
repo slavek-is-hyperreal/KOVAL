@@ -99,10 +99,11 @@ Paths are filled in at install time:
 The template cannot know the names of your image files: the build scripts put
 the SWARog commit into them. After the first install set `KOVAL_FC_KERNEL`,
 `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to your
-files and restart `koval.service`. Without a C/C++ image leave the last one empty
-(`KOVAL_FC_ROOTFS_C=`); do not delete the line, because the installer adds missing
-keys again. While a name points to no file, every job fails with "sandbox not
-configured".
+files and restart `koval.service`. The installer leaves a name empty when it finds
+no file under the template's name, and says so. Without a C/C++ image
+`KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel and the Rust image. While
+a name points to no file, every job fails with "sandbox not configured": the
+installer warns about such a line and does not change it.
 
 - The service runs as `koval`. Its data lives in
   `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in
@@ -120,6 +121,16 @@ configured".
   procfs mount that the bwrap fetch sandbox needs. The service reaches the root helper through sudo, the
   helper creates per-job cgroups in the service's mount namespace, and VMs
   need `/dev/kvm`.
+
+### Updating the server
+
+Install the new build with `install-service.sh` as above. Programs stored by
+the old server are not served again: the cache key names the running
+executable (and the jail helper and the vendoring `cargo`), so the first build
+of each project after an update is slower, and `koval plan` answers `miss`
+until then. A restart without an update keeps the cache. The old archives stay
+in `<data dir>/artifacts` and take the same space as before; see
+[architecture.md](architecture.md#cache-key-and-optimization-mapping).
 
 ## Undo
 

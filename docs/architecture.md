@@ -62,6 +62,7 @@ follow the principle yet; P1 removes it.
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |
+| Old files and dated reports; nothing there describes the present | `archive/` | | |
 | Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
 **Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in
@@ -101,7 +102,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
                                   6. evaluate koval.toml rules, or the default hardware rules
                                   7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
-                                  8. compute the cache key; on a hit copy the cached artifact, done
+                                  8. compute the cache key; on a hit in the own cache copy that artifact, done
                                   9. vendor dependencies (Rust: bwrap on the host; Cargo.lock may name only crates.io sources; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
@@ -151,15 +152,40 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 An embedded SQLite database (`KOVAL_DB`):
 
 1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
-2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, error text, artifact path.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), error text, artifact path.
 3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
-7. **build_cache**: cache key to completed job id.
+7. **user_cache**: owner (a row of **tokens**) and cache key to a completed job id. Databases of earlier versions also keep `build_cache`, the cache that all users shared; it is not read.
 8. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
+
+---
+
+## What a Restart Does
+
+The queue, the running builds, cancel requests and live logs are in the memory of one process. At start the server
+settles what the database still shows as unfinished (`server/src/recovery.rs`), before it accepts requests:
+
+| Job at start | What happens |
+|---|---|
+| `queued` | goes back into the queue, oldest first; these jobs do not count against `KOVAL_QUEUE_CAPACITY` |
+| `queued`, but the row does not hold the whole request (recorded by an older server, or half written) | `failed`, `KV-I0001`: it is never built as something else |
+| `queued`, and the account is blocked or expired | `failed`, not started |
+| `building` | `failed`, `KV-I0001`: the project is not at fault, start the job again |
+| `done`, `failed`, `cancelled` | unchanged |
+
+A webhook for a job ended this way is sent at most once: delivery is not stored, so a server that stops during it
+does not send again. A stop by systemd changes no row; the next start does.
+
+The work directories of finished jobs of this database are removed (build and metadata directories in the temporary
+directory, job directories in `KOVAL_FC_JOBS_DIR`). Links are not followed and other directories stay. Checkouts of
+`POST /plan` left by a crash are not removed.
+
+One database has one server: the server holds a lock on `<KOVAL_DB>.lock`, and a second one on the same database ends
+at start without touching any job.
 
 ---
 
@@ -167,7 +193,25 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, the project URL, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test, the SWARog Ext link rules, for C/C++ the hash of the guest build script, and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over every input of a build. It is computed in the worker after the source is resolved, and `POST /plan` computes the same one. Instrumented PGO builds are never cached.
+
+| Input of a build | Where it is in the key |
+|---|---|
+| the source: project URL, resolved commit (never a branch name), submodules (path, URL, commit) | its own fields; dependencies of a Rust project are fixed by the committed `Cargo.lock` |
+| what was asked: job type, target, `binary`, `package`, the normalised profile | its own fields |
+| `koval.toml` rules and default hardware rules: flags, features, environment | the effective values |
+| CMake, `configure` and `make` arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
+| PGO profile | the hash of the merged profile |
+| guest kernel and root filesystem (compilers, SWARog plugin); without a VM the versions of `rustc` and `cargo` | the toolchain field |
+| everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`server/src/buildid.rs`) |
+| the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
+| the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
+
+**Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
+
+**Every user has an own cache.** The owner is not an input of the key: the key is in the plan and in the signed statement, and says nothing about who asked. It is the first half of the primary key of **user_cache**, so a lookup cannot be made without it and one user's entry never replaces another's. The owner is the principal row that already owns jobs: one per Keycloak `sub`, one per legacy API token. The cost is that the same program is built once per user.
+
+**After an update of the server the cache starts from zero:** a program stored by another server build is never served to a new request, so the first build of each project is slower again. A restart of the same executable keeps the cache; a rebuild of the same source can give another executable and so another cache. Nothing is deleted: old entries and archives stay on disk, and their jobs' files can still be downloaded. Going back to exactly the old executable makes its entries match again.
 
 ---
 

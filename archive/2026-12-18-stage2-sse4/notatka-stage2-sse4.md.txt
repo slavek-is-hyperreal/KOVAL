@@ -1,0 +1,15 @@
+notatka o pliku stage2-sse4.md (dawniej swarog/docs/stage2-sse4.md)
+
+PL
+Co to było: Raport z etapu 2 SWARoga: SSE4.2 i SSE4.1.
+Kto i kiedy używał: Opis działania dla testów grupy sse4 i dla czytających kod.
+Dlaczego w archiwum: Raport z końca etapu; część opisów jest nieaktualna. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: swarog/docs/guarantees.md, swarog/rules/, swarog/README.md.
+Ostatni commit w starym miejscu: 0e3ef7d (2026-12-24)
+
+EN
+What it was: The report of SWARog stage 2: SSE4.2 and SSE4.1.
+Who used it and when: The description of behaviour behind test group sse4 and for readers of the code.
+Why archived: A report of the end of a stage; parts of it are out of date. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/docs/guarantees.md, swarog/rules/, swarog/README.md.
+Last commit in the old place: 0e3ef7d (2026-12-24)

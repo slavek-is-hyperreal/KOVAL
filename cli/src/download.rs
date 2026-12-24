@@ -7,6 +7,7 @@ use koval_core::error::{ErrorCode, KovalError};
 use koval_core::lang;
 use koval_core::{text, tr, word};
 use koval_core::text::one_line;
+use koval_core::verify::{self, Bundle, KeyList, Revocations};
 use koval_core::ApiClient;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -33,7 +34,35 @@ pub struct Downloaded {
     pub here: bool,
     /// How to check the signatures, when the server has a provenance bundle.
     pub verify_command: Option<String>,
+    /// What this download itself checked.
+    pub signature: Signature,
+    /// Where to get the server's keys and where to pin them.
+    #[serde(skip)]
+    pub pin: (String, String),
 }
+
+/// The signature of a downloaded file.
+#[derive(Debug, Clone, Serialize)]
+pub struct Signature {
+    /// `verified`, `not_verified` or `not_signed`.
+    pub state: &'static str,
+    /// Why `not_verified`: `no_pinned_keys` or `bundle_unavailable`.
+    pub reason: Option<&'static str>,
+    /// The pinned key file the signatures were checked with.
+    pub keys: Option<String>,
+    /// Whether the server was asked which pinned keys it has revoked; null
+    /// when nothing was verified.
+    pub revocations: Option<Revocations>,
+}
+
+impl Signature {
+    fn verified(&self) -> bool {
+        self.state == "verified"
+    }
+}
+
+/// What `verify_command` ends with when no key is pinned.
+const FETCH_KEYS: &str = " --fetch-keys";
 
 impl Downloaded {
     pub fn human(&self, p: Painter) -> String {
@@ -42,18 +71,32 @@ impl Downloaded {
         if let Some(dir) = &self.extracted {
             out += &tr!("  Unpacked into {dir}\n", dir = one_line(dir));
         }
+        // People are not offered the server's own keys as a check.
+        let command = self.verify_command.as_deref().map(|c| one_line(c.strip_suffix(FETCH_KEYS).unwrap_or(c))).unwrap_or_default();
+        out += &match (self.signature.state, self.signature.reason) {
+            ("verified", _) => {
+                let keys = one_line(self.signature.keys.as_deref().unwrap_or_default());
+                tr!("  Signature verified: both signatures of the provenance bundle, made by keys pinned in {keys}, cover the bytes of this file\n  Check again with: {command}\n", keys, command)
+            }
+            ("not_signed", _) => tr!("  Not signed: the server has no provenance bundle for this job\n"),
+            (_, Some("no_pinned_keys")) => {
+                let (url, path) = (one_line(&self.pin.0), one_line(&self.pin.1));
+                tr!("  Signature not verified: no pinned keys\n  To pin them, get {url} over a channel you trust, save it as {path}, then run: {command}\n", url, path, command)
+            }
+            _ => tr!("  Signature not verified: the provenance bundle could not be fetched\n"),
+        };
+        if let Some(r) = &self.signature.revocations {
+            out += &format!("  {}\n", crate::render::revocation_line(r, p));
+        }
         if let [first, rest @ ..] = self.programs.as_slice() {
             let first = p.bold(&one_line(&runnable(first)));
-            out += &if self.here { tr!("  Ready, run it: {command}\n", command = first) } else { tr!("  Program: {command}\n", command = first) };
+            out += &if self.here && self.signature.verified() { tr!("  Ready, run it: {command}\n", command = first) } else { tr!("  Program: {command}\n", command = first) };
             for more in rest.iter().take(9) {
                 out += &format!("    {}\n", one_line(&runnable(more)));
             }
             if rest.len() > 9 {
                 out += &tr!("    and {count} more\n", count = rest.len() - 9);
             }
-        }
-        if let Some(c) = &self.verify_command {
-            out += &format!("  {} {}\n", p.bold(word!("Signed; verify with:")), one_line(c));
         }
         out
     }
@@ -152,7 +195,7 @@ fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError
         "done" => Ok(view.artifact_sha256),
         "failed" => {
             let why = view.status.error_msg.unwrap_or_else(|| "build failed".to_string());
-            Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed, there is nothing to download: {why}", job, why)))
+            Err(KovalError::new(ErrorCode::of_failed_job(&why), text!("job {job} failed, there is nothing to download: {why}", job, why)))
         }
         "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled, there is nothing to download", job))),
         other => Err(KovalError::new(ErrorCode::NotFinished, text!("job {job} is still '{other}'", job, other))
@@ -202,16 +245,28 @@ fn publish(part: &Path, target: &Path, force: bool) -> Result<(), KovalError> {
     std::fs::rename(part, target).map_err(|e| local("write", target, e))
 }
 
-fn verify_command(api: &ApiClient, job: &str, file: &Path) -> Option<String> {
-    // No bundle (404) or no answer: nothing to say; the download stands.
-    api.provenance_bundle(job).ok()?;
-    let keys = if crate::default_pinned_keys().is_file() { "" } else { " --fetch-keys" };
-    Some(format!("koval verify {} --job {job}{keys}", shell_word(&file.to_string_lossy())))
+/// The keys the user pinned. A file that is there but cannot be used is an
+/// error, not the absence of keys.
+pub(crate) fn pinned_keys(path: &Path) -> Result<Option<KeyList>, KovalError> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => verify::read_key_list(path).map(Some),
+    }
 }
 
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Unpack, force: bool) -> Result<Output, KovalError> {
+/// The bundle of the job; `None` when the server has none.
+fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
+    match api.provenance_bundle(job) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.code == ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
     let api = connect()?;
+    let server = koval_core::config::Config::load().effective_server_url().unwrap_or_default();
     let status_sha = require_done(&api, job)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(|e| local("make the directory", &dir, e))?;
@@ -229,9 +284,48 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     if limits.is_some() && required {
         refuse_existing(&unpacked, force)?;
     }
+    // Asked before the transfer, while the access token is fresh.
+    let pin_path = crate::default_pinned_keys();
+    let mut keys = pinned_keys(&pin_path)?;
+    let bundle = bundle_of(&api, job);
+    let (bundle, unavailable) = match bundle {
+        Ok(b) => (b, false),
+        Err(e) if keys.is_some() => return Err(e),
+        Err(_) => (None, true),
+    };
+    if keys.is_some() && bundle.is_none() && !allow_unsigned {
+        let m = text!("job {job} is not signed: the server has no provenance bundle for it, and keys are pinned in {path}; nothing was downloaded", job, path = pin_path.display());
+        return Err(KovalError::new(ErrorCode::SignatureMissing, m)
+            .with_hint(text!("If you expect this server not to sign, accept it without a check: koval job download {job} --allow-unsigned", job)));
+    }
+    // The server may only take trust away from the pinned keys.
+    let revocations = match (&mut keys, &bundle) {
+        (Some(keys), Some(bundle)) => Some(verify::check_revocations(Some(server.as_str()).filter(|s| !s.is_empty()), keys, bundle)),
+        _ => None,
+    };
+    let mut signature = match (&keys, &bundle) {
+        (Some(_), Some(_)) => Signature { state: "verified", reason: None, keys: Some(pin_path.display().to_string()), revocations: None },
+        (None, Some(_)) => Signature { state: "not_verified", reason: Some("no_pinned_keys"), keys: None, revocations: None },
+        _ if unavailable => Signature { state: "not_verified", reason: Some("bundle_unavailable"), keys: None, revocations: None },
+        _ => Signature { state: "not_signed", reason: None, keys: None, revocations: None },
+    };
+    signature.revocations = revocations.clone();
+    // The check of the signatures: before the file gets its name.
+    let check = |part: &Path| -> Result<(), KovalError> {
+        let (Some(keys), Some(bundle)) = (&keys, &bundle) else { return Ok(()) };
+        let from = PathBuf::from(format!("server:/build/{job}/provenance"));
+        let source = verify::KeySource::Pinned(pin_path.display().to_string());
+        verify::verify_artifact_as(part, &target, &from, bundle, keys, source).map(drop).map_err(|mut e| {
+            if let (Some(r), Some(d)) = (&revocations, e.details.as_mut()) {
+                d["revocations"] = serde_json::json!(r);
+            }
+            let m = text!("{message_text}; the downloaded data was removed, nothing was written to that path", message_text = e.message_text());
+            e.with_message(m)
+        })
+    };
     interrupt::watch(r.mode, interrupt::downloading(job));
     let part = dir.join(format!(".{job}.tar.gz.{}.partial", std::process::id()));
-    let fetched = fetch(&api, job, &part, status_sha).and_then(|f| publish(&part, &target, force).map(|()| f));
+    let fetched = fetch(&api, job, &part, status_sha).and_then(|f| check(&part).and_then(|()| publish(&part, &target, force)).map(|()| f));
     interrupt::remove(&part);
     let (bytes, sha256, checked) = fetched?;
     let extracted = if let Some(limits) = limits {
@@ -272,7 +366,8 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         programs: extracted.as_ref().map(|d| programs(Path::new(d))).unwrap_or_default(),
         here,
         extracted,
-        // A long transfer can outlive the access token.
-        verify_command: connect().ok().and_then(|api| verify_command(&api, job, &target)),
+        verify_command: bundle.is_some().then(|| format!("koval verify {} --job {job}{}", shell_word(&target.to_string_lossy()), if keys.is_some() { "" } else { FETCH_KEYS })),
+        signature,
+        pin: (format!("{}/keys", server.trim_end_matches('/')), pin_path.display().to_string()),
     }))
 }

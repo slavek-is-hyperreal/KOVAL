@@ -74,6 +74,14 @@ ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
 machine itself or through such a tunnel.
 
+## Restarts and updates
+
+`sudo systemctl restart koval.service` is safe at any time, but it ends the builds that are running: they are
+`failed` with `KV-I0001` and have to be started again. Waiting jobs stay in the queue. The first update to a server
+that keeps the whole request also ends the jobs that were waiting at that moment, because the older server did not
+record all of it. An install script that is asking for the status while the server is down stops with an error; run it
+again. Details: [architecture.md](architecture.md#what-a-restart-does).
+
 ## By hand
 
 The wizard runs these; you can too.
@@ -87,8 +95,8 @@ sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
 ```
 
 Copy the kernel and the images to `/usr/local/lib/koval/images` and set `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and
-`KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to their real names. Without a C/C++ image leave the last one
-empty (`KOVAL_FC_ROOTFS_C=`) and keep the line.
+`KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to their real names. `install-service.sh` leaves a name empty when
+there is no file under the template's name, and says so. Without a C/C++ image leave the last one empty.
 
 Then add to `/etc/koval/server.env` and restart `koval.service` (without this the server does not accept
 accounts):

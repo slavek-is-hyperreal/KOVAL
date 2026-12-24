@@ -156,7 +156,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "The build of the user's project failed.", hint: "Inspect the job status for the error message and fix the project." }),
     (ErrorCode::IsaViolation, CodeInfo { code: "KV-B0002", name: "isa_violation", exit: ExitCode::BuildFailed,
         summary: "The built binaries contain instructions the target CPU cannot execute and that are not proven to run only after a CPUID test (host-side ISA scan against the hardware profile). The message says for each site whether it is unguarded or unknown, and why.",
-        hint: "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove." }),
+        hint: "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove. If the message says that the rebuild did not happen, build again." }),
     (ErrorCode::SwarogFailed, CodeInfo { code: "KV-B0003", name: "swarog_failed", exit: ExitCode::BuildFailed,
         summary: "SWARog could not be applied or refused an intrinsic (no lowering, a hard error such as RDPKRU, or an opt-in not given).",
         hint: "Read the swarog: lines of the build log; opt-ins go in [swarog] allow, or set [swarog] enable = false." }),
@@ -211,7 +211,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "The artifact's SHA-512 / SHA-384 digest differs from the digest in the signed statement (wrong file or tampered artifact).",
         hint: "Do not use the artifact. Check that the bundle belongs to this file." }),
     (ErrorCode::UntrustedKey, CodeInfo { code: "KV-V0005", name: "untrusted_key", exit: ExitCode::VerifyFailed,
-        summary: "A signature was made with a key id that is not trusted, of the wrong algorithm, or not the one named inside the signed statement.",
+        summary: "A signature was made with a key id that is not trusted, is revoked or has a status this version does not know, is of the wrong algorithm, or is not the one named inside the signed statement.",
         hint: "Pin the server's keys with --keys <file> (from GET /keys over a channel you trust); after a key rotation, add the new keys to the pinned file." }),
     (ErrorCode::LogProofInvalid, CodeInfo { code: "KV-V0006", name: "log_proof_invalid", exit: ExitCode::VerifyFailed,
         summary: "The transparency log inclusion proof does not lead to the signed checkpoint root, or the checkpoint does not match the proof.",
@@ -233,6 +233,15 @@ impl ErrorCode {
     }
     pub fn exit(self) -> ExitCode {
         self.info().exit
+    }
+    /// The code of a `failed` job: the server starts `error_msg` with `KV-I0001`
+    /// when it, and not the project, is the reason (a restart).
+    pub fn of_failed_job(error_msg: &str) -> ErrorCode {
+        if error_msg.starts_with("KV-I0001:") {
+            ErrorCode::Infra
+        } else {
+            ErrorCode::BuildFailed
+        }
     }
     /// What the code means.
     pub fn summary(self) -> Text {

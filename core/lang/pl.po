@@ -213,8 +213,8 @@ msgid "The built binaries contain instructions the target CPU cannot execute and
 msgstr "Zbudowany program ma instrukcje, których docelowy procesor nie zna, i nie udało się dowieść, że ruszają tylko po sprawdzeniu procesora (CPUID). Komunikat mówi dla każdego miejsca, czy brak tam sprawdzenia, czy nie wiadomo, i dlaczego."
 
 #: core/src/error.rs
-msgid "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove."
-msgstr "Pozwól SWARogowi zamienić te instrukcje ([swarog] enable = true w koval.toml), usuń wstawki asemblera dla nowszych procesorów albo ustaw [swarog] on_violation = \"warn\", jeśli kod sprawdza procesor w sposób, którego serwer nie umie dowieść."
+msgid "Let SWARog lower the intrinsics ([swarog] enable = true in koval.toml), remove inline assembly for newer CPUs, or set [swarog] on_violation = \"warn\" when the code is behind a CPUID check the server cannot prove. If the message says that the rebuild did not happen, build again."
+msgstr "Pozwól SWARogowi zamienić te instrukcje ([swarog] enable = true w koval.toml), usuń wstawki asemblera dla nowszych procesorów albo ustaw [swarog] on_violation = \"warn\", jeśli kod sprawdza procesor w sposób, którego serwer nie umie dowieść. Jeśli komunikat mówi, że ponowne budowanie się nie odbyło, zbuduj jeszcze raz."
 
 #: core/src/error.rs
 msgid "SWARog could not be applied or refused an intrinsic (no lowering, a hard error such as RDPKRU, or an opt-in not given)."
@@ -377,8 +377,8 @@ msgid "Do not use the artifact. Check that the bundle belongs to this file."
 msgstr "Nie używaj tego pliku. Sprawdź, czy poświadczenie należy do niego."
 
 #: core/src/error.rs
-msgid "A signature was made with a key id that is not trusted, of the wrong algorithm, or not the one named inside the signed statement."
-msgstr "Podpis zrobiono kluczem, któremu nie ufasz, kluczem złego rodzaju albo innym niż wymieniony w podpisanym oświadczeniu."
+msgid "A signature was made with a key id that is not trusted, is revoked or has a status this version does not know, is of the wrong algorithm, or is not the one named inside the signed statement."
+msgstr "Podpis zrobiono kluczem, któremu nie ufasz, który jest unieważniony albo ma stan nieznany tej wersji, kluczem złego rodzaju albo innym niż wymieniony w podpisanym oświadczeniu."
 
 #: core/src/error.rs
 msgid "Pin the server's keys with --keys <file> (from GET /keys over a channel you trust); after a key rotation, add the new keys to the pinned file."
@@ -589,8 +589,8 @@ msgid "the key list contains no usable key"
 msgstr "na liście nie ma klucza, którego można użyć"
 
 #: core/src/verify.rs
-msgid "the key list contains no usable key ({count} keys have an id that does not match their bytes)"
-msgstr "na liście nie ma klucza, którego można użyć (kluczy z identyfikatorem niezgodnym z treścią: {count})"
+msgid "the key list contains no usable key; skipped: {reasons}"
+msgstr "na liście nie ma klucza, którego można użyć; pominięte: {reasons}"
 
 #: core/src/verify.rs
 msgid "cannot read artifact {artifact}: {e}"
@@ -599,3 +599,11 @@ msgstr "nie da się odczytać pliku {artifact}: {e}"
 #: core/src/verify.rs
 msgid "{artifact} failed verification: {join}"
 msgstr "{artifact} nie przeszedł sprawdzenia: {join}"
+
+#: core/src/verify.rs
+msgid "Do not use the artifact. A revoked key proves nothing, so genuine programs built before the revocation are refused too: get the new key file from the operator over a channel you trust and build the program again."
+msgstr "Nie używaj tego pliku. Unieważniony klucz niczego nie dowodzi, więc odrzucane są też prawdziwe programy zbudowane przed unieważnieniem: pobierz od operatora nowy plik z kluczami kanałem, któremu ufasz, i zbuduj program jeszcze raz."
+
+#: core/src/verify.rs
+msgid "Do not use the artifact. The key list may come from a newer Koval: update koval."
+msgstr "Nie używaj tego pliku. Lista kluczy może pochodzić z nowszego Kovala: zaktualizuj koval."

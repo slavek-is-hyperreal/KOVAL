@@ -34,12 +34,22 @@ impl BuildWorker {
         }
     }
 
-    /// Starts the background build processing loop
-    pub fn start(mut self) {
+    /// Starts the background build processing loop. `backlog` holds the jobs
+    /// that waited before a restart: they go first, whatever the capacity of
+    /// the queue.
+    pub fn start(mut self, backlog: Vec<Job>) {
+        let mut backlog = std::collections::VecDeque::from(backlog);
         let limit = max_concurrent_builds(std::env::var("KOVAL_MAX_CONCURRENT_BUILDS").ok().as_deref());
         let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
-            while let Some(job) = self.receiver.recv().await {
+            loop {
+                let job = match backlog.pop_front() {
+                    Some(job) => job,
+                    None => match self.receiver.recv().await {
+                        Some(job) => job,
+                        None => break,
+                    },
+                };
                 // A job cancelled while it waited in the queue never starts
                 // and does not wait for a build slot.
                 let still_queued = {
@@ -287,11 +297,11 @@ fn run_job(
     if cacheable {
         let cached = {
             let conn = conn_mutex.lock().unwrap();
-            lookup_cached_artifact(&conn, &cache_key)
+            lookup_cached_artifact(&conn, job.token_id, &cache_key)
         };
         if let Some((cached_path, cached_sha, cached_meta)) = cached {
-            // Serve a copy under this job's own id, so that job ids of other
-            // tokens are never handed out. The build metadata goes with it.
+            // Serve a copy under this job's own id: every request has its own
+            // job and archive. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
             // The copy is re-hashed: a cached archive that changed on disk must
             // not get a fresh signature. On a mismatch the job is built again
@@ -331,6 +341,8 @@ fn run_job(
     // 7. Build and package
     let archive_name = format!("{}.tar.gz", job.id);
     let build_metadata: Option<String>;
+    // A SWARog rebuild that did not finish: the result is not the one to keep.
+    let mut rebuild_failed = false;
     let archive_path = if in_vm {
         let vm = VmJob {
             job: &job,
@@ -353,8 +365,13 @@ fn run_job(
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta, tt, ext, needs)) => {
+                rebuild_failed = meta.as_ref().is_some_and(|m| m.rebuild_failed.is_some());
                 let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
-                build_metadata = with_c_target(doc, needs.as_ref());
+                let not_checked = match &meta {
+                    Some(m) => m.not_checked.as_deref(),
+                    None => swarog_plan.as_ref().and_then(|p| p.not_scanned()),
+                };
+                build_metadata = with_isa_scan(with_c_target(doc, needs.as_ref()), not_checked);
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -381,7 +398,7 @@ fn run_job(
         };
         match backend.build(&request) {
             Ok(out) => {
-                build_metadata = metadata_json(None, &submodules, None, None);
+                build_metadata = with_isa_scan(metadata_json(None, &submodules, None, None), Some(NOT_SCANNED_WITHOUT_VM));
                 out.archive_path
             }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
@@ -408,7 +425,7 @@ fn run_job(
 
     // 9. Store artifact record (and cache entry), transition to done
     cleanup_job_dirs(&build_dir, &meta_dir);
-    let cache_entry = if cacheable { Some(cache_key.as_str()) } else { None };
+    let cache_entry = if cacheable && !rebuild_failed { Some(cache_key.as_str()) } else { None };
     finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry, build_metadata.as_deref())
 }
 
@@ -440,6 +457,25 @@ fn metadata_json(
         doc["swarog_ext"] = serde_json::json!({ "link": x });
     }
     Some(doc.to_string())
+}
+
+/// Why nothing was checked, for builds that run on the host.
+const NOT_SCANNED_WITHOUT_VM: &str = "builds without the Firecracker sandbox are not scanned";
+
+/// Adds `isa_scan` to the build metadata of a job whose result nothing
+/// checked. A scanned job has none; its results are under `swarog.scan`.
+fn with_isa_scan(doc: Option<String>, not_checked: Option<&str>) -> Option<String> {
+    let Some(reason) = not_checked else { return doc };
+    let mut doc: serde_json::Value = doc
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
+    doc["isa_scan"] = serde_json::json!({ "status": "not_run", "reason": reason });
+    Some(doc.to_string())
+}
+
+/// The warning of a job whose result nothing checked.
+fn not_checked_warning(why: &str) -> String {
+    format!("nothing was checked against the target CPU: {why}")
 }
 
 /// Adds `c_target`, what a 32-bit result needs from the system it runs on
@@ -606,7 +642,7 @@ fn run_rust_in_vm(
     vendor_dir: &Path,
     vm_id: &str,
     with_swarog: bool,
-) -> Result<VmRun, String> {
+) -> Result<VmRun, RunError> {
     use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, swarog_target, BuildMode};
     use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
 
@@ -620,10 +656,10 @@ fn run_rust_in_vm(
         meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
     }
     let mut env = v.build_config.env.clone();
-    add_hardware_json(v, &mut env, &mut meta_files)?;
+    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
     let mut env = prepare_cargo_envs(&env, &flags, target);
     if with_swarog {
-        env.extend(v.swarog.ok_or("SWARog build without a plan")?.pass_env());
+        env.extend(v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?.pass_env());
     }
     env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
 
@@ -644,7 +680,7 @@ fn run_rust_in_vm(
         args.push(a);
     }
     let collect = match mode {
-        BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
         // cargo builds only the named binaries: all it built is returned.
         _ => Collect::Multi,
     };
@@ -680,21 +716,53 @@ fn add_hardware_json(v: &VmJob, env: &mut HashMap<String, String>, meta_files: &
     Ok(())
 }
 
+/// Why one VM build gave no result.
+#[derive(Debug)]
+struct RunError {
+    message: String,
+    /// The build never reported how it ended (time limit, the VM did not
+    /// start, a server error): the next attempt may well succeed, so nothing
+    /// that depends on this one may be cached. Otherwise the project's own
+    /// build failed, or its outputs were refused.
+    infrastructure: bool,
+}
+
+impl RunError {
+    fn infrastructure(message: String) -> Self {
+        RunError { message, infrastructure: true }
+    }
+}
+
+impl From<String> for RunError {
+    fn from(message: String) -> Self {
+        RunError { message, infrastructure: false }
+    }
+}
+
+impl From<RunError> for String {
+    fn from(e: RunError) -> Self {
+        e.message
+    }
+}
+
 /// Runs the build (`run(vm_id, with_swarog)`) under the job's SWARog policy and
 /// packages the result; the same for every backend.
 ///
 /// With a SWARog plan the returned binaries are scanned on the host against
 /// the target profile, and (`enable = "auto"`) the project is rebuilt once
 /// with SWARog when the plain build contains instructions the target lacks.
-fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -> Result<VmBuilt, String> {
+fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>) -> Result<VmBuilt, String> {
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
     let plan = match v.swarog {
         Some(p) if p.scan => p,
-        // SWARog off or not an x86 target: the build as before.
-        _ => {
+        // Nothing to scan (`Plan::not_scanned`): the build as before.
+        other => {
             let built = run(&v.job.id, false)?;
+            if let Some(why) = other.and_then(|p| p.not_scanned()) {
+                log_warnings(v, [not_checked_warning(why)].iter());
+            }
             let r = time_travel_report(v, &built.out_dir).and_then(|tt| {
                 let ext = ext_link_report(v, &built.out_dir)?;
                 package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext, built.needs.clone()))
@@ -703,7 +771,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             return r;
         }
     };
-    let flags = &v.job.hardware.cpu.flags;
+    // ARM's `aes` must not permit x86 AES: such a profile names no x86 feature.
+    let arm = crate::hwdefaults::profile_family(&v.job.hardware) == Some(crate::hwdefaults::Family::Aarch64);
+    let flags: &[String] = if arm { &[] } else { &v.job.hardware.cpu.flags };
     let mut meta = swarog::Metadata {
         policy: plan.policy.clone(),
         applied: false,
@@ -718,7 +788,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         guarded: Vec::new(),
         unproven: Vec::new(),
         left_out: Vec::new(),
+        rebuild_failed: None,
         warnings: Vec::new(),
+        not_checked: None,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
     let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
@@ -813,18 +885,18 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         // auto: one rebuild with SWARog when it can be applied.
         let text = remaining_text(&judged1) + &unread_text(&unread1);
         let pgo = v.job.job_type != "standard";
-        let attempt: Result<(VmRun, swarog::Scanned), String> = if pgo {
-            Err("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string())
+        let attempt: Result<(VmRun, swarog::Scanned), RunError> = if pgo {
+            Err(RunError::from("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string()))
         } else {
-            plan.can_apply().and_then(|_| {
-                let id = uuid::Uuid::new_v4().to_string();
+            plan.can_apply().map_err(RunError::from).and_then(|_| {
+                let id = second_build_id(&v.job.id);
                 begin_second_build(v.archive.parent().unwrap_or(Path::new(".")), &v.job.id);
                 let built = run(&id, true)?;
                 match swarog::scan_outputs(&built.out_dir, flags) {
                     Ok(s) => Ok((built, s)),
                     Err(e) => {
                         built.cleanup();
-                        Err(format!("ISA scan failed: {}", e))
+                        Err(format!("ISA scan failed: {}", e).into())
                     }
                 }
             })
@@ -832,11 +904,13 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         // A failing link-layer oracle is the job's error, not a reason why
         // SWARog could not be applied.
         if let Err(e) = &attempt {
-            if e.starts_with(crate::extlink::CODE_ORACLE) {
+            if e.message.starts_with(crate::extlink::CODE_ORACLE) {
                 chosen.cleanup();
-                return Err(e.clone());
+                return Err(e.message.clone());
             }
         }
+        meta.rebuild_failed = attempt.as_ref().err().filter(|e| e.infrastructure).map(|e| e.message.clone());
+        let attempt = attempt.map_err(String::from);
         let attempt = attempt.and_then(|(run, (s, unread))| {
             let j = judge(&s, &run.out_dir);
             match verdict(&j, &unread, &run.out_dir) {
@@ -865,7 +939,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                     run.cleanup();
                 }
                 left_out = l;
-                meta.decision = "auto: only static libraries had instructions outside the target; SWARog not applied".to_string();
+                meta.decision = match &meta.rebuild_failed {
+                    Some(why) => format!("auto: the rebuild with SWARog did not happen: {}", why),
+                    None => "auto: only static libraries had instructions outside the target; SWARog not applied".to_string(),
+                };
                 meta.scan = scan1;
                 final_judged = judged1;
             }
@@ -891,12 +968,20 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
                 };
                 if fails {
                     chosen.cleanup();
+                    let what = if meta.rebuild_failed.is_some() {
+                        "the rebuild with SWARog did not happen, because that build did not finish (not an error of the project: build again)"
+                    } else {
+                        "SWARog could not fix that"
+                    };
                     return Err(format!(
-                        "{}: the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that ({}):\n{}{}",
-                        swarog::CODE_ISA, why, text, note_32_bit(plan)
+                        "{}: the binaries contain instructions the target CPU cannot execute, and {} ({}):\n{}{}",
+                        swarog::CODE_ISA, what, why, text, note_32_bit(plan)
                     ));
                 }
-                meta.decision = format!("auto: instructions outside the target, SWARog not applied: {}", why);
+                meta.decision = match &meta.rebuild_failed {
+                    Some(_) => format!("auto: the rebuild with SWARog did not happen: {}", why),
+                    None => format!("auto: instructions outside the target, SWARog not applied: {}", why),
+                };
                 meta.warnings.push(format!(
                     "the artifact contains instructions the target CPU cannot execute (fine only if they sit behind a CPUID check):\n{}",
                     text
@@ -919,6 +1004,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
         ));
     }
     meta.warnings.extend(final_judged.warnings);
+    if let Some(why) = &meta.rebuild_failed {
+        meta.warnings.push(format!(
+            "the rebuild with SWARog did not happen, because that build did not finish ({why}). \
+             This result is not cached: build again to get the rebuild."
+        ));
+    }
     // Named in the report, so that nothing outside the profile passes unsaid.
     for r in meta.scan.iter().filter(|r| r.prefetchw_as_hint > 0) {
         meta.warnings.push(format!(
@@ -926,13 +1017,30 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, String>) -
             r.file, r.prefetchw_as_hint
         ));
     }
+    // A scan that looked at nothing does not say "clean".
+    // What is not returned was not checked for anyone.
+    if meta.scan.iter().filter(|r| !gone.contains(&r.file)).all(|r| r.instructions == 0) {
+        let why = if !unread1.is_empty() || meta.warnings.iter().any(|w| w.starts_with("ISA scan failed")) {
+            "the ISA scan could not read the result (see swarog.warnings and swarog.left_out)"
+        } else if !gone.is_empty() {
+            "the returned files hold no x86 code; the libraries that do were left out (see swarog.left_out)"
+        } else {
+            "the result holds no x86 program or library"
+        };
+        if meta.decision.starts_with("scan ") {
+            meta.decision = format!("nothing was checked: {why}");
+        }
+        meta.warnings.push(not_checked_warning(why));
+        meta.not_checked = Some(why.to_string());
+    }
     meta.warnings.extend(left_out.iter().map(|l| l.warning()));
     meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    log_warnings(v, meta.warnings.iter().filter(|w| w.contains("[[swarog.exception]]") || w.contains("is not in the result")));
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked"];
+    log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();
     }
@@ -1014,7 +1122,7 @@ fn run_c_in_vm(
     c: &crate::backend::c::CDetection,
     vm_id: &str,
     with_swarog: bool,
-) -> Result<VmRun, String> {
+) -> Result<VmRun, RunError> {
     use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
 
     let mut flags = v.c_flags.clone();
@@ -1040,7 +1148,7 @@ fn run_c_in_vm(
     }
     let target = crate::ctarget::get(v.job.target.as_deref())?;
     let mut env = v.build_config.env.clone();
-    add_hardware_json(v, &mut env, &mut meta_files)?;
+    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
     let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
     let mut env = crate::backend::c::guest_env(&env, &flags, pgo)?;
     // A plain Makefile gets Koval's link flags on make's command line.
@@ -1049,7 +1157,7 @@ fn run_c_in_vm(
         env.insert("KOVAL_LDFLAGS".to_string(), flags.ldflags.join(" "));
     }
     if with_swarog {
-        let plan = v.swarog.ok_or("SWARog build without a plan")?;
+        let plan = v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?;
         for (k, val) in plan.guest_env() {
             env.insert(k, val);
         }
@@ -1086,7 +1194,7 @@ fn run_c_in_vm(
         Ok(needs) => run.needs = needs,
         Err(e) => {
             run.cleanup();
-            return Err(e);
+            return Err(e.into());
         }
     }
     Ok(run)
@@ -1116,7 +1224,7 @@ fn finish_vm_run(
     with_swarog: bool,
     run: Result<crate::sandbox::VmResult, String>,
     what: &str,
-) -> Result<VmRun, String> {
+) -> Result<VmRun, RunError> {
     let work = cfg.jobs_dir.join(vm_id).with_extension("work");
     let artifacts_dir = v.archive.parent().unwrap_or(Path::new("."));
     let res = match run {
@@ -1135,7 +1243,7 @@ fn finish_vm_run(
                     save_build_log(artifacts_dir, v, vm_id, &text);
                 }
             }
-            return Err(e);
+            return Err(RunError::infrastructure(e));
         }
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
@@ -1151,21 +1259,23 @@ fn finish_vm_run(
         });
         std::fs::remove_dir_all(&work).ok();
         if let Some(e) = stopped {
-            return Err(e);
+            return Err(e.into());
         }
         let code = if with_swarog && res.guest_log.contains("swarog: ") {
             format!("{}: ", crate::swarog::CODE_FAILED)
         } else {
             String::new()
         };
-        return Err(format!(
+        let message = format!(
             "{}{}{} failed in the sandbox (exit {:?}):\n{}",
             code,
             what,
             if with_swarog { " with SWARog" } else { "" },
             res.guest_exit,
             truncate_stderr(&res.guest_log)
-        ));
+        );
+        // Without an exit status the guest never got to the end of the build.
+        return Err(RunError { message, infrastructure: res.guest_exit.is_none() });
     }
     Ok(VmRun { out_dir: res.out_dir, work, needs: None })
 }
@@ -1225,9 +1335,10 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
 /// `error_msg` of a cancelled job.
 pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
 
-/// Returns (artifact path, sha256) of a finished cached build, if any.
-pub(crate) fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
-    let job_id = db::get_cache_entry(conn, cache_key).ok()??;
+/// Returns (artifact path, sha256, build metadata) of a finished build in the
+/// cache of `owner`, if any.
+pub(crate) fn lookup_cached_artifact(conn: &Connection, owner: i64, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
+    let job_id = db::get_cache_entry(conn, owner, cache_key).ok()??;
     let status = db::get_job_status(conn, &job_id).ok()??;
     if status.status != "done" {
         return None;
@@ -1536,11 +1647,34 @@ pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
         .map_err(|_| format!("Failed to read {}", name))
 }
 
-fn build_dir_for(job_id: &str) -> PathBuf {
+/// The VM id of a job's second build. Derived from the job id (UUID version 8
+/// instead of 4), so that the next start of the server can tell whose work
+/// directory it finds.
+fn second_build_id(job_id: &str) -> String {
+    match uuid::Uuid::parse_str(job_id) {
+        Ok(id) => {
+            let mut bytes = id.into_bytes();
+            bytes[6] = (bytes[6] & 0x0f) | 0x80;
+            uuid::Uuid::from_bytes(bytes).to_string()
+        }
+        Err(_) => uuid::Uuid::new_v4().to_string(),
+    }
+}
+
+/// The job a VM id belongs to (see [`second_build_id`]).
+pub(crate) fn job_of_vm_id(vm_id: &str) -> String {
+    let mut id = vm_id.to_string();
+    if id.len() == 36 && id.as_bytes()[14] == b'8' {
+        id.replace_range(14..15, "4");
+    }
+    id
+}
+
+pub(crate) fn build_dir_for(job_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("koval_build_{}", job_id))
 }
 
-fn meta_dir_for(job_id: &str) -> PathBuf {
+pub(crate) fn meta_dir_for(job_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("koval_meta_{}", job_id))
 }
 
@@ -1872,6 +2006,7 @@ mod tests {
             compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
+            unscannable: None,
             first_with_swarog: false,
             features: vec!["+sse2".into()],
             compiler_overridden: None,
@@ -2082,21 +2217,24 @@ mod tests {
         db::insert_cache_entry(&conn, "key", "job-a", "2026-12-17T00:00:00Z").unwrap();
 
         // Not done yet -> miss.
-        assert!(lookup_cached_artifact(&conn, "key").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "key").is_none());
 
         db::update_job_status(&conn, "job-a", "done", None, Some("2026-12-17T00:01:00Z"), None).unwrap();
-        let (path, sha, meta) = lookup_cached_artifact(&conn, "key").expect("cache hit");
+        let (path, sha, meta) = lookup_cached_artifact(&conn, token_id, "key").expect("cache hit");
         assert_eq!(path, archive);
         assert_eq!(sha, "abc");
         assert_eq!(meta, None);
         // The build metadata of the original job comes with a cache hit.
         db::set_job_build_metadata(&conn, "job-a", "{\"schema\":1}").unwrap();
-        assert_eq!(lookup_cached_artifact(&conn, "key").unwrap().2.as_deref(), Some("{\"schema\":1}"));
+        assert_eq!(lookup_cached_artifact(&conn, token_id, "key").unwrap().2.as_deref(), Some("{\"schema\":1}"));
+
+        // Another user's cache -> miss.
+        assert!(lookup_cached_artifact(&conn, token_id + 1, "key").is_none());
 
         // Unknown key -> miss; missing file -> miss.
-        assert!(lookup_cached_artifact(&conn, "other").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "other").is_none());
         std::fs::remove_file(&archive).unwrap();
-        assert!(lookup_cached_artifact(&conn, "key").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "key").is_none());
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2799,7 +2937,9 @@ fn main() {
             guarded: Vec::new(),
             unproven: Vec::new(),
             left_out: Vec::new(),
+            rebuild_failed: None,
             warnings: vec![],
+            not_checked: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
@@ -3298,17 +3438,33 @@ fn main() {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    #[test]
+    fn a_profile_without_features_still_accepts_guarded_code() {
+        use crate::isaguard::fixtures;
+        for flags in [&[][..], &["fpu", "sse", "sse2", "lm"]] {
+            let flags: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
+            let (res, _) = checked_on(&flags, "", fixtures::GUARDED, Err("no rebuild"));
+            let meta = res.unwrap_or_else(|e| panic!("{flags:?}: {e}"));
+            assert!(!meta.guarded.is_empty(), "{flags:?}: {meta:?}");
+        }
+    }
+
     /// `build_checked` with a fake VM: the "build" returns a program compiled
     /// on the host. `binary` is what the plain build returns, `rebuilt` what
     /// the SWARog build returns (`Err`: it fails with this message).
     fn checked(toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
+        checked_on(&crate::isaguard::fixtures::ivy(), toml_text, binary, rebuilt)
+    }
+
+    /// [`checked`] for a profile with these CPU flags.
+    fn checked_on(flags: &[String], toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
         use crate::isaguard::fixtures;
         use uuid::Uuid;
         let root = fixtures::dir("checked");
         let plain = fixtures::compile(&root.join("plain"), "prog", binary);
         let second = rebuilt.map(|m| fixtures::compile(&root.join("second"), "prog", m)).map_err(String::from);
         let mut hardware = schema::HardwareProfile::default();
-        hardware.cpu.flags = fixtures::ivy();
+        hardware.cpu.flags = flags.to_vec();
         let job = Job {
             id: Uuid::new_v4().to_string(),
             token_id: 1,
@@ -3368,7 +3524,7 @@ fn main() {
     /// `build_checked` on a fake build that installs a program and a static
     /// library with AVX2 code nothing guards. `linked`: the program holds it.
     /// Returns the metadata, the files of the archive and the job log.
-    fn with_static_library(toml_text: &str, linked: bool, make_goals: &[&str], program: bool) -> Result<(crate::swarog::Metadata, Vec<String>, String), String> {
+    fn with_static_library(toml_text: &str, linked: bool, make_goals: &[&str], program: bool, lost: bool) -> Result<(crate::swarog::Metadata, Vec<String>, String), String> {
         use crate::isaguard::fixtures;
         let root = fixtures::dir("leftout");
         std::fs::create_dir_all(root.join("src")).unwrap();
@@ -3412,7 +3568,10 @@ fn main() {
         let res = build_checked(&v, &|_, with_swarog| {
             // The SWARog build fails to compile, as when it meets assembly it cannot do.
             if with_swarog {
-                return Err("cannot lower".to_string());
+                return Err(match lost {
+                    true => RunError::infrastructure("build timed out after 60 s".to_string()),
+                    false => RunError::from("cannot lower".to_string()),
+                });
             }
             runs.set(runs.get() + 1);
             let work = root.join(format!("work{}", runs.get()));
@@ -3433,9 +3592,54 @@ fn main() {
         res
     }
 
+    /// The programs pass and only a static library does not: the job ends
+    /// `done` also under `on_violation = "error"`, so a rebuild that did not
+    /// finish must be told apart there too.
+    #[test]
+    fn a_lost_rebuild_is_named_when_only_a_static_library_is_left_out() {
+        let (meta, list, log) = with_static_library("", false, &[], true, true).unwrap();
+        assert_eq!(list, ["prog"]);
+        assert_eq!(meta.rebuild_failed.as_deref(), Some("build timed out after 60 s"));
+        assert_eq!(meta.decision, "auto: the rebuild with SWARog did not happen: build timed out after 60 s");
+        assert!(log.contains("[koval: warning: the rebuild with SWARog did not happen"), "{}", log);
+        let (meta, ..) = with_static_library("", false, &[], true, false).unwrap();
+        assert!(meta.rebuild_failed.is_none() && meta.decision.contains("only static libraries"), "{}", meta.decision);
+        // The program itself does not fit: the job fails and says what happened.
+        let e = with_static_library("", true, &[], true, true).unwrap_err();
+        assert!(e.starts_with(crate::swarog::CODE_ISA) && e.contains("did not happen") && e.contains("timed out"), "{}", e);
+        assert!(!e.contains("could not fix"), "{}", e);
+    }
+
+    /// Only a build that reports no exit status counts as lost by the server.
+    #[test]
+    fn a_vm_build_without_an_exit_status_is_infrastructure() {
+        let root = std::env::temp_dir().join(format!("koval_run_error_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = crate::sandbox::Config::from_lookup(|k| (k == "KOVAL_SANDBOX").then(|| "host-unsafe-dev".to_string())).unwrap();
+        cfg.jobs_dir = root.clone();
+        let job = Job {
+            id: uuid::Uuid::new_v4().to_string(), token_id: 1, project: "https://example.invalid/p".into(), git_ref: "main".into(),
+            hardware: Default::default(), binary: None, package: None, target: None, job_type: "standard".into(),
+            pgo_source_job_id: None, cmake_args: None, options: Default::default(),
+        };
+        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
+        let v = VmJob {
+            job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
+            c_flags: &Default::default(), swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1",
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None,
+        };
+        let lost = |run| finish_vm_run(&cfg, &v, &job.id, true, run, "build").err().expect("an error").infrastructure;
+        let ended = |guest_exit| Ok(crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: String::new() });
+        assert!(lost(Err("build timed out after 60 s".to_string())));
+        assert!(lost(ended(None)));
+        assert!(!lost(ended(Some(2))));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn test_an_unprovable_static_library_is_left_out_not_fatal() {
-        let (meta, list, log) = with_static_library("", false, &[], true).unwrap();
+        let (meta, list, log) = with_static_library("", false, &[], true, false).unwrap();
         assert_eq!(list, ["prog"]);
         assert_eq!(meta.left_out.len(), 1, "{:?}", meta.left_out);
         assert_eq!(meta.left_out[0].file, "lib/liba.a");
@@ -3445,14 +3649,14 @@ fn main() {
         let json: serde_json::Value = serde_json::to_value(&meta).unwrap();
         assert_eq!(json["left_out"][0]["file"], "lib/liba.a");
         // What was linked from it is judged in the program: nothing unproven gets through.
-        let e = with_static_library("", true, &[], true).unwrap_err();
+        let e = with_static_library("", true, &[], true, false).unwrap_err();
         assert!(e.starts_with(crate::swarog::CODE_ISA) && e.contains("prog"), "{}", e);
         // Named by a make goal or by an exception: it must be in the result.
-        assert!(with_static_library("", false, &["liba.a"], true).unwrap_err().contains("liba.a"));
+        assert!(with_static_library("", false, &["liba.a"], true, false).unwrap_err().contains("liba.a"));
         let named = "[[swarog.exception]]\nfile = \"liba.a\"\nfeatures = [\"fma\"]\nreason = \"r\"\nuntil = \"roadmap item\"\n";
-        assert!(with_static_library(named, false, &[], true).is_err());
+        assert!(with_static_library(named, false, &[], true, false).is_err());
         // Nothing else to return.
-        assert!(with_static_library("", false, &[], false).is_err());
+        assert!(with_static_library("", false, &[], false, false).is_err());
     }
 
     #[test]

@@ -1,0 +1,15 @@
+notatka o pliku merge_files.py (dawniej merge_files.py)
+
+PL
+Co to było: Skrypt w Pythonie: zbierał kod i dokumenty repozytorium, dla każdej gałęzi, do plików tekstowych.
+Kto i kiedy używał: Prywatne narzędzie z pierwszego commita. Do czego szły te pliki i kiedy był używany: nie wiadomo.
+Dlaczego w archiwum: Nic go nie wywołuje. Ma wpisaną na sztywno ścieżkę, zbiera też plik .env i przełącza gałęzie: nie uruchamiać. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: Brak. Do przeglądania kodu służy git.
+Ostatni commit w starym miejscu: 1b78a17 (2026-05-25)
+
+EN
+What it was: A Python script that gathered the code and documents of each branch into text files.
+Who used it and when: A personal tool from the first commit. What the files were for and when it was used: unknown.
+Why archived: Nothing calls it. It has a hard-coded path, also collects .env and switches branches: do not run it. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: None. Use git to read the code.
+Last commit in the old place: 1b78a17 (2026-05-25)

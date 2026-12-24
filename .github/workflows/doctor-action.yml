@@ -90,8 +90,13 @@ jobs:
           BLIND: ${{ steps.blind.outcome }}
           BLIND_RESULT: ${{ steps.blind.outputs.result }}
         run: |
-          [ "$BAD" = failure ] && [ "$BAD_RESULT" = fail ] && [ "$BAD_N" -gt 0 ]
-          [ "$GOOD_RESULT" = pass ]
-          [ "$NEVER_RESULT" = warn ]
-          [ "$WRONG" = failure ] && [ "$WRONG_RESULT" = fail ]
-          [ "$BLIND" = failure ] && [ "$BLIND_RESULT" = incomplete ]
+          # One check per line: under bash -e a failing [ a ] that is followed by && does not stop the step.
+          [ "$BAD" = failure ] || { echo "::error::bad: outcome is '$BAD', expected failure"; exit 1; }
+          [ "$BAD_RESULT" = fail ] || { echo "::error::bad: result is '$BAD_RESULT', expected fail"; exit 1; }
+          [ "$BAD_N" -gt 0 ] || { echo "::error::bad: unguarded is '$BAD_N', expected more than 0"; exit 1; }
+          [ "$GOOD_RESULT" = pass ] || { echo "::error::good: result is '$GOOD_RESULT', expected pass"; exit 1; }
+          [ "$NEVER_RESULT" = warn ] || { echo "::error::never: result is '$NEVER_RESULT', expected warn"; exit 1; }
+          [ "$WRONG" = failure ] || { echo "::error::wrong: outcome is '$WRONG', expected failure"; exit 1; }
+          [ "$WRONG_RESULT" = fail ] || { echo "::error::wrong: result is '$WRONG_RESULT', expected fail"; exit 1; }
+          [ "$BLIND" = failure ] || { echo "::error::blind: outcome is '$BLIND', expected failure"; exit 1; }
+          [ "$BLIND_RESULT" = incomplete ] || { echo "::error::blind: result is '$BLIND_RESULT', expected incomplete"; exit 1; }

@@ -1,0 +1,15 @@
+notatka o pliku results-bitnet-2026-12.md (dawniej docs/results-bitnet-2026-12.md)
+
+PL
+Co to było: Test odbiorczy SWARoga: bitnet.cpp na Ivy Bridge (instrukcje, wyniki, szybkość), 2026-12-18 i 19.
+Kto i kiedy używał: Źródło liczb w README.md i wpisie na blogu z 2026-12-22.
+Dlaczego w archiwum: Raport z datą; część wyników w nim samym jest oznaczona jako zastąpiona. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: Brak nowszego pomiaru. O submodułach i CPUID: docs/koval-toml.md.
+Ostatni commit w starym miejscu: 96e00ce (2026-12-24)
+
+EN
+What it was: SWARog's acceptance test: bitnet.cpp on Ivy Bridge (instructions, output, speed), 2026-12-18 and 19.
+Who used it and when: The source of numbers in README.md and the blog post of 2026-12-22.
+Why archived: A dated report; parts of it are marked there as superseded. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: There is no newer measurement. Submodules and CPUID: docs/koval-toml.md.
+Last commit in the old place: 96e00ce (2026-12-24)

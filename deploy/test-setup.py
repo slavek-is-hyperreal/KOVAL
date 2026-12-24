@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 failed = 0
 REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env "
-        "mktemp tr cut sort touch").split()
+        "mktemp tr cut sort touch tail").split()
 
 
 def check(name, ok, detail=""):
@@ -57,10 +57,11 @@ case $1 in
         : > "$R/usr/local/lib/koval/firecracker/firecracker"; chmod +x "$R/usr/local/lib/koval/firecracker/firecracker"
         printf 'SERVICE_USER=koval\nJOBS_BASE=%s/jobs\n' "$KOVAL_DATA_DIR" > "$R/etc/koval/jail.conf"
         unit koval-cgroup.service ;;
-    */install-service.sh)
-        mkdir -p "$R/usr/local/lib/koval" "$R$KOVAL_DATA_DIR/db"; cp "$2" "$R/usr/local/lib/koval/koval-server"
+    */install-service.sh)   # the real installer, on the fake system: as "root", with a systemctl that does nothing
+        mkdir -p "$R/etc/koval" "$R/etc/systemd/system"
+        PATH="$FAKE/rootbin:$PATH" "$@" || exit
         echo legacy-token-0123 > "$R$KOVAL_DATA_DIR/db/admin_token"
-        unit koval.service; answer_server ;;
+        answer_server ;;
     docker) [ "$2" = pull ] || { echo "fake: unexpected docker $*" >&2; exit 1; } ;;
     */keycloak/install.sh)
         unit koval-keycloak.service; : > "$FAKE/kc_up"; unit koval.service.d/keycloak.conf
@@ -112,6 +113,15 @@ for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
     FAKES[name] = "exit 0"
 
 
+# only while install-service.sh runs: it believes it is root, and nothing it does reaches the real machine
+ROOTBIN = {
+    "id": "echo 0",
+    "install": 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec REAL_INSTALL "${a[@]}"',
+    "systemctl": "exit 0",
+    "sleep": "exit 0",
+}
+
+
 class System:
     """A made-up machine. By default: everything a new installation needs, nothing installed."""
 
@@ -126,6 +136,9 @@ class System:
         for name, body in FAKES.items():
             write(os.path.join(bin_, name), "#!/bin/bash\n" + body.replace("REAL_PYTHON", sys.executable) + "\n")
         write(os.path.join(bin_, "sudo"), SUDO)
+        for name, body in ROOTBIN.items():
+            write(os.path.join(self.fake, "rootbin", name),
+                  "#!/bin/bash\n" + body.replace("REAL_INSTALL", shutil.which("install")) + "\n")
         write(self.fake + "/ok", "#!/bin/bash\nexit 0\n")
         write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
         write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
@@ -158,7 +171,7 @@ class System:
 
     def run(self, *args, lang="C.UTF-8", stdin=""):
         env = {"PATH": self.fake + "/bin", "HOME": self.home, "LANG": lang, "FAKE": self.fake, "REPO": REPO,
-               "KOVAL_SETUP_TEST_ROOT": self.root, "KOVAL_SETUP_WAIT": "3", "CARGO_TARGET_DIR": self.dir + "/target",
+               "KOVAL_SETUP_TEST_ROOT": self.root, "KOVAL_SETUP_WAIT": "3", "TMPDIR": self.dir, "CARGO_TARGET_DIR": self.dir + "/target",
                "KOVAL_CONFIG": self.home + "/.config/koval/config.json", "KC_URL": "http://127.0.0.1:1"}  # nothing listens there: never a real Keycloak
         if "--yes" in args:
             path = self.dir + "/answers"
@@ -434,6 +447,111 @@ check("a wrong answer is not offered back; Enter then takes the good value",
       out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "Z Keycloakiem" in out, out)
 check("Keycloak: neither yes nor no is asked again", "odpowiedz tak albo nie" in out, out)
 check("yes to the address accepts the offered one", "przyjmuję 127.0.0.1:8090" in out, out)
+
+# ---- the names of the image files: none may name a file that is not there --------------------------------------
+IMAGE_KEYS = ("KOVAL_FC_KERNEL", "KOVAL_FC_ROOTFS", "KOVAL_FC_ROOTFS_C")
+PLACEHOLDER = "/usr/local/lib/koval/images/koval-c-trixie.squashfs"
+
+
+def settings(s):
+    return dict(l.split("=", 1) for l in s.get("etc/koval/server.env", True).splitlines() if "=" in l and l[0] != "#")
+
+
+def no_missing_file(s):
+    v = settings(s)
+    return all(k in v and (not v[k] or os.path.isfile(s.root + v[k])) for k in IMAGE_KEYS)
+
+
+def without_c_image(s):
+    os.remove(s.images + "/koval-c-swarog-abc-trixie.squashfs")
+
+
+s = System()
+without_c_image(s)
+rc, out = s.run("--yes")
+v = settings(s)
+check("no C/C++ image: the key is written empty, Rust builds have their files", rc == 0 and v.get("KOVAL_FC_ROOTFS_C") == ""
+      and v.get("KOVAL_FC_ROOTFS") and v.get("KOVAL_FC_KERNEL") and no_missing_file(s), (v, out))
+
+s = System()
+rc, out = s.run("--yes")
+v = settings(s)
+check("both images: all three named, no warning", rc == 0 and all(v.get(k) for k in IMAGE_KEYS) and no_missing_file(s)
+      and "WARNING" not in out and "is empty" not in out, (v, out))
+
+
+def images_later(c_line):
+    """Installed without images; then Rust images arrive, with c_line already in server.env."""
+    s = System()
+    images = s.answers.pop("images_dir")
+    s.run("--yes")
+    if c_line is not None:
+        env = re.sub(r"(?m)^KOVAL_FC_ROOTFS_C=.*$", "KOVAL_FC_ROOTFS_C=" + c_line, s.get("etc/koval/server.env", True))
+        s.put("etc/koval/server.env", env)
+    s.answers["images_dir"] = images
+    without_c_image(s)
+    rc, out = s.run("--yes")
+    return s, rc, out
+
+
+s, rc, out = images_later(None)
+check("Rust images added later: no name of a missing file", rc == 0 and settings(s).get("KOVAL_FC_ROOTFS_C") == ""
+      and no_missing_file(s), (settings(s), out))
+s, rc, out = images_later(PLACEHOLDER)
+check("... and the line an earlier installer left there is emptied", rc == 0 and
+      settings(s).get("KOVAL_FC_ROOTFS_C") == "" and no_missing_file(s), (settings(s), out))
+s, rc, out = images_later("/mnt/away/mine.squashfs")
+check("... but a name the person wrote stays, and the missing file is said", rc == 0 and
+      settings(s).get("KOVAL_FC_ROOTFS_C") == "/mnt/away/mine.squashfs" and
+      re.search("WARNING.*KOVAL_FC_ROOTFS_C.*/mnt/away/mine.squashfs", out), (settings(s), out))
+
+
+def by_hand(s, lang="C.UTF-8"):
+    """sudo deploy/systemd/install-service.sh <server>, as docs/install.md says"""
+    env = {"PATH": "%s/rootbin:%s/bin" % (s.fake, s.fake), "LANG": lang, "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir,
+           "KOVAL_FETCH_SYSROOT": "/opt/rust"}
+    for d in ("etc/koval", "etc/systemd/system"):
+        os.makedirs(os.path.join(s.root, d), exist_ok=True)
+    p = subprocess.run([shutil.which("bash"), REPO + "/deploy/systemd/install-service.sh", s.fake + "/ok"], env=env,
+                       cwd=s.dir, capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+s = System()
+rc, out = by_hand(s)
+v = settings(s)
+check("by hand, no images: nothing names a missing file, and it is said", rc == 0 and all(v.get(k) == "" for k in IMAGE_KEYS)
+      and all(k + " is empty" in out for k in IMAGE_KEYS), (v, out))
+
+s = System()
+for f in ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-trixie.squashfs", "koval-c-trixie.squashfs"):
+    s.put("usr/local/lib/koval/images/" + f, "x")
+rc, out = by_hand(s)
+check("by hand, files with the template's names: all named, no warning", rc == 0 and all(settings(s).get(k) for k in IMAGE_KEYS)
+      and no_missing_file(s) and "WARNING" not in out and "is empty" not in out, (settings(s), out))
+
+
+def upgrade(c_line):
+    s = System()
+    s.put("usr/local/lib/koval/images/my-kernel", "x")
+    s.put("usr/local/lib/koval/images/my-rust", "x")
+    old = ("# mine\nMY=1\nKOVAL_FC_KERNEL=/usr/local/lib/koval/images/my-kernel\n"
+           'KOVAL_FC_ROOTFS="/usr/local/lib/koval/images/my-rust"\n' + c_line)
+    s.put("etc/koval/server.env", old)
+    rc, out = by_hand(s)
+    return s, old, rc, out
+
+
+s, old, rc, out = upgrade("")
+new = s.get("etc/koval/server.env", True)
+check("upgrade by hand: the old lines stay, the missing key is added empty", rc == 0 and new.startswith(old)
+      and "\nKOVAL_FC_ROOTFS_C=\n" in new and "WARNING" not in out, (new, out))
+s, old, rc, out = upgrade("KOVAL_FC_ROOTFS_C=" + PLACEHOLDER + "\n")
+new = s.get("etc/koval/server.env", True)
+check("upgrade by hand: a name of a missing file is left, with a warning", rc == 0 and new.startswith(old)
+      and re.search("WARNING.*KOVAL_FC_ROOTFS_C.*" + PLACEHOLDER, out), (new, out))
+rc, out = by_hand(s, "pl_PL.UTF-8")
+check("... in Polish by the locale", "UWAGA" in out and "WARNING" not in out, out)
 
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)

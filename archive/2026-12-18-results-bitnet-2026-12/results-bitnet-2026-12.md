@@ -1,6 +1,6 @@
 # Result: SWARog acceptance test, Microsoft bitnet.cpp on an Ivy Bridge (2026-12-18)
 
-State of 2026-12-19; submodules and CPUID guards (sections 3 and 8) came later: [koval-toml.md](koval-toml.md).
+State of 2026-12-19; submodules and CPUID guards (sections 3 and 8) came later: [koval-toml.md](../../docs/koval-toml.md).
 
 This is the acceptance test from `swarog/README.md` (Roadmap, item 6) and
 `docs/roadmap.md` (SWARog integration, step 2). Microsoft's bitnet.cpp is

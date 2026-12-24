@@ -401,7 +401,7 @@ async fn cancel_during_fetch_ends_the_job_cancelled() {
     eprintln!("cancel during fetch took {:?}", start.elapsed());
     assert!(start.elapsed() < Duration::from_secs(10));
     let conn = t.conn.lock().unwrap();
-    for table in ["artifacts", "build_cache", "transparency_log"] {
+    for table in ["artifacts", "user_cache", "transparency_log"] {
         let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "{table}");
     }
@@ -648,7 +648,8 @@ fn old_database_is_migrated_to_allow_cancelled() {
     assert!(db::cancel_queued_job(&conn, "j2", "t2", "c").unwrap());
     assert_eq!(db::get_job_status(&conn, "j2").unwrap().unwrap().status, "cancelled");
     assert_eq!(db::get_artifact(&conn, "j1").unwrap().unwrap().2, "ab");
-    assert_eq!(db::get_cache_entry(&conn, "k").unwrap().as_deref(), Some("j1"));
+    // An entry of the old cache, shared by all users, serves nobody.
+    assert_eq!(db::get_cache_entry(&conn, 1, "k").unwrap(), None);
     // Foreign keys are on again and still point at the rebuilt table.
     assert!(conn.execute("INSERT INTO artifacts VALUES ('nope', '/b', 1, 'cd')", []).is_err());
     let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();

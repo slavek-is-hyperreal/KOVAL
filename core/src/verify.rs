@@ -5,8 +5,9 @@
 use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::text;
-use koval_provenance::bundle::Bundle;
-use koval_provenance::keys::KeyList;
+pub use koval_provenance::bundle::Bundle;
+pub use koval_provenance::keys::KeyList;
+use koval_provenance::keys::KeyState;
 use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -22,12 +23,75 @@ pub enum KeySource {
     Fetched(String),
 }
 
+/// Whether the pinned keys were compared with the server's current list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Revocations {
+    /// False: a key revoked since the key file was saved is still accepted.
+    pub checked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<NotChecked>,
+    /// The failure of the request, when `reason` is `unreachable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotChecked {
+    /// The caller did not run [`check_revocations`].
+    NotAsked,
+    NoServer,
+    /// No answer, an error status or a body that is not a key list.
+    Unreachable,
+    /// The server's list does not name every key that signed.
+    KeysNotListed,
+}
+
+impl Revocations {
+    fn checked(from: &str) -> Self {
+        Revocations { checked: true, from: Some(from.to_string()), reason: None, error: None }
+    }
+
+    fn not_checked(reason: NotChecked, from: Option<String>, error: Option<String>) -> Self {
+        Revocations { checked: false, from, reason: Some(reason), error }
+    }
+}
+
+/// Asks the server which of the pinned `keys` it has revoked (or gave a status
+/// this version does not know) and marks them.
+/// The answer can only take trust away ([`KeyList::take_revocations`]); it
+/// never adds a key. A server that was broken into can hide a revocation.
+pub fn check_revocations(server_url: Option<&str>, keys: &mut KeyList, bundle: &Bundle) -> Revocations {
+    let Some(server) = server_url else {
+        return Revocations::not_checked(NotChecked::NoServer, None, None);
+    };
+    let url = format!("{}/keys", server.trim_end_matches('/'));
+    match fetch_key_list(server) {
+        Ok(current) => {
+            keys.take_revocations(&current);
+            let signatures = bundle.dsse_envelope.signatures.iter().chain(&bundle.log.checkpoint.signatures);
+            let mut signers = signatures.map(|s| &s.keyid).peekable();
+            if signers.peek().is_some() && signers.all(|id| current.state(id).is_some()) {
+                Revocations::checked(&url)
+            } else {
+                Revocations::not_checked(NotChecked::KeysNotListed, Some(url), None)
+            }
+        }
+        Err(e) => Revocations::not_checked(NotChecked::Unreachable, Some(url), Some(e.message)),
+    }
+}
+
 /// The result of a successful verification.
 #[derive(Debug, Clone, Serialize)]
 pub struct Verified {
     pub artifact: String,
     pub bundle: String,
     pub keys: KeySource,
+    /// For pinned keys, [`check_revocations`] fills this in; fetched keys are
+    /// the server's current list.
+    pub revocations: Revocations,
     pub report: Report,
 }
 
@@ -88,16 +152,23 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
 /// Verifies `artifact` against `bundle` with `keys`. On failure the error
 /// carries the report of the checks that ran in `details`.
 pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
-    let (trusted, rejected) = TrustedKeys::from_list(keys);
+    verify_artifact_as(artifact, artifact, bundle_path, bundle, keys, source)
+}
+
+/// Like [`verify_artifact`] for a file that does not have its final name yet:
+/// the bytes are read from `file`, errors and the result name `artifact`.
+pub fn verify_artifact_as(file: &Path, artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
+    let (trusted, _) = TrustedKeys::from_list(keys);
     if trusted.is_empty() {
         let mut e = KovalError::new(ErrorCode::NoTrustedKeys, text!("the key list contains no usable key"));
-        if !rejected.is_empty() {
-            let why = text!("the key list contains no usable key ({count} keys have an id that does not match their bytes)", count = rejected.len());
+        if !trusted.skipped().is_empty() {
+            let reasons: Vec<String> = trusted.skipped().iter().map(|k| format!("{}: {}", k.keyid, k.reason)).collect();
+            let why = text!("the key list contains no usable key; skipped: {reasons}", reasons = reasons.join("; "));
             e = KovalError::new(ErrorCode::NoTrustedKeys, why);
         }
         return Err(e);
     }
-    let digests = koval_provenance::digest::digest_file(artifact).map_err(|e| io(text!("cannot read artifact {artifact}: {e}", artifact = artifact.display(), e = lang::io(&e))))?;
+    let digests = koval_provenance::digest::digest_file(file).map_err(|e| io(text!("cannot read artifact {artifact}: {e}", artifact = artifact.display(), e = lang::io(&e))))?;
     let report = verify_bundle(bundle, &digests, &trusted, &Policy::default());
     if let Some((kind, check)) = report.failure() {
         let failed: Vec<String> = report.checks.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.name, c.detail)).collect();
@@ -108,10 +179,21 @@ pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, key
             "keys": source,
             "first_failure": check.name,
             "checks": report.checks,
+            "skipped_keys": report.skipped_keys,
         }));
+        let states: Vec<KeyState> = report.checks.iter().filter(|c| !c.ok).filter_map(|c| c.key_state).collect();
+        if states.contains(&KeyState::Revoked) {
+            e = e.with_hint(text!("Do not use the artifact. A revoked key proves nothing, so genuine programs built before the revocation are refused too: get the new key file from the operator over a channel you trust and build the program again."));
+        } else if states.contains(&KeyState::Unknown) {
+            e = e.with_hint(text!("Do not use the artifact. The key list may come from a newer Koval: update koval."));
+        }
         return Err(e);
     }
-    Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, report })
+    let revocations = match &source {
+        KeySource::Fetched(url) => Revocations::checked(url),
+        KeySource::Pinned(_) => Revocations::not_checked(NotChecked::NotAsked, None, None),
+    };
+    Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, revocations, report })
 }
 
 #[cfg(test)]

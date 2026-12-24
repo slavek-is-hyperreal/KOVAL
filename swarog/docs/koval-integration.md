@@ -74,6 +74,14 @@ allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, rds
 | `"auto"` (default for C/C++ and for any `[swarog]` table) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build clean: it is the artifact. Otherwise `KV-B0002`, or the plain build with a warning when `on_violation = "warn"` |
 | `true` | clang + SWARog from the start | yes | `KV-B0002` unless `on_violation = "warn"` |
 
+The scan runs whenever the target is x86, whatever the profile names above the
+baseline; the build host's architecture stands for a job without `target`. For
+a profile with an empty feature list the pass gets `+sse2` (`-sse2` for
+`i686`), because the Rust wrapper refuses an empty list. A job that was not
+scanned, or whose result held no x86 code the scan could read, has
+`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`. A
+profile of an ARM CPU for an x86 build permits nothing above the baseline.
+
 The rule is simple and predictable: **auto never changes a build that already fits
 the target.** The task suggested "auto = always run the pass, it is a no-op where the
 target has the feature". That is not true in two ways, so it was not adopted:
@@ -84,11 +92,18 @@ target has the feature". That is not true in two ways, so it was not adopted:
    multi-variant code such as ggml's would stop building.
 2. The plugin needs clang, so "always" would switch every C build from gcc to
    clang. That changes documented results: the llama.cpp measurement in
-   `docs/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
+   `archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
 
 The cost of `auto` is a second VM build, only for projects whose first build does not
 fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and the
 optimized build must use the same compiler, so use `enable = true` for them.
+
+**A rebuild that does not finish.** If the second build never reports an exit
+status (time limit, the VM did not start, a server error), this is not a result
+of the project. `warn` (and `error` when only static libraries do not fit)
+returns the plain build with `rebuild_failed` in the metadata and a warning,
+and does not cache it; otherwise the job fails with `KV-B0002` and says that
+the rebuild did not happen. There is no retry inside the job.
 
 **Behaviour change.** Before this step, a C/C++ build with instructions the target
 lacks was returned silently (and crashed with SIGILL on the target). Now it fails with
@@ -222,7 +237,8 @@ at run time are not scanned. Only files the job returns are scanned.
   - When SWARog was applied, the same document is also packed into the artifact as
     `koval-swarog.json`. A build output file with that name is refused.
   - A cache hit carries the metadata of the original job.
-- **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4; it is 5 now): the policy,
+  - A job with `rebuild_failed` is not entered into the cache.
+- **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4): the policy,
   the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
   (version, commit, LLVM, sha256). The image digest was already in the key.
 
@@ -300,7 +316,8 @@ and instructions above the target give a warning. With a `[swarog]` table the po
 above applies; without the plugin in the image `enable = true` fails with `KV-B0003`
 and an out-of-target build under `"auto"` with `KV-B0002`.
 
-Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan;
+Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan
+(the job's `build_metadata.isa_scan` says so);
 `enable = true` is then an error.
 
 ### 8.2 How the plugin is loaded

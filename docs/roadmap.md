@@ -92,7 +92,9 @@ The current version of each decision; the date is when it was last changed.
   the requester), `org` (one organisation / Keycloak group), `instance`, or
   `public` (open-source projects only). Default: `user`. The scope is part of
   the cache lookup, never only of the result filter, so a build of another
-  scope is never served or even confirmed to exist.
+  scope is never served or even confirmed to exist. In the code today: `user`
+  only (2026-12-24, every user has an own cache). The other scopes, and the
+  administrator's separate access through the API, are not built.
 - **Own transparency log, crypto-agile** (2026-12-18): an append-only Merkle
   log of build provenance, designed after Certificate Transparency / Trillian
   / Rekor (Apache-2.0, may be reused with notices) but not using Rekor's
@@ -158,7 +160,7 @@ The current version of each decision; the date is when it was last changed.
 
 - **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
 - **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, build log endpoint.
-- **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection.
+- **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection; one per user.
 - **Firecracker sandbox.** Each build in its own microVM through the jailer, no network, own uid, cgroup limits, strict output extraction, fail-closed default. Systemd service for the server. Own guest kernel (Linux 6.18) and Debian 13 root filesystems (Rust and C/C++).
 - **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6, wasm32) and PGO (instrument, upload, merge, optimize).
 - **C and C++ backend** for CMake, autotools and Makefile projects on x86_64 and 32-bit x86, with `[c] cmake_args`, `SOURCE_DATE_EPOCH`, and `-ffp-contract=off` for reproducible numerics.
@@ -166,11 +168,11 @@ The current version of each decision; the date is when it was last changed.
 - **Multi-user authentication.** Keycloak/OIDC resource server (ES384 only), roles `koval-read` / `koval-build` / `koval-admin`, per-user principals, service accounts, break-glass admin, and a Keycloak deployment with key rotation. Legacy API tokens keep working.
 - **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `koval build`, `job wait`, `job download`.
 - **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
-- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`security-review-2026-12.md`).
+- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`../archive/2026-12-17-security-review-2026-12/security-review-2026-12.md`).
 - **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`swarog/docs/koval-integration.md`).
 - **Provenance, first slice:** signed statements, transparency log, `koval verify` (`provenance.md`).
 - **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`).
-- **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`results-llama-cpp-2026-12.md`).
+- **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`../archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md`).
 - **SWARog stages 1 to 4** (separate tool, `swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
 
 ---
@@ -179,11 +181,13 @@ The current version of each decision; the date is when it was last changed.
 
 **Order of work** (2026-12-22). The sections below describe the items; this list is the order.
 
+0. **Highest priority before `v0.1.0` (owner, 2026-12-24): [one API and equal plugins](#one-api-and-equal-plugins).** It starts
+   when the repairs of December 2026 that change the same server files are done.
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
    C and C++ builds for 32-bit x86 (done, deployed 2026-12-23);
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
-   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
+   and [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3. (Plugins P1 moved to item 0.)
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
    The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
@@ -731,6 +735,32 @@ Runtime R1. Code for cryptography also needs the constant-time check. The red
 zone, unwind information, macros and self-modifying code need their own rules
 or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
+### One API and equal plugins
+
+Planned (owner, 2026-12-24); not built yet. Today Rust and C/C++ are built into the server, the doctor is linked into it,
+the three roles are fixed names in the code, and the panel has only screens written by hand.
+
+- **A small core** holds what everybody must trust: queue, sandbox, cache, signatures, users and permissions. Security
+  does not depend on a plugin.
+- **All plugins are equal.** Rust, C/C++, SWARog and the doctor go the same way as any other plugin. Adding one needs
+  authorization; plugins are added, changed and removed through the API and its GUI. That a server needs, for example,
+  a scanner is a setting of its administrator, not a privilege of a plugin.
+- **A plugin may bring its own API** under KOVAL's address. The core checks who asks and what they may do; the plugin
+  never gets the user's token.
+- **The identity provider is special.** No plugin can take its place. A JSON file maps its roles to KOVAL's roles, and
+  KOVAL's permissions become finer than three roles.
+- **A plugin lists every server outside this KOVAL that it sends to**, and the core enforces the list.
+- **The API carries what is functional, not a shape:** which things exist, what can be asked and what can be done. Every
+  user interface makes its own shape of it: the panel in OxiUI, any other GUI, `koval` for people, and `koval --json`
+  for agents and scripts.
+- **Every plugin brings its documentation and texts**, in English and, if possible, in a second language.
+
+Steps: (1) each language describes itself and the question "is it C?" goes (P1 below); (2) role mapping, finer
+permissions and a machine-readable description of the API; (3) one manifest for every plugin, with adding and removing;
+(4) APIs of plugins and the enforced list of servers; (5) functional descriptions, drawn by the panel and by `koval`;
+(6) the guide for authors with a working example. Documents that describe the architecture change with the code, not
+before it.
+
 ### Plugins: what is one and what is not
 
 Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
@@ -745,8 +775,8 @@ Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a p
 
 Order (owner, 2026-12-22):
 
-- **P1, right after the compatibility pack:** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
-  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
+- **P1, step 1 of [one API and equal plugins](#one-api-and-equal-plugins), before `v0.1.0` (planned on 2026-12-22 for the time right after the compatibility pack, not started then):** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
+  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and, for one fixed server identity, the same cache keys as before.
 - **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
 - **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
   equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch
@@ -946,10 +976,16 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 
 ## Later
 
-- **Go plugin** (`dev_plans.md`) and other language toolchains behind the plugin protocol.
+- **Go plugin** (`GOAMD64`, `GOARM64`, `GOARM` from the CPU flags; PGO through `default.pgo`) and other language toolchains behind the plugin protocol.
 - **Shared LLVM link layer:** full LTO, PGO and BOLT against the hardware profile for every LLVM language, including mixed Rust and C programs.
 - **BOLT** binary optimization after PGO.
-- **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
+- **Measured GPU fields in the profile**, for a consumer that places work on CPU or GPU
+  (OxiScript). An additive change of KHP version 0, measured by `koval-probe` per Vulkan device
+  under a hard time limit: `upload_mibs` and `readback_mibs` (MiB/s, copy of a 64 MiB buffer,
+  median), `launch_us` (empty dispatch plus wait, median), `compute_gops` (a fixed integer kernel
+  such as a 3x3 box blur, 10^9 simple operations per second), `driver_version` (so that a driver
+  update invalidates the measurements), and for the CPU `simd_mibs` (a fixed SIMD kernel on all
+  cores). `docs/hardware-profile.md`, the JSON Schema and `schema/src/lib.rs` change together.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
 - **`koval-ops`, an operations assistant** (2026-12-18): a small Rust service
   that reads Koval's events and logs through the JSON API, groups failed

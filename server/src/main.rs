@@ -10,10 +10,12 @@ koval_lang::languages!("pl");
 
 pub mod auth;
 pub mod backend;
+pub mod buildid;
 pub mod db;
 pub mod forge;
 pub mod hwdefaults;
 pub mod queue;
+pub mod recovery;
 pub mod routes;
 pub mod webhook;
 pub mod worker;
@@ -189,6 +191,23 @@ async fn main() {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(8080);
 
+    // The cache key names the running executable: read it before anything can
+    // replace it, and do not serve a cache without it.
+    if let Err(e) = buildid::server() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+
+    // One server per database: the queue and the running builds live in the
+    // memory of one process. Held until the process ends.
+    let _database_lock = match recovery::lock_database(std::path::Path::new(&db_path)) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+
     // 2. Initialize Persistent Database
     let conn = db::init_db(&db_path).expect("Failed to initialize database");
     
@@ -218,18 +237,51 @@ async fn main() {
         println!("Merged {merged} old rebuild log(s) into their job logs.");
     }
 
-    // 5. Spawn background compilation worker loop
-    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
-    worker.start();
-    println!("Background build worker pipeline started successfully.");
-
-    // 6. Build App State and Axum Router
+    // 5. Authentication settings
     let (auth_mode, oidc_cfg) = oidc::config_from_lookup(&|k| std::env::var(k).ok()).unwrap_or_else(|e| panic!("{e}"));
     println!("Auth mode: {:?}", auth_mode);
     let auth = auth::AuthSettings {
         mode: auth_mode,
         oidc: oidc_cfg.map(|c| Arc::new(oidc::OidcVerifier::new(c))),
     };
+    // Bind the port now: a clash ends the start before any job is touched.
+    // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
+    // 127.0.0.1 behind a local TLS-terminating reverse proxy).
+    let bind_ip: std::net::IpAddr = std::env::var("KOVAL_BIND")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap_or_else(|_| panic!("KOVAL_BIND is not an IP address: {}", s)))
+        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let addr = SocketAddr::new(bind_ip, port);
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
+
+    // 6. What the last run left behind: interrupted jobs end, waiting jobs go
+    // back into the queue, their work directories are removed.
+    let recovered = {
+        let conn = shared_conn.lock().unwrap_or_else(|e| e.into_inner());
+        let recovered = recovery::recover(&conn).expect("Failed to recover the jobs of the last run");
+        let jobs_dir = sandbox::jobs_dir(std::env::var("KOVAL_FC_JOBS_DIR").ok());
+        let swept = recovery::sweep(&conn, &std::env::temp_dir(), &jobs_dir);
+        if swept > 0 {
+            println!("Removed {swept} work directories of an earlier run.");
+        }
+        recovered
+    };
+    if recovered.ended > 0 || !recovered.backlog.is_empty() {
+        println!("After the restart: {} job(s) failed, {} back in the queue.", recovered.ended, recovered.backlog.len());
+    }
+    for (payload, hooks) in recovered.notices {
+        tokio::spawn(webhook::deliver(payload, hooks));
+    }
+
+    // 7. Spawn background compilation worker loop
+    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
+    worker.start(recovered.backlog);
+    println!("Background build worker pipeline started successfully.");
+
+    // 8. Build App State and Axum Router
     let state = AppState {
         conn: shared_conn,
         queue: shared_queue,
@@ -269,19 +321,6 @@ async fn main() {
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .with_state(state);
-
-    // 7. Bind and run Axum server
-    // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
-    // 127.0.0.1 behind a local TLS-terminating reverse proxy).
-    let bind_ip: std::net::IpAddr = std::env::var("KOVAL_BIND")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse().unwrap_or_else(|_| panic!("KOVAL_BIND is not an IP address: {}", s)))
-        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
-    let addr = SocketAddr::new(bind_ip, port);
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
 
     println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app).await.expect("Axum engine runtime failure");
@@ -916,7 +955,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_post_forge_install() {
-        let (app, _, _, _rx) = build_test_router();
+        let (app, conn_mutex, _, mut rx) = build_test_router();
 
         let payload = r#"{
             "cpu": {
@@ -974,6 +1013,9 @@ mod tests {
         let body_bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let body_json: Value = serde_json::from_slice(&body_bytes).unwrap();
         assert!(body_json.get("status").is_some());
+        let job = rx.try_recv().expect("job queued");
+        let restored = recovery::recover(&conn_mutex.lock().unwrap()).unwrap().backlog;
+        assert_eq!(format!("{restored:?}"), format!("{:?}", [&job]));
     }
 
     #[tokio::test]
@@ -1311,6 +1353,7 @@ mod tests {
         let good = serde_json::json!({
             "configure_args": ["--enable-a"], "make_args": ["V=1"], "submodules": true,
             "binaries": ["a"], "swarog": { "enable": true },
+            "package": "p", "target": "x86_64-unknown-linux-musl",
         });
         let res = app.clone().oneshot(post(good.clone())).await.unwrap();
         assert_eq!(res.status(), StatusCode::ACCEPTED);
@@ -1319,6 +1362,9 @@ mod tests {
         assert_eq!(job.options, expected);
         let conn = conn_mutex.lock().unwrap();
         assert_eq!(db::get_job_options(&conn, &job.id).unwrap(), expected);
+        // A restart would queue exactly this job again.
+        let restored = recovery::recover(&conn).unwrap().backlog;
+        assert_eq!(format!("{restored:?}"), format!("{:?}", [&job]));
     }
 
     #[tokio::test]

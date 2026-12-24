@@ -51,6 +51,16 @@
 </section>
 
 <section class="stage stage-next">
+<h2>One API and equal plugins</h2>
+<p>The highest priority before v0.1.0. A small core keeps what everybody must trust; everything else is a plugin, and every user interface talks to the same API.</p>
+<ul class="steps">
+  <li><b>Equal plugins</b> <span class="pill pill-next">next</span><br><span>Rust, C and C++, SWARog and the doctor become plugins like any other. An administrator adds and removes them; a plugin names every server it sends to, and KOVAL enforces that list.</span></li>
+  <li><b>Roles and permissions</b> <span class="pill pill-next">next</span><br><span>Finer permissions than three roles, and a file that maps the roles of your identity provider to those of KOVAL.</span></li>
+  <li><b>Any user interface</b> <span class="pill pill-next">next</span><br><span>The API says what can be done, not how it looks. The panel, <code>koval</code> for people and <code>koval --json</code> for agents each make their own shape of it, and you can write another.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
 <h2>KOVAL Guard: known vulnerabilities</h2>
 <p>A priority. KOVAL knows exactly which versions went into a program, so it can compare them with public vulnerability databases. The list of your dependencies stays on the server. This finds published problems in the parts that can be identified; it is not a promise that a program is safe.</p>
 <ul class="steps">

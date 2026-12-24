@@ -132,9 +132,11 @@ koval build https://github.com/you/my-project --output out --wait
 
 `koval build <project>` starts an ordinary build (`POST /build`, needs the build role) and takes **exactly the options of `koval plan`** (section 9): `--ref`, `--profile`, `--target`, `--binary`, `--package`, `--cmake-arg`, `--configure-arg`, `--make-arg`, `--submodules`, `--bin`, `--swarog`, `--swarog-allow`, `--pgo-instrument`.
 
+**Which program.** In a Rust workspace, `--package` names the package to build and `--binary` one program; give both for a program of a member. A package the project does not have is refused. The exact rules are with these fields in [api.md](api.md).
+
 **The branch.** Without `--ref` the project's own default branch is built (`HEAD`), whatever its name; `koval plan` shows the commit it resolves to. A branch, tag or commit that does not exist gives a failed build whose hint names `--ref`.
 
-**The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
+**The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. If no CPU feature can be read on this machine, nothing is sent and the command asks for `--profile` (`KV-U0001`). `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
 
 Without other options the command returns as soon as the job is queued:
 
@@ -145,8 +147,8 @@ Build queued: job 00000000-0000-0000-0000-000000000000
   Result:  koval job download 00000000-0000-0000-0000-000000000000
 ```
 
-- `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed, 14 cancelled.
-- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. If it cannot be unpacked, for the reasons below, the archive is still a good result.
+- `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed (10 when a restart of the server ended the job), 14 cancelled.
+- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. The signature is checked as for `job download` (below). If it cannot be unpacked, for the reasons below, the archive is still a good result.
 
 With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
 
@@ -157,27 +159,46 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 ### Downloading a result
 
 ```bash
-koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force]
+koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force] [--allow-unsigned]
 ```
 
-Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete and its SHA-256 matches what the server states. An existing file is not replaced without `--force`.
+Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete, its SHA-256 matches what the server states and, with pinned keys, its signatures were verified. An existing file is not replaced without `--force`.
 
 `--extract` also unpacks the archive into `DIR/<job_id>/` (needs `gzip`). Regular files and directories are created, and of the permissions only the executable bit is kept. A symbolic link is made only when it points to a file name in its own directory that ends, directly or through other links, at a file of the archive, as library names do (`libfoo.so` to `libfoo.so.1`). An archive with any other link, a hard link, a special file, an absolute path, a `..` or an entry below a link is refused: nothing of it stays unpacked, the checked archive is kept. Unpacking is limited to 2048 MiB of files (`--max-size MIB`) and 200000 entries (`--max-entries N`); after a refusal the archive is already there, so run again with the higher limit and `--force`. A link may go through at most 8 other links. `--force` replaces the file and the directory `DIR/<job_id>`.
+
+#### Signatures
+
+`job download` and `build --output` check the signed provenance (section 8b, `provenance.md`) themselves, with the keys pinned in `trusted-keys.json` next to the config file. The check runs before the file gets its name and before anything is unpacked. It covers both post-quantum signatures, the digests of the downloaded bytes and the log inclusion proof. It does not compare the project or commit named in the statement with what you asked for.
+
+| Pinned keys | Provenance bundle | What happens |
+|---|---|---|
+| yes | verifies | the file is kept, `signature.state` is `verified` |
+| yes | wrong signature, untrusted or revoked key, or made for other bytes | error `KV-V....` (exit 20), the file is removed |
+| yes | the server has none | error `KV-V0002` (exit 20), nothing is downloaded; `job download --allow-unsigned` keeps the file as `not_signed` |
+| yes | cannot be fetched | the error of that request, nothing is downloaded |
+| no | present | the file is kept, `not_verified` (`no_pinned_keys`): nothing checked the signature |
+| no | the server has none | the file is kept, `not_signed` |
+| no | cannot be fetched | the file is kept, `not_verified` (`bundle_unavailable`) |
+
+A `trusted-keys.json` that cannot be read or is not a key list is an error (`KV-V0008`, or `KV-U0005` when reading fails); it is not treated as "no keys". How to pin keys: section 8b. Keys taken from the same server at the moment of the download would prove nothing, so this command never fetches them. It does ask the server which of the pinned keys it has revoked (section 8b): the answer can only take trust away, and when there is none the file is kept and the output says `NOT CHECKED`. `--allow-unsigned` accepts only the missing signature, never a failed one; `build` has no such option.
 
 ```text
 Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   SHA-256: 4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e (matches the server's)
-  Signed; verify with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
+  Signature verified: both signatures of the provenance bundle, made by keys pinned in /home/developer/.config/koval/trusted-keys.json, cover the bytes of this file
+  Check again with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. The SHA-256 comparison only detects transfer errors; to check that the server built the file, run `koval verify`. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `programs` (paths of the unpacked programs), `verify_command`.
+"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle; it ends with `--fetch-keys` when no key is pinned, and such a check says `fetched`, not `pinned`) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null), `revocations` (as for `verify`, section 8b; null when nothing was verified).
 
 | Situation | Code | Exit |
 |---|---|---|
 | no such job | `KV-N0001` | 7 |
 | not finished | `KV-N0002` | 13 |
 | the build failed / was cancelled | `KV-B0001` / `KV-C0001` | 1 / 14 |
+| the job was lost to a restart of the server (start it again) | `KV-I0001` | 10 |
 | SHA-256 differs (the file is removed) | `KV-V0001` | 20 |
+| the signature check fails (see Signatures) | `KV-V0002` to `KV-V0007` | 20 |
 | transfer broke off (the partial file is removed) | `KV-I0002` | 10 |
 | file exists, or the archive is refused | `KV-U0005` | 2 |
 
@@ -269,9 +290,11 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 
 ### A. Submit Instrumentation Job
 ```bash
-koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0" --cpu "native"
+koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0"
 ```
-`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
+The machine is chosen as for `koval build` (section 3a): without `--profile` this machine is measured and its profile is sent; for another machine pass `--profile machine.json`, written there by `koval probe --save machine.json`. The optimized build that `pgo upload` starts uses the same profile. `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
+
+`--cpu` of earlier versions is refused (`KV-U0001`, nothing is sent): the default `native` or a name such as `x86-64-v3` went into the profile as a CPU feature of that name, which is no processor feature and which no built-in rule knows, so it never chose a processor.
 *Expected Output:*
 ```text
 =======================================================
@@ -338,7 +361,7 @@ Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth
 koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval 4]
 ```
 
-Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed` (10, `KV-I0001`, when a restart of the server ended it), 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
 Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. A `429` alone never ends the wait; `--timeout` does (exit 12, the job keeps running). Any other error of a status poll, a network error included, ends the command with that error.
 
@@ -375,18 +398,29 @@ signed with both algorithms. Every check is run and reported.
 - **Keys**: `--keys <file>` pins a saved `GET /keys` document; without it the
   CLI uses `trusted-keys.json` next to its config file. `--fetch-keys` takes
   the keys from the configured server for this run only; the output then says
-  `fetched`, not `pinned`. Save the key list once, over a channel you trust,
+  `fetched`, not `pinned`. Revocations written in `trusted-keys.json` still
+  apply to fetched keys, so a file there that cannot be read stops the run. Save the key list once, over a channel you trust,
   and pin it:
 
   ```bash
   curl -s https://koval.example/keys > ~/.config/koval/trusted-keys.json
   ```
 
+- **Revoked keys** (`provenance.md`, "Key states"): signatures of a `revoked`
+  key are refused, also old ones; `retired` keys still verify. With pinned
+  keys and a configured server, `GET /keys` is read and can only take trust
+  away. `--json`: `revocations` is `{"checked": true, "from": ...}` or
+  `{"checked": false, "reason": "no_server" | "unreachable" |
+  "keys_not_listed", ...}` (`unreachable`: no answer, an error status or
+  something that is not a key list); `NOT CHECKED` is not a failure (exit 0), a
+  script that needs the check must read `checked`. When the server does not
+  answer, the request can take up to 10 seconds.
 - **Result**: exit 0 and a `verified` document (`--json`: `verified`,
-  `artifact`, `bundle`, `keys`, `checks`, `statement`). Any failure exits
+  `artifact`, `bundle`, `keys`, `revocations`, `checks`, `skipped_keys`,
+  `statement`). Any failure exits
   with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
-  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted
-  or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
+  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted,
+  revoked or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
   (malformed bundle); with `--json` the error document's `details` lists all
   checks and the first failure. No keys at all: `KV-V0008`, exit 2.
 
@@ -406,7 +440,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
 - `koval probe` shows the hardware profile of this machine, measured now: `--level quick|standard|full` (default `quick`; see [probe.md](probe.md)), `--cache <file>`, `--save <file>` (the profile, for `koval plan --profile`). `--read <file>` shows a saved profile instead, for example the one the installer keeps. With `--json`: `"type": "hardware_profile"`, the document of [hardware-profile.md](hardware-profile.md) under `profile`. Needs no server.
-- `koval plan <project>` is a dry run of a build (`POST /plan`, see [api.md](api.md)): the resolved commit, backend, every flag with the rule or default that gave it, the SWARog mode, the guest image and whether the build cache has the result. Options: `--ref` (default `HEAD`, the default branch; `--git-ref` is an alias of `--ref` here and in `build`, while `pgo instrument` takes `--git-ref` only), `--profile <file>` (the JSON written by `koval-probe` on the target machine; without it the plan is for a machine with no known CPU features, and says so in `warnings`), `--target`, `--binary`, `--package`, `--cmake-arg -DNAME=VALUE`, `--configure-arg ARG`, `--make-arg VAR=VALUE`, `--bin NAME` (the last four repeatable), `--submodules true|false`, `--swarog auto|true`, `--swarog-allow KEY` (repeatable), `--pgo-instrument`. With `--json` the document has `"type": "build_plan"`. A build that would fail gives exit 1 with its `KV-B` code; the client waits up to 630 s.
+- `koval plan <project>` is a dry run of a build (`POST /plan`, see [api.md](api.md)): the resolved commit, backend, every flag with the rule or default that gave it, the SWARog mode, the guest image and whether your own cache has the result. Options: `--ref` (default `HEAD`, the default branch; `--git-ref` is an alias of `--ref` here and in `build`, while `pgo instrument` takes `--git-ref` only), `--profile <file>` (the JSON written by `koval-probe` on the target machine; without it the plan is for a machine with no known CPU features, and says so in `warnings`), `--target`, `--binary`, `--package`, `--cmake-arg -DNAME=VALUE`, `--configure-arg ARG`, `--make-arg VAR=VALUE`, `--bin NAME` (the last four repeatable), `--submodules true|false`, `--swarog auto|true`, `--swarog-allow KEY` (repeatable), `--pgo-instrument`. With `--json` the document has `"type": "build_plan"`. A build that would fail gives exit 1 with its `KV-B` code; the client waits up to 630 s.
 - `swarog doctor <binary> --target <cpu|profile.json> [--json]` is a separate, local tool (the `swarog` binary of the `swarog-doctor` crate; no server needed) with the same conventions: one JSON document with `"schema"` and `"type": "doctor"`, `KV-U0001`/`KV-U0005` errors, exit 0 nothing to do, 1 findings, 2 usage, 3 a file could not be analysed in full. Contract: [swarog-doctor.md](swarog-doctor.md).
 
 ### Exit codes
@@ -465,11 +499,11 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
 | `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled); `--raw` keeps control characters. |
-| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force]` | Downloads the result, checks its SHA-256, optionally unpacks it. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`, `--cpu` default `native`). |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |

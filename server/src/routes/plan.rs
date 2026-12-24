@@ -140,7 +140,7 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::pla
     let stored = match (&plan.cache_key, plan.cacheable) {
         (Some(key), true) => {
             let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-            crate::worker::lookup_cached_artifact(&conn, key).is_some()
+            crate::worker::lookup_cached_artifact(&conn, job.token_id, key).is_some()
         }
         _ => false,
     };

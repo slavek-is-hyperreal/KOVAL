@@ -30,6 +30,8 @@ Required permission per endpoint (Keycloak role, each role includes the one abov
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
+Operators: replace API tokens that were created by a server version older than 17 December 2026 (make a new one with `POST /tokens`, then revoke the old one with `DELETE /tokens/{id}`).
+
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
 
@@ -47,8 +49,9 @@ The API enforces a sliding-window rate limit per token (default 20 requests per 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
-- **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
-- **Sharing**: the cache is shared by all users of an instance.
+- **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the identity of the running server, the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
+- **Sharing**: none. Every user has an own cache; what one user built is never served to another, and the same program is built once per user. A user is the principal of the request: a Keycloak identity (`sub`; all its access tokens, and a service account has its own), or one legacy API token. Two legacy tokens of one person are two users, and a token that replaces another starts with an empty cache. An administrator has an own cache like everybody else; separate administrator access to other users' entries is planned and does not exist yet.
+- **After an update of the server** the cache starts from zero: the first build of each project is slower again, and `plan` answers `miss` until then. A restart without an update keeps the cache. See [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
 - **Cache Fallback**: if the cached archive is missing on disk, the job is built normally and its artifact replaces the cache entry.
@@ -142,8 +145,8 @@ Triggers a new background compilation job using a target hardware profile suppli
   - **probe** (Object, Optional): what `koval-probe` says about its own run, see [hardware-profile.md](hardware-profile.md). Never part of the cache key.
 - **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused.
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`), or `"HEAD"` for the project's default branch. It is resolved to a commit before anything else, and the build cache is keyed by the commit.
-- **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
-- **binary** (String, Optional): The name of a specific binary target to compile (e.g. `"server"`). If omitted or `null`, Koval automatically builds the target package, or all workspace/package binaries if not specified.
+- **package** (String, Optional): Rust only; C/C++ projects ignore it. The package to build, by its `name` (`cargo build -p`): normally the root package or a member of the workspace. Its programs are returned. A name that the project's `Cargo.lock` does not have fails the build (`KV-B0001`, also in `POST /plan`); without a readable lock cargo refuses it at build time instead. For the `features` of `koval.toml` see [koval-toml.md](koval-toml.md#cargotoml-feature-declarations).
+- **binary** (String, Optional): The name of one program to build (e.g. `"server"`). With `package`, that program of that package. Without `package`, cargo looks for it where `cargo build` at the root would: in a workspace with a root package that is the root package only (unless `default-members` says otherwise), so name the package too for a member's program. If both fields are omitted or `null`, a workspace without a root package is built as a whole, and otherwise what `cargo build` builds at the root.
 - **target** (String, Optional): The cross-compilation target triple. Supported triples are:
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
@@ -173,7 +176,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **403 Forbidden**: Keycloak token without the `koval-build` role (`KV-A0003`).
 - **422 Unprocessable Entity**: The body is not valid JSON for this schema.
 - **429 Too Many Requests**: Rate limit exceeded.
-- **503 Service Unavailable**: Bounded memory queue is full (`KOVAL_QUEUE_CAPACITY`, default 10); the job is recorded as failed.
+- **503 Service Unavailable**: Bounded memory queue is full (`KOVAL_QUEUE_CAPACITY`, default 10); the job is recorded as failed. Jobs brought back after a restart do not count.
 
 #### Example Command
 ```bash
@@ -235,7 +238,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
   "swarog": {"mode": "auto", "applied": "unknown", "reason": "...", "isa_scan": "after_build",
              "target_features": ["avx", "sse3"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
   "link_rules": [], "time_travel": null,
-  "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "no artifact is stored under this key"},
+  "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "your cache holds no artifact for this key"},
   "warnings": []
 }
 ```
@@ -243,8 +246,8 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
-- `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means an artifact is stored under the key; the job verifies its digest before serving it.
-- **Cache visibility** is that of builds: the cache is shared by all users, so a job of yours with the same key would be served from it. The plan says no more than that: it looks the key up only after your own request fetched the source, and returns no job id, owner, time or digest of the stored entry.
+- `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
+- **Cache visibility** is that of builds: the answer is about your own cache only ([Build Caching](#build-caching)). Whether another user built the same changes nothing in it. The key itself does not depend on who asks. The plan looks the key up only after your own request fetched the source, and returns no job id, time or digest of the stored entry.
 
 **Errors**:
 
@@ -277,14 +280,15 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **queued_at** (String): ISO 8601 timestamp representing job creation time.
   - **started_at** (String or Null): ISO 8601 timestamp representing when compilation began.
   - **finished_at** (String or Null): ISO 8601 timestamp representing job completion time.
-  - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details.
+  - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details. It starts with `KV-I0001:` when the server, not the project, is the reason: the server restarted while the build was running, or could not bring a waiting job back. Start such a job again (for a PGO optimization: upload the profiles again). Waiting jobs otherwise survive a restart ([architecture.md](architecture.md#what-a-restart-does)).
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
-  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. Fields of `swarog`:
+  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. When nothing was checked against the target CPU, the document has `isa_scan: {"status": "not_run", "reason": "..."}` (for any target; `swarog` is then absent, or its `scan` holds no instructions). No `isa_scan` member means that at least some x86 code was scanned; artifacts cached by an older server may lack it too. Fields of `swarog`:
     - `policy`: the `[swarog]` table in effect.
     - `applied`: whether the artifact was built with SWARog.
     - `decision`: why, in words.
+    - `rebuild_failed` (only when present): the rebuild of `enable = "auto"` did not happen because that build never reported how it ended (time limit, the VM did not start, a server error); the text says which. `decision` or `error_msg` then says so too, and a `done` result is not cached: the same request builds again.
     - `plugin`: version, commit, LLVM version and sha256, from the build image.
     - `target_cpu` and `target_features`.
     - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions.
@@ -430,7 +434,8 @@ their job logs when it starts.
 
 A job whose VM did not finish (timeout, cancel) has no log from the output
 disk; its log is then what the live view saw (see 3d), with a last line
-saying so.
+saying so. A job that a restart of the server ended may have no stored log
+(**404**), or only the log of its first build.
 
 ---
 
@@ -459,7 +464,7 @@ koval verify output.tar.gz --bundle output.provenance.json --keys trusted-keys.j
 
 #### `GET /keys` (public)
 
-The server's public signing keys, active and retired, without
+The server's public signing keys, with their status, without
 authentication. Verifiers pin them by key id (`koval verify --keys`).
 
 ```json
@@ -471,8 +476,10 @@ authentication. Verifiers pin them by key id (`koval verify --keys`).
 }
 ```
 
-`status` is `active` (signs new statements) or `retired` (kept so that older
-bundles still verify). An empty list means no keys were generated.
+`status` is `active` (signs new statements), `retired` (kept so that older
+bundles still verify) or `revoked` (verifiers refuse its signatures;
+[provenance.md](provenance.md#key-states)). An empty list means no keys were
+generated.
 
 #### `GET /log/checkpoint` (public)
 
@@ -531,6 +538,8 @@ data: {"status":"done"}
   client that stays connected always ends with the complete log. A client
   that reconnects with `Last-Event-ID` only after the job ended gets no
   `reset`; if a live line said that output was skipped, start from line 1.
+- **Restart of the server**: the connection breaks. After a reconnect a job
+  that was running is `failed`; a waiting one is followed as before.
 - **Access** is checked again every 15 s: revoking the token closes the
   stream without `end`. The expiry time of a Keycloak access token is
   checked only when the stream opens.
@@ -610,7 +619,7 @@ curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/ca
 
 ### 4. Webhook Management
 
-Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets.
+Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost.
 
 #### A. Register a Webhook URL
 `POST /webhooks`
@@ -1008,7 +1017,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
+Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is in the caller's own cache, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)

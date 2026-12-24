@@ -1,6 +1,6 @@
 //! The cache key of real jobs, and (below) `POST /plan` against them.
 
-use crate::cache::{compute_cache_key, normalize_hardware, CacheKeyInput};
+use crate::cache::{cache_key_for, normalize_hardware, CacheKeyInput};
 use crate::queue::Job;
 use crate::{db, swarog};
 use rusqlite::Connection;
@@ -57,7 +57,7 @@ fn remote(root: &Path, files: &[(&str, &str)]) -> (String, String) {
 /// Sandbox configuration with stand-in images: enough for everything that
 /// happens before a VM starts (the image identity is their digests).
 fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
-    for (name, content) in [("kernel", "kernel"), ("rootfs", "rust image"), ("rootfs-c", "c image")] {
+    for (name, content) in [("kernel", "kernel"), ("rootfs", "rust image"), ("rootfs-c", "c image"), ("koval-jail", "jail helper")] {
         std::fs::write(root.join(name), content).unwrap();
     }
     let root = root.to_path_buf();
@@ -68,6 +68,7 @@ fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
             "KOVAL_FC_ROOTFS" => p("rootfs"),
             "KOVAL_FC_ROOTFS_C" => p("rootfs-c"),
             "KOVAL_FC_JOBS_DIR" => p("jobs"),
+            "KOVAL_JAIL_HELPER" => p("koval-jail"),
             _ => None,
         }
     })
@@ -83,8 +84,140 @@ fn sha(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
 
+/// Profiles that name nothing above x86-64: the basic flags, the word
+/// `koval pgo instrument` sent up to December 2026, nothing at all.
+const BASIC_PROFILES: &[&[&str]] = &[&["fpu", "sse", "sse2", "lm"], &["native"], &[]];
+
+#[test]
+fn a_profile_with_nothing_above_x86_64_is_scanned() {
+    for flags in BASIC_PROFILES {
+        let jobs = runs_on(flags, "standard", "", &[Launch::Dirty], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "failed", "{flags:?}: {meta}");
+        assert!(error.starts_with("KV-B0002") && error.contains("avx2"), "{flags:?}: {error}");
+        let jobs = runs_on(flags, "standard", "[swarog]\nenable = \"scan\"\n", &[Launch::Dirty], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "done", "{flags:?}: {error}");
+        assert!(meta["swarog"]["warnings"].to_string().contains("cannot execute"), "{flags:?}: {meta}");
+        let jobs = runs_on(flags, "standard", "", &[Launch::Clean], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "done", "{flags:?}: {error}");
+        assert!(meta["swarog"]["scan"][0]["instructions"].as_u64().unwrap() > 0, "{flags:?}: {meta}");
+        assert!(meta.get("isa_scan").is_none(), "{flags:?}: {meta}");
+    }
+}
+
+#[test]
+fn a_job_that_checked_nothing_says_so() {
+    for (toml, launch, why) in [
+        ("[swarog]\nenable = false\n", Launch::Dirty, "enable = false"),
+        ("", Launch::Script, "no x86 program or library"),
+    ] {
+        let jobs = runs_on(HW_FLAGS, "standard", toml, &[launch], 2);
+        for (status, error, meta, _) in &jobs {
+            assert_eq!(status.as_str(), "done", "{error}");
+            assert_eq!(meta["isa_scan"]["status"], "not_run", "{toml:?}: {meta}");
+            assert!(meta["isa_scan"]["reason"].as_str().unwrap().contains(why), "{toml:?}: {meta}");
+        }
+    }
+}
+
+/// Only what is returned counts: the scan of a left-out library checks nothing.
+#[test]
+fn a_left_out_library_is_not_a_check() {
+    let jobs = runs_on(HW_FLAGS, "standard", "", &[Launch::ScriptAndLibrary, Launch::Fails], 1);
+    let (status, error, meta, _) = &jobs[0];
+    assert_eq!(status.as_str(), "done", "{error}");
+    assert_eq!(meta["swarog"]["left_out"][0]["file"], "libx.a", "{meta}");
+    assert!(meta["isa_scan"]["reason"].as_str().unwrap_or("").contains("left out"), "{meta}");
+}
+
+/// ARM flags in the profile of a job for x86: the program is scanned against the x86 baseline,
+/// and ARM's `aes` permits nothing.
+#[test]
+fn an_arm_profile_does_not_switch_the_scan_off() {
+    let jobs = runs_on(&["asimd", "aes"], "standard", "", &[Launch::Dirty], 1);
+    let (status, error, meta, _) = &jobs[0];
+    assert_eq!(status.as_str(), "failed", "{meta}");
+    assert!(error.starts_with("KV-B0002"), "{error}");
+}
+
+/// The plain build has AVX2: a basic profile gets the same rebuild with SWARog as any other.
+#[test]
+fn a_profile_with_nothing_above_x86_64_is_rebuilt() {
+    use Launch::{Clean, Dirty};
+    for flags in BASIC_PROFILES {
+        let jobs = runs_on(flags, "standard", "", &[Dirty, Clean], 1);
+        let (status, error, meta, launches) = &jobs[0];
+        assert_eq!((status.as_str(), *launches), ("done", 2), "{flags:?}: {error}");
+        assert_eq!(meta["swarog"]["applied"], true, "{flags:?}: {meta}");
+        let jobs = runs_on(flags, "standard", "", &[Dirty, Dirty], 1);
+        let (status, error, _, launches) = &jobs[0];
+        assert_eq!((status.as_str(), *launches), ("failed", 2), "{flags:?}");
+        assert!(error.starts_with("KV-B0002") && error.contains("the SWARog build still has"), "{flags:?}: {error}");
+    }
+}
+
+/// A basic profile (older `koval pgo instrument`): no rebuild for PGO, so it fails.
+#[test]
+fn a_pgo_job_for_a_basic_profile_is_scanned() {
+    let jobs = runs_on(&["native"], "pgo_instrument", "", &[Launch::Dirty], 1);
+    let (status, error, meta, launches) = &jobs[0];
+    assert_eq!((status.as_str(), *launches), ("failed", 1), "{meta}");
+    assert!(error.starts_with("KV-B0002") && error.contains("PGO jobs are not rebuilt"), "{error}");
+}
+
+/// Without a VM nothing is scanned, and the job says so.
+#[test]
+fn a_job_without_a_vm_says_that_nothing_was_checked() {
+    let root = Dir::new();
+    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, _) = remote(&root.0, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    db::insert_token(&conn.lock().unwrap(), "h", "t", "t").unwrap();
+    let artifacts = root.0.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let job = job(&url);
+    let id = job.id.clone();
+    db::insert_job(&conn.lock().unwrap(), &id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+    crate::worker::process_job_with(&conn, job, &artifacts, || Ok(host_sandbox())).unwrap();
+    let c = conn.lock().unwrap();
+    let status = db::get_job_status(&c, &id).unwrap().unwrap();
+    assert_eq!(status.status, "done", "{:?}", status.error_msg);
+    let meta: serde_json::Value = serde_json::from_str(&db::get_job_build_metadata(&c, &id).unwrap().unwrap_or("{}".into())).unwrap();
+    assert_eq!(meta["isa_scan"]["status"], "not_run", "{meta}");
+    assert!(meta["isa_scan"]["reason"].as_str().unwrap().contains("without the Firecracker sandbox"), "{meta}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_shows_the_scan_of_a_basic_profile() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n")]);
+    for flags in BASIC_PROFILES {
+        let mut body = request(&url);
+        body["hardware"]["cpu"]["flags"] = json!(flags);
+        let plan = plan_of(&s, &body).await;
+        assert_eq!(plan.swarog.isa_scan, "after_build", "{flags:?}: {}", plan.swarog.reason);
+    }
+}
+
 fn image_id(rootfs: &str) -> String {
     format!("firecracker-vm kernel={} rootfs={}", sha("kernel"), sha(rootfs))
+}
+
+/// Who builds, hand-written: the server and the files outside it that take
+/// part in the build (`buildid::identity`).
+fn builder(backend: &str, in_vm: bool) -> String {
+    let mut id = "server=test-server".to_string();
+    if in_vm {
+        id.push_str(&format!(" jail={} conf=none", sha("jail helper")));
+        if backend == "rust" {
+            id.push_str(" cargo=test-cargo");
+        }
+    }
+    id
 }
 
 const HW_FLAGS: &[&str] = &["sse", "sse2", "lm", "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "avx"];
@@ -155,10 +288,14 @@ const RUST_KOVAL: &str = "[[rules]]\ncpu_flags = [\"avx\"]\nrustflags = [\"-C\",
 
 /// The hand-written key of the Rust fixture: every input spelled out.
 fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String {
+    rust_key_for(url, commit, tool_versions, in_vm, None, "")
+}
+
+fn rust_key_for(url: &str, commit: &str, tool_versions: &str, in_vm: bool, package: Option<&str>, options: &str) -> String {
     let rustflags = format!("-C {TARGET_FEATURE} -C opt-level=3");
     let policy = swarog::parse_policy_or("", swarog::default_enable(false)).unwrap();
     let swarog = if in_vm { swarog::plan(policy, &hardware(), None, &Default::default(), None).cache_string() } else { String::new() };
-    compute_cache_key(&CacheKeyInput {
+    cache_key_for(&builder("rust", in_vm), &CacheKeyInput {
         backend: "rust",
         tool_versions,
         job_type: "standard",
@@ -171,13 +308,13 @@ fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String
         hardware: normalize_hardware(&hardware()),
         target: None,
         binary: None,
-        package: None,
+        package,
         swarog: &swarog,
         cmake_args: vec![],
         submodules: "",
         time_travel: "",
         swarog_ext: "",
-        options: "",
+        options,
     })
 }
 
@@ -229,7 +366,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
     let rules = format!("{};guest={}", c.cache_string(), crate::sandbox::guest_c_script_sha256());
     let policy = swarog::parse_policy_or("", swarog::default_enable(true)).unwrap();
     let plan = swarog::plan(policy, &hardware(), None, &Default::default(), None).cache_string();
-    let key = compute_cache_key(&CacheKeyInput {
+    let key = cache_key_for(&builder("c", true), &CacheKeyInput {
         backend: "c",
         tool_versions: &image_id("c image"),
         job_type: "standard",
@@ -413,7 +550,7 @@ fn left_behind(s: &Server) -> usize {
 
 fn rows(s: &Server) -> Vec<i64> {
     let c = s.state.conn.lock().unwrap();
-    ["jobs", "build_cache", "artifacts", "transparency_log", "webhooks"]
+    ["jobs", "user_cache", "artifacts", "transparency_log", "webhooks"]
         .iter()
         .map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap())
         .collect()
@@ -436,6 +573,19 @@ async fn assert_key_is_the_jobs(root: &Path, s: &Server, sandbox: crate::sandbox
     assert_eq!((again.cache.status.as_str(), again.cache.key.as_deref()), ("hit", Some(key.as_str())));
     assert_eq!(left_behind(s), 0);
     plan
+}
+
+/// The jail helper is not part of the executable and starts the VM with its own
+/// copy of the boot arguments: another helper, another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_jail_helper_changes_the_key() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let before = plan_of(&s, &request(&url)).await.cache.key.expect("a key");
+    assert_eq!(plan_of(&s, &request(&url)).await.cache.key.as_deref(), Some(before.as_str()), "nothing changed");
+    std::fs::write(d.0.join("koval-jail"), "the helper after an update").unwrap();
+    assert_ne!(plan_of(&s, &request(&url)).await.cache.key.as_deref(), Some(before.as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,9 +617,10 @@ async fn plan_of_a_rust_project_in_the_vm() {
 
     seed_cache(&s.state.conn.lock().unwrap(), &d.0, first.cache.key.as_deref().unwrap());
     assert_eq!(plan_of(&s, &request(&url)).await.cache.status, "hit");
-    // another user sees the same answer, and nothing about who built it
+    // another user has an own cache: the same key, and nothing in it
     let (_, body) = send(&s, Some("bob"), request(&url).to_string()).await;
-    assert_eq!(body["cache"]["status"], "hit");
+    assert_eq!(body["cache"]["status"], "miss");
+    assert_eq!(body["cache"]["key"].as_str(), first.cache.key.as_deref());
     assert!(!body.to_string().contains("tar.gz") && !body.to_string().contains("job_id"));
     // another profile is another key
     let mut other = request(&url);
@@ -498,6 +649,68 @@ fn plan_of_a_rust_project_on_the_host_has_the_jobs_key() {
     assert!(plan.toolchain.as_deref().unwrap().starts_with("rustc="));
     assert_eq!(plan.swarog.applied, "no");
     assert_job_uses_key(&d.0, host_sandbox(), job(&url), plan.cache.key.as_deref().unwrap());
+}
+
+/// Replaces the stored archive of a job by `mark`, so that a later job shows
+/// whose archive it was given: `mark` again, or what it built itself.
+fn mark_artifact(conn: &Connection, job: &str, mark: &str) {
+    let (path, _, _) = db::get_artifact(conn, job).unwrap().unwrap();
+    std::fs::write(&path, mark).unwrap();
+    conn.execute("UPDATE artifacts SET sha256 = ?1 WHERE job_id = ?2", [sha(mark).as_str(), job]).unwrap();
+}
+
+/// Two users send the same request: each builds once, and each is given the
+/// own program the second time, also after the other built in between.
+#[test]
+fn every_user_has_an_own_cache() {
+    let root = Dir::new();
+    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, _) = remote(&root.0, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let users = ["alice", "bob"].map(|n| db::insert_token(&conn.lock().unwrap(), n, n, "t").unwrap());
+    let artifacts = root.0.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    // Runs a job of `user`; returns its id and the content of its archive.
+    let run = |user: i64| {
+        let job = Job { token_id: user, ..job(&url) };
+        let id = job.id.clone();
+        db::insert_job(&conn.lock().unwrap(), &id, user, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+        crate::worker::process_job_with(&conn, job, &artifacts, || Ok(host_sandbox())).unwrap();
+        let c = conn.lock().unwrap();
+        let status = db::get_job_status(&c, &id).unwrap().unwrap();
+        assert_eq!(status.status, "done", "{:?}", status.error_msg);
+        let (path, _, _) = db::get_artifact(&c, &id).unwrap().unwrap();
+        (id, std::fs::read(path).unwrap())
+    };
+
+    let (first_of_alice, _) = run(users[0]);
+    mark_artifact(&conn.lock().unwrap(), &first_of_alice, "of alice");
+    let (first_of_bob, got) = run(users[1]);
+    assert_ne!(got, b"of alice", "bob was given the program alice built");
+    mark_artifact(&conn.lock().unwrap(), &first_of_bob, "of bob");
+    assert_eq!(run(users[0]).1, b"of alice", "alice's second job");
+    assert_eq!(run(users[1]).1, b"of bob", "bob's second job");
+}
+
+/// `POST /plan` answers from the caller's own cache: what somebody else built
+/// changes nothing in the answer, and a revoked user gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_tells_a_user_only_about_the_own_cache() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let body = request(&url).to_string();
+    let (_, before) = send(&s, Some("bob"), body.clone()).await;
+    assert_eq!(before["cache"]["status"], "miss", "{before}");
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, before["cache"]["key"].as_str().unwrap());
+
+    assert_eq!(plan_of(&s, &request(&url)).await.cache.status, "hit", "alice built it");
+    assert_eq!(send(&s, Some("bob"), body.clone()).await, (StatusCode::OK, before.clone()));
+
+    db::revoke_token(&s.state.conn.lock().unwrap(), s.token).unwrap();
+    assert_eq!(send(&s, Some("alice"), body.clone()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&s, Some("bob"), body).await, (StatusCode::OK, before));
 }
 
 /// The installer of a 32-bit userland asks for i686-unknown-linux-gnu whatever
@@ -589,6 +802,36 @@ async fn plan_refuses_bad_requests() {
         let (st, v) = send(&s, Some("alice"), body.clone()).await;
         assert_eq!((st, code(&v).as_str()), (StatusCode::BAD_REQUEST, "KV-U0004"), "{body}: {v}");
     }
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// `package` is checked by the plan, and its cache entries are apart from
+/// those stored while the field was ignored.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_of_a_requested_package() {
+    let d = Dir::new();
+    let lock = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, commit) = remote(&d.0, &[("Cargo.toml", RUST_MANIFEST), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n"), ("koval.toml", RUST_KOVAL)]);
+    let s = vm_server(&d.0);
+    let mut body = request(&url);
+    body["package"] = json!("nope");
+    let (status, v) = send(&s, Some("alice"), body.to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["code"], "KV-B0001", "{v}");
+    assert!(v["message"].as_str().unwrap().ends_with("the project's own packages are: fx"), "{v}");
+
+    let tools = image_id("rust image");
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, &rust_key_for(&url, &commit, &tools, true, Some("fx"), ""));
+    body["package"] = json!("fx");
+    let plan = plan_of(&s, &body).await;
+    assert_eq!(plan.cache.status, "miss");
+    assert_eq!(plan.cache.key.unwrap(), rust_key_for(&url, &commit, &tools, true, Some("fx"), ";cargo-package=2"));
+    assert_eq!(plan.build_system, "cargo, package fx");
+    body["binary"] = json!("fx");
+    assert_eq!(plan_of(&s, &body).await.build_system, "cargo, binary fx of package fx");
+    body.as_object_mut().unwrap().remove("binary");
+    body["binaries"] = json!(["fx"]);
+    assert_eq!(plan_of(&s, &body).await.build_system, "cargo, binaries fx of package fx");
     assert_eq!(left_behind(&s), 0);
 }
 
@@ -766,4 +1009,154 @@ async fn plan_warns_about_a_build_that_cannot_succeed() {
     let mut pgo = request(&url);
     pgo["pgo_phase"] = json!("instrument");
     assert!(!serde_json::to_string(&plan_of(&s, &pgo).await).unwrap().contains(d.0.to_str().unwrap()));
+}
+
+/// A stand-in Firecracker (`KOVAL_SANDBOX=direct-dev`): launch number `n`
+/// writes `<n>.tar` as the guest's output disk, or does not start the VM when
+/// there is no such file.
+const FAKE_VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\n[ -f \"$d/$n.tar\" ] || exit 1\ncat \"$d/$n.tar\" > out.img\n";
+
+/// What one launch of the stand-in VM does.
+#[derive(Clone, Copy)]
+enum Launch {
+    /// The build succeeds; its program has an AVX2 instruction.
+    Dirty,
+    /// The build succeeds; its program fits the target.
+    Clean,
+    /// The build of the project fails in the guest.
+    Fails,
+    /// The VM does not start.
+    NoVm,
+    /// The build succeeds; it returns a script and no program.
+    Script,
+    /// A script and a static library with AVX2 code, which is left out.
+    ScriptAndLibrary,
+}
+
+/// Runs the same C job `jobs` times against one database, so that the cache
+/// works between them. Returns, per job, its status, error message, build
+/// metadata and the number of VM launches so far.
+fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
+    runs_on(HW_FLAGS, "standard", koval_toml, launches, jobs)
+}
+
+/// [`rebuilds`] for a profile with these CPU flags.
+fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Dir::new();
+    let dir = root.0.clone();
+    let run = |cmd: &str, args: &[&str]| {
+        let status = Command::new(cmd).args(args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(status.success(), "{cmd} {args:?}");
+    };
+    for (name, body) in [("dirty", "__asm__ volatile(\"vpaddd %ymm1, %ymm2, %ymm3\");"), ("clean", "")] {
+        std::fs::write(dir.join(format!("{name}.c")), format!("int main(void) {{ {body} return 0; }}\n")).unwrap();
+        run("gcc", &["-o", name, &format!("{name}.c")]);
+    }
+    for (i, launch) in launches.iter().enumerate() {
+        let (program, exit) = match launch {
+            Launch::Dirty => ("dirty", "0"),
+            Launch::Clean => ("clean", "0"),
+            Launch::Fails => ("clean", "2"),
+            Launch::Script | Launch::ScriptAndLibrary => ("run.sh", "0"),
+            Launch::NoVm => continue,
+        };
+        let guest = dir.join(format!("guest{i}"));
+        std::fs::create_dir_all(guest.join("koval-out")).unwrap();
+        if program == "run.sh" {
+            std::fs::write(guest.join("koval-out/prog"), "#!/bin/sh\n").unwrap();
+        } else {
+            std::fs::copy(dir.join(program), guest.join("koval-out/prog")).unwrap();
+        }
+        if matches!(launch, Launch::ScriptAndLibrary) {
+            run("gcc", &["-c", "-o", "dirty.o", "dirty.c"]);
+            run("ar", &["rcs", &format!("guest{i}/koval-out/libx.a"), "dirty.o"]);
+        }
+        std::fs::write(guest.join("exit_code"), exit).unwrap();
+        std::fs::write(guest.join("log"), "log\n").unwrap();
+        run("tar", &["--format=posix", "-cf", &format!("{}.tar", i + 1), "-C", &format!("guest{i}"), "koval-out", "exit_code", "log"]);
+    }
+    let vmm = dir.join("vmm");
+    std::fs::write(&vmm, FAKE_VMM).unwrap();
+    std::fs::set_permissions(&vmm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["kernel", "rootfs", "rootfs-c"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    // Without a plugin in the image there is no second build.
+    let plugin = swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
+    swarog::test_images::serve(&dir.join("rootfs-c"), plugin);
+    let vm_dir = dir.clone();
+    let sandbox = crate::sandbox::Config::from_lookup(move |k| {
+        let p = |n: &str| Some(vm_dir.join(n).to_string_lossy().into_owned());
+        match k {
+            "KOVAL_SANDBOX" => Some("direct-dev".to_string()),
+            "KOVAL_FC_KERNEL" => p("kernel"),
+            "KOVAL_FC_ROOTFS" => p("rootfs"),
+            "KOVAL_FC_ROOTFS_C" => p("rootfs-c"),
+            "KOVAL_FC_JOBS_DIR" => p("jobs"),
+            "KOVAL_FC_BIN" => p("vmm"),
+            _ => None,
+        }
+    })
+    .unwrap();
+
+    let (url, _) = remote(&dir, &[("Makefile", "all:\n"), ("koval.toml", koval_toml)]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    db::insert_token(&conn.lock().unwrap(), "h", "t", "t").unwrap();
+    let artifacts = dir.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    (0..jobs)
+        .map(|_| {
+            let mut job = job(&url);
+            job.hardware.cpu.flags = flags.iter().map(|s| s.to_string()).collect();
+            job.job_type = job_type.to_string();
+            let id = job.id.clone();
+            db::insert_job(&conn.lock().unwrap(), &id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+            let sandbox = sandbox.clone();
+            crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(sandbox)).unwrap();
+            let c = conn.lock().unwrap();
+            let status = db::get_job_status(&c, &id).unwrap().unwrap();
+            let meta = db::get_job_build_metadata(&c, &id).unwrap();
+            let meta = meta.map(|m| serde_json::from_str(&m).unwrap()).unwrap_or_default();
+            let launched = std::fs::read_to_string(dir.join("launches")).unwrap_or_default().lines().count();
+            (status.status, status.error_msg.unwrap_or_default(), meta, launched)
+        })
+        .collect()
+}
+
+const WARN: &str = "[swarog]\non_violation = \"warn\"\n";
+
+#[test]
+fn a_rebuild_lost_to_the_server_is_not_cached() {
+    use Launch::{Clean, Dirty, NoVm};
+    let jobs = rebuilds(WARN, &[Dirty, NoVm, Dirty, Clean], 3);
+    let (status, error, meta, launches) = &jobs[0];
+    assert_eq!((status.as_str(), *launches), ("done", 2), "{error}");
+    assert_eq!(meta["swarog"]["applied"], false, "{meta}");
+    let sw = &meta["swarog"];
+    assert!(sw["rebuild_failed"].as_str().unwrap().contains("firecracker exited"), "{meta}");
+    assert!(sw["decision"].as_str().unwrap().starts_with("auto: the rebuild with SWARog did not happen: "), "{meta}");
+    assert!(sw["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("is not cached")), "{meta}");
+    // The same job again is built again: no cache hit.
+    let (status, error, meta, launches) = &jobs[1];
+    assert_eq!((status.as_str(), *launches), ("done", 4), "{error} {meta}");
+    assert_eq!(meta["swarog"]["applied"], true, "{meta}");
+    assert!(meta["swarog"].get("rebuild_failed").is_none(), "{meta}");
+    // The good result is cached.
+    assert_eq!(jobs[2].3, 4);
+    assert_eq!(jobs[2].2["swarog"]["applied"], true);
+}
+
+/// The control: a project that does not compile with SWARog gets the same
+/// plain build every time, so that one is cached.
+#[test]
+fn a_project_that_fails_to_rebuild_is_cached() {
+    use Launch::{Dirty, Fails};
+    let jobs = rebuilds(WARN, &[Dirty, Fails], 2);
+    assert_eq!((jobs[0].0.as_str(), jobs[0].3), ("done", 2), "{}", jobs[0].1);
+    assert_eq!((jobs[1].0.as_str(), jobs[1].3), ("done", 2), "{}", jobs[1].1);
+    assert_eq!(jobs[1].2, jobs[0].2);
+    let sw = &jobs[0].2["swarog"];
+    assert!(sw.get("rebuild_failed").is_none(), "{sw}");
+    assert!(sw["decision"].as_str().unwrap().contains("SWARog not applied: "), "{sw}");
 }
