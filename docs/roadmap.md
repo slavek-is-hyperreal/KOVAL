@@ -946,10 +946,16 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 
 ## Later
 
-- **Go plugin** (`dev_plans.md`) and other language toolchains behind the plugin protocol.
+- **Go plugin** (`GOAMD64`, `GOARM64`, `GOARM` from the CPU flags; PGO through `default.pgo`) and other language toolchains behind the plugin protocol.
 - **Shared LLVM link layer:** full LTO, PGO and BOLT against the hardware profile for every LLVM language, including mixed Rust and C programs.
 - **BOLT** binary optimization after PGO.
-- **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
+- **Measured GPU fields in the profile**, for a consumer that places work on CPU or GPU
+  (OxiScript). An additive change of KHP version 0, measured by `koval-probe` per Vulkan device
+  under a hard time limit: `upload_mibs` and `readback_mibs` (MiB/s, copy of a 64 MiB buffer,
+  median), `launch_us` (empty dispatch plus wait, median), `compute_gops` (a fixed integer kernel
+  such as a 3x3 box blur, 10^9 simple operations per second), `driver_version` (so that a driver
+  update invalidates the measurements), and for the CPU `simd_mibs` (a fixed SIMD kernel on all
+  cores). `docs/hardware-profile.md`, the JSON Schema and `schema/src/lib.rs` change together.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
 - **`koval-ops`, an operations assistant** (2026-12-18): a small Rust service
   that reads Koval's events and logs through the JSON API, groups failed

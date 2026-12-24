@@ -30,6 +30,8 @@ Required permission per endpoint (Keycloak role, each role includes the one abov
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
+Operators: replace API tokens issued before 17 December 2026 (make a new one with `POST /tokens`, then revoke the old one with `DELETE /tokens/{id}`). Such a token keeps its older stored form until it is used once.
+
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
 
