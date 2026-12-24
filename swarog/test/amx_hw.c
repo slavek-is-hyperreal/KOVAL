@@ -10,6 +10,7 @@
 // Exit status: 0 equal, 1 different, 77 skipped (the reason is printed). AMX_HW_UNCHECKED=1 skips the question
 // to /proc/cpuinfo and the fault cases: for runs under Intel SDE, which ends a program on an AMX fault.
 #define _GNU_SOURCE
+#include <cpuid.h>
 #include <immintrin.h>
 #include <signal.h>
 #include <stdint.h>
@@ -43,6 +44,12 @@ static void read_flags(void) {
       break;
   if (f)
     fclose(f);
+}
+
+// AMX-FP16 is a feature bit that Linux does not list in /proc/cpuinfo: CPUID leaf 7, subleaf 1, EAX bit 21.
+static int has_amx_fp16(void) {
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  return __get_cpuid_count(7, 1, &a, &b, &c, &d) && (a >> 21 & 1);
 }
 
 // the output of one copy of a test program
@@ -97,7 +104,7 @@ static void products(void) {
     puts("amx-hw products bf16, fp16: skipped, no amx_bf16");
     return;
   }
-  if (!getenv("AMX_HW_UNCHECKED") && !has_flag(flags, "amx_fp16"))
+  if (!has_amx_fp16())
     setenv("AMX_NOFP16", "1", 1);
   for (int bits = 0; bits < 2; bits++) {
     capture(native[bits], want[bits], sizeof want[bits]);
@@ -308,7 +315,7 @@ int main(void) {
     model_check(0), denormal_destination(0);
   else
     puts("amx-hw tdpbf16ps model: skipped, no amx_bf16");
-  if (has_flag(flags, "amx_fp16") || getenv("AMX_HW_FP16"))
+  if (has_amx_fp16())
     model_check(1), denormal_destination(1);
   else
     puts("amx-hw tdpfp16ps model: skipped, no amx_fp16");

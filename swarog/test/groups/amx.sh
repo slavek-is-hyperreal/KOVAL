@@ -174,12 +174,12 @@ run_amx() {
     if [ $HAVE_SDE = 1 ]; then
       # The NaN model is reported, not checked, here: SDE 10.17 gives other NaN results on an AMD host than on an
       # Intel one, so it cannot decide this (docs/stage6-amx.md).
-      AMX_HW_UNCHECKED=1 AMX_HW_FP16=1 sde -gnr "$B/hw/amx-hw" > "$B/hw.sde" 2>&1
+      AMX_HW_UNCHECKED=1 sde -gnr "$B/hw/amx-hw" > "$B/hw.sde" 2>&1
       check "amx/hardware program under SDE -gnr: the three lowered variants equal the tile instructions" bash -c \
         "[ \$(grep -c 'amx-hw tiles .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'amx-hw products .*equal to the processor' $B/hw.sde) = 3 ] && [ \$(grep -c 'NaN order' $B/hw.sde) = 2 ]"
       grep 'NaN order' "$B/hw.sde"
       # a processor with AMX but without AMX-FP16 (Sapphire Rapids): the program must not execute an FP16 tile product
-      AMX_HW_UNCHECKED=1 AMX_NOFP16=1 sde -spr "$B/hw/amx-hw" > "$B/hw.spr" 2>&1
+      AMX_HW_UNCHECKED=1 sde -spr "$B/hw/amx-hw" > "$B/hw.spr" 2>&1
       check "amx/hardware program without AMX-FP16 (SDE -spr): runs to the end, everything equal" bash -c \
         "[ $? = 0 ] && grep -q -x 'amx-hw: all equal' $B/hw.spr && grep -q 'tdpfp16ps model: skipped' $B/hw.spr"
       grep 'denormal destination' "$B/hw.sde"

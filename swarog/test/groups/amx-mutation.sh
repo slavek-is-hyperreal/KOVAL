@@ -73,7 +73,7 @@ if [ -n "${SDE:-}" ]; then
   # which NaN comes out can be compared only where this SDE, on this host, follows the order written for (amx_hw.c)
   NANSDE=0
   if "$HERE/amx-hardware.sh" "$PLUGIN" amx.hw "$CLANG" > amx.hw.build 2>&1; then
-    AMX_HW_UNCHECKED=1 AMX_HW_FP16=1 "$SDE" -gnr -- ./amx.hw/amx-hw > amx.hw.out 2>&1
+    AMX_HW_UNCHECKED=1 "$SDE" -gnr -- ./amx.hw/amx-hw > amx.hw.out 2>&1
     [ "$(grep -c 'NaN order): 0 of' amx.hw.out)" = 2 ] && NANSDE=1
   else echo "amx control FAILED (hardware program build)"; fail=1; fi
   if [ $NANSDE = 0 ]; then echo "== mutations 179, 183 SKIPPED (SDE on this host gives another NaN order)"

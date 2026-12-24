@@ -147,8 +147,10 @@ Ivy Bridge code on an Ivy Bridge) the lowering is about 1.4 to 1.5x slower in ti
 The likely cause, read from the machine code but not proven by an experiment: the prototype splits a
 whole row of the first operand once and only broadcasts in the inner loop, the lowering broadcasts
 each dword and splits it there with three vector shifts, for every row and every k. On Ivy Bridge the
-shifts use the port of `pmaddwd`: 768 more operations beside the 2048 that bound the loop. Splitting
-the row first is the obvious next improvement; it has not been tried.
+shifts use the port of `pmaddwd`: 768 more operations beside the 2048 that bound the loop. That is
+only part of it: `TDPBUSD`, with one shift per dword, still takes about 3050 ticks. The loop also
+computes its offsets in 32 bits and extends them for every vector (`movslq`, `sar`), a second
+candidate. Neither has been tried.
 
 Floating-point products, same machine:
 
