@@ -7,7 +7,8 @@ and describe the past. Where this page and the code disagree, find out which one
 ## Target features of a rewritten function
 
 - The new `target-features` are the function's ISA features that the target has, its mode
-  features (retpoline, speculative load hardening and the like) and its negations, last
+  features (retpoline, speculative load hardening and the like), and then, last, its negations
+  and those of the target (an explicit `-aes`, for example)
   (`rewrittenFeatures` in `lib/SWARogLower.cpp`). An ISA feature the target lacks is never
   added or kept; a negation is never dropped.
 - One exception: where a rule accepts either of two features and the function has only the one
@@ -45,8 +46,8 @@ and describe the past. Where this page and the code disagree, find out which one
 - The opt-in `aes-table` is faster and **not constant time**: the table index depends on the key.
 - PCLMULQDQ is described in [fast-lowerings.md](fast-lowerings.md#4-pclmulqdq-without-pclmul-integer-multiplies).
   SHA-1 and SHA-256 use no table.
-- What "constant time" claims: no branch, no address, no shift amount and no division depends on
-  the data. It is checked on the IR (`-swarog-ct-check`, which must reject `aes-table`) and on
+- What "constant time" claims: no branch, no `select`, no address, no shift amount and no division
+  depends on the data. It is checked on the IR (`-swarog-ct-check`, which must reject `aes-table`) and on
   machine code (test group `ct`). It is not a timing proof for any processor, and no wall-clock
   (dudect-style) test was run. It assumes that multiplies take constant time.
 - Key Locker is refused: wrapped keys cannot be emulated.

@@ -13,7 +13,7 @@ Generated tables below come from `report.py` (see README.md). **The tables are t
 
 ## Real SWARog findings of the stage-3 run, and their status
 
-Status of each finding (fixes are described in `../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md`):
+Status of each finding (fixes are described in [fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md)):
 
 | # | Finding | Status |
 |---|---|---|
@@ -24,8 +24,8 @@ Status of each finding (fixes are described in `../archive/2026-12-18-fixes-2026
 | 5 | Fatal errors abort the whole module (`vcvtps2ph`, `mpsadbw`, gather scale) | fixed: per-function diagnostics |
 | 6 | No ISA-BAD, SIGILL or CRASH cell | a result, not a bug; true for the stage-3 run |
 
-The weak AVX-512 feature rules (`../archive/2026-12-18-doccheck-report/doccheck-report.md`) did not come from the matrix; they are fixed too
-(`../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md`, row 5).
+The weak AVX-512 feature rules ([doccheck-report.md](../../archive/2026-12-18-doccheck-report/doccheck-report.md)) did not come from the matrix; they are fixed too
+([fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md), row 5).
 
 Numbers after the fixes. Only the affected units were re-run (stage-4 plugin -> fixed plugin, per target
 core2 / x86-64 / ivybridge / pentium-m); the full matrix was not regenerated, so the totals below this
@@ -80,7 +80,7 @@ core2 and x86-64, LLC-ERROR 162 → 126 per target.
   ivybridge and haswell (floating-point reassociation, expected, see the
   findings above); on pentium-m the `fmsubadd`/`maskz_fnmadd_sd`/
   `maskz_fnmsub_sd` cells, which come from the i686 reference build not
-  folding the negation (`../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md`), not from the lowering.
+  folding the negation ([fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md)), not from the lowering.
 - **HARDERR:** only RDRAND/RDSEED, RTM (`_xbegin`, `_xabort`, `_xtest`) and
   `__rdtscp` (opt-in), as designed. The SWARog Runtime (roadmap) would turn
   RDRAND/RDSEED and RDTSCP into faithful lowerings.
