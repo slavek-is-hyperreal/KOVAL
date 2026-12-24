@@ -54,3 +54,13 @@ regexTarget = "secret"
 regexes = ['''^llvm\.x86\.[a-z0-9.]+$''']
 paths = ['''^swarog/rules/[a-z0-9]+\.automagicon$''']
 condition = "AND"
+
+# The example token in docs/api.md and docs/cli.md: the shape of a real one,
+# but only the digits 0-f in order. Only this one value is allowed.
+[[allowlists]]
+description = "API token placeholder (0123456789abcdef in order)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^koval_0123456789abcdef_0123456789abcdef0123456789abcdef$''']
+paths = ['''^docs/(api|cli)\.md$''']
+condition = "AND"

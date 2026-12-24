@@ -707,7 +707,7 @@ pub fn analyze(
             };
             Finding {
                 code,
-                function: f.map(&fname),
+                function: f.map(fname),
                 address: format!("{:#x}", ip),
                 count,
                 needs,
