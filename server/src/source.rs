@@ -133,7 +133,7 @@ pub fn start_warning() -> Option<String> {
         Some((major, minor)) => format!("this is {major}.{minor}"),
         None => "its version cannot be read".to_string(),
     };
-    Some(format!("WARNING: git 2.37 or newer is needed to fetch sources by name ({found}). Such builds fail until git is updated."))
+    Some(format!("WARNING: git 2.37 or newer is needed to fetch sources by name ({found}). Such builds fail until git is updated and the server restarted."))
 }
 
 /// Whether a failed `git fetch` (run with `LC_ALL=C` and redirects off) was
