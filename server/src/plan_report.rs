@@ -211,7 +211,7 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str) -> PlanS
     } else if p.first_with_swarog {
         ("yes", "[swarog] enable = true".to_string())
     } else if p.policy.enable == Enable::Scan {
-        ("no", "enable = \"scan\": the binaries are only scanned".to_string())
+        ("no", "enable = \"scan\": the binaries are only scanned; [swarog] enable = \"auto\" in koval.toml or --swarog auto switches SWARog on".to_string())
     } else if let Err(e) = p.can_apply() {
         ("no", format!("enable = \"auto\" cannot rebuild with SWARog here: {e}"))
     } else if job_type != "standard" {

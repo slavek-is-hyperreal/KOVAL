@@ -366,6 +366,7 @@ fn run_job(
             timeout_secs,
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
+            rootfs: &vm_cfg.rootfs,
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta, tt, ext, needs)) => {
@@ -602,6 +603,8 @@ struct VmJob<'a> {
     time_travel: Option<&'a crate::timetravel::Policy>,
     /// SWARog Ext link rules (C/C++ only), applied in every build of the job.
     ext_link: Option<&'a crate::extlink::Plan>,
+    /// The build image (does it have SWARog, for the Rust hint).
+    rootfs: &'a Path,
 }
 
 /// A packaged VM build: the archive, the SWARog metadata (x86 targets), the
@@ -803,6 +806,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         exceptions: Vec::new(),
         guarded: Vec::new(),
         unproven: Vec::new(),
+        hint: None,
         left_out: Vec::new(),
         rebuild_failed: None,
         warnings: Vec::new(),
@@ -885,11 +889,20 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             meta.warnings.push(format!("ISA scan failed: {}", e));
         }
         meta.decision = "scan only: instructions outside the target, SWARog not enabled".to_string();
+        // A Rust project is told what SWARog could do; its own text then
+        // replaces the general advice.
+        let rust = matches!(v.detection, Detection::Rust(_));
+        let advice = if rust { "" } else { "; otherwise add [swarog] enable = \"auto\" to koval.toml" };
         meta.warnings.push(format!(
             "the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. \
-             This is fine if they run only after a CPUID check; otherwise add [swarog] enable = \"auto\" to koval.toml:\n{}",
+             This is fine if they run only after a CPUID check{advice}:\n{}",
             remaining_text(&judged1)
         ));
+        if rust {
+            let image = swarog::plugin_identity(v.rootfs).map(|p| p.is_some()).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, e));
+            meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard");
+            meta.warnings.extend(meta.hint.as_ref().map(|h| h.text()));
+        }
         meta.scan = scan1;
         final_judged = judged1;
     } else if let (Verdict::LeaveOut(l), false) = (&verdict1, swarog::uncovered(&judged1.remaining, excs).iter().any(|r| r.outside > 0)) {
@@ -2077,7 +2090,7 @@ mod tests {
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1", pgo_merged: None,
-            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None,
+            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None, rootfs: &root,
         };
         // The VM's part: live lines, the returned program and its log.
         let run = |vm_id: &str, with_swarog: bool| {
@@ -2445,6 +2458,7 @@ mod tests {
             timeout_secs: 900,
             time_travel: None,
             ext_link: None,
+            rootfs: Path::new("/nonexistent"),
         };
         let out = build_in_vm(&cfg, &v).expect("sandboxed build").0;
         assert_eq!(out, archive);
@@ -2576,6 +2590,7 @@ fn main() {
             timeout_secs: 900,
             time_travel: None,
             ext_link: None,
+            rootfs: Path::new("/nonexistent"),
         };
         build_in_vm(&cfg, &v).expect("sandboxed build");
         let x = root.join("x");
@@ -2688,6 +2703,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
+                rootfs: Path::new("/nonexistent"),
             };
             let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
             assert_eq!(out, archive);
@@ -2797,6 +2813,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: policy.as_ref(),
                 ext_link: None,
+                rootfs: Path::new("/nonexistent"),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -2956,7 +2973,7 @@ fn main() {
         let v = VmJob {
             job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
             rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1234567890", pgo_merged: None,
-            hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None,
+            hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None, rootfs: &root,
         };
         build_in_vm(&cfg, &v).expect("sandboxed C build");
         let x = root.join("x");
@@ -2992,6 +3009,7 @@ fn main() {
             exceptions: vec![],
             guarded: Vec::new(),
             unproven: Vec::new(),
+            hint: None,
             left_out: Vec::new(),
             rebuild_failed: None,
             warnings: vec![],
@@ -3120,6 +3138,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: Some(&policy),
                 ext_link: None,
+                rootfs: Path::new("/nonexistent"),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -3250,6 +3269,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: Some(&plan),
+                rootfs: Path::new("/nonexistent"),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -3433,6 +3453,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
+                rootfs: Path::new("/nonexistent"),
             };
             let res = build_in_vm(&cfg, &v);
             if !ok {
@@ -3596,6 +3617,19 @@ fn main() {
         rebuilt: Result<&str, &str>,
         files: &dyn Fn(bool) -> Vec<Returned>,
     ) -> (Result<crate::swarog::Metadata, String>, usize, String) {
+        checked_as(false, flags, toml_text, binary, rebuilt, files)
+    }
+
+    /// [`checked_with`] for a C or (`rust`: a stand-in, the binary is compiled
+    /// C) a Rust project; the image of the latter has SWARog.
+    fn checked_as(
+        rust: bool,
+        flags: &[String],
+        toml_text: &str,
+        binary: Option<&str>,
+        rebuilt: Result<&str, &str>,
+        files: &dyn Fn(bool) -> Vec<Returned>,
+    ) -> (Result<crate::swarog::Metadata, String>, usize, String) {
         use std::os::unix::fs::PermissionsExt;
         use crate::isaguard::fixtures;
         use uuid::Uuid;
@@ -3619,9 +3653,15 @@ fn main() {
             options: Default::default(),
         };
         let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
-        let policy = crate::swarog::parse_policy(toml_text).unwrap();
+        let rootfs = root.join("rootfs");
+        crate::swarog::test_images::serve(&rootfs, plugin.clone());
+        let policy = crate::swarog::parse_policy_or(toml_text, crate::swarog::default_enable(!rust)).unwrap();
         let plan = crate::swarog::plan(policy, &job.hardware, None, &HashMap::new(), Some(plugin));
-        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let detection = if rust {
+            crate::backend::Detection::Rust(crate::backend::rust::BuildMode::MultiBin)
+        } else {
+            crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None })
+        };
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let v = VmJob {
             job: &job,
@@ -3641,6 +3681,7 @@ fn main() {
             timeout_secs: 60,
             time_travel: None,
             ext_link: None,
+            rootfs: &rootfs,
         };
         let runs = std::cell::Cell::new(0);
         let res = build_checked(&v, &|_, with_swarog| {
@@ -3669,6 +3710,34 @@ fn main() {
     }
 
     const CLEAN: &str = "int main(void) { return 0; }";
+
+    /// An AVX2 kernel under the name a Rust function would have, run without a CPUID test.
+    const RUST_AVX2: &str = "__attribute__((noinline, target(\"avx2\"))) void kernel(int *a) __asm__(\"_ZN3app6kernel17h0123456789abcdefE\");\n\
+        void kernel(int *a) { __m256i x = _mm256_loadu_si256((__m256i *)a); _mm256_storeu_si256((__m256i *)a, _mm256_add_epi32(x, x)); }\n\
+        int main(void) { int a[8] = {1}; kernel(a); return a[0]; }";
+
+    /// A Rust project that is only scanned keeps its warning, and is told
+    /// that SWARog can be switched on, and how.
+    #[test]
+    fn a_scanned_rust_project_is_told_how_swarog_can_help() {
+        let ivy: Vec<String> = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let warned = |rust, toml_text| {
+            let (res, runs, _) = checked_as(rust, &ivy, toml_text, Some(RUST_AVX2), Err("no second build"), &|_| Vec::new());
+            assert_eq!(runs, 1, "nothing is switched on by itself");
+            serde_json::to_value(res.expect("a warning only")).unwrap()
+        };
+        let m = warned(true, "");
+        let all = m["warnings"].to_string();
+        assert!(all.contains("cannot execute"), "{all}");
+        assert!(all.contains("SWARog hint: ") && all.contains("--swarog auto"), "{all}");
+        assert_eq!(m["hint"]["verdict"], "can_help", "{m}");
+        assert_eq!(m["hint"]["koval_toml"], "[swarog]\nenable = \"auto\"", "{m}");
+        assert_eq!(m["applied"], false);
+        // A C project that chose "scan" is told what it was told before.
+        let c = warned(false, "[swarog]\nenable = \"scan\"\n");
+        assert!(c.get("hint").is_none(), "{c}");
+        assert!(c["warnings"].to_string().contains("otherwise add [swarog] enable"), "{c}");
+    }
 
     fn file(path: &str, bytes: &[u8], mode: u32) -> Returned {
         (path.to_string(), bytes.to_vec(), mode)
@@ -3886,7 +3955,7 @@ fn main() {
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &arguments, source_date_epoch: "1700000000",
-            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None,
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
         };
         let runs = std::cell::Cell::new(0);
         let res = build_checked(&v, &|_, with_swarog| {
@@ -3951,7 +4020,7 @@ fn main() {
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1",
-            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None,
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
         };
         let lost = |run| finish_vm_run(&cfg, &v, &job.id, true, run, "build").err().expect("an error").infrastructure;
         let ended = |guest_exit| Ok(crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: String::new() });
@@ -4200,6 +4269,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
+                rootfs: &cfg.rootfs,
             };
             let res = build_in_vm(&cfg, &v);
             if !code.is_empty() {
@@ -4233,7 +4303,11 @@ fn main() {
                     assert!(!meta.applied && meta.exceptions.len() == 1 && !meta.warnings.is_empty(), "{:?}", meta);
                 } else if name == "default" {
                     let meta = meta.expect("metadata");
-                    assert!(!meta.applied && meta.warnings.len() == 1 && meta.warnings[0].contains("vpermd"), "{:?}", meta);
+                    assert!(!meta.applied && meta.warnings.len() == 2 && meta.warnings[0].contains("vpermd"), "{:?}", meta);
+                    // The hint's koval.toml is what the "auto" case below builds with.
+                    let hint = meta.hint.as_ref().expect("a hint");
+                    eprintln!("[default] {}", meta.warnings[1]);
+                    assert_eq!((hint.verdict, hint.koval_toml.as_deref()), ("can_help", Some(AUTO.trim_end())), "{:?}", hint);
                     assert!(meta.decision.starts_with("scan only"), "{}", meta.decision);
                 } else {
                     assert!(meta.is_none(), "enable = false: no scan");
