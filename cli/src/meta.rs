@@ -20,7 +20,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("status", "build --wait, job wait, job log --follow (NDJSON event)", &["job", "status", "position"]),
     ("result", "job wait (final NDJSON line), build --wait", &["job", "status", "queued_at", "finished_at", "error_msg", "artifact_sha256", "build_metadata"]),
     ("build_submitted", "build (with --wait the first NDJSON line)", &["job", "project", "git_ref"]),
-    ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command"]),
+    ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command", "signature"]),
     ("job_cancel", "job cancel", &["job", "status"]),
     ("job_log", "job log", &["job", "lines"]),
     ("log", "build --wait, job log --follow (NDJSON event)", &["job", "seq", "first", "lines"]),

@@ -179,11 +179,13 @@ The current version of each decision; the date is when it was last changed.
 
 **Order of work** (2026-12-22). The sections below describe the items; this list is the order.
 
+0. **Highest priority before `v0.1.0` (owner, 2026-12-24): [one API and equal plugins](#one-api-and-equal-plugins).** It starts
+   when the repairs of December 2026 that change the same server files are done.
 1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
    C and C++ builds for 32-bit x86 (done, deployed 2026-12-23);
    [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
 2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
-   [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3, and [plugins](#plugins-what-is-one-and-what-is-not) P1 right after the compatibility work.
+   and [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3. (Plugins P1 moved to item 0.)
 3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
    The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
@@ -731,6 +733,32 @@ Runtime R1. Code for cryptography also needs the constant-time check. The red
 zone, unwind information, macros and self-modifying code need their own rules
 or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
+### One API and equal plugins
+
+Planned (owner, 2026-12-24); not built yet. Today Rust and C/C++ are built into the server, the doctor is linked into it,
+the three roles are fixed names in the code, and the panel has only screens written by hand.
+
+- **A small core** holds what everybody must trust: queue, sandbox, cache, signatures, users and permissions. Security
+  does not depend on a plugin.
+- **All plugins are equal.** Rust, C/C++, SWARog and the doctor go the same way as any other plugin. Adding one needs
+  authorization; plugins are added, changed and removed through the API and its GUI. That a server needs, for example,
+  a scanner is a setting of its administrator, not a privilege of a plugin.
+- **A plugin may bring its own API** under KOVAL's address. The core checks who asks and what they may do; the plugin
+  never gets the user's token.
+- **The identity provider is special.** No plugin can take its place. A JSON file maps its roles to KOVAL's roles, and
+  KOVAL's permissions become finer than three roles.
+- **A plugin lists every server outside this KOVAL that it sends to**, and the core enforces the list.
+- **The API carries what is functional, not a shape:** which things exist, what can be asked and what can be done. Every
+  user interface makes its own shape of it: the panel in OxiUI, any other GUI, `koval` for people, and `koval --json`
+  for agents and scripts.
+- **Every plugin brings its documentation and texts**, in English and, if possible, in a second language.
+
+Steps: (1) each language describes itself and the question "is it C?" goes (P1 below); (2) role mapping, finer
+permissions and a machine-readable description of the API; (3) one manifest for every plugin, with adding and removing;
+(4) APIs of plugins and the enforced list of servers; (5) functional descriptions, drawn by the panel and by `koval`;
+(6) the guide for authors with a working example. Documents that describe the architecture change with the code, not
+before it.
+
 ### Plugins: what is one and what is not
 
 Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
@@ -745,7 +773,7 @@ Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a p
 
 Order (owner, 2026-12-22):
 
-- **P1, right after the compatibility pack:** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
+- **P1, step 1 of [one API and equal plugins](#one-api-and-equal-plugins), before `v0.1.0` (planned on 2026-12-22 for the time right after the compatibility pack, not started then):** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
   dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
 - **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
 - **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older

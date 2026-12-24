@@ -295,10 +295,12 @@ pub fn describe(
             use crate::backend::rust::BuildMode as M;
             match mode {
                 M::Workspace => "cargo, whole workspace".to_string(),
-                M::PackageInWorkspace(p) => format!("cargo, package {p} of the workspace"),
+                M::PackageInWorkspace(p) => format!("cargo, package {p}"),
+                M::PackageBinary(p, b) => format!("cargo, binary {b} of package {p}"),
                 M::SpecificBinary(b) => format!("cargo, binary {b}"),
                 M::MultiBin => "cargo, all binaries".to_string(),
-                M::Binaries(names, _) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, None) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, Some(p)) => format!("cargo, binaries {} of package {p}", names.join(", ")),
                 M::SinglePackage(p) => format!("cargo, package {p}"),
             }
         }

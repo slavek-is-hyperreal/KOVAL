@@ -245,7 +245,9 @@ How a verifier with a **pinned** key file learns of it:
   `koval verify` also reads the server's `GET /keys` and marks the pinned keys
   that the server revokes, or lists with a status this version does not know.
   The answer can only take trust away: it
-  never adds a key and never lifts a revocation. The output says whether the
+  never adds a key and never lifts a revocation. `koval job download` and
+  `koval build --output` do the same before the file gets its name, and
+  `--fetch-keys` keeps the revocations of `trusted-keys.json`. The output says whether the
   check happened (`revocations`); without a server, without a usable answer, or when
   the server's list does not name the keys that signed, it says
   `NOT CHECKED` and verification goes on with the file alone.
@@ -329,6 +331,13 @@ digest mismatch, `KV-V0005` untrusted, revoked or mismatched key id, `KV-V0006` 
 proof invalid, `KV-V0007` malformed bundle; `KV-V0008` (exit 2) when there are
 no keys to verify with. With `--json` the error document carries all checks
 in `details`.
+
+`koval job download` and `koval build --output` run the same checks with the
+pinned keys before the file gets its name, and remove a file that fails them,
+also one signed with a key that the server or the key file revokes. They ask
+for revocations as `verify` does and say `NOT CHECKED` when that fails.
+Without pinned keys they say that the signature was not verified; they do not
+fetch keys. See "Downloading a result" in `cli.md`.
 
 To verify without Koval's code, a third party needs: base64, the DSSE PAE,
 ML-DSA-87 and SLH-DSA-SHA2-256s verification with context `koval-dsse-v1`,

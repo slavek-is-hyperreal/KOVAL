@@ -155,6 +155,10 @@ const RUST_KOVAL: &str = "[[rules]]\ncpu_flags = [\"avx\"]\nrustflags = [\"-C\",
 
 /// The hand-written key of the Rust fixture: every input spelled out.
 fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String {
+    rust_key_for(url, commit, tool_versions, in_vm, None, "")
+}
+
+fn rust_key_for(url: &str, commit: &str, tool_versions: &str, in_vm: bool, package: Option<&str>, options: &str) -> String {
     let rustflags = format!("-C {TARGET_FEATURE} -C opt-level=3");
     let policy = swarog::parse_policy_or("", swarog::default_enable(false)).unwrap();
     let swarog = if in_vm { swarog::plan(policy, &hardware(), None, &Default::default(), None).cache_string() } else { String::new() };
@@ -171,13 +175,13 @@ fn rust_key(url: &str, commit: &str, tool_versions: &str, in_vm: bool) -> String
         hardware: normalize_hardware(&hardware()),
         target: None,
         binary: None,
-        package: None,
+        package,
         swarog: &swarog,
         cmake_args: vec![],
         submodules: "",
         time_travel: "",
         swarog_ext: "",
-        options: "",
+        options,
     })
 }
 
@@ -589,6 +593,36 @@ async fn plan_refuses_bad_requests() {
         let (st, v) = send(&s, Some("alice"), body.clone()).await;
         assert_eq!((st, code(&v).as_str()), (StatusCode::BAD_REQUEST, "KV-U0004"), "{body}: {v}");
     }
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// `package` is checked by the plan, and its cache entries are apart from
+/// those stored while the field was ignored.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_of_a_requested_package() {
+    let d = Dir::new();
+    let lock = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, commit) = remote(&d.0, &[("Cargo.toml", RUST_MANIFEST), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n"), ("koval.toml", RUST_KOVAL)]);
+    let s = vm_server(&d.0);
+    let mut body = request(&url);
+    body["package"] = json!("nope");
+    let (status, v) = send(&s, Some("alice"), body.to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["code"], "KV-B0001", "{v}");
+    assert!(v["message"].as_str().unwrap().ends_with("the project's own packages are: fx"), "{v}");
+
+    let tools = image_id("rust image");
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, &rust_key_for(&url, &commit, &tools, true, Some("fx"), ""));
+    body["package"] = json!("fx");
+    let plan = plan_of(&s, &body).await;
+    assert_eq!(plan.cache.status, "miss");
+    assert_eq!(plan.cache.key.unwrap(), rust_key_for(&url, &commit, &tools, true, Some("fx"), ";cargo-package=2"));
+    assert_eq!(plan.build_system, "cargo, package fx");
+    body["binary"] = json!("fx");
+    assert_eq!(plan_of(&s, &body).await.build_system, "cargo, binary fx of package fx");
+    body.as_object_mut().unwrap().remove("binary");
+    body["binaries"] = json!(["fx"]);
+    assert_eq!(plan_of(&s, &body).await.build_system, "cargo, binaries fx of package fx");
     assert_eq!(left_behind(&s), 0);
 }
 

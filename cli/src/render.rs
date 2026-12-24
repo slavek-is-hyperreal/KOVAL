@@ -401,7 +401,7 @@ impl Output {
     }
 }
 
-fn revocation_line(r: &koval_core::verify::Revocations, p: Painter) -> String {
+pub(crate) fn revocation_line(r: &koval_core::verify::Revocations, p: Painter) -> String {
     use koval_core::verify::NotChecked;
     let from = one_line(r.from.as_deref().unwrap_or_default());
     let why = match r.reason {

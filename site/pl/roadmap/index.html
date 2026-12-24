@@ -51,6 +51,16 @@
 </section>
 
 <section class="stage stage-next">
+<h2>Jedno API i równe wtyczki</h2>
+<p>Najwyższy priorytet przed v0.1.0. Mały rdzeń trzyma to, czemu wszyscy muszą ufać; cała reszta to wtyczki, a każdy interfejs rozmawia z tym samym API.</p>
+<ul class="steps">
+  <li><b>Równe wtyczki</b> <span class="pill pill-next">następne</span><br><span>Rust, C i C++, SWARog i doctor stają się wtyczkami takimi jak każda inna. Dodaje je i usuwa administrator; wtyczka wymienia każdy serwer, do którego coś wysyła, a KOVAL pilnuje tej listy.</span></li>
+  <li><b>Role i uprawnienia</b> <span class="pill pill-next">następne</span><br><span>Dokładniejsze uprawnienia niż trzy role i plik, który paruje role Twojego dostawcy tożsamości z rolami KOVALa.</span></li>
+  <li><b>Dowolny interfejs</b> <span class="pill pill-next">następne</span><br><span>API mówi, co można zrobić, a nie jak to wygląda. Panel, <code>koval</code> dla ludzi i <code>koval --json</code> dla agentów robią z tego własny kształt, a Ty możesz napisać kolejny.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-next">
 <h2>KOVAL Guard: znane podatności</h2>
 <p>Priorytet. KOVAL wie dokładnie, które wersje trafiły do programu, więc może je porównać z publicznymi bazami podatności. Lista Twoich zależności zostaje na serwerze. To wykrywa opublikowane problemy w rozpoznanych częściach. Nie jest obietnicą, że program jest bezpieczny.</p>
 <ul class="steps">
