@@ -102,7 +102,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
                                   6. evaluate koval.toml rules, or the default hardware rules
                                   7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
-                                  8. compute the cache key; on a hit copy the cached artifact, done
+                                  8. compute the cache key; on a hit in the own cache copy that artifact, done
                                   9. vendor dependencies (Rust: bwrap on the host; Cargo.lock may name only crates.io sources; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
@@ -157,7 +157,7 @@ An embedded SQLite database (`KOVAL_DB`):
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
-7. **build_cache**: cache key to completed job id.
+7. **user_cache**: owner (a row of **tokens**) and cache key to a completed job id. Databases of earlier versions also keep `build_cache`, the cache that all users shared; it is not read.
 8. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
@@ -208,6 +208,8 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
 
 **Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
+
+**Every user has an own cache.** The owner is not an input of the key: the key is in the plan and in the signed statement, and says nothing about who asked. It is the first half of the primary key of **user_cache**, so a lookup cannot be made without it and one user's entry never replaces another's. The owner is the principal row that already owns jobs: one per Keycloak `sub`, one per legacy API token. The cost is that the same program is built once per user.
 
 **After an update of the server the cache starts from zero:** a program stored by another server build is never served to a new request, so the first build of each project is slower again. A restart of the same executable keeps the cache; a rebuild of the same source can give another executable and so another cache. Nothing is deleted: old entries and archives stay on disk, and their jobs' files can still be downloaded. Going back to exactly the old executable makes its entries match again.
 

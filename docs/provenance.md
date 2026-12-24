@@ -36,8 +36,8 @@ input trust levels of the next section.
 
 A statement is produced for both exits of a job: a fresh build and a build
 served from the cache. A cache hit gets its own statement under its own job
-id, with `cache_hit`. The job that first built the artifact is not named,
-because it may belong to another user. Before signing, the cached archive is
+id, with `cache_hit`. The job that first built the artifact is not named.
+A cache hit comes only from the caller's own cache. Before signing, the cached archive is
 hashed again and compared with its recorded digest; if it changed on disk, the
 job is built anew.
 
@@ -226,7 +226,7 @@ On the server host, when a secret key may have been copied:
 
 1. If the host itself was broken into, stored build results cannot be trusted
    either, and a cache hit would get a fresh signature. Empty the build cache
-   first, with the server stopped: `DELETE FROM build_cache;` in the server
+   first, with the server stopped: `DELETE FROM user_cache;` in the server
    database (there is no command for this yet).
 2. `server admin provenance-keys list`, then
    `server admin provenance-keys revoke <keyid>...`. A thief who read the key

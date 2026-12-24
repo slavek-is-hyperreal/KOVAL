@@ -550,7 +550,7 @@ fn left_behind(s: &Server) -> usize {
 
 fn rows(s: &Server) -> Vec<i64> {
     let c = s.state.conn.lock().unwrap();
-    ["jobs", "build_cache", "artifacts", "transparency_log", "webhooks"]
+    ["jobs", "user_cache", "artifacts", "transparency_log", "webhooks"]
         .iter()
         .map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap())
         .collect()
@@ -617,9 +617,10 @@ async fn plan_of_a_rust_project_in_the_vm() {
 
     seed_cache(&s.state.conn.lock().unwrap(), &d.0, first.cache.key.as_deref().unwrap());
     assert_eq!(plan_of(&s, &request(&url)).await.cache.status, "hit");
-    // another user sees the same answer, and nothing about who built it
+    // another user has an own cache: the same key, and nothing in it
     let (_, body) = send(&s, Some("bob"), request(&url).to_string()).await;
-    assert_eq!(body["cache"]["status"], "hit");
+    assert_eq!(body["cache"]["status"], "miss");
+    assert_eq!(body["cache"]["key"].as_str(), first.cache.key.as_deref());
     assert!(!body.to_string().contains("tar.gz") && !body.to_string().contains("job_id"));
     // another profile is another key
     let mut other = request(&url);
@@ -648,6 +649,68 @@ fn plan_of_a_rust_project_on_the_host_has_the_jobs_key() {
     assert!(plan.toolchain.as_deref().unwrap().starts_with("rustc="));
     assert_eq!(plan.swarog.applied, "no");
     assert_job_uses_key(&d.0, host_sandbox(), job(&url), plan.cache.key.as_deref().unwrap());
+}
+
+/// Replaces the stored archive of a job by `mark`, so that a later job shows
+/// whose archive it was given: `mark` again, or what it built itself.
+fn mark_artifact(conn: &Connection, job: &str, mark: &str) {
+    let (path, _, _) = db::get_artifact(conn, job).unwrap().unwrap();
+    std::fs::write(&path, mark).unwrap();
+    conn.execute("UPDATE artifacts SET sha256 = ?1 WHERE job_id = ?2", [sha(mark).as_str(), job]).unwrap();
+}
+
+/// Two users send the same request: each builds once, and each is given the
+/// own program the second time, also after the other built in between.
+#[test]
+fn every_user_has_an_own_cache() {
+    let root = Dir::new();
+    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, _) = remote(&root.0, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let users = ["alice", "bob"].map(|n| db::insert_token(&conn.lock().unwrap(), n, n, "t").unwrap());
+    let artifacts = root.0.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    // Runs a job of `user`; returns its id and the content of its archive.
+    let run = |user: i64| {
+        let job = Job { token_id: user, ..job(&url) };
+        let id = job.id.clone();
+        db::insert_job(&conn.lock().unwrap(), &id, user, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+        crate::worker::process_job_with(&conn, job, &artifacts, || Ok(host_sandbox())).unwrap();
+        let c = conn.lock().unwrap();
+        let status = db::get_job_status(&c, &id).unwrap().unwrap();
+        assert_eq!(status.status, "done", "{:?}", status.error_msg);
+        let (path, _, _) = db::get_artifact(&c, &id).unwrap().unwrap();
+        (id, std::fs::read(path).unwrap())
+    };
+
+    let (first_of_alice, _) = run(users[0]);
+    mark_artifact(&conn.lock().unwrap(), &first_of_alice, "of alice");
+    let (first_of_bob, got) = run(users[1]);
+    assert_ne!(got, b"of alice", "bob was given the program alice built");
+    mark_artifact(&conn.lock().unwrap(), &first_of_bob, "of bob");
+    assert_eq!(run(users[0]).1, b"of alice", "alice's second job");
+    assert_eq!(run(users[1]).1, b"of bob", "bob's second job");
+}
+
+/// `POST /plan` answers from the caller's own cache: what somebody else built
+/// changes nothing in the answer, and a revoked user gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_tells_a_user_only_about_the_own_cache() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let body = request(&url).to_string();
+    let (_, before) = send(&s, Some("bob"), body.clone()).await;
+    assert_eq!(before["cache"]["status"], "miss", "{before}");
+    seed_cache(&s.state.conn.lock().unwrap(), &d.0, before["cache"]["key"].as_str().unwrap());
+
+    assert_eq!(plan_of(&s, &request(&url)).await.cache.status, "hit", "alice built it");
+    assert_eq!(send(&s, Some("bob"), body.clone()).await, (StatusCode::OK, before.clone()));
+
+    db::revoke_token(&s.state.conn.lock().unwrap(), s.token).unwrap();
+    assert_eq!(send(&s, Some("alice"), body.clone()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&s, Some("bob"), body).await, (StatusCode::OK, before));
 }
 
 /// The installer of a 32-bit userland asks for i686-unknown-linux-gnu whatever

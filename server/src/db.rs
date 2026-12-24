@@ -328,11 +328,17 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         [],
     )?;
 
+    // Every user (row of `tokens`) has an own cache: the owner is part of the
+    // primary key, so one user's entry never replaces or answers another's.
+    // The `build_cache` table of older databases, shared by all users, is left
+    // in place and not read.
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS build_cache (
-            cache_key TEXT PRIMARY KEY,
+        "CREATE TABLE IF NOT EXISTS user_cache (
+            token_id INTEGER NOT NULL,
+            cache_key TEXT NOT NULL,
             job_id TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            PRIMARY KEY (token_id, cache_key),
             FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE
         );",
         [],
@@ -1139,25 +1145,32 @@ pub fn get_recent_jobs_all(
 
 // BUILD_CACHE QUERIES
 
-pub fn get_cache_entry(conn: &Connection, cache_key: &str) -> Result<Option<String>, rusqlite::Error> {
+/// The job stored under `cache_key` in the cache of `owner`.
+pub fn get_cache_entry(conn: &Connection, owner: i64, cache_key: &str) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
-        "SELECT job_id FROM build_cache WHERE cache_key = ?1",
-        params![cache_key],
+        "SELECT job_id FROM user_cache WHERE token_id = ?1 AND cache_key = ?2",
+        params![owner, cache_key],
         |row| row.get(0),
     )
     .optional()
 }
 
+/// Stores a job's result in the cache of the job's owner, taken from the job
+/// row; an unknown job is an error.
 pub fn insert_cache_entry(
     conn: &Connection,
     cache_key: &str,
     job_id: &str,
     created_at: &str,
 ) -> Result<(), rusqlite::Error> {
-    conn.execute(
-        "INSERT OR REPLACE INTO build_cache (cache_key, job_id, created_at) VALUES (?1, ?2, ?3)",
+    let rows = conn.execute(
+        "INSERT OR REPLACE INTO user_cache (token_id, cache_key, job_id, created_at)
+         SELECT token_id, ?1, id, ?3 FROM jobs WHERE id = ?2",
         params![cache_key, job_id, created_at],
     )?;
+    if rows == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
     Ok(())
 }
 
@@ -1341,13 +1354,15 @@ mod tests {
         let cache_key = "my-awesome-cache-key-123";
         let created_at = "2026-05-17T16:53:00Z";
 
-        let missing = get_cache_entry(&conn, cache_key).unwrap();
+        let missing = get_cache_entry(&conn, token_id, cache_key).unwrap();
         assert!(missing.is_none());
 
         insert_cache_entry(&conn, cache_key, job_id, created_at).unwrap();
 
-        let found = get_cache_entry(&conn, cache_key).unwrap().expect("Cache entry should exist");
+        let found = get_cache_entry(&conn, token_id, cache_key).unwrap().expect("Cache entry should exist");
         assert_eq!(found, job_id);
+        assert!(get_cache_entry(&conn, token_id + 1, cache_key).unwrap().is_none(), "another user's cache");
+        assert!(insert_cache_entry(&conn, cache_key, "no-such-job", created_at).is_err());
     }
 
     #[test]

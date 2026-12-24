@@ -32,7 +32,7 @@ Koval separates **hardware knowledge** (collected on the target) from **compilat
 1. **Probe.** The probe runs on the target and prints a JSON hardware profile. The format is specified in [docs/hardware-profile.md](docs/hardware-profile.md).
 2. **Submit.** The profile, a project Git URL, a ref, and optionally a binary name, a target triple and CMake arguments go to `POST /build`.
 3. **Flags.** The server maps the profile to compiler flags with the project's `koval.toml` rules. A project without `koval.toml` gets safe default rules derived from the profile's CPU features (flags that never change numeric results). See [docs/koval-toml.md](docs/koval-toml.md).
-4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat is served from the cache.
+4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat by the same user is served from that user's own cache.
 5. **Sandbox.** Dependencies are vendored in a separate fetch step. The build then runs in its own Firecracker microVM, started through the Firecracker jailer, with no network interface. Only declared outputs leave the VM, through a strict extractor.
 6. **Download.** Status, log and the packaged binary come back over the API or the CLI.
 
@@ -185,7 +185,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Working on a clean Ubuntu 26.04: `deploy/test-two-machines.sh` runs it in a fresh virtual machine, and a second one with an older CPU then installs a program from that server (passed 2026-12-23). The guest images still have to be built by hand |
 | Probe, hardware profile format (KHP v0), JSON Schema | Works |
 | One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (CI checks that they belong to the probe source in the tree) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
-| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. The cache is shared by all users of an instance |
+| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. Every user has an own cache |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
 | C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
