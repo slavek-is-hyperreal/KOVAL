@@ -5,10 +5,12 @@
 use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::text;
+use crate::text::one_line;
 pub use koval_provenance::bundle::Bundle;
 pub use koval_provenance::keys::KeyList;
 use koval_provenance::keys::KeyState;
-use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
+pub use koval_provenance::statement;
+use koval_provenance::verify::{verify_bundle, Check, FailureKind, Policy, Report, TrustedKeys};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -93,6 +95,102 @@ pub struct Verified {
     /// the server's current list.
     pub revocations: Revocations,
     pub report: Report,
+}
+
+/// What the caller requires of a signed statement; `None` is not compared.
+#[derive(Debug, Clone, Default)]
+pub struct Expected {
+    pub job: Option<String>,
+    /// A project URL, compared by [`same_project`].
+    pub project: Option<String>,
+    pub git_ref: Option<String>,
+    /// A full commit hash ([`is_full_commit`]); letter case does not count.
+    pub commit: Option<String>,
+}
+
+/// A commit hash in full: 40 (SHA-1) or 64 (SHA-256) hex digits.
+pub fn is_full_commit(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether two URLs name one project (`docs/cli.md`, "Verifying"). Equal:
+/// with or without `user:password@`, any letter case of scheme and host, the
+/// https port `:443`, one `/` and then one `.git` at the end. All else, the
+/// letter case of the path included, must be byte for byte the same.
+pub fn same_project(a: &str, b: &str) -> bool {
+    project_form(a) == project_form(b)
+}
+
+fn project_form(url: &str) -> String {
+    let url = statement::without_credentials(url);
+    let Some((scheme, rest)) = url.split_once("://") else { return url };
+    // With a query or fragment the end of the text is not the end of the path.
+    if rest.contains(['?', '#']) {
+        return url;
+    }
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (scheme, host) = (scheme.to_ascii_lowercase(), host.to_ascii_lowercase());
+    let host = host.strip_suffix(":443").filter(|_| scheme == "https").unwrap_or(&host);
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let path = path.strip_suffix(".git").filter(|p| !p.is_empty() && !p.ends_with('/')).unwrap_or(path);
+    format!("{scheme}://{host}{path}")
+}
+
+impl Verified {
+    /// Compares the verified statement with what the caller requires. Each
+    /// comparison becomes a `statement.*` check; a value the statement does
+    /// not hold differs. A difference is KV-V0001 with the checks in
+    /// `details`.
+    pub fn expect(mut self, want: &Expected) -> Result<Self, KovalError> {
+        let artifact = one_line(&self.artifact);
+        let st = self.report.statement.clone().unwrap_or_default();
+        let shown = |s: Option<&str>| s.map_or_else(|| "-".to_string(), |s| one_line(&statement::without_credentials(s)));
+        let mut failed: Option<(&str, Text)> = None;
+        let mut compare = |name: &'static str, got: Option<&str>, want: &str, same: bool, m: &dyn Fn(String, String) -> Text| {
+            let (got, want) = (shown(got), shown(Some(want)));
+            let detail = format!("statement: {got}; required: {want}");
+            self.report.checks.push(Check { name: name.to_string(), ok: same, detail, failure: None, key_state: None });
+            if !same && failed.is_none() {
+                failed = Some((name, m(got, want)));
+            }
+        };
+        if let Some(w) = &want.job {
+            let got = statement::job_id(&st);
+            compare("statement.job", got, w, got == Some(w.as_str()), &|got, want| {
+                text!("{artifact}: the signed statement belongs to job {got}, not to the requested job {want}", artifact, got, want)
+            });
+        }
+        if let Some(w) = &want.project {
+            let got = statement::source_repository(&st);
+            compare("statement.project", got, w, got.is_some_and(|g| same_project(g, w)), &|got, want| {
+                text!("{artifact}: the signed statement names the project {got}, not {want}", artifact, got, want)
+            });
+        }
+        if let Some(w) = &want.git_ref {
+            let got = statement::source_ref(&st);
+            compare("statement.ref", got, w, got == Some(w.as_str()), &|got, want| {
+                text!("{artifact}: the signed statement names the ref {got}, not {want}", artifact, got, want)
+            });
+        }
+        if let Some(w) = &want.commit {
+            let got = statement::source_commit(&st);
+            compare("statement.commit", got, w, got.is_some_and(|g| g.eq_ignore_ascii_case(w)), &|got, want| {
+                text!("{artifact}: the signed statement names the commit {got}, not {want}", artifact, got, want)
+            });
+        }
+        let Some((first, message)) = failed else { return Ok(self) };
+        let mut e = KovalError::new(ErrorCode::VerifyFailed, message).with_hint(text!("Do not use the artifact: its signatures are good, but it is not the build that was required."));
+        e.details = Some(serde_json::json!({
+            "artifact": self.artifact,
+            "bundle": self.bundle,
+            "keys": self.keys,
+            "revocations": self.revocations,
+            "first_failure": first,
+            "checks": self.report.checks,
+            "skipped_keys": self.report.skipped_keys,
+        }));
+        Err(e)
+    }
 }
 
 /// The stable error code of a verification failure.
@@ -259,6 +357,31 @@ mod tests {
         let e = verify_artifact(&art, Path::new("b"), &b, &KeyList::default(), src).unwrap_err();
         assert_eq!(e.code, ErrorCode::NoTrustedKeys);
         std::fs::remove_file(&art).unwrap();
+    }
+
+    #[test]
+    fn project_urls_are_compared_as_documented() {
+        let base = "https://host.example/a/p";
+        for same in ["https://host.example/a/p.git", "https://host.example/a/p/", "https://host.example/a/p.git/", "HTTPS://Host.Example/a/p", "https://host.example:443/a/p", "https://u:s@host.example/a/p"] {
+            assert!(same_project(base, same) && same_project(same, base), "{same}");
+        }
+        for other in [
+            "http://host.example/a/p",
+            "https://host.example:8443/a/p",
+            "https://host.example/a/P",
+            "https://host.example/a/q",
+            "https://host.example/a/p//",
+            "https://host.example/a/p.git.git",
+            "https://host.example/a/p/.git",
+            "https://host.example/a/p?x",
+            "https://host.example.org/a/p",
+            "https://host.example/a%2Fp",
+            "git@host.example:a/p",
+            "",
+        ] {
+            assert!(!same_project(base, other), "{other}");
+        }
+        assert!(!same_project("https://host.example/p?a=1/", "https://host.example/p?a=1"));
     }
 
     #[test]

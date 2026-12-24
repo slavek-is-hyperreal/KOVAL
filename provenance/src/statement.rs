@@ -147,6 +147,28 @@ pub fn subject_digests(statement: &Value) -> Option<DigestSet> {
     Some(d.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
 }
 
+/// The job the statement was made for.
+pub fn job_id(statement: &Value) -> Option<&str> {
+    statement.pointer("/predicate/runDetails/metadata/invocationId")?.as_str()
+}
+
+/// The URL of the built project, as recorded (without credentials).
+pub fn source_repository(statement: &Value) -> Option<&str> {
+    statement.pointer("/predicate/buildDefinition/externalParameters/source/repository")?.as_str()
+}
+
+/// The ref that was asked for.
+pub fn source_ref(statement: &Value) -> Option<&str> {
+    statement.pointer("/predicate/buildDefinition/externalParameters/source/ref")?.as_str()
+}
+
+/// The commit of the project's source: the dependency without a `name`
+/// (submodules and images have one).
+pub fn source_commit(statement: &Value) -> Option<&str> {
+    let deps = statement.pointer("/predicate/buildDefinition/resolvedDependencies")?.as_array()?;
+    deps.iter().find(|d| d.get("name").is_none())?.pointer("/digest/gitCommit")?.as_str()
+}
+
 /// The signed list of (algorithm id, key id) signers.
 pub fn signed_signers(statement: &Value) -> Option<Vec<(String, String)>> {
     let list = statement.pointer("/predicate/buildDefinition/internalParameters/signing/signers")?.as_array()?;
