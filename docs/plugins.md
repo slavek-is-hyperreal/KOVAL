@@ -31,7 +31,7 @@ So Koval uses two layers:
 
 ## Phases and the sandbox
 
-Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is planned (see the roadmap) and not a configurable feature yet, and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, for crates.io dependencies only, instead of in a VM. Phase 2 works as described. In phase 3 the links of libraries are listed by the build and made by the host, and the SHA-256 is that of the packed archive.
+Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is planned (see the roadmap) and not a configurable feature yet, and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, where `Cargo.lock` may name only crates.io sources, instead of in a VM. Phase 2 works as described. In phase 3 the links of libraries are listed by the build and made by the host, and the SHA-256 is that of the packed archive.
 
 | Phase | Where | Network | Writes |
 |---|---|---|---|

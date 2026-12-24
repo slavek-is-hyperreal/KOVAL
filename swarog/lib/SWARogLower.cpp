@@ -1259,8 +1259,8 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
 // one), so a NaN error leaves s untouched and the caller's NaN rules decide.
 // Assumptions: the double operations are SSE2 (x87 extended precision breaks TwoSum;
 // the caller checks the target). The TwoSum proof assumes round to nearest; under a
-// directed MXCSR.RC the odd step only needs the sign of e, and the tests give the
-// directed result (the integer helper always rounds to nearest even).
+// directed MXCSR.RC the odd step only needs the sign of e, and the generated tests
+// (LLVM 18) give the directed result (the integer helper rounds to nearest even).
 // Steps 2-4 for s = p + c already computed (DT, IT: the double and i64 types of the shape).
 Value *fmaOddFinish(IRBuilder<> &B, Type *Ty, Value *P, Value *C64, Value *S) {
   Type *DT = S->getType(), *IT = B.getInt64Ty();

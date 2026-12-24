@@ -170,7 +170,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   Signed; verify with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `programs` (paths of the unpacked programs), `verify_command`.
+The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. The SHA-256 comparison only detects transfer errors; to check that the server built the file, run `koval verify`. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `programs` (paths of the unpacked programs), `verify_command`.
 
 | Situation | Code | Exit |
 |---|---|---|
