@@ -29,6 +29,10 @@ msgid "Error: Neither curl nor wget was found. Please install one of them."
 msgstr "Błąd: nie ma ani curl, ani wget. Zainstaluj jeden z nich."
 
 #: server/src/assets/install.sh
+msgid "Error: the server answered with a redirect (to %s). The installer does not follow redirects, so nothing was installed. If http is sent on to https there, set KOVAL_PUBLIC_URL on the server to the https address and start the installer from that address."
+msgstr "Błąd: serwer odpowiedział przekierowaniem (na %s). Instalator nie wykonuje przekierowań, więc nic nie zainstalowano. Jeśli http jest tam przekierowywane na https, ustaw na serwerze KOVAL_PUBLIC_URL na adres https i uruchom instalator z tego adresu."
+
+#: server/src/assets/install.sh
 msgid "How long may this machine be measured for a better build?"
 msgstr "Jak długo można mierzyć ten komputer, żeby lepiej dopasować program?"
 

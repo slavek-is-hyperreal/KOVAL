@@ -138,13 +138,15 @@ struct Served {
     bundle: bool,
     /// Status requests that get no answer before the server is "back".
     down: usize,
+    /// Paths starting with the first member answer with this status and `Location: <third><path>`.
+    redirect: Option<(&'static str, u16, String)>,
 }
 
 impl Served {
     fn of(entries: &[Entry]) -> Self {
         let archive = archive(entries);
         let sha = format!("\"{}\"", hex(&archive));
-        Served { archive, sha, bundle: true, down: 0 }
+        Served { archive, sha, bundle: true, down: 0, redirect: None }
     }
 }
 
@@ -178,6 +180,11 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
             std::io::copy(&mut reader.take(length), &mut std::io::sink()).ok();
             let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
             log.lock().unwrap().push(path.clone());
+            if let Some((_, status, to)) = served.redirect.as_ref().filter(|(prefix, ..)| path.starts_with(prefix)) {
+                let head = format!("HTTP/1.1 {status} X\r\nLocation: {to}{path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(head.as_bytes()).ok();
+                continue;
+            }
             let (code, body): (&str, Vec<u8>) = if path.starts_with("/probe/static/") {
                 ("200 OK", b"#!/bin/sh\necho '{}'\n".to_vec())
             } else if path.starts_with("/forge/install") {
@@ -548,4 +555,75 @@ fn installer_waits_for_a_restarted_server() {
         assert_eq!(r.requests.iter().filter(|p| p.ends_with("/status")).count(), 60);
         m.assert_untouched("server gone");
     }
+}
+
+/// The clients of a machine with a real shell: curl, else the GNU wget of the system.
+fn clients() -> Vec<(Shell, &'static str)> {
+    let mut clients = Vec::new();
+    for shell in shells() {
+        match shell {
+            Shell::Dash => {
+                clients.push((shell, "curl"));
+                if program("wget").is_some() {
+                    clients.push((shell, "wget"));
+                } else {
+                    eprintln!("SKIPPED: no GNU wget on this machine");
+                }
+            }
+            _ => clients.push((shell, "busybox wget")),
+        }
+    }
+    clients
+}
+
+fn machine_with(shell: Shell, client: &str) -> Machine {
+    let m = Machine::new(shell);
+    if shell == Shell::Dash && client == "wget" {
+        m.remove("curl");
+        m.tool("wget");
+    }
+    m
+}
+
+#[test]
+fn installer_keeps_to_the_server_address() {
+    let mut wrong = Vec::new();
+    for (shell, client) in clients() {
+        // With BusyBox wget the redirect of the whole server is the case under test.
+        let paths: &[&'static str] = match client {
+            "busybox wget" => &["/"],
+            _ => &["/", "/forge/install", "/build/job-1/status", "/build/job-1/binary", "/build/job-1/provenance"],
+        };
+        for &path in paths {
+            for status in [301, 302, 307, 308] {
+                let (other, arrived) = serve(Served::of(&good()));
+                let m = machine_with(shell, client);
+                if path.ends_with("provenance") {
+                    m.koval(0);
+                    m.pin_keys();
+                }
+                let mut served = Served::of(&good());
+                served.redirect = Some((path, status, other));
+                let r = m.run(served, &[]);
+                let mut arrived = arrived.lock().unwrap().clone();
+                if client == "busybox wget" {
+                    arrived.retain(|p| !p.starts_with("/probe/static/"));
+                }
+                let what = format!("{client} {status} {path}");
+                if !arrived.is_empty() {
+                    wrong.push(format!("{what}: arrived elsewhere: {arrived:?}"));
+                }
+                if r.ok || !m.untouched() {
+                    wrong.push(format!("{what}: installed"));
+                }
+                if path == "/" && !(r.out.contains("redirect") && r.out.contains("KOVAL_PUBLIC_URL") && r.requests.len() == 1) {
+                    wrong.push(format!("{what}: not explained, requests {:?}: {}", r.requests, r.out));
+                }
+                if r.out.trim_end().ends_with("Server...") {
+                    wrong.push(format!("{what}: ended without a word"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

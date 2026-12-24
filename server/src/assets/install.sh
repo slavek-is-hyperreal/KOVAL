@@ -121,15 +121,59 @@ trap cleanup EXIT
 say "--> Downloading static hardware probe for %s..." "${TARGET_ARCH}"
 PROBE_PATH="${TMP_DIR}/koval-probe"
 
+# The server is asked at its own address only: a redirect is not followed, so that the token and the
+# program that is run here are those of this server.
+HEADERS="${TMP_DIR}/headers"
+ERRORS="${TMP_DIR}/errors"
+NO_REDIRECT=""
 # Check if curl or wget is available
 if command -v curl >/dev/null 2>&1; then
-    curl -sSfL "${SERVER_URL}/probe/static/${TARGET_ARCH}" -o "$PROBE_PATH"
+    CLIENT="curl"
 elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
+    CLIENT="wget"
+    case "$(wget --help 2>&1)" in
+        *--max-redirect*) NO_REDIRECT="--max-redirect=0" ;;
+    esac
 else
     warn "Error: Neither curl nor wget was found. Please install one of them."
     exit 1
 fi
+
+# Stops the installer when the answer whose headers were kept is a redirect.
+refuse_redirect() {
+    grep -qE '^ *HTTP/[0-9.]+ +30[12378]' "$HEADERS" 2>/dev/null || return 0
+    # The origin only: no user name, path or query of the other address.
+    MOVED=$(tr -d '\r' < "$HEADERS" | sed -n 's|^ *[Ll]ocation: *\(https\{0,1\}://\)\([^/?#@ ]*@\)\{0,1\}\([][A-Za-z0-9.:_-]*\).*|\1\3|p' | sed -n 1p)
+    warn "Error: the server answered with a redirect (to %s). The installer does not follow redirects, so nothing was installed. If http is sent on to https there, set KOVAL_PUBLIC_URL on the server to the https address and start the installer from that address." "${MOVED:-?}"
+    exit 1
+}
+
+# ask FILE URL [options of the program]: the answer goes to FILE, what the program says to ERRORS.
+ask() {
+    OUT=$1
+    URL=$2
+    shift 2
+    : > "$HEADERS"
+    ASKED=0
+    if [ "$CLIENT" = "curl" ]; then
+        curl -sSf -D "$HEADERS" -o "$OUT" "$@" "$URL" 2>"$ERRORS" || ASKED=$?
+    else
+        # -S: the headers of the answer, on standard error.
+        # shellcheck disable=SC2086
+        wget -q -S $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
+        grep -v '^ ' "$HEADERS" > "$ERRORS" || true
+    fi
+    refuse_redirect
+    return "$ASKED"
+}
+# The same, and a failed request ends the installer.
+fetch() {
+    ask "$@" && return 0
+    cat "$ERRORS" >&2
+    exit 1
+}
+
+fetch "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
 
 chmod +x "$PROBE_PATH"
 
@@ -189,18 +233,18 @@ trap - INT
 
 # Send the profile to Koval server and get build status
 say "--> Requesting optimal build from Koval Server..."
-if command -v curl >/dev/null 2>&1; then
-    RESPONSE=$(curl -sSf -X POST \
+INSTALL_URL="${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}"
+if [ "$CLIENT" = "curl" ]; then
+    fetch "${TMP_DIR}/response" "$INSTALL_URL" -X POST \
         -H "Content-Type: application/json" \
         -H "Authorization: Bearer ${TOKEN}" \
-        -d @"$PROFILE_PATH" \
-        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}")
+        -d @"$PROFILE_PATH"
 else
-    RESPONSE=$(wget -qO- --post-file="$PROFILE_PATH" \
+    fetch "${TMP_DIR}/response" "$INSTALL_URL" --post-file="$PROFILE_PATH" \
         --header="Content-Type: application/json" \
-        --header="Authorization: Bearer ${TOKEN}" \
-        "${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}")
+        --header="Authorization: Bearer ${TOKEN}"
 fi
+RESPONSE=$(cat "${TMP_DIR}/response")
 
 STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
 
@@ -220,11 +264,12 @@ elif [ "$STATUS" = "building" ]; then
         sleep 2
         SPENT=$((SPENT + 2))
         ANSWERED="yes"
-        if command -v curl >/dev/null 2>&1; then
-            STATUS_RESP=$(curl -sSf --max-time 30 -H "Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status" 2>"${TMP_DIR}/status-error") || ANSWERED=""
+        if [ "$CLIENT" = "curl" ]; then
+            ask "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" --max-time 30 -H "Authorization: Bearer ${TOKEN}" || ANSWERED=""
         else
-            STATUS_RESP=$(wget -qO- -T 30 --header="Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status" 2>"${TMP_DIR}/status-error") || ANSWERED=""
+            ask "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" -T 30 --header="Authorization: Bearer ${TOKEN}" || ANSWERED=""
         fi
+        STATUS_RESP=$(cat "${TMP_DIR}/status" 2>/dev/null || true)
         # A server that is restarted does not answer for a while; its jobs stay. busybox wget cannot tell
         # that from a refusal, so every failed request is repeated and the last error is shown.
         if [ -z "$ANSWERED" ]; then
@@ -232,7 +277,7 @@ elif [ "$STATUS" = "building" ]; then
             if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi
             SHOWN=""
             if [ "$MISSED" -ge 60 ]; then
-                cat "${TMP_DIR}/status-error" >&2
+                cat "$ERRORS" >&2
                 warn "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later." "${JOB_ID}"
                 exit 1
             fi
@@ -309,10 +354,10 @@ esac
 
 say "--> Downloading optimized binary archive..."
 BIN_PATH="${TMP_DIR}/archive.tar.gz"
-if command -v curl >/dev/null 2>&1; then
-    curl -sSfL -H "Authorization: Bearer ${TOKEN}" "$FULL_DOWNLOAD_URL" -o "$BIN_PATH"
+if [ "$CLIENT" = "curl" ]; then
+    fetch "$BIN_PATH" "$FULL_DOWNLOAD_URL" -H "Authorization: Bearer ${TOKEN}"
 else
-    wget -qO "$BIN_PATH" --header="Authorization: Bearer ${TOKEN}" "$FULL_DOWNLOAD_URL"
+    fetch "$BIN_PATH" "$FULL_DOWNLOAD_URL" --header="Authorization: Bearer ${TOKEN}"
 fi
 
 # The archive is compared with the SHA-256 the server states: always, unless the
@@ -355,11 +400,12 @@ if [ -n "$KEYS_PINNED" ] && command -v koval >/dev/null 2>&1; then
     BUNDLE_PATH="${TMP_DIR}/provenance.json"
     BUNDLE_URL="${FULL_DOWNLOAD_URL%/binary}/provenance"
     GOT_BUNDLE="yes"
-    if command -v curl >/dev/null 2>&1; then
-        curl -sSfL -H "Authorization: Bearer ${TOKEN}" "$BUNDLE_URL" -o "$BUNDLE_PATH" || GOT_BUNDLE=""
+    if [ "$CLIENT" = "curl" ]; then
+        ask "$BUNDLE_PATH" "$BUNDLE_URL" -H "Authorization: Bearer ${TOKEN}" || GOT_BUNDLE=""
     else
-        wget -qO "$BUNDLE_PATH" --header="Authorization: Bearer ${TOKEN}" "$BUNDLE_URL" || GOT_BUNDLE=""
+        ask "$BUNDLE_PATH" "$BUNDLE_URL" --header="Authorization: Bearer ${TOKEN}" || GOT_BUNDLE=""
     fi
+    if [ -z "$GOT_BUNDLE" ]; then cat "$ERRORS" >&2; fi
     if [ -z "$GOT_BUNDLE" ]; then
         warn "Error: keys are pinned in %s, but the server gave no signed provenance for this build. Nothing was installed." "${KEYS_FILE}"
         if [ -n "${JOB_ID:-}" ]; then
