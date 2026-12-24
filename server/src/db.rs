@@ -261,6 +261,13 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         conn.execute("ALTER TABLE jobs ADD COLUMN request_json TEXT;", [])?;
     }
 
+    // The commit the worker built (NULL: not recorded). The optimized build of a
+    // PGO job takes it, so that a branch which moved is not built instead.
+    let has_commit: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs') WHERE name = 'resolved_commit'", [], |r| r.get(0))?;
+    if has_commit == 0 {
+        conn.execute("ALTER TABLE jobs ADD COLUMN resolved_commit TEXT;", [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -656,6 +663,30 @@ pub fn set_job_request(conn: &Connection, job: &crate::queue::Job) -> Result<(),
     let json = serde_json::to_string(&request).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     conn.execute("UPDATE jobs SET request_json = ?2 WHERE id = ?1", params![job.id, json])?;
     Ok(())
+}
+
+/// The [`StoredRequest`] of a job, `None` when it has none.
+pub fn get_job_request(conn: &Connection, id: &str) -> Result<Option<StoredRequest>, rusqlite::Error> {
+    let json: Option<String> = conn
+        .query_row("SELECT request_json FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    json.map(|j| serde_json::from_str(&j).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))))
+        .transpose()
+}
+
+/// Stores the commit a job builds.
+pub fn set_job_resolved_commit(conn: &Connection, id: &str, commit: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE jobs SET resolved_commit = ?2 WHERE id = ?1", params![id, commit])?;
+    Ok(())
+}
+
+/// The commit a job built, `None` when it was not recorded.
+pub fn get_job_resolved_commit(conn: &Connection, id: &str) -> Result<Option<String>, rusqlite::Error> {
+    Ok(conn
+        .query_row("SELECT resolved_commit FROM jobs WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .flatten())
 }
 
 /// Stores the build options of a job (call after `insert_job`).

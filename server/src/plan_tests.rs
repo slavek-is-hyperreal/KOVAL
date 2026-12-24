@@ -279,8 +279,37 @@ fn assert_job_uses_key(root: &Path, sandbox: crate::sandbox::Config, job: Job, k
     let c = conn.lock().unwrap();
     let s = db::get_job_status(&c, &id).unwrap().unwrap();
     assert_eq!(s.status, "done", "{:?}", s.error_msg);
+    let recorded: Option<String> = c.query_row("SELECT resolved_commit FROM jobs WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(recorded.map(|r| r.len()), Some(40), "the worker did not record the commit");
     let (path, _, digest) = db::get_artifact(&c, &id).unwrap().unwrap();
     assert_eq!((std::fs::read_to_string(path).unwrap(), digest), ("cached".to_string(), sha("cached")), "not the cached artifact");
+}
+
+/// The worker holds the server's only connection behind a mutex: a write that
+/// fails must end the job and leave the mutex free.
+#[test]
+fn a_commit_that_cannot_be_recorded_fails_the_job() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let job = job(&url);
+    {
+        let c = conn.lock().unwrap();
+        db::insert_token(&c, "h", "t", "t").unwrap();
+        db::insert_job(&c, &job.id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+        c.execute_batch("CREATE TRIGGER t BEFORE UPDATE OF resolved_commit ON jobs BEGIN SELECT RAISE(ABORT, 'x'); END;").unwrap();
+    }
+    let (id, sandbox, artifacts) = (job.id.clone(), host_sandbox(), d.0.join("artifacts"));
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker_conn = conn.clone();
+    std::thread::spawn(move || {
+        crate::worker::process_job_with(&worker_conn, job, &artifacts, move || Ok(sandbox)).unwrap();
+        done.send(()).ok();
+    });
+    finished.recv_timeout(Duration::from_secs(60)).expect("the worker hangs");
+    let status = db::get_job_status(&conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!(status.status, "failed", "{:?}", status.error_msg);
+    assert!(status.error_msg.unwrap().contains("cannot record the commit"));
 }
 
 const RUST_MANIFEST: &str = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\nsimd = []\n\n[workspace]\n";

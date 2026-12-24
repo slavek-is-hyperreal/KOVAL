@@ -236,6 +236,10 @@ fn run_job(
         Ok(p) => p,
         Err(e) => return fail_job(e.message()),
     };
+    let recorded = db::set_job_resolved_commit(&conn_mutex.lock().unwrap(), &job.id, &resolved_sha);
+    if let Err(e) = recorded {
+        return fail_job(&format!("internal error: cannot record the commit: {e}"));
+    }
     // Everything below builds, records and signs for the effective target.
     let job = Job { target, ..job.clone() };
     // With `run_project_toolchain` the plan always has them.

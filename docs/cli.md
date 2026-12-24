@@ -304,7 +304,7 @@ The machine is chosen as for `koval build` (section 3a): without `--profile` thi
 ```
 
 ### B. Upload Profiles & Trigger Optimization
-The optimization build does not take over the `--target` of the instrumentation job. Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command. To choose where the instrumented program writes these files, run it with `LLVM_PROFILE_FILE` set, for example `LLVM_PROFILE_FILE=./profiles_dir/default_%m_%p.profraw`:
+The optimization build takes the target, binary, package and commit of the instrumentation job (see [api.md](api.md#9-profile-guided-optimization-pgo)); an instrumentation job recorded by an older server is refused, so run `pgo instrument` again. One upload must hold all the profiles to be used. Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command. To choose where the instrumented program writes these files, run it with `LLVM_PROFILE_FILE` set, for example `LLVM_PROFILE_FILE=./profiles_dir/default_%m_%p.profraw`:
 ```bash
 koval pgo upload 00000000-0000-0000-0000-000000000000 ./profiles_dir
 ```

@@ -1074,7 +1074,9 @@ Uploads one or more raw `.profraw` profiling files generated from executing an i
 - **instrument_job_id** (String, Required): The UUID of the successfully completed `"pgo_instrument"` build job that generated the binary.
 
 ##### Request Body
-Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile, CMake arguments and other build options; the request cannot change them. The `target`, `binary` and `package` of that job are not taken over, and the ref is resolved again.
+Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. Several files may have the same name; all of them are merged. Each upload is merged on its own: it does not add to the files of an earlier upload, so send every profile you want used in one request. The merged profile of the instrumentation job is the one of its last successful upload.
+
+The optimization build inherits the instrumentation job's project, hardware profile, `target`, `binary`, `package`, CMake arguments and other build options; the request cannot change them. It builds the commit the instrumented job built: its `git_ref` is that commit, also when the branch has moved since. If the repository no longer serves the commit, the optimization build fails.
 
 ##### Response Schema
 - **202 Accepted**: Raw profiles are successfully validated, written, and merged. A new `"pgo_optimize"` job is queued.
@@ -1084,7 +1086,7 @@ Multipart form-data containing 1 to 32 files under the field name `profile` (par
     "optimization_job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
-- **400 Bad Request**: A file without the `.profraw` extension, no files, more than 32 files, the job is not a `pgo_instrument` job, or the instrumentation job is not `done` yet.
+- **400 Bad Request**: A file without the `.profraw` extension, no files, more than 32 files, a broken or incomplete multipart body, the job is not a `pgo_instrument` job, the instrumentation job is not `done` yet, or it was recorded by an older server that did not keep its target, binary, package or commit (start the instrumented build again). A refused upload leaves no files behind.
 - **401 Unauthorized**: Missing or invalid Bearer token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role.
 - **404 Not Found**: The instrumented job does not exist or belongs to another token (also for administrators).
