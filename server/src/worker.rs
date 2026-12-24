@@ -450,6 +450,10 @@ fn metadata_json(
     let mut doc = serde_json::json!({ "schema": 1 });
     if let Some(m) = m {
         doc["swarog"] = serde_json::json!(m);
+        if m.scan.iter().any(|r| r.not_fully_checked()) {
+            let reason = "some returned code was not fully checked (see swarog.warnings)";
+            doc["isa_scan"] = serde_json::json!({ "status": "incomplete", "reason": reason });
+        }
     }
     if !submodules.is_empty() {
         doc["source"] = serde_json::json!({ "submodules": submodules });
@@ -467,7 +471,8 @@ fn metadata_json(
 const NOT_SCANNED_WITHOUT_VM: &str = "builds without the Firecracker sandbox are not scanned";
 
 /// Adds `isa_scan` to the build metadata of a job whose result nothing
-/// checked. A scanned job has none; its results are under `swarog.scan`.
+/// checked. A job that was scanned in full has none; its results are under
+/// `swarog.scan`.
 fn with_isa_scan(doc: Option<String>, not_checked: Option<&str>) -> Option<String> {
     let Some(reason) = not_checked else { return doc };
     let mut doc: serde_json::Value = doc
@@ -999,6 +1004,25 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     // An exception accepts nothing of a file that is not returned.
     let gone: Vec<String> = left_out.iter().map(|l| l.file.clone()).collect();
     let returned: Vec<swarog::ScanResult> = final_judged.remaining.iter().filter(|r| !gone.contains(&r.file)).cloned().collect();
+    // Code of a returned file that nobody can read was not checked. No proof,
+    // exception or rebuild changes that; `scan` mode parses as `warn`.
+    let unchecked = swarog::not_fully_checked(&returned);
+    if !unchecked.is_empty() {
+        if plan.policy.on_violation == OnViolation::Error {
+            chosen.cleanup();
+            if let Some(s) = second {
+                s.cleanup();
+            }
+            return Err(format!("ISA scan failed: {}\nset [swarog] on_violation = \"warn\" to accept", unchecked.join("\n")));
+        }
+        // No decision may call the result clean.
+        if meta.decision.starts_with("scan clean") || meta.decision.starts_with("every instruction") {
+            meta.decision = "scan only: no verdict".to_string();
+        } else if meta.decision.ends_with("rebuilt with SWARog, scan clean") {
+            meta.decision = "auto: rebuilt with SWARog; part of the result could not be checked".to_string();
+        }
+        meta.warnings.extend(unchecked);
+    }
     meta.exceptions = swarog::applied_exceptions(&returned, excs);
     meta.warnings.extend(swarog::exception_warnings(excs, &returned));
     for a in &meta.exceptions {
@@ -1023,7 +1047,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     }
     // A scan that looked at nothing does not say "clean".
     // What is not returned was not checked for anyone.
-    if meta.scan.iter().filter(|r| !gone.contains(&r.file)).all(|r| r.instructions == 0) {
+    if meta.scan.iter().filter(|r| !gone.contains(&r.file)).all(|r| r.instructions == 0 && r.undecodable_reached == 0) {
         let why = if !unread1.is_empty() || meta.warnings.iter().any(|w| w.starts_with("ISA scan failed")) {
             "the ISA scan could not read the result (see swarog.warnings and swarog.left_out)"
         } else if !gone.is_empty() {
@@ -1043,7 +1067,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked"];
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked"];
     log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();
@@ -3450,6 +3474,70 @@ fn main() {
             let (res, _) = checked_on(&flags, "", fixtures::GUARDED, Err("no rebuild"));
             let meta = res.unwrap_or_else(|e| panic!("{flags:?}: {e}"));
             assert!(!meta.guarded.is_empty(), "{flags:?}: {meta:?}");
+        }
+    }
+
+    /// Bytes on the program's path that are no instruction the decoder knows
+    /// (`ud0`, then `06`): a newer instruction, as far as anybody can tell.
+    const UNKNOWN: &str = "int main(void) { __asm__ volatile(\".byte 0x0f,0xff,0xff,0x06\"); return 0; }";
+    /// The same kind of bytes, jumped over: a table in the code.
+    const TABLE: &str = "int main(void) { __asm__ volatile(\"jmp 1f; .byte 0x06,0x06,0x06,0x06; 1:\"); return 0; }";
+
+    fn scan_document(m: &crate::swarog::Metadata) -> serde_json::Value {
+        serde_json::from_str(&metadata_json(Some(m), &[], None, None).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn unknown_bytes_the_program_reaches_fail_a_job_that_fails_on_violations() {
+        for toml in ["", "[swarog]\nenable = true\n"] {
+            let (res, runs) = checked(toml, UNKNOWN, Ok(UNKNOWN));
+            let e = res.expect_err(toml);
+            assert!(e.starts_with("ISA scan failed: prog: ") && e.contains("cannot be decoded") && e.contains("on_violation"), "{e}");
+            assert_eq!(runs, 1, "SWARog cannot help with bytes nobody can read");
+        }
+    }
+
+    #[test]
+    fn unknown_bytes_the_program_reaches_are_said_where_violations_warn() {
+        for toml in ["[swarog]\non_violation = \"warn\"\n", "[swarog]\nenable = \"scan\"\n"] {
+            let (res, _) = checked(toml, UNKNOWN, Err("no rebuild"));
+            let meta = res.unwrap();
+            assert!(meta.warnings.iter().any(|w| w.starts_with("prog: not fully checked")), "{:?}", meta.warnings);
+            assert_eq!(meta.decision, "scan only: no verdict");
+            let doc = scan_document(&meta);
+            assert_eq!(doc["isa_scan"]["status"], "incomplete", "{doc}");
+            assert!(doc["swarog"]["scan"][0]["undecodable_reached"].as_u64().unwrap() > 0, "{doc}");
+        }
+    }
+
+    #[test]
+    fn unknown_bytes_are_not_cleared_by_a_guard_or_by_a_rebuild() {
+        use crate::isaguard::fixtures;
+        let warn = "[swarog]\non_violation = \"warn\"\n";
+        let guarded = fixtures::GUARDED.replace("return a[0];", "__asm__ volatile(\".byte 0x0f,0xff,0xff,0x06\"); return a[0];");
+        let (res, _) = checked(warn, &guarded, Err("no rebuild"));
+        let meta = res.unwrap();
+        assert!(!meta.guarded.is_empty(), "{meta:?}");
+        assert_eq!(meta.decision, "scan only: no verdict");
+        let (res, runs) = checked(warn, fixtures::UNGUARDED, Ok(UNKNOWN));
+        let meta = res.unwrap();
+        assert_eq!((runs, meta.applied), (2, true));
+        assert_eq!(meta.decision, "auto: rebuilt with SWARog; part of the result could not be checked");
+        assert!(meta.warnings.iter().any(|w| w.starts_with("prog: not fully checked")), "{:?}", meta.warnings);
+        assert!(checked("", fixtures::UNGUARDED, Ok(UNKNOWN)).0.unwrap_err().contains("cannot be decoded"));
+    }
+
+    #[test]
+    fn a_table_in_the_code_is_recorded_and_nothing_else() {
+        for toml in ["", "[swarog]\nenable = \"scan\"\n"] {
+            let (res, _) = checked(toml, TABLE, Err("no rebuild"));
+            let meta = res.unwrap();
+            assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);
+            assert_eq!(meta.decision, "scan clean: SWARog not needed");
+            let doc = scan_document(&meta);
+            assert!(doc.get("isa_scan").is_none(), "{doc}");
+            assert!(doc["swarog"]["scan"][0]["undecodable"].as_u64().unwrap() > 0, "{doc}");
+            assert_eq!(doc["swarog"]["scan"][0]["undecodable_reached"].as_u64().unwrap_or(0), 0, "{doc}");
         }
     }
 

@@ -79,7 +79,8 @@ baseline; the build host's architecture stands for a job without `target`. For
 a profile with an empty feature list the pass gets `+sse2` (`-sse2` for
 `i686`), because the Rust wrapper refuses an empty list. A job that was not
 scanned, or whose result held no x86 code the scan could read, has
-`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`. A
+`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`; one whose
+result was only partly decoded has `"status": "incomplete"`. A
 profile of an ARM CPU for an x86 build permits nothing above the baseline.
 
 The rule is simple and predictable: **auto never changes a build that already fits
@@ -184,8 +185,9 @@ therefore comes from the **host**:
   as NOPs on older CPUs (`endbr64`, CET shadow-stack hints, bnd and xacquire
   prefixes).
 - `tzcnt` (F3 0F BC) on a target without BMI1 is counted separately and not as a
-  violation, as `check-isa.sh` does: LLVM emits it as `rep bsf`, which matches BSF
-  for nonzero input. `lzcnt` without LZCNT is a violation, because it runs as `bsr`
+  violation, as `check-isa.sh` does: LLVM emits it as `rep bsf`. It runs as `bsf`,
+  which differs from `tzcnt` in the value for input 0 and in the flags ZF and CF also
+  for other inputs ([guarantees.md](guarantees.md)). `lzcnt` without LZCNT is a violation, because it runs as `bsr`
   and gives a different result.
 - Violations are counted per mnemonic. The first 20 are listed with their address,
   instruction, the missing feature and the enclosing function (from `.symtab`).
@@ -198,7 +200,10 @@ therefore comes from the **host**:
     contains `swarog:` lines gets this code.
 
 Blind spots: the scan is a linear sweep, so data inside `.text` can decode as
-anything; such bytes are counted as `undecodable`. Shared libraries the binary loads
+anything; bytes that are no instruction are counted as `undecodable`. Those that
+control flow reaches (`undecodable_reached`) mean that the file was not fully
+checked: the job fails under `on_violation = "error"`, warns otherwise, and no
+rebuild is tried for it. In object files they are only counted. Shared libraries the binary loads
 at run time are not scanned. Only files the job returns are scanned.
 
 ## 5. Metadata and the cache key

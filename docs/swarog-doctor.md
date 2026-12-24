@@ -114,6 +114,9 @@ function counts as reached.
 - Not reached: data or padding as far as this shows. `files[].undecodable`
   counts them, the text output has a note, exit code unchanged.
 
+The walk keeps at most 1048576 branch targets waiting, far more than a real
+program needs. A file that exceeds this is not fully analysed, whatever it holds.
+
 An object file (`.o`) is not linked and has nothing to walk from: any such
 bytes in it make it not fully analysed.
 
@@ -154,8 +157,38 @@ A binary cannot show whether an instruction came from an intrinsic, from the
 compiler's own code generation (a build for the target does not emit it) or
 from inline assembly (never lowered). `lowerable` therefore means "SWARog's
 rules lower every intrinsic of this feature", not a promise for the exact
-site. `tzcnt` on a target without BMI1 is counted separately
-(`tzcnt_on_non_bmi`), as in the server's scan: LLVM emits it as `rep bsf`.
+site.
+
+`tzcnt` on a target without BMI1 is accepted: it is counted separately
+(`tzcnt_on_non_bmi`, as in the server's scan), not in `outside`, and it does not
+change the exit code. But it is always said, because the program does not stop
+and can compute something else: such a processor ignores the F3 prefix and runs
+`bsf`.
+
+- For input 0, `tzcnt` gives the operand size (CF=1, ZF=0); `bsf` leaves the
+  destination undefined (ZF=1).
+- For other inputs the value is the same, the flags are not: `tzcnt` sets ZF
+  when bit 0 of the input is set and clears CF; `bsf` clears ZF and leaves CF
+  undefined.
+- Why accept it: LLVM and GCC emit these bytes on purpose (`rep bsf`) where 0 is
+  handled apart, and a binary cannot show whether somebody meant `tzcnt`.
+- It is harmless when 0 never reaches the instruction or is handled apart,
+  and ZF and CF are not read after it. Code built for a processor with BMI1
+  (`-mbmi`, `-march=haswell`) may rely on either. What to do: check both, or
+  choose a target with BMI1.
+
+CPUID tests are not looked at here: a `tzcnt` that runs only after a test for
+BMI1 is counted too, and is harmless.
+
+The instructions are defined under TZCNT and BSF in volume 2 of the
+[Intel 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+The text output names the count and the first functions per file and explains
+once at the end; `--json` has the same in `notes`. It is common: at
+`--target x86-64-v2`, without libraries, 7 of 35 distribution programs and tools
+looked at on one machine had it, the two Rust ones among them. With libraries
+(the default) it is more common still: that machine's glibc has hundreds, so
+even `ls` gets the note.
+
 `prefetchw` in 64-bit code on a target without it is counted separately too
 (`prefetchw_as_hint`): it is only a hint. AMD APM volume 3 lists it as supported
 whenever long mode is; the Intel SDM (volume 3B, undefined opcodes) says that
@@ -367,6 +400,14 @@ from the findings only the instructions **proven** (`evidence.kind` of
   the branch is not taken) and recorded as warnings, as are
   `wrong_feature_test` findings.
 
+The scan treats bytes that do not decode as the doctor does (above), with the
+same function: reached ones mean that the file was not fully checked. That fails
+the job under `on_violation = "error"` and is a warning otherwise. One
+difference: in object files and static libraries the scan only counts them,
+because a library with tables in hand-written assembly would else be lost from
+the result. Whether they are code is then not known; a returned program that
+links them is checked on its own.
+
 With `enable = "scan"` a scan that fails is a warning in the job's metadata
 (`ISA scan failed: ...`), and no `scan` results are recorded: that build was
 not checked, and `build_metadata.isa_scan` says `not_run`.
@@ -397,7 +438,8 @@ included). With `--json`, one JSON document on stdout:
     "path": "bin/libmtmd.so.0", "real_path": "...", "name": "libmtmd.so.0",
     "soname": "libmtmd.so.0", "role": "needed", "found_by": "runpath",
     "needed_by": ["bin/llama-cli"], "error": null, "not_analysed": [],
-    "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "undecodable": 0, "undecodable_reached": 0,
+    "instructions": 196355, "outside": 23, "tzcnt_on_non_bmi": 0, "tzcnt_functions": [], "tzcnt_functions_total": 0,
+    "undecodable": 0, "undecodable_reached": 0,
     "symbols": "symtab", "functions_known": 848, "debug_info": "none",
     "mechanisms": {"ifunc_symbols": 0, "irelative_relocations": 0, "cpuid_functions": 1,
                    "cpu_feature_symbols": [],
@@ -434,7 +476,8 @@ included). With `--json`, one JSON document on stdout:
               "unresolved_libraries": 0, "not_analysed": 0},
   "advice": [{"action": "investigate", "file": "libmtmd.so.0", "sites": 23,
               "features": ["lzcnt"], "opt_in_keys": [], "reasons": [], "text": "..."},
-             {"action": "needs_exception", "file": "libmtmd.so.0", "...": "..."}]
+             {"action": "needs_exception", "file": "libmtmd.so.0", "...": "..."}],
+  "notes": []
 }
 ```
 
@@ -448,6 +491,12 @@ Field contract:
   a proof with the same fields as `cpuid_branch` (in 1 the resolver's test was
   not checked), `mechanisms.ignored_address_takers` is gone, and a file can be
   `not_analysed` (exit code 3).
+- `files[].tzcnt_functions`: the first 8 functions with `tzcnt` that runs as
+  `bsf`, by address, code outside known functions last: `name`, `demangled`,
+  `address` (as in `files[].functions[]`) and `count`.
+  `tzcnt_functions_total` is how many known functions have it.
+- `notes`: accepted, but worth knowing (empty when there is nothing): `code`
+  (`tzcnt_runs_as_bsf`), `count`, `text`, `url`.
 - `files[].role`: `root`, `needed` or `interpreter`; `found_by`: `root`,
   `rpath`, `library_path`, `runpath`, `ld.so.conf`, `default`, `path`,
   `interp`. Addresses are file virtual addresses (as `objdump` prints them).

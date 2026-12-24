@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Part of the cache key: bump when what is accepted changes.
-pub const POLICY_VERSION: u32 = 3;
+pub const POLICY_VERSION: u32 = 4;
 /// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
 const PROOFS: &[&str] = &["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.
@@ -212,7 +212,8 @@ pub fn judge_main(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let j = judge(&scans, Path::new(dir), &flags, &default_prover);
+    let mut j = judge(&scans, Path::new(dir), &flags, &default_prover);
+    j.warnings.extend(crate::swarog::not_fully_checked(&scans));
     println!("{}", serde_json::json!({ "guarded": j.guarded, "unproven": j.unproven, "warnings": j.warnings }));
     0
 }

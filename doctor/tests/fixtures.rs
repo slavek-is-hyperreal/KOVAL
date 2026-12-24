@@ -365,6 +365,61 @@ fn library_with_avx2_is_found_through_the_closure() {
     assert!(r["closure"]["unresolved"].as_array().unwrap().is_empty());
 }
 
+/// `tzcnt` on a target without BMI1 runs as `bsf`: accepted, but always said.
+#[test]
+fn tzcnt_without_bmi1_is_accepted_and_explained() {
+    let d = work_dir("trailing");
+    std::fs::write(
+        d.join("tz.c"),
+        r#"
+__attribute__((noinline)) unsigned low_bit(unsigned x) {
+    unsigned r;
+    /* tzcnt eax, ecx, as bytes: no BMI1 needed to assemble it */
+    __asm__(".byte 0xf3,0x0f,0xbc,0xc1" : "=a"(r) : "c"(x) : "cc");
+    return r;
+}
+int main(int argc, char **argv) { (void)argv; return (int)low_bit((unsigned)argc) & 0; }
+"#,
+    )
+    .unwrap();
+    cc(&d, &["-O2", "-fcf-protection=none", "tz.c", "-o", "tz"]);
+    let bin = d.join("tz");
+    let (code, r) = doctor(&bin, &["--no-closure"]);
+    assert_eq!(code, 0, "{r}");
+    let f = file(&r, "tz");
+    assert_eq!(f["outside"], 0);
+    let n = f["tzcnt_on_non_bmi"].as_u64().unwrap();
+    assert!(n >= 1, "{f}");
+    assert_eq!(r["summary"]["tzcnt_on_non_bmi"], n);
+    assert!(f["tzcnt_functions"]
+        .as_array()
+        .is_some_and(|l| l.iter().any(|x| x["name"] == "low_bit")));
+    assert!(f["tzcnt_functions_total"].as_u64().unwrap() >= 1);
+    let note = &r["notes"][0];
+    assert_eq!(note["code"], "tzcnt_runs_as_bsf", "{r}");
+    assert_eq!(note["count"], n);
+    assert!(note["url"].as_str().unwrap().contains("intel.com"));
+    for word in ["bsf", "input 0", "ZF", "CF"] {
+        assert!(note["text"].as_str().unwrap().contains(word), "{word}");
+    }
+
+    let text = |target: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_swarog"))
+            .args(["doctor", "--target", target, "--no-closure"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let t = text("ivybridge");
+    assert!(t.contains("low_bit"), "{t}");
+    assert_eq!(t.matches("intel.com").count(), 1, "{t}");
+    // A target with BMI1 runs it as written: nothing to say.
+    let t = text("haswell");
+    assert!(!t.contains("tzcnt"), "{t}");
+}
+
 #[test]
 fn usage_errors_are_json_with_exit_2() {
     let o = Command::new(env!("CARGO_BIN_EXE_swarog"))

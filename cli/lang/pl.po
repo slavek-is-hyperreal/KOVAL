@@ -1273,6 +1273,10 @@ msgid ", {count} file(s) with some {what}"
 msgstr ", plików z instrukcjami {what}: {count}"
 
 #: cli/src/render.rs
+msgid ", {count} file(s) not fully checked"
+msgstr ", plików nie w pełni sprawdzonych: {count}"
+
+#: cli/src/render.rs
 msgid "Scan:"
 msgstr "Kontrola:"
 
@@ -1375,6 +1379,10 @@ msgstr "nieużyty, choć program ma instrukcje, których docelowy procesor nie z
 #: cli/src/words.rs
 msgid "used: the target processor did not know some instructions; they were replaced and none are left"
 msgstr "użyty: docelowy procesor nie znał części instrukcji; zostały zamienione i żadna nie została"
+
+#: cli/src/words.rs
+msgid "used: newer instructions were replaced, but part of the program could not be checked"
+msgstr "użyty: nowsze instrukcje zostały zamienione, ale części programu nie udało się sprawdzić"
 
 #: cli/src/words.rs
 msgid "not needed: only static libraries, which were left out, had instructions the target processor does not know"

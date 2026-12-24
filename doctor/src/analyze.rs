@@ -212,6 +212,10 @@ pub struct FileAnalysis {
     /// `tzcnt` encodings on a target without BMI1 (`rep bsf`): a note, not
     /// counted in `outside` (as in the server's scan).
     pub tzcnt_on_non_bmi: u64,
+    /// The first functions that hold them, by address, code outside every
+    /// known function last (at most `LIST_MAX`; the total is beside it).
+    pub tzcnt_functions: Vec<TzcntFunction>,
+    pub tzcnt_functions_total: usize,
     /// `prefetchw` in 64-bit code on a target without it: a hint that runs
     /// there, not counted in `outside` (see `isa::is_prefetchw_hint`).
     pub prefetchw_as_hint: u64,
@@ -223,6 +227,10 @@ pub struct FileAnalysis {
     /// then listed in `not_analysed`; the guard states of its other sites
     /// stand.
     pub undecodable_reached: u64,
+    /// The walk for them gave up (`code::WALK_MAX`): the file is then listed
+    /// in `not_analysed`.
+    #[serde(skip)]
+    pub walk_cut: bool,
     /// An object file: there is nothing to walk from, so none of its
     /// undecodable bytes can be taken for data.
     #[serde(skip)]
@@ -240,6 +248,16 @@ pub struct FileAnalysis {
     pub needs_action_by_features: BTreeMap<String, u64>,
     pub functions: Vec<FunctionReport>,
     pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TzcntFunction {
+    /// `None`, as `address`, for code outside every known function or in a
+    /// function known only from `.eh_frame` (then `address` is set).
+    pub name: Option<String>,
+    pub demangled: Option<String>,
+    pub address: Option<String>,
+    pub count: u64,
 }
 
 /// Classifications, keyed by missing feature set (`avx2`, `avx512f+avx512vl`).
@@ -364,6 +382,7 @@ pub fn analyze(
     // A branch of a known function into executable bytes nothing describes.
     let mut stray: Option<u64> = None;
     let mut invalid: Vec<u64> = Vec::new();
+    let mut tzcnt: BTreeMap<Option<usize>, u64> = BTreeMap::new();
     code::sweep(e.bitness, b, &view.ranges, &starts, |ins, aligned| {
         if ins.is_invalid() {
             a.undecodable += 1;
@@ -402,6 +421,7 @@ pub fn analyze(
         }
         if isa::is_tzcnt_on_non_bmi(ins, &miss, flags) {
             a.tzcnt_on_non_bmi += 1;
+            *tzcnt.entry(fi).or_default() += 1;
             return;
         }
         if isa::is_prefetchw_hint(ins, &miss, flags) {
@@ -433,7 +453,25 @@ pub fn analyze(
             },
         ));
     });
+    a.tzcnt_functions_total = tzcnt.keys().flatten().count();
+    let outside_functions = tzcnt.remove(&None);
+    a.tzcnt_functions = tzcnt
+        .into_iter()
+        .chain(outside_functions.map(|n| (None, n)))
+        .take(LIST_MAX)
+        .map(|(f, count)| {
+            let name = f.and_then(|f| fs[f].names.first().cloned());
+            TzcntFunction {
+                demangled: name.as_deref().map(demangle),
+                name,
+                address: f.map(|f| format!("{:#x}", fs[f].start)),
+                count,
+            }
+        })
+        .collect();
     let unknown = code::reached_unknown(e, b, &view.ranges, &fs, &invalid);
+    a.walk_cut = unknown.cut;
+    let unknown = unknown.at;
     a.undecodable_reached = unknown.len() as u64;
     // The sweep does not count what a branch into an instruction reaches.
     a.undecodable = a.undecodable.max(a.undecodable_reached);
@@ -460,6 +498,13 @@ pub fn analyze(
             unknown.len(),
             first.join(", ")
         ));
+    }
+
+    if a.walk_cut {
+        a.not_analysed.push(
+            "too many branches to follow all of them: whether the program runs into bytes that cannot be decoded is not checked"
+                .to_string(),
+        );
     }
 
     a.relocatable = view.relocatable;

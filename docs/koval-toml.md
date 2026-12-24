@@ -424,6 +424,19 @@ its file name, or a `[[swarog.exception]]` for it) or when nothing else would be
 returned. pkg-config and CMake files of the project may still name a library
 that was left out.
 
+**Code that cannot be decoded.** A program or shared library of the result
+whose control flow reaches bytes that are no instruction the server knows (a
+newer instruction, or data taken for code) was **not fully checked**
+([swarog-doctor.md](swarog-doctor.md#bytes-that-do-not-decode)). Under
+`on_violation = "error"` the job fails (`ISA scan failed: ...`); under `"warn"`
+and `"scan"` it succeeds with a warning and
+`build_metadata.isa_scan.status = "incomplete"`. A rebuild with SWARog, a proven
+CPUID guard or an exception does not change this. Tables in the code that nothing
+runs into (OpenSSL's AES tables, for example) are only counted. Object files and
+static libraries are not linked, so these bytes are only counted there, and
+whether they are code is not known; a returned program that links them is
+checked on its own.
+
 One instruction outside the profile is accepted: `prefetchw` in 64-bit code. It
 is only a hint (sources: `swarog-doctor.md`). The job's warnings name the file
 and the count. It is accepted only for a target with SSSE3 (Core 2 or newer) or
