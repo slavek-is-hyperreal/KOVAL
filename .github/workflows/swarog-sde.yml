@@ -125,5 +125,5 @@ jobs:
             echo "{} rc=$rc $(grep ^checks: "$T/{}.out")"; [ $rc = 0 ]' || failed=1
           echo "== skipped, and why"; grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
           echo "== failed"; grep -hE ' FAIL ' "$T"/*.out | head -50 || true
-          if grep -q 'SKIP (SDE unset' "$T"/*.out; then echo "tests were skipped for want of SDE"; failed=1; fi
+          if grep -qE 'SKIP \((SDE unset|no 32-bit C library)' "$T"/*.out; then echo "tests were skipped for want of SDE or 32-bit libraries"; failed=1; fi
           [ -z "${failed:-}" ]
