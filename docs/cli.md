@@ -67,7 +67,7 @@ Server URL:  http://127.0.0.1:8090
 Token:       ********
 OIDC issuer: <not set; discovered from the server on login>
 ```
-`Token` shows `********` when a token is stored, never its value. With a stored or discovered issuer the last line reads `<url> (manual)` or `<url> (discovered)`.
+`Token` shows `********` when any token source of section 7 gives a token, never its value. With a stored or discovered issuer the last line reads `<url> (set by you)` or `<url> (announced by the server)`; in `--json` the field `oidc_issuer_source` is `manual` or `discovered`.
 
 ---
 
@@ -89,13 +89,12 @@ koval token create --name "staging-server-1"
 *Expected Output:*
 ```text
 =======================================================
-  TOKEN CREATED SUCCESSFULLY
+  TOKEN CREATED
   Name:      staging-server-1
   ID:        2
-  Token:     00000000-0000-0000-0000-000000000000
+  Token:     koval_0123456789abcdef_0123456789abcdef0123456789abcdef
 =======================================================
-  WARNING: Copy this token immediately. It will NOT
-  be shown again and cannot be retrieved!
+  Copy this token now: it is never shown again.
 =======================================================
 ```
 
@@ -141,7 +140,7 @@ Without other options the command returns as soon as the job is queued:
 
 ```text
 Build queued: job 00000000-0000-0000-0000-000000000000
-  Project: https://github.com/you/my-project @ main
+  Project: https://github.com/you/my-project @ HEAD
   Follow:  koval job log 00000000-0000-0000-0000-000000000000 --follow
   Result:  koval job download 00000000-0000-0000-0000-000000000000
 ```
@@ -276,7 +275,7 @@ koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0" --cpu "n
 *Expected Output:*
 ```text
 =======================================================
-  PGO INSTRUMENTATION JOB SUBMITTED SUCCESSFULLY
+  PGO INSTRUMENTATION JOB SUBMITTED
   Job ID: 00000000-0000-0000-0000-000000000000
 =======================================================
 ```
@@ -290,7 +289,7 @@ koval pgo upload 00000000-0000-0000-0000-000000000000 ./profiles_dir
 ```text
 Uploading 3 .profraw files...
 =======================================================
-  PGO PROFILES UPLOADED & MERGED SUCCESSFULLY
+  PGO PROFILES UPLOADED & MERGED
   Merged Profile URL:   /pgo/profiles/00000000-0000-0000-0000-000000000000/merged.profdata
   Optimization Job ID:  00000000-0000-0000-0000-000000000000
 =======================================================
@@ -401,8 +400,8 @@ signed with both algorithms. Every check is run and reported.
 
 The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
 
-- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `job wait` streams NDJSON. Every object has `"schema": 1` and a `"type"`. The CLI uses the `code` of the server's JSON error body when present (`{"schema":1,"code":"KV-…","message":"…"}`), and falls back to the HTTP status for plain-text answers from proxies. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
-- When stdout is not a terminal, `NO_COLOR` is set, or `--color never` is given, there is no colour and no progress. The CLI never prompts (`--no-input` is accepted for script compatibility).
+- `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `build --wait` (and `--output`), `job wait` and `job log --follow` stream NDJSON. Every object has `"schema": 1` and a `"type"`. The CLI uses the `code` of the server's JSON error body when present (`{"schema":1,"code":"KV-…","message":"…"}`), and falls back to the HTTP status for plain-text answers from proxies. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
+- There is no colour when stdout is not a terminal, `NO_COLOR` is set or `--color never` is given (`--color always` forces it in human output), and no progress line when stdout or stderr is not a terminal. The CLI never prompts (`--no-input` is accepted for script compatibility).
 - `koval schema [--commands | --errors | --output <type>]` prints the machine-readable description of commands, exit codes, errors and output types.
 - `koval explain <KV-code>` explains one error code, for example `koval explain KV-A0002`.
 - `koval version` prints the CLI and output-contract versions.
@@ -429,7 +428,18 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 20 | verify_failed | no | Signature or digest verification failed |
 | 130 | interrupted | no | Interrupted by the user |
 
-`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`.
+`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:
+
+| Code | Meaning |
+|---|---|
+| `KV-U0002` | No server URL is configured: `koval config set-server <url>` or `KOVAL_SERVER` |
+| `KV-U0003` | The command is designed but not implemented; no command of this version gives it |
+| `KV-A0001` | No bearer token from any source of section 7 |
+| `KV-A0011` | The stored Keycloak login expired or was revoked: `koval login` again |
+| `KV-A0012` | The device login code expired before it was approved |
+| `KV-A0013` | Keycloak refused the login (denied by the user, or not permitted) |
+| `KV-I0003` | The server's answer cannot be read; client and server versions may not fit |
+| `KV-P0001` | Refused by policy; reserved, neither the server nor the CLI of this version gives it |
 
 ---
 
@@ -450,7 +460,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `token restore` | `<id>` | Unblocks a Keycloak principal revoked by `token delete` (admin; legacy tokens cannot be restored). |
 | `token delete` | `<id>` | Revokes the token with this ID (admin). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
-| `build` | the options of `plan`, `[--wait] [--output <dir>]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
+| `build` | the options of `plan`, `[--wait] [--output <dir>] [--log]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
 | `job status` | `<job_id>` | Shows the full status of a job. |
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |

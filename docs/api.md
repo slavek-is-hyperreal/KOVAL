@@ -84,7 +84,7 @@ Returns the identity of the calling token.
 - **sub**: the Keycloak subject, or `legacy:<id>` for an API token.
 - **200 OK**: token valid. **401**: missing, invalid or revoked token.
 
-The web UI uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
+The panel uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
 
 ---
 
@@ -122,7 +122,7 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **read_speed_mbs** (Float): Measured read throughput in MB/s.
     - **write_speed_mbs** (Float): Measured write throughput in MB/s.
   - **gpu** (Object):
-    - **devices** (Array of Objects): Enumerated Vulkan GPU profiles (may be empty). Every field below and those listed after it is required unless marked Null:
+    - **devices** (Array of Objects): Enumerated Vulkan GPU profiles (may be empty). Only `name` is required; a missing field counts as unknown (0, empty or false):
       - **name** (String): Graphics card model name.
       - **vendor_id** (Integer): PCI vendor ID.
       - **device_id** (Integer): PCI device ID.
@@ -134,11 +134,12 @@ Triggers a new background compilation job using a target hardware profile suppli
       - **has_buffer_int64_atomics** (Boolean): 64-bit SSBO atomic operations support.
       - **has_shared_int64_atomics** (Boolean): 64-bit LDS/shared atomic operations support.
       - **pcie_info** (String or Null): PCIe generation and link width.
-      - Also required: `device_type` (String), `driver_info` (String or Null), `visible_vram_bytes`, `max_compute_shared_memory_bytes`, `max_workgroup_invocations`, `max_workgroup_size` (3 integers), `supported_subgroup_operations` (Array of Strings), `has_vulkan_memory_model`, `has_timeline_semaphores`, `has_buffer_device_address`, `max_storage_buffer_range`.
+      - Also: `device_type` (String), `driver_info` (String or Null), `visible_vram_bytes`, `max_compute_shared_memory_bytes`, `max_workgroup_invocations`, `max_workgroup_size` (3 integers), `supported_subgroup_operations` (Array of Strings), `has_vulkan_memory_model`, `has_timeline_semaphores`, `has_buffer_device_address`, `max_storage_buffer_range`.
   - **numa** (Object, Optional):
     - **node_count** (Integer): Number of NUMA memory nodes.
     - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
-  - **browser** (Object or Null, Optional): browser capabilities, sent by the web UI probe.
+  - **browser** (Object or Null, Optional): browser capabilities. `koval-probe` writes `null`.
+  - **probe** (Object, Optional): what `koval-probe` says about its own run, see [hardware-profile.md](hardware-profile.md). Never part of the cache key.
 - **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused.
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`), or `"HEAD"` for the project's default branch. It is resolved to a commit before anything else, and the build cache is keyed by the commit.
 - **package** (String, Optional): The name of a specific package in the workspace to compile (e.g. `"server"`). If omitted or `null`, Koval compiles the workspace as a whole or uses the root package.
@@ -783,7 +784,7 @@ Generates and registers a new active client Bearer token.
   ```json
   {
     "id": 2,
-    "plaintext_token": "00000000-0000-0000-0000-000000000000",
+    "plaintext_token": "koval_0123456789abcdef_0123456789abcdef0123456789abcdef",
     "name": "prod-build-box-1"
   }
   ```
@@ -1028,7 +1029,7 @@ JSON object representing the hardware profile collected by the client probe (the
     "job_id": "00000000-0000-0000-0000-000000000000"
   }
   ```
-- **400 Bad Request**: Invalid `binary` or `package`.
+- **400 Bad Request**: Invalid `binary`, `package` or `target`.
 - **401 Unauthorized**: Missing or invalid Bearer token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role.
 - **422 Unprocessable Entity**: The body is not a valid hardware profile.
@@ -1062,7 +1063,7 @@ Uploads one or more raw `.profraw` profiling files generated from executing an i
 - **instrument_job_id** (String, Required): The UUID of the successfully completed `"pgo_instrument"` build job that generated the binary.
 
 ##### Request Body
-Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile and CMake arguments; the request cannot change them.
+Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile, CMake arguments and other build options; the request cannot change them.
 
 ##### Response Schema
 - **202 Accepted**: Raw profiles are successfully validated, written, and merged. A new `"pgo_optimize"` job is queued.

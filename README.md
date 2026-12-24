@@ -190,7 +190,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
 | Default hardware rules for projects without `koval.toml` | Works, deployed |
 | Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
-| CLI: human and agent modes, `login`/`logout`, `schema`, `explain`, jobs, `verify` | Works. There is no general `build` command: submit builds through the API |
+| CLI: human and agent modes, `build`, `login`/`logout`, `schema`, `explain`, jobs and `job download`, `verify` | Works |
 | Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
 | Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
 | SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
@@ -240,6 +240,7 @@ koval/
 ├── schema/       shared types between probe and server, and the profile JSON Schema
 ├── server/       HTTP API, queue, worker, sandbox, auth, SQLite
 ├── core/         koval-core: typed client, token sources, renderers
+├── lang/         texts for people in more than one language
 ├── cli/          the koval command-line tool
 ├── provenance/   statements, post-quantum signatures, transparency log proofs
 ├── panel/        koval-panel, the App Server of the OxiUI panel
@@ -281,6 +282,7 @@ side by side and use each other:
 - Authentication and roles with Keycloak: [docs/auth-keycloak.md](docs/auth-keycloak.md)
 - Provenance and signatures: [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
 - Panel: [docs/panel.md](docs/panel.md)
+- Texts in other languages: [docs/translations.md](docs/translations.md)
 - `swarog doctor`: [docs/swarog-doctor.md](docs/swarog-doctor.md), GitHub Action [action/doctor](action/doctor/README.md)
 - Cache parameters convention: [cacheparams/SPEC.md](cacheparams/SPEC.md)
 - CI, branches and versions: [docs/ci.md](docs/ci.md), [docs/branches-and-releases.md](docs/branches-and-releases.md)
