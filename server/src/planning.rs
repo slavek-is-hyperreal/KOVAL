@@ -260,11 +260,16 @@ pub fn plan(
     };
     let arguments = crate::options::arguments(system, &raw, &job.options).map_err(Project)?;
     // Only what changes the build and is not in another field of the key.
-    let options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() {
+    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() {
         String::new()
     } else {
         serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries }).to_string()
     };
+    // Cargo jobs that name a package were once built without it: their old
+    // cache entries may hold another program.
+    if !is_c && job.package.is_some() {
+        options_cache.push_str(";cargo-package=2");
+    }
 
     // Compiler flags of PGO jobs.
     let mut rustflags = build_config.rustflags.clone();

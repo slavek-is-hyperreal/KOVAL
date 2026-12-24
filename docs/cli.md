@@ -132,6 +132,8 @@ koval build https://github.com/you/my-project --output out --wait
 
 `koval build <project>` starts an ordinary build (`POST /build`, needs the build role) and takes **exactly the options of `koval plan`** (section 9): `--ref`, `--profile`, `--target`, `--binary`, `--package`, `--cmake-arg`, `--configure-arg`, `--make-arg`, `--submodules`, `--bin`, `--swarog`, `--swarog-allow`, `--pgo-instrument`.
 
+**Which program.** In a Rust workspace, `--package` names the package to build and `--binary` one program; give both for a program of a member. A package the project does not have is refused. The exact rules are with these fields in [api.md](api.md).
+
 **The branch.** Without `--ref` the project's own default branch is built (`HEAD`), whatever its name; `koval plan` shows the commit it resolves to. A branch, tag or commit that does not exist gives a failed build whose hint names `--ref`.
 
 **The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
