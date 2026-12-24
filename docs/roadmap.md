@@ -251,6 +251,13 @@ public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../
   the provenance. A project's own `koval.toml` can only make the policy stricter.
 - **G2:** new advisories are compared with everything built earlier: alerts, a webhook, and a Guard
   screen in the panel with "Build again".
+- **G2, the server itself** (owner, 2026-12-24): the same comparison for what KOVAL runs on, every 2 to 5
+  hours at a random moment: Firecracker, the guest kernel, Rust, LLVM, git, Keycloak, its own crates and the packages
+  of the guest images. An alert only for a known problem in a version in use; other new versions once a day in a
+  summary. Nothing updates itself. A watch that has stopped is an alert too.
+- **G2, who still has a key:** once a day the accounts, tokens, added computers and plugin publishers with
+  the day of their last use; an administrator is asked to withdraw what nobody used for 90 days. And the backup: an alert
+  when the last copy is too old or has never been restored as a test.
 - **G3:** `swarog doctor` for finished files; the packages of the guest images.
 - **G4:** help with updating a vulnerable dependency; a minimum age for new versions.
 
