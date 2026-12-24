@@ -3,6 +3,8 @@
 name: swarog-amx-hw
 on:
   workflow_dispatch:
+  push:
+    branches: [swarog-amx-diag]
 permissions:
   contents: read
 jobs:
