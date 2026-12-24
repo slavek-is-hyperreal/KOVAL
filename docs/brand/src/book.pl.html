@@ -75,6 +75,19 @@
 <figure><div class="tile">{{svg:app-icon}}</div><figcaption><code>app-icon</code>: pełny kwadrat; rogi zaokrągla telefon. <code>app-icon-maskable</code> ma więcej miejsca dookoła, na okrągłe maski.</figcaption></figure>
 </div>
 <p>Najpierw pełne logo. Sam symbol tylko tam, gdzie nazwa KOVAL stoi blisko albo gdzie nie ma miejsca.</p>
+<h3>Numer wersji na kowadle</h3>
+<div class="grid">
+<figure><div class="tile wide koval-light">{{version:koval-light,0.1.0}}</div><figcaption><code>koval-light</code> z numerem</figcaption></figure>
+<figure><div class="tile koval-dark">{{version:symbol-dark,0.1.0}}</div><figcaption><code>symbol-dark</code> z numerem</figcaption></figure>
+</div>
+<ul>
+<li>W dużym logo na kowadle może stać numer wersji, tak jak kowal wybija swój znak. Nie jest obowiązkowy.</li>
+<li>Tylko cyfry i kropki: <code>0.1.0</code>, bez litery v i bez słów. Zawsze prawdziwy numer wydania, do którego należy obrazek.</li>
+<li>Cyfry są wybite na wylot: widać przez nie tło, więc działają w każdym kolorze. Mają nieco ponad 1M wysokości i stoją na środku kowadła.</li>
+<li>Znak z numerem ma co najmniej 160 px wysokości, w druku 35 mm. W mniejszym numer znika, a znak zostaje bez zmian.</li>
+<li>Strona, ikony i plakietka zostają bez numeru: wersja się zmienia, a znak ma być ten sam. Numer jest dla wydań, filmu, plakatu i ekranu „O programie”.</li>
+<li>Tylko KOVAL; SWARog nie ma kowadła. Pliki robi <code>build.py --version 0.1.0 KATALOG</code>. Nikt nie rysuje cyfr ręcznie.</li>
+</ul>
 
 <h2 id="swarog">KOVAL i SWARog</h2>
 <div class="grid">
