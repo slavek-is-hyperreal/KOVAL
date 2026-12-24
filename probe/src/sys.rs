@@ -76,7 +76,7 @@ fn busy_seconds(stat: &str) -> Option<f64> {
     let ticks: u64 = [0, 1, 2, 5, 6, 7].iter().filter_map(|&i| v.get(i)).sum();
     // SAFETY: a plain query.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    (hz > 0).then(|| ticks as f64 / hz as f64)
+    (hz > 0).then_some(ticks as f64 / hz as f64)
 }
 
 fn read_busy() -> Option<f64> {
@@ -101,7 +101,7 @@ impl Others {
         let wall = self.wall.elapsed().as_secs_f64();
         let others = busy - (own_cpu_seconds() - self.own);
         // The counter moves in steps of 10 ms: a short stretch or a few steps say nothing.
-        (wall > 0.2).then(|| if others > 0.05 { others / wall } else { 0.0 })
+        (wall > 0.2).then_some(if others > 0.05 { others / wall } else { 0.0 })
     }
 
     /// A quarter of one CPU, or a twentieth of a large machine, taken by others disturbs a measurement.

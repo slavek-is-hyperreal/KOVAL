@@ -1,0 +1,38 @@
+name: rust-latest
+# Every day: do the lints and tests still pass with the newest stable Rust? It decides nothing about `main`
+# (rust.yml does, with a fixed version); a red run means that the update to the new Rust needs work.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-latest
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  latest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal -c clippy -c llvm-tools
+      - name: Which Rust is new, which one is fixed
+        run: |
+          fixed=$(sed -n 's/^  RUSTUP_TOOLCHAIN: "\(.*\)"$/\1/p' .github/workflows/rust.yml)
+          [ -n "$fixed" ]
+          newest=$(rustc +stable --version | cut -d' ' -f2)
+          [ -n "$newest" ]
+          echo "fixed: $fixed, newest: $newest" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$fixed" != "$newest" ]; then echo "::warning::Rust $newest is out; KOVAL uses $fixed"; fi
+      - name: Sandbox for the fetch tests (as in rust.yml)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo +stable clippy --workspace --all-targets -- -D warnings
+      - run: cargo +stable test --workspace

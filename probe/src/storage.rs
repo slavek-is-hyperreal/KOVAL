@@ -136,7 +136,7 @@ fn read_pass(file: &File, buf: &mut [u8], request: usize, size: u64, seconds: f6
         done += request as u64;
     }
     let took = start.elapsed().as_secs_f64();
-    (done > 0 && took > 0.0).then(|| done as f64 / (1024.0 * 1024.0) / took)
+    (done > 0 && took > 0.0).then_some(done as f64 / (1024.0 * 1024.0) / took)
 }
 
 /// Writes and reads back a temporary file in `dir`. `several`: also reads with requests of other sizes.
