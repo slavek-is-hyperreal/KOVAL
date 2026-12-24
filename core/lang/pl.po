@@ -568,6 +568,22 @@ msgstr "nie da się odczytać pliku z KOVAL_OIDC_CLIENT_SECRET_FILE: {e}"
 msgid "KOVAL_OIDC_CLIENT_SECRET_FILE is empty"
 msgstr "plik z KOVAL_OIDC_CLIENT_SECRET_FILE jest pusty"
 
+#: core/src/redirect.rs
+msgid "{origin} answered with a redirect (HTTP {status}) without a usable address. Redirects are not followed, so that tokens and secrets stay at the configured address."
+msgstr "{origin} odpowiedział przekierowaniem (HTTP {status}) bez użytecznego adresu. Przekierowania nie są wykonywane, aby tokeny i sekrety trafiały tylko pod skonfigurowany adres."
+
+#: core/src/redirect.rs
+msgid "{origin} answered with a redirect (HTTP {status}) from http to https ({target}). Redirects are not followed, so that tokens and secrets stay at the configured address. Change http to https in the server address (for the koval command: KOVAL_SERVER or `koval config set-server`)."
+msgstr "{origin} odpowiedział przekierowaniem (HTTP {status}) z http na https ({target}). Przekierowania nie są wykonywane, aby tokeny i sekrety trafiały tylko pod skonfigurowany adres. Zmień http na https w adresie serwera (dla polecenia koval: KOVAL_SERVER albo `koval config set-server`)."
+
+#: core/src/redirect.rs
+msgid "{origin} answered with a redirect (HTTP {status}) from http to https ({target}). Redirects are not followed, so that tokens and secrets stay at the configured address. Change http to https in the identity provider address (KOVAL_OIDC_ISSUER or `koval config set-issuer`, and the public address set in the identity provider)."
+msgstr "{origin} odpowiedział przekierowaniem (HTTP {status}) z http na https ({target}). Przekierowania nie są wykonywane, aby tokeny i sekrety trafiały tylko pod skonfigurowany adres. Zmień http na https w adresie dostawcy tożsamości (KOVAL_OIDC_ISSUER albo `koval config set-issuer`, oraz adres publiczny ustawiony u dostawcy)."
+
+#: core/src/redirect.rs
+msgid "{origin} answered with a redirect (HTTP {status}) to {target}. Redirects are not followed, so that tokens and secrets stay at the configured address. The configured address must be one that answers itself."
+msgstr "{origin} odpowiedział przekierowaniem (HTTP {status}) na {target}. Przekierowania nie są wykonywane, aby tokeny i sekrety trafiały tylko pod skonfigurowany adres. Skonfigurowany adres musi sam odpowiadać na żądania."
+
 #: core/src/token.rs
 msgid "no bearer token from {source}"
 msgstr "brak tokenu; źródło: {source}"

@@ -60,6 +60,7 @@ pub fn fetch_auth_config(server_url: &str) -> Result<AuthConfigResponse, KovalEr
         .get(&url)
         .send()
         .map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)))?;
+    let resp = crate::redirect::refuse(resp, crate::redirect::Setting::Server)?;
     if !resp.status().is_success() {
         return Err(KovalError::from_http(resp.status().as_u16(), "", None));
     }

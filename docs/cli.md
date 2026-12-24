@@ -39,6 +39,8 @@ Before calling anything, set the server URL and choose how you authenticate. The
 koval config set-server http://127.0.0.1:8090
 ```
 
+Give the address that answers itself: `koval` follows no redirect (also not for the identity provider). Where a proxy sends `http` on to `https`, set the `https` address.
+
 ### B. Credentials: which one to use
 
 What the server accepts depends on its `KOVAL_AUTH_MODE` (see [auth-keycloak.md](auth-keycloak.md)):
