@@ -12,7 +12,7 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 | `cacheparams.yml` | `conformance` | With the fixed Rust version of `rust.yml`: `cacheparams/test.sh`, the CPC-1 matrix (gcc, clang, C, C++17, Rust), the Rust tests and the plain example builds. |
 | `doctor-action.yml` | `action` | Runs `action/doctor/test-check.sh` (the script with a stand-in doctor, and the commit resolver), then builds `swarog doctor` and runs `action/doctor` on test programs: guarded, unguarded, guarded by a test of the wrong feature, without the operating system check, without section headers, and on a mistyped, a blank-carrying and an unreadable name. |
 | `promote.yml` | `promote` | After a push to `test`: moves `main` to the commit when every required workflow passed ([branches-and-releases.md](branches-and-releases.md)). Has `contents: write`. |
-| `docs.yml` | `links` | `scripts/check-md-links.py`: offline check of relative Markdown links; `docs/brand/build.py --check`: the generated brand files are current. |
+| `docs.yml` | `links` | `scripts/check-md-links.py`: offline check of relative Markdown links; `docs/brand/build.py --check`: the generated brand files are current; `scripts/check-image-names.py`: the image builders, `server.env.example`, `setup.sh` and `docs/install.md` name the guest images alike (`scripts/test-check-image-names.py` checks that it does fail). |
 | `kvm-probe.yml` | `probe` | Reports in the job summary whether `/dev/kvm` exists on the hosted runner. No Firecracker tests run. |
 
 ## Known state
@@ -33,6 +33,7 @@ python3 -I scripts/test-check-local-paths.py
 python3 -I scripts/test-promote.py   # needs jq
 cacheparams/test.sh       # needs gcc, clang, cmake, cargo
 python3 -I scripts/check-md-links.py
+python3 -I scripts/check-image-names.py && python3 -I scripts/test-check-image-names.py
 python3 -I docs/brand/build.py --check
 python3 -I scripts/check-probes.py
 scripts/lang.py check     # needs a debug build of koval: cargo build -p koval-cli

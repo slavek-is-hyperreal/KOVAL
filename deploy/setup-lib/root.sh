@@ -3,7 +3,7 @@
 # wizard, which shows each call in its plan first.
 #   root.sh state <in-progress|complete> [key=value ...]   what the wizard was doing (no secrets)
 #   root.sh env-set [--replace] <key=value> ...            settings of /etc/koval/server.env; an empty value replaces
-#                                                          only the template's C/C++ image name with no file there
+#                                                          only an earlier template's C/C++ image name, no file there
 #   root.sh backup <data dir> <stamp>                      settings and database, before a change
 #   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
 #   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
@@ -12,7 +12,7 @@ umask 022
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
 ETC=$R/etc/koval
 own() { [ "$(id -u)" -ne 0 ] || chown "$@"; }
-leftover() {   # leftover <file> <key>: the value is what install-service.sh once took from its template, and no file is there
+leftover() {   # leftover <file> <key>: the value is what install-service.sh once took from an earlier template, and no file is there
     local v; v=$(sed -n "s/^$2=//p" "$1" | tail -n 1)
     [[ $v == */koval-c-trixie.squashfs ]] && [ ! -f "$R$v" ]
 }
