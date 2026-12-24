@@ -7,6 +7,8 @@ use koval_core::lang;
 use koval_core::{text, tr, word};
 use schema::HardwareProfile;
 
+use crate::mode::Mode;
+
 /// The command has no Ctrl+C handling of its own: Ctrl+C ends it.
 static NO_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -16,6 +18,23 @@ pub fn measure(level: &str, cache: Option<String>, progress: bool) -> Result<Har
     let options = probe::Options { level, cache: cache.map(Into::into), disk_dir: None };
     let say: fn(&str) = if progress { |line| eprintln!("{line}") } else { |_| {} };
     Ok(probe::run(options, &NO_INTERRUPTS, say))
+}
+
+/// The profile that `build` and `pgo instrument` send without `--profile`: this machine, measured now.
+pub fn this_machine(mode: Mode) -> Result<HardwareProfile, KovalError> {
+    if !mode.json {
+        eprintln!("{}", tr!("Measuring this machine (for another machine use --profile)..."));
+    }
+    usable(measure("quick", None, mode.progress)?)
+}
+
+/// The probe never fails; a profile without CPU features would build for a machine nobody has.
+fn usable(p: HardwareProfile) -> Result<HardwareProfile, KovalError> {
+    if p.cpu.flags.is_empty() {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the processor features of this machine cannot be read"))
+            .with_hint(text!("Use --profile FILE (written by `koval probe --save FILE` on the target machine).")));
+    }
+    Ok(p)
 }
 
 pub fn save(path: &str, profile: &HardwareProfile) -> Result<(), KovalError> {
@@ -119,6 +138,16 @@ pub fn human(p: &HardwareProfile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_measurement_without_cpu_features_is_not_sent() {
+        let e = usable(HardwareProfile::default()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::UsageGeneric);
+        assert!(e.effective_hint().contains("--profile"));
+        let mut p = HardwareProfile::default();
+        p.cpu.flags = vec!["sse2".into()];
+        assert!(usable(p).is_ok());
+    }
 
     #[test]
     fn an_empty_profile_says_unknown_and_not_zero() {

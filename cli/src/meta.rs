@@ -49,7 +49,7 @@ pub const NOT_YET: &[&str] = &[];
 fn command_json(c: &Command) -> Value {
     let args: Vec<Value> = c
         .get_arguments()
-        .filter(|a| a.get_id() != "help" && a.get_id() != "version")
+        .filter(|a| a.get_id() != "help" && a.get_id() != "version" && !a.is_hide_set())
         .map(|a| {
             json!({
                 "id": a.get_id().as_str(),

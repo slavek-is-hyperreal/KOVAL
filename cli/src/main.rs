@@ -342,9 +342,12 @@ enum PgoSubcommands {
         /// target architecture target triple
         #[arg(long)]
         target: Option<String>,
-        /// cpu profile flag (e.g. native, x86-64-v3)
-        #[arg(long, default_value = "native")]
-        cpu: String,
+        /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it this machine is measured. The optimized build uses the same profile
+        #[arg(long, value_name = "FILE")]
+        profile: Option<String>,
+        // Refused with a hint. Hidden and without help: --help and `koval schema` do not offer it.
+        #[arg(long, hide = true)]
+        cpu: Option<String>,
     },
     /// Upload profraw files and trigger optimization phase
     Upload {
@@ -709,12 +712,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     }
     let hardware = match saved {
         Some(p) => p,
-        None => {
-            if !r.mode.json {
-                eprintln!("{}", tr!("Measuring this machine (for another machine use --profile)..."));
-            }
-            probecmd::measure("quick", None, r.mode.progress)?
-        }
+        None => probecmd::this_machine(r.mode)?,
     };
     let req = args.into_request(hardware);
     let job = api
@@ -972,12 +970,17 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
         }
         Commands::Pgo(p) => {
-            let api = client(&config, &tokens)?;
             match p.command {
-                PgoSubcommands::Instrument { project, git_ref, target, cpu } => {
-                    let hardware = schema::HardwareProfile {
-                        cpu: schema::CpuProfile { flags: vec![cpu], ..Default::default() },
-                        ..Default::default()
+                PgoSubcommands::Instrument { project, git_ref, target, profile, cpu } => {
+                    if cpu.is_some() {
+                        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the option --cpu was removed: it never chose a processor"))
+                            .with_hint(text!("Leave it out to build for this machine, or use --profile FILE (written by `koval probe --save FILE` on the target machine).")));
+                    }
+                    let saved = profile.as_deref().map(read_profile).transpose()?;
+                    let api = client(&config, &tokens)?;
+                    let hardware = match saved {
+                        Some(p) => p,
+                        None => probecmd::this_machine(r.mode)?,
                     };
                     let req = schema::JobRequest {
                         hardware,
@@ -993,6 +996,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     Output::PgoSubmitted { job: api.submit_job(&req)?.id }
                 }
                 PgoSubcommands::Upload { instrument_job_id, profiles_dir } => {
+                    let api = client(&config, &tokens)?;
                     let files = read_profraw_dir(&profiles_dir)?;
                     if !r.mode.json {
                         eprintln!("{}", tr!("Uploading {count} .profraw files...", count = files.len()));
