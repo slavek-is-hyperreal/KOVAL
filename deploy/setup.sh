@@ -535,7 +535,8 @@ server_settings() {
     if [ "$KEYCLOAK" = yes ]; then SETTINGS+=("KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"); else SETTINGS+=("KOVAL_AUTH_MODE=legacy"); fi
     [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
     [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
-    [ -z "$ROOTFS_C" ] || SETTINGS+=("KOVAL_FC_ROOTFS_C=$IMAGES/$(basename "$ROOTFS_C")")
+    # always written, empty without a C/C++ image, so that a file name taken from the template does not stay
+    SETTINGS+=("KOVAL_FC_ROOTFS_C=${ROOTFS_C:+$IMAGES/$(basename "$ROOTFS_C")}")
 }
 s_settings() { server_settings; root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${SETTINGS[@]}"; }
 s_service() {
@@ -565,7 +566,7 @@ s_add_login() {
 }
 s_image_settings() {
     local set=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")" "KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
-    [ -z "$ROOTFS_C" ] || set+=("KOVAL_FC_ROOTFS_C=$IMAGES/$(basename "$ROOTFS_C")")
+    set+=("KOVAL_FC_ROOTFS_C=${ROOTFS_C:+$IMAGES/$(basename "$ROOTFS_C")}")
     root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${set[@]}"
     root systemctl restart koval.service
     wait_for server_up "the KOVAL server" "serwer KOVAL"

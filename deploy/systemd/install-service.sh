@@ -7,18 +7,20 @@
 # kernel and root filesystems (default /usr/local/lib/koval/images).
 # KOVAL_FETCH_SYSROOT is a pinned Rust toolchain directory readable by the
 # service user (needed only when /etc/koval/server.env is created).
+# A new line of server.env never names an image file that is not there: it is left empty, and said so.
 set -euo pipefail
 umask 022
+R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: sudo $0 <koval-server binary>" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 id -u koval >/dev/null || { echo "user koval missing: run setup-host.sh first" >&2; exit 1; }
 
-install -d -o root -g root -m 0755 /usr/local/lib/koval
-install -o root -g root -m 0755 "$1" /usr/local/lib/koval/koval-server
+install -d -o root -g root -m 0755 "$R/usr/local/lib/koval"
+install -o root -g root -m 0755 "$1" "$R/usr/local/lib/koval/koval-server"
 JOBS_BASE=""
 # shellcheck disable=SC1091
-[ -f /etc/koval/jail.conf ] && . /etc/koval/jail.conf
+[ -f "$R/etc/koval/jail.conf" ] && . "$R/etc/koval/jail.conf"
 D=${KOVAL_DATA_DIR:-${JOBS_BASE:+$(dirname "$JOBS_BASE")}}
 D=${D:-/srv/koval}
 IMAGES=${KOVAL_IMAGES_DIR:-/usr/local/lib/koval/images}
@@ -27,30 +29,56 @@ safe_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]*$ ]]; }
 safe_path "$D" && safe_path "$IMAGES" || { echo "data/images dir must be a plain absolute path" >&2; exit 1; }
 [ -z "$SYSROOT" ] || safe_path "$SYSROOT" || { echo "KOVAL_FETCH_SYSROOT must be a plain absolute path" >&2; exit 1; }
 render() { sed -e "s|@DATA@|$D|g" -e "s|@IMAGES@|$IMAGES|g" -e "s|@SYSROOT@|$SYSROOT|g" "$1"; }
-install -d -o koval -g koval -m 0700 "$D/db" "$D/artifacts" "$D/tmp"
+install -d -o koval -g koval -m 0700 "$R$D/db" "$R$D/artifacts" "$R$D/tmp"
 TMP_ENV=$(mktemp); TMP_UNIT=$(mktemp)
 trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT"' EXIT
 render "$HERE/server.env.example" > "$TMP_ENV"
 render "$HERE/koval.service" > "$TMP_UNIT"
-if [ ! -f /etc/koval/server.env ]; then
+IMAGE_KEYS="KOVAL_FC_KERNEL KOVAL_FC_ROOTFS KOVAL_FC_ROOTFS_C"
+# one such name makes the server refuse every job; only the template is changed here, never a line of server.env
+for key in $IMAGE_KEYS; do
+    value=$(sed -n "s/^$key=//p" "$TMP_ENV")
+    [ -f "$R$value" ] || sed -i "s|^$key=.*|$key=|" "$TMP_ENV"
+done
+if [ ! -f "$R/etc/koval/server.env" ]; then
     [ -n "$SYSROOT" ] || { echo "set KOVAL_FETCH_SYSROOT (pinned Rust toolchain dir) for a new install" >&2; exit 1; }
-    install -o root -g koval -m 0640 "$TMP_ENV" /etc/koval/server.env
+    install -o root -g koval -m 0640 "$TMP_ENV" "$R/etc/koval/server.env"
 else
     # Add settings that are new in the template; existing values are kept.
     while IFS= read -r line; do
         case "$line" in ''|'#'*) continue ;; esac
         key=${line%%=*}
-        if ! grep -q "^${key}=" /etc/koval/server.env; then
-            printf '%s\n' "$line" >> /etc/koval/server.env
+        if ! grep -q "^${key}=" "$R/etc/koval/server.env"; then
+            printf '%s\n' "$line" >> "$R/etc/koval/server.env"
             echo "server.env: added $key"
         fi
     done < "$TMP_ENV"
 fi
-install -o root -g root -m 0644 "$TMP_UNIT" /etc/systemd/system/koval.service
+install -o root -g root -m 0644 "$TMP_UNIT" "$R/etc/systemd/system/koval.service"
 systemctl daemon-reload
 systemctl enable koval.service
 systemctl restart koval.service
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
+say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+TODO=0
+for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines included
+    value=$(sed -n "s/^$key=//p" "$R/etc/koval/server.env" | tail -n 1 |
+        sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+    if [ -n "$value" ]; then
+        [ ! -f "$R$value" ] || continue
+        say "WARNING: server.env: $key names no file: $value. The server refuses every job until this is repaired." \
+            "UWAGA: server.env: $key wskazuje na plik, którego nie ma: $value. Serwer odrzuca każde zadanie, dopóki tego nie poprawisz." >&2
+    elif [ "$key" = KOVAL_FC_ROOTFS_C ]; then
+        say "server.env: $key is empty: C/C++ builds are off." "server.env: $key jest puste: budowanie C/C++ jest wyłączone."
+    else
+        say "server.env: $key is empty: builds do not work until it names your file." \
+            "server.env: $key jest puste: budowanie nie działa, dopóki nie wskażesz tu swojego pliku."
+    fi
+    TODO=1
+done
+[ "$TODO" = 0 ] || say "To change: edit /etc/koval/server.env, then: sudo systemctl restart koval.service" \
+    "Aby to zmienić: popraw /etc/koval/server.env, potem: sudo systemctl restart koval.service"
 echo "Admin token file (read once, then delete): $D/db/admin_token"
 echo "Accounts and your koval: deploy/setup.sh --account"
