@@ -1,0 +1,15 @@
+notatka o pliku stage4-crypto.md (dawniej swarog/docs/stage4-crypto.md)
+
+PL
+Co to było: Raport z etapu 4 SWARoga: AES, PCLMULQDQ, SHA.
+Kto i kiedy używał: Opis działania i argument o stałym czasie dla grup testów crypto i ct.
+Dlaczego w archiwum: Raport z końca etapu; części (SHA-512, SM3, SM4, pętla w clmul) są nieaktualne. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: swarog/docs/guarantees.md, swarog/docs/fast-lowerings.md, swarog/docs/stage5b-intext.md.
+Ostatni commit w starym miejscu: cb3b970 (2026-12-24)
+
+EN
+What it was: The report of SWARog stage 4: AES, PCLMULQDQ, SHA.
+Who used it and when: The description and the constant-time argument behind test groups crypto and ct.
+Why archived: A report of the end of a stage; parts (SHA-512, SM3, SM4, the clmul loop) are out of date. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/docs/guarantees.md, swarog/docs/fast-lowerings.md, swarog/docs/stage5b-intext.md.
+Last commit in the old place: cb3b970 (2026-12-24)

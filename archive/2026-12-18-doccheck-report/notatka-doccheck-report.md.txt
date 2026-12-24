@@ -1,0 +1,15 @@
+notatka o pliku doccheck-report.md (dawniej swarog/docs/doccheck-report.md)
+
+PL
+Co to było: Porównanie tabeli SWARoga z dokumentacją Intela, stan z 2026-12-18.
+Kto i kiedy używał: Lista pracy dla poprawek i dalszych etapów.
+Dlaczego w archiwum: Stan sprzed poprawek; w nagłówku oznaczony jako częściowo nieaktualny. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: swarog/tools/doccheck/doccheck.py --check (liczy stan na dziś).
+Ostatni commit w starym miejscu: 6fac8e4 (2026-12-24)
+
+EN
+What it was: A comparison of SWARog's table with Intel's documentation, as of 2026-12-18.
+Who used it and when: The work list for the fixes and later stages.
+Why archived: The state before the fixes; its header marks it as partly superseded. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/tools/doccheck/doccheck.py --check (computes the state of today).
+Last commit in the old place: 6fac8e4 (2026-12-24)

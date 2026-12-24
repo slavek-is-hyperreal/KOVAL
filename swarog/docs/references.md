@@ -46,7 +46,7 @@ Notes on the sources:
 | DPPS / DPPD | [SDM] Vol. 2A 3-279..3-281 "DPPS"; [IIG] `_mm_dp_ps` |
 | ROUNDPS/PD/SS/SD | [SDM] Vol. 2B 4-586..4-587 "ROUNDPS" |
 | VCVTPS2PH | [SDM] Vol. 2C 5-68..5-69 "VCVTPS2PH" |
-| CMPPS predicates 0..31 | [SDM] Vol. 2A 3-175 "CMPPS" (comparison-predicate table); used in [fixes-2026-12.md](fixes-2026-12.md) |
+| CMPPS predicates 0..31 | [SDM] Vol. 2A 3-175 "CMPPS" (comparison-predicate table); used in [fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md) |
 | FMA numeric behaviour (NaN priority, default NaN) | [SDM] Vol. 1 sections 14.5.1 and 14.5.2, Table 14-17 |
 | VAES / VPCLMULQDQ / AVX-512 feature requirements | [IIG] CPUID flags per intrinsic, read by `doccheck.py` |
 | RDTSCP | [SDM] Vol. 2B 4-559..4-560 "RDTSCP"; [IIG] `__rdtscp` |

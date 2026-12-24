@@ -62,6 +62,7 @@ follow the principle yet; P1 removes it.
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |
+| Old files and dated reports; nothing there describes the present | `archive/` | | |
 | Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
 **Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in

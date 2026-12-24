@@ -1,0 +1,15 @@
+notatka o pliku results-llama-cpp-2026-12.md (dawniej docs/results-llama-cpp-2026-12.md)
+
+PL
+Co to było: Pomiar z 2026-12-17: llama.cpp zbudowane przez KOVAL i oficjalne wydanie na Ivy Bridge.
+Kto i kiedy używał: Źródło liczb w README.md, roadmapie i wpisie na blogu z 2026-12-22.
+Dlaczego w archiwum: Raport z datą: konkretne wersje i jedna maszyna. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: Brak nowszego pomiaru. Streszczenie jest w README.md.
+Ostatni commit w starym miejscu: 3e17913 (2026-12-18)
+
+EN
+What it was: A measurement of 2026-12-17: llama.cpp built by KOVAL against the official release on Ivy Bridge.
+Who used it and when: The source of the numbers in README.md, the roadmap and the blog post of 2026-12-22.
+Why archived: A dated report: certain versions and one machine. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: There is no newer measurement. README.md has the summary.
+Last commit in the old place: 3e17913 (2026-12-18)

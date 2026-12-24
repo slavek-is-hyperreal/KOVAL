@@ -87,7 +87,7 @@ llama.cpp `b13418` built by Koval through the API, in a jailed microVM, for an I
 | official release | about 9.1 tok/s | about 6.5 tok/s |
 | built by Koval | about 21.9 tok/s | about 13.3 tok/s |
 
-Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See [docs/results-llama-cpp-2026-12.md](docs/results-llama-cpp-2026-12.md).
+Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See the [report of 2026-12-17](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md).
 
 ---
 
@@ -287,8 +287,8 @@ side by side and use each other:
 - `swarog doctor`: [docs/swarog-doctor.md](docs/swarog-doctor.md), GitHub Action [action/doctor](action/doctor/README.md)
 - Cache parameters convention: [cacheparams/SPEC.md](cacheparams/SPEC.md)
 - CI, branches and versions: [docs/ci.md](docs/ci.md), [docs/branches-and-releases.md](docs/branches-and-releases.md)
-- Measured results: [llama.cpp](docs/results-llama-cpp-2026-12.md), [bitnet.cpp](docs/results-bitnet-2026-12.md)
-- Security review: [docs/security-review-2026-12.md](docs/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
+- Measured results (dated reports, archived): [llama.cpp](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md), [bitnet.cpp](archive/2026-12-18-results-bitnet-2026-12/results-bitnet-2026-12.md)
+- Security review: [December 2026, dated report](archive/2026-12-17-security-review-2026-12/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 - SWARog: [swarog/README.md](swarog/README.md)

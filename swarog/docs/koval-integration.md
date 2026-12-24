@@ -84,7 +84,7 @@ target has the feature". That is not true in two ways, so it was not adopted:
    multi-variant code such as ggml's would stop building.
 2. The plugin needs clang, so "always" would switch every C build from gcc to
    clang. That changes documented results: the llama.cpp measurement in
-   `docs/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
+   `archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md` is a gcc 14.2 build.
 
 The cost of `auto` is a second VM build, only for projects whose first build does not
 fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and the

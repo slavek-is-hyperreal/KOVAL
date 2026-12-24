@@ -1,0 +1,15 @@
+notatka o pliku inventory-ggml-x86.md (dawniej swarog/docs/inventory-ggml-x86.md)
+
+PL
+Co to było: Spis instrukcji x86 w kodzie AVX2 biblioteki ggml, pierwszy etap SWARoga.
+Kto i kiedy używał: Wyznaczał, co SWARog ma obniżać; linkowany ze swarog/README.md.
+Dlaczego w archiwum: Liczby z jednego commita ggml i z dawnej wersji pluginu. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: Nowy spis robi swarog/tools/ggml-inventory.sh; stan reguł: swarog/rules/.
+Ostatni commit w starym miejscu: 2fafdb7 (2026-12-18)
+
+EN
+What it was: An inventory of the x86 instructions left in ggml's AVX2 code, SWARog stage 1.
+Who used it and when: It set what SWARog had to lower; linked from swarog/README.md.
+Why archived: Numbers of one ggml commit and an old plugin. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/tools/ggml-inventory.sh makes a new one; the rules are in swarog/rules/.
+Last commit in the old place: 2fafdb7 (2026-12-18)

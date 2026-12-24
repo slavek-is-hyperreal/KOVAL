@@ -1,0 +1,15 @@
+notatka o pliku fixes-2026-12.md (dawniej swarog/docs/fixes-2026-12.md)
+
+PL
+Co to było: Lista poprawek poprawności SWARoga po etapie 4, z testami i pomiarem FMA.
+Kto i kiedy używał: Czytana razem z kodem; wskazywały na nią komentarze i inne strony.
+Dlaczego w archiwum: Lista z datą; część „Known limits” jest nieaktualna (sam plik to zaznacza). Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: swarog/docs/guarantees.md i swarog/README.md (Known limitations).
+Ostatni commit w starym miejscu: 6fac8e4 (2026-12-24)
+
+EN
+What it was: The correctness fixes of SWARog after stage 4, with tests and the FMA measurement.
+Who used it and when: Read with the code; comments and other pages pointed to it.
+Why archived: A dated list; its known limits are partly out of date (the file says so). Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/docs/guarantees.md and swarog/README.md (Known limitations).
+Last commit in the old place: 6fac8e4 (2026-12-24)

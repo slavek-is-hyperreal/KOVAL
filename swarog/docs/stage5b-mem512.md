@@ -34,7 +34,7 @@ Code: `lib/lower/mem512.inc`; rules: `rules/mem512.automagicon` (and `avx512.fma
 * The **half conversions** with an SAE operand raise no exception natively; the lowerings use ordinary
   SSE operations or `vcvtps2ph` with an immediate, so they can trap where the program unmasked "invalid"
   (`_mm512_cvt_roundps_ph` on haswell, `_mm512_cvt_roundph_ps` at `-O0`).
-* Rounding operand 4 (current direction) is unchanged: see [fixes](fixes-2026-12.md), with its documented
+* Rounding operand 4 (current direction) is unchanged: see [fixes](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md), with its documented
   limits under MXCSR.RC other than nearest and DAZ.
 * The opt-in `fma-unfused` does not apply to the forms with embedded rounding.
 * The embedded-rounding and MXCSR-reading code needs SSE2 on the target.

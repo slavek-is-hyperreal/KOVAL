@@ -118,7 +118,7 @@ Tests:
 
 ## 5. f32 FMA: a fast path
 
-The round-to-odd sequence (fixes-2026-12.md) computes `s = p + c` in double and a TwoSum error
+The round-to-odd sequence ([guarantees.md](guarantees.md#fma-without-fma-hardware)) computes `s = p + c` in double and a TwoSum error
 term on every call. Rounding to double is monotonic, and every midpoint of two adjacent floats is a
 double; so where `s` is not such a midpoint, `fptrunc(s)` is already the correctly rounded fused
 result, and the odd fix-up can only matter at a midpoint. The fast path computes `s`, tests each

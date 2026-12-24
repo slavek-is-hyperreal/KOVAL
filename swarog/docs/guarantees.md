@@ -1,7 +1,8 @@
 # What the lowerings promise
 
 Decisions that still hold and that later changes must keep. They were first written in
-the stage reports and the fix list of December 2026, which are dated and describe the past. Where this page and the code disagree, find out which one is wrong.
+the stage reports and the fix list of December 2026, which are now [archived](../../archive/README.md)
+and describe the past. Where this page and the code disagree, find out which one is wrong.
 
 ## Target features of a rewritten function
 

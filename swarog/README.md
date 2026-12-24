@@ -11,7 +11,7 @@ Status: stages 1 to 5B are done for x86 and verified against Intel SDE (see [Sta
 
 ## The problem
 
-Code written with SIMD intrinsics (`_mm256_*`, `_mm512_*`, `core::arch::x86_64::*`) and no fallback either does not build for a weaker CPU, or builds and dies with an illegal instruction (SIGILL). Libraries with runtime dispatch avoid that, but their fallback is often plain scalar code even where a good intermediate level exists. Example: llama.cpp's hand-written kernels exist only for AVX2 and NEON, so on an Ivy Bridge (AVX, no AVX2) the portable scalar-ish path runs instead (see [docs/results-llama-cpp-2026-12.md](../docs/results-llama-cpp-2026-12.md)).
+Code written with SIMD intrinsics (`_mm256_*`, `_mm512_*`, `core::arch::x86_64::*`) and no fallback either does not build for a weaker CPU, or builds and dies with an illegal instruction (SIGILL). Libraries with runtime dispatch avoid that, but their fallback is often plain scalar code even where a good intermediate level exists. Example: llama.cpp's hand-written kernels exist only for AVX2 and NEON, so on an Ivy Bridge (AVX, no AVX2) the portable scalar-ish path runs instead (see [docs/results-llama-cpp-2026-12.md](../archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md)).
 
 ## The idea
 
@@ -69,7 +69,7 @@ The variables `SWAROG_LOWER_ALL`, `SWAROG_GENERIC_ONLY` and `SWAROG_CT_CHECK` sw
 
 **Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18, 19 and 23 omit for Westmere through Broadwell and Silvermont).
 
-**Classification.** Every `llvm.x86.*` intrinsic is decided by one rule in `rules/*.automagicon` ([docs/rules.md](docs/rules.md)): native-only (needs the feature), hard error, opt-in, or lowered by a named C++ function. The files are compiled into the plugin. The doc cross-check ([swarog/docs/doccheck-report.md](docs/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries at the end of stage 4 (`-swarog-list-table`; the report is a dated snapshot, see its header; stage 5B added several hundred, see the [support matrix](docs/support-matrix.md)). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
+**Classification.** Every `llvm.x86.*` intrinsic is decided by one rule in `rules/*.automagicon` ([docs/rules.md](docs/rules.md)): native-only (needs the feature), hard error, opt-in, or lowered by a named C++ function. The files are compiled into the plugin. The doc cross-check ([swarog/docs/doccheck-report.md](../archive/2026-12-18-doccheck-report/doccheck-report.md)) counts 7126 intrinsics in Intel's Intrinsics Guide, of which 2737 reach a named `llvm.x86.*` intrinsic (the other 4389 are generic IR, which LLVM legalizes by itself, or not LLVM at all), and 190 lowering-table entries at the end of stage 4 (`-swarog-list-table`; the report is a dated snapshot, see its header; stage 5B added several hundred, see the [support matrix](docs/support-matrix.md)). That is the real scale of the work: most of AVX2 is already generic IR in clang and only needs testing; the remainder needs a table entry.
 
 ## Verification
 
@@ -95,14 +95,16 @@ The one skipped check needs a ggml object. Checks per group (18 and 19; 23 diffe
 
 | Stage | Covers | Document |
 |---|---|---|
-| 1 | AVX2 and AVX lowering to generic IR (including the SSSE3 rung, which splits 256-bit ops into native 128-bit), exact target-feature rewrite, intrinsic classification table, opt-ins, `scan-asm`, the test harness | [ideas/swarog.md](../ideas/swarog.md), [inventory-ggml-x86.md](docs/inventory-ggml-x86.md) |
-| 2 | SSE4.2 and SSE4.1: CRC32C (not zlib CRC-32), the whole `pcmpistr/pcmpestr` family (all 128 imm8 modes), `blendv`, `dpps`, `insertps`, `mpsadbw`, `phminposuw`, `ptest`, `round` (MXCSR-honouring), `rdtscp` opt-in, mode-feature preservation, tzcnt policy | [stage2-sse4.md](docs/stage2-sse4.md) |
-| 3 | BMI1/BMI2/TBM: `bextr`, `bextri`, `bzhi`, `pdep`, `pext` (loop, or straight-line code for constant masks), inventory of LZCNT/POPCNT/ADX/MOVBE/MULX (generic IR), tzcnt/lzcnt policy | [stage3-bmi.md](docs/stage3-bmi.md) |
-| 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](docs/stage4-crypto.md) |
+| 1 | AVX2 and AVX lowering to generic IR (including the SSSE3 rung, which splits 256-bit ops into native 128-bit), exact target-feature rewrite, intrinsic classification table, opt-ins, `scan-asm`, the test harness | [ideas/swarog.md](../ideas/swarog.md), [inventory-ggml-x86.md](../archive/2026-12-17-inventory-ggml-x86/inventory-ggml-x86.md) |
+| 2 | SSE4.2 and SSE4.1: CRC32C (not zlib CRC-32), the whole `pcmpistr/pcmpestr` family (all 128 imm8 modes), `blendv`, `dpps`, `insertps`, `mpsadbw`, `phminposuw`, `ptest`, `round` (MXCSR-honouring), `rdtscp` opt-in, mode-feature preservation, tzcnt policy | [stage2-sse4.md](../archive/2026-12-18-stage2-sse4/stage2-sse4.md) |
+| 3 | BMI1/BMI2/TBM: `bextr`, `bextri`, `bzhi`, `pdep`, `pext` (loop, or straight-line code for constant masks), inventory of LZCNT/POPCNT/ADX/MOVBE/MULX (generic IR), tzcnt/lzcnt policy | [stage3-bmi.md](../archive/2026-12-18-stage3-bmi/stage3-bmi.md) |
+| 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](../archive/2026-12-18-stage4-crypto/stage4-crypto.md) |
 | 5A | The full x86 compatibility matrix (XED inventory, every C intrinsic on 20 rungs) and a test generator; no new lowering | [stage5-matrix.md](docs/stage5-matrix.md), [stage5-generator.md](docs/stage5-generator.md) |
 | 5B | What 5A found, then SSE3 to AVX for CPUs with SSE2 only, 512-bit integer operations (F, BW, DQ, VL, CD, VBMI2), VNNI, IFMA, VBMI, GFNI, SHA-512, SM3, SM4, and AVX-512 floating point with embedded rounding | [sse3avx](docs/stage5b-sse3avx.md), [wide512](docs/stage5b-wide512.md), [intext](docs/stage5b-intext.md), [float512](docs/stage5b-float512.md), [mem512](docs/stage5b-mem512.md) (gather, scatter, half conversions), [bf16](docs/stage5b-bf16.md) |
 
-Measured on the ggml AVX2 kernels (`quants.c`, [inventory](docs/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. These are the stage-1 figures; re-measured after the 2026-12 fixes with a different pipeline the object is 10366 instructions for Ivy Bridge (native 3953, 961 outside the Ivy Bridge ISA), still 0 outside the target and no libm `fmaf` call (see the end of the inventory). Code size and speed cost are real; the point is correct code on the target, not parity with native.
+What the lowerings of stages 2 to 4 and the later fixes still promise: [docs/guarantees.md](docs/guarantees.md). The stage reports in the table are dated and [archived](../archive/README.md).
+
+Measured on the ggml AVX2 kernels (`quants.c`, [inventory](../archive/2026-12-17-inventory-ggml-x86/inventory-ggml-x86.md)): lowered for Ivy Bridge the object has 7909 instructions with 0 outside the target ISA, against 4032 native AVX2 instructions of which 953 an Ivy Bridge cannot execute. These are the stage-1 figures of December 2026; re-measured after the 2026-12 fixes with a different pipeline the object is 10366 instructions for Ivy Bridge (native 3953, 961 outside the Ivy Bridge ISA), still 0 outside the target and no libm `fmaf` call (see the end of the inventory). Code size and speed cost are real; the point is correct code on the target, not parity with native.
 
 ## The Rust intrinsic matrix
 
@@ -129,7 +131,7 @@ Limitations:
 - The IR pass cannot see inline assembly; use `scan-asm src`.
 - Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
-Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [docs/fixes-2026-12.md](docs/fixes-2026-12.md); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
+Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [fixes-2026-12.md](../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md) (dated); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
 
 1. **`_mm_cmp_ps/pd/sd` predicates 8..15 and 24..31 without AVX** (silently wrong results): fixed. The immediate now decides the feature requirement and the call is lowered through the 32-entry `fcmp` table (also `_mm256_cmp_ps/pd` below AVX).
 2. **FMA lowering and NaN inputs:** fixed. The value comes from an exact software fused multiply-add (no libm `fmaf`): for f32 on targets with SSE2 the product is formed exactly in double and the sum is rounded to odd before the final rounding to float (Boldo and Melquiond, IEEE TC 2008; inline vector code), otherwise an exact integer helper (always for f64). The NaN rules of the SDM are implemented. The f32 SSE2 path follows MXCSR.RC, DAZ and FTZ (the generated tests of stage 5 run it under them; their results exist for LLVM 18). What remains: f64, and f32 through the integer helper (targets without SSE2, or `SWAROG_FMA_IMPL=int`), always round to nearest even and do not model MXCSR.DAZ; AVX-512 forms with an embedded rounding mode use another path, which rounds by that mode; and for two NaN multiplicands native code is not stable (it depends on which 132/213/231 form LLVM picked), so the lowering implements the definition of the intrinsic.
@@ -138,7 +140,7 @@ Bugs found by the matrix and the doc cross-check. The first five were fixed on 2
 5. **Weak AVX-512 and other feature rules:** fixed. Each `llvm.x86.*` name has its own feature spec (`-swarog-list-features`); `doccheck.py --check` reports 0 FEATURE-MISMATCH and 40 documented differences (314 before).
 6. **Still open, by design:** `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ from native on Haswell by reduction order (stdarch uses an unordered reduction; FP reassociation, not changed), and 6 cells of the Pentium M column stay MISMATCH because the i686 oracle build does not fold an `fneg` into the FMA instruction, so the oracle itself returns a negated NaN (see fixes-2026-12.md, "Known limits").
 
-Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [docs/doccheck-report.md](docs/doccheck-report.md).
+Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [doccheck-report.md](../archive/2026-12-18-doccheck-report/doccheck-report.md) (dated).
 
 ## Roadmap
 
@@ -180,7 +182,7 @@ Environment used by the tools: `LLVM_BIN` (bin directory of the LLVM; without it
 
 The repository **cites** Intel and AMD documents and never stores them (no PDFs, no XML, no copied pseudocode). They are downloaded at run time by `tools/doccheck/doccheck.py`, which prints their hashes. Sources, revisions and the citation index are in [docs/references.md](docs/references.md): the Intel SDM, the Intel Intrinsics Guide data, the AMD64 APM, Intel XED, and the `IntrinsicsX86.td` and clang headers of each tested LLVM.
 
-The Boyar-Peralta depth-16 AES S-box circuit used for constant-time AES is from J. Boyar and R. Peralta, *A Small Depth-16 Circuit for the AES S-Box* (IFIP SEC 2012); the gate list was written out from the paper, not copied from licensed code (details in [stage4-crypto.md](docs/stage4-crypto.md)).
+The Boyar-Peralta depth-16 AES S-box circuit used for constant-time AES is from J. Boyar and R. Peralta, *A Small Depth-16 Circuit for the AES S-Box* (IFIP SEC 2012); the gate list was written out from the paper, not copied from licensed code (details in [guarantees.md](docs/guarantees.md#crypto)).
 
 ## License
 
