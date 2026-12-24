@@ -84,6 +84,8 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
   stays in KOVAL (`koval job log`). OxiUI's planned list operations in patches (U.PatchOps) will allow
   appending lines.
 - Logins are kept in memory: restarting `koval-panel` logs everyone out.
+- The page of a build does not show its `build_metadata`, the build's warnings included
+  (`koval job status --json` has them).
 - No build can be started from the panel yet; no personas; the only administrator screen is API tokens.
 - A webhook or token list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
 - The webhook and token screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
