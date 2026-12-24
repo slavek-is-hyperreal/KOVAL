@@ -29,17 +29,21 @@ static unsigned char A[1024] __attribute__((aligned(64))), B[1024] __attribute__
 static uint32_t Cin[256] __attribute__((aligned(64))), out[256] __attribute__((aligned(64)));
 static int pick(int lo, int hi) { return lo + (int)(rnd() % (unsigned)(hi - lo + 1)); }
 
-#define KINDS 5
+#define KINDS 6
 // kind: 0 any byte, 1 finite, 2 few values (2^12, 1, the smallest; exact sums with ties), 3 zeros of both signs,
-// 4 small exponents
+// 4 small exponents, 5 finite with one or two infinities of BF8 per element
+//
+// SDE 10.17 does not keep a NaN that two opposite infinities made: with +Inf, -Inf and a further -Inf among the
+// products it returns -Inf (IEEE arithmetic, and the software, give NaN). So an element never meets more than two
+// infinite products here, and never together with a NaN.
 static unsigned char element(int kind) {
   static const unsigned char few[8] = {0x6c, 0x3c, 0x01, 0x81, 0xec, 0x68, 0x00, 0x80};
   uint64_t r = rnd();
   unsigned char x = (unsigned char)(r >> 24);
   switch (kind) {
-  case 0: return x;
+  case 0: return (x & 0x7f) == 0x7c ? x ^ 4 : x;
   case 2: return few[r % 8];
-  case 3: return (r & 7) ? x & 0x80 : x;
+  case 3: return (r & 7) || (x & 0x7f) == 0x7c ? x & 0x80 : x;
   case 4: return x & 0x8f;
   default: return (x & 0x7c) == 0x7c ? x & 0xbf : (x & 0x7f) == 0x7f ? x ^ 1 : x;
   }
@@ -47,6 +51,12 @@ static unsigned char element(int kind) {
 static void fill(int kind) {
   for (int i = 0; i < 1024; i++)
     A[i] = element(kind), B[i] = element(kind);
+  if (kind == 5) // in every row: one dword of the first operand with one or two infinities
+    for (int m = 0; m < 16; m++) {
+      A[64 * m] = (rnd() & 1) ? 0x7c : 0xfc;
+      if (rnd() & 1)
+        A[64 * m + 1] = (rnd() & 1) ? 0x7c : 0xfc;
+    }
   for (int i = 0; i < 256; i++) {
     uint64_t r = rnd();
     uint32_t v = (uint32_t)(r >> 32);
@@ -56,7 +66,7 @@ static void fill(int kind) {
     case 2: v &= 0x807fffffu; break;                        // denormal
     case 3: v = (v & 0x807fffffu) | 0x4b000000u; break;     // where one unit is the last bit
     case 4: v = (v & 0x80ffffffu); break;                   // tiny
-    case 5: v = kind ? v : v | 0x7f800000u; break;          // NaN, Inf
+    case 5: v = kind == 0 || kind == 5 ? v | 0x7f800000u : v; break; // NaN, Inf
     default: v = (v & 0x807fffffu) | (uint32_t)(100 + (r >> 8) % 60) << 23; break;
     }
     Cin[i] = v;

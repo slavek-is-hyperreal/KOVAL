@@ -4,7 +4,7 @@
 // The software tiles against a real processor with AMX, in one program: the test programs amx_tiles.c and
 // amx_fault.c are linked into it several times, built natively and lowered (test/amx-hardware.sh). No plugin is
 // needed at run time. It also asks the processor the questions that the manual leaves open and that the kernels
-// for BF16 and FP16 will rest on (which NaN comes out), against a scalar model. Those kernels are not written yet,
+// for BF16 and FP16 will rest on (which NaN comes out), against a scalar model. SDE cannot settle that,
 // so a difference of the model counts for the exit status only with AMX_HW_MODEL=1 (the dispatch workflow).
 //
 // Exit status: 0 equal, 1 different, 77 skipped (the reason is printed). AMX_HW_UNCHECKED=1 skips the question

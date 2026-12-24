@@ -13,15 +13,13 @@ checked. Rules: `rules/amx.automagicon`.
 | `_tile_loadd`, `_tile_stream_loadd`, `_tile_stored` | tile numbers |
 | `_tile_dpbssd`, `_tile_dpbsud`, `_tile_dpbusd`, `_tile_dpbuud` | tile numbers |
 | `_tile_dpbf16ps`, `_tile_dpfp16ps`, `_tile_cmmrlfp16ps`, `_tile_cmmimfp16ps` | tile numbers |
+| `_tile_dpbf8ps`, `_tile_dpbhf8ps`, `_tile_dphbf8ps`, `_tile_dphf8ps` (LLVM 23) | tile numbers and `__tile_*` |
 | `_tile_loaddrs`, `_tile_stream_loaddrs` (LLVM 23) | tile numbers and the tile type |
 | `_tile_movrow[i]`, `_tile_cvtrowd2ps[i]`, `_tile_cvtrowps2bf16h/l[i]`, `_tile_cvtrowps2phh/l[i]` (LLVM 23) | tile numbers and `__tile_*` |
 | `__tile_loadd`, `__tile_stream_loadd`, `__tile_stored`, `__tile_zero`, the four `__tile_dpb*`, `__tile_dpbf16ps`, `__tile_dpfp16ps`, `__tile_cmmrlfp16ps`, `__tile_cmmimfp16ps` | the tile type of clang |
 | the same from Rust (`core::arch`, unstable feature `x86_amx_intrinsics`) | both families |
 
-Refused as "not written yet": the FP8 products (`_tile_dpbf8ps`, `_tile_dpbhf8ps`, `_tile_dphbf8ps`,
-`_tile_dphf8ps`, LLVM 23). SDE `-dmr` can run them, but their arithmetic (order of the four byte
-products, rounding, NaN) has not been established from a description. `amx-permission` (below) is not
-implemented.
+`amx-permission` (below) is not implemented.
 
 Refused for good reasons: freestanding and kernel code (the tiles live in thread-local memory),
 functions without SSE2, systems other than x86-64 Linux, and every 32-bit program: AMX instructions
@@ -73,6 +71,16 @@ Every other tile goes through `double`, which is exact here. The second operand 
 once and kept with the tile. MXCSR is saved, set and restored around the arithmetic, which also
 drops the flags it raised; the instruction raises none.
 
+**FP8 products.** Per element all 4 K products are summed exactly, rounded to float once and added
+to the destination; a denormal destination counts as zero, a zero sum is `+0`, and every NaN is the
+default NaN. A product is exact in float; the sum is exact as two doubles (products below 64, and
+the others), joined with rounding to odd. MXCSR is saved, set and restored. Not written in the manual
+read for this pass: the arithmetic was established against SDE 10.17 `-dmr` (all four forms: 0 of
+51,200 elements differ for the "exact sum, then the destination" model; every other candidate differs
+on about half). SDE departs from IEEE in one corner: with `+Inf`, `-Inf` and a further `-Inf` among the
+products of one element it returns `-Inf`; the software returns NaN. Which a processor does is not
+known, and the comparison with SDE stays away from it.
+
 **Complex products** are the FP16 kernel with other terms: elements are (real, imaginary) pairs; the
 imaginary part adds `a.re * b.im` to the first sum and `a.im * b.re` to the second, the real part
 adds `a.re * b.re` to the first and subtracts `a.im * b.im` from the second (a NaN keeps its sign).
@@ -114,25 +122,62 @@ tile state ("signal handler ... uses AMX tiles"). A handler installed from anoth
 Measured values are in the table below; nothing else is claimed. A software product costs thousands
 of ticks where the hardware needs a few dozen.
 
-TSC ticks per full `TDPBSSD` (16 rows, 64 bytes), medians of three runs on a shared EPYC Genoa
-(AMD Zen 4) virtual machine, each target's code run on it. Single runs vary widely there (some are
-2 to 3 times the median), so treat small differences as noise. Not measured: the processors the
-targets are named after.
+### Ivy Bridge (measured 2026-12-23)
+
+TSC ticks per operation on an idle Intel Core i5-3450 (Ivy Bridge, TSC 3.1 GHz, turbo to 3.5 GHz,
+so core cycles are up to 13 % more than ticks), one pinned core, medians of three runs that agree
+within a few percent. Full tiles (16 rows, 64 bytes), second operand already split.
+
+| Operation | x86-64 build | core2 build | ivybridge build |
+|---|---|---|---|
+| `TDPBSSD`, dense, without skipping | 3600 | - | 3640 |
+| `TDPBSSD`, dense, as built | 3690 | 3700 | 3710 |
+| 50 % of the dwords of the first operand zero | 2200 | 2240 | 2210 |
+| 75 % zero | 1430 | 1380 | 1410 |
+| all zero | 900 | 660 | 670 |
+| `TDPBUSD`, `TDPBUUD` | 3090 | 3110 | 3050 |
+| `tileloadd`, `tilestored` | 110, 95 | 110, 95 | 100, 105 |
+| `tilezero`, `ldtilecfg` | 63, 600 | 61, 600 | 65, 590 |
+
+**The default stays.** On dense tiles the count of zeros costs about 2 % (x86-64 2.3 %, ivybridge
+1.9 %), inside the design's limit of 5 %, and it gains 1.6x at half zeros.
+
+**Against the design's prototype** (kernel K1: 2720 core cycles for the x86-64 code and 2440 for the
+Ivy Bridge code on an Ivy Bridge) the lowering is about 1.4 to 1.5x slower in ticks, more in cycles.
+The likely cause, read from the machine code but not proven by an experiment: the prototype splits a
+whole row of the first operand once and only broadcasts in the inner loop, the lowering broadcasts
+each dword and splits it there with three vector shifts, for every row and every k. On Ivy Bridge the
+shifts use the port of `pmaddwd`: 768 more operations beside the 2048 that bound the loop. Splitting
+the row first is the obvious next improvement; it has not been tried.
+
+Floating-point products, same machine:
+
+| Operation | x86-64 build | ivybridge build |
+|---|---|---|
+| `TDPBF16PS`, fast path / exact path | 4150 / 40400 | 3950 / 16400 |
+| `TDPFP16PS`, fast / exact | 9050 / 41900 | 8230 / 20400 |
+| `TCMMRLFP16PS`, fast / exact | 9180 / 42000 | 8190 / 19800 |
+| `TDPBF8PS` | 89900 | 63600 |
+
+The design measured 2340 (x86-64) and 1730 (Ivy Bridge) for the BF16 fast path and 21150 and 13850
+for an exact path without the NaN selects; the lowering converts the elements of the first operand
+inside the loop in the same way as above, and checks the range and switches MXCSR for every product.
+FP16 pays for the conversion from half on every step. FP8 converts four bytes per step and sums in
+`double`: no attempt was made to make it fast.
+
+### Other targets
+
+TSC ticks per full `TDPBSSD` on a shared EPYC Genoa (AMD Zen 4) virtual machine, medians of three
+noisy runs (single runs are sometimes 2 to 3 times the median); each target's code run on it.
 
 | Target of the build | Vectors | Without skipping | As built, no zeros | As built, all zeros |
 |---|---|---|---|---|
-| x86-64 (SSE2) | 128 | 1250 | 1270 | 400 |
-| ivybridge (AVX) | 128 | 990 | 1075 | 260 |
 | haswell (AVX2) | 256 | 535 | 555 | 280 |
 | skylake-avx512 | 512 | 720 | 715 | 400 |
 | icelake-server (VNNI) | 512 | - | 345 | 345 |
 
-BF16, FP16, complex and the row forms have not been timed.
-
-The count of zeros costs nothing measurable on the x86-64 and skylake-avx512 builds, about 4 % on
-haswell and about 9 % on ivybridge. VNNI is about 1.9 times faster than the `pmaddwd` kernel built
-for the same target (640). Other operations (haswell build): load or store of a tile 45, `tilezero`
-23, `ldtilecfg` 220.
+VNNI is about 1.9 times faster than the `pmaddwd` kernel built for the same target (640). Not measured
+on the processors these targets are named after; the row forms were not timed.
 
 ## Tests
 
@@ -145,15 +190,16 @@ Group `amx` (`test/groups/amx.sh`); oracle Intel SDE `-spr`.
 | `amx_fp.c` | the BF16 and FP16 products: every K and N, numbers at both bounds of the exponent sum, denormals, signed zeros, cancellation, Inf and NaN, a second operand kept and reused across INT8, BF16 and FP16, `__tile_*`, another MXCSR; also the runtime built for a 32-bit Pentium M. Every NaN counts as the same NaN, except in the next row |
 | the same with `-DNANBITS` | which NaN comes out, only on a host where SDE agrees with the order the kernels are written for (below) |
 | `amx_cx.c` | the complex products on the same data, state and `__tile_*`, against SDE `-gnr` |
+| `amx_fp8.c` | the four FP8 products, state and `__tile_*`, exact sums with ties, Inf and NaN, other MXCSR; SDE `-dmr`, LLVM 23; also the runtime built for a 32-bit Pentium M |
 | `amx_rows.c` | the row forms and MOVRS loads, both families, at the ties and limits of the conversions, under other MXCSR values; five fault cases; SDE `-dmr`, LLVM 23 |
 | `amx_fault.c` | 39 fault and no-fault cases, one process each, as under SDE |
 | `amx_state.c`, `amx_alias.c` | faults left with `siglongjmp` or returned from; aliased `__tile` operands (checked against the software itself: SDE cannot) |
 | `amx_threads.c`, `amx_multi.c` | four threads and a fork; one state across objects and shared libraries |
 | `amx_hw.c` | the tests native and lowered in one program against a real processor with AMX, plus a scalar model of which NaN `TDPBF16PS` and `TDPFP16PS` return. Skips with the reason where `/proc/cpuinfo` has no `amx_tile`; `.github/workflows/swarog-amx-hw.yml` runs it on sixteen runners by hand |
 | `amx_rust.rs` | both families of `core::arch` on x86-64 and haswell (rustc on LLVM 23; skipped otherwise; BF16, FP16 and the new forms are not used from Rust) |
-| warnings, refusals | signal handlers, freestanding, forms not written, 32-bit IR, no runtime symbol without AMX code |
+| warnings, refusals | signal handlers, freestanding, 32-bit IR, no runtime symbol without AMX code |
 
-Mutations 160 to 192 (`test/groups/amx-mutation.sh`, without 169, 181, 188 and 189) need SDE. No
+Mutations 160 to 195 (`test/groups/amx-mutation.sh`, without 169, 181, 188 and 189) need SDE. No
 mutation covers the mask of the columns beyond `colsb` in the floating-point kernels: no instruction
 can observe them.
 
@@ -179,7 +225,8 @@ processors (their code runs here on SDE or on an Ivy Bridge); Rust below LLVM 23
 ## What Emu64 will still need
 
 Emu64 is to run lowered 64-bit programs as 32-bit processes, first on a Pentium M with SSE2 only. The
-runtime and the 128-bit kernel already compile for i686 and give the same results (test above): the
+runtime and the 128-bit INT8, BF16, FP16 and FP8 kernels already compile for i686 and give the same
+results (tests above; the complex forms and the row forms were not run there): the
 block's layout does not depend on the word size, counters are 32 bits and no 64-bit register or
 8-byte pointer is assumed. Missing:
 

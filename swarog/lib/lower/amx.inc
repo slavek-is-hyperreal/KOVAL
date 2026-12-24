@@ -16,7 +16,7 @@ constexpr unsigned AmxTile = 1024;           // tile t: 1024 * t; bytes beyond r
 constexpr unsigned AmxCfg = 8192;            // the STTILECFG image; byte 0 == 0: not configured
 constexpr unsigned AmxKind = 8256;           // 8 bytes: what split form of tile t is valid (AmxSplit*)
 constexpr unsigned AmxSplitData = 8320;      // per tile 2048 bytes of split data and 64 bytes of column sums
-constexpr unsigned AmxSplitStride = 2112;    //   (the column sums are for the VNNI kernels, not written yet)
+constexpr unsigned AmxSplitStride = 2112;    //   (the last 64 bytes are reserved; nothing uses them yet)
 constexpr unsigned AmxStateBytes = AmxSplitData + 8 * AmxSplitStride;
 // Split forms of a tile used as the second operand. 1024 bytes of "even" then 1024 bytes of "odd" elements:
 // for INT8 the i16 extensions of bytes 0, 2 and of bytes 1, 3 of every dword, row after row (64 bytes a row);

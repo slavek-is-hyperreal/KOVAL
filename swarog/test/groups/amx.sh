@@ -181,7 +181,7 @@ run_amx() {
       # a processor with AMX but without AMX-FP16 (Sapphire Rapids): the program must not execute an FP16 tile product
       AMX_HW_UNCHECKED=1 AMX_NOFP16=1 sde -spr "$B/hw/amx-hw" > "$B/hw.spr" 2>&1
       check "amx/hardware program without AMX-FP16 (SDE -spr): runs to the end, everything equal" bash -c \
-        "[ $? = 0 ] && grep -q -x 'amx-hw: all equal' $B/hw.spr && grep -q 'fp16 model: skipped' $B/hw.spr"
+        "[ $? = 0 ] && grep -q -x 'amx-hw: all equal' $B/hw.spr && grep -q 'tdpfp16ps model: skipped' $B/hw.spr"
       grep 'denormal destination' "$B/hw.sde"
       # the NaN payloads: only where this SDE, on this host, agrees with the order the kernels are written for
       if [ "$(grep -c 'NaN order): 0 of' "$B/hw.sde")" = 2 ]; then
@@ -259,5 +259,5 @@ run_amx() {
   amx_build ivybridge -O2 -c "$HERE/feat_strip.c" -msse4.2 -mavx2 -o "$B/none.o" 2> /dev/null
   amx_build sapphirerapids -O2 $AMXFE -c "$HERE/amx_tiles.c" -o "$B/spr.o" 2> /dev/null
   check "amx/no symbol of the runtime without tiles, or where the target has them" bash -c \
-    "[ -s $B/none.o ] && [ -s $B/spr.o ] && ! nm $B/none.o $B/spr.o | grep -q swarog && objdump -d $B/spr.o | grep -q tdpbssd"
+    "[ -s $B/none.o ] && [ -s $B/spr.o ] && ! nm $B/none.o $B/spr.o | grep -q -E ' swarog[._]' && objdump -d $B/spr.o | grep -q tdpbssd"
 }
