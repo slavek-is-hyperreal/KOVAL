@@ -767,3 +767,125 @@ async fn plan_warns_about_a_build_that_cannot_succeed() {
     pgo["pgo_phase"] = json!("instrument");
     assert!(!serde_json::to_string(&plan_of(&s, &pgo).await).unwrap().contains(d.0.to_str().unwrap()));
 }
+
+/// A stand-in Firecracker (`KOVAL_SANDBOX=direct-dev`): launch number `n`
+/// writes `<n>.tar` as the guest's output disk, or does not start the VM when
+/// there is no such file.
+const FAKE_VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\n[ -f \"$d/$n.tar\" ] || exit 1\ncat \"$d/$n.tar\" > out.img\n";
+
+/// What one launch of the stand-in VM does.
+#[derive(Clone, Copy)]
+enum Launch {
+    /// The build succeeds; its program has an AVX2 instruction.
+    Dirty,
+    /// The build succeeds; its program fits the target.
+    Clean,
+    /// The build of the project fails in the guest.
+    Fails,
+    /// The VM does not start.
+    NoVm,
+}
+
+/// Runs the same C job `jobs` times against one database, so that the cache
+/// works between them. Returns, per job, its status, error message, build
+/// metadata and the number of VM launches so far.
+fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Dir::new();
+    let dir = root.0.clone();
+    let run = |cmd: &str, args: &[&str]| {
+        let status = Command::new(cmd).args(args).current_dir(&dir).stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(status.success(), "{cmd} {args:?}");
+    };
+    for (name, body) in [("dirty", "__asm__ volatile(\"vpaddd %ymm1, %ymm2, %ymm3\");"), ("clean", "")] {
+        std::fs::write(dir.join(format!("{name}.c")), format!("int main(void) {{ {body} return 0; }}\n")).unwrap();
+        run("gcc", &["-o", name, &format!("{name}.c")]);
+    }
+    for (i, launch) in launches.iter().enumerate() {
+        let (program, exit) = match launch {
+            Launch::Dirty => ("dirty", "0"),
+            Launch::Clean => ("clean", "0"),
+            Launch::Fails => ("clean", "2"),
+            Launch::NoVm => continue,
+        };
+        let guest = dir.join(format!("guest{i}"));
+        std::fs::create_dir_all(guest.join("koval-out")).unwrap();
+        std::fs::copy(dir.join(program), guest.join("koval-out/prog")).unwrap();
+        std::fs::write(guest.join("exit_code"), exit).unwrap();
+        std::fs::write(guest.join("log"), "log\n").unwrap();
+        run("tar", &["--format=posix", "-cf", &format!("{}.tar", i + 1), "-C", &format!("guest{i}"), "koval-out", "exit_code", "log"]);
+    }
+    let vmm = dir.join("vmm");
+    std::fs::write(&vmm, FAKE_VMM).unwrap();
+    std::fs::set_permissions(&vmm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["kernel", "rootfs", "rootfs-c"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    // Without a plugin in the image there is no second build.
+    let plugin = swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
+    swarog::test_images::serve(&dir.join("rootfs-c"), plugin);
+    let vm_dir = dir.clone();
+    let sandbox = crate::sandbox::Config::from_lookup(move |k| {
+        let p = |n: &str| Some(vm_dir.join(n).to_string_lossy().into_owned());
+        match k {
+            "KOVAL_SANDBOX" => Some("direct-dev".to_string()),
+            "KOVAL_FC_KERNEL" => p("kernel"),
+            "KOVAL_FC_ROOTFS" => p("rootfs"),
+            "KOVAL_FC_ROOTFS_C" => p("rootfs-c"),
+            "KOVAL_FC_JOBS_DIR" => p("jobs"),
+            "KOVAL_FC_BIN" => p("vmm"),
+            _ => None,
+        }
+    })
+    .unwrap();
+
+    let (url, _) = remote(&dir, &[("Makefile", "all:\n"), ("koval.toml", koval_toml)]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    db::insert_token(&conn.lock().unwrap(), "h", "t", "t").unwrap();
+    let artifacts = dir.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    (0..jobs)
+        .map(|_| {
+            let job = job(&url);
+            let id = job.id.clone();
+            db::insert_job(&conn.lock().unwrap(), &id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+            let sandbox = sandbox.clone();
+            crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(sandbox)).unwrap();
+            let c = conn.lock().unwrap();
+            let status = db::get_job_status(&c, &id).unwrap().unwrap();
+            let meta = db::get_job_build_metadata(&c, &id).unwrap();
+            let meta = meta.map(|m| serde_json::from_str(&m).unwrap()).unwrap_or_default();
+            let launched = std::fs::read_to_string(dir.join("launches")).unwrap_or_default().lines().count();
+            (status.status, status.error_msg.unwrap_or_default(), meta, launched)
+        })
+        .collect()
+}
+
+const WARN: &str = "[swarog]\non_violation = \"warn\"\n";
+
+#[test]
+fn a_rebuild_lost_to_the_server_is_not_cached() {
+    use Launch::{Clean, Dirty, NoVm};
+    let jobs = rebuilds(WARN, &[Dirty, NoVm, Dirty, Clean], 3);
+    let (status, error, meta, launches) = &jobs[0];
+    assert_eq!((status.as_str(), *launches), ("done", 2), "{error}");
+    assert_eq!(meta["swarog"]["applied"], false, "{meta}");
+    // The same job again is built again: no cache hit.
+    let (status, error, meta, launches) = &jobs[1];
+    assert_eq!((status.as_str(), *launches), ("done", 4), "{error} {meta}");
+    assert_eq!(meta["swarog"]["applied"], true, "{meta}");
+    // The good result is cached.
+    assert_eq!(jobs[2].3, 4);
+    assert_eq!(jobs[2].2["swarog"]["applied"], true);
+}
+
+/// The control: a project that does not compile with SWARog gets the same
+/// plain build every time, so that one is cached.
+#[test]
+fn a_project_that_fails_to_rebuild_is_cached() {
+    use Launch::{Dirty, Fails};
+    let jobs = rebuilds(WARN, &[Dirty, Fails], 2);
+    assert_eq!((jobs[0].0.as_str(), jobs[0].3), ("done", 2), "{}", jobs[0].1);
+    assert_eq!((jobs[1].0.as_str(), jobs[1].3), ("done", 2), "{}", jobs[1].1);
+    assert_eq!(jobs[1].2, jobs[0].2);
+}

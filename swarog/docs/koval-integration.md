@@ -90,6 +90,13 @@ The cost of `auto` is a second VM build, only for projects whose first build doe
 fit the target. PGO jobs are not rebuilt under `auto`: the instrumented and the
 optimized build must use the same compiler, so use `enable = true` for them.
 
+**A rebuild that does not finish.** If the second build never reports an exit
+status (time limit, the VM did not start, a server error), this is not a result
+of the project. `warn` (and `error` when only static libraries do not fit)
+returns the plain build with `rebuild_failed` in the metadata and a warning,
+and does not cache it; otherwise the job fails with `KV-B0002` and says that
+the rebuild did not happen. There is no retry inside the job.
+
 **Behaviour change.** Before this step, a C/C++ build with instructions the target
 lacks was returned silently (and crashed with SIGILL on the target). Now it fails with
 `KV-B0002` when SWARog cannot fix it. Since 2026-12-22 the scan accepts instructions
@@ -222,6 +229,7 @@ at run time are not scanned. Only files the job returns are scanned.
   - When SWARog was applied, the same document is also packed into the artifact as
     `koval-swarog.json`. A build output file with that name is refused.
   - A cache hit carries the metadata of the original job.
+  - A job with `rebuild_failed` is not entered into the cache.
 - **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4; it is 5 now): the policy,
   the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
   (version, commit, LLVM, sha256). The image digest was already in the key.

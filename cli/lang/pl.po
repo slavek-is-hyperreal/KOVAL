@@ -1241,6 +1241,10 @@ msgid "not used, although the program has instructions the target processor does
 msgstr "nieużyty, choć program ma instrukcje, których docelowy procesor nie zna: {why}"
 
 #: cli/src/words.rs
+msgid "not used, because the second build did not finish; this result is not kept, so build again: {why}"
+msgstr "nieużyty, bo drugie budowanie się nie skończyło; ten wynik nie jest zapamiętany, więc zbuduj jeszcze raz: {why}"
+
+#: cli/src/words.rs
 msgid "used, because the settings ask for it: newer instructions were replaced"
 msgstr "użyty, bo tak ustawiono: nowsze instrukcje zostały zamienione"
 
