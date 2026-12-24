@@ -538,7 +538,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
             lines.push((4, tr!("Or for one build: {command}", command = format!("koval build <project> {option}"))));
         }
         lines.push((4, if toml.contains("on_violation") {
-            tr!("What remains outside the target stays a warning.")
+            tr!("What remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again.")
         } else {
             tr!("If instructions outside the target remain after that, the job fails (KV-B0002).")
         }));
@@ -754,6 +754,9 @@ mod tests {
         assert!(text.contains("can be switched on") && text.contains("changes what the program does: rtm-abort"), "{text}");
         assert!(text.contains("\n      [swarog]\n      enable = \"auto\"\n      allow = [\"rtm-abort\"]\n"), "{text}");
         assert!(text.contains("koval build <project> --swarog auto --swarog-allow rtm-abort") && text.contains("KV-B0002"), "{text}");
+        let mut warn = m("may_help");
+        warn["swarog"]["hint"]["koval_toml"] = json!("[swarog]\nenable = true\non_violation = \"warn\"");
+        assert!(metadata_human(&warn, Painter(false)).contains("KV-B0003"));
         // A verdict from a newer server: its own words.
         assert!(metadata_human(&m("new"), Painter(false)).contains("SWARog hint:"));
     }

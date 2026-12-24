@@ -36,7 +36,7 @@ const NO_REPLACEMENT: &[&str] = &[
     "amx_bf16", "amx_complex", "amx_fp16", "amx_int8", "amx_tile", "clzero", "cmpccxadd", "enqcmd",
     "fsgsbase", "fxsr", "invpcid", "kl", "lwp", "movdir64b", "movdiri", "monitorx", "pku", "ptwrite",
     "rao_int", "rdpru", "serialize", "tsxldtrk", "uintr", "waitpkg", "wbnoinvd", "wide_kl", "xsave",
-    "xsavec", "xsaveopt", "xsaves", "cet_ss",
+    "xsavec", "xsaveopt", "xsaves", "cet_ss", "monitor",
 ];
 /// Crates of the precompiled standard library that have instructions above the
 /// baseline (`swarog/docs/koval-integration.md` 8.5). Generic and inline code of
@@ -215,7 +215,7 @@ impl Hint {
                 t.push_str(&format!("\nOr for one build: koval build <project> {option}"));
             }
             t.push_str(if toml.contains("on_violation") {
-                "\nWhat remains outside the target stays a warning."
+                "\nWhat remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again."
             } else {
                 "\nIf instructions outside the target remain after that, the job fails (KV-B0002)."
             });
@@ -320,6 +320,7 @@ mod tests {
         for other in [Some("asm_kernel"), None] {
             let h = of(&[(Some(RUST), "avx2"), (other, "avx2")]);
             assert_eq!((h.verdict, h.koval_toml.as_deref(), &h.build_option), ("may_help", warn, &None), "{h:?}");
+            assert!(h.text().contains("KV-B0003"), "{}", h.text());
         }
         let s = found(&[(Some(RUST), "avx2")]);
         let h = hint(&s, Ok(true), false, true).unwrap();
