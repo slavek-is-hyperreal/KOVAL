@@ -175,6 +175,7 @@ settles what the database still shows as unfinished (`server/src/recovery.rs`), 
 | `queued`, but the row does not hold the whole request (recorded by an older server, or half written) | `failed`, `KV-I0001`: it is never built as something else |
 | `queued`, and the account is blocked or expired | `failed`, not started |
 | `building` | `failed`, `KV-I0001`: the project is not at fault, start the job again |
+| `building`, and a revocation was stopping it | `cancelled`, `KV-C0001` |
 | `done`, `failed`, `cancelled` | unchanged |
 
 A webhook for a job ended this way is sent at most once: delivery is not stored, so a server that stops during it
