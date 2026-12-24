@@ -49,7 +49,7 @@ pub async fn bundle_handler(State(state): State<AppState>, headers: HeaderMap, P
     }
 }
 
-/// `GET /keys`: the public signing keys, active and retired. No
+/// `GET /keys`: the public signing keys with their status. No
 /// authentication: public keys are public, and verifiers pin them by id.
 pub async fn keys_handler() -> Response {
     match crate::provenance::read_key_list(&crate::provenance::keys_dir()) {

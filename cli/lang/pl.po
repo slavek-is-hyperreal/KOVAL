@@ -1081,6 +1081,10 @@ msgid "VERIFIED"
 msgstr "ZGADZA SIĘ"
 
 #: cli/src/render.rs
+msgid "  Skipped key: {keyid}: {reason}\n"
+msgstr "  Pominięty klucz: {keyid}: {reason}\n"
+
+#: cli/src/render.rs
 msgid "FAIL"
 msgstr "ŹLE"
 

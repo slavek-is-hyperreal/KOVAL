@@ -382,11 +382,14 @@ signed with both algorithms. Every check is run and reported.
   curl -s https://koval.example/keys > ~/.config/koval/trusted-keys.json
   ```
 
+- **Revoked keys** (`provenance.md`, "Key states"): signatures of a `revoked`
+  key are refused, also old ones; `retired` keys still verify.
 - **Result**: exit 0 and a `verified` document (`--json`: `verified`,
-  `artifact`, `bundle`, `keys`, `checks`, `statement`). Any failure exits
+  `artifact`, `bundle`, `keys`, `checks`, `skipped_keys`,
+  `statement`). Any failure exits
   with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
-  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted
-  or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
+  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted,
+  revoked or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
   (malformed bundle); with `--json` the error document's `details` lists all
   checks and the first failure. No keys at all: `KV-V0008`, exit 2.
 

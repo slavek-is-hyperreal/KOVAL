@@ -281,6 +281,7 @@ impl Output {
                 "bundle": v.bundle,
                 "keys": v.keys,
                 "checks": v.report.checks,
+                "skipped_keys": v.report.skipped_keys,
                 "statement": v.report.statement,
             }),
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
@@ -385,6 +386,9 @@ impl Output {
                     koval_core::verify::KeySource::Fetched(u) => tr!("fetched from {u}, not pinned", u = one_line(u)),
                 };
                 let mut out = tr!("{title} {artifact}\n  Bundle: {bundle}\n  Keys:   {keys}\n", title = p.green(word!("VERIFIED")), artifact = one_line(&v.artifact), bundle = one_line(&v.bundle), keys);
+                for k in &v.report.skipped_keys {
+                    out += &tr!("  Skipped key: {keyid}: {reason}\n", keyid = one_line(&k.keyid), reason = one_line(&k.reason));
+                }
                 for c in &v.report.checks {
                     out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red(word!("FAIL")) }, one_line(&c.name), one_line(&c.detail));
                 }

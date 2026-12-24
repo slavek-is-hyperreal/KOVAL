@@ -6,7 +6,7 @@ use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::text;
 use koval_provenance::bundle::Bundle;
-use koval_provenance::keys::KeyList;
+use koval_provenance::keys::{KeyList, KeyState};
 use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -88,11 +88,12 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
 /// Verifies `artifact` against `bundle` with `keys`. On failure the error
 /// carries the report of the checks that ran in `details`.
 pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
-    let (trusted, rejected) = TrustedKeys::from_list(keys);
+    let (trusted, _) = TrustedKeys::from_list(keys);
     if trusted.is_empty() {
         let mut e = KovalError::new(ErrorCode::NoTrustedKeys, text!("the key list contains no usable key"));
-        if !rejected.is_empty() {
-            let why = text!("the key list contains no usable key ({count} keys have an id that does not match their bytes)", count = rejected.len());
+        if !trusted.skipped().is_empty() {
+            let reasons: Vec<String> = trusted.skipped().iter().map(|k| format!("{}: {}", k.keyid, k.reason)).collect();
+            let why = text!("the key list contains no usable key; skipped: {reasons}", reasons = reasons.join("; "));
             e = KovalError::new(ErrorCode::NoTrustedKeys, why);
         }
         return Err(e);
@@ -108,7 +109,14 @@ pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, key
             "keys": source,
             "first_failure": check.name,
             "checks": report.checks,
+            "skipped_keys": report.skipped_keys,
         }));
+        let states: Vec<KeyState> = report.checks.iter().filter(|c| !c.ok).filter_map(|c| c.key_state).collect();
+        if states.contains(&KeyState::Revoked) {
+            e = e.with_hint(text!("Do not use the artifact. A revoked key proves nothing, so genuine programs built before the revocation are refused too: get the new key file from the operator over a channel you trust and build the program again."));
+        } else if states.contains(&KeyState::Unknown) {
+            e = e.with_hint(text!("Do not use the artifact. The key list may come from a newer Koval: update koval."));
+        }
         return Err(e);
     }
     Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, report })
