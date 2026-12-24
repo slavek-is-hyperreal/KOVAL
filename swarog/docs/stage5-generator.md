@@ -41,7 +41,7 @@ through all, none, single bits, alternating and random. All immediates are used 
 256 combinations; above that a spread of 256 (`imm_sampled` in the catalogue). Pointer operands point
 into a 768 byte block (256 bytes apart) that is part of the compared result. Gather and scatter index
 operands are small non-negative numbers, so the accesses stay in the block. Intrinsics with floating point data run
-also under round-down, round-up, round-toward-zero and FTZ+DAZ: a difference only there is reported
+also under round-down, round-up, round-toward-zero, FTZ+DAZ, FTZ and DAZ: a difference only there is reported
 as `mismatch-mxcsr`.
 
 The reference is the same source compiled without the pass, on the host when it has the features,

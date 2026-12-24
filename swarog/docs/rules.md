@@ -160,8 +160,8 @@ The machine-readable data is committed, one file per LLVM major,
 `matrix/llvm<major>.json`:
 
 - One build has one LLVM, so the summary over all majors needs the results of the
-  others; and only a run with Intel SDE can produce them, which CI and image
-  builds do not have.
+  others; and only a run with Intel SDE can produce them, which the CI runs on
+  a push and the image builds do not have (the nightly `swarog-sde` workflow has SDE).
 - One line per intrinsic and sorted names keep the diff to the lines of the
   changed rule (about 1.7 MB in total).
 

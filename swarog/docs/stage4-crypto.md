@@ -22,7 +22,7 @@ that run the software path natively on the Ivy Bridge class host), pentium-m `-m
 `__wmmintrin_aes.h` / `__wmmintrin_pclmul.h`), `shaintrin.h`, `vaesintrin.h` and
 `vpclmulqdqintrin.h` (256 and 512 bit). Compiled with
 `-maes -mpclmul -msha -mvaes -mvpclmulqdq -mavx512f -mssse3 -msse4.1`, at `-O0` and `-O2`,
-exactly these 24 names remain `llvm.x86.*` (the `crypto` test group compares the set; the table lists 12 AES round names in three widths, `aesimc`, `aeskeygenassist`, 3 PCLMUL names and 7 SHA names; the label of that test still says "23", a typo in `run-tests.sh`):
+exactly these 24 names remain `llvm.x86.*` (the `crypto` test group compares the set; the table lists 12 AES round names in three widths, `aesimc`, `aeskeygenassist`, 3 PCLMUL names and 7 SHA names):
 
 | `llvm.x86.` | Intrinsic | Needs on the target | Lowering |
 |---|---|---|---|

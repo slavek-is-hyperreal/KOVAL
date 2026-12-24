@@ -14,7 +14,7 @@
 # Optional env:
 #   LLVM_MAJOR (18)  LLVM_BIN (/usr/lib/llvm-$LLVM_MAJOR/bin; dir with opt llc clang llvm-extract llvm-nm)
 #   TARGETS (core2,x86-64,ivybridge,haswell,pentium-m)   UNITS (regex on unit names)   JOBS (2, max 2)
-#   GATE_CMD  command that must exit 0 before each heavy step (it is polled every 300 s)
+#   GATE_CMD  command that must exit 0 before each heavy step (it is polled every 60 s, or GATE_SLEEP)
 #   STEPS ("gen matrix report")   FRESH=1 ignore previous results   SKIP_I686=1
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)

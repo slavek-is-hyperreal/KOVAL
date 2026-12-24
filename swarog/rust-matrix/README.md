@@ -48,7 +48,7 @@ swarog/rust-matrix/run.sh
 ```
 
 Other variables: `LLVM_BIN` (dir with opt, llc, clang, llvm-extract, llvm-nm), `TARGETS`, `UNITS`
-(regex), `JOBS` (max 2), `STEPS`, `FRESH=1`, `SKIP_I686=1`, `SDE32` (32-bit SDE binary, default: `SDE` without the `64` suffix), `OUT` (per-run results directory, default `swarog/rust-matrix/results`, not committed; the committed `results.csv` is the merge written by `report.py`). Results are kept per LLVM major
+(regex), `JOBS` (max 2), `STEPS`, `FRESH=1`, `SKIP_I686=1`, `GATE_SLEEP` (seconds between polls of `GATE_CMD`, default 60), `LIB32` (32-bit libraries, default `/usr/lib32`), `SDE32` (32-bit SDE binary, default: `SDE` without the `64` suffix), `OUT` (per-run results directory, default `swarog/rust-matrix/results`, not committed; the committed `results.csv` is the merge written by `report.py`). Results are kept per LLVM major
 (`results/results-llvm<N>.csv`), so running again with another `LLVM_MAJOR`, plugin and matching
 Rust adds a new section to RESULTS.md. Rust toolchain per LLVM major: 1.81.0 has LLVM 18.1.7
 (Rust 1.82 moved to 19); the stable 1.100.1 here has LLVM 23. rustc cannot load pass plugins on
