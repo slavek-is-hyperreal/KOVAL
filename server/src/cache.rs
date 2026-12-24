@@ -57,7 +57,8 @@ pub struct CacheKeyInput<'a> {
     #[serde(skip_serializing_if = "str::is_empty")]
     pub swarog_ext: &'a str,
     /// Effective `configure` and `make` arguments and the request's list of
-    /// binaries, as JSON; left out when empty, like `time_travel`.
+    /// binaries, as JSON, and `;cargo-package=2` for a cargo job that names a
+    /// package; left out when empty, like `time_travel`.
     #[serde(skip_serializing_if = "str::is_empty")]
     pub options: &'a str,
 }

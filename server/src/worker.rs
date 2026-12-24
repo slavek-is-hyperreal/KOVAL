@@ -644,7 +644,7 @@ fn run_rust_in_vm(
         args.push(a);
     }
     let collect = match mode {
-        BuildMode::SpecificBinary(n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
         // cargo builds only the named binaries: all it built is returned.
         _ => Collect::Multi,
     };

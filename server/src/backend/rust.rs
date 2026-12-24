@@ -26,6 +26,9 @@ impl BuildBackend for RustBackend {
             None => return Err("Cargo.toml not found in project repository root".to_string()),
         };
         let mode = detect_build_mode(&cargo_toml_content, binary, package)?;
+        if let Some(name) = package {
+            check_package(src, name)?;
+        }
         Ok(Some(Detection::Rust(mode)))
     }
 
@@ -144,7 +147,7 @@ impl BuildBackend for RustBackend {
                     _ => return Err(BuildError::Failed("Failed to compress and package target compilation binaries".to_string())),
                 }
             }
-            BuildMode::SpecificBinary(name) | BuildMode::SinglePackage(name) => {
+            BuildMode::SpecificBinary(name) | BuildMode::PackageBinary(_, name) | BuildMode::SinglePackage(name) => {
                 let is_wasm_target = job_target == Some("wasm32-unknown-unknown");
                 let (target_bin_name, binary_path) = if is_wasm_target && !name.ends_with(".wasm") {
                     let wasm_name = format!("{}.wasm", name);
@@ -209,8 +212,11 @@ fn toolchain_versions(project_dir: &Path) -> String {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum BuildMode {
     Workspace,
+    /// The package the request names (`cargo build -p`).
     PackageInWorkspace(String),
     SpecificBinary(String),
+    /// One named binary of one named package.
+    PackageBinary(String, String),
     MultiBin,
     SinglePackage(String),
     /// Several named binaries, of one package or of the workspace.
@@ -222,7 +228,7 @@ pub fn detect_build_mode(
     binary: Option<&str>,
     package: Option<&str>,
 ) -> Result<BuildMode, String> {
-    if let Some(bin_name) = binary {
+    if let (Some(bin_name), None) = (binary, package) {
         return Ok(BuildMode::SpecificBinary(bin_name.to_string()));
     }
 
@@ -232,34 +238,52 @@ pub fn detect_build_mode(
     let is_workspace = value.get("workspace").is_some();
     let is_package = value.get("package").is_some();
 
-    if is_workspace && !is_package {
-        if let Some(pkg_name) = package {
-            Ok(BuildMode::PackageInWorkspace(pkg_name.to_string()))
-        } else {
-            Ok(BuildMode::Workspace)
-        }
-    } else if is_package {
-        let name = value
-            .get("package")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str())
-            .ok_or_else(|| "Missing name field under [package] in Cargo.toml".to_string())?;
-
-        let bin_sections = value.get("bin").and_then(|b| b.as_array());
-        let has_multiple_bins = if let Some(bins) = bin_sections {
-            !bins.is_empty()
-        } else {
-            false
-        };
-
-        if has_multiple_bins {
-            Ok(BuildMode::MultiBin)
-        } else {
-            Ok(BuildMode::SinglePackage(name.to_string()))
-        }
-    } else {
-        Err("Cargo.toml has neither a [package] nor a root [workspace] section".to_string())
+    if !is_workspace && !is_package {
+        return Err("Cargo.toml has neither a [package] nor a root [workspace] section".to_string());
     }
+    // A requested package is what gets built, whatever the root manifest is.
+    if let Some(pkg) = package {
+        return Ok(match binary {
+            Some(bin) => BuildMode::PackageBinary(pkg.to_string(), bin.to_string()),
+            None => BuildMode::PackageInWorkspace(pkg.to_string()),
+        });
+    }
+    if !is_package {
+        return Ok(BuildMode::Workspace);
+    }
+
+    let name = value
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+        .ok_or_else(|| "Missing name field under [package] in Cargo.toml".to_string())?;
+
+    let has_multiple_bins = value.get("bin").and_then(|b| b.as_array()).is_some_and(|b| !b.is_empty());
+    if has_multiple_bins {
+        Ok(BuildMode::MultiBin)
+    } else {
+        Ok(BuildMode::SinglePackage(name.to_string()))
+    }
+}
+
+/// Refuses a `-p` name that is not in the project's `Cargo.lock`, before any
+/// build and also in `POST /plan`, which runs no cargo. Cargo can build any
+/// package the lock holds. Without a readable lock nothing is refused here:
+/// cargo then decides.
+fn check_package(src: &Path, wanted: &str) -> Result<(), String> {
+    let lock = read_project_file(&src.join("Cargo.lock")).ok().flatten();
+    let Some(lock) = lock.and_then(|c| toml::from_str::<toml::Value>(&c).ok()) else { return Ok(()) };
+    let Some(packages) = lock.get("package").and_then(|p| p.as_array()) else { return Ok(()) };
+    let name = |p: &toml::Value| p.get("name").and_then(|n| n.as_str()).map(str::to_string);
+    if packages.iter().any(|p| name(p).as_deref() == Some(wanted)) {
+        return Ok(());
+    }
+    // The project's own packages are those without a `source`.
+    let mut own: Vec<String> = packages.iter().filter(|p| p.get("source").is_none()).filter_map(name).collect();
+    own.sort();
+    let more = if own.len() > 30 { ", ..." } else { "" };
+    own.truncate(30);
+    Err(format!("package {wanted:?} is not in this project's Cargo.lock; the project's own packages are: {}{more}", own.join(", ")))
 }
 
 pub fn prepare_cargo_args<'a>(
@@ -280,6 +304,9 @@ pub fn prepare_cargo_args<'a>(
         BuildMode::SpecificBinary(name) => {
             cargo_args.push("--bin");
             cargo_args.push(name);
+        }
+        BuildMode::PackageBinary(pkg, name) => {
+            cargo_args.extend(["-p", pkg.as_str(), "--bin", name.as_str()]);
         }
         BuildMode::Binaries(names, package) => {
             match package {
@@ -395,7 +422,7 @@ mod tests {
             members = ["crate1", "crate2"]
         "#;
         let mode = detect_build_mode(toml, Some("server"), Some("crate1")).unwrap();
-        assert_eq!(mode, BuildMode::SpecificBinary("server".to_string()));
+        assert_eq!(mode, BuildMode::PackageBinary("crate1".to_string(), "server".to_string()));
     }
 
     #[test]
@@ -527,6 +554,116 @@ mod tests {
         }
         rustflags_opt.push_str(&opt_flags.join(" "));
         assert_eq!(rustflags_opt, "-C target-cpu=native -C profile-use=/tmp/pgo/job1/merged.profdata -C llvm-args=-pgo-warn-missing-function");
+    }
+
+    /// A project on disk: `(path, content)`.
+    fn project(files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("koval_pkg_{}", uuid::Uuid::new_v4()));
+        for (path, content) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, content).unwrap();
+        }
+        dir
+    }
+
+    fn manifest(name: &str, more: &str) -> String {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{more}")
+    }
+
+    /// A root package `app` that is also a workspace with a member `tool`.
+    fn root_and_member() -> std::path::PathBuf {
+        project(&[
+            ("Cargo.toml", &manifest("app", "[workspace]\nmembers = [\"tool\"]\n")),
+            ("src/main.rs", "fn main() {}\n"),
+            ("tool/Cargo.toml", &manifest("tool", "")),
+            ("tool/src/main.rs", "fn main() {}\n"),
+            ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n"),
+        ])
+    }
+
+    /// The cargo arguments for a request, or the refusal.
+    fn args_for(dir: &Path, binary: Option<&str>, package: Option<&str>) -> Result<String, String> {
+        let Some(Detection::Rust(mode)) = RustBackend.detect(dir, binary, package)? else { panic!("not a Rust project") };
+        Ok(prepare_cargo_args(&mode, &[], "", None).join(" "))
+    }
+
+    #[test]
+    fn the_requested_package_is_what_cargo_is_asked_for() {
+        let dir = root_and_member();
+        assert_eq!(args_for(&dir, None, Some("tool")).unwrap(), "build --release -p tool");
+        assert_eq!(args_for(&dir, None, Some("app")).unwrap(), "build --release -p app");
+        assert_eq!(args_for(&dir, Some("x"), Some("tool")).unwrap(), "build --release -p tool --bin x");
+        assert_eq!(args_for(&dir, Some("x"), None).unwrap(), "build --release --bin x");
+        assert_eq!(args_for(&dir, None, None).unwrap(), "build --release");
+
+        let mut several = RustBackend.detect(&dir, None, Some("tool")).unwrap().unwrap();
+        several.select_binaries(&["x".into(), "y".into()], Some("tool"));
+        let Detection::Rust(mode) = several else { panic!() };
+        assert_eq!(prepare_cargo_args(&mode, &[], "", None).join(" "), "build --release -p tool --bin x --bin y");
+        std::fs::remove_dir_all(dir).ok();
+
+        let single = project(&[
+            ("Cargo.toml", &manifest("solo", "[[bin]]\nname = \"a\"\npath = \"a.rs\"\n")),
+            ("Cargo.lock", "version = 4\n\n[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\n"),
+        ]);
+        assert_eq!(args_for(&single, None, Some("solo")).unwrap(), "build --release -p solo");
+        assert_eq!(args_for(&single, Some("a"), Some("solo")).unwrap(), "build --release -p solo --bin a");
+        std::fs::remove_dir_all(single).ok();
+    }
+
+    #[test]
+    fn a_package_the_project_does_not_have_is_refused() {
+        let dir = root_and_member();
+        for binary in [None, Some("tool")] {
+            let e = args_for(&dir, binary, Some("nope")).unwrap_err();
+            assert_eq!(e, "package \"nope\" is not in this project's Cargo.lock; the project's own packages are: app, tool");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Whatever the lock holds is passed to cargo (path dependencies that are
+    /// not members and registry dependencies too); without a lock, anything.
+    #[test]
+    fn the_lock_says_which_packages_there_are() {
+        let lock = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"near\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        let dir = project(&[("Cargo.toml", "[workspace]\n"), ("Cargo.lock", lock)]);
+        for name in ["fx", "near", "itoa"] {
+            assert_eq!(args_for(&dir, None, Some(name)).unwrap(), format!("build --release -p {name}"));
+        }
+        let e = args_for(&dir, None, Some("nope")).unwrap_err();
+        assert!(e.ends_with("the project's own packages are: fx, near"), "{e}");
+        std::fs::remove_dir_all(dir).ok();
+
+        for files in [vec![("Cargo.toml", "[workspace]\n")], vec![("Cargo.toml", "[workspace]\n"), ("Cargo.lock", "[[package")]] {
+            let dir = project(&files);
+            assert_eq!(args_for(&dir, None, Some("maybe")).unwrap(), "build --release -p maybe");
+            std::fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    /// The archive of a build holds the program that was asked for.
+    #[test]
+    fn the_archive_holds_the_program_of_the_requested_package() {
+        for binary in [None, Some("tool")] {
+            let dir = root_and_member();
+            let detection = RustBackend.detect(&dir, binary, Some("tool")).unwrap().unwrap();
+            let built = RustBackend.build(&BuildRequest {
+                src: &dir,
+                detection: &detection,
+                flags: "",
+                features: &[],
+                env: &HashMap::new(),
+                target: None,
+                artifacts_dir: &dir,
+                archive_name: "out.tar.gz",
+                timeout_secs: 120,
+            });
+            let archive = built.unwrap_or_else(|e| panic!("{e:?}")).archive_path;
+            let list = std::process::Command::new("tar").arg("-tzf").arg(archive).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&list.stdout), "tool\n", "binary = {binary:?}");
+            std::fs::remove_dir_all(dir).ok();
+        }
     }
 
     #[test]
