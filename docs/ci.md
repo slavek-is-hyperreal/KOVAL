@@ -6,7 +6,8 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 |---|---|---|
 | `rust.yml` | `fmt`, `clippy-test` | With one fixed Rust version (`RUSTUP_TOOLCHAIN` in the file): `cargo fmt --all --check` (non-blocking, see below); `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `scripts/lang.py check` (translation files are current, no Polish text is missing). Firecracker and network tests skip unless `KOVAL_TEST_FC` / `KOVAL_TEST_NETWORK` are set. |
 | `swarog.yml` | `plugin` (LLVM 18, 19, 23) | Builds the SWARog plugin and runs `ctest` without Intel SDE (SDE-dependent checks skip). 18: Ubuntu 24.04 packages (18.1.3). 19.1.7 and 23.1.8: official release tarballs, sha256 pinned in the matrix. |
-| `swarog-sde.yml` | `equivalence` (LLVM 18, 19, 23, four groups of tests each) | Every night and by hand, not on a push: the equivalence tests against Intel SDE. Does not decide about `main`. |
+| `swarog.yml` | `nightly-groups` | `scripts/check-nightly-groups.py`: fails when a test group or CTest test is neither run by `swarog-sde` nor listed in the script as an exception with a reason. |
+| `swarog-sde.yml` | `equivalence` (LLVM 18, 19, 23, four groups of tests each) | Every night and by hand, not on a push: the equivalence tests against Intel SDE; a test skipped for want of SDE fails the job. Not run at night (reasons in `scripts/check-nightly-groups.py`): `matrix`, `swarog-x86`, `swarog-mutation`, `swarog-isa-tools`, `swarog-rules`, `swarog-helpers-rust`. Does not decide about `main`. |
 | `rust-latest.yml` | `latest` | Every night and by hand, not on a push: Clippy and the tests of `rust.yml` with the newest stable Rust, and a warning when it is newer than the fixed version. Does not decide about `main`. |
 | `supply-chain.yml` | `cargo-deny`, `local-paths`, `secrets` | cargo-deny (`deny.toml`: advisories, licenses, bans, sources); `scripts/check-local-paths.sh` rejects machine-specific paths in tracked files, text and binary, judging every match on its own (placeholders such as `/home/developer/` are allowed), and fails when it has no files to look at; `scripts/test-check-local-paths.py` checks that it does reject them; `scripts/test-promote.py` checks that `promote` moves `main` only when every required workflow is green; `scripts/check-probes.py` checks that the served probe binaries were built from the probe source in the tree; gitleaks over the full history. |
 | `cacheparams.yml` | `conformance` | With the fixed Rust version of `rust.yml`: `cacheparams/test.sh`, the CPC-1 matrix (gcc, clang, C, C++17, Rust), the Rust tests and the plain example builds. |
@@ -20,6 +21,7 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 - The tree is not rustfmt-clean, so the `cargo fmt --all --check` step has `continue-on-error: true` (the `fmt` job and the workflow stay green). Format in a separate, dedicated commit, then remove that line.
 - `clippy-test` installs the `llvm-tools` rustup component (the PGO tests check `llvm-profdata` against rustc's LLVM) and `bubblewrap`, and allows unprivileged user namespaces on the runner, which Ubuntu 24.04 restricts through AppArmor (the fetch sandbox tests run `bwrap`).
 - `swarog.yml` pipes each LLVM tarball through a decompressor from the matrix into `tar`. The LLVM 23 `.tar.zst` uses a 1 GiB zstd window, so it is decoded with `zstd -dc --long=31`.
+- The support matrix (`matrix`) is not compared with SDE results in CI. It needs the results of the equivalence groups of all four nightly jobs in one directory, made with the very same plugin file, and each job builds its own. Every push checks it without results (rules, rungs, decisions); the committed results are compared by a local `ctest` with SDE.
 - `Cargo.lock` is tracked, so builds and `cargo deny` use the same dependency versions everywhere.
 - `deny.toml` allows MIT, Apache-2.0 (also `WITH LLVM-exception`), BSD-2/3-Clause, ISC, Zlib, NCSA, UPL-1.0, Unicode-3.0 and Unicode-DFS-2016, plus known per-crate exceptions with a reason (currently `webpki-roots`, CDLA-Permissive-2.0). Ignored advisories are listed in `deny.toml` with a reason and a review date.
 - gitleaks reads `.gitleaks.toml`: default rules plus narrow allowlists (by commit and file) for reviewed documentation examples. Never put a secret value in that file.
@@ -31,6 +33,8 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 scripts/check-local-paths.sh
 python3 -I scripts/test-check-local-paths.py
 python3 -I scripts/test-promote.py   # needs jq
+python3 -I scripts/test-check-nightly-groups.py
+python3 -I scripts/check-nightly-groups.py
 cacheparams/test.sh       # needs gcc, clang, cmake, cargo
 python3 -I scripts/check-md-links.py
 python3 -I docs/brand/build.py --check
