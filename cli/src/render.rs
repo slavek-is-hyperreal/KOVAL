@@ -280,7 +280,9 @@ impl Output {
                 "artifact": v.artifact,
                 "bundle": v.bundle,
                 "keys": v.keys,
+                "revocations": v.revocations,
                 "checks": v.report.checks,
+                "skipped_keys": v.report.skipped_keys,
                 "statement": v.report.statement,
             }),
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
@@ -385,6 +387,10 @@ impl Output {
                     koval_core::verify::KeySource::Fetched(u) => tr!("fetched from {u}, not pinned", u = one_line(u)),
                 };
                 let mut out = tr!("{title} {artifact}\n  Bundle: {bundle}\n  Keys:   {keys}\n", title = p.green(word!("VERIFIED")), artifact = one_line(&v.artifact), bundle = one_line(&v.bundle), keys);
+                out += &format!("  {}\n", revocation_line(&v.revocations, p));
+                for k in &v.report.skipped_keys {
+                    out += &tr!("  Skipped key: {keyid}: {reason}\n", keyid = one_line(&k.keyid), reason = one_line(&k.reason));
+                }
                 for c in &v.report.checks {
                     out += &format!("  {}  {:40} {}\n", if c.ok { p.green("ok") } else { p.red(word!("FAIL")) }, one_line(&c.name), one_line(&c.detail));
                 }
@@ -393,6 +399,19 @@ impl Output {
             Output::Document(v) => document_human(v, p),
         }
     }
+}
+
+pub(crate) fn revocation_line(r: &koval_core::verify::Revocations, p: Painter) -> String {
+    use koval_core::verify::NotChecked;
+    let from = one_line(r.from.as_deref().unwrap_or_default());
+    let why = match r.reason {
+        None => return tr!("Revocations: checked with {from}", from),
+        Some(NotChecked::NotAsked) => tr!("the server was not asked"),
+        Some(NotChecked::NoServer) => tr!("no server is configured"),
+        Some(NotChecked::Unreachable) => tr!("no usable key list from the server: {error}", error = one_line(r.error.as_deref().unwrap_or_default())),
+        Some(NotChecked::KeysNotListed) => tr!("the key list at {from} does not name the keys that signed", from),
+    };
+    tr!("Revocations: {not_checked} ({why}). A key revoked after your key file was saved is still accepted.", not_checked = p.red(word!("NOT CHECKED")), why)
 }
 
 fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {

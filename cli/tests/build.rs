@@ -803,3 +803,99 @@ fn without_pinned_keys_the_signature_is_not_verified() {
         }
     }
 }
+
+// ---- revoked keys ----
+
+/// The server's key list with the given status of the ML-DSA key.
+fn key_list(ml_status: &str) -> Vec<u8> {
+    let [ml, slh] = keys();
+    serde_json::to_vec(&KeyList { keys: vec![ml.public_key(ml_status, None), slh.public_key("active", None)] }).unwrap()
+}
+
+/// A finished, signed job whose server answers `GET /keys` with `keys_reply`.
+fn job_with_keys(d: &Path, keys_reply: Reply) -> (String, Requests) {
+    let data = program();
+    server(vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary(&data)), ("GET /build/j1/provenance", bundle_reply(&signed(d, &data))), ("GET /keys", keys_reply)])
+}
+
+#[test]
+fn a_download_signed_with_a_revoked_key_gets_no_name() {
+    let d = temp("rev-server");
+    let config = pinned(&d);
+    let out = d.join("out");
+    let args = ["job", "download", "j1", "--output", out.to_str().unwrap(), "--extract", "--json"];
+    // Revoked on the server only; then in the pinned file only.
+    for (on_server, pinned_status) in [("revoked", "active"), ("active", "revoked")] {
+        std::fs::write(d.join("home/trusted-keys.json"), key_list(pinned_status)).unwrap();
+        let (srv, _) = job_with_keys(&d, ok(key_list(on_server)));
+        let o = with_config(&config, &srv, &args);
+        assert_eq!(failure(&o), (Some(20), "KV-V0005".to_string()), "{}", text(&o));
+        assert!(files(&out).is_empty(), "{:?}", files(&out));
+        let error = docs(&o).pop().unwrap();
+        assert!(error["message"].as_str().unwrap().contains("revoked"), "{error}");
+        assert!(error["hint"].as_str().unwrap().contains("build the program again"), "{error}");
+        assert_eq!(error["details"]["revocations"]["checked"], true, "{error}");
+    }
+}
+
+#[test]
+fn a_download_says_whether_revocations_were_checked() {
+    let d = temp("rev-said");
+    let config = pinned(&d);
+    let out = d.join("out");
+    let args = ["job", "download", "j1", "--output", out.to_str().unwrap(), "--force"];
+    let (srv, _) = job_with_keys(&d, ok(key_list("active")));
+    let o = with_config(&config, &srv, &[&args[..], &["--json"]].concat());
+    assert_eq!(docs(&o).pop().unwrap()["signature"]["revocations"]["checked"], true, "{}", text(&o));
+    let (srv, _) = job_with_keys(&d, reply("503 Service Unavailable", "down"));
+    let o = with_config(&config, &srv, &[&args[..], &["--json"]].concat());
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let doc = docs(&o).pop().unwrap();
+    assert_eq!(doc["signature"]["state"], "verified", "{doc}");
+    assert_eq!(doc["signature"]["revocations"]["checked"], false, "{doc}");
+    assert_eq!(doc["signature"]["revocations"]["reason"], "unreachable", "{doc}");
+    let o = with_config(&config, &srv, &args);
+    assert!(text(&o).contains("NOT CHECKED"), "{}", text(&o));
+}
+
+/// `--fetch-keys` trusts the server's keys, but not against a revocation the
+/// user has written down.
+#[test]
+fn fetched_keys_respect_the_revocations_of_the_pinned_file() {
+    let d = temp("rev-fetch");
+    let config = pinned(&d);
+    let file = d.join("j1.tar.gz");
+    std::fs::write(&file, program()).unwrap();
+    let (srv, _) = job_with_keys(&d, ok(key_list("active")));
+    let args = ["verify", file.to_str().unwrap(), "--job", "j1", "--fetch-keys", "--json"];
+    let o = with_config(&config, &srv, &args);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    std::fs::write(d.join("home/trusted-keys.json"), key_list("revoked")).unwrap();
+    let o = with_config(&config, &srv, &args);
+    assert_eq!(failure(&o), (Some(20), "KV-V0005".to_string()), "{}", text(&o));
+    std::fs::write(d.join("home/trusted-keys.json"), "{").unwrap();
+    let o = with_config(&config, &srv, &args);
+    assert_eq!(failure(&o), (Some(2), "KV-V0008".to_string()), "{}", text(&o));
+    assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("Repair or remove"), "{}", text(&o));
+}
+
+#[test]
+fn build_output_signed_with_a_revoked_key_says_what_to_do() {
+    let d = temp("rev-build");
+    let config = pinned(&d);
+    let data = program();
+    let (srv, _) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("done")),
+        ("GET /build/j1/status", ok(DONE)),
+        ("GET /build/j1/binary", binary(&data)),
+        ("GET /build/j1/provenance", bundle_reply(&signed(&d, &data))),
+        ("GET /keys", ok(key_list("revoked"))),
+    ]);
+    let out = d.join("out");
+    let p = profile(&d);
+    let o = with_config(&config, &srv, &["build", "https://example.invalid/p", "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(20), "KV-V0005".to_string()), "{}", text(&o));
+    assert!(files(&out).is_empty(), "{:?}", files(&out));
+    assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("build the program again"), "{}", text(&o));
+}

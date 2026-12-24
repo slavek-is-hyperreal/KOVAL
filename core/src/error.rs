@@ -211,7 +211,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "The artifact's SHA-512 / SHA-384 digest differs from the digest in the signed statement (wrong file or tampered artifact).",
         hint: "Do not use the artifact. Check that the bundle belongs to this file." }),
     (ErrorCode::UntrustedKey, CodeInfo { code: "KV-V0005", name: "untrusted_key", exit: ExitCode::VerifyFailed,
-        summary: "A signature was made with a key id that is not trusted, of the wrong algorithm, or not the one named inside the signed statement.",
+        summary: "A signature was made with a key id that is not trusted, is revoked or has a status this version does not know, is of the wrong algorithm, or is not the one named inside the signed statement.",
         hint: "Pin the server's keys with --keys <file> (from GET /keys over a channel you trust); after a key rotation, add the new keys to the pinned file." }),
     (ErrorCode::LogProofInvalid, CodeInfo { code: "KV-V0006", name: "log_proof_invalid", exit: ExitCode::VerifyFailed,
         summary: "The transparency log inclusion proof does not lead to the signed checkpoint root, or the checkpoint does not match the proof.",

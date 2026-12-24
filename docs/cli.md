@@ -173,14 +173,14 @@ Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The da
 | Pinned keys | Provenance bundle | What happens |
 |---|---|---|
 | yes | verifies | the file is kept, `signature.state` is `verified` |
-| yes | wrong signature, untrusted key, or made for other bytes | error `KV-V....` (exit 20), the file is removed |
+| yes | wrong signature, untrusted or revoked key, or made for other bytes | error `KV-V....` (exit 20), the file is removed |
 | yes | the server has none | error `KV-V0002` (exit 20), nothing is downloaded; `job download --allow-unsigned` keeps the file as `not_signed` |
 | yes | cannot be fetched | the error of that request, nothing is downloaded |
 | no | present | the file is kept, `not_verified` (`no_pinned_keys`): nothing checked the signature |
 | no | the server has none | the file is kept, `not_signed` |
 | no | cannot be fetched | the file is kept, `not_verified` (`bundle_unavailable`) |
 
-A `trusted-keys.json` that cannot be read or is not a key list is an error (`KV-V0008`, or `KV-U0005` when reading fails); it is not treated as "no keys". How to pin keys: section 8b. Keys taken from the same server at the moment of the download would prove nothing, so this command never fetches them. `--allow-unsigned` accepts only the missing signature, never a failed one; `build` has no such option.
+A `trusted-keys.json` that cannot be read or is not a key list is an error (`KV-V0008`, or `KV-U0005` when reading fails); it is not treated as "no keys". How to pin keys: section 8b. Keys taken from the same server at the moment of the download would prove nothing, so this command never fetches them. It does ask the server which of the pinned keys it has revoked (section 8b): the answer can only take trust away, and when there is none the file is kept and the output says `NOT CHECKED`. `--allow-unsigned` accepts only the missing signature, never a failed one; `build` has no such option.
 
 ```text
 Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
@@ -189,7 +189,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   Check again with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle; it ends with `--fetch-keys` when no key is pinned, and such a check says `fetched`, not `pinned`) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null).
+"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle; it ends with `--fetch-keys` when no key is pinned, and such a check says `fetched`, not `pinned`) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null), `revocations` (as for `verify`, section 8b; null when nothing was verified).
 
 | Situation | Code | Exit |
 |---|---|---|
@@ -395,18 +395,29 @@ signed with both algorithms. Every check is run and reported.
 - **Keys**: `--keys <file>` pins a saved `GET /keys` document; without it the
   CLI uses `trusted-keys.json` next to its config file. `--fetch-keys` takes
   the keys from the configured server for this run only; the output then says
-  `fetched`, not `pinned`. Save the key list once, over a channel you trust,
+  `fetched`, not `pinned`. Revocations written in `trusted-keys.json` still
+  apply to fetched keys, so a file there that cannot be read stops the run. Save the key list once, over a channel you trust,
   and pin it:
 
   ```bash
   curl -s https://koval.example/keys > ~/.config/koval/trusted-keys.json
   ```
 
+- **Revoked keys** (`provenance.md`, "Key states"): signatures of a `revoked`
+  key are refused, also old ones; `retired` keys still verify. With pinned
+  keys and a configured server, `GET /keys` is read and can only take trust
+  away. `--json`: `revocations` is `{"checked": true, "from": ...}` or
+  `{"checked": false, "reason": "no_server" | "unreachable" |
+  "keys_not_listed", ...}` (`unreachable`: no answer, an error status or
+  something that is not a key list); `NOT CHECKED` is not a failure (exit 0), a
+  script that needs the check must read `checked`. When the server does not
+  answer, the request can take up to 10 seconds.
 - **Result**: exit 0 and a `verified` document (`--json`: `verified`,
-  `artifact`, `bundle`, `keys`, `checks`, `statement`). Any failure exits
+  `artifact`, `bundle`, `keys`, `revocations`, `checks`, `skipped_keys`,
+  `statement`). Any failure exits
   with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
-  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted
-  or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
+  (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted,
+  revoked or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
   (malformed bundle); with `--json` the error document's `details` lists all
   checks and the first failure. No keys at all: `KV-V0008`, exit 2.
 

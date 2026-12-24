@@ -350,6 +350,47 @@ fn verify_valid_tampered_and_one_signature_removed() {
     assert_eq!(v["code"], "KV-V0002");
     assert_eq!(v["details"]["first_failure"], "statement.signature.ML-DSA-87");
 
+    // Revocations of pinned keys: no server, said so.
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[]);
+    assert_eq!(json(&o)["revocations"], serde_json::json!({ "checked": false, "reason": "no_server" }));
+    let o = koval(&["verify", a, "--keys", k], &[]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("NOT CHECKED"));
+
+    // A server that does not answer: the pinned keys still verify.
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[("KOVAL_SERVER", "http://127.0.0.1:1")]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(json(&o)["revocations"]["reason"], "unreachable");
+
+    // The server's answer takes trust away and never adds it.
+    let list = |ml_status: &str| serde_json::to_string(&KeyList { keys: vec![ml.public_key(ml_status, None), slh.public_key("active", None)] }).unwrap();
+    let serve = |body: String| scripted_server(vec![("200 OK", "", Box::leak(body.into_boxed_str()))]).0;
+    let srv = serve(list("active"));
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["revocations"]["checked"], true, "{}", String::from_utf8_lossy(&o.stdout));
+    let srv = serve("{\"keys\":[]}".to_string());
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(json(&o)["revocations"]["reason"], "keys_not_listed");
+    let srv = serve(list("revoked"));
+    let o = koval(&["verify", a, "--keys", k, "--json"], &[("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(o.status.code(), Some(20), "{}", String::from_utf8_lossy(&o.stdout));
+    let v = json(&o);
+    assert_eq!(v["code"], "KV-V0005");
+    assert!(v["message"].as_str().unwrap().contains("revoked"), "{v}");
+    assert!(v["hint"].as_str().unwrap().contains("build the program again"), "{v}");
+    assert_eq!(v["details"]["revocations"]["checked"], true);
+    // Revoked in the file, active on the server: still refused.
+    let revoked = d.join("revoked.json");
+    std::fs::write(&revoked, list("revoked")).unwrap();
+    let srv = serve(list("active"));
+    let o = koval(&["verify", a, "--keys", revoked.to_str().unwrap(), "--json"], &[("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(o.status.code(), Some(20), "{}", String::from_utf8_lossy(&o.stdout));
+    // A key only the server knows is not trusted.
+    let only_slh = d.join("slh.json");
+    std::fs::write(&only_slh, serde_json::to_vec(&KeyList { keys: vec![slh.public_key("active", None)] }).unwrap()).unwrap();
+    let srv = serve(list("active"));
+    let o = koval(&["verify", a, "--keys", only_slh.to_str().unwrap(), "--json"], &[("KOVAL_SERVER", srv.as_str())]);
+    assert_eq!(o.status.code(), Some(20), "{}", String::from_utf8_lossy(&o.stdout));
+
     // Tampered artifact.
     std::fs::write(&art, b"release archivE").unwrap();
     let o = koval(&["verify", a, "--keys", k, "--json"], &[]);

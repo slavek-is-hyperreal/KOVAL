@@ -95,7 +95,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
         _ => {
             eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
-            eprintln!("       server admin provenance-keys <generate|rotate|list> [--dir <directory>]");
+            eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
             2
         }
     }

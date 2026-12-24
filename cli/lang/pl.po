@@ -541,6 +541,10 @@ msgid "--fetch-keys needs a server URL"
 msgstr "--fetch-keys wymaga adresu serwera"
 
 #: cli/src/main.rs
+msgid "Repair or remove {path}: the revocations written there apply to fetched keys too."
+msgstr "Napraw albo usuń {path}: zapisane tam unieważnienia obowiązują też klucze pobrane z serwera."
+
+#: cli/src/main.rs
 msgid "no --keys given and no pinned key file at {title}"
 msgstr "nie podano --keys i nie ma zapisanych kluczy w {title}"
 
@@ -1113,8 +1117,40 @@ msgid "VERIFIED"
 msgstr "ZGADZA SIĘ"
 
 #: cli/src/render.rs
+msgid "  Skipped key: {keyid}: {reason}\n"
+msgstr "  Pominięty klucz: {keyid}: {reason}\n"
+
+#: cli/src/render.rs
 msgid "FAIL"
 msgstr "ŹLE"
+
+#: cli/src/render.rs
+msgid "Revocations: checked with {from}"
+msgstr "Unieważnienia: sprawdzone w {from}"
+
+#: cli/src/render.rs
+msgid "the server was not asked"
+msgstr "nie zapytano serwera"
+
+#: cli/src/render.rs
+msgid "no server is configured"
+msgstr "nie skonfigurowano serwera"
+
+#: cli/src/render.rs
+msgid "no usable key list from the server: {error}"
+msgstr "serwer nie dał listy kluczy, której można użyć: {error}"
+
+#: cli/src/render.rs
+msgid "the key list at {from} does not name the keys that signed"
+msgstr "lista kluczy z {from} nie wymienia kluczy, którymi podpisano"
+
+#: cli/src/render.rs
+msgid "Revocations: {not_checked} ({why}). A key revoked after your key file was saved is still accepted."
+msgstr "Unieważnienia: {not_checked} ({why}). Klucz unieważniony po zapisaniu twojego pliku z kluczami nadal będzie przyjęty."
+
+#: cli/src/render.rs
+msgid "NOT CHECKED"
+msgstr "NIE SPRAWDZONE"
 
 #: cli/src/render.rs
 msgid ""
@@ -1561,8 +1597,8 @@ msgid "Also write the profile to this file, for `koval plan --profile`"
 msgstr "Zapisz też profil do tego pliku, dla `koval plan --profile`"
 
 #: koval --help
-msgid "Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure"
-msgstr "Sprawdź, czy plik naprawdę pochodzi z serwera: oba podpisy postkwantowe (ML-DSA-87 i SLH-DSA), suma kontrolna i wpis w publicznym dzienniku. Kod wyjścia 20, gdy coś się nie zgadza"
+msgid "Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure. With pinned keys the configured server is asked for revocations"
+msgstr "Sprawdź, czy plik naprawdę pochodzi z serwera: oba podpisy postkwantowe (ML-DSA-87 i SLH-DSA), suma kontrolna i wpis w publicznym dzienniku. Kod wyjścia 20, gdy coś się nie zgadza. Przy przypiętych kluczach pyta skonfigurowany serwer o unieważnienia"
 
 #: koval --help
 msgid "The artifact file, e.g. <job>.tar.gz"

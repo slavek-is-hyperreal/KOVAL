@@ -10,7 +10,7 @@
 
 use koval_provenance::bundle::{self, Bundle};
 use koval_provenance::digest::{self, DigestSet};
-use koval_provenance::keys::{Algorithm, KeyList, PublicKey, SecretKey, Signer};
+use koval_provenance::keys::{Algorithm, KeyList, KeyState, PublicKey, SecretKey, Signer};
 use koval_provenance::merkle;
 use koval_provenance::statement::BuildFacts;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -47,7 +47,7 @@ fn secret_file_name(k: &PublicKey) -> String {
     // keyid = koval:<alg>:sha384:<hex>; the file name keeps the algorithm and
     // 32 hex digits, enough to tell keys of one server apart.
     let hash = k.keyid.rsplit(':').next().unwrap_or("");
-    format!("{}-{}.key", k.alg.short(), &hash[..hash.len().min(32)])
+    format!("{}-{}.key", k.algorithm().map_or("unknown", Algorithm::short), &hash[..hash.len().min(32)])
 }
 
 pub fn read_key_list(dir: &Path) -> Result<KeyList, String> {
@@ -99,7 +99,7 @@ pub fn generate_keys(dir: &Path, rotate: bool, now: &str) -> Result<Vec<PublicKe
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     set_mode(dir, 0o700).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut list = read_key_list(dir)?;
-    if !rotate && list.keys.iter().any(|k| k.status == "active") {
+    if !rotate && list.keys.iter().any(|k| list.state(&k.keyid) == Some(KeyState::Active)) {
         return Err(format!("active provenance keys already exist in {}; use `rotate` to replace them", dir.display()));
     }
     let mut new = Vec::new();
@@ -117,6 +117,23 @@ pub fn generate_keys(dir: &Path, rotate: bool, now: &str) -> Result<Vec<PublicKe
     list.keys.extend(new.iter().cloned());
     write_key_list(dir, &list)?;
     Ok(new)
+}
+
+/// Marks the named keys `revoked` in the key list: verifiers refuse their
+/// signatures and the server does not sign with them. All ids must be listed,
+/// else nothing changes. Returns the entries as they were before.
+pub fn revoke_keys(dir: &Path, ids: &[String]) -> Result<Vec<PublicKey>, String> {
+    let mut list = read_key_list(dir)?;
+    if let Some(id) = ids.iter().find(|id| list.state(id).is_none()) {
+        return Err(format!("{} lists no key {id}; `list` prints the ids", dir.join(KEY_LIST_FILE).display()));
+    }
+    let mut before = Vec::new();
+    for k in list.keys.iter_mut().filter(|k| ids.contains(&k.keyid)) {
+        before.push(k.clone());
+        k.status = "revoked".to_string();
+    }
+    write_key_list(dir, &list)?;
+    Ok(before)
 }
 
 /// The active ML-DSA-87 and SLH-DSA keys.
@@ -142,7 +159,8 @@ fn load_secret(dir: &Path, k: &PublicKey) -> Result<SecretKey, String> {
         }
     }
     let bytes = zeroize::Zeroizing::new(std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?);
-    let sk = SecretKey::from_secret(k.alg, &bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+    let alg = k.algorithm().ok_or_else(|| format!("{}: unknown algorithm {:?}", p.display(), k.alg))?;
+    let sk = SecretKey::from_secret(alg, &bytes).map_err(|e| format!("{}: {e}", p.display()))?;
     if sk.keyid() != k.keyid {
         return Err(format!("{}: the secret key does not match key id {}", p.display(), k.keyid));
     }
@@ -153,7 +171,7 @@ fn load_secret(dir: &Path, k: &PublicKey) -> Result<SecretKey, String> {
 pub fn load_active(dir: &Path) -> Result<Option<ActiveKeys>, String> {
     let list = read_key_list(dir)?;
     let active = |alg: Algorithm| -> Result<Option<&PublicKey>, String> {
-        let v: Vec<&PublicKey> = list.keys.iter().filter(|k| k.alg == alg && k.status == "active").collect();
+        let v: Vec<&PublicKey> = list.keys.iter().filter(|k| k.algorithm() == Some(alg) && list.state(&k.keyid) == Some(KeyState::Active)).collect();
         match v.as_slice() {
             [] => Ok(None),
             [k] => Ok(Some(*k)),
@@ -255,11 +273,13 @@ pub fn hardware_digest(profile: &schema::HardwareProfile) -> DigestSet {
     digest::digest_reader(&bytes[..]).unwrap_or_default()
 }
 
-/// Admin command `server admin provenance-keys <generate|rotate|list>`.
+/// Admin command `server admin provenance-keys <generate|rotate|list|revoke>`.
 /// Prints key ids and the directory, never secret material.
 pub fn admin(args: &[String]) -> i32 {
     let mut dir = keys_dir();
     let mut it = args.iter().skip(1);
+    let revoke = args.first().is_some_and(|c| c == "revoke");
+    let mut ids = Vec::new();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--dir" => match it.next() {
@@ -269,6 +289,7 @@ pub fn admin(args: &[String]) -> i32 {
                     return 2;
                 }
             },
+            id if revoke && !id.starts_with('-') => ids.push(id.to_string()),
             other => {
                 eprintln!("unknown option '{other}'");
                 return 2;
@@ -293,7 +314,7 @@ pub fn admin(args: &[String]) -> i32 {
         Some("list") => match read_key_list(&dir) {
             Ok(list) => {
                 for k in list.keys {
-                    println!("{:8} {:18} {}", k.status, k.alg.id(), k.keyid);
+                    println!("{:8} {:18} {}", k.status, k.alg, k.keyid);
                 }
                 0
             }
@@ -302,8 +323,25 @@ pub fn admin(args: &[String]) -> i32 {
                 1
             }
         },
+        Some("revoke") if !ids.is_empty() => match revoke_keys(&dir, &ids) {
+            Ok(before) => {
+                for k in &before {
+                    println!("Revoked: {}  {}", k.alg, k.keyid);
+                }
+                println!("Verifiers now refuse every signature of these keys, also on builds made before today.");
+                println!("Give users the new key list (GET /keys): a saved key file does not change by itself.");
+                if before.iter().any(|k| k.state() == KeyState::Active) {
+                    println!("An active key was revoked: builds are unsigned (or fail) until `server admin provenance-keys rotate`.");
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("provenance-keys revoke failed: {e}");
+                1
+            }
+        },
         _ => {
-            eprintln!("usage: server admin provenance-keys <generate|rotate|list> [--dir <directory>]");
+            eprintln!("usage: server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
             2
         }
     }
@@ -351,6 +389,32 @@ mod tests {
             assert!(load_active(&dir).err().unwrap().contains("0600"));
         }
         assert_eq!(admin(&["bogus".into()]), 2);
+    }
+
+    /// Revoking stops signing, survives a rotation, and entries this version
+    /// does not know are kept when the list is written again.
+    #[test]
+    fn revoke_stops_signing_and_survives_rotation() {
+        let dir = scratch("revoke").join("k");
+        let first = generate_keys(&dir, false, "t0").unwrap();
+        let mut list = read_key_list(&dir).unwrap();
+        let later: PublicKey = serde_json::from_value(serde_json::json!({ "keyid": "koval:lms:sha384:00", "alg": "LMS", "publicKey": "AAAA", "status": "later" })).unwrap();
+        list.keys.push(later.clone());
+        write_key_list(&dir, &list).unwrap();
+        let unchanged = std::fs::read(dir.join(KEY_LIST_FILE)).unwrap();
+        assert!(revoke_keys(&dir, &[first[0].keyid.clone(), "koval:no-such-key".into()]).is_err());
+        assert_eq!(std::fs::read(dir.join(KEY_LIST_FILE)).unwrap(), unchanged);
+        assert_eq!(admin(&["revoke".into(), "--dir".into(), dir.display().to_string(), first[0].keyid.clone()]), 0);
+        assert!(load_active(&dir).err().unwrap().contains("rotate"), "one active key of two");
+        generate_keys(&dir, true, "t1").unwrap();
+        let list = read_key_list(&dir).unwrap();
+        assert_eq!(list.state(&first[0].keyid), Some(KeyState::Revoked));
+        assert_eq!(list.state(&first[1].keyid), Some(KeyState::Retired));
+        assert!(list.keys.contains(&later), "{:?}", list.keys);
+        assert!(load_active(&dir).unwrap().is_some());
+        let both: Vec<String> = list.keys.iter().filter(|k| k.status == "active").map(|k| k.keyid.clone()).collect();
+        revoke_keys(&dir, &both).unwrap();
+        assert!(load_active(&dir).unwrap().is_none(), "no active key");
     }
 
     #[test]

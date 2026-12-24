@@ -7,7 +7,7 @@
 use crate::bundle::{Bundle, Checkpoint, BUNDLE_MEDIA_TYPE};
 use crate::digest::{self, DigestSet};
 use crate::dsse::{pae, Envelope, CHECKPOINT_TYPE, STATEMENT_TYPE};
-use crate::keys::{self, Algorithm, KeyList, PublicKey};
+use crate::keys::{self, Algorithm, KeyList, KeyState, PublicKey};
 use crate::merkle;
 use crate::statement;
 use base64::Engine as _;
@@ -25,8 +25,9 @@ pub enum FailureKind {
     SignatureMissing,
     /// A signature does not verify.
     SignatureInvalid,
-    /// A key id is not among the trusted keys, or the signatures do not
-    /// match the signer list inside the statement.
+    /// A key id is not among the trusted keys, its key is revoked or has an
+    /// unknown status, or the signatures do not match the signer list inside
+    /// the statement.
     UntrustedKey,
     /// The artifact's digest differs from the statement's subject.
     DigestMismatch,
@@ -41,12 +42,25 @@ pub struct Check {
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureKind>,
+    /// Signature checks: the state of the key in the key list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_state: Option<KeyState>,
+}
+
+/// An entry of the key list that this version cannot use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkippedKey {
+    pub keyid: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub verified: bool,
     pub checks: Vec<Check>,
+    /// Keys of the list that could not be used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped_keys: Vec<SkippedKey>,
     /// The verified statement (only when every check passed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement: Option<Value>,
@@ -71,34 +85,68 @@ impl Default for Policy {
     }
 }
 
-/// Public keys the verifier trusts, by key id.
+/// The keys of a key list, by key id.
 #[derive(Debug, Clone, Default)]
 pub struct TrustedKeys {
-    keys: BTreeMap<String, PublicKey>,
+    /// Keys that verify (active or retired).
+    keys: BTreeMap<String, (Algorithm, KeyState, PublicKey)>,
+    /// Ids that are refused (revoked or of an unknown status), with the
+    /// status as written.
+    refused: BTreeMap<String, (KeyState, String)>,
+    skipped: Vec<SkippedKey>,
 }
 
 impl TrustedKeys {
     /// Keys whose id does not match their bytes are dropped and named in the
-    /// second value.
+    /// second value. They and keys of unknown algorithms are listed in
+    /// [`Report::skipped_keys`].
     pub fn from_list(list: &KeyList) -> (Self, Vec<String>) {
-        let mut keys = BTreeMap::new();
+        let mut t = TrustedKeys::default();
         let mut rejected = Vec::new();
+        // Refusals first, by id alone: they hold for every entry of the id,
+        // also one that is otherwise unusable.
         for k in &list.keys {
-            if k.id_matches() {
-                keys.insert(k.keyid.clone(), k.clone());
-            } else {
-                rejected.push(k.keyid.clone());
+            let state = k.state();
+            // Named also when nothing here was signed with it.
+            if state == KeyState::Unknown {
+                t.skipped.push(SkippedKey { keyid: k.keyid.clone(), reason: format!("unknown status {:?}", k.status) });
+            }
+            if matches!(state, KeyState::Revoked | KeyState::Unknown) && t.refused.get(&k.keyid).is_none_or(|(s, _)| *s < state) {
+                t.refused.insert(k.keyid.clone(), (state, k.status.clone()));
             }
         }
-        (TrustedKeys { keys }, rejected)
+        for k in &list.keys {
+            if t.refused.contains_key(&k.keyid) {
+                continue;
+            }
+            let Some(alg) = k.algorithm() else {
+                t.skipped.push(SkippedKey { keyid: k.keyid.clone(), reason: format!("unknown algorithm {:?}", k.alg) });
+                continue;
+            };
+            if !k.id_matches() {
+                t.skipped.push(SkippedKey { keyid: k.keyid.clone(), reason: "the id does not match the key bytes".to_string() });
+                rejected.push(k.keyid.clone());
+                continue;
+            }
+            let state = list.state(&k.keyid).unwrap_or(KeyState::Unknown);
+            t.keys.insert(k.keyid.clone(), (alg, state, k.clone()));
+        }
+        (t, rejected)
     }
 
+    /// The number of keys that can verify.
     pub fn len(&self) -> usize {
         self.keys.len()
     }
 
+    /// No key to verify with and none refused: there is nothing to check
+    /// against. A list of revoked keys is not empty.
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.refused.is_empty()
+    }
+
+    pub fn skipped(&self) -> &[SkippedKey] {
+        &self.skipped
     }
 }
 
@@ -106,10 +154,16 @@ struct Checks(Vec<Check>);
 
 impl Checks {
     fn ok(&mut self, name: &str, detail: impl Into<String>) {
-        self.0.push(Check { name: name.into(), ok: true, detail: detail.into(), failure: None });
+        self.0.push(Check { name: name.into(), ok: true, detail: detail.into(), failure: None, key_state: None });
     }
     fn fail(&mut self, name: &str, kind: FailureKind, detail: impl Into<String>) {
-        self.0.push(Check { name: name.into(), ok: false, detail: detail.into(), failure: Some(kind) });
+        self.0.push(Check { name: name.into(), ok: false, detail: detail.into(), failure: Some(kind), key_state: None });
+    }
+    /// Records the key state in the check added last.
+    fn key_state(&mut self, state: KeyState) {
+        if let Some(c) = self.0.last_mut() {
+            c.key_state = Some(state);
+        }
     }
 }
 
@@ -142,10 +196,19 @@ fn verify_envelope(what: &str, env: &Envelope, expected_type: &str, keys: &Trust
                 continue;
             }
         };
-        let key = match keys.keys.get(&sig.keyid) {
-            Some(k) if k.alg == *alg => k,
-            Some(k) => {
-                out.fail(&name, FailureKind::UntrustedKey, format!("key {} is a {} key, the signature says {alg}", sig.keyid, k.alg));
+        if let Some((state, status)) = keys.refused.get(&sig.keyid) {
+            let why = match state {
+                KeyState::Revoked => format!("key {} is revoked: none of its signatures is accepted, whenever it was made", sig.keyid),
+                _ => format!("key {} has the status {status:?}, which this version does not know", sig.keyid),
+            };
+            out.fail(&name, FailureKind::UntrustedKey, why);
+            out.key_state(*state);
+            continue;
+        }
+        let (state, key) = match keys.keys.get(&sig.keyid) {
+            Some((a, state, k)) if a == alg => (*state, k),
+            Some((a, ..)) => {
+                out.fail(&name, FailureKind::UntrustedKey, format!("key {} is a {a} key, the signature says {alg}", sig.keyid));
                 continue;
             }
             None => {
@@ -158,7 +221,9 @@ fn verify_envelope(what: &str, env: &Envelope, expected_type: &str, keys: &Trust
             continue;
         };
         if keys::verify(*alg, &pk, &msg, &raw) {
-            out.ok(&name, format!("valid, key {}", sig.keyid));
+            let word = if state == KeyState::Retired { "retired" } else { "active" };
+            out.ok(&name, format!("valid, {word} key {}", sig.keyid));
+            out.key_state(state);
         } else {
             out.fail(&name, FailureKind::SignatureInvalid, format!("{alg} signature does not verify with key {}", sig.keyid));
         }
@@ -172,17 +237,17 @@ pub fn verify_bundle(bundle: &Bundle, artifact: &DigestSet, keys: &TrustedKeys, 
     let mut out = Checks(Vec::new());
     if bundle.media_type != BUNDLE_MEDIA_TYPE {
         out.fail("bundle.media_type", FailureKind::Malformed, format!("unsupported bundle media type {:?}", bundle.media_type));
-        return Report { verified: false, checks: out.0, statement: None };
+        return Report { verified: false, checks: out.0, skipped_keys: keys.skipped.clone(), statement: None };
     }
     if policy.required.is_empty() {
         out.fail("policy", FailureKind::SignatureMissing, "the policy requires no signature algorithm");
-        return Report { verified: false, checks: out.0, statement: None };
+        return Report { verified: false, checks: out.0, skipped_keys: keys.skipped.clone(), statement: None };
     }
 
     // 1. Signatures over the statement.
     let payload = verify_envelope("statement", &bundle.dsse_envelope, STATEMENT_TYPE, keys, policy, &mut out);
     let Some(payload) = payload else {
-        return Report { verified: false, checks: out.0, statement: None };
+        return Report { verified: false, checks: out.0, skipped_keys: keys.skipped.clone(), statement: None };
     };
 
     // 2. The statement: parseable, canonical, the expected types.
@@ -242,7 +307,7 @@ pub fn verify_bundle(bundle: &Bundle, artifact: &DigestSet, keys: &TrustedKeys, 
     verify_log(bundle, &payload, keys, policy, &mut out);
 
     let verified = out.0.iter().all(|c| c.ok);
-    Report { verified, statement: if verified { statement } else { None }, checks: out.0 }
+    Report { verified, statement: if verified { statement } else { None }, checks: out.0, skipped_keys: keys.skipped.clone() }
 }
 
 fn verify_log(bundle: &Bundle, statement_payload: &[u8], keys: &TrustedKeys, policy: &Policy, out: &mut Checks) {

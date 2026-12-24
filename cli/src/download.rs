@@ -7,7 +7,7 @@ use koval_core::error::{ErrorCode, KovalError};
 use koval_core::lang;
 use koval_core::{text, tr, word};
 use koval_core::text::one_line;
-use koval_core::verify::{self, Bundle, KeyList};
+use koval_core::verify::{self, Bundle, KeyList, Revocations};
 use koval_core::ApiClient;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -50,6 +50,9 @@ pub struct Signature {
     pub reason: Option<&'static str>,
     /// The pinned key file the signatures were checked with.
     pub keys: Option<String>,
+    /// Whether the server was asked which pinned keys it has revoked; null
+    /// when nothing was verified.
+    pub revocations: Option<Revocations>,
 }
 
 impl Signature {
@@ -82,6 +85,9 @@ impl Downloaded {
             }
             _ => tr!("  Signature not verified: the provenance bundle could not be fetched\n"),
         };
+        if let Some(r) = &self.signature.revocations {
+            out += &format!("  {}\n", crate::render::revocation_line(r, p));
+        }
         if let [first, rest @ ..] = self.programs.as_slice() {
             let first = p.bold(&one_line(&runnable(first)));
             out += &if self.here && self.signature.verified() { tr!("  Ready, run it: {command}\n", command = first) } else { tr!("  Program: {command}\n", command = first) };
@@ -241,7 +247,7 @@ fn publish(part: &Path, target: &Path, force: bool) -> Result<(), KovalError> {
 
 /// The keys the user pinned. A file that is there but cannot be used is an
 /// error, not the absence of keys.
-fn pinned_keys(path: &Path) -> Result<Option<KeyList>, KovalError> {
+pub(crate) fn pinned_keys(path: &Path) -> Result<Option<KeyList>, KovalError> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         _ => verify::read_key_list(path).map(Some),
@@ -280,7 +286,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     }
     // Asked before the transfer, while the access token is fresh.
     let pin_path = crate::default_pinned_keys();
-    let keys = pinned_keys(&pin_path)?;
+    let mut keys = pinned_keys(&pin_path)?;
     let bundle = bundle_of(&api, job);
     let (bundle, unavailable) = match bundle {
         Ok(b) => (b, false),
@@ -292,18 +298,27 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         return Err(KovalError::new(ErrorCode::SignatureMissing, m)
             .with_hint(text!("If you expect this server not to sign, accept it without a check: koval job download {job} --allow-unsigned", job)));
     }
-    let signature = match (&keys, &bundle) {
-        (Some(_), Some(_)) => Signature { state: "verified", reason: None, keys: Some(pin_path.display().to_string()) },
-        (None, Some(_)) => Signature { state: "not_verified", reason: Some("no_pinned_keys"), keys: None },
-        _ if unavailable => Signature { state: "not_verified", reason: Some("bundle_unavailable"), keys: None },
-        _ => Signature { state: "not_signed", reason: None, keys: None },
+    // The server may only take trust away from the pinned keys.
+    let revocations = match (&mut keys, &bundle) {
+        (Some(keys), Some(bundle)) => Some(verify::check_revocations(Some(server.as_str()).filter(|s| !s.is_empty()), keys, bundle)),
+        _ => None,
     };
+    let mut signature = match (&keys, &bundle) {
+        (Some(_), Some(_)) => Signature { state: "verified", reason: None, keys: Some(pin_path.display().to_string()), revocations: None },
+        (None, Some(_)) => Signature { state: "not_verified", reason: Some("no_pinned_keys"), keys: None, revocations: None },
+        _ if unavailable => Signature { state: "not_verified", reason: Some("bundle_unavailable"), keys: None, revocations: None },
+        _ => Signature { state: "not_signed", reason: None, keys: None, revocations: None },
+    };
+    signature.revocations = revocations.clone();
     // The check of the signatures: before the file gets its name.
     let check = |part: &Path| -> Result<(), KovalError> {
         let (Some(keys), Some(bundle)) = (&keys, &bundle) else { return Ok(()) };
         let from = PathBuf::from(format!("server:/build/{job}/provenance"));
         let source = verify::KeySource::Pinned(pin_path.display().to_string());
-        verify::verify_artifact_as(part, &target, &from, bundle, keys, source).map(drop).map_err(|e| {
+        verify::verify_artifact_as(part, &target, &from, bundle, keys, source).map(drop).map_err(|mut e| {
+            if let (Some(r), Some(d)) = (&revocations, e.details.as_mut()) {
+                d["revocations"] = serde_json::json!(r);
+            }
             let m = text!("{message_text}; the downloaded data was removed, nothing was written to that path", message_text = e.message_text());
             e.with_message(m)
         })

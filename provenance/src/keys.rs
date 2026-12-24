@@ -94,10 +94,16 @@ pub fn key_id(alg: Algorithm, public_key: &[u8]) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct PublicKey {
     pub keyid: String,
-    pub alg: Algorithm,
+    /// Algorithm id, kept as text so that a key of a later algorithm does not
+    /// make the list unreadable (see [`PublicKey::algorithm`]).
+    #[serde(default)]
+    pub alg: String,
     /// Standard base64 of the encoded public key (FIPS 204 / 205 format).
+    #[serde(default)]
     pub public_key: String,
-    /// `active` (signs new statements) or `retired` (verification only).
+    /// `active` (signs new statements), `retired` (signs nothing new, its
+    /// signatures stay valid) or `revoked` (its signatures are refused); see
+    /// [`KeyState`].
     #[serde(default = "active")]
     pub status: String,
     /// RFC 3339 time of creation, informational.
@@ -109,12 +115,45 @@ fn active() -> String {
     "active".to_string()
 }
 
+/// What a verifier does with a key, by the `status` of its entry. Ordered:
+/// when several entries name one key id, the greatest wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyState {
+    Active,
+    Retired,
+    /// A status this version does not know: refused, as it may forbid the key.
+    Unknown,
+    Revoked,
+}
+
+impl KeyState {
+    pub fn of(status: &str) -> Self {
+        match status {
+            "active" => KeyState::Active,
+            "retired" => KeyState::Retired,
+            "revoked" => KeyState::Revoked,
+            _ => KeyState::Unknown,
+        }
+    }
+}
+
 impl PublicKey {
+    /// The algorithm, when this version implements it.
+    pub fn algorithm(&self) -> Option<Algorithm> {
+        Algorithm::from_id(&self.alg)
+    }
+
+    pub fn state(&self) -> KeyState {
+        KeyState::of(&self.status)
+    }
+
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
         use base64::Engine as _;
+        let alg = self.algorithm().ok_or_else(|| format!("unknown algorithm {:?}", self.alg))?;
         let b = crate::b64().decode(&self.public_key).map_err(|e| format!("key {}: bad base64: {e}", self.keyid))?;
-        if b.len() != self.alg.public_key_len() {
-            return Err(format!("key {}: {} public key must be {} bytes, got {}", self.keyid, self.alg, self.alg.public_key_len(), b.len()));
+        if b.len() != alg.public_key_len() {
+            return Err(format!("key {}: {alg} public key must be {} bytes, got {}", self.keyid, alg.public_key_len(), b.len()));
         }
         Ok(b)
     }
@@ -122,7 +161,7 @@ impl PublicKey {
     /// Whether `keyid` is the id this key's bytes produce (so a key list
     /// cannot carry a key under someone else's id).
     pub fn id_matches(&self) -> bool {
-        self.bytes().map(|b| key_id(self.alg, &b) == self.keyid).unwrap_or(false)
+        self.algorithm().zip(self.bytes().ok()).is_some_and(|(a, b)| key_id(a, &b) == self.keyid)
     }
 }
 
@@ -130,6 +169,27 @@ impl PublicKey {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyList {
     pub keys: Vec<PublicKey>,
+}
+
+impl KeyList {
+    /// The state of a key id: the most restrictive of all entries that name
+    /// it, whatever else they hold. `None`: no entry names it.
+    pub fn state(&self, keyid: &str) -> Option<KeyState> {
+        self.keys.iter().filter(|k| k.keyid == keyid).map(PublicKey::state).max()
+    }
+
+    /// Takes over from `other` the statuses that forbid a key of this list:
+    /// `revoked`, and one this version does not know. It only takes trust
+    /// away: no key is added and no status is lifted, so `other` does not need
+    /// to be trusted.
+    pub fn take_revocations(&mut self, other: &KeyList) {
+        for k in &mut self.keys {
+            let theirs = other.keys.iter().filter(|o| o.keyid == k.keyid).max_by_key(|o| o.state());
+            if let Some(o) = theirs.filter(|o| o.state() >= KeyState::Unknown && o.state() > k.state()) {
+                k.status = o.status.clone();
+            }
+        }
+    }
 }
 
 /// Something that signs with one algorithm under one key id. Both slots of
@@ -206,7 +266,7 @@ impl SecretKey {
     /// The public half, ready for a key list.
     pub fn public_key(&self, status: &str, created: Option<String>) -> PublicKey {
         use base64::Engine as _;
-        PublicKey { keyid: self.keyid.clone(), alg: self.alg(), public_key: crate::b64().encode(&self.public), status: status.to_string(), created }
+        PublicKey { keyid: self.keyid.clone(), alg: self.alg().id().to_string(), public_key: crate::b64().encode(&self.public), status: status.to_string(), created }
     }
 }
 

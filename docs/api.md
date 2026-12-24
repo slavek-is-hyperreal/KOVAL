@@ -462,7 +462,7 @@ koval verify output.tar.gz --bundle output.provenance.json --keys trusted-keys.j
 
 #### `GET /keys` (public)
 
-The server's public signing keys, active and retired, without
+The server's public signing keys, with their status, without
 authentication. Verifiers pin them by key id (`koval verify --keys`).
 
 ```json
@@ -474,8 +474,10 @@ authentication. Verifiers pin them by key id (`koval verify --keys`).
 }
 ```
 
-`status` is `active` (signs new statements) or `retired` (kept so that older
-bundles still verify). An empty list means no keys were generated.
+`status` is `active` (signs new statements), `retired` (kept so that older
+bundles still verify) or `revoked` (verifiers refuse its signatures;
+[provenance.md](provenance.md#key-states)). An empty list means no keys were
+generated.
 
 #### `GET /log/checkpoint` (public)
 

@@ -164,8 +164,10 @@ signature names its algorithm and its key id:
 - Keys are created **only by an explicit admin command** on the server
   host, never at start-up:
   `server admin provenance-keys generate` (refuses when active keys exist),
-  `server admin provenance-keys rotate`, `server admin provenance-keys list`;
-  `--dir <directory>` overrides the location.
+  `server admin provenance-keys rotate`, `server admin provenance-keys list`,
+  `server admin provenance-keys revoke <keyid>...`
+  ([Revoking a key](#revoking-a-key)); `--dir <directory>` overrides the
+  location.
 - Location: `KOVAL_PROVENANCE_KEYS_DIR`, default `provenance-keys/` next to
   the database (`KOVAL_DB`), i.e. in the server's data directory, never in
   the repository. The directory is mode 0700; each secret key is its own file
@@ -176,7 +178,7 @@ signature names its algorithm and its key id:
   only key ids and the directory. Secret key types have no `Debug` or
   `Serialize` implementation and are wiped from memory on drop.
 - `keys.json` in the same directory holds the public keys with their status
-  (`active` or `retired`) and creation time. It is served at `GET /keys`
+  ([Key states](#key-states)) and creation time. It is served at `GET /keys`
   without authentication (`api.md`).
 - Rotation: `rotate` creates a new active pair and marks the old pair
   `retired`. Retired keys stay in `GET /keys` so that old bundles still
@@ -188,6 +190,71 @@ signature names its algorithm and its key id:
   is unsigned; `GET /build/{id}/provenance` then answers 404. With
   `KOVAL_PROVENANCE_REQUIRED=1` such a build fails instead. The same holds when
   signing fails for another reason.
+
+### Key states
+
+| `status` | The server | `koval verify` |
+|---|---|---|
+| `active` (also when absent) | signs with it | accepts its signatures |
+| `retired` | signs nothing new with it | accepts its signatures and shows `retired` |
+| `revoked` | does not sign with it | refuses every signature of it |
+| anything else | does not sign with it | refuses every signature of it (it may be a later way of forbidding a key) |
+
+- **Both slots are needed.** A bundle must carry a valid ML-DSA-87 **and** a
+  valid SLH-DSA signature, each by a key that is not refused. Revoking one of
+  the two keys is therefore enough to refuse everything that pair signed; the
+  other key does not save it.
+- **Revoked means all signatures, also old ones.** The time in a statement is
+  written by whoever holds the key, and so is the log checkpoint that could
+  otherwise show that a statement is older than the theft: it is signed by the
+  same two keys, and there are no witnesses or consistency proofs yet. So
+  genuine programs built before the theft are refused too. Build them again.
+- When several entries of a list name one key id, the most restrictive status
+  wins. An entry with only `keyid` and `"status": "revoked"` revokes the key.
+- A key of an algorithm this version does not know, or whose id does not match
+  its bytes, is skipped, and a key with an unknown status is refused; all are
+  named in the result (`skipped_keys`). The rest of the list is used. A signature that needs such a key fails.
+
+Contract for later versions, so that installed verifiers keep working: a key
+list may gain members, but `keyid`, `alg`, `publicKey` and `status` stay
+strings, and a key that must no longer be used always gets
+`"status": "revoked"`, whatever else a later format says about it.
+
+### Revoking a key
+
+On the server host, when a secret key may have been copied:
+
+1. If the host itself was broken into, stored build results cannot be trusted
+   either, and a cache hit would get a fresh signature. Empty the build cache
+   first, with the server stopped: `DELETE FROM build_cache;` in the server
+   database (there is no command for this yet).
+2. `server admin provenance-keys list`, then
+   `server admin provenance-keys revoke <keyid>...`. A thief who read the key
+   directory has every key in it, the retired ones too: revoke all of them.
+   An unknown id changes nothing.
+3. `server admin provenance-keys rotate` makes a new pair. Until then builds
+   are unsigned, or fail with `KOVAL_PROVENANCE_REQUIRED=1`.
+4. Give the users the new `GET /keys` document over a channel they trust, and
+   say that older downloads must be built again.
+
+How a verifier with a **pinned** key file learns of it:
+
+- **A new key file always works.** It replaces the saved one, or the user sets
+  `"status": "revoked"` on the entry.
+- **The check when online.** With pinned keys and a configured server,
+  `koval verify` also reads the server's `GET /keys` and marks the pinned keys
+  that the server revokes, or lists with a status this version does not know.
+  The answer can only take trust away: it
+  never adds a key and never lifts a revocation. `koval job download` and
+  `koval build --output` do the same before the file gets its name, and
+  `--fetch-keys` keeps the revocations of `trusted-keys.json`. The output says whether the
+  check happened (`revocations`); without a server, without a usable answer, or when
+  the server's list does not name the keys that signed, it says
+  `NOT CHECKED` and verification goes on with the file alone.
+- **What this does not promise.** Whoever controls the server can hide a
+  revocation; the check helps once the operator has the server back. What was
+  seen online is not remembered: update the key file. Offline verification
+  knows only what the file says.
 
 ### Bundle
 
@@ -241,7 +308,8 @@ or statement signature that cannot be used ends the run early:
 
 1. `statement.signature.ML-DSA-87` and `statement.signature.SLH-DSA-SHA2-256s`:
    exactly one signature of each algorithm, by a trusted key of that
-   algorithm, valid over the PAE.
+   algorithm that is active or retired ([Key states](#key-states)), valid over
+   the PAE.
 2. `statement.format`: an in-toto v1 statement with an SLSA v1 predicate, in
    canonical form.
 3. `statement.signers`: the envelope's signatures are exactly the signed
@@ -254,16 +322,20 @@ or statement signature that cannot be used ends the run early:
 
 Keys are **pinned** (`--keys`, or `trusted-keys.json` next to the CLI config
 file) or **fetched** (`--fetch-keys`, `GET /keys` of the configured server,
-trusted for that run only); the output says which. A key list entry whose id
-does not match its bytes is ignored. Failures exit with code 20 and a stable
+trusted for that run only); the output says which, and each signature check
+shows the state of its key (`key_state` in `--json`). With pinned keys the
+server is asked for revocations ([Revoking a key](#revoking-a-key)). A key
+list entry that cannot be used is skipped and named. Failures exit with code 20 and a stable
 code: `KV-V0002` signature missing, `KV-V0003` signature invalid, `KV-V0004`
-digest mismatch, `KV-V0005` untrusted or mismatched key id, `KV-V0006` log
+digest mismatch, `KV-V0005` untrusted, revoked or mismatched key id, `KV-V0006` log
 proof invalid, `KV-V0007` malformed bundle; `KV-V0008` (exit 2) when there are
 no keys to verify with. With `--json` the error document carries all checks
 in `details`.
 
 `koval job download` and `koval build --output` run the same checks with the
-pinned keys before the file gets its name, and remove a file that fails them.
+pinned keys before the file gets its name, and remove a file that fails them,
+also one signed with a key that the server or the key file revokes. They ask
+for revocations as `verify` does and say `NOT CHECKED` when that fails.
 Without pinned keys they say that the signature was not verified; they do not
 fetch keys. See "Downloading a result" in `cli.md`.
 
@@ -342,8 +414,10 @@ are expected to be faster. A cache hit is signed too, so it also costs about
 - The hardware-profile digest is taken over the server's own JSON form of the
   normalised profile (it contains floating-point numbers), not over canonical
   JSON, so a third party cannot recompute it from the profile alone.
-- **Revocation**: there is no `revoked` key state; after a key compromise,
-  remove the key from every pinned key file.
+- **A revocation signed by a key kept offline**, so that it can be handed on
+  by anyone and cannot be hidden by the server, and remembering on the client
+  what was seen online. Signing it with the other slot would not help: both
+  secret keys lie in the same directory.
 - **LMS on an HSM** for a CNSA 2.0 strict deployment; FIPS 140-3 validated
   module; hardware-protected keys.
 - Input trust levels and the effective flags as
