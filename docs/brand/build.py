@@ -246,13 +246,71 @@ def page(lang):
 
     text = re.sub(r"\{\{([^}]+)\}\}", fill, text)
     write("koval-brand.%s.html" % lang, text)
-    # the same page on the site, without the open decisions; it carries its own styles (see site/_headers)
-    text, cut = re.subn(r'<h2 id="open">.*(?=</main>)', "", text, flags=re.S)
-    text, link = re.subn(r'<li><a href="#open">[^<]*</a>', "", text)
-    text, swap = re.subn(r'href="koval-brand\.%s\.html"' % other, 'href="%s"' % label(lang, "/pl/brand/", "/brand/"), text)
-    if (cut, link, swap) != (1, 1, 1):
-        problems.append("site page %s: the book changed its shape" % lang)
-    write(os.path.join(ROOT, "site", *label(lang, ("brand",), ("pl", "brand")), "index.html"), text)
+    site_page(lang, text)
+
+
+# Loaded after the site's own style: what the brand book needs beside it. The site is dark only.
+SITE_CSS = """.only-dark { display: inline; } .only-light { display: none; }
+h2::before, h3::before { content: none; }
+.projects a, header nav a { display: inline; padding: 0; }
+p, ul, ol { margin: 1em 0; }
+.say p, .say b { margin-top: 0; }
+.say p { margin: 0; }
+.toc ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 1.5rem 0 0; list-style: none; border-block: 1px solid var(--line); }
+.toc a { display: block; margin: 0; padding: .35rem 0; color: var(--link); }
+.brand svg { display: block; width: 158px; height: 44px; }
+.demo, .tile { min-width: 0; }
+"""
+
+
+def site_page(lang, book):
+    """The brand book as an ordinary page of the site: its header, menu, colours and footer, taken from the roadmap page,
+    without the open decisions. One file: the styles and marks are inside (site/_headers allows that here)."""
+    here, there = label(lang, ("/brand/", "/pl/brand/"), ("/pl/brand/", "/brand/"))
+    frame = read(ROOT, "site", *label(lang, (), ("pl",)), "roadmap", "index.html")
+    style = (":root { color-scheme: dark; %s }\n" % " ".join((FIXED + variables("dark", "")).split("\n"))
+             + FORCED + read("src", "book.css") + read(ROOT, "site", "style.css") + SITE_CSS)
+    name = label(lang, "Brand book", "Księga znaku")
+    lead = label(lang, "How KOVAL and SWARog look and speak: the marks, colours, type, and what not to do with them.",
+                 "Jak wyglądają i jak mówią KOVAL i SWARog: logo, kolory, pismo i to, czego z nimi nie robić.")
+    about = re.search(r'<p class="lead">.*?</p>\n<p>(.*?)</p>', book, re.S)
+    toc = re.search(r'<nav aria-label="([^"]*)">(<ol>.*?</ol>)</nav>', book, re.S)
+    main = re.search(r"<main>(.*?)<h2 id=\"open\">", book, re.S)
+    menu = re.search(r"<body>\n(.*?<main>)", frame, re.S)
+    foot = re.search(r"</main>.*", frame, re.S)
+    if not (about and toc and main and menu and foot):
+        problems.append("site page %s: the book or the roadmap page changed its shape" % lang)
+        return
+    logo = re.sub(r' (width|height)="[^"]*"', "", read("logo", "koval-dark.svg").strip(), count=2)
+    top, swaps = re.subn(r'<img src="/logo/koval-dark.svg"[^>]*>', lambda _: logo, menu.group(1))
+    top = top.replace(' aria-current="page"', "").replace('href="%s"' % label(lang, "/pl/roadmap/", "/roadmap/"), 'href="%s"' % there)
+    # The link to the other language is the second one to a roadmap; the menu entry of this language stays.
+    if swaps != 1 or there not in top:
+        problems.append("site page %s: the menu of the roadmap page changed its shape" % lang)
+    items = re.sub(r'<li><a href="#open">[^<]*</a>', "", toc.group(2))
+    head = """<!doctype html>
+<html lang="%s">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s - KOVAL</title>
+<meta name="description" content="%s">
+<link rel="canonical" href="https://koval.slavekm.pl%s">
+<link rel="alternate" hreflang="%s" href="https://koval.slavekm.pl%s">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+%s</style>
+</head>
+<body>
+""" % (lang, name, label(lang, "The marks, colours, type and tone of voice of KOVAL and SWARog.", "Znaki, kolory, pismo i sposób mówienia KOVALa i SWARoga."),
+       here, label(lang, "pl", "en"), there, style)
+    write(os.path.join(ROOT, "site", *here.strip("/").split("/"), "index.html"),
+          head + top + '\n\n<h1>%s</h1>\n<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
+              name, lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
 
 
 if os.path.exists(os.path.join(HERE, "src", "book.en.html")):
