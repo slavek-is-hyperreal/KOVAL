@@ -443,8 +443,8 @@ struct Server {
 fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duration, rate: usize) -> Server {
     let conn = db::init_db(":memory:").unwrap();
     let ts = crate::clock::now_stored();
-    let token = db::insert_token(&conn, &crate::auth::hash_token("alice").unwrap(), "Alice", &ts).unwrap();
-    db::insert_token(&conn, &crate::auth::hash_token("bob").unwrap(), "Bob", &ts).unwrap();
+    let token = crate::auth::store_token(&conn, "alice", "Alice", &ts, false).unwrap();
+    crate::auth::store_token(&conn, "bob", "Bob", &ts, false).unwrap();
     let plans = root.join("plans");
     std::fs::create_dir_all(&plans).unwrap();
     let (queue, _rx) = crate::queue::JobQueue::new(5);

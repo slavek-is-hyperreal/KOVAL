@@ -411,8 +411,7 @@ mod tests {
         let conn = db::init_db(":memory:").unwrap();
         
         // Setup a test token
-        let token_hash = auth::hash_token("test_bearer").unwrap();
-        db::insert_token(&conn, &token_hash, "Test Client", &crate::clock::now_stored()).unwrap();
+        auth::store_token(&conn, "test_bearer", "Test Client", &crate::clock::now_stored(), false).unwrap();
 
         let shared_conn = Arc::new(Mutex::new(conn));
         let (queue, rx) = JobQueue::new(5);

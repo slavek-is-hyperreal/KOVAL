@@ -125,7 +125,7 @@ mod tests {
     }
 
     fn settings(mode: AuthMode) -> AuthSettings {
-        AuthSettings { mode, oidc: None }
+        AuthSettings { mode, oidc: None, signin: Default::default() }
     }
 
     #[test]
