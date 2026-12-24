@@ -1,6 +1,6 @@
 //! The cache key of real jobs, and (below) `POST /plan` against them.
 
-use crate::cache::{compute_cache_key, normalize_hardware, CacheKeyInput};
+use crate::cache::{cache_key_for, normalize_hardware, CacheKeyInput};
 use crate::queue::Job;
 use crate::{db, swarog};
 use rusqlite::Connection;
@@ -57,7 +57,7 @@ fn remote(root: &Path, files: &[(&str, &str)]) -> (String, String) {
 /// Sandbox configuration with stand-in images: enough for everything that
 /// happens before a VM starts (the image identity is their digests).
 fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
-    for (name, content) in [("kernel", "kernel"), ("rootfs", "rust image"), ("rootfs-c", "c image")] {
+    for (name, content) in [("kernel", "kernel"), ("rootfs", "rust image"), ("rootfs-c", "c image"), ("koval-jail", "jail helper")] {
         std::fs::write(root.join(name), content).unwrap();
     }
     let root = root.to_path_buf();
@@ -68,6 +68,7 @@ fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
             "KOVAL_FC_ROOTFS" => p("rootfs"),
             "KOVAL_FC_ROOTFS_C" => p("rootfs-c"),
             "KOVAL_FC_JOBS_DIR" => p("jobs"),
+            "KOVAL_JAIL_HELPER" => p("koval-jail"),
             _ => None,
         }
     })
@@ -85,6 +86,19 @@ fn sha(s: &str) -> String {
 
 fn image_id(rootfs: &str) -> String {
     format!("firecracker-vm kernel={} rootfs={}", sha("kernel"), sha(rootfs))
+}
+
+/// Who builds, hand-written: the server and the files outside it that take
+/// part in the build (`buildid::identity`).
+fn builder(backend: &str, in_vm: bool) -> String {
+    let mut id = "server=test-server".to_string();
+    if in_vm {
+        id.push_str(&format!(" jail={} conf=none", sha("jail helper")));
+        if backend == "rust" {
+            id.push_str(" cargo=test-cargo");
+        }
+    }
+    id
 }
 
 const HW_FLAGS: &[&str] = &["sse", "sse2", "lm", "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "avx"];
@@ -162,7 +176,7 @@ fn rust_key_for(url: &str, commit: &str, tool_versions: &str, in_vm: bool, packa
     let rustflags = format!("-C {TARGET_FEATURE} -C opt-level=3");
     let policy = swarog::parse_policy_or("", swarog::default_enable(false)).unwrap();
     let swarog = if in_vm { swarog::plan(policy, &hardware(), None, &Default::default(), None).cache_string() } else { String::new() };
-    compute_cache_key(&CacheKeyInput {
+    cache_key_for(&builder("rust", in_vm), &CacheKeyInput {
         backend: "rust",
         tool_versions,
         job_type: "standard",
@@ -233,7 +247,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
     let rules = format!("{};guest={}", c.cache_string(), crate::sandbox::guest_c_script_sha256());
     let policy = swarog::parse_policy_or("", swarog::default_enable(true)).unwrap();
     let plan = swarog::plan(policy, &hardware(), None, &Default::default(), None).cache_string();
-    let key = compute_cache_key(&CacheKeyInput {
+    let key = cache_key_for(&builder("c", true), &CacheKeyInput {
         backend: "c",
         tool_versions: &image_id("c image"),
         job_type: "standard",
@@ -440,6 +454,19 @@ async fn assert_key_is_the_jobs(root: &Path, s: &Server, sandbox: crate::sandbox
     assert_eq!((again.cache.status.as_str(), again.cache.key.as_deref()), ("hit", Some(key.as_str())));
     assert_eq!(left_behind(s), 0);
     plan
+}
+
+/// The jail helper is not part of the executable and starts the VM with its own
+/// copy of the boot arguments: another helper, another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_jail_helper_changes_the_key() {
+    let d = Dir::new();
+    let (url, _) = rust_remote(&d.0);
+    let s = vm_server(&d.0);
+    let before = plan_of(&s, &request(&url)).await.cache.key.expect("a key");
+    assert_eq!(plan_of(&s, &request(&url)).await.cache.key.as_deref(), Some(before.as_str()), "nothing changed");
+    std::fs::write(d.0.join("koval-jail"), "the helper after an update").unwrap();
+    assert_ne!(plan_of(&s, &request(&url)).await.cache.key.as_deref(), Some(before.as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

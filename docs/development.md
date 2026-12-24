@@ -83,7 +83,9 @@ Server settings:
 In sandbox modes, dependencies are vendored first (`cargo vendor` in a
 `bwrap` sandbox; `Cargo.lock` required; crates.io only). The build then runs
 `--offline --locked` inside the VM. The cache key uses the SHA-256 of the
-guest kernel and root filesystem as the toolchain identity.
+guest kernel and root filesystem as the toolchain identity, and the SHA-256 of
+the running server, so an update starts an empty cache (see
+[architecture.md](architecture.md#cache-key-and-optimization-mapping)).
 
 Build commands start with a cleared environment. Only `PATH`, `HOME`,
 `USER`, `LANG`, `LC_ALL`, `TMPDIR`, the cargo/rustup variables, the TLS CA

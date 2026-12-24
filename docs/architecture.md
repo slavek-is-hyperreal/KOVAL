@@ -168,7 +168,23 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, the project URL, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test, the SWARog Ext link rules, for C/C++ the hash of the guest build script, and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over every input of a build. It is computed in the worker after the source is resolved, and `POST /plan` computes the same one. Instrumented PGO builds are never cached.
+
+| Input of a build | Where it is in the key |
+|---|---|
+| the source: project URL, resolved commit (never a branch name), submodules (path, URL, commit) | its own fields; dependencies of a Rust project are fixed by the committed `Cargo.lock` |
+| what was asked: job type, target, `binary`, `package`, the normalised profile | its own fields |
+| `koval.toml` rules and default hardware rules: flags, features, environment | the effective values |
+| CMake, `configure` and `make` arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
+| PGO profile | the hash of the merged profile |
+| guest kernel and root filesystem (compilers, SWARog plugin); without a VM the versions of `rustc` and `cargo` | the toolchain field |
+| everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`server/src/buildid.rs`) |
+| the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
+| the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
+
+**Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
+
+**After an update of the server the cache starts from zero:** a program stored by another server build is never served to a new request, so the first build of each project is slower again. A restart of the same executable keeps the cache; a rebuild of the same source can give another executable and so another cache. Nothing is deleted: old entries and archives stay on disk, and their jobs' files can still be downloaded. Going back to exactly the old executable makes its entries match again.
 
 ---
 

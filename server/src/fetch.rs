@@ -189,7 +189,7 @@ static SYSROOT: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 /// Resolved once, on the host, from a neutral cwd, so that a checkout's
 /// `rust-toolchain.toml` cannot influence the rustup proxy.
-fn host_sysroot() -> Result<PathBuf, String> {
+pub(crate) fn host_sysroot() -> Result<PathBuf, String> {
     SYSROOT
         .get_or_init(|| {
             // Production: a pinned toolchain directory (the service user has no rustup).

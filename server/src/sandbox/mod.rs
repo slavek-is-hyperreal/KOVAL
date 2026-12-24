@@ -149,40 +149,40 @@ impl Config {
     }
 }
 
-/// Identifies the guest toolchain for the cache key: SHA-256 of the kernel
-/// and of the root filesystem (which contains the language toolchain).
-/// Hashes are cached per (path, size, mtime), so large images are read once.
-pub fn image_identity(cfg: &Config) -> Result<String, String> {
+/// SHA-256 of a file, cached per (path, size, mtime), so large files are read once.
+pub(crate) fn cached_sha256(p: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     use std::sync::{Mutex, OnceLock};
     type Key = (PathBuf, u64, std::time::SystemTime);
     static CACHE: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", p.display(), e))?;
+    let key = (p.to_path_buf(), m.len(), m.modified().map_err(|e| e.to_string())?);
+    if let Some(d) = cache.lock().unwrap().get(&key).cloned() {
+        return Ok(d);
+    }
+    let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    let d = format!("{:x}", h.finalize());
+    cache.lock().unwrap().insert(key, d.clone());
+    Ok(d)
+}
+
+/// Identifies the guest toolchain for the cache key: SHA-256 of the kernel
+/// and of the root filesystem (which contains the language toolchain).
+pub fn image_identity(cfg: &Config) -> Result<String, String> {
     let mut parts = Vec::new();
     for (label, p) in [("kernel", &cfg.kernel), ("rootfs", &cfg.rootfs)] {
-        let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", p.display(), e))?;
-        let key = (p.clone(), m.len(), m.modified().map_err(|e| e.to_string())?);
-        let cached = cache.lock().unwrap().get(&key).cloned();
-        let digest = match cached {
-            Some(d) => d,
-            None => {
-                let mut f = std::fs::File::open(p).map_err(|e| format!("{}: {}", p.display(), e))?;
-                let mut h = Sha256::new();
-                let mut buf = vec![0u8; 1 << 20];
-                loop {
-                    let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-                    if n == 0 {
-                        break;
-                    }
-                    h.update(&buf[..n]);
-                }
-                let d = format!("{:x}", h.finalize());
-                cache.lock().unwrap().insert(key, d.clone());
-                d
-            }
-        };
-        parts.push(format!("{}={}", label, digest));
+        parts.push(format!("{}={}", label, cached_sha256(p)?));
     }
     Ok(format!("firecracker-vm {}", parts.join(" ")))
 }

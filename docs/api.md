@@ -49,8 +49,9 @@ The API enforces a sliding-window rate limit per token (default 20 requests per 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
-- **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
+- **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the identity of the running server, the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Sharing**: the cache is shared by all users of an instance.
+- **After an update of the server** the cache starts from zero: the first build of each project is slower again, and `plan` answers `miss` until then. A restart without an update keeps the cache. See [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
 - **Cache Fallback**: if the cached archive is missing on disk, the job is built normally and its artifact replaces the cache entry.

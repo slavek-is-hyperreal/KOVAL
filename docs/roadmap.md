@@ -774,7 +774,7 @@ Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a p
 Order (owner, 2026-12-22):
 
 - **P1, step 1 of [one API and equal plugins](#one-api-and-equal-plugins), before `v0.1.0` (planned on 2026-12-22 for the time right after the compatibility pack, not started then):** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
-  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and the same cache keys as before.
+  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and, for one fixed server identity, the same cache keys as before.
 - **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
 - **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
   equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch

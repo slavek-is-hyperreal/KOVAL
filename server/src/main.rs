@@ -10,6 +10,7 @@ koval_lang::languages!("pl");
 
 pub mod auth;
 pub mod backend;
+pub mod buildid;
 pub mod db;
 pub mod forge;
 pub mod hwdefaults;
@@ -188,6 +189,13 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(8080);
+
+    // The cache key names the running executable: read it before anything can
+    // replace it, and do not serve a cache without it.
+    if let Err(e) = buildid::server() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
 
     // 2. Initialize Persistent Database
     let conn = db::init_db(&db_path).expect("Failed to initialize database");

@@ -338,6 +338,7 @@ pub fn plan(
         None
     };
     let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+    let builder = crate::buildid::identity(&vm_cfg, in_vm, is_c).map_err(Server)?;
     let cache_key = tool_versions.as_ref().map(|tool_versions| {
         let input = crate::cache::CacheKeyInput {
             backend: backend.id(),
@@ -360,7 +361,7 @@ pub fn plan(
             swarog_ext: ext_link_cache.as_str(),
             options: options_cache.as_str(),
         };
-        crate::cache::compute_cache_key(&input)
+        crate::cache::cache_key_for(&builder, &input)
     });
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
 
