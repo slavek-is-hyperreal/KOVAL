@@ -636,3 +636,39 @@ fn the_language_changes_the_text_for_people_only() {
     }
     assert!(out(&koval(&["--help"], &[("KOVAL_LANG", "xx")])).contains("Usage:"));
 }
+
+#[test]
+fn a_damaged_config_file_stops_the_command_and_stays_as_it_is() {
+    for (name, content) in [("cut", "{\"token\":\"SECRET\""), ("text", "\"SECRET\""), ("number", "{\"token\":123456789}"), ("empty", "")] {
+        let cfg = temp_config(&format!("damaged-{name}"), Some(content));
+        for args in [&["config", "set-server", "http://127.0.0.1:1", "--json"][..], &["config", "set-server", "http://127.0.0.1:1"], &["config", "show", "--json"]] {
+            let o = koval(args, &[("KOVAL_CONFIG", cfg.as_str())]);
+            let shown = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(std::fs::read_to_string(&cfg).unwrap(), content, "{name}: the file changed");
+            assert_eq!(o.status.code(), Some(2), "{name}: {shown}");
+            assert!(shown.contains("KV-U0005") && shown.contains(&cfg), "{name}: {shown}");
+            assert!(!shown.contains("SECRET") && !shown.contains("123456789"), "{name}: {shown}");
+        }
+        for args in [&["explain", "KV-U0005", "--json"][..], &["version"], &["schema", "--json"]] {
+            let o = koval(args, &[("KOVAL_CONFIG", cfg.as_str())]);
+            assert_eq!(o.status.code(), Some(0), "{name}: {args:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), content, "{name}: the file changed");
+    }
+}
+
+/// The umask is that of one child process, not of the test runner.
+#[cfg(unix)]
+#[test]
+fn a_new_config_file_is_owner_only_under_umask_022() {
+    use std::os::unix::fs::PermissionsExt;
+    let cfg = temp_config("umask", None);
+    let status = Command::new("sh")
+        .args(["-c", "umask 022; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_koval"), "config", "set-token", "t", "--json"])
+        .env("KOVAL_CONFIG", &cfg)
+        .env_remove("KOVAL_OIDC_SESSION")
+        .output()
+        .expect("run sh");
+    assert!(status.status.success());
+    assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o600);
+}

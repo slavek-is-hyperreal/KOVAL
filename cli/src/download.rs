@@ -269,7 +269,7 @@ fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
 pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
     crate::check_job_id(job)?;
     let api = connect()?;
-    let server = koval_core::config::Config::load().effective_server_url().unwrap_or_default();
+    let server = koval_core::config::Config::load()?.effective_server_url().unwrap_or_default();
     let status_sha = require_done(&api, job)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(|e| local("make the directory", &dir, e))?;

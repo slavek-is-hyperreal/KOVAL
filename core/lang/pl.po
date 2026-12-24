@@ -53,16 +53,28 @@ msgid "download: the server did not answer within 120 s"
 msgstr "pobieranie: serwer nie odpowiedział przez 120 s"
 
 #: core/src/config.rs
+msgid "cannot read the configuration file {path}: {io}"
+msgstr "nie udało się odczytać pliku ustawień {path}: {io}"
+
+#: core/src/config.rs
+msgid "the configuration file {path} is not valid (line {line}, column {column}); it was left as it is"
+msgstr "plik ustawień {path} jest uszkodzony (wiersz {line}, kolumna {column}); nic w nim nie zmieniono"
+
+#: core/src/config.rs
+msgid "Repair the JSON in {path}, or move the file away and set the values again: koval config set-server <url>, then koval login or koval config set-token <token>."
+msgstr "Popraw JSON w {path} albo przenieś ten plik gdzie indziej i ustaw wartości od nowa: koval config set-server <adres>, potem koval login albo koval config set-token <token>."
+
+#: core/src/config.rs
+msgid "failed to write config file: {io}"
+msgstr "nie udało się zapisać ustawień: {io}"
+
+#: core/src/config.rs
 msgid "failed to create config directory: {io}"
 msgstr "nie udało się utworzyć katalogu ustawień: {io}"
 
 #: core/src/config.rs
 msgid "failed to serialize config: {e}"
 msgstr "nie udało się przygotować ustawień do zapisu: {e}"
-
-#: core/src/config.rs
-msgid "failed to write config file: {io}"
-msgstr "nie udało się zapisać ustawień: {io}"
 
 #: core/src/error.rs
 msgid "Invalid flags or arguments."
