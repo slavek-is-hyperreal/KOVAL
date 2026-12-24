@@ -171,6 +171,9 @@ pub async fn upload_profiles_handler(
 
     {
         let conn = state.conn.lock().unwrap();
+        if let Err(r) = crate::routes::still_active(&conn, opt_job.token_id) {
+            return r;
+        }
         if let Err(e) = db::insert_job(
             &conn,
             &opt_job.id,

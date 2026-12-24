@@ -73,6 +73,7 @@ struct Row {
     cmake_args: Option<String>,
     options: Option<String>,
     request: Option<String>,
+    error_msg: Option<String>,
 }
 
 impl Row {
@@ -108,7 +109,7 @@ impl Row {
 fn unfinished(conn: &Connection) -> Result<Vec<Row>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, token_id, project, git_ref, hardware_json, status, job_type, pgo_source_job_id,
-                cmake_args_json, options_json, request_json
+                cmake_args_json, options_json, request_json, error_msg
          FROM jobs WHERE status IN ('queued', 'building') ORDER BY queued_at, rowid",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -124,6 +125,7 @@ fn unfinished(conn: &Connection) -> Result<Vec<Row>, rusqlite::Error> {
             cmake_args: r.get(8)?,
             options: r.get(9)?,
             request: r.get(10)?,
+            error_msg: r.get(11)?,
         })
     })?;
     rows.collect()
@@ -137,8 +139,15 @@ pub fn recover(conn: &Connection) -> Result<Recovery, rusqlite::Error> {
     let mut out = Recovery::default();
     for row in unfinished(conn)? {
         let active = db::principal_is_active(conn, row.token_id, now)?;
+        let mut status = "failed";
         let reason = if row.status == "building" {
-            INTERRUPTED
+            if row.error_msg.as_deref() == Some(crate::worker::OWNER_REVOKED_MSG) {
+                // A revocation was stopping it: it stays stopped.
+                status = "cancelled";
+                crate::worker::OWNER_REVOKED_MSG
+            } else {
+                INTERRUPTED
+            }
         } else if !active {
             OWNER_INACTIVE
         } else {
@@ -151,8 +160,8 @@ pub fn recover(conn: &Connection) -> Result<Recovery, rusqlite::Error> {
             }
         };
         let changed = conn.execute(
-            "UPDATE jobs SET status = 'failed', finished_at = ?3, error_msg = ?4 WHERE id = ?1 AND status = ?2",
-            params![row.id, row.status, finished_at, reason],
+            "UPDATE jobs SET status = ?5, finished_at = ?3, error_msg = ?4 WHERE id = ?1 AND status = ?2",
+            params![row.id, row.status, finished_at, reason, status],
         )?;
         if changed != 1 {
             continue;

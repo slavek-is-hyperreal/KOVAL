@@ -532,11 +532,31 @@ pub fn token_exists(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error>
     conn.query_row("SELECT 1 FROM tokens WHERE id = ?1", params![id], |_| Ok(())).optional().map(|v| v.is_some())
 }
 
-pub fn revoke_token(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+/// Revokes a principal in one step with its work: its waiting jobs end
+/// `cancelled` and its webhooks are deactivated. Returns the ids of its
+/// running jobs, which the caller asks to stop.
+pub fn revoke_token(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("UPDATE tokens SET is_active = 0 WHERE id = ?1", params![id])?;
+    end_work_of(&tx, id)?;
+    // The reason is stored now, so that it is known also after a restart.
+    tx.execute("UPDATE jobs SET error_msg = ?2 WHERE token_id = ?1 AND status = 'building'", params![id, crate::worker::OWNER_REVOKED_MSG])?;
+    let running = {
+        let mut stmt = tx.prepare("SELECT id FROM jobs WHERE token_id = ?1 AND status = 'building'")?;
+        let ids = stmt.query_map(params![id], |r| r.get(0))?;
+        ids.collect::<Result<Vec<String>, _>>()?
+    };
+    tx.commit()?;
+    Ok(running)
+}
+
+/// Ends the waiting jobs and deactivates the webhooks of one principal.
+fn end_work_of(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "UPDATE tokens SET is_active = 0 WHERE id = ?1",
-        params![id],
+        "UPDATE jobs SET status = 'cancelled', finished_at = ?2, error_msg = ?3 WHERE token_id = ?1 AND status = 'queued'",
+        params![id, crate::clock::now_stored(), crate::worker::OWNER_REVOKED_MSG],
     )?;
+    conn.execute("UPDATE webhooks SET is_active = 0 WHERE token_id = ?1", params![id])?;
     Ok(())
 }
 
@@ -1032,6 +1052,10 @@ pub fn get_webhooks_delivery_info(
     conn: &Connection,
     token_id: i64,
 ) -> Result<Vec<(String, String)>, rusqlite::Error> {
+    // Nothing is sent for a principal that is revoked or has expired.
+    if !principal_is_active(conn, token_id, crate::clock::now())? {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn.prepare(
         "SELECT url, secret FROM webhooks WHERE token_id = ?1 AND is_active = 1"
     )?;
@@ -1094,7 +1118,8 @@ pub enum RestoreOutcome {
     NotFound,
 }
 
-/// Re-activates a blocked Keycloak principal row and records who did it.
+/// Re-activates a blocked Keycloak principal row and records who did it. It
+/// starts with no waiting jobs and no webhooks.
 pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
     let row: Option<(Option<String>, i64)> = conn
         .query_row("SELECT subject, is_active FROM tokens WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1104,10 +1129,13 @@ pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Resu
         Some((None, _)) => Ok(RestoreOutcome::NotAPrincipal),
         Some((Some(_), 1)) => Ok(RestoreOutcome::AlreadyActive),
         Some((Some(_), _)) => {
-            conn.execute(
+            let tx = conn.unchecked_transaction()?;
+            end_work_of(&tx, id)?;
+            tx.execute(
                 "UPDATE tokens SET is_active = 1, restored_by = ?1, restored_at = ?2 WHERE id = ?3 AND subject IS NOT NULL",
                 params![by, at, id],
             )?;
+            tx.commit()?;
             Ok(RestoreOutcome::Restored)
         }
     }

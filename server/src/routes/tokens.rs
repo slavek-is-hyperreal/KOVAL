@@ -99,10 +99,28 @@ pub async fn delete_token_handler(
         Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "no such token"),
         Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
-    match db::revoke_token(&conn, id) {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+    // The lock is held until the running jobs are told to stop, so that no
+    // job starts or ends in between.
+    let running = match db::revoke_token(&conn, id) {
+        Ok(running) => running,
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+    };
+    for job in running {
+        match crate::live::get(&job) {
+            // A job that is already signing its result finishes, as with a
+            // cancel request.
+            Some(live) => {
+                live.request_cancel_because(crate::worker::OWNER_REVOKED_MSG);
+            }
+            // No worker runs it: only the record to close.
+            None => {
+                if let Err(e) = db::finish_job(&conn, &job, "cancelled", &crate::clock::now_stored(), Some(crate::worker::OWNER_REVOKED_MSG)) {
+                    return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
+                }
+            }
+        }
     }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /tokens/:id/restore`: unblocks a Keycloak principal that an
