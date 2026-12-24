@@ -535,7 +535,7 @@ server_settings() {
     if [ "$KEYCLOAK" = yes ]; then SETTINGS+=("KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"); else SETTINGS+=("KOVAL_AUTH_MODE=legacy"); fi
     [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
     [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
-    # always written, empty without a C/C++ image: a missing key gets the template's file name from install-service.sh
+    # always written, empty without a C/C++ image, so that a file name taken from the template does not stay
     SETTINGS+=("KOVAL_FC_ROOTFS_C=${ROOTFS_C:+$IMAGES/$(basename "$ROOTFS_C")}")
 }
 s_settings() { server_settings; root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${SETTINGS[@]}"; }

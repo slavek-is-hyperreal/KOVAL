@@ -501,8 +501,9 @@ s, rc, out = images_later(PLACEHOLDER)
 check("... and the line an earlier installer left there is emptied", rc == 0 and
       settings(s).get("KOVAL_FC_ROOTFS_C") == "" and no_missing_file(s), (settings(s), out))
 s, rc, out = images_later("/mnt/away/mine.squashfs")
-check("... but a name the person wrote stays", rc == 0 and
-      settings(s).get("KOVAL_FC_ROOTFS_C") == "/mnt/away/mine.squashfs", (settings(s), out))
+check("... but a name the person wrote stays, and the missing file is said", rc == 0 and
+      settings(s).get("KOVAL_FC_ROOTFS_C") == "/mnt/away/mine.squashfs" and
+      re.search("WARNING.*KOVAL_FC_ROOTFS_C.*/mnt/away/mine.squashfs", out), (settings(s), out))
 
 
 def by_hand(s, lang="C.UTF-8"):

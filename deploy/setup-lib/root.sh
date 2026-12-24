@@ -46,6 +46,13 @@ env-set)
             sed -i "s|^${key}=.*|${kv}|" "$f"; echo "server.env: set $key"
         else
             echo "server.env: $key is already set, left as it is"
+            v=$(sed -n "s/^${key}=//p" "$f" | tail -n 1)
+            if [ -z "${kv#*=}" ] && [ -n "$v" ] && [ ! -f "$R$v" ]; then   # install-service.sh, which warns, may not run
+                case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+                    pl*|PL*) echo "UWAGA: server.env: $key wskazuje na plik, którego nie ma: $v. Serwer odrzuca każde zadanie, dopóki tego nie poprawisz." ;;
+                    *) echo "WARNING: server.env: $key names no file: $v. The server refuses every job until this is repaired." ;;
+                esac >&2
+            fi
         fi
     done
     ;;
