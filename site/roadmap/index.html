@@ -75,6 +75,7 @@
 <h2>Panel and command line</h2>
 <p>A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.</p>
 <ul class="steps">
+  <li><b>The server watches itself</b> <span class="pill pill-next">next</span><br><span>Every few hours KOVAL compares its own parts with the lists of known problems. Once a day it shows who still has access and has not used it for a long time, and whether the backup is fresh. It updates nothing by itself.</span></li>
   <li><b>Guard in the panel and the command line</b> <span class="pill pill-next">next</span><br><span>Findings, exceptions with an end date, and alerts, together with G1 and G2.</span></li>
   <li><b>Start a build</b> <span class="pill pill-next">next</span><br><span>From the panel, with a dry run first. The command line can do it already: <code>koval build</code>.</span></li>
   <li><b>Results and signatures</b> <span class="pill pill-later">later</span><br><span>Files of a build, its signatures, and what SWARog replaced.</span></li>
@@ -87,7 +88,7 @@
 <ul class="steps">
   <li><b>R2: ask the system instead of the hardware</b> <span class="pill pill-done">done</span><br><span>Random numbers and the processor number come from Linux when the instructions are missing.</span></li>
   <li><b>R3: memory ordering and cache control</b> <span class="pill pill-next">next</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
-  <li><b>A1: inline assembly</b> <span class="pill pill-next">next</span><br><span>Simple blocks inside C, C++ and Rust replaced automatically.</span></li>
+  <li><b>A1: inline assembly</b> <span class="pill pill-next">next</span><br><span>Simple blocks inside C, C++ and Rust replaced automatically, with a report on every block.</span></li>
   <li><b>R1: rounding modes</b> <span class="pill pill-later">later</span><br><span>Exact results also when a program changes how the CPU rounds.</span></li>
   <li><b>A2: assembly files</b> <span class="pill pill-later">later</span><br><span>Each missing instruction in a <code>.S</code> file replaced by a tested one.</span></li>
   <li><b>R6: AMX</b> <span class="pill pill-next">next</span><br><span>Matrix instructions of the newest server CPUs, kept in ordinary memory. Older CPUs can run such programs, but not faster.</span></li>

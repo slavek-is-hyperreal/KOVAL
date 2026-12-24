@@ -3,6 +3,7 @@
 the CSS variables here and in the login theme, the derived marks, and the brand book in two languages.
 
   build.py          write the files
+  build.py --version 0.1.0 DIRECTORY   write only the marks with this version number on the anvil, into DIRECTORY
   build.py --export also draw the PDF, PNG and ICO files from the SVG files (needs Inkscape, Poppler and Pillow)
   build.py --check  write nothing; fail when a file is not up to date, a contrast is below its floor, or a mark is
                     not a pure vector file (every run checks the last two)
@@ -149,6 +150,67 @@ write("logo/badge-dark.svg", badge(TILE, BONE, AMBER, COLOUR["control"]["dark"])
 write("logo/badge-light.svg", badge("#ffffff", INK, MARK["spark-2"]["light"], COLOUR["control"]["light"]))
 write("logo/badge-mono.svg", badge("none", "#000000", "#000000", "#000000"))
 
+# ---- a version number on the anvil, for large sizes: struck through, so that the ground shows in every colour
+
+DIGITS = json.loads(read("src", "digits.json"))     # outlines of our own; a digit is 26 high, baseline at 23.5
+ANVIL = "M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"
+FIELD = (84, 236)                                   # the free length on the body of the anvil
+
+
+def extent(d):
+    """The least and the greatest x of an outline; curves are followed, not their control points."""
+    xs, at = [], 0.0
+    for kind, numbers in re.findall(r"([MLCH])([^MLCZHV]+)", d):
+        v = [float(t) for t in numbers.split()]
+        if kind == "C":
+            a, b, c, e = at, v[0], v[2], v[4]
+            xs += [(1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e for t in (i / 16 for i in range(17))]
+            at = e
+        else:
+            at = v[0]
+            xs.append(at)
+    return min(xs), max(xs)
+
+
+def with_version(name, version):
+    """The mark logo/<name>.svg with the number, such as 0.1.0, in the middle of the anvil's body (152 to 200)."""
+    if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){1,2}", version):
+        raise SystemExit("a version is two or three numbers with dots, such as 0.1.0: " + version)
+    shapes, x = [], 0.0
+    for c in version:
+        d = "M0 18.5H5V23.5H0Z" if c == "." else DIGITS[c]
+        left, right = extent(d)
+        shapes.append((d, x - left))
+        x += right - left + 5
+    width = x - 5
+    if width > FIELD[1] - FIELD[0]:
+        raise SystemExit("too long for the anvil: " + version)
+    dx, dy = sum(FIELD) / 2 - width / 2, 176 - 10.5
+
+    def moved(d, ox):
+        def one(m):
+            v = [float(t) for t in m.group(2).split()]
+            if m.group(1) in "HV":
+                v = [v[0] + (ox if m.group(1) == "H" else dy)]
+            else:
+                v = [t + (ox if i % 2 == 0 else dy) for i, t in enumerate(v)]
+            return m.group(1) + " ".join(("%.2f" % t).rstrip("0").rstrip(".") for t in v)
+        return re.sub(r"([MLCHV])([^MLCHVZ]+)", one, d)
+
+    text = read("logo", name + ".svg")
+    if text.count(ANVIL) != 1:
+        raise SystemExit("logo/%s.svg has no anvil" % name)
+    text = text.replace('d="%s"' % ANVIL, 'fill-rule="evenodd" d="%s %s"' % (ANVIL, " ".join(moved(d, dx + o) for d, o in shapes)))
+    return text.replace("<title>KOVAL</title>", "<title>KOVAL %s</title>" % version)
+
+
+if "--version" in sys.argv:     # build.py --version 0.1.0 DIRECTORY: marks of one release, written there only
+    number, target = sys.argv[sys.argv.index("--version") + 1:][:2]
+    for name in ("koval-light", "koval-dark", "koval-black", "koval-white", "symbol-light", "symbol-dark"):
+        with open(os.path.join(target, "%s-%s.svg" % (name, number)), "w", encoding="utf-8") as f:
+            f.write(with_version(name, number))
+    raise SystemExit(0)
+
 # ---- proposals: next to the originals, used nowhere until the owner decides
 write("logo/proposal/favicon.svg", svg("0 0 32 32", "<style>.s{display:none}@media(max-width:20px){.s{display:inline}.l{display:none}}</style>"
       + tile(32) + '<g class="l">%s</g><g class="s" transform="scale(2)">%s</g>' % (SMALL[32], SMALL[16]), "KOVAL"))
@@ -221,6 +283,8 @@ def page(lang):
             return AUTO + FORCED + read("src", "book.css")
         if kind == "svg":        # a mark, inline; the title inside is its name for screen readers
             return re.sub(r' (width|height)="[^"]*"', "", read("logo", arg + ".svg").strip(), count=2)
+        if kind == "version":    # a mark with a version number, inline
+            return re.sub(r' (width|height)="[^"]*"', "", with_version(*arg.split(",")).strip(), count=2)
         if kind == "mark":       # a mark that follows light and dark
             return "".join('<span class="only-%s">%s</span>' % (m_, re.sub(r' (width|height)="[^"]*"', "", read("logo", "%s-%s.svg" % (arg, m_)).strip(), count=2)) for m_ in ("dark", "light"))
         if kind == "sized":      # name, pixels: real size
