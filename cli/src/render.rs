@@ -459,6 +459,10 @@ fn metadata_human(m: &Value, p: Painter) -> String {
                 text += &tr!(", {count} file(s) with some {what}", count = count(&sw[member]), what);
             }
         }
+        let unchecked = scan.iter().filter(|f| f["undecodable_reached"].as_u64().unwrap_or(0) > 0).count();
+        if unchecked > 0 {
+            text += &tr!(", {count} file(s) not fully checked", count = unchecked);
+        }
         line(word!("Scan:"), text);
     }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
@@ -667,6 +671,15 @@ mod tests {
             assert_eq!(v["schema"], 1, "{:?}", o);
             assert_eq!(v["type"], o.kind());
         }
+    }
+
+    #[test]
+    fn the_scan_line_names_files_that_were_not_fully_checked() {
+        let m = json!({"swarog": {"scan": [{"outside": 0, "undecodable_reached": 2}, {"outside": 0, "undecodable": 5}]}});
+        let text = metadata_human(&m, Painter(false));
+        assert!(text.contains("2 file(s), 0 instruction(s) outside the target CPU, 1 file(s) not fully checked"), "{text}");
+        let table = json!({"swarog": {"scan": [{"outside": 0, "undecodable": 5, "undecodable_reached": 0}]}});
+        assert!(!metadata_human(&table, Painter(false)).contains("not fully checked"));
     }
 
     #[test]
