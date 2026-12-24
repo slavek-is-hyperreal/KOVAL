@@ -191,10 +191,11 @@ direct-io-driver = []
 gpu-accelerated = []
 ```
 
-When a request names a `package`, cargo gets `-p` with it, and with
-`resolver = "2"` or newer (edition 2021 and later) the features must be
-declared by that package. With the old resolver cargo gives `--features` to the
-root package, not to the named one.
+When a request names a `package`, cargo gets `-p` with it, and the features
+must be declared by that package. One exception: in a workspace that has a
+root package and uses cargo's old resolver (a root edition before 2021 and no
+`resolver = "2"` or newer), cargo gives `--features` to the root package, and
+the named member is built without them, with no error.
 
 ---
 
