@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Part of the cache key: bump when what is accepted changes.
-pub const POLICY_VERSION: u32 = 4;
+pub const POLICY_VERSION: u32 = 5;
 /// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
 const PROOFS: &[&str] = &["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.

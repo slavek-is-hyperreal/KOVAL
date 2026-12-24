@@ -450,8 +450,15 @@ fn metadata_json(
     let mut doc = serde_json::json!({ "schema": 1 });
     if let Some(m) = m {
         doc["swarog"] = serde_json::json!(m);
+        let mut reasons = Vec::new();
         if m.scan.iter().any(|r| r.not_fully_checked()) {
-            let reason = "some returned code was not fully checked (see swarog.warnings)";
+            reasons.push("some returned code was not fully checked (see swarog.warnings)");
+        }
+        if m.unread.notable > 0 {
+            reasons.push("some returned files that can be run or unpacked were not read (see swarog.unread)");
+        }
+        if !reasons.is_empty() {
+            let reason = reasons.join("; ");
             doc["isa_scan"] = serde_json::json!({ "status": "incomplete", "reason": reason });
         }
     }
@@ -799,6 +806,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         left_out: Vec::new(),
         rebuild_failed: None,
         warnings: Vec::new(),
+        unread: Default::default(),
         not_checked: None,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
@@ -1061,13 +1069,33 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         meta.warnings.push(not_checked_warning(why));
         meta.not_checked = Some(why.to_string());
     }
+    // Every returned file the scan did not read is named. A script or an ARM
+    // program beside a clean one is not "clean".
+    let read: std::collections::BTreeSet<&str> = meta.scan.iter().map(|r| r.file.as_str()).chain(gone.iter().map(String::as_str)).collect();
+    meta.unread = match crate::unread::list(&chosen.out_dir, &read) {
+        Ok(u) => u,
+        Err(e) => {
+            chosen.cleanup();
+            if let Some(s) = second {
+                s.cleanup();
+            }
+            return Err(e);
+        }
+    };
+    if let Some(warning) = meta.unread.warning() {
+        let claims_clean = meta.decision.contains("scan clean") || meta.decision.starts_with("every instruction");
+        if meta.not_checked.is_none() && claims_clean {
+            meta.decision.push_str("; some returned files were not read");
+        }
+        meta.warnings.push(warning);
+    }
     meta.warnings.extend(left_out.iter().map(|l| l.warning()));
     meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked"];
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked", crate::unread::NOT_READ];
     log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();
@@ -2967,6 +2995,7 @@ fn main() {
             left_out: Vec::new(),
             rebuild_failed: None,
             warnings: vec![],
+            unread: Default::default(),
             not_checked: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
@@ -3645,6 +3674,20 @@ fn main() {
         (path.to_string(), bytes.to_vec(), mode)
     }
 
+    /// A static library with one object, built by the host's compiler.
+    fn static_library() -> Vec<u8> {
+        let d = crate::isaguard::fixtures::dir("quiet");
+        std::fs::write(d.join("a.c"), "int one(void) { return 1; }\n").unwrap();
+        for command in ["cc -O2 -c a.c", "ar crs liba.a a.o"] {
+            let mut words = command.split(' ');
+            let st = std::process::Command::new(words.next().unwrap()).args(words).current_dir(&d).status().unwrap();
+            assert!(st.success(), "{command}");
+        }
+        let bytes = std::fs::read(d.join("liba.a")).unwrap();
+        std::fs::remove_dir_all(&d).ok();
+        bytes
+    }
+
     /// The header of an AArch64 program.
     fn arm_elf() -> Vec<u8> {
         let mut b = b"\x7fELF\x02\x01\x01".to_vec();
@@ -3653,10 +3696,16 @@ fn main() {
         b
     }
 
+    /// The job's metadata document, as the worker stores it.
+    fn job_document(m: &crate::swarog::Metadata) -> serde_json::Value {
+        let doc = with_isa_scan(metadata_json(Some(m), &[], None, None), m.not_checked.as_deref());
+        serde_json::from_str(&doc.unwrap()).unwrap()
+    }
+
     /// The metadata document and the job log of a build that returns `extra`.
     fn returns(binary: Option<&str>, extra: &[Returned]) -> (serde_json::Value, String) {
         let (res, _, log) = checked_with(&crate::isaguard::fixtures::ivy(), "", binary, Err("no rebuild"), &|_| extra.to_vec());
-        (scan_document(&res.unwrap()), log)
+        (job_document(&res.unwrap()), log)
     }
 
     /// (file, kind) of the listed files, in the order of the list.
@@ -3699,10 +3748,14 @@ fn main() {
                 file("lib/liba.la", b"# liba.la - a libtool library file\n", 0o755),
                 file("lib/pkgconfig/a.pc", b"Name: a\n", 0o644),
                 file("lib/libempty.a", b"!<arch>\n", 0o644),
+                file("lib/cmake/a/aConfig.cmake", b"set(a_FOUND TRUE)\n", 0o644),
+                // A library itself is read, so it is not in the list.
+                file("lib/liba.a", &static_library(), 0o644),
                 file("share/man/man1/a.1.gz", b"\x1f\x8b\x08\x00", 0o644),
             ],
         );
-        assert_eq!(doc["swarog"]["unread"]["total"], 5, "{doc}");
+        assert_eq!(doc["swarog"]["unread"]["total"], 6, "{doc}");
+        assert_eq!(doc["swarog"]["scan"].as_array().unwrap().len(), 2, "{doc}");
         assert_eq!(doc["swarog"]["unread"]["notable"], 0, "{doc}");
         assert!(doc.get("isa_scan").is_none(), "{doc}");
         assert_eq!(doc["swarog"]["decision"], CLEAN_DECISION);
@@ -3770,12 +3823,12 @@ fn main() {
         use crate::isaguard::fixtures;
         let extra = |with_swarog: bool| vec![file(if with_swarog { "second.sh" } else { "first.sh" }, b"#!/bin/sh\n", 0o755)];
         let (res, _, _) = checked_with(&fixtures::ivy(), "", Some(fixtures::UNGUARDED), Ok(CLEAN), &extra);
-        let doc = scan_document(&res.unwrap());
+        let doc = job_document(&res.unwrap());
         assert_eq!(unread(&doc), pairs(&[("second.sh", "script")]));
         assert!(doc["swarog"]["decision"].as_str().unwrap().ends_with("scan clean; some returned files were not read"), "{doc}");
         let bad = |_| vec![file("broken", b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00", 0o755)];
         let (res, _, _) = checked_with(&fixtures::ivy(), "[swarog]\nenable = \"scan\"\n", Some(CLEAN), Err("no rebuild"), &bad);
-        let doc = scan_document(&res.unwrap());
+        let doc = job_document(&res.unwrap());
         assert_eq!(unread(&doc), pairs(&[("broken", "unscanned_x86"), ("prog", "unscanned_x86")]));
         assert_eq!(doc["isa_scan"]["status"], "not_run", "{doc}");
     }
