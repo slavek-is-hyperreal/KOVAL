@@ -12,7 +12,7 @@ cd "$T" || exit 2
 cat > doctor <<'STUB'
 #!/usr/bin/env bash
 mode=$(sed -n 2p "$2")
-g=0 u=0 k=0 rc=0 findings='[]' reasons='[]' libs='[]'
+g=0 u=0 k=0 rc=0 findings='[]' reasons='[]' libs='[]' tz=0 tzf=null tzt=null
 finding() { printf '[{"code":"%s","function":"f","count":3,"target_passes":true,"text":"%s"}]' "$1" "$2"; }
 case "$mode" in
   clean) ;;
@@ -21,6 +21,9 @@ case "$mode" in
   unknown) k=1 rc=1 ;;
   no-os) g=3 findings=$(finding missing_os_check "no test of the operating system") ;;
   wrong-test) k=1 rc=1 findings=$(finding wrong_feature_test "a test of sse4.2") ;;
+  tzcnt) tz=3 tzf='[{"name":"_Zx","demangled":"low|bit()","address":"0x10","count":3}]' tzt=1 ;;
+  tzcnt-no-list) tz=2 ;;
+  tzcnt-unguarded) tz=1 u=1 rc=1 ;;
   partial) reasons='["no section headers"]' rc=3 ;;
   partial-silent) rc=3 ;;
   no-library) libs='[{"name":"libx.so"}]' rc=1 ;;
@@ -34,13 +37,15 @@ case "$mode" in
   *) echo "stand-in: unknown mode '$mode'" >&2; exit 99 ;;
 esac
 jq -cn --argjson g $g --argjson u $u --argjson k $k --argjson f "$findings" --argjson r "$reasons" --argjson l "$libs" \
-  '{type:"doctor", files:[{name:"d/f", error:null, not_analysed:$r, findings:$f, functions:[], counts:{guarded:$g, unguarded:$u, unknown:$k}}], closure:{unresolved:$l}}'
+  --argjson tz $tz --argjson tzf "$tzf" --argjson tzt "$tzt" \
+  '{type:"doctor", files:[({name:"d/f", error:null, not_analysed:$r, findings:$f, functions:[], counts:{guarded:$g, unguarded:$u, unknown:$k}, tzcnt_on_non_bmi:$tz}
+    + if $tzf then {tzcnt_functions:$tzf, tzcnt_functions_total:$tzt} else {} end)], closure:{unresolved:$l}}'
 exit $rc
 STUB
 chmod +x doctor
 
 elf() { printf '\177ELF\n%s\n' "$2" > "$1"; }
-for m in clean guarded unguarded unknown no-os wrong-test partial partial-silent no-library exit1-empty exit2 exit4 exit101 garbage no-files no-counts; do elf "$m" "$m"; done
+for m in clean guarded unguarded unknown no-os wrong-test tzcnt tzcnt-no-list tzcnt-unguarded partial partial-silent no-library exit1-empty exit2 exit4 exit101 garbage no-files no-counts; do elf "$m" "$m"; done
 mkdir blank mixed secret links nosearch brackets adir
 elf 'blank/my app' unguarded
 elf mixed/app clean
@@ -142,6 +147,17 @@ for f in unguarded unknown never; do
   says summary "operating system"; says summary "f: no test"; says log "::warning::no-os"
 done
 run "a test of the wrong feature" wrong-test;       expect 1 fail
+
+# tzcnt on a target without BMI1: said in every case, never changes the result.
+for f in unguarded unknown never; do
+  run "tzcnt that runs as bsf, fail-on $f" tzcnt $f; expect 0 pass tzcnt-as-bsf=3
+  says summary 'f: 3, first in low?bit() (0x10)'; says summary "Software Developer"; says log "::notice::3 tzcnt"
+  [ $ok = 0 ] || ! grep -qE '::(warning|error)::' log || bad "warns"
+done
+run "tzcnt, an older doctor without the function list" tzcnt-no-list; expect 0 pass tzcnt-as-bsf=2; says summary "f: 2"
+run "tzcnt beside an unguarded site" tzcnt-unguarded; expect 1 fail tzcnt-as-bsf=1 unguarded=1
+run "no tzcnt, no word of it" clean;                expect 0 pass tzcnt-as-bsf=0
+[ $ok = 0 ] || ! grep -q tzcnt summary log || bad "speaks of tzcnt"
 
 # resolve.sh: the name of a tag or branch is not the program; its commit is.
 git() { command git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false -c init.defaultBranch=main "$@"; }

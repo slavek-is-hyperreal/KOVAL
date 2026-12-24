@@ -184,8 +184,9 @@ therefore comes from the **host**:
   as NOPs on older CPUs (`endbr64`, CET shadow-stack hints, bnd and xacquire
   prefixes).
 - `tzcnt` (F3 0F BC) on a target without BMI1 is counted separately and not as a
-  violation, as `check-isa.sh` does: LLVM emits it as `rep bsf`, which matches BSF
-  for nonzero input. `lzcnt` without LZCNT is a violation, because it runs as `bsr`
+  violation, as `check-isa.sh` does: LLVM emits it as `rep bsf`. It runs as `bsf`,
+  which differs from `tzcnt` in the value for input 0 and in the flags ZF and CF also
+  for other inputs ([guarantees.md](guarantees.md)). `lzcnt` without LZCNT is a violation, because it runs as `bsr`
   and gives a different result.
 - Violations are counted per mnemonic. The first 20 are listed with their address,
   instruction, the missing feature and the enclosing function (from `.symtab`).

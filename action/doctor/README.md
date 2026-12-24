@@ -61,7 +61,8 @@ files that a glob finds beside ELF files are skipped.
 
 `result` (`pass`, `warn`, `fail` or `incomplete`), `checked` (files),
 `not-analysed` (files), `guarded`, `unguarded`, `unknown`, `wrong-test` (site
-counts; `wrong-test` sites are also counted in `unknown`). A wrong test is
+counts; `wrong-test` sites are also counted in `unknown`), `tzcnt-as-bsf`
+(see below). A wrong test is
 listed by name in the summary. If your program checks the needed feature in a
 way the doctor cannot follow, on top of a test it can, this is a false alarm:
 use `fail-on: never` for that file, or make the test direct.
@@ -83,6 +84,23 @@ leads nowhere, or a directory that a glob may not enter, also gives
 `incomplete`. A guard without the operating system
 check is named in the summary and gives `warn` (under every `fail-on`, unless
 the result is worse).
+
+## `tzcnt` on a CPU without BMI1
+
+A `min-cpu` without BMI1 (`x86-64`, `x86-64-v2`, `ivybridge`, ...) does not stop
+at `tzcnt`: it ignores the F3 prefix and runs `bsf`. For input 0, `tzcnt` gives
+the operand size and `bsf` leaves the destination undefined; for other inputs
+the value is the same, but the flags ZF and CF are not. LLVM and GCC emit these
+bytes on purpose (`rep bsf`) and handle 0 apart, and nobody can tell them from a
+`tzcnt` somebody meant, so this is information, not a warning: it is counted in
+`tzcnt-as-bsf`, listed in the job summary with the first functions, and never
+changes `result`. CPUID tests are not looked at for this count: a `tzcnt`
+behind a test for BMI1 is counted too, and is harmless. Rust programs built for such a CPU usually have some. It is
+harmless where 0 never reaches the instruction or is tested apart, and ZF and CF
+are not read after it. Check this in hand-written assembly and in code built for
+a CPU with BMI1 (`-mbmi`, `-march=haswell`), or set `min-cpu` to a CPU with
+BMI1. The instructions are defined under TZCNT and BSF in volume 2 of Intel's
+[Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
 ## What "guarded" means, and its limits
 

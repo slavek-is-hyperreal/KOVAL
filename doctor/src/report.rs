@@ -147,6 +147,23 @@ pub struct Advice {
     pub text: String,
 }
 
+/// Something accepted that the reader should still know.
+#[derive(Debug, Clone, Serialize)]
+pub struct Note {
+    /// Stable code: `tzcnt_runs_as_bsf`.
+    pub code: &'static str,
+    pub count: u64,
+    pub text: &'static str,
+    /// Where the instructions are defined.
+    pub url: &'static str,
+}
+
+pub const TZCNT_NOTE: &str = "the target has no BMI1: its processor ignores the F3 prefix of `tzcnt` and runs `bsf`, so the program does not stop, but it can compute something else. CPUID tests are not looked at here: a `tzcnt` that runs only after a test for BMI1 is counted too, and is harmless. For input 0, `tzcnt` gives the operand size (CF=1, ZF=0), `bsf` leaves the destination undefined (ZF=1). For other inputs the value is the same, the flags are not: `tzcnt` sets ZF when bit 0 of the input is set and clears CF; `bsf` clears ZF and leaves CF undefined. Why accepted: LLVM and GCC emit these bytes (`rep bsf`) on purpose where 0 is handled apart, and nobody can tell them from a `tzcnt` somebody meant. It is harmless when 0 never reaches the instruction, or is handled apart, and ZF and CF are not read after it; code built for a processor with BMI1 (for example with -mbmi or -march=haswell) may rely on either. What to do: check that 0 is tested and those flags are not used, or choose a target with BMI1. See the entries of TZCNT and BSF in volume 2 of the Intel 64 and IA-32 Architectures Software Developer's Manual.";
+
+/// Intel's page of the manual.
+pub const SDM_URL: &str =
+    "https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct GuardDetection {
     pub level: u32,
@@ -169,6 +186,8 @@ pub struct Report {
     pub classes: Classes,
     pub summary: Summary,
     pub advice: Vec<Advice>,
+    /// Accepted, but worth knowing; empty when there is nothing to say.
+    pub notes: Vec<Note>,
 }
 
 pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
@@ -291,6 +310,15 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
     }
     s.needs_action = s.unguarded + s.unknown;
     let advice = advise(&files, &classes, &c.unresolved, &target);
+    let notes = (s.tzcnt_on_non_bmi > 0)
+        .then_some(Note {
+            code: "tzcnt_runs_as_bsf",
+            count: s.tzcnt_on_non_bmi,
+            text: TZCNT_NOTE,
+            url: SDM_URL,
+        })
+        .into_iter()
+        .collect();
     Ok(Report {
         schema: crate::SCHEMA_VERSION,
         kind: "doctor",
@@ -310,6 +338,7 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         classes,
         summary: s,
         advice,
+        notes,
     })
 }
 
@@ -519,6 +548,7 @@ fn advise(
     }
     if out.is_empty() {
         let skipped = files.iter().any(|f| f.analysis.undecodable > 0);
+        let tzcnt = files.iter().any(|f| f.analysis.tzcnt_on_non_bmi > 0);
         out.push(Advice {
             action: "none",
             file: None,
@@ -527,9 +557,14 @@ fn advise(
             opt_in_keys: Vec::new(),
             reasons: Vec::new(),
             text: format!(
-                "nothing to do: every instruction outside the target is guarded, or there is none{}",
+                "nothing to do: every instruction outside the target is guarded, or there is none{}{}",
                 if skipped {
                     " (among those decoded; some bytes do not decode and no direct path reaches them)"
+                } else {
+                    ""
+                },
+                if tzcnt {
+                    "; but see the note on tzcnt, which would run here as bsf"
                 } else {
                     ""
                 }
@@ -605,10 +640,33 @@ pub fn human(r: &Report, verbose: bool) -> String {
         }
         let _ = writeln!(o);
         if a.tzcnt_on_non_bmi > 0 {
+            const FIRST: usize = 3;
+            let first: Vec<String> = a
+                .tzcnt_functions
+                .iter()
+                .take(FIRST)
+                .map(|f| {
+                    let name = f.demangled.as_deref().unwrap_or(if f.address.is_some() {
+                        "(function without a name)"
+                    } else {
+                        "(code outside known functions)"
+                    });
+                    format!(
+                        "{}{} [{}]",
+                        name,
+                        f.address
+                            .as_ref()
+                            .map(|a| format!(" {a}"))
+                            .unwrap_or_default(),
+                        f.count
+                    )
+                })
+                .collect();
             let _ = writeln!(
                 o,
-                "  note: {} tzcnt encodings (rep bsf on this target, not counted)",
-                a.tzcnt_on_non_bmi
+                "  note: {} tzcnt encodings would run as bsf on this target (not counted; see the note at the end), first in: {}",
+                a.tzcnt_on_non_bmi,
+                first.join(", ")
             );
         }
         if a.prefetchw_as_hint > 0 {
@@ -815,6 +873,9 @@ pub fn human(r: &Report, verbose: bool) -> String {
         if !a.reasons.is_empty() {
             let _ = writeln!(o, "      reasons: {}", a.reasons.join("; "));
         }
+    }
+    for n in &r.notes {
+        let _ = writeln!(o, "note [{}]: {} {}", n.code, n.text, n.url);
     }
     let _ = writeln!(o, "guard detection: {}", r.guard_detection.note);
     o
