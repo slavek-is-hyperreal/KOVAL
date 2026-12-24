@@ -585,3 +585,16 @@ fn unknown_bytes_in_an_object_file_are_incomplete() {
     assert!(!text.contains("direct path"), "{text}");
     assert_eq!(json["summary"]["not_analysed"], 1);
 }
+
+/// A `switch` case behind a jump table is not walked: in a function with an
+/// indirect jump, its undecodable bytes are not taken for data.
+#[test]
+fn unknown_instructions_behind_a_jump_table_are_incomplete() {
+    let (code, text, json) = asm_report(
+        "table",
+        "_start: ret\n.type f,@function\nf: and $1,%edi\njmp *.Ltab(,%rdi,8)\n.Lzero: ret\n.Lone: .byte 0x06\nret\n.size f,.-f\n.section .rodata\n.Ltab: .quad .Lzero,.Lone\n.text\n",
+    );
+    assert_eq!(code, 3, "{text}");
+    assert!(!text.contains("nothing to do"), "{text}");
+    assert_eq!(json["summary"]["not_analysed"], 1, "{text}");
+}

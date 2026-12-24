@@ -9,7 +9,7 @@
 
 use crate::elf::{self, Elf, PF_X, PT_LOAD};
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// More loadable segments or sections than any linker writes; more would
 /// make the checks below slow.
@@ -340,8 +340,15 @@ pub fn sweep(
 /// `ud2`, `int3` and `hlt` end a path (not `ud0`/`ud1`: in doubt, go on). A
 /// call falls through only inside the same known function: after a call that
 /// never returns, what follows a function need not be code. Indirect branches
-/// are not followed.
-pub fn reached_unknown(e: &Elf, b: &[u8], ranges: &[Range], functions: &[Func]) -> Vec<u64> {
+/// are not followed, so in a known function that has an indirect jump (a
+/// jump table) every place of `invalid`, those the sweep found, counts.
+pub fn reached_unknown(
+    e: &Elf,
+    b: &[u8],
+    ranges: &[Range],
+    functions: &[Func],
+    invalid: &[u64],
+) -> Vec<u64> {
     let range_of = |a: u64| {
         let i = ranges.partition_point(|r| r.addr <= a).checked_sub(1)?;
         (a < ranges[i].bounds().1).then(|| (i, (a - ranges[i].addr) as usize))
@@ -360,6 +367,7 @@ pub fn reached_unknown(e: &Elf, b: &[u8], ranges: &[Range], functions: &[Func]) 
         .filter(|a| *a != 0)
         .collect();
     let mut found = Vec::new();
+    let mut jumps = BTreeSet::new();
     let mut ins = Instruction::default();
     while let Some(from) = todo.pop() {
         let Some((i, mut at)) = range_of(from) else {
@@ -379,6 +387,9 @@ pub fn reached_unknown(e: &Elf, b: &[u8], ranges: &[Range], functions: &[Func]) 
                 found.push(ins.ip());
                 break;
             }
+            if ins.flow_control() == FlowControl::IndirectBranch {
+                jumps.extend(function_of(ins.ip()));
+            }
             if near(&ins) {
                 todo.push(ins.near_branch_target());
             }
@@ -394,7 +405,13 @@ pub fn reached_unknown(e: &Elf, b: &[u8], ranges: &[Range], functions: &[Func]) 
             at = d.position();
         }
     }
+    found.extend(
+        invalid
+            .iter()
+            .filter(|a| function_of(**a).is_some_and(|f| jumps.contains(&f))),
+    );
     found.sort_unstable();
+    found.dedup();
     found
 }
 

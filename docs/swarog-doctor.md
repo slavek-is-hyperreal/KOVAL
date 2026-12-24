@@ -105,7 +105,9 @@ Go's marker functions. A newer instruction than the decoder knows looks the
 same, so the doctor asks whether control flow gets there. It walks from every
 known function, the entry point and the init functions, along fall-through and
 direct branches; `ret`, `jmp`, `ud2`, `int3` and `hlt` end a path, and a call
-falls through only inside the same known function.
+falls through only inside the same known function. Where the walk meets an
+indirect jump in a known function (a jump table), every such byte of that
+function counts as reached.
 
 - Reached: the file is not fully analysed (`files[].undecodable_reached`, the
   first addresses in `files[].not_analysed`), exit code 3.
@@ -115,10 +117,12 @@ falls through only inside the same known function.
 An object file (`.o`) is not linked and has nothing to walk from: any such
 bytes in it make it not fully analysed.
 
-Not caught, and only counted in `undecodable`: an unknown instruction reached
+Not caught, and only counted in `undecodable`: an unknown instruction in an
+exception landing pad of a function without an indirect jump, in code reached
 only through an indirect jump or call where no function is known (stripped
-files without `.eh_frame`), after a call outside every known function, after
-another unknown instruction.
+files without `.eh_frame`; Go programs without symbols are mostly so), after a
+call outside every known function, or after another unknown instruction. There
+the note means "not walked", not "shown to be data".
 
 When the sections are missing, the segments are swept as they are, so data in
 an executable segment can show up as sites that are not real.

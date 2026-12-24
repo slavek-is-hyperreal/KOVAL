@@ -204,6 +204,8 @@ pub struct GuardCounts {
 pub struct FileAnalysis {
     /// Why the file is not fully analysed (then nothing in it is `guarded`,
     /// and finding nothing does not mean there is nothing); empty otherwise.
+    /// Bytes that do not decode are the exception: the other sites keep
+    /// their guard state.
     pub not_analysed: Vec<String>,
     pub instructions: u64,
     pub outside: u64,
@@ -216,7 +218,8 @@ pub struct FileAnalysis {
     /// Places that are not an instruction the decoder knows: data or padding
     /// in code sections, or instructions newer than its tables.
     pub undecodable: u64,
-    /// Those that control flow reaches (`code::reached_unknown`). The file is
+    /// Those that control flow reaches, or may reach through a jump table
+    /// (`code::reached_unknown`). The file is
     /// then listed in `not_analysed`; the guard states of its other sites
     /// stand.
     pub undecodable_reached: u64,
@@ -360,9 +363,11 @@ pub fn analyze(
     let starts: Vec<u64> = fs.iter().map(|f| f.start).collect();
     // A branch of a known function into executable bytes nothing describes.
     let mut stray: Option<u64> = None;
+    let mut invalid: Vec<u64> = Vec::new();
     code::sweep(e.bitness, b, &view.ranges, &starts, |ins, aligned| {
         if ins.is_invalid() {
             a.undecodable += 1;
+            invalid.push(ins.ip());
             return;
         }
         a.instructions += 1;
@@ -428,7 +433,7 @@ pub fn analyze(
             },
         ));
     });
-    let unknown = code::reached_unknown(e, b, &view.ranges, &fs);
+    let unknown = code::reached_unknown(e, b, &view.ranges, &fs, &invalid);
     a.undecodable_reached = unknown.len() as u64;
     // The sweep does not count what a branch into an instruction reaches.
     a.undecodable = a.undecodable.max(a.undecodable_reached);
