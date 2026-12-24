@@ -170,8 +170,14 @@ fn public_documents_come_from_the_configured_address() {
     check_not_followed(|status, other| public_calls(&Server::redirecting(status, &other.base).base));
 }
 
+/// What a person reads: the message and the hint.
+fn english(e: &KovalError) -> String {
+    format!("{} {}", e.message, e.hint.as_deref().unwrap_or_default())
+}
+
 fn polish(e: &KovalError) -> String {
-    e.message_text().show(Lang::find("pl").unwrap())
+    let pl = Lang::find("pl").unwrap();
+    format!("{} {}", e.message_text().show(pl), e.effective_hint_text().show(pl))
 }
 
 /// A proxy that redirects http to https: the text says what to change.
@@ -184,10 +190,11 @@ fn an_https_redirect_says_what_to_change() {
         (oidc::discover(&oidc::http_client().unwrap(), &server.base).unwrap_err(), "KOVAL_OIDC_ISSUER"),
     ];
     for (e, setting) in cases {
-        for text in [&e.message, &polish(&e)] {
+        for text in [&english(&e), &polish(&e)] {
             assert!(text.contains(&https) && text.contains(setting) && text.contains("301") && !text.contains("private"), "{text}");
         }
         assert!(e.message.contains("from http to https"), "{}", e.message);
+        assert!(e.hint.as_deref().is_some_and(|h| h.contains("Change http to https") && h.contains(setting)), "{:?}", e.hint);
         assert!(polish(&e).contains("z http na https"), "{}", polish(&e));
     }
 }
@@ -198,10 +205,11 @@ fn a_redirect_elsewhere_names_the_origin_only() {
     for (to, origin) in [("http://user:pw@other.example:81/private", "http://other.example:81"), ("/private", "http://127.0.0.1")] {
         let server = Server::redirecting(302, to);
         let e = client(&server.base).list_jobs(false).unwrap_err();
-        for text in [&e.message, &polish(&e)] {
+        for text in [&english(&e), &polish(&e)] {
             assert!(text.contains(origin) && text.contains("302"), "{text}");
             assert!(!text.contains("private") && !text.contains("pw") && !text.contains("KOVAL_SERVER"), "{text}");
         }
+        assert!(e.hint.as_deref().is_some_and(|h| h.contains("answers itself")), "{:?}", e.hint);
     }
 }
 
