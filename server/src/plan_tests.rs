@@ -538,6 +538,18 @@ async fn the_plan_shows_the_options_of_the_request_and_their_source() {
 }
 
 #[tokio::test]
+async fn the_plan_refuses_an_unknown_key_of_the_c_table() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n"), ("koval.toml", "[c]\nmake_arg = [\"V=1\"]\n")]);
+    let (status, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let message = v["message"].as_str().unwrap();
+    assert!(message.starts_with("koval.toml [c]: unknown key \"make_arg\"; the nearest known key is \"make_args\""), "{v}");
+    assert_eq!(left_behind(&s), 0);
+}
+
+#[tokio::test]
 async fn the_request_chooses_submodules_over_koval_toml() {
     let d = Dir::new();
     let s = vm_server(&d.0);

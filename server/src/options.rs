@@ -147,18 +147,57 @@ pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// The `[c]` table of `koval.toml`, for both of its readers (here and
+/// `backend::c`). A key added here goes into [`C_KEYS`] too.
 #[derive(Debug, Deserialize, Default)]
-struct CTable {
+#[serde(deny_unknown_fields)]
+pub struct CTable {
     #[serde(default)]
-    configure_args: Vec<String>,
+    pub cmake_args: Vec<String>,
     #[serde(default)]
-    make_args: Vec<String>,
+    pub configure_args: Vec<String>,
+    #[serde(default)]
+    pub make_args: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Default)]
+const C_KEYS: [&str; 3] = ["cmake_args", "configure_args", "make_args"];
+
+#[derive(Deserialize, Default)]
 struct CTomlFile {
     #[serde(default)]
-    c: CTable,
+    c: toml::Table,
+}
+
+/// Levenshtein distance, ignoring ASCII case.
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.bytes().enumerate() {
+            let change = diagonal + usize::from(!x.eq_ignore_ascii_case(&y));
+            diagonal = row[j + 1];
+            row[j + 1] = change.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// Parses `[c]`. An unknown key, a subtable included, is refused: one wrong
+/// letter would otherwise build another program.
+pub fn c_table(raw_toml: &str) -> Result<CTable, String> {
+    let file: CTomlFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    if let Some(key) = file.c.keys().find(|k| !C_KEYS.contains(&k.as_str())) {
+        let shown: String = key.chars().take(40).collect();
+        let nearest = C_KEYS.iter().min_by_key(|known| distance(&shown, known)).expect("C_KEYS is not empty");
+        return Err(format!(
+            "koval.toml [c]: unknown key {:?}; the nearest known key is {:?} (known keys: {})",
+            shown,
+            nearest,
+            C_KEYS.join(", ")
+        ));
+    }
+    file.c.try_into().map_err(|e: toml::de::Error| format!("koval.toml [c]: {}", e.message()))
 }
 
 /// The arguments one C/C++ job builds with.
@@ -176,15 +215,15 @@ pub struct Arguments {
 /// file already gives. Refused for a build system that has no such step.
 /// `system`: `None` for a Rust project.
 pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOptions) -> Result<Arguments, String> {
-    let file: CTomlFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
-    validate_configure_args(&file.c.configure_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
-    validate_make_args(&file.c.make_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    let c = c_table(raw_toml)?;
+    validate_configure_args(&c.configure_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    validate_make_args(&c.make_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
     let join = |a: &[String], b: &[String]| -> Vec<String> { a.iter().chain(b).cloned().collect() };
     let out = Arguments {
-        configure_from_toml: file.c.configure_args.len(),
-        make_from_toml: file.c.make_args.len(),
-        configure: join(&file.c.configure_args, &request.configure_args),
-        make: join(&file.c.make_args, &request.make_args),
+        configure_from_toml: c.configure_args.len(),
+        make_from_toml: c.make_args.len(),
+        configure: join(&c.configure_args, &request.configure_args),
+        make: join(&c.make_args, &request.make_args),
     };
     validate_configure_args(&out.configure)?;
     validate_make_args(&out.make)?;
@@ -272,5 +311,69 @@ mod tests {
         }
         assert!(arguments(Some(CBuildSystem::Make), "", &req).unwrap_err().contains("configure_args"));
         assert!(arguments(Some(CBuildSystem::Make), "[c]\nmake_args = [\"SHELL=/x\"]\n", &Default::default()).unwrap_err().contains("koval.toml"));
+    }
+
+    #[test]
+    fn unknown_keys_of_the_c_table_are_refused() {
+        use crate::backend::c::toml_cmake_args;
+        let none = BuildOptions::default();
+        for (raw, key, near) in [
+            ("[c]\nmake_arg = [\"V=1\"]\n", "make_arg", "make_args"),
+            ("[c]\ncmake_arg = [\"-DA=1\"]\n", "cmake_arg", "cmake_args"),
+            ("[c]\nconfigure_arg = [\"auto\"]\n", "configure_arg", "configure_args"),
+            ("[c]\nMake_Args = []\n", "Make_Args", "make_args"),
+            ("[c.sub]\nmake_args = []\n", "sub", ""),
+            ("[c.i686-unknown-linux-gnu]\nmake_args = []\n", "i686-unknown-linux-gnu", ""),
+            ("[c.targets.i686-unknown-linux-gnu]\nmake_args = []\n", "targets", ""),
+            ("c = { make_args = [], cflags = [] }\n", "cflags", ""),
+        ] {
+            let by_both = [arguments(Some(CBuildSystem::Make), raw, &none).map(drop), toml_cmake_args(raw).map(drop)];
+            for result in by_both {
+                let e = result.expect_err(raw);
+                assert!(e.starts_with("koval.toml [c]: ") && e.contains(&format!("unknown key {key:?}")), "{e}");
+                assert!(e.contains("known keys: cmake_args, configure_args, make_args"), "{e}");
+                // For a key that is no slip, any of the three is as near.
+                assert!(e.contains(&format!("the nearest known key is \"{near}")), "{e}");
+            }
+        }
+        // An untrusted name is cut.
+        let long = format!("[c]\n{} = 1\n", "k".repeat(4000));
+        assert!(arguments(None, &long, &none).expect_err("long").len() < 220);
+    }
+
+    /// Each known key passes both readers; `[[rules]]` and `[defaults]` still
+    /// ignore what they do not know.
+    #[test]
+    fn known_keys_of_the_c_table_and_other_tables_still_pass() {
+        use crate::backend::c::toml_cmake_args;
+        let raw = "[c]\ncmake_args = [\"-DA=1\"]\n\n[[rules]]\nmin_coresx = 1\n\n[defaults]\nhardwar = false\n";
+        assert!(arguments(Some(CBuildSystem::CMake), raw, &Default::default()).is_ok());
+        assert_eq!(toml_cmake_args(raw).unwrap(), sv(&["-DA=1"]));
+        assert!(toml::from_str::<crate::forge::KovalToml>(raw).is_ok());
+        let all = "[c]\ncmake_args = [\"-DA=1\"]\nconfigure_args = [\"auto\"]\nmake_args = [\"V=1\"]\n";
+        assert_eq!(toml_cmake_args(all).unwrap(), sv(&["-DA=1"]));
+        assert_eq!(arguments(Some(CBuildSystem::Autotools), all, &Default::default()).unwrap().configure, sv(&["auto"]));
+    }
+
+    /// Every TOML example of the reference and every `koval.toml` of the
+    /// repository passes both readers.
+    #[test]
+    fn documented_and_committed_files_pass_the_c_table_check() {
+        use crate::backend::c::toml_cmake_args;
+        let doc = include_str!("../../docs/koval-toml.md");
+        let mut examples: Vec<&str> = doc.split("```toml\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+        assert!(examples.iter().filter(|e| e.contains("\n[c]\n") || e.starts_with("[c]\n")).count() >= 2);
+        examples.extend([
+            include_str!("../../koval.toml"),
+            include_str!("../tests/fixtures/c/make-extlink/koval.toml"),
+            include_str!("../tests/fixtures/c/make-y2038/koval.toml"),
+        ]);
+        for e in examples {
+            // Cargo.toml examples of the reference pass too: they have no [c].
+            assert!(toml_cmake_args(e).is_ok(), "{e}");
+            if let Err(err) = arguments(Some(CBuildSystem::Autotools), e, &Default::default()) {
+                panic!("{err}: {e}");
+            }
+        }
     }
 }
