@@ -178,7 +178,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 
 ## Status
 
-**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (52be10c, 2026-12-22). There is no release and no public service.
+**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (27780eb, 2026-12-25). There is no release and no public service.
 
 | Area | State |
 |---|---|
