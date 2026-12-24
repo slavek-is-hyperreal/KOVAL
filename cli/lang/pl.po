@@ -1101,8 +1101,8 @@ msgid "no server is configured"
 msgstr "nie skonfigurowano serwera"
 
 #: cli/src/render.rs
-msgid "the server did not answer: {error}"
-msgstr "serwer nie odpowiedział: {error}"
+msgid "no usable key list from the server: {error}"
+msgstr "serwer nie dał listy kluczy, której można użyć: {error}"
 
 #: cli/src/render.rs
 msgid "the key list at {from} does not name the keys that signed"

@@ -42,6 +42,7 @@ pub enum NotChecked {
     /// The caller did not run [`check_revocations`].
     NotAsked,
     NoServer,
+    /// No answer, an error status or a body that is not a key list.
     Unreachable,
     /// The server's list does not name every key that signed.
     KeysNotListed,
@@ -57,7 +58,8 @@ impl Revocations {
     }
 }
 
-/// Asks the server which of the pinned `keys` it has revoked and marks them.
+/// Asks the server which of the pinned `keys` it has revoked (or gave a status
+/// this version does not know) and marks them.
 /// The answer can only take trust away ([`KeyList::take_revocations`]); it
 /// never adds a key. A server that was broken into can hide a revocation.
 pub fn check_revocations(server_url: Option<&str>, keys: &mut KeyList, bundle: &Bundle) -> Revocations {

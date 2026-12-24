@@ -408,7 +408,7 @@ fn revocation_line(r: &koval_core::verify::Revocations, p: Painter) -> String {
         None => return tr!("Revocations: checked with {from}", from),
         Some(NotChecked::NotAsked) => tr!("the server was not asked"),
         Some(NotChecked::NoServer) => tr!("no server is configured"),
-        Some(NotChecked::Unreachable) => tr!("the server did not answer: {error}", error = one_line(r.error.as_deref().unwrap_or_default())),
+        Some(NotChecked::Unreachable) => tr!("no usable key list from the server: {error}", error = one_line(r.error.as_deref().unwrap_or_default())),
         Some(NotChecked::KeysNotListed) => tr!("the key list at {from} does not name the keys that signed", from),
     };
     tr!("Revocations: {not_checked} ({why}). A key revoked after your key file was saved is still accepted.", not_checked = p.red(word!("NOT CHECKED")), why)

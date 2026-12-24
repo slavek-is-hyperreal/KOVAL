@@ -387,7 +387,8 @@ signed with both algorithms. Every check is run and reported.
   keys and a configured server, `GET /keys` is read and can only take trust
   away. `--json`: `revocations` is `{"checked": true, "from": ...}` or
   `{"checked": false, "reason": "no_server" | "unreachable" |
-  "keys_not_listed", ...}`; `NOT CHECKED` is not a failure (exit 0), a
+  "keys_not_listed", ...}` (`unreachable`: no answer, an error status or
+  something that is not a key list); `NOT CHECKED` is not a failure (exit 0), a
   script that needs the check must read `checked`. When the server does not
   answer, the request can take up to 10 seconds.
 - **Result**: exit 0 and a `verified` document (`--json`: `verified`,

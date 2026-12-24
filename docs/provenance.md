@@ -212,8 +212,8 @@ signature names its algorithm and its key id:
 - When several entries of a list name one key id, the most restrictive status
   wins. An entry with only `keyid` and `"status": "revoked"` revokes the key.
 - A key of an algorithm this version does not know, or whose id does not match
-  its bytes, is skipped and named in the result (`skipped_keys`); the rest of
-  the list is used. A signature that needs such a key fails.
+  its bytes, is skipped, and a key with an unknown status is refused; all are
+  named in the result (`skipped_keys`). The rest of the list is used. A signature that needs such a key fails.
 
 Contract for later versions, so that installed verifiers keep working: a key
 list may gain members, but `keyid`, `alg`, `publicKey` and `status` stay
@@ -242,10 +242,11 @@ How a verifier with a **pinned** key file learns of it:
 - **A new key file always works.** It replaces the saved one, or the user sets
   `"status": "revoked"` on the entry.
 - **The check when online.** With pinned keys and a configured server,
-  `koval verify` also reads the server's `GET /keys` and marks as revoked the
-  pinned keys that the server revokes. The answer can only take trust away: it
+  `koval verify` also reads the server's `GET /keys` and marks the pinned keys
+  that the server revokes, or lists with a status this version does not know.
+  The answer can only take trust away: it
   never adds a key and never lifts a revocation. The output says whether the
-  check happened (`revocations`); without a server, without an answer, or when
+  check happened (`revocations`); without a server, without a usable answer, or when
   the server's list does not name the keys that signed, it says
   `NOT CHECKED` and verification goes on with the file alone.
 - **What this does not promise.** Whoever controls the server can hide a
