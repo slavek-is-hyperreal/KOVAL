@@ -238,8 +238,9 @@ run_strip() {
   done
   # control: without the pass the same flags DO use those instructions
   $CLANG -O2 $ALLF -c "$HERE/feat_strip.c" -o strip-native.o
-  if "$CHECKISA" strip-native.o core2 > /dev/null 2>&1; then bad "strip/control (native must contain core2-foreign insns)"
-  else ok "strip/control (native build is detected as out-of-target)"; fi
+  "$CHECKISA" strip-native.o core2 > /dev/null 2>&1; local rc=$?  # 1: findings; 0: clean; 2: not checked
+  if [ $rc = 1 ]; then ok "strip/control (native build is detected as out-of-target)"
+  else bad "strip/control (native must contain core2-foreign insns)" "check-isa exit $rc"; fi
   # explicit feature list instead of a CPU name: only +sse2 -> no SSE3+ at all
   SWAROG_TARGET_FEATURES="+sse2,+cx8,+fxsr,+mmx,+x87" swarog_cc "" "" -O2 $ALLF -c "$HERE/feat_strip.c" -o strip-feat.o 2> strip-feat.err
   check "strip/explicit features build" test -s strip-feat.o
@@ -632,33 +633,33 @@ run_tzcnt() {
   # policy: unlike tzcnt there is NO NOTE tier: LLVM never emits lzcnt for a target without it,
   # so one in a binary is hand-written code and is a finding by default (both tools).
   swarog_cc core2 "" -O2 -c "$HERE/asm_lzcnt.c" -o "$B/al.o"
-  check "lzcnt/check-isa core2: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o core2 > /dev/null"
-  check "lzcnt/check-isa ivb: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o ivb > /dev/null"
-  check "lzcnt/check-isa pentium-m: hand-written lzcnt is a finding by default" bash -c "! $CHECKISA $B/al.o pentium-m > /dev/null"
+  check "lzcnt/check-isa core2: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o core2 > /dev/null; [ \$? = 1 ]"
+  check "lzcnt/check-isa ivb: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o ivb > /dev/null; [ \$? = 1 ]"
+  check "lzcnt/check-isa pentium-m: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o pentium-m > /dev/null; [ \$? = 1 ]"
   check "lzcnt/source scan finds the inline asm" bash -c "$SCAN src $HERE/asm_lzcnt.c | grep -q 'inline-asm x1'"
   if [ $HAVE_SDE = 1 ]; then
-    check "lzcnt/scan-asm default on core2: finding (XED decodes F3 0F BD as BSR there; probed)" bash -c "! $SCAN bin $B/al.o --cpu core2 > /dev/null"
-    check "lzcnt/scan-asm default on ivybridge: finding" bash -c "! $SCAN bin $B/al.o --cpu ivybridge > /dev/null"
-    check "lzcnt/scan-asm default on pentium-m: finding" bash -c "! $SCAN bin $B/al.o --cpu pentium-m > /dev/null"
+    check "lzcnt/scan-asm default on core2: finding (XED decodes F3 0F BD as BSR there; probed)" bash -c "$SCAN bin $B/al.o --cpu core2 > /dev/null; [ \$? = 1 ]"
+    check "lzcnt/scan-asm default on ivybridge: finding" bash -c "$SCAN bin $B/al.o --cpu ivybridge > /dev/null; [ \$? = 1 ]"
+    check "lzcnt/scan-asm default on pentium-m: finding" bash -c "$SCAN bin $B/al.o --cpu pentium-m > /dev/null; [ \$? = 1 ]"
     check "lzcnt/scan-asm on haswell (has LZCNT): clean" "$SCAN" bin "$B/al.o" --cpu haswell
-    check "lzcnt/scan-asm --strict changes nothing (still a finding on core2)" bash -c "! $SCAN bin $B/al.o --cpu core2 --strict > /dev/null"
+    check "lzcnt/scan-asm --strict changes nothing (still a finding on core2)" bash -c "$SCAN bin $B/al.o --cpu core2 --strict > /dev/null; [ \$? = 1 ]"
   fi
   # 2. check-isa: tzcnt-encoded instructions are reported; --strict counts them
   swarog_cc core2 "" -O2 -c "$HERE/feat_strip.c" -o "$B/fs.o"
   check "tzcnt/check-isa default: NOTE printed, exit 0" bash -c "$CHECKISA $B/fs.o core2 | grep -q 'NOTE: .* tzcnt-encoded'"
-  check "tzcnt/check-isa --strict: counted, exit != 0" bash -c "! $CHECKISA $B/fs.o core2 --strict > /dev/null"
+  check "tzcnt/check-isa --strict: counted, exit != 0" bash -c "$CHECKISA $B/fs.o core2 --strict > /dev/null; [ \$? = 1 ]"
   # 3. hand-written tzcnt in inline asm: invisible to the IR pass; scan-asm sees it
   swarog_cc core2 "" -O2 -c "$HERE/asm_tzcnt.c" -o "$B/at.o"
   check "tzcnt/source scan finds the inline asm" bash -c "$SCAN src $HERE/asm_tzcnt.c | grep -q 'inline-asm x1'"
   if [ $HAVE_SDE = 1 ]; then
     check "tzcnt/scan-asm default: tzcnt reported in a NOTE" bash -c "$SCAN bin $B/at.o --cpu core2 | grep -q 'NOTE: 1 TZCNT-encoded'"
-    check "tzcnt/scan-asm --strict on core2: hand-written tzcnt is a finding" bash -c "! $SCAN bin $B/at.o --cpu core2 --strict > /dev/null"
+    check "tzcnt/scan-asm --strict on core2: hand-written tzcnt is a finding" bash -c "$SCAN bin $B/at.o --cpu core2 --strict > /dev/null; [ \$? = 1 ]"
     check "tzcnt/scan-asm --strict on haswell (has BMI1): clean" "$SCAN" bin "$B/at.o" --cpu haswell --strict
-    check "tzcnt/scan-asm --strict on pentium-m (no BMI1): finding" bash -c "! $SCAN bin $B/at.o --cpu pentium-m --strict > /dev/null"
+    check "tzcnt/scan-asm --strict on pentium-m (no BMI1): finding" bash -c "$SCAN bin $B/at.o --cpu pentium-m --strict > /dev/null; [ \$? = 1 ]"
     # rdtscp encoding (XED chip tables accept it everywhere)
     swarog_cc core2 "" -O2 -c "$HERE/asm_rdtscp.c" -o "$B/ar.o"
-    check "rdtscp/scan-asm: hand-written rdtscp flagged on core2" bash -c "! $SCAN bin $B/ar.o --cpu core2 > /dev/null"
-    check "rdtscp/scan-asm: hand-written rdtscp flagged on pentium-m" bash -c "! $SCAN bin $B/ar.o --cpu pentium-m > /dev/null"
+    check "rdtscp/scan-asm: hand-written rdtscp flagged on core2" bash -c "$SCAN bin $B/ar.o --cpu core2 > /dev/null; [ \$? = 1 ]"
+    check "rdtscp/scan-asm: hand-written rdtscp flagged on pentium-m" bash -c "$SCAN bin $B/ar.o --cpu pentium-m > /dev/null; [ \$? = 1 ]"
     check "rdtscp/scan-asm: rdtscp clean on nehalem" "$SCAN" bin "$B/ar.o" --cpu nehalem
   else skip "tzcnt/rdtscp scan-asm" "SDE unset"; fi
   # 4. rdtscp opt-in: lfence; rdtsc, aux = 0, warning
