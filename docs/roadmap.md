@@ -188,7 +188,8 @@ The current version of each decision; the date is when it was last changed.
    blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
    The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
    floating point) are done (2026-12-23). Next in SWARog, before Guard G1 and G2 (owner, 2026-12-23): what is still missing in AVX and
-   AVX-512 except FP16, then Runtime R6 (AMX). Its per-thread memory is designed so that virtual memory for Emu64 can use it later.
+   AVX-512 except FP16 (done with the packages mem512 and bf16; a few rare instructions such as AVX512ER are left), then
+   Runtime R6 (AMX). Its per-thread memory is designed so that virtual memory for Emu64 can use it later.
    Faults of the server found in the audit are fixed beside it. No other large SWARog work starts before Guard.
    **Random programs every night** (owner, 2026-12-23): small generated programs that mix replaced instructions with
    ordinary code, compiled at several optimization levels and compared with the native result, beside the nightly SDE run.

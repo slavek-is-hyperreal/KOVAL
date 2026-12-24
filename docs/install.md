@@ -87,7 +87,8 @@ sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
 ```
 
 Copy the kernel and the images to `/usr/local/lib/koval/images` and set `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and
-`KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to their real names (no C/C++ image: remove the last one).
+`KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to their real names. Without a C/C++ image leave the last one
+empty (`KOVAL_FC_ROOTFS_C=`) and keep the line.
 
 Then add to `/etc/koval/server.env` and restart `koval.service` (without this the server does not accept
 accounts):
