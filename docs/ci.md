@@ -4,7 +4,7 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote` and 
 
 | Workflow | Jobs | What it does |
 |---|---|---|
-| `rust.yml` | `fmt`, `clippy-test` | `cargo fmt --all --check` (non-blocking, see below); `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `scripts/lang.py check` (translation files are current, no Polish text is missing). Firecracker and network tests skip unless `KOVAL_TEST_FC` / `KOVAL_TEST_NETWORK` are set. |
+| `rust.yml` | `fmt`, `clippy-test` | With one fixed Rust version (`RUSTUP_TOOLCHAIN` in the file, the one of the Rust guest image): `cargo fmt --all --check` (non-blocking, see below); `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `scripts/lang.py check` (translation files are current, no Polish text is missing). Firecracker and network tests skip unless `KOVAL_TEST_FC` / `KOVAL_TEST_NETWORK` are set. |
 | `swarog.yml` | `plugin` (LLVM 18, 19, 23) | Builds the SWARog plugin and runs `ctest` without Intel SDE (SDE-dependent checks skip). 18: Ubuntu 24.04 packages (18.1.3). 19.1.7 and 23.1.8: official release tarballs, sha256 pinned in the matrix. |
 | `swarog-sde.yml` | `equivalence` (LLVM 18, 19, 23, four groups of tests each) | Every night and by hand, not on a push: the equivalence tests against Intel SDE. Does not decide about `main`. |
 | `supply-chain.yml` | `cargo-deny`, `local-paths`, `secrets` | cargo-deny (`deny.toml`: advisories, licenses, bans, sources); `scripts/check-local-paths.sh` rejects machine-specific paths in tracked files (placeholders such as `/home/developer/` are allowed); `scripts/check-probes.py` checks that the served probe binaries were built from the probe source in the tree; gitleaks over the full history. |

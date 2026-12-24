@@ -11,6 +11,9 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
+  # One fixed version, the one of the Rust guest image (deploy/images): a new Clippy must not stop a
+  # change that has nothing to do with it. Raise it on purpose, in its own commit.
+  RUSTUP_TOOLCHAIN: "1.100.1"
 jobs:
   fmt:
     # Non-blocking while the tree is not rustfmt-clean (see docs/ci.md): the
@@ -21,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal -c rustfmt
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt
       - run: cargo fmt --all --check
         continue-on-error: true
   clippy-test:
@@ -32,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
       # llvm-tools: the PGO tests need llvm-profdata of rustc's LLVM version.
-      - run: rustup toolchain install stable --profile minimal -c clippy -c llvm-tools
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy -c llvm-tools
       - name: Sandbox for the fetch tests (bubblewrap, unprivileged user namespaces)
         run: |
           sudo apt-get update
