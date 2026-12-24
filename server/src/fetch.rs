@@ -136,11 +136,24 @@ fn check_manifests(root: &Path) -> Result<(), String> {
         let mut found: Vec<String> = Vec::new();
         let file = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy();
         scan_dependencies(&doc, &short(&file), &mut found)?;
-        // Workspace members.
+        // Workspace members. A member that the workspace excludes is not one
+        // for cargo either.
+        let excluded: Vec<PathBuf> = doc
+            .get("workspace")
+            .and_then(|w| w.get("exclude"))
+            .and_then(|e| e.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str())
+            .map(|e| lexical_normalize(&dir.join(e)))
+            .collect();
         if let Some(members) = doc.get("workspace").and_then(|w| w.get("members")).and_then(|m| m.as_array()) {
             for m in members.iter().filter_map(|m| m.as_str()) {
                 for member in expand_member(root, &dir, m)? {
-                    queue.push(member);
+                    let by_pattern = m.ends_with("/*");
+                    if !(by_pattern && excluded.iter().any(|e| member.starts_with(e))) {
+                        queue.push(member);
+                    }
                 }
             }
         }
@@ -413,7 +426,8 @@ fn sandboxed_cargo(
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
-        eprintln!("cargo {} failed ({}): {}", cargo_args[0], output.status, tail.trim());
+        // `out_dir` lies in the job's own directory, so this names the job.
+        eprintln!("cargo {} in {} failed ({}): {}", cargo_args[0], out_dir.display(), output.status, tail.trim());
         return Err(failure.to_string());
     }
     Ok(output)
@@ -872,5 +886,30 @@ mod tests {
             let lock = toml::from_str(&LOCK_OK.replace(original, bad)).unwrap();
             assert!(download_package(&lock).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_excluded_crate_is_not_looked_at() {
+        let d = fixture();
+        d.write("Cargo.lock", EMPTY_LOCK);
+        d.write("m/kept/Cargo.toml", "[package]\nname = \"kept\"\nversion = \"0.1.0\"\n");
+        d.write("m/out/Cargo.toml", "[package]\nname = \"out\"\nversion = \"0.1.0\"\n[dependencies]\nbad = { git = \"https://example.invalid/r\" }\n");
+        d.write("Cargo.toml", &format!("{BARE}[workspace]\nmembers = [\"m/*\"]\nexclude = [\"m/out\"]\n"));
+        check_lockfile(&d.0).unwrap();
+        // Named as a member, or reached by a path dependency, it counts again.
+        d.write("Cargo.toml", &format!("{BARE}[workspace]\nmembers = [\"m/*\", \"m/out\"]\nexclude = [\"m/out\"]\n"));
+        assert!(check_lockfile(&d.0).unwrap_err().contains("'bad'"));
+        d.write("Cargo.toml", &format!("{BARE}[dependencies]\nout = {{ path = \"m/out\" }}\n[workspace]\nmembers = [\"m/*\"]\nexclude = [\"m/out\"]\n"));
+        assert!(check_lockfile(&d.0).unwrap_err().contains("'bad'"));
+    }
+
+    #[test]
+    fn a_project_without_dependencies_is_prepared() {
+        let d = fixture();
+        d.write("Cargo.toml", BARE);
+        d.write("Cargo.lock", EMPTY_LOCK);
+        let out = TestDir::new();
+        let r = vendor_dependencies(&d.0, &out.0, 60).unwrap();
+        assert!(r.cargo_config.is_empty() && r.vendor_dir.is_dir());
     }
 }
