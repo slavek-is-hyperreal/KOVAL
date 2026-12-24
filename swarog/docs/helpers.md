@@ -8,6 +8,7 @@ and the owner's decisions are in [ideas/swarog-helpers-in-rust.md](../../ideas/s
 | Helper | Used for |
 |---|---|
 | `fma_f64`, `fma_f32` | Exact fused multiply-add in integers: `double`, and `float` on targets without SSE2 (or with `SWAROG_FMA_IMPL=int`). Until 2026-12-19 these were C++ (`fmaSoftHelper`). |
+| `fma_rc_f64`, `fma_rc_f32` | Fused multiply-add in integers with a given rounding mode, DAZ and FTZ: the AVX-512 forms with embedded rounding (`lib/lower/mem512.inc`). |
 | `clmul_ct64`, `clmul_ct32` | Carry-less multiply (`pclmulqdq`) without PCLMUL, 64-bit and 32-bit targets, constant time ([fast-lowerings.md](fast-lowerings.md#4-pclmulqdq-without-pclmul-integer-multiplies)). Inlined into the checked crypto helper `swarog.clmul64`. |
 
 ## How it works

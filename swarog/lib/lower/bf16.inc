@@ -4,7 +4,8 @@
 // Lowerings: BF16 (AVX512_BF16) and AVX-NE-CONVERT. Included by SWARogLower.cpp inside its
 // anonymous namespace; rules: rules/bf16.automagicon; semantics: docs/stage5b-bf16.md.
 // None of these instructions reads or writes MXCSR (no exception flag, no trap, no rounding
-// control, no DAZ or FTZ of the caller), and neither does any lowering here.
+// control, no DAZ or FTZ of the caller). No result here depends on the caller's MXCSR either:
+// the dot product sets its own and restores it.
 
 static cl::opt<int> OptDbgBf16Mut(
     "swarog-debug-bf16-mutation", cl::init(0), cl::Hidden,

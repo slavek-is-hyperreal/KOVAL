@@ -5,6 +5,8 @@ Written at the end of stage 4 (2026-12-18). Later changes that touch this stage 
 - The feature rules of the wide forms are exact now: `aesni.aes*.256` -> `vaes+avx`, `.512` -> `vaes+avx512f`, `pclmulqdq.256` -> `vpclmulqdq+avx`, `.512` -> `vpclmulqdq+avx512f` (before, `pclmulqdq.256/.512` mapped to `pclmul` and reached `llc` on Ivy Bridge and Haswell, which aborted); GFNI per width. Tests `crypto/opt+llc` and `table/feature`; `-swarog-debug-drop-rule=pclmulqdq.256` restores the old abort.
 - The "Test results" section is the stage-4 snapshot. Current per-group counts are in the [README](../README.md#verification); `ctest` has 14 tests now (the `fp` group was added).
 - Mutation checks 19 to 27 (cmp, `vcvtps2ph`, FMA) were added after the crypto ones (13 to 18); they do not affect the crypto lowerings.
+- `swarog.clmul64` has no loop now ([fast-lowerings.md](fast-lowerings.md), section 4), and SHA-512, SM3
+  and SM4 are lowered since stage 5B ([intext](stage5b-intext.md)). Key Locker is still refused.
 
 Everything below is lowered mechanically from a fixed semantics table and checked bit for
 bit against the native instruction on an Intel SDE chip (AES / PCLMUL: `-wsm`, Westmere;
@@ -210,7 +212,7 @@ timings (no benchmarking was done here; the clmul timings are in fast-lowerings.
 
 ## Open points
 
-* `swarog.clmul64` uses a 64-iteration loop; LLVM trunk's `llvm.clmul` would replace it.
+* LLVM trunk's `llvm.clmul` could replace the `swarog.clmul64` helper.
 * Constant time is shown at the IR and instruction level; no dudect run (informational only, skipped).
-* SHA-512, SM3, SM4 and Key Locker are untouched (stage 5 / hard errors).
+* Key Locker is untouched (hard errors).
 * Stage 5: lower SIMD rungs for Pentium M, then AVX-512.

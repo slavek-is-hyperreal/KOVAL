@@ -8,8 +8,9 @@
 //
 // Properties:
 //  * Fixed rules, rules/*.automagicon (no heuristics, no rewriting of source code).
-//  * Every lowering is meant to be bit-identical to the native instruction;
-//    this is checked by swarog/test (random + edge-case inputs, native AVX2
+//  * Every lowering is meant to be bit-identical to the native instruction
+//    (known exceptions: the opt-ins, dpps NaN payloads, float and double FMA
+//    when MXCSR.RC is not nearest); this is checked by swarog/test (random + edge-case inputs, native AVX2
 //    under Intel SDE as the oracle).
 //  * An x86 intrinsic whose ISA feature is missing on the target and that has
 //    no lowering is a HARD ERROR (never silently kept).
@@ -2011,7 +2012,7 @@ void expandHalfOps(Function &F) {
 // Table 3-1 "Comparison Predicate for CMPPD and CMPPS Instructions"). imm[4:0]
 // selects one of 32 predicates; imm[4] only changes QNaN signalling (exceptions are
 // not modelled), so predicate k and k+16 give the same mask. The legacy SSE
-// encoding has imm[2:0] only: a predicate >= 8 needs AVX (see immFeature()).
+// encoding has imm[2:0] only: a predicate >= 8 needs AVX (see sseCmpPredicate()).
 // Result: all ones / all zeros per element. Scalar forms: element 0 is the mask,
 // the upper elements come from the first operand.
 const CmpInst::Predicate CmpPred[16] = {

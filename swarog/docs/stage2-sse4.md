@@ -6,8 +6,10 @@ Written at the end of stage 2 (2026-12-18). Later changes that touch this stage:
 
 - The feature rule `sse42.crc32` -> `crc32` (LLVM 18 selects the CRC32 instruction only with the separate `crc32` feature), so a hand-written `-mattr=+sse4.2` without `+crc32` now lowers instead of aborting the backend; test `table/crc32` ([fixes-2026-12.md](fixes-2026-12.md), row 5; [doccheck-report.md](doccheck-report.md), item 11).
 - `mpsadbw` with a non-constant immediate and the `vcvtps2ph` immediates are per-function diagnostics, no longer fatal errors; `vcvtps2ph` honours MXCSR.RC (row 4).
-- The `round` lowering below is unchanged; MXCSR.DAZ is still not modelled.
-- The doc cross-check counts are in [doccheck-report.md](doccheck-report.md) (a dated snapshot with a status table); the lowering table now has 190 entries.
+- `round` is now lowered inline, without a libm call, and its compares honour MXCSR.DAZ
+  ([fast-lowerings.md](fast-lowerings.md), section 1).
+- The doc cross-check counts are in [doccheck-report.md](doccheck-report.md) (a dated snapshot with a status table); the lowering table had 190 entries then (stage 5B added
+  several hundred, see [support-matrix.md](support-matrix.md)).
 
 Everything below is lowered mechanically from a fixed semantics table and is
 checked bit for bit against the native instruction (Intel SDE `-nhm` as the
@@ -86,7 +88,9 @@ never added or kept; a negation is never dropped (`-sse`, `-x87`, ...). The
 lowering decisions of a function use the target CPU with that function's
 negations applied, so a function built with `-mno-sse` never gets a lowering
 that needs SSE. A feature the target has but the function does not list is not
-added to the attribute; the target CPU supplies it as before.
+added to the attribute; the target CPU supplies it as before. One exception (added later): where a
+rule accepts either of two features and the function has only the one the target lacks, the other
+one is added.
 
 ## tzcnt on targets without BMI1 (finding and decision)
 
@@ -140,7 +144,5 @@ fails if any key is not an intrinsic (`-swarog-list-classes` against the
   becomes `llvm.cttz(x, false)`, which LLVM guards on pre-BMI targets (see the
   tzcnt section), so only the `bmi.*` intrinsics need table entries.
 - `pdep`/`pext` have no cheap software form; a table-free loop is exact but slow.
-- SSE4.1 `round` modes 0-3 still call libm on targets without SSE4.1; an inline
-  integer-based form could remove the call.
 - `pcmpstr` is a helper function per imm8; for hot loops with a constant string
   length a specialised unrolled form would be faster.

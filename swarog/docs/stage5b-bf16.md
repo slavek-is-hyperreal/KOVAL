@@ -18,7 +18,8 @@ lowerings need SSE2; below it every operation is refused.
 
 ## Semantics
 
-None of these instructions reads or writes MXCSR, and no lowering does: no rounding
+None of these instructions reads or writes MXCSR, and no result of a lowering depends on the
+caller's MXCSR (the dot product sets its own value and restores it): no rounding
 control, no DAZ or FTZ of the caller, no exception flag, no trap. The tests run every
 operation under nine MXCSR values (all four roundings, DAZ, FTZ, all of them, every
 exception unmasked, every flag already set) and hash MXCSR after it.

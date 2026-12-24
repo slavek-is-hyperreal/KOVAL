@@ -498,8 +498,8 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `.cargo/config.toml` have no effect. `-Z` options in
   `rustflags` fail as on any stable compiler, and `-C no-prepopulate-passes`
   (which would disable the plugin) is refused with `KV-B0003`.
-- Lowerings are exact. The documented exceptions (FMA ignores MXCSR rounding
-  modes and DAZ, exception flags, `dpps` NaN payloads) and the opt-ins, which
+- Lowerings are exact. The documented exceptions (FMA needs MXCSR.RC at round to
+  nearest and does not model DAZ; exception flags; `dpps` NaN payloads) and the opt-ins, which
   approximate on purpose, are listed in `swarog/README.md`.
 - What was lowered, the scan and the plugin version are in the job's
   `build_metadata` (`docs/api.md`) and, when SWARog was applied, in

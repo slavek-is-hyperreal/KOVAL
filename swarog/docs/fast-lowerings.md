@@ -1,8 +1,9 @@
 # Faster exact lowerings (2026-12)
 
-Lowerings that were exact but slow, or that left a library call to LLVM. All of them give the bits
-of the instruction for every MXCSR rounding mode, DAZ and FTZ setting (exception flags are not
-modelled), and each has a mutation that proves that its test can fail.
+Lowerings that were exact but slow, or that left a library call to LLVM. Sections 1 to 4 give the
+bits of the instruction for every MXCSR rounding mode, DAZ and FTZ setting (exception flags are not
+modelled). Section 5 does not: the f32 FMA needs MXCSR.RC at round to nearest. Each lowering has a
+mutation that proves that its test can fail.
 
 ## 1. No library calls below SSE4.1 and F16C
 
@@ -136,6 +137,11 @@ NaN rules included. The double compares are not changed by MXCSR.DAZ (`s` is nev
 double). Functions with loose floating-point attributes keep the previous code: the backend could
 there turn `fptrunc(fpext(a) * fpext(b) + fpext(c))` into float arithmetic. `SWAROG_FMA_IMPL=odd-always`
 turns the fast path off.
+
+Rounding mode: the fast path and the round-to-odd path both add in double under the caller's MXCSR,
+and TwoSum needs round to nearest. With a directed MXCSR.RC the result is not guaranteed to be the
+directed one or the nearest one. The integer helper (`SWAROG_FMA_IMPL=int`, and targets without
+SSE2) always rounds to nearest even.
 
 New test data in `fp_equiv.c`: ties on the denormal grid (`a*b = 2^-150 - 2^-182`, `c` an odd
 multiple of 2^-149: in double the sum rounds to a midpoint of two denormal floats while the exact
