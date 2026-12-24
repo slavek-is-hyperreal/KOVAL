@@ -656,7 +656,7 @@ curl -X POST http://localhost:8080/webhooks \
 #### B. List Active Webhooks
 `GET /webhooks`
 
-Returns an array of registered webhooks associated with the authenticated Bearer token.
+Returns an array of registered webhooks associated with the authenticated Bearer token. An administrator, too, sees only the webhooks of their own token.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
@@ -960,7 +960,9 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).
 - **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
 
-- **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`.
+- **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`. The script's messages follow the user's locale, or `KOVAL_LANG`.
+
+The script runs on Linux where `uname -m` says `x86_64`, `aarch64`, `i686` or `armv6l`; elsewhere it stops with "Unsupported architecture".
 
 ##### Input validation
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:

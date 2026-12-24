@@ -64,6 +64,8 @@ Server settings:
 | `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
+| `KOVAL_ASK_PROBE_LEVEL` | unset | `1`: the install script asks on a terminal how long the probe may measure, unless `?probe=` sets it. |
+| `KOVAL_BCRYPT_COST` | `12` | bcrypt cost, 4 to 31; another value gives a warning and the default. |
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
@@ -74,7 +76,7 @@ Server settings:
 | `KOVAL_LLVM_PROFDATA` | `llvm-profdata` of the Rust toolchain | `llvm-profdata` used to merge PGO profiles. |
 | `KOVAL_AUTH_MODE`, `KOVAL_OIDC_*` | `legacy` | Keycloak/OIDC settings, see [auth-keycloak.md](auth-keycloak.md). |
 | `KOVAL_PROVENANCE_KEYS_DIR` | `provenance-keys/` next to the database | Provenance signing keys (mode 0700), see [provenance.md](provenance.md). |
-| `KOVAL_PROVENANCE_REQUIRED` | unset | `1`: a build that cannot be signed fails instead of finishing unsigned. |
+| `KOVAL_PROVENANCE_REQUIRED` | unset | `1`, `true` or `yes`: a build that cannot be signed fails instead of finishing unsigned. |
 | `KOVAL_BUILDER_ID` | `urn:koval:builder:koval-server` | Builder id written into statements and log checkpoints. |
 | `KOVAL_FETCH_SYSROOT` | `rustc --print sysroot` | Pinned toolchain whose `cargo` vendors dependencies in the bwrap fetch phase. Set it for the service user, which has no rustup. |
 
