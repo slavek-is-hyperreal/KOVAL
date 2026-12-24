@@ -29,10 +29,15 @@ and describe the past. Where this page and the code disagree, find out which one
   time**, do not use them with secret masks. A constant mask becomes straight-line code.
 - The pdep/pext and crypto helper functions are `linkonce_odr` hidden, not `internal`:
   interprocedural passes rewrite the arguments of internal functions.
-- `tzcnt` on a target without BMI1: LLVM emits `rep bsf` (the same bytes) for `cttz` and tests
-  for zero itself, so compiled code is safe. The bytes cannot be told from a hand-written
-  `tzcnt`: `check-isa.sh` and `scan-asm` print a note and fail only with `--strict`. Use
-  `--strict` for a binary that may hold hand-written assembly.
+- `tzcnt` on a target without BMI1 runs as `bsf` (the prefix is ignored). For input 0 the
+  value differs (`tzcnt` gives the operand size, `bsf` leaves the destination undefined); for
+  other inputs only the flags differ (`tzcnt` sets ZF when bit 0 is set and clears CF; `bsf`
+  clears ZF and leaves CF undefined). LLVM emits `rep bsf` (the same bytes) for `cttz` and
+  handles zero itself, so code compiled for such a target is safe. Code built for a processor
+  with BMI1 may rely on `tzcnt`, and the bytes cannot tell: `check-isa.sh` and `scan-asm` print
+  a note and fail only with `--strict`; `swarog doctor` accepts it and explains
+  ([swarog-doctor.md](../../docs/swarog-doctor.md)). Use `--strict` for a binary that may hold
+  hand-written assembly.
 - `lzcnt` on a target without LZCNT is always a finding: it runs as `bsr` and gives another
   number.
 - TBM: Intel SDE does not emulate it, so the oracle is a reference implementation written from

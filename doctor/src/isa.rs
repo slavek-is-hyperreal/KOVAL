@@ -208,10 +208,13 @@ pub fn missing(ins: &Instruction, flags: &[String]) -> Vec<Missing> {
     out
 }
 
-/// `tzcnt` (F3 0F BC) on a target without BMI1, missing nothing else: LLVM
-/// emits `rep bsf` this way for a nonzero input, where both agree. The
-/// server's scan and `check-isa.sh` report these as a note, not as a
-/// violation; doctor does the same.
+/// `tzcnt` (F3 0F BC) on a target without BMI1, missing nothing else: the
+/// processor ignores the prefix and runs `bsf`, so the program goes on. For a
+/// nonzero input the value is the same, the flags are not (`report::TZCNT_NOTE`
+/// says what differs). LLVM emits these bytes on purpose as `rep bsf`, and
+/// they cannot be told from a `tzcnt` somebody meant. The server's scan and
+/// `check-isa.sh` report these as a note, not as a violation; doctor accepts
+/// them too and says so.
 pub fn is_tzcnt_on_non_bmi(ins: &Instruction, missing: &[Missing], flags: &[String]) -> bool {
     ins.mnemonic() == Mnemonic::Tzcnt
         && !flags.iter().any(|f| f == "bmi1")
