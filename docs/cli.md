@@ -136,7 +136,7 @@ koval build https://github.com/you/my-project --output out --wait
 
 **The branch.** Without `--ref` the project's own default branch is built (`HEAD`), whatever its name; `koval plan` shows the commit it resolves to. A branch, tag or commit that does not exist gives a failed build whose hint names `--ref`.
 
-**The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
+**The target machine.** Without `--profile` the build is made for **this** machine, which is measured first (`koval probe --level quick`). For another machine, run `koval probe --save machine.json` there and pass `--profile machine.json`. If no CPU feature can be read on this machine, nothing is sent and the command asks for `--profile` (`KV-U0001`). `koval plan` does not measure: without `--profile` it plans for a machine with no known CPU features.
 
 Without other options the command returns as soon as the job is queued:
 
@@ -289,9 +289,11 @@ Manage Profile-Guided Optimization two-phase pipelines from the terminal.
 
 ### A. Submit Instrumentation Job
 ```bash
-koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0" --cpu "native"
+koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0"
 ```
-`--cpu` (default `native`) is sent as the CPU flag of a minimal hardware profile; `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
+The machine is chosen as for `koval build` (section 3a): without `--profile` this machine is measured and its profile is sent; for another machine pass `--profile machine.json`, written there by `koval probe --save machine.json`. The optimized build that `pgo upload` starts uses the same profile. `--target <triple>` selects a cross target (see [api.md](api.md#1-trigger-hardware-aware-build) for the supported triples). An instrumented build with the full set of options is `koval build <project> --pgo-instrument` (section 3a).
+
+`--cpu` of earlier versions is refused (`KV-U0001`, nothing is sent): the default `native` or a name such as `x86-64-v3` went into the profile as a CPU feature of that name, which is no processor feature and which no built-in rule knows, so it never chose a processor.
 *Expected Output:*
 ```text
 =======================================================
@@ -500,7 +502,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
-| `pgo instrument` | `<project> [--git-ref <ref>] [--cpu <cpu>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`, `--cpu` default `native`). |
+| `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |

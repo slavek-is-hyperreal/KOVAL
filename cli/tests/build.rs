@@ -899,3 +899,67 @@ fn build_output_signed_with_a_revoked_key_says_what_to_do() {
     assert!(files(&out).is_empty(), "{:?}", files(&out));
     assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("build the program again"), "{}", text(&o));
 }
+
+const PGO: [&str; 3] = ["pgo", "instrument", "https://example.invalid/p"];
+
+/// The request of the only `POST /build` the server saw.
+fn submitted(seen: &Requests) -> schema::JobRequest {
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    serde_json::from_str(sent[0].rsplit("\r\n").next().unwrap()).unwrap()
+}
+
+#[test]
+fn pgo_instrument_sends_this_machine() {
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let o = koval(&srv, &[&PGO[..], &["--json"]].concat());
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let body = submitted(&seen);
+    let probe = docs(&koval(&srv, &["probe", "--json"])).remove(0);
+    let here: Vec<String> = serde_json::from_value(probe["profile"]["cpu"]["flags"].clone()).unwrap();
+    assert!(!here.is_empty());
+    assert_eq!(body.hardware.cpu.flags, here);
+    assert_eq!(body.pgo_phase.as_deref(), Some("instrument"));
+}
+
+#[test]
+fn pgo_instrument_sends_the_profile_file() {
+    let d = temp("pgo-profile");
+    let mut wanted = schema::HardwareProfile::default();
+    wanted.cpu.flags = vec!["sse2".into(), "avx2".into()];
+    wanted.cpu.core_count = 7;
+    let p = d.join("m.json");
+    std::fs::write(&p, serde_json::to_string(&wanted).unwrap()).unwrap();
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let o = koval(&srv, &[&PGO[..], &["--profile", p.to_str().unwrap(), "--json"]].concat());
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(serde_json::to_value(submitted(&seen).hardware).unwrap(), serde_json::to_value(&wanted).unwrap());
+    // A file that cannot be used fails as it does for `build`.
+    let bad = d.join("bad.json");
+    std::fs::write(&bad, "{}").unwrap();
+    for file in [bad.to_str().unwrap(), "/no/such/profile"] {
+        let build = koval(&srv, &["build", "https://example.invalid/p", "--profile", file, "--json"]);
+        let pgo = koval(&srv, &[&PGO[..], &["--profile", file, "--json"]].concat());
+        assert_eq!(failure(&pgo), failure(&build), "{file}");
+        assert_eq!(docs(&pgo)[0]["message"], docs(&build)[0]["message"]);
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// `--cpu` never chose anything: any value is refused and nothing is sent.
+#[test]
+fn pgo_instrument_refuses_cpu() {
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    for value in ["native", "x86-64-v3"] {
+        for server in [srv.as_str(), ""] {
+            let o = koval(server, &[&PGO[..], &["--cpu", value, "--json"]].concat());
+            assert_eq!(failure(&o), (Some(2), "KV-U0001".to_string()), "{}", text(&o));
+            let doc = docs(&o).remove(0);
+            assert!(doc["message"].as_str().unwrap().contains("--cpu"), "{doc}");
+            assert!(doc["hint"].as_str().unwrap().contains("--profile"), "{doc}");
+        }
+    }
+    let o = command(&srv, &[&PGO[..], &["--cpu", "native"]].concat()).env("KOVAL_LANG", "pl").output().unwrap();
+    assert!(text(&o).contains("opcja --cpu") && text(&o).contains("--profile"), "{}", text(&o));
+    assert!(seen.lock().unwrap().is_empty());
+}

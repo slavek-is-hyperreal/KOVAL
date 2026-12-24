@@ -461,10 +461,6 @@ msgid "cannot use the output directory '{dir}': {e}"
 msgstr "nie da się użyć katalogu „{dir}”: {e}"
 
 #: cli/src/main.rs
-msgid "Measuring this machine (for another machine use --profile)..."
-msgstr "Mierzę ten komputer (dla innego użyj --profile)..."
-
-#: cli/src/main.rs
 msgid "The build may have been queued: look at `koval job list` before you send it again."
 msgstr "Zlecenie mogło już trafić do kolejki: zanim wyślesz je drugi raz, sprawdź `koval job list`."
 
@@ -553,6 +549,14 @@ msgid "the command line"
 msgstr "wiersz poleceń"
 
 #: cli/src/main.rs
+msgid "the option --cpu was removed: it never chose a processor"
+msgstr "opcja --cpu została usunięta: nigdy nie wybierała procesora"
+
+#: cli/src/main.rs
+msgid "Leave it out to build for this machine, or use --profile FILE (written by `koval probe --save FILE` on the target machine)."
+msgstr "Pomiń ją, żeby budować dla tego komputera, albo podaj --profile PLIK (zapisany na komputerze docelowym przez `koval probe --save PLIK`)."
+
+#: cli/src/main.rs
 msgid "Uploading {count} .profraw files..."
 msgstr "Wysyłam pliki .profraw: {count}..."
 
@@ -583,6 +587,18 @@ msgstr "Listę pokaże: koval schema --errors"
 #: cli/src/probecmd.rs
 msgid "unknown level '{level}' (quick, standard or full)"
 msgstr "nieznany poziom „{level}” (quick, standard albo full)"
+
+#: cli/src/probecmd.rs
+msgid "Measuring this machine (for another machine use --profile)..."
+msgstr "Mierzę ten komputer (dla innego użyj --profile)..."
+
+#: cli/src/probecmd.rs
+msgid "the processor features of this machine cannot be read"
+msgstr "nie da się odczytać cech procesora tego komputera"
+
+#: cli/src/probecmd.rs
+msgid "Use --profile FILE (written by `koval probe --save FILE` on the target machine)."
+msgstr "Podaj --profile PLIK (zapisany na komputerze docelowym przez `koval probe --save PLIK`)."
 
 #: cli/src/probecmd.rs
 msgid "cannot write '{path}': {e}"
@@ -1493,8 +1509,8 @@ msgid "target architecture target triple"
 msgstr "Docelowa architektura (target triple)"
 
 #: koval --help
-msgid "cpu profile flag (e.g. native, x86-64-v3)"
-msgstr "Procesor (np. native, x86-64-v3)"
+msgid "Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it this machine is measured. The optimized build uses the same profile"
+msgstr "Profil sprzętu komputera docelowego (JSON zapisany przez `koval probe --save` albo koval-probe). Bez niego mierzony jest ten komputer. Build zoptymalizowany używa tego samego profilu"
 
 #: koval --help
 msgid "Upload profraw files and trigger optimization phase"
