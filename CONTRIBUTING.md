@@ -21,7 +21,7 @@ To discuss new feature concepts or significant architecture changes before writi
 ## 2. Prerequisites
 
 To contribute effectively, your local development system must have:
-- **Rust Toolchain**: a current stable release (the server's guest image pins 1.100.1; the workspace declares no minimum version and the test container uses `rust:latest`).
+- **Rust Toolchain**: a current stable release (the server's guest image pins 1.101.0; the workspace declares no minimum version and the test container uses `rust:latest`).
 - **Docker & Docker Compose**: Used to compile and run tests in an isolated environment with the cross-compilation toolchains.
 - **Git**: Used for tracking code updates and branch management.
 

@@ -94,9 +94,9 @@ esac''',
     "cargo": r'''echo "cargo $*" >> "$FAKE/user.log"; mkdir -p "$CARGO_TARGET_DIR/release"
 cp "$FAKE/ok" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"''',
     "rustup": r'''case "$1 $2" in
-    "toolchain list") [ -e "$FAKE/toolchain" ] && echo "1.100.1-x86_64-unknown-linux-gnu"; true ;;
+    "toolchain list") [ -e "$FAKE/toolchain" ] && echo "1.101.0-x86_64-unknown-linux-gnu"; true ;;
     "toolchain install") echo "rustup $*" >> "$FAKE/user.log"; : > "$FAKE/toolchain" ;;
-    "run 1.100.1") echo "$FAKE/sysroot" ;;
+    "run 1.101.0") echo "$FAKE/sysroot" ;;
 esac''',
     "python3": r'''[ "$1 $2" != "-I -" ] || { cat > /dev/null; exit 0; }   # the script inside rotate-keys.sh
 for a in "$@"; do
@@ -136,7 +136,7 @@ class System:
         self.put("sys/fs/cgroup/cgroup.controllers", "cpu memory pids\n")
         self.put("proc/meminfo", "MemTotal:       16000000 kB\n")
         self.images = os.path.join(self.dir, "images")
-        for f in ("vmlinux-6.18.68-koval", "koval-rust-1.100.1-swarog-abc-trixie.squashfs", "koval-c-swarog-abc-trixie.squashfs"):
+        for f in ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-swarog-abc-trixie.squashfs", "koval-c-swarog-abc-trixie.squashfs"):
             write(os.path.join(self.images, f), "x", 0o644)
         fc = self.dir + "/release-v1.18.0-x86_64"
         write(fc + "/firecracker-v1.18.0-x86_64", "")
@@ -271,7 +271,7 @@ check("what ran as root is exactly what the plan showed (and the closing mark)",
 env = s.get("etc/koval/server.env", True)
 check("accounts are on, in oidc mode, with the images found", all(x in env for x in (
     "KOVAL_AUTH_MODE=oidc", "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval",
-    "koval-rust-1.100.1-swarog-abc-trixie.squashfs", "KOVAL_FETCH_SYSROOT=/usr/local/lib/koval/rust-1.100.1")), env)
+    "koval-rust-1.101.0-swarog-abc-trixie.squashfs", "KOVAL_FETCH_SYSROOT=/usr/local/lib/koval/rust-1.101.0")), env)
 check("a password-less run leaves the account to --account, and says so",
       "Try first:     deploy/setup.sh --account" in out and "status=complete" in s.get("etc/koval/setup.state", True), out)
 rc, out = s.run("--check")
@@ -361,7 +361,7 @@ done = s.sudo()
 check("images added later: saved, copied, named to the server, tested", rc == 0 and "root.sh backup" in done[0] and
       any("copy-images" in l for l in done) and any("selftest" in l for l in done) and
       not any("install-service" in l or "setup-host" in l for l in done) and
-      "koval-rust-1.100.1-swarog-abc" in s.get("etc/koval/server.env", True) and
+      "koval-rust-1.101.0-swarog-abc" in s.get("etc/koval/server.env", True) and
       "images=yes" in s.get("etc/koval/setup.state", True), out)
 
 # ---- a Keycloak installation stopped between its unit and its drop-in --------------------------------------

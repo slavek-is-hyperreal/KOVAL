@@ -12,7 +12,7 @@
 #   KEYRING     verified Debian trixie archive keyring (gpg keyring file)        [required]
 #   MMDEBSTRAP  path to the mmdebstrap perl script (verified source checkout)    [required]
 #   RUSTUP      path to a rustup binary (default: rustup from PATH)
-#   RUST_VERSION  toolchain channel version (default 1.100.1)
+#   RUST_VERSION  toolchain channel version (default 1.101.0)
 #   WORK        work/output directory (default: <repo>/build/rust-image; must not hold a previous stage dir)
 #   TMPDIR      temp dir (default: $WORK/tmp)
 #   MIRROR / SECURITY_MIRROR  Debian mirrors (defaults deb.debian.org / security.debian.org)
@@ -38,7 +38,7 @@ MMDEBSTRAP=${2:-${MMDEBSTRAP:-}}
 KEYRING=$(realpath -e "$KEYRING"); MMDEBSTRAP=$(realpath -e "$MMDEBSTRAP")
 RUSTUP=${RUSTUP:-$(command -v rustup || true)}
 [ -n "$RUSTUP" ] && [ -x "$RUSTUP" ] || { echo "rustup not found (set RUSTUP)" >&2; exit 2; }
-RUST_VERSION=${RUST_VERSION:-1.100.1}
+RUST_VERSION=${RUST_VERSION:-1.101.0}
 WORK=${WORK:-$REPO/build/rust-image}
 mkdir -p "$WORK"; WORK=$(realpath -e "$WORK")
 export TMPDIR=${TMPDIR:-$WORK/tmp}; mkdir -p "$TMPDIR"

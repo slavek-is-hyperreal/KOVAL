@@ -331,7 +331,7 @@ provenance signatures; signed isolate micro-binaries (C) after that.
 
 - **Detection:** `oxi.toml` takes priority over `Cargo.toml` (an OxiScript
   project may contain Rust crates), then the C build systems.
-- **Guest image:** Debian 13 + Rust 1.100.1 with `wasm32`, the `oxi` compiler
+- **Guest image:** Debian 13 + Rust 1.101.0 with `wasm32`, the `oxi` compiler
   pinned to an `oxiscript-v*` tag (and commit), w2c2 (MIT) from pinned
   sources, gcc/clang. The crates of the built-in `rust:` modules are vendored
   when the image is built. A project's own `./crates/*` go through Koval's
