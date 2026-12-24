@@ -85,8 +85,8 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
     resp.json().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("{url}: not a key list: {e}", url, e)))
 }
 
-/// Verifies `artifact` against `bundle` with `keys`. Every check runs; on
-/// failure the error carries the whole report in `details`.
+/// Verifies `artifact` against `bundle` with `keys`. On failure the error
+/// carries the report of the checks that ran in `details`.
 pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
     let (trusted, rejected) = TrustedKeys::from_list(keys);
     if trusted.is_empty() {

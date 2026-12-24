@@ -47,6 +47,9 @@ listed by name in the summary. If your program checks the needed feature in a
 way the doctor cannot follow, on top of a test it can, this is a false alarm:
 use `fail-on: never` for that file, or make the test direct.
 
+When the check itself fails (exit status 2, for example no ELF file among the
+matches) only `result` (`fail`) is set.
+
 `incomplete` (exit status 3, whatever `fail-on` says) means some file, or
 some library with `closure`, could not be read in full: no section headers, a
 section past the end of the file, sections that disagree with the program

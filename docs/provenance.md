@@ -95,7 +95,8 @@ mathematics**.
 | 2 (CNSA 2.0 strict) | LMS (HSS), SHA-256/192 or SHA-256 | SP 800-208, CNSA 2.0 | Hash-based. It is **stateful**: reusing a one-time key breaks it, and SP 800-208 expects keys to be generated and used inside a hardware module. Offered only with an HSM that keeps the state |
 
 Default policy: slots 1 and 2 (SLH-DSA). A CNSA 2.0 strict deployment
-switches slot 2 to LMS on an HSM. That is a policy and key change only.
+switches slot 2 to LMS on an HSM. Besides the policy and the keys that needs the
+algorithm in the code (planned).
 
 The SLH-DSA-256s signature is about 29 KB. That is acceptable for
 attestations, which are produced once per build.
@@ -185,7 +186,8 @@ signature names its algorithm and its key id:
   artifact has been collected from the VM.
 - Without keys, a build still finishes, unsigned, and the server logs that it
   is unsigned; `GET /build/{id}/provenance` then answers 404. With
-  `KOVAL_PROVENANCE_REQUIRED=1` such a build fails instead.
+  `KOVAL_PROVENANCE_REQUIRED=1` such a build fails instead. The same holds when
+  signing fails for another reason.
 
 ### Bundle
 
@@ -234,7 +236,8 @@ decision "Own transparency log, crypto-agile"), in the server database
 ## Verification: `koval verify`
 
 `koval verify <artifact> [--bundle <file> | --job <id>] [--keys <file> | --fetch-keys] [--json]`
-(`cli.md`) runs every check and reports each one:
+(`cli.md`) runs the checks in a fixed order and reports each one it ran; a bundle
+or statement signature that cannot be used ends the run early:
 
 1. `statement.signature.ML-DSA-87` and `statement.signature.SLH-DSA-SHA2-256s`:
    exactly one signature of each algorithm, by a trusted key of that
@@ -243,8 +246,8 @@ decision "Own transparency log, crypto-agile"), in the server database
    canonical form.
 3. `statement.signers`: the envelope's signatures are exactly the signed
    signer list.
-4. `artifact.digest`: SHA-512 and SHA-384 of the file equal the subject
-   digests (a `sha256` alone is never enough).
+4. `artifact.digest`: the file's digests equal the subject digests (a `sha256`
+   alone is never enough).
 5. `checkpoint.signature.*`: both signatures on the log checkpoint.
 6. `log.inclusion`: the statement's entry proves into the checkpoint root at
    the checkpoint's size.

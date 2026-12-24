@@ -107,11 +107,11 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **kernel_version** (String or Null): Host OS kernel release.
     - **cpu_base_freq_mhz** (Integer or Null): Nominal base CPU frequency in MHz.
     - **cpu_max_freq_mhz** (Integer or Null): Peak turbo CPU frequency in MHz.
-    - **caches** (Array of Objects, Optional): structured caches of logical CPU 0, see [hardware-profile.md](hardware-profile.md#611-cache-objects-caches).
+    - **caches** (Array of Objects, Optional): structured caches of the CPU the probe measures on, see [hardware-profile.md](hardware-profile.md#611-cache-objects-caches).
   - **memory** (Object):
     - **total_bytes** (Integer): Total physical RAM on the device in bytes.
     - **available_bytes** (Integer): Free physical RAM on the device in bytes.
-    - **bandwidth_mbs** (Float): Measured memory copy bandwidth in MB/s.
+    - **bandwidth_mbs** (Float): Measured memory copy bandwidth in MiB/s.
     - **latency_ns_l1** (Float or Null): Measured L1 data cache access latency in nanoseconds.
     - **latency_ns_l2** (Float or Null): Measured L2 cache access latency in nanoseconds.
     - **latency_ns_l3** (Float or Null): Measured L3 cache access latency in nanoseconds.
@@ -119,8 +119,8 @@ Triggers a new background compilation job using a target hardware profile suppli
   - **storage** (Object):
     - **io_uring** (Boolean): Whether the target kernel supports `io_uring`.
     - **o_direct** (Boolean): Whether the target file system supports aligned `O_DIRECT`.
-    - **read_speed_mbs** (Float): Measured read throughput in MB/s.
-    - **write_speed_mbs** (Float): Measured write throughput in MB/s.
+    - **read_speed_mbs** (Float): Measured read throughput in MiB/s.
+    - **write_speed_mbs** (Float): Measured write throughput in MiB/s.
   - **gpu** (Object):
     - **devices** (Array of Objects): Enumerated Vulkan GPU profiles (may be empty). Only `name` is required; a missing field counts as unknown (0, empty or false):
       - **name** (String): Graphics card model name.

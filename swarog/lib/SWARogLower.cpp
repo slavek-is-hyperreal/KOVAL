@@ -9,8 +9,8 @@
 // Properties:
 //  * Fixed rules, rules/*.automagicon (no heuristics, no rewriting of source code).
 //  * Every lowering is meant to be bit-identical to the native instruction
-//    (known exceptions: the opt-ins, dpps NaN payloads, float and double FMA
-//    when MXCSR.RC is not nearest); this is checked by swarog/test (random + edge-case inputs, native AVX2
+//    (known exceptions: the opt-ins, dpps NaN payloads, double FMA and the integer
+//    float FMA helper under MXCSR.RC other than nearest); this is checked by swarog/test (random + edge-case inputs, native AVX2
 //    under Intel SDE as the oracle).
 //  * An x86 intrinsic whose ISA feature is missing on the target and that has
 //    no lowering is a HARD ERROR (never silently kept).
@@ -1258,8 +1258,9 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
 // Non-finite inputs: s and e become inf/NaN; the test "e != 0" is ordered (fcmp
 // one), so a NaN error leaves s untouched and the caller's NaN rules decide.
 // Assumptions: the double operations are SSE2 (x87 extended precision breaks TwoSum;
-// the caller checks the target) and MXCSR.RC is round to nearest (TwoSum needs it;
-// the integer helper always rounds to nearest even as well).
+// the caller checks the target). The TwoSum proof assumes round to nearest; under a
+// directed MXCSR.RC the odd step only needs the sign of e, and the tests give the
+// directed result (the integer helper always rounds to nearest even).
 // Steps 2-4 for s = p + c already computed (DT, IT: the double and i64 types of the shape).
 Value *fmaOddFinish(IRBuilder<> &B, Type *Ty, Value *P, Value *C64, Value *S) {
   Type *DT = S->getType(), *IT = B.getInt64Ty();

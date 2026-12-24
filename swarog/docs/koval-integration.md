@@ -108,11 +108,10 @@ build adds `-ffp-contract=off` (unless the project chose a mode), so clang does 
 contract `a*b+c` differently from gcc. Known inexact cases, as listed in
 `swarog/README.md`:
 
-- The FMA lowering on `float` and `double` is correct only while MXCSR.RC is round
-  to nearest. With another mode the integer helper (`double`, and `float` without
-  SSE2) still rounds to nearest even; the `float` path with SSE2 gives neither the
-  directed result nor necessarily the nearest one. AVX-512 forms with an embedded
-  rounding mode are rounded by that mode. MXCSR.DAZ is not modelled.
+- The FMA lowering of `double`, and of `float` on a target without SSE2, always
+  rounds to nearest even (MXCSR.RC is ignored) and does not model MXCSR.DAZ.
+  `float` with SSE2 follows MXCSR. AVX-512 forms with an embedded rounding mode
+  are rounded by that mode.
 - Exception flags are not reproduced.
 - NaN payloads of `dpps` are outside the exactness claim.
 - The opt-ins (`aes-table` is not constant time; `fma-unfused` rounds twice, so

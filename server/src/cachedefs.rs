@@ -42,7 +42,7 @@ const LINE: &str = "LINE_BYTES";
 const PAD: &str = "PAD_BYTES";
 
 /// `(suffix, value)` pairs, in a fixed order; a value the profile does not
-/// know (or that is 0) is left out, never passed as 0. Caches of CPU 0 only.
+/// know (or that is 0) is left out, never passed as 0. Caches of the measurement CPU only.
 fn raw_values(cpu: &CpuProfile) -> Vec<(&'static str, u64)> {
     let mut v = Vec::new();
     for (level, bytes, ways, sharers) in [

@@ -74,7 +74,7 @@ CLI decide nothing themselves.
 
 Koval is a Cargo workspace:
 
-- **schema** (library): logic-free shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
+- **schema** (library): shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
 - **probe** (library and binary): runs on the target device, inspects the local machine (CPU flags, RAM, disk, memory latency and bandwidth, NUMA, cache topology, graphics cards; three levels of measuring) and prints a JSON hardware profile (`probe.md`).
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
 - **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.

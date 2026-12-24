@@ -118,7 +118,7 @@ decides "target has the feature, keep native".
 | pcmpistr flags A/O | [SDM] "PCMPISTRI": CF = IntRes2 != 0, ZF/SF by null, OF = IntRes2[0], AF/PF reset | CONSISTENT for C/O/S/Z. The `a` intrinsic (CF = 0 and ZF = 0) is defined by [IIG] `_mm_cmpistra`; the SDM only says AF is reset: DOC-SILENT, SDE is the reference. |
 | `dpps`/`dppd`: masked products are +0.0, sum order `(p0+p1)+(p2+p3)`, broadcast mask imm[3:0], other lanes +0.0 | [SDM] Vol. 2A 3-279..3-280 "DPPS" (Temp2 = T0+T1, Temp3 = T2+T3, Temp4 = Temp2+Temp3); [IIG] `_mm_dp_ps` | CONSISTENT. NaN position/payload across the sum is "implementation dependent" in the SDM: DOC-SILENT (the tests canonicalize NaNs, as stated). |
 | `round` modes 0-3 and MXCSR (imm bit 2) | [SDM] Vol. 2B 4-586 | CONSISTENT for the modes; see D2 for DAZ; imm bit 3 (suppress precision exception) is not reproduced (flags are out of scope, as documented). |
-| `vcvtps2ph` rounding | see D1 | was DIFFERS when MXCSR.RC is not nearest; fixed 2026-12 (MXCSR.DAZ still not modelled) |
+| `vcvtps2ph` rounding | see D1 | was DIFFERS when MXCSR.RC is not nearest; fixed 2026-12 (MXCSR.DAZ still not modelled then; it is now) |
 | `rdtscp` | see D3 | DIFFERS (documented) |
 | AES / PCLMUL / SHA | written before stage 4 reached `dev` | semantics not re-read against the docs in this report (stage 4 checks them by FIPS-197, NIST and GCM known answers and by the SDE oracle, see [stage4-crypto.md](stage4-crypto.md)); the `aesni.*` classification issues listed above are fixed |
 

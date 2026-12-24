@@ -1,8 +1,8 @@
 //! Everything `koval verify` checks, as one report.
 //!
-//! The checks run in a fixed order and all of them run, so the report says
-//! which passed; the first failure decides the error kind (and the KV-V
-//! code in `koval-core`).
+//! The checks run in a fixed order and the report says which passed; a
+//! bundle or signature that cannot be used ends the run early. The first
+//! failure decides the error kind (and the KV-V code in `koval-core`).
 
 use crate::bundle::{Bundle, Checkpoint, BUNDLE_MEDIA_TYPE};
 use crate::digest::{self, DigestSet};

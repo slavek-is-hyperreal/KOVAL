@@ -13,7 +13,7 @@ work together, and each one is useful alone:
 |---|---|---|---|
 | **A. Values** | sizes of the target's caches at build time, with safe defaults | 1 to 8 | works (C, C++, Rust); unchanged from Draft 1 |
 | **B. Loops** | ready loops that cut the work into pieces, so that the author needs no knowledge of caches | 9 | designed, not built |
-| **C. Measurement** | the plan is measured on the target instead of guessed: once by the provider, then checked by the program | 10 to 12 | designed, not built |
+| **C. Measurement** | the plan is measured on the target instead of guessed: once by the provider, then checked by the program | 10 to 12 | designed, not built (the probe already measures piece sizes; nothing passes them to a build) |
 
 Everything written for Draft 1 stays valid, and `CACHEPARAMS_VERSION` stays 1, because no existing name changed its meaning.
 

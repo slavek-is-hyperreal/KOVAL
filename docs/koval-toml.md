@@ -34,12 +34,12 @@ In `[[rules]]`, `[defaults]` and `[c]` an unknown key is ignored, not refused. C
 |---|---|---|
 | `cpu_flags` | Array of Strings | Required CPU flags (e.g. `["avx2", "aes"]`), compared exactly with the names in the profile, which are the kernel's (`sse4_1`, not `sse4.1`). |
 | `min_cores` | Integer | Minimum logical CPU cores required. |
-| `min_memory_gb` | Float | Minimum target physical memory capacity in Gigabytes. |
-| `min_memory_bandwidth` | Float | Minimum target RAM memory bandwidth in MB/s. |
+| `min_memory_gb` | Float | Minimum target physical memory capacity in GiB. |
+| `min_memory_bandwidth` | Float | Minimum target RAM memory bandwidth in MiB/s. |
 | `require_io_uring` | Boolean | Whether target kernel must support `io_uring`. |
 | `require_o_direct` | Boolean | Whether target file system must support aligned `O_DIRECT`. |
-| `min_storage_read_mbs` | Float | Minimum physical storage read throughput in MB/s. |
-| `min_gpu_vram_gb` | Float | Minimum dedicated VRAM capacity of at least one target GPU in Gigabytes. |
+| `min_storage_read_mbs` | Float | Minimum physical storage read throughput in MiB/s. |
+| `min_gpu_vram_gb` | Float | Minimum dedicated VRAM capacity of at least one target GPU in GiB. |
 | `min_gpu_shared_memory_kb` | Integer | Minimum compute shared memory / LDS per workgroup in Kilobytes (e.g. `32`, `64`). |
 | `gpu_subgroup_size` | Integer | Required SIMD wave/subgroup width (e.g. `32` for Wave32, `64` for Wave64 on AMD GCN). |
 | `require_gpu_features` | Array of Strings | Required Vulkan hardware features (e.g. `["shader_int64", "buffer_int64_atomics", "shared_int64_atomics", "vulkan_memory_model", "timeline_semaphores", "buffer_device_address"]`), or `subgroup_<operation>` for a supported subgroup operation. An unknown name never matches. |
@@ -500,8 +500,9 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `.cargo/config.toml` have no effect. `-Z` options in
   `rustflags` fail as on any stable compiler, and `-C no-prepopulate-passes`
   (which would disable the plugin) is refused with `KV-B0003`.
-- Lowerings are exact. The documented exceptions (FMA needs MXCSR.RC at round to
-  nearest and does not model DAZ; exception flags; `dpps` NaN payloads) and the opt-ins, which
+- Lowerings are exact. The documented exceptions (FMA on `double`, and on
+  `float` without SSE2, ignores MXCSR rounding modes and DAZ; exception flags;
+  `dpps` NaN payloads) and the opt-ins, which
   approximate on purpose, are listed in `swarog/README.md`.
 - What was lowered, the scan and the plugin version are in the job's
   `build_metadata` (`docs/api.md`) and, when SWARog was applied, in

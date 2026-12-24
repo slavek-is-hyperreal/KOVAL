@@ -26,14 +26,14 @@ It does not specify the job request, job status, token or webhook documents, whi
 - RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format.
 - RFC 2119 and RFC 8174, key words for requirement levels.
 - IEC 80000-13, quantities and units in information science (binary prefixes KiB, MiB, GiB).
-- Linux kernel documentation for the sources read by the probe: `/proc/cpuinfo`, `/proc/meminfo`, `/proc/version`, `/sys/devices/system/cpu/cpu*/cache/index*/`, `/sys/devices/system/cpu/cpu*/cpufreq/`, `/sys/devices/system/node/`, `/sys/class/drm/`, `/proc/sys/kernel/io_uring_disabled`.
+- Linux kernel documentation for the sources read by the probe: `/proc/cpuinfo`, `/proc/meminfo`, `/proc/version`, `/sys/devices/system/cpu/cpu*/cache/index*/`, `/sys/devices/system/cpu/cpu*/cpufreq/`, `/sys/devices/system/node/`, `/sys/class/drm/`.
 - Vulkan 1.0 specification: `vkEnumeratePhysicalDevices`, `VkPhysicalDeviceProperties`, `VkPhysicalDeviceMemoryProperties`, `VK_MEMORY_HEAP_DEVICE_LOCAL_BIT`.
 
 ## 3. Terms and definitions
 
 - **profile**: one JSON document conforming to this specification.
 - **producer**: software that writes a profile (today only `koval-probe`).
-- **consumer**: software that reads a profile (today the Koval server's rule matching in `server/src/forge.rs` and the build cache).
+- **consumer**: software that reads a profile (today the Koval server: rule matching, default hardware flags, target choice, SWARog, cache sizes, plan, build cache and provenance; and `koval probe`).
 - **target machine**: the machine the profile describes.
 - **KiB, MiB, GiB**: 1024, 1024², 1024³ bytes (IEC 80000-13). Where this document says "MB" in a field name, the unit is MiB unless stated otherwise (see 6.3 and 6.4).
 - **unknown value**: the value a producer writes when it could not determine a field (clause 7).
