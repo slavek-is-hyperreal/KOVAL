@@ -382,23 +382,10 @@ fn truncate_for_error(s: &str) -> String {
     s.chars().take(40).collect::<String>() + "..."
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct CTable {
-    #[serde(default)]
-    cmake_args: Vec<String>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-struct CTomlFile {
-    #[serde(default)]
-    c: CTable,
-}
-
 /// `[c] cmake_args` of a `koval.toml` (second parse, like the rule flags;
 /// `forge` ignores the `[c]` table).
 pub fn toml_cmake_args(raw_toml: &str) -> Result<Vec<String>, String> {
-    let f: CTomlFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
-    Ok(f.c.cmake_args)
+    Ok(crate::options::c_table(raw_toml)?.cmake_args)
 }
 
 /// The CMake arguments a job builds with: `koval.toml` first, then the
