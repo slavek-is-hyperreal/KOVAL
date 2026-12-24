@@ -85,7 +85,7 @@ fn sha(s: &str) -> String {
 }
 
 /// Profiles that name nothing above x86-64: the basic flags, the word
-/// `koval pgo instrument` sends, nothing at all.
+/// `koval pgo instrument` sent up to December 2026, nothing at all.
 const BASIC_PROFILES: &[&[&str]] = &[&["fpu", "sse", "sse2", "lm"], &["native"], &[]];
 
 #[test]
@@ -158,7 +158,7 @@ fn a_profile_with_nothing_above_x86_64_is_rebuilt() {
     }
 }
 
-/// What `koval pgo instrument` sends today: no rebuild for PGO, so it fails.
+/// A basic profile (older `koval pgo instrument`): no rebuild for PGO, so it fails.
 #[test]
 fn a_pgo_job_for_a_basic_profile_is_scanned() {
     let jobs = runs_on(&["native"], "pgo_instrument", "", &[Launch::Dirty], 1);
