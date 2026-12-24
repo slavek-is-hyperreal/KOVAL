@@ -470,6 +470,10 @@ impl PluginIdentity {
 /// the image has no SWARog. Cached per (path, size, mtime).
 pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> {
     use std::sync::{Mutex, OnceLock};
+    #[cfg(test)]
+    if let Some(id) = test_images::get(rootfs) {
+        return Ok(Some(id));
+    }
     type Key = (std::path::PathBuf, u64, std::time::SystemTime);
     type Entries = BTreeMap<String, (Key, Option<PluginIdentity>)>;
     static CACHE: OnceLock<Mutex<Entries>> = OnceLock::new();
@@ -501,6 +505,26 @@ pub fn plugin_identity(rootfs: &Path) -> Result<Option<PluginIdentity>, String> 
     };
     cache.lock().unwrap().insert(ks, (key, v.clone()));
     Ok(v)
+}
+
+/// Test builds only: lets a test say that a stand-in image has the plugin, so
+/// that it needs no squashfs tools.
+#[cfg(test)]
+pub(crate) mod test_images {
+    use super::PluginIdentity;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static IMAGES: Mutex<Vec<(PathBuf, PluginIdentity)>> = Mutex::new(Vec::new());
+
+    pub fn serve(rootfs: &Path, id: PluginIdentity) {
+        IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), id));
+    }
+
+    pub(super) fn get(rootfs: &Path) -> Option<PluginIdentity> {
+        let images = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+        images.iter().find(|(p, _)| p == rootfs).map(|(_, id)| id.clone())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1168,6 +1192,10 @@ pub struct Metadata {
     /// Static libraries that are not in the result (`leftout`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<crate::leftout::LeftOut>,
+    /// Why the rebuild of `auto` did not happen, when that build did not
+    /// finish (time limit, VM or server error). Such a result is not cached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebuild_failed: Option<String>,
     pub warnings: Vec<String>,
 }
 

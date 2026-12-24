@@ -287,6 +287,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `policy`: the `[swarog]` table in effect.
     - `applied`: whether the artifact was built with SWARog.
     - `decision`: why, in words.
+    - `rebuild_failed` (only when present): the rebuild of `enable = "auto"` did not happen because that build never reported how it ended (time limit, the VM did not start, a server error); the text says which. `decision` or `error_msg` then says so too, and a `done` result is not cached: the same request builds again.
     - `plugin`: version, commit, LLVM version and sha256, from the build image.
     - `target_cpu` and `target_features`.
     - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions.

@@ -494,6 +494,15 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   adds `-ffp-contract=off`. For Rust it uses the same rustc with the plugin
   loaded for the target crates (not for build scripts and proc-macros);
   `#![feature]` stays refused and incremental compilation is off.
+- When the rebuild under `"auto"` does not finish (time limit, the VM did not
+  start, a server error), that says nothing about your project. With
+  `on_violation = "warn"`, or when only static libraries (which are then left
+  out) do not fit, the job is `done` with the plain build,
+  `build_metadata.swarog.rebuild_failed` and a warning say why, and the result
+  is not cached: build again. Otherwise the job fails with `KV-B0002` and the
+  message says that the rebuild did not happen. A rebuild in which your
+  project fails to compile is not such a case: a `done` result after it is
+  cached like any other.
 - A build that still does not fit fails with `KV-B0002` (`isa_violation`),
   naming the instructions and functions. Set `on_violation = "warn"` when the
   out-of-target code only runs after a CPUID check that the server cannot prove.
