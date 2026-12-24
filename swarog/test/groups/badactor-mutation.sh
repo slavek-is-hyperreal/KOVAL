@@ -13,7 +13,13 @@ ba_expect() { # <mutation> <text> <command that must succeed without it and fail
   else echo "detected ($1)"; fi
 }
 ba_vnni() { ba_cc $1 x86-64 +avx,+avx2,+avxvnni -O2 -mavx512vnni -mavx512vl -c "$HERE/badactor_vnni.c" -o ba.o; }
-ba_minus() { ba_cc $1 haswell -avx2 -O2 -mavx2 -c "$HERE/badactor_minus.c" -o ba.o && "$ROOT/tools/check-isa.sh" ba.o ivb; }
+ba_unchecked=
+ba_minus() { # check-isa: 1 is a finding, more is "not checked" and detects nothing
+  ba_cc $1 haswell -avx2 -O2 -mavx2 -c "$HERE/badactor_minus.c" -o ba.o || return
+  "$ROOT/tools/check-isa.sh" ba.o ivb; local rc=$?
+  [ $rc -le 1 ] || ba_unchecked="check-isa exit $rc (mutation $1)"
+  return $rc
+}
 ba_const() { ba_cc $1 core2 "" -O2 -mavx2 "$HERE/badactor_const.c" -o ba.x && "$SDE" -hsw -- ./ba.x > ba.x.txt && cmp ba.const.txt ba.x.txt; }
 ba_fast() { ba_cc $1 core2 "" -O2 -ffast-math $BAFE "$HERE/badactor_fast.c" -o ba.x && "$SDE" -mrm -- ./ba.x > ba.x.txt && cmp ba.fast.txt ba.x.txt; }
 # The hang itself is no proof: the backend did finish once in the CI (never in 99 runs elsewhere). The fix is visible in the
@@ -25,6 +31,7 @@ ba_vararg() { ba_cc $1 core2 "" -O2 -mavx2 "$HERE/badactor_vararg.c" -o ba.x && 
 ba_expect 156 "wide variable arguments are not put in memory" ba_vararg
 ba_expect 151 "no feature of the other alternative of a rule" ba_vnni
 ba_expect 152 "a feature taken away from the target CPU is not written to the functions" ba_minus
+[ -z "$ba_unchecked" ] || { echo "control FAILED: $ba_unchecked"; fail=1; }
 if [ -n "${SDE:-}" ]; then
   BAFE="-mavx512f -mavx512vl -mavx512dq"
   $CLANG -O2 -mavx2 "$HERE/badactor_const.c" -o ba.n && "$SDE" -hsw -- ./ba.n > ba.const.txt

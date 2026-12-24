@@ -104,6 +104,9 @@ add_test(NAME swarog-x86
          COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} ${CMAKE_CURRENT_SOURCE_DIR}/test/x86-tests.sh)
 add_test(NAME swarog-rules
          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_rules.py)
+add_test(NAME swarog-isa-tools
+         COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV}
+                 $<TARGET_FILE:Python3::Interpreter> -I ${CMAKE_CURRENT_SOURCE_DIR}/test/test_isa_tools.py)
 add_test(NAME swarog-mutation
          COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} "RUSTC=${SWAROG_HELPER_RUSTC}"
                  ${CMAKE_CURRENT_SOURCE_DIR}/test/run-mutation.sh)
