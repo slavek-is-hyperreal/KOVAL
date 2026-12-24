@@ -30,6 +30,8 @@ sudo cp target/release/koval /usr/local/bin/
 The CLI tool stores its settings in a local JSON configuration file located at:
 `~/.config/koval/config.json` (override with `KOVAL_CONFIG`)
 
+The file may hold a token, so it can be read by its owner only (mode 0600). Every save replaces it as a whole with a file of that mode; where the path is a link to an existing file, that file is replaced. A file that cannot be read, or is not valid (broken or empty JSON, a value of the wrong kind), stops a command with `KV-U0005` and is left as it is (`version`, `explain`, `schema` and `probe` do not need it and still run): repair it, or move it away and set the values again.
+
 Before calling anything, set the server URL and choose how you authenticate. The default port is 8080 when the server runs directly, 8090 under the systemd service and 8731 in `docker-compose.yml`.
 
 ### A. Set Koval Server Base URL

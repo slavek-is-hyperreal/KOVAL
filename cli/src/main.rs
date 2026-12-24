@@ -898,7 +898,13 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
     let agent = cli.no_input || r.mode.json;
-    let mut config = Config::load();
+    // These four need nothing from the file, and `explain` is where its error
+    // sends the reader. Saving checks the file again, so it stays as it is.
+    let mut config = match Config::load() {
+        Ok(c) => c,
+        Err(_) if matches!(cli.command, Commands::Version | Commands::Explain { .. } | Commands::Schema { .. } | Commands::Probe { .. }) => Config::default(),
+        Err(e) => return Err(e),
+    };
     let tokens = token_chain(&mut config);
     let out = match cli.command {
         Commands::Config(c) => match c.command {
