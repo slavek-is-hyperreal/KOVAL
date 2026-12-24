@@ -32,7 +32,7 @@ pub const GUEST_CXX: &str = "/usr/lib/koval/swarog/bin/c++";
 /// Image manifest of the plugin, read on the host from the trusted image.
 pub const IMAGE_MANIFEST: &str = "etc/koval/swarog.json";
 /// Subdirectory of the guest's output directory that carries the reports.
-/// It never reaches the artifact archive (only top-level files are packed).
+/// It never reaches the artifact archive.
 pub const REPORT_SUBDIR: &str = ".koval-swarog";
 
 /// Error codes at the start of a failed job's message (catalogue:

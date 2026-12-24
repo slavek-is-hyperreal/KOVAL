@@ -735,7 +735,7 @@ mod tests {
         }
     }
 
-    /// The switch is off unless the server is told otherwise.
+    /// Without `?ref=` the script asks for the default branch.
     #[tokio::test]
     async fn the_installer_builds_the_default_branch_unless_a_ref_is_given() {
         for (query, sent) in [("", "&ref=HEAD"), ("?ref=main", "&ref=main")] {

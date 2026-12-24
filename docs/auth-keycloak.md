@@ -58,7 +58,7 @@ Keycloak client roles on the `koval-api` client (read from the token's
 |-----------------|--------------------------------------------------------------------|
 | `koval-read`    | read own builds, logs, artifacts, job list, webhook list           |
 | `koval-build`   | submit builds, create webhooks, upload PGO profiles (implies read) |
-| `koval-admin`   | read any job by id, manage tokens and blocked users (implies build) |
+| `koval-admin`   | read any job by id, list all jobs, cancel any job, manage tokens and blocked users (implies build) |
 
 Planned for `koval-admin`: users' quotas, sandbox health, images, cache
 management (not implemented yet).

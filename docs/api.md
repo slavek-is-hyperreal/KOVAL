@@ -233,7 +233,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
   ],
   "cache_defines": false,
   "swarog": {"mode": "auto", "applied": "unknown", "reason": "...", "isa_scan": "after_build",
-             "target_features": ["+sse2"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
+             "target_features": ["avx", "sse3"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
   "link_rules": [], "time_travel": null,
   "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "no artifact is stored under this key"},
   "warnings": []
@@ -700,7 +700,7 @@ Deactivates and disables a registered webhook by its identifier.
 ##### Response Schema
 - **204 No Content**: Webhook successfully deactivated.
 - **401 Unauthorized**: Missing or invalid authorization token.
-- **404 Not Found**: No active webhook matches the provided ID, or the webhook belongs to a different token. *Note: The API returns `404 Not Found` rather than `403 Forbidden` to prevent potential webhook presence discovery leaks.*
+- **404 Not Found**: No webhook matches the provided ID, or the webhook belongs to a different token. Deleting an already deleted webhook succeeds again with 204. *Note: The API returns `404 Not Found` rather than `403 Forbidden` to prevent potential webhook presence discovery leaks.*
 
 ##### Example Command
 ```bash
@@ -824,7 +824,7 @@ Lists all registered active tokens in the system.
   [
     {
       "id": 1,
-      "name": "default-admin",
+      "name": "Default Admin Token",
       "created_at": "2026-05-17T18:00:00Z",
       "oidc": false,
       "active": true
@@ -1063,7 +1063,7 @@ Uploads one or more raw `.profraw` profiling files generated from executing an i
 - **instrument_job_id** (String, Required): The UUID of the successfully completed `"pgo_instrument"` build job that generated the binary.
 
 ##### Request Body
-Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile, CMake arguments and other build options; the request cannot change them.
+Multipart form-data containing 1 to 32 files under the field name `profile` (parts without a file name are ignored). All uploaded files must end with the `.profraw` extension. The optimization build inherits the instrumentation job's project, ref, hardware profile, CMake arguments and other build options; the request cannot change them. The `target`, `binary` and `package` of that job are not taken over, and the ref is resolved again.
 
 ##### Response Schema
 - **202 Accepted**: Raw profiles are successfully validated, written, and merged. A new `"pgo_optimize"` job is queued.

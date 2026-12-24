@@ -229,8 +229,8 @@ impl Stream {
         self.cursor = last;
     }
 
-    /// Whether the caller may still read the job: a revoked token (or a lost
-    /// admin role) closes its open streams. Checked every [`KEEP_ALIVE`].
+    /// Whether the caller may still read the job, as the database has it now.
+    /// Checked every [`KEEP_ALIVE`].
     fn still_allowed(&mut self) -> bool {
         if self.checked.elapsed() < KEEP_ALIVE {
             return true;

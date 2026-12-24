@@ -454,7 +454,7 @@ mod tests {
         for i in 0..20 {
             create_token(&conn, &format!("t{}", i), &crate::clock::now_stored(), false).unwrap();
         }
-        // Even with a high bcrypt cost configured, invalid tokens must not trigger bcrypt.
+        // Even with a high bcrypt cost configured, these invalid tokens must not trigger bcrypt.
         std::env::set_var("KOVAL_BCRYPT_COST", "12");
         let start = std::time::Instant::now();
         for i in 0..50 {

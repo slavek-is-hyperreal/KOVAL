@@ -2,7 +2,7 @@
 //! configuration, backend, flags, SWARog plan, guest image and cache key.
 //!
 //! Both the worker (`worker::run_job`) and `POST /plan` use these functions, so
-//! a plan cannot drift from the build. Nothing here runs code of the project.
+//! a plan cannot drift from the build. `POST /plan` runs no code of the project.
 
 use crate::backend::{BuildBackend, Detection};
 use crate::db;

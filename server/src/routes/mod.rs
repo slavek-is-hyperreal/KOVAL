@@ -18,9 +18,9 @@ pub mod log;
 pub mod cancel;
 pub mod provenance;
 
-/// Parses a JSON request body. Handlers take the raw body and call this only
-/// after authentication, so an unauthenticated caller never learns the
-/// request schema from deserialization errors.
+/// Parses a JSON request body. Handlers that use this take the raw body and
+/// call it after authentication, so that its errors do not show the request
+/// schema to an unauthenticated caller.
 pub fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum::response::Response> {
     serde_json::from_slice(body).map_err(|e| {
         crate::apierr::err(axum::http::StatusCode::UNPROCESSABLE_ENTITY, format!("Invalid JSON body: {e}"))
