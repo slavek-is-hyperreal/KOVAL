@@ -27,9 +27,9 @@ struct T {
 fn setup(rate: usize, streams: live::StreamSlots) -> T {
     let conn = db::init_db(":memory:").unwrap();
     let ts = crate::clock::now_stored();
-    let alice = db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
-    db::insert_token(&conn, &auth::hash_token("bob_bearer").unwrap(), "Bob", &ts).unwrap();
-    db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+    let alice = auth::store_token(&conn, "alice_bearer", "Alice", &ts, false).unwrap();
+    auth::store_token(&conn, "bob_bearer", "Bob", &ts, false).unwrap();
+    auth::store_token(&conn, "admin_bearer", "Admin", &ts, true).unwrap();
     let dir = std::env::temp_dir().join(format!("koval_stream_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = Arc::new(Mutex::new(conn));

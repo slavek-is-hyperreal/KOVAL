@@ -385,7 +385,7 @@ fn config_parsing() {
 // ---- request-level behaviour: identity, ownership, modes, HTTP codes ----
 
 fn settings(idp: &Idp, mode: AuthMode) -> AuthSettings {
-    AuthSettings { mode, oidc: Some(Arc::new(OidcVerifier::new(idp.cfg()))) }
+    AuthSettings { mode, oidc: Some(Arc::new(OidcVerifier::new(idp.cfg()))), signin: Default::default() }
 }
 
 async fn authn(s: &AuthSettings, conn: &rusqlite::Connection, tok: &str, need: Need) -> Result<schema::Token, AuthError> {

@@ -59,7 +59,7 @@ fn server_on(root: PathBuf, conn: rusqlite::Connection) -> Server {
 
 fn server() -> Server {
     let conn = db::init_db(":memory:").unwrap();
-    db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &crate::clock::now_stored()).unwrap();
+    auth::store_token(&conn, "alice_bearer", "Alice", &crate::clock::now_stored(), false).unwrap();
     server_on(temp_root(), conn)
 }
 
@@ -252,7 +252,7 @@ async fn a_job_of_an_old_database_stays_readable_and_is_refused() {
         .unwrap();
         conn.execute(
             "INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES (?1, 'Alice', 't', 1)",
-            [auth::hash_token("alice_bearer").unwrap()],
+            [auth::hash_token_fast("alice_bearer")],
         )
         .unwrap();
         conn.execute(
@@ -262,7 +262,7 @@ async fn a_job_of_an_old_database_stays_readable_and_is_refused() {
         )
         .unwrap();
     }
-    drop(db::init_db(&path).unwrap());
+    db::update_token_lookup(&db::init_db(&path).unwrap(), 1, &auth::lookup_prefix("alice_bearer"), None).unwrap();
     let mut s = server_on(root, db::init_db(&path).unwrap());
     assert_eq!(db::get_job_details(&s.state.conn.lock().unwrap(), "old").unwrap().unwrap().git_ref, "main");
     assert_refused_as_old(&mut s, "old").await;

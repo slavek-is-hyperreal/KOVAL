@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use schema::Token;
 use crate::db;
 use crate::oidc::{self, AuthMode, OidcError, OidcVerifier};
+use crate::signin::SignIn;
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -84,7 +85,7 @@ pub fn revoke_known_default_tokens(conn: &Connection) -> Result<usize, AuthError
 
 const FAST_HASH_PREFIX: &str = "sha256$";
 
-fn sha256_hex(input: &str) -> String {
+pub(crate) fn sha256_hex(input: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(input.as_bytes());
     let mut out = String::with_capacity(64);
@@ -110,11 +111,16 @@ pub fn hash_token_fast(raw_token: &str) -> String {
     format!("{}{}", FAST_HASH_PREFIX, sha256_hex(raw_token))
 }
 
-fn verify_stored(raw_token: &str, stored: &str) -> bool {
-    match stored.strip_prefix(FAST_HASH_PREFIX) {
-        Some(hex) => constant_time_eq(sha256_hex(raw_token).as_bytes(), hex.as_bytes()),
-        None => verify(raw_token, stored).unwrap_or(false),
-    }
+/// True when the row holds a fast hash (not bcrypt).
+pub fn is_fast(stored: &str) -> bool {
+    stored.starts_with(FAST_HASH_PREFIX)
+}
+
+/// The fast comparison; false for a row that holds a bcrypt hash.
+pub fn verify_fast(raw_token: &str, stored: &str) -> bool {
+    stored
+        .strip_prefix(FAST_HASH_PREFIX)
+        .is_some_and(|hex| constant_time_eq(sha256_hex(raw_token).as_bytes(), hex.as_bytes()))
 }
 
 /// Derives the database lookup key from a presented token.
@@ -169,42 +175,31 @@ pub fn create_token(
     Ok((id, plaintext))
 }
 
-/// Authenticates a token and applies sliding window rate-limiting
+/// Signs in with a legacy token and applies the rate limit, without the
+/// middleware of [`crate::signin`]: fast comparisons only.
+#[cfg(test)]
 pub fn authenticate_and_rate_limit(
     conn: &Connection,
     raw_token: &str,
     now: Timestamp,
     limit: usize,
 ) -> Result<Token, AuthError> {
-    let token = authenticate_legacy(conn, raw_token, now)?;
+    let token = authenticate_legacy(&SignIn::default(), conn, raw_token, now)?;
     rate_limit_check(conn, token.id, now, limit, false)?;
     Ok(token)
 }
 
 /// Verifies a legacy token (active, not expired) without touching the rate limit.
-fn authenticate_legacy(conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
-    // 1. Look up the candidate row by key and verify it (one comparison).
+/// Runs under the caller's database lock, so it never runs bcrypt: rows that
+/// need it are handled before, by [`crate::signin`].
+fn authenticate_legacy(signin: &SignIn, conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
+    // Look up the candidate row by key and verify it (one comparison).
     let prefix = lookup_prefix(raw_token);
     let mut matched_token: Option<Token> = None;
     for t in db::get_active_tokens_by_prefix(conn, &prefix)? {
-        if verify_stored(raw_token, &t.token_hash) {
+        if verify_fast(raw_token, &t.token_hash) || signin.is_verified(raw_token, &t.token_hash) {
             matched_token = Some(t);
             break;
-        }
-    }
-
-    // 2. Migration path: tokens created before lookup keys existed carry a bcrypt
-    //    hash and no prefix. They are matched by scanning only those rows, and on
-    //    success they receive a prefix (and a fast hash if the token is long enough
-    //    to be high-entropy) so later requests use the indexed path.
-    if matched_token.is_none() {
-        for t in db::get_active_legacy_tokens(conn)? {
-            if verify(raw_token, &t.token_hash).unwrap_or(false) {
-                let upgraded = if raw_token.len() >= 32 { Some(hash_token_fast(raw_token)) } else { None };
-                db::update_token_lookup(conn, t.id, &prefix, upgraded.as_deref())?;
-                matched_token = Some(t);
-                break;
-            }
         }
     }
 
@@ -273,11 +268,12 @@ pub enum Need {
 pub struct AuthSettings {
     pub mode: AuthMode,
     pub oidc: Option<Arc<OidcVerifier>>,
+    pub signin: Arc<SignIn>,
 }
 
 impl Default for AuthSettings {
     fn default() -> Self {
-        AuthSettings { mode: AuthMode::Legacy, oidc: None }
+        AuthSettings { mode: AuthMode::Legacy, oidc: None, signin: Default::default() }
     }
 }
 
@@ -319,14 +315,14 @@ pub fn authenticate_request(
     if !jwt {
         if settings.mode == AuthMode::Oidc {
             // Only expiring break-glass tokens (local admin command) work here.
-            let t = authenticate_legacy(conn, raw_token, now)?;
+            let t = authenticate_legacy(&settings.signin, conn, raw_token, now)?;
             if db::token_expiry(conn, t.id)?.is_none() {
                 return Err(AuthError::InvalidToken);
             }
             rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
             return Ok(t);
         }
-        let t = authenticate_legacy(conn, raw_token, now)?;
+        let t = authenticate_legacy(&settings.signin, conn, raw_token, now)?;
         rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
         return Ok(t);
     }
@@ -362,10 +358,9 @@ mod tests {
     fn test_auth_verify_and_rate_limit() {
         let conn = setup_test_db();
         let raw_token = "koval_test_token_123";
-        let hashed = hash_token(raw_token).unwrap();
         let created_at = crate::clock::now_stored();
 
-        let token_id = db::insert_token(&conn, &hashed, "Dev Token", &created_at).unwrap();
+        let token_id = store_token(&conn, raw_token, "Dev Token", &created_at, false).unwrap();
         assert!(token_id > 0);
 
         let now = crate::clock::now();
@@ -463,18 +458,5 @@ mod tests {
         }
         std::env::remove_var("KOVAL_BCRYPT_COST");
         assert!(start.elapsed() < std::time::Duration::from_secs(2), "invalid-token auth too slow: {:?}", start.elapsed());
-    }
-
-    #[test]
-    fn legacy_bcrypt_token_still_authenticates_and_is_migrated() {
-        let conn = setup_test_db();
-        let raw = "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab";
-        let id = db::insert_token(&conn, &hash_token(raw).unwrap(), "Old", &crate::clock::now_stored()).unwrap();
-        let t1 = authenticate_and_rate_limit(&conn, raw, crate::clock::now(), 100).unwrap();
-        assert_eq!(t1.id, id);
-        // Second call goes through the prefix lookup path.
-        let t2 = authenticate_and_rate_limit(&conn, raw, crate::clock::now(), 100).unwrap();
-        assert_eq!(t2.id, id);
-        assert!(db::get_active_legacy_tokens(&conn).unwrap().is_empty());
     }
 }
