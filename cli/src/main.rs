@@ -834,7 +834,9 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
         let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("--fetch-keys needs a server URL")))?;
         let mut fetched = kv::fetch_key_list(&server)?;
         // A revocation the user has pinned holds against the server's list.
-        if let Some(pinned) = download::pinned_keys(&default_pinned_keys())? {
+        let path = default_pinned_keys();
+        let pinned = download::pinned_keys(&path).map_err(|e| e.with_hint(text!("Repair or remove {path}: the revocations written there apply to fetched keys too.", path = path.display())))?;
+        if let Some(pinned) = pinned {
             fetched.take_revocations(&pinned);
         }
         (fetched, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))

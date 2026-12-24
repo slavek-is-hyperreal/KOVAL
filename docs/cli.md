@@ -396,7 +396,7 @@ signed with both algorithms. Every check is run and reported.
   CLI uses `trusted-keys.json` next to its config file. `--fetch-keys` takes
   the keys from the configured server for this run only; the output then says
   `fetched`, not `pinned`. Revocations written in `trusted-keys.json` still
-  apply to fetched keys. Save the key list once, over a channel you trust,
+  apply to fetched keys, so a file there that cannot be read stops the run. Save the key list once, over a channel you trust,
   and pin it:
 
   ```bash

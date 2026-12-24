@@ -541,6 +541,10 @@ msgid "--fetch-keys needs a server URL"
 msgstr "--fetch-keys wymaga adresu serwera"
 
 #: cli/src/main.rs
+msgid "Repair or remove {path}: the revocations written there apply to fetched keys too."
+msgstr "Napraw albo usuń {path}: zapisane tam unieważnienia obowiązują też klucze pobrane z serwera."
+
+#: cli/src/main.rs
 msgid "no --keys given and no pinned key file at {title}"
 msgstr "nie podano --keys i nie ma zapisanych kluczy w {title}"
 

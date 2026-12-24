@@ -876,4 +876,26 @@ fn fetched_keys_respect_the_revocations_of_the_pinned_file() {
     std::fs::write(d.join("home/trusted-keys.json"), "{").unwrap();
     let o = with_config(&config, &srv, &args);
     assert_eq!(failure(&o), (Some(2), "KV-V0008".to_string()), "{}", text(&o));
+    assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("Repair or remove"), "{}", text(&o));
+}
+
+#[test]
+fn build_output_signed_with_a_revoked_key_says_what_to_do() {
+    let d = temp("rev-build");
+    let config = pinned(&d);
+    let data = program();
+    let (srv, _) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("done")),
+        ("GET /build/j1/status", ok(DONE)),
+        ("GET /build/j1/binary", binary(&data)),
+        ("GET /build/j1/provenance", bundle_reply(&signed(&d, &data))),
+        ("GET /keys", ok(key_list("revoked"))),
+    ]);
+    let out = d.join("out");
+    let p = profile(&d);
+    let o = with_config(&config, &srv, &["build", "https://example.invalid/p", "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(20), "KV-V0005".to_string()), "{}", text(&o));
+    assert!(files(&out).is_empty(), "{:?}", files(&out));
+    assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("build the program again"), "{}", text(&o));
 }
