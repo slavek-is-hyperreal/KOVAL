@@ -79,9 +79,8 @@ baseline; the build host's architecture stands for a job without `target`. For
 a profile with an empty feature list the pass gets `+sse2` (`-sse2` for
 `i686`), because the Rust wrapper refuses an empty list. A job that was not
 scanned, or whose result held no x86 code the scan could read, has
-`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`. An x86
-build for a profile of an ARM CPU (no `target` named) is not scanned either:
-there is nothing to check it against.
+`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`. A
+profile of an ARM CPU for an x86 build permits nothing above the baseline.
 
 The rule is simple and predictable: **auto never changes a build that already fits
 the target.** The task suggested "auto = always run the pass, it is a no-op where the

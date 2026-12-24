@@ -477,9 +477,8 @@ has, and returns that build if it is clean.
 Every result of a build for x86 is scanned, also for a profile that names
 nothing above the baseline (or nothing at all). When nothing was checked, the
 job's `build_metadata.isa_scan` has `status: "not_run"` and says why: `enable =
-false`, a target other than x86, a profile of an ARM CPU for a job without
-`target`, a server without the VM sandbox, or a result with no x86 code that
-could be read.
+false`, a target other than x86, a server without the VM sandbox, or a result
+with no x86 code that could be read.
 
 ```toml
 [swarog]

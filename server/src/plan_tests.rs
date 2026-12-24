@@ -121,6 +121,26 @@ fn a_job_that_checked_nothing_says_so() {
     }
 }
 
+/// Only what is returned counts: the scan of a left-out library checks nothing.
+#[test]
+fn a_left_out_library_is_not_a_check() {
+    let jobs = runs_on(HW_FLAGS, "standard", "", &[Launch::ScriptAndLibrary, Launch::Fails], 1);
+    let (status, error, meta, _) = &jobs[0];
+    assert_eq!(status.as_str(), "done", "{error}");
+    assert_eq!(meta["swarog"]["left_out"][0]["file"], "libx.a", "{meta}");
+    assert!(meta["isa_scan"]["reason"].as_str().unwrap_or("").contains("left out"), "{meta}");
+}
+
+/// ARM flags in the profile of a job for x86: the program is scanned against the x86 baseline,
+/// and ARM's `aes` permits nothing.
+#[test]
+fn an_arm_profile_does_not_switch_the_scan_off() {
+    let jobs = runs_on(&["asimd", "aes"], "standard", "", &[Launch::Dirty], 1);
+    let (status, error, meta, _) = &jobs[0];
+    assert_eq!(status.as_str(), "failed", "{meta}");
+    assert!(error.starts_with("KV-B0002"), "{error}");
+}
+
 /// The plain build has AVX2: a basic profile gets the same rebuild with SWARog as any other.
 #[test]
 fn a_profile_with_nothing_above_x86_64_is_rebuilt() {
@@ -919,6 +939,8 @@ enum Launch {
     NoVm,
     /// The build succeeds; it returns a script and no program.
     Script,
+    /// A script and a static library with AVX2 code, which is left out.
+    ScriptAndLibrary,
 }
 
 /// Runs the same C job `jobs` times against one database, so that the cache
@@ -946,7 +968,7 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
             Launch::Dirty => ("dirty", "0"),
             Launch::Clean => ("clean", "0"),
             Launch::Fails => ("clean", "2"),
-            Launch::Script => ("run.sh", "0"),
+            Launch::Script | Launch::ScriptAndLibrary => ("run.sh", "0"),
             Launch::NoVm => continue,
         };
         let guest = dir.join(format!("guest{i}"));
@@ -955,6 +977,10 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
             std::fs::write(guest.join("koval-out/prog"), "#!/bin/sh\n").unwrap();
         } else {
             std::fs::copy(dir.join(program), guest.join("koval-out/prog")).unwrap();
+        }
+        if matches!(launch, Launch::ScriptAndLibrary) {
+            run("gcc", &["-c", "-o", "dirty.o", "dirty.c"]);
+            run("ar", &["rcs", &format!("guest{i}/koval-out/libx.a"), "dirty.o"]);
         }
         std::fs::write(guest.join("exit_code"), exit).unwrap();
         std::fs::write(guest.join("log"), "log\n").unwrap();

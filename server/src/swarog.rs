@@ -396,7 +396,8 @@ fn llvm_name(f: CpuFeature) -> &'static str {
 /// hardware features (`hwdefaults::cpu_features`, the set the compiler gets
 /// as `-m` flags) plus `EXTRA_FEATURES` the profile reports. Baseline x86-64
 /// features (sse, sse2, cmov, cx8, fxsr, mmx) come from the CPU name
-/// `x86-64`. Empty when the target or profile is not x86.
+/// `x86-64`. Empty when the target or profile is not x86, and for a profile
+/// that names nothing above that baseline; it says nothing about the scan.
 pub fn target_features(profile: &HardwareProfile, target: Option<&str>) -> Vec<String> {
     let base = hwdefaults::cpu_features(profile, target);
     if base.is_empty() && hwdefaults::profile_family(profile) != Some(Family::X86) {
@@ -649,13 +650,9 @@ pub fn plan(
         Some(t) => hwdefaults::family_of_triple(t),
         None => hwdefaults::build_host_family(),
     };
-    let unscannable = if family != Some(Family::X86) {
-        Some(format!("the scan reads x86 code only, and the target is {}", target.unwrap_or("the build host's own architecture, which is not x86")))
-    } else if hwdefaults::profile_family(profile) == Some(Family::Aarch64) {
-        Some("the hardware profile is of an ARM CPU, but the build is for x86: there is nothing to check the result against".to_string())
-    } else {
-        None
-    };
+    let unscannable = (family != Some(Family::X86)).then(|| {
+        format!("the scan reads x86 code only, and the target is {}", target.unwrap_or("the build host's own architecture, which is not x86"))
+    });
     Plan {
         target_cpu: ct.swarog_cpu(profile),
         compilers: ct.swarog_compilers(),
@@ -1409,7 +1406,7 @@ mod tests {
     /// The target decides whether the result is scanned, never what the profile names above it.
     #[test]
     fn every_x86_target_is_scanned_whatever_the_profile_names() {
-        let profiles: [&[&str]; 4] = [&[], &["native"], &["fpu", "sse", "sse2", "lm"], &["no_such_flag"]];
+        let profiles: [&[&str]; 5] = [&[], &["native"], &["fpu", "sse", "sse2", "lm"], &["no_such_flag"], &["asimd", "aes"]];
         for flags in profiles {
             let p = profile(flags);
             for target in [None, Some("x86_64-unknown-linux-gnu"), Some("x86_64-unknown-linux-musl"), Some("i686-unknown-linux-gnu"), Some("i686-unknown-linux-musl")] {

@@ -761,7 +761,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             return r;
         }
     };
-    let flags = &v.job.hardware.cpu.flags;
+    // ARM's `aes` must not permit x86 AES: such a profile names no x86 feature.
+    let arm = crate::hwdefaults::profile_family(&v.job.hardware) == Some(crate::hwdefaults::Family::Aarch64);
+    let flags: &[String] = if arm { &[] } else { &v.job.hardware.cpu.flags };
     let mut meta = swarog::Metadata {
         policy: plan.policy.clone(),
         applied: false,
@@ -1006,9 +1008,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         ));
     }
     // A scan that looked at nothing does not say "clean".
-    if meta.scan.iter().all(|r| r.instructions == 0) {
+    // What is not returned was not checked for anyone.
+    if meta.scan.iter().filter(|r| !gone.contains(&r.file)).all(|r| r.instructions == 0) {
         let why = if !unread1.is_empty() || meta.warnings.iter().any(|w| w.starts_with("ISA scan failed")) {
             "the ISA scan could not read the result (see swarog.warnings and swarog.left_out)"
+        } else if !gone.is_empty() {
+            "the returned files hold no x86 code; the libraries that do were left out (see swarog.left_out)"
         } else {
             "the result holds no x86 program or library"
         };
