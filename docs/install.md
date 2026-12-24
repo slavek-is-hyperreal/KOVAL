@@ -79,8 +79,8 @@ machine itself or through such a tunnel.
 `sudo systemctl restart koval.service` is safe at any time, but it ends the builds that are running: they are
 `failed` with `KV-I0001` and have to be started again. Waiting jobs stay in the queue. The first update to a server
 that keeps the whole request also ends the jobs that were waiting at that moment, because the older server did not
-record all of it. An install script that is asking for the status while the server is down stops with an error; run it
-again. Details: [architecture.md](architecture.md#what-a-restart-does).
+record all of it. An install script that is asking for the status while the server is down asks up to 60
+times, 2 seconds apart, then stops with an error; run it again. Details: [architecture.md](architecture.md#what-a-restart-does).
 
 ## By hand
 

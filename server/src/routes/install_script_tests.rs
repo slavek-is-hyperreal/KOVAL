@@ -1,0 +1,551 @@
+//! The whole installer, run by real shells against a mock server on this machine: a temporary HOME, a PATH of
+//! chosen tools, no terminal (`setsid`), and a `sudo` that only records that it was called.
+
+use super::{render_install_script, ProbeChoice};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+const TOOLS: &[&str] = &[
+    "uname", "mktemp", "rm", "od", "tr", "getconf", "chmod", "grep", "sed", "awk", "tar", "gzip", "mkdir", "cp", "cat", "basename", "dirname", "sort",
+    "head", "tail", "cut", "find", "mv", "ls", "readlink",
+];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shell {
+    /// `dash` with the system's GNU tools.
+    Dash,
+    /// `dash` with the BusyBox tools.
+    DashBusyboxTools,
+    /// BusyBox `sh`, which runs its own tools whatever `PATH` says.
+    Busybox,
+}
+
+fn program(name: &str) -> Option<PathBuf> {
+    ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| Path::new(d).join(name)).find(|p| p.is_file())
+}
+
+/// The shells to run with. A test that ran nothing must not pass.
+fn shells() -> Vec<Shell> {
+    let mut all = Vec::new();
+    if program("dash").is_some() {
+        all.push(Shell::Dash);
+        if program("busybox").is_some() {
+            all.push(Shell::DashBusyboxTools);
+        }
+    }
+    if program("busybox").is_some() {
+        all.push(Shell::Busybox);
+    }
+    assert!(!all.is_empty(), "neither dash nor busybox is installed: the installer was not run");
+    eprintln!("installer run with: {all:?}");
+    all
+}
+
+// --- archives, written header by header so that every kind of entry can be made ---
+
+#[derive(Clone)]
+struct Entry {
+    name: String,
+    kind: u8,
+    link: String,
+    mode: u32,
+    data: Vec<u8>,
+}
+
+fn entry(name: &str, kind: u8, link: &str, mode: u32, data: &[u8]) -> Entry {
+    Entry { name: name.into(), kind, link: link.into(), mode, data: data.to_vec() }
+}
+fn file(name: &str) -> Entry {
+    entry(name, b'0', "", 0o755, b"#!/bin/sh\necho hello\n")
+}
+fn symlink(name: &str, to: &str) -> Entry {
+    entry(name, b'2', to, 0o777, b"")
+}
+fn dir(name: &str) -> Entry {
+    entry(name, b'5', "", 0o755, b"")
+}
+
+fn header(e: &Entry, name: &str) -> [u8; 512] {
+    let mut h = [0u8; 512];
+    let mut put = |at: usize, len: usize, v: &[u8]| h[at..at + v.len().min(len)].copy_from_slice(&v[..v.len().min(len)]);
+    put(0, 100, name.as_bytes());
+    put(100, 8, format!("{:07o}", e.mode).as_bytes());
+    put(108, 8, b"0000000");
+    put(116, 8, b"0000000");
+    put(124, 12, format!("{:011o}", e.data.len()).as_bytes());
+    put(136, 12, b"14000000000");
+    put(148, 8, b"        ");
+    put(156, 1, &[e.kind]);
+    put(157, 100, e.link.as_bytes());
+    put(257, 8, b"ustar  \0");
+    let sum: u32 = h.iter().map(|b| u32::from(*b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    h
+}
+
+fn pad(out: &mut Vec<u8>) {
+    out.resize(out.len().div_ceil(512) * 512, 0);
+}
+
+fn archive(entries: &[Entry]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    for e in entries {
+        if e.name.len() > 100 {
+            let long = entry("././@LongLink", b'L', "", 0o644, format!("{}\0", e.name).as_bytes());
+            tar.extend_from_slice(&header(&long, &long.name));
+            tar.extend_from_slice(&long.data);
+            pad(&mut tar);
+        }
+        tar.extend_from_slice(&header(e, &e.name));
+        tar.extend_from_slice(&e.data);
+        pad(&mut tar);
+    }
+    tar.resize(tar.len() + 1024, 0);
+    let mut gzip = Command::new("gzip").arg("-c").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = gzip.stdin.take().unwrap();
+    let write = std::thread::spawn(move || input.write_all(&tar).unwrap());
+    let out = gzip.wait_with_output().unwrap().stdout;
+    write.join().unwrap();
+    out
+}
+
+fn good() -> Vec<Entry> {
+    vec![
+        file("prog"),
+        dir("include/"),
+        entry("include/foo.h", b'0', "", 0o644, b"int foo(void);\n"),
+        dir("lib/"),
+        entry("lib/libfoo.so.1.2", b'0', "", 0o755, b"library"),
+        symlink("lib/libfoo.so.1", "libfoo.so.1.2"),
+        symlink("lib/libfoo.so", "libfoo.so.1"),
+        dir("lib/pkgconfig/"),
+        entry("lib/pkgconfig/foo.pc", b'0', "", 0o644, b"prefix=/usr\nlibdir=/usr/lib\n"),
+    ]
+}
+
+// --- the mock server ---
+
+#[derive(Clone)]
+struct Served {
+    archive: Vec<u8>,
+    /// What the status answer says about the checksum, as JSON.
+    sha: String,
+    bundle: bool,
+    /// Status requests that get no answer before the server is "back".
+    down: usize,
+}
+
+impl Served {
+    fn of(entries: &[Entry]) -> Self {
+        let archive = archive(entries);
+        let sha = format!("\"{}\"", hex(&archive));
+        Served { archive, sha, bundle: true, down: 0 }
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let polls = Arc::new(AtomicUsize::new(0));
+    // The thread ends with the test process.
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            std::io::copy(&mut reader.take(length), &mut std::io::sink()).ok();
+            let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+            log.lock().unwrap().push(path.clone());
+            let (code, body): (&str, Vec<u8>) = if path.starts_with("/probe/static/") {
+                ("200 OK", b"#!/bin/sh\necho '{}'\n".to_vec())
+            } else if path.starts_with("/forge/install") {
+                ("200 OK", br#"{"status":"building","job_id":"job-1"}"#.to_vec())
+            } else if path == "/build/job-1/status" {
+                if polls.fetch_add(1, Ordering::SeqCst) < served.down {
+                    continue;
+                }
+                ("200 OK", format!("{{\"status\":\"done\",\"artifact_sha256\":{}}}", served.sha).into_bytes())
+            } else if path == "/build/job-1/binary" {
+                ("200 OK", served.archive.clone())
+            } else if path == "/build/job-1/provenance" && served.bundle {
+                ("200 OK", b"{}".to_vec())
+            } else {
+                ("404 Not Found", Vec::new())
+            };
+            let head = format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(&body).ok();
+        }
+    });
+    (url, seen)
+}
+
+// --- the machine the script runs on ---
+
+struct Machine {
+    root: PathBuf,
+    shell: Shell,
+}
+
+struct Run {
+    ok: bool,
+    out: String,
+    requests: Vec<String>,
+}
+
+impl Machine {
+    fn new(shell: Shell) -> Self {
+        let root = std::env::temp_dir().join(format!("koval_installer_{}", uuid::Uuid::new_v4()));
+        for d in ["bin", "home", "tmp", "outside"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("outside/canary"), "canary").unwrap();
+        let m = Machine { root, shell };
+        for tool in TOOLS {
+            m.tool(tool);
+        }
+        m.tool("sha256sum");
+        // With the BusyBox tools there is no curl: the script uses its wget.
+        match shell {
+            Shell::Dash => m.tool("curl"),
+            _ => m.tool("wget"),
+        }
+        // A busy wait would make the retry tests slow.
+        m.script("sleep", "exit 0");
+        m.script("sudo", &format!("echo \"$@\" >> '{}'; exit 1", m.root.join("sudo-called").display()));
+        m
+    }
+
+    fn tool(&self, name: &str) {
+        let real = match (self.shell, name) {
+            (Shell::Dash, _) | (_, "curl" | "shasum" | "openssl") => program(name),
+            _ => program("busybox"),
+        };
+        let real = real.unwrap_or_else(|| panic!("the test needs '{name}'"));
+        let link = self.root.join("bin").join(name);
+        std::fs::remove_file(&link).ok();
+        std::os::unix::fs::symlink(real, link).unwrap();
+    }
+
+    fn remove(&self, name: &str) {
+        std::fs::remove_file(self.root.join("bin").join(name)).unwrap();
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let p = self.root.join("bin").join(name);
+        std::fs::remove_file(&p).ok();
+        std::fs::write(&p, format!("#!{}\n{body}\n", program("sh").unwrap().display())).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A `koval` that reads its standard input, records how it was called and ends with `status`.
+    fn koval(&self, status: i32) {
+        let log = self.root.join("koval-called");
+        let cat = program("cat").unwrap();
+        self.script("koval", &format!("{} >/dev/null; echo \"$KOVAL_SERVER $*\" >> '{}'; exit {status}", cat.display(), log.display()));
+    }
+
+    fn pin_keys(&self) {
+        let d = self.root.join("home/.config/koval");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("trusted-keys.json"), "{}").unwrap();
+    }
+
+    fn run(&self, served: Served, env: &[(&str, &str)]) -> Run {
+        let (url, seen) = serve(served);
+        let template = include_str!("../assets/install.sh");
+        let script = render_install_script(template, &url, "https://example.com/p", "main", "tok", ProbeChoice::default()).unwrap();
+        let path = self.root.join("install.sh");
+        std::fs::write(&path, script).unwrap();
+        // Piped into the shell, as with `curl ... | sh`; `setsid`: there is no terminal to ask.
+        let mut command = Command::new(program("setsid").expect("the test needs setsid"));
+        command.arg("-w");
+        match self.shell {
+            Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
+            _ => command.arg(program("dash").unwrap()),
+        };
+        let out = command
+            .stdin(std::fs::File::open(&path).unwrap())
+            .env_clear()
+            .env("PATH", self.root.join("bin"))
+            .env("HOME", self.root.join("home"))
+            .env("TMPDIR", self.root.join("tmp"))
+            .env("KOVAL_LANG", "en")
+            .envs(env.iter().copied())
+            .current_dir(&self.root)
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let requests = seen.lock().unwrap().clone();
+        Run { ok: out.status.success(), out: text, requests }
+    }
+
+    fn installed(&self, path: &str) -> bool {
+        self.root.join("home/.local").join(path).symlink_metadata().is_ok()
+    }
+
+    /// Nothing installed, nothing written outside, `sudo` not called.
+    fn untouched(&self) -> bool {
+        let outside: Vec<_> = std::fs::read_dir(self.root.join("outside")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        !["home/.local/bin", "home/.local/lib", "home/.local/include", "sudo-called", "written", "tmp/written"].iter().any(|p| self.root.join(p).symlink_metadata().is_ok())
+            && outside == ["canary"]
+            && std::fs::read_to_string(self.root.join("outside/canary")).unwrap() == "canary"
+    }
+
+    fn assert_untouched(&self, what: &str) {
+        assert!(self.untouched(), "{what}: something was installed or written");
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        // An unpacked directory may have been left without permissions.
+        Command::new("chmod").args(["-R", "u+rwX"]).arg(&self.root).status().ok();
+        std::fs::remove_dir_all(&self.root).ok();
+    }
+}
+
+#[test]
+fn installer_installs_programs_and_libraries_and_claims_no_signature() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        for p in ["bin/prog", "lib/libfoo.so", "lib/libfoo.so.1", "lib/libfoo.so.1.2", "include/foo.h"] {
+            assert!(m.installed(p), "{shell:?}: {p}: {}", r.out);
+        }
+        let pc = std::fs::read_to_string(m.root.join("home/.local/lib/pkgconfig/foo.pc")).unwrap();
+        assert!(pc.contains(&format!("libdir={}/lib", m.root.join("home/.local").display())), "{shell:?}: {pc}");
+        assert!(r.out.contains("equals the one the server states"), "{shell:?}: {}", r.out);
+        assert!(r.out.contains("Signature NOT checked"), "{shell:?}: {}", r.out);
+        assert!(r.out.contains("koval job download job-1 --extract"), "{shell:?}: {}", r.out);
+        assert!(r.out.contains("Program: ") && !r.out.contains("Ready, run it"), "{shell:?}: {}", r.out);
+    }
+}
+
+/// The archive as the server itself packs it, with the system's `tar`.
+#[test]
+fn installer_takes_an_archive_the_server_packed() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let out = m.root.join("built");
+        let long = format!("include/{}/{}.h", "d".repeat(90), "n".repeat(90));
+        let names = ["prog", "[", "include/foo.h", long.as_str(), "lib/libfoo.a", "lib/pkgconfig/foo.pc", "share/pkgconfig/bar.pc"];
+        for name in names {
+            std::fs::create_dir_all(out.join(name).parent().unwrap()).unwrap();
+            std::fs::write(out.join(name), "#!/bin/sh\n").unwrap();
+        }
+        let packed = m.root.join("packed.tar.gz");
+        crate::worker::package_outputs(&out, &packed).unwrap();
+        let mut served = Served::of(&good());
+        served.archive = std::fs::read(&packed).unwrap();
+        served.sha = format!("\"{}\"", hex(&served.archive));
+        let r = m.run(served, &[]);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        for p in ["bin/prog", "bin/[", "include/foo.h", long.as_str(), "lib/libfoo.a", "lib/pkgconfig/foo.pc", "share/pkgconfig/bar.pc"] {
+            assert!(m.installed(p), "{shell:?}: {p}: {}", r.out);
+        }
+    }
+}
+
+#[test]
+fn installer_compares_the_checksum_with_any_of_four_programs() {
+    for tool in ["shasum", "openssl", "busybox"] {
+        if program(tool).is_none() || program("dash").is_none() {
+            eprintln!("not run without {tool}");
+            continue;
+        }
+        let m = Machine::new(Shell::Dash);
+        m.remove("sha256sum");
+        std::os::unix::fs::symlink(program(tool).unwrap(), m.root.join("bin").join(tool)).unwrap();
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok && r.out.contains("equals the one the server states"), "{tool}: {}", r.out);
+        let mut wrong = Served::of(&good());
+        wrong.sha = format!("\"{}\"", "0".repeat(64));
+        let m2 = Machine::new(Shell::Dash);
+        m2.remove("sha256sum");
+        std::os::unix::fs::symlink(program(tool).unwrap(), m2.root.join("bin").join(tool)).unwrap();
+        let r = m2.run(wrong, &[("KOVAL_ALLOW_NO_CHECKSUM", "1")]);
+        assert!(!r.ok && r.out.contains("does not have the SHA-256"), "{tool}: {}", r.out);
+        m2.assert_untouched(tool);
+    }
+}
+
+/// BusyBox `sh` brings its own `sha256sum`, so a machine without any such program is made with `dash`.
+#[test]
+fn installer_stops_without_a_checksum_unless_told() {
+    if program("dash").is_none() {
+        eprintln!("not run without dash");
+        return;
+    }
+    let m = Machine::new(Shell::Dash);
+    m.remove("sha256sum");
+    let r = m.run(Served::of(&good()), &[]);
+    assert!(!r.ok && r.out.contains("KOVAL_ALLOW_NO_CHECKSUM=1"), "{}", r.out);
+    assert_eq!(r.requests, Vec::<String>::new(), "it must stop before anything is asked for");
+    m.assert_untouched("no tool");
+    let r = m.run(Served::of(&good()), &[("KOVAL_ALLOW_NO_CHECKSUM", "1")]);
+    assert!(r.ok && r.out.contains("checksum was NOT compared"), "{}", r.out);
+    assert!(!r.out.contains("equals the one") && m.installed("bin/prog"), "{}", r.out);
+    for shell in shells() {
+        for sha in ["null", "\"\"", "\"abc; id\""] {
+            let m = Machine::new(shell);
+            let mut served = Served::of(&good());
+            served.sha = sha.into();
+            let r = m.run(served, &[]);
+            assert!(!r.ok && r.out.contains("stated no SHA-256"), "{shell:?} {sha}: {}", r.out);
+            m.assert_untouched(sha);
+        }
+    }
+}
+
+#[test]
+fn installer_has_the_signature_checked_by_koval_with_pinned_keys() {
+    for shell in shells() {
+        // Verified.
+        let m = Machine::new(shell);
+        m.pin_keys();
+        m.koval(0);
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        assert!(r.out.contains("Signature verified") && r.out.contains("Ready, run it: "), "{shell:?}: {}", r.out);
+        assert!(!r.out.contains("NOT checked"), "{shell:?}: {}", r.out);
+        let called = std::fs::read_to_string(m.root.join("koval-called")).unwrap();
+        let words: Vec<&str> = called.split_whitespace().collect();
+        assert!(words[0].starts_with("http://127.0.0.1:") && words[1] == "verify" && words[3] == "--bundle", "{called}");
+        assert!(words[2].ends_with("/archive.tar.gz"), "{called}");
+        // Refused by koval.
+        let m = Machine::new(shell);
+        m.pin_keys();
+        m.koval(20);
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(!r.ok && r.out.contains("did not succeed"), "{shell:?}: {}", r.out);
+        m.assert_untouched("bad signature");
+        // Keys, and nothing signed.
+        let m = Machine::new(shell);
+        m.pin_keys();
+        m.koval(0);
+        let mut served = Served::of(&good());
+        served.bundle = false;
+        let r = m.run(served, &[]);
+        assert!(!r.ok && r.out.contains("koval job download job-1 --allow-unsigned"), "{shell:?}: {}", r.out);
+        m.assert_untouched("unsigned");
+        // koval without keys: it is not asked, and nothing is claimed.
+        let m = Machine::new(shell);
+        m.koval(0);
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok && r.out.contains("no keys are pinned") && !r.out.contains("Ready"), "{shell:?}: {}", r.out);
+        assert!(!m.root.join("koval-called").exists(), "{shell:?}");
+        // Keys without koval.
+        let m = Machine::new(shell);
+        m.pin_keys();
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok && r.out.contains("koval is not installed") && !r.out.contains("Ready"), "{shell:?}: {}", r.out);
+    }
+}
+
+/// Only files, directories and links between files of one directory are unpacked.
+#[test]
+fn installer_accepts_only_files_directories_and_links_within_one_directory() {
+    for shell in shells() {
+        let outside = Machine::new(shell);
+        let canary = outside.root.join("outside/canary").display().to_string();
+        drop(outside);
+        // Names that name the canary directory of the machine under test are filled in below.
+        type Case = (&'static str, Box<dyn Fn(&str) -> Vec<Entry>>);
+        let case = |name: &'static str, make: fn(&str) -> Vec<Entry>| -> Case { (name, Box::new(make)) };
+        let cases: Vec<Case> = vec![
+            case("link to an absolute path", |o| vec![file("prog"), dir("lib/"), symlink("lib/x.so", &format!("{o}/canary"))]),
+            case("link upwards", |_| vec![file("prog"), dir("lib/"), symlink("lib/x.so", "../prog")]),
+            case("link into another directory", |_| vec![dir("lib/"), file("lib/a"), symlink("prog", "lib/a")]),
+            case("link to nothing", |_| vec![file("prog"), symlink("other", "missing")]),
+            case("link cycle", |_| vec![file("prog"), symlink("a", "b"), symlink("b", "a")]),
+            case("link to a directory", |_| vec![file("prog"), dir("lib/"), symlink("l", "lib")]),
+            case("file below a link", |o| vec![symlink("d", o), file("d/written")]),
+            case("file below a link with ./", |o| vec![symlink("./d", o), file("./d/written")]),
+            case("link and file of one name", |o| vec![symlink("prog", &format!("{o}/canary")), file("prog")]),
+            case("a name twice", |_| vec![file("prog"), file("./prog")]),
+            case("absolute name", |o| vec![file(&format!("{o}/written"))]),
+            case("name with ..", |_| vec![file("../written")]),
+            case("name with .. inside", |_| vec![file("lib/../../written")]),
+            case("long name with ..", |_| vec![file(&format!("{}/../../written", "a".repeat(120)))]),
+            case("hard link", |_| vec![file("prog"), entry("other", b'1', "prog", 0o755, b"")]),
+            case("hard link to outside", |o| vec![file("prog"), entry("other", b'1', &format!("{o}/canary"), 0o755, b"")]),
+            case("character device", |_| vec![file("prog"), entry("dev", b'3', "", 0o644, b"")]),
+            case("block device", |_| vec![file("prog"), entry("dev", b'4', "", 0o644, b"")]),
+            case("pipe", |_| vec![file("prog"), entry("pipe", b'6', "", 0o644, b"")]),
+            case("set-uid file", |_| vec![entry("prog", b'0', "", 0o4755, b"x")]),
+            case("set-gid file", |_| vec![entry("prog", b'0', "", 0o2755, b"x")]),
+            case("newline in a name", |_| vec![file("prog\nother")]),
+            case("newline in a link target", |_| vec![file("prog"), symlink("l", "prog\n-rwxr-xr-x 0/0 1 2000-01-01 00:00 x")]),
+            case("control character in a name", |_| vec![file("prog\u{1b}[2J")]),
+            case("directory without permissions", |o| vec![file("prog"), entry("lib/", b'5', "", 0, b""), symlink("lib/x.so", &format!("{o}/canary"))]),
+            case("top directory without permissions", |o| vec![entry("./", b'5', "", 0, b""), symlink("prog", &format!("{o}/canary"))]),
+        ];
+        let o = Path::new(&canary).parent().unwrap().display().to_string();
+        let mut wrong = Vec::new();
+        for (what, make) in &cases {
+            let m = Machine::new(shell);
+            let mine = m.root.join("outside").display().to_string();
+            assert_eq!(o.len(), mine.len());
+            let r = m.run(Served::of(&make(&mine)), &[]);
+            let refused = !r.ok && r.out.contains("the archive was not unpacked");
+            if !refused || !m.untouched() {
+                wrong.push(*what);
+            }
+        }
+        assert!(wrong.is_empty(), "{shell:?}: not refused, or something was touched: {wrong:?}");
+        // Not an archive at all.
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        served.archive = b"<html>sorry</html>".to_vec();
+        served.sha = format!("\"{}\"", hex(&served.archive));
+        let r = m.run(served, &[]);
+        assert!(!r.ok && r.out.contains("the archive was not unpacked"), "{shell:?}: {}", r.out);
+    }
+}
+
+#[test]
+fn installer_waits_for_a_restarted_server() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        served.down = 2;
+        let r = m.run(served, &[]);
+        assert!(r.ok && r.out.contains("trying again") && m.installed("bin/prog"), "{shell:?}: {}", r.out);
+        assert_eq!(r.out.matches("trying again").count(), 1, "{}", r.out);
+    }
+    // The end of the patience: only where `sleep` can be replaced.
+    if program("dash").is_some() {
+        let m = Machine::new(Shell::Dash);
+        let mut served = Served::of(&good());
+        served.down = usize::MAX;
+        let r = m.run(served, &[]);
+        assert!(!r.ok && r.out.contains("still does not answer"), "{}", r.out);
+        assert_eq!(r.requests.iter().filter(|p| p.ends_with("/status")).count(), 60);
+        m.assert_untouched("server gone");
+    }
+}

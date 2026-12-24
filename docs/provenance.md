@@ -338,6 +338,8 @@ also one signed with a key that the server or the key file revokes. They ask
 for revocations as `verify` does and say `NOT CHECKED` when that fails.
 Without pinned keys they say that the signature was not verified; they do not
 fetch keys. See "Downloading a result" in `cli.md`.
+The install script (`api.md`, section 8) runs `koval verify` when keys are pinned, and otherwise says that the
+signature was not checked.
 
 To verify without Koval's code, a third party needs: base64, the DSSE PAE,
 ML-DSA-87 and SLH-DSA-SHA2-256s verification with context `koval-dsse-v1`,
