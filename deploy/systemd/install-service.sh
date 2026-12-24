@@ -7,8 +7,8 @@
 # kernel and root filesystems (default /usr/local/lib/koval/images).
 # KOVAL_FETCH_SYSROOT is a pinned Rust toolchain directory readable by the
 # service user (needed only when /etc/koval/server.env is created).
-# A new line of server.env names the newest image file that matches the template's pattern, as setup.sh does;
-# never a file that is not there: without one the line is left empty, and said so.
+# A new line of server.env names the newest image file that matches the template's pattern (checksum, signature
+# and config files beside it are skipped); never a file that is not there: without one the line is empty, and said so.
 set -euo pipefail
 umask 022
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on

@@ -11,18 +11,20 @@ TEMPLATE, WIZARD, GUIDE = "deploy/systemd/server.env.example", "deploy/setup.sh"
 RUST, C = "deploy/images/build-rust-image.sh", "deploy/images/build-c-image.sh"
 FILES = (TEMPLATE, WIZARD, GUIDE, RUST, C)
 
-# title, file, old, new (None: remove the file)
+# title, file, old, new (None: remove the file), text the output must hold
 CASES = [
-    ("template: the old fixed name", TEMPLATE, "koval-c-*.squashfs", "koval-c-trixie.squashfs"),
-    ("template: a key is gone", TEMPLATE, "KOVAL_FC_ROOTFS=", "#KOVAL_FC_ROOTFS="),
-    ("template: another kernel name", TEMPLATE, "/vmlinux*", "/vmlinuz*"),
-    ("wizard: looks for other names", WIZARD, "'koval-rust-*.squashfs'", "'rust-*.squashfs'"),
-    ("Rust builder: another name", RUST, "OUT=$WORK/koval-rust-", "OUT=$WORK/rust-"),
-    ("C builder: a name the Rust pattern takes", C, "OUT=$WORK/koval-c-", "OUT=$WORK/koval-rust-c-"),
-    ("builder: no OUT= line", C, "\nOUT=$WORK/", "\nNAME=$WORK/"),
-    ("guide: a name no builder makes", GUIDE, "## By hand", "## By hand\n\nkoval-c-trixie.squashfs"),
-    ("guide: the table has another pattern", GUIDE, "| `vmlinux*` |", "| `vmlinux` |"),
-    ("guide: missing", GUIDE, None, None),
+    ("template: the old fixed name", TEMPLATE, "koval-c-*.squashfs", "koval-c-trixie.squashfs", "KOVAL_FC_ROOTFS_C is koval-c-trixie"),
+    ("template: a key is gone", TEMPLATE, "KOVAL_FC_ROOTFS=", "#KOVAL_FC_ROOTFS=", "no KOVAL_FC_ROOTFS=@IMAGES@"),
+    ("template: another kernel name", TEMPLATE, "/vmlinux*", "/vmlinuz*", "KOVAL_FC_KERNEL is vmlinuz*"),
+    ("wizard: looks for other names", WIZARD, "'koval-rust-*.squashfs'", "'rust-*.squashfs'", "looks for rust-*.squashfs"),
+    ("Rust builder: another name", RUST, "OUT=$WORK/koval-rust-", "OUT=$WORK/rust-", "does not match"),
+    ("C builder: a name the Rust pattern takes", C, "OUT=$WORK/koval-c-", "OUT=$WORK/koval-rust-c-",
+     "KOVAL_FC_ROOTFS (koval-rust-*.squashfs) matches"),
+    ("builder: no OUT= line", C, "\nOUT=$WORK/", "\nNAME=$WORK/", "no OUT=$WORK/<name> line found"),
+    ("guide: a name no builder makes", GUIDE, "## By hand", "## By hand\n\nkoval-c-trixie.squashfs",
+     "names koval-c-trixie.squashfs, which no builder makes"),
+    ("guide: the table has another pattern", GUIDE, "| `vmlinux*` |", "| `vmlinux` |", "no table row for `vmlinux*`"),
+    ("guide: missing", GUIDE, None, None, "docs/install.md: cannot read"),
 ]
 failed = 0
 
@@ -55,8 +57,8 @@ def check(title, ok, out):
 
 code, out = run(None)
 check("the files as they are pass", code == 0, out)
-for title, path, old, new in CASES:
+for title, path, old, new, expected in CASES:
     code, out = run((path, old, new))
-    check(title, code == 1, out)
+    check(title, code == 1 and expected in out, out)
 print("failed: %d" % failed)
 sys.exit(1 if failed else 0)

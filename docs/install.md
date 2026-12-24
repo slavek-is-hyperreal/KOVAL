@@ -87,17 +87,19 @@ again. Details: [architecture.md](architecture.md#what-a-restart-does).
 The wizard runs these; you can too. First build the kernel and the images ([above](#guest-kernel-and-images)):
 the two scripts leave `build/rust-image/koval-rust-1.101.0-swarog-<commit12>-trixie.squashfs` and
 `build/c-image/koval-c-swarog-<commit12>-trixie.squashfs`, where `<commit12>` is the commit they were built from.
-Name **one** file of each kind below, and leave out the C/C++ image if you have none.
+In the block below put your file names in place of `<commit12>`, and leave `"$C_IMAGE"` out if you have no C/C++ image.
 
 ```bash
 cargo build --release --locked -p server -p koval-cli
 sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
 
-# the kernel (its name must start with vmlinux) and the images, where the server looks for them
-sudo deploy/setup-lib/root.sh copy-images /usr/local/lib/koval/images /path/to/vmlinux* \
-    build/rust-image/koval-rust-1.101.0-swarog-*-trixie.squashfs build/c-image/koval-c-swarog-*-trixie.squashfs
-sudo deploy/firecracker/selftest.sh /usr/local/lib/koval/images/vmlinux* \
-    /usr/local/lib/koval/images/koval-rust-*.squashfs
+# your three files: the kernel (its name must start with vmlinux) and the images, one of each
+KERNEL=/path/to/vmlinux-6.18.68-koval
+RUST_IMAGE=build/rust-image/koval-rust-1.101.0-swarog-<commit12>-trixie.squashfs
+C_IMAGE=build/c-image/koval-c-swarog-<commit12>-trixie.squashfs
+IMAGES=/usr/local/lib/koval/images              # where the server looks for them
+sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" "$RUST_IMAGE" "$C_IMAGE"
+sudo deploy/firecracker/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$IMAGES/$(basename "$RUST_IMAGE")"
 
 # the toolchain of Rust builds, outside your home: the service cannot read a home directory
 rustup toolchain install 1.101.0 --profile minimal
