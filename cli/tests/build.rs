@@ -244,7 +244,9 @@ fn build_output_waits_and_downloads() {
     let o = koval(&srv, &["build", "https://example.invalid/p.git", "--output", out.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert_eq!(files(&out), ["j1.tar.gz", "p", "p-j1"]);
-    assert!(text(&o).contains(&format!("Ready, run it: {}", out.join("p-j1/bin/app").display())), "{}", text(&o));
+    // No pinned keys and no bundle: runnable, but not called ready.
+    assert!(text(&o).contains(&format!("Program: {}", out.join("p-j1/bin/app").display())), "{}", text(&o));
+    assert!(text(&o).contains("Not signed") && !text(&o).contains("Ready"), "{}", text(&o));
     assert_eq!(std::fs::read(out.join("j1.tar.gz")).unwrap(), data);
     // People see the log, the decision, the scan and the time test.
     let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p, "--wait"]);
@@ -323,7 +325,8 @@ fn an_existing_file_needs_force_and_a_bundle_names_verify() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert_eq!(std::fs::read(d.join("j1.tar.gz")).unwrap(), data);
     let shown = text(&o);
-    assert!(shown.contains("koval verify ") && shown.contains("j1.tar.gz --job j1 --fetch-keys"), "{shown}");
+    assert!(shown.contains("koval verify ") && shown.contains("j1.tar.gz --job j1"), "{shown}");
+    assert!(shown.contains("Signature not verified: no pinned keys"), "{shown}");
 }
 
 /// Downloads `data` with `--extract` into a new directory.
@@ -583,5 +586,198 @@ fn without_ref_the_default_branch_is_asked_for_and_a_missing_ref_names_the_optio
         let o = koval(&srv, args);
         assert_eq!(failure(&o), (Some(1), "KV-B0001".to_string()), "{}", text(&o));
         assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("--ref"), "{}", text(&o));
+    }
+}
+
+// ---- signatures at download ----
+
+use koval_provenance::bundle::Bundle;
+use koval_provenance::keys::{Algorithm, KeyList, SecretKey, Signer};
+
+fn keys() -> &'static [SecretKey; 2] {
+    static KEYS: std::sync::OnceLock<[SecretKey; 2]> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| [Algorithm::MlDsa87, Algorithm::SlhDsaSha2_256s].map(|a| SecretKey::generate(a).unwrap()))
+}
+
+/// A bundle for `data`, made the way the server makes it.
+fn signed(d: &Path, data: &[u8]) -> Bundle {
+    use koval_provenance::{bundle, merkle};
+    let file = d.join("signed-bytes");
+    std::fs::write(&file, data).unwrap();
+    let facts = koval_provenance::statement::BuildFacts {
+        artifact_name: "j1.tar.gz".into(),
+        artifact_digests: koval_provenance::digest::digest_file(&file).unwrap(),
+        job_id: "j1".into(),
+        ..Default::default()
+    };
+    std::fs::remove_file(&file).unwrap();
+    let [ml, slh] = keys();
+    let signers: [&dyn Signer; 2] = [ml, slh];
+    let env = bundle::sign_statement(&facts, &signers).unwrap();
+    let leaves = vec![merkle::leaf_hash(&merkle::statement_leaf_data(&env.payload_bytes().unwrap()))];
+    let cp = bundle::sign_checkpoint("urn:koval:builder:test", &leaves, &signers).unwrap();
+    Bundle::new(env, bundle::log_proof(&leaves, 0, cp).unwrap())
+}
+
+fn bundle_reply(b: &Bundle) -> Reply {
+    ok(serde_json::to_vec(b).unwrap())
+}
+
+/// A config directory with the pinned key file; returns the config path.
+fn pinned(d: &Path) -> String {
+    let home = d.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let [ml, slh] = keys();
+    let list = KeyList { keys: vec![ml.public_key("active", None), slh.public_key("active", None)] };
+    std::fs::write(home.join("trusted-keys.json"), serde_json::to_vec(&list).unwrap()).unwrap();
+    home.join("config.json").to_string_lossy().into_owned()
+}
+
+fn with_config(config: &str, server: &str, args: &[&str]) -> Output {
+    command(server, args).env("KOVAL_CONFIG", config).output().expect("run koval")
+}
+
+fn job(binary_reply: Reply, bundle: Option<Reply>) -> (String, Requests) {
+    let mut routes = vec![("GET /build/j1/status", ok(DONE)), ("GET /build/j1/binary", binary_reply)];
+    routes.extend(bundle.map(|b| ("GET /build/j1/provenance", b)));
+    server(routes)
+}
+
+fn program() -> Vec<u8> {
+    archive(&[entry("bin/app", b'0', "", b"#!/bin/sh\n")])
+}
+
+#[test]
+fn a_good_signature_is_checked_with_the_pinned_keys() {
+    let d = temp("sig-good");
+    let config = pinned(&d);
+    let data = program();
+    let (srv, _) = job(binary(&data), Some(bundle_reply(&signed(&d, &data))));
+    let out = d.join("out");
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", out.to_str().unwrap(), "--extract", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let doc = docs(&o).pop().unwrap();
+    assert_eq!(doc["signature"]["state"], "verified", "{doc}");
+    assert!(doc["signature"]["reason"].is_null());
+    assert!(doc["signature"]["keys"].as_str().unwrap().ends_with("trusted-keys.json"), "{doc}");
+    assert_eq!(files(&out), ["j1", "j1.tar.gz"]);
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", out.to_str().unwrap(), "--force"]);
+    let shown = text(&o);
+    assert!(shown.contains("Signature verified") && shown.contains("trusted-keys.json") && !shown.contains("--fetch-keys"), "{shown}");
+}
+
+/// A wrong signature, or a bundle for other bytes, is an error; nothing is
+/// kept under the final name, nothing is unpacked, an older file stays.
+#[test]
+fn a_wrong_signature_or_a_bundle_of_another_file_leaves_nothing() {
+    let d = temp("sig-bad");
+    let config = pinned(&d);
+    let data = program();
+    let mut wrong = signed(&d, &data);
+    let s = &mut wrong.dsse_envelope.signatures[0].sig;
+    let other = if s.starts_with('A') { "B" } else { "A" };
+    s.replace_range(..1, other);
+    let another = signed(&d, b"other bytes");
+    let out = d.join("out");
+    let dir = out.to_str().unwrap();
+    for (bundle, code) in [(wrong, "KV-V0003"), (another, "KV-V0004")] {
+        let (srv, _) = job(binary(&data), Some(bundle_reply(&bundle)));
+        let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--extract", "--json"]);
+        assert_eq!(failure(&o), (Some(20), code.to_string()), "{}", text(&o));
+        assert!(files(&out).is_empty(), "{:?}", files(&out));
+        let error = docs(&o).pop().unwrap();
+        assert!(!error.to_string().contains(".partial"), "{error}");
+        assert!(error["details"]["artifact"].as_str().unwrap().ends_with("j1.tar.gz"), "{error}");
+        std::fs::write(out.join("j1.tar.gz"), b"mine").unwrap();
+        let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--force", "--allow-unsigned", "--json"]);
+        assert_eq!(failure(&o), (Some(20), code.to_string()), "{}", text(&o));
+        assert_eq!((files(&out), std::fs::read(out.join("j1.tar.gz")).unwrap()), (vec!["j1.tar.gz".to_string()], b"mine".to_vec()));
+        std::fs::remove_file(out.join("j1.tar.gz")).unwrap();
+    }
+}
+
+#[test]
+fn build_output_with_a_wrong_signature_fails_without_a_download() {
+    let d = temp("sig-build");
+    let config = pinned(&d);
+    let data = program();
+    let (srv, _) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("done")),
+        ("GET /build/j1/status", ok(DONE)),
+        ("GET /build/j1/binary", binary(&data)),
+        ("GET /build/j1/provenance", bundle_reply(&signed(&d, b"other bytes"))),
+    ]);
+    let out = d.join("out");
+    let p = profile(&d);
+    let o = with_config(&config, &srv, &["build", "https://example.invalid/p", "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(20), "KV-V0004".to_string()), "{}", text(&o));
+    assert!(files(&out).is_empty(), "{:?}", files(&out));
+    // Fetching the same again is not the advice for a failed signature.
+    assert!(!docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("job download"), "{}", text(&o));
+}
+
+/// With pinned keys a missing or unreadable bundle cannot pass for a check.
+#[test]
+fn pinned_keys_refuse_an_unsigned_job_unless_allowed() {
+    let d = temp("sig-unsigned");
+    let config = pinned(&d);
+    let data = program();
+    let out = d.join("out");
+    let dir = out.to_str().unwrap();
+    let (srv, _) = job(binary(&data), None);
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--json"]);
+    assert_eq!(failure(&o), (Some(20), "KV-V0002".to_string()), "{}", text(&o));
+    assert!(files(&out).is_empty(), "{:?}", files(&out));
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--allow-unsigned", "--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(docs(&o).pop().unwrap()["signature"]["state"], "not_signed");
+    let (srv, _) = job(binary(&data), Some(reply("500 Internal Server Error", "broken")));
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", dir, "--force", "--allow-unsigned", "--json"]);
+    assert_ne!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(docs(&o).pop().unwrap()["type"], "error");
+}
+
+#[test]
+fn an_unusable_key_file_stops_before_the_transfer() {
+    let d = temp("sig-keyfile");
+    let config = pinned(&d);
+    std::fs::write(d.join("home/trusted-keys.json"), "{").unwrap();
+    let (srv, seen) = job(binary(&program()), None);
+    let o = with_config(&config, &srv, &["job", "download", "j1", "--output", d.join("out").to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(2), "KV-V0008".to_string()), "{}", text(&o));
+    assert!(!seen.lock().unwrap().iter().any(|r| r.contains("/binary")));
+}
+
+/// Without pinned keys nothing is called signed, verified or ready, and the
+/// server's own keys are not offered as proof.
+#[test]
+fn without_pinned_keys_the_signature_is_not_verified() {
+    let d = temp("sig-nokeys");
+    let data = program();
+    let good = bundle_reply(&signed(&d, &data));
+    let cases = [
+        (Some(good), "not_verified", Some("no_pinned_keys"), "Signature not verified: no pinned keys"),
+        (None, "not_signed", None, "Not signed"),
+        (Some(reply("500 Internal Server Error", "broken")), "not_verified", Some("bundle_unavailable"), "Signature not verified"),
+    ];
+    for (i, (bundle, state, reason, words)) in cases.into_iter().enumerate() {
+        // No SHA-256 stated: then nothing at all was compared.
+        let (srv, _) = job(ok(data.clone()), bundle);
+        let out = d.join(format!("out{i}"));
+        let args = ["job", "download", "j1", "--output", out.to_str().unwrap(), "--extract"];
+        let o = koval(&srv, &[&args[..], &["--json"]].concat());
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        let doc = docs(&o).pop().unwrap();
+        assert_eq!((doc["signature"]["state"].as_str(), doc["signature"]["reason"].as_str()), (Some(state), reason), "{doc}");
+        assert!(doc["signature"]["keys"].is_null());
+        assert!(!doc["verify_command"].to_string().contains("--fetch-keys"), "{doc}");
+        let o = koval(&srv, &[&args[..], &["--force"]].concat());
+        let shown = text(&o);
+        assert!(shown.contains(words), "missing {words:?} in {shown}");
+        assert!(!shown.contains("Ready") && !shown.contains("Signed;") && !shown.contains("--fetch-keys"), "{shown}");
+        if reason == Some("no_pinned_keys") {
+            assert!(shown.contains("/nonexistent-koval-test/trusted-keys.json") && shown.contains("/keys"), "{shown}");
+        }
     }
 }

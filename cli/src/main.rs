@@ -287,6 +287,9 @@ enum JobSubcommands {
         /// Replace the file and the unpacked directory if they exist
         #[arg(long)]
         force: bool,
+        /// With pinned keys, accept a job that the server did not sign. A wrong signature is still refused
+        #[arg(long)]
+        allow_unsigned: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
     Wait {
@@ -736,6 +739,8 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     }
     follow_and_fetch(&api, config, tokens, r, &job, after).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        // Fetching the same again is not the answer to a failed check.
+        _ if e.exit() == ExitCode::VerifyFailed => e,
         _ => {
             let hint = text!("{hint} The job is {job}: koval job wait {job}, then koval job download {job}.", hint = e.effective_hint_text(), job);
             e.with_hint(hint)
@@ -767,7 +772,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
-    download::run(r, &connect, job, &dir, unpack, false)
+    download::run(r, &connect, job, &dir, unpack, false, false)
 }
 
 /// `koval login`. Human mode runs the device flow and prints the URL and code
@@ -910,10 +915,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
                     job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
                 }
-                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force } => {
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
                     let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
-                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force)?
+                    download::run(r, &|| client(&config, &tokens), &job_id, &output, unpack, force, allow_unsigned)?
                 }
                 JobSubcommands::Cancel { job_id } => {
                     let a = api.cancel_job(&job_id)?;
