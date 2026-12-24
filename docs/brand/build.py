@@ -150,9 +150,6 @@ write("logo/badge-light.svg", badge("#ffffff", INK, MARK["spark-2"]["light"], CO
 write("logo/badge-mono.svg", badge("none", "#000000", "#000000", "#000000"))
 
 # ---- proposals: next to the originals, used nowhere until the owner decides
-for mode in ("dark", "light"):
-    write("logo/proposal/swarog-symbol-%s.svg" % mode,
-          svg("0 0 256 256", inside("swarog-symbol-" + mode).replace("translate(26 -14)", "translate(3 -14)"), "SWARog"))
 write("logo/proposal/favicon.svg", svg("0 0 32 32", "<style>.s{display:none}@media(max-width:20px){.s{display:inline}.l{display:none}}</style>"
       + tile(32) + '<g class="l">%s</g><g class="s" transform="scale(2)">%s</g>' % (SMALL[32], SMALL[16]), "KOVAL"))
 box = lambda x, y, w, h, c: '<path fill="%s" d="M%s %sh%sv%sh-%sz"/>' % (c, x, y, w, h, w)
@@ -249,6 +246,13 @@ def page(lang):
 
     text = re.sub(r"\{\{([^}]+)\}\}", fill, text)
     write("koval-brand.%s.html" % lang, text)
+    # the same page on the site, without the open decisions; it carries its own styles (see site/_headers)
+    text, cut = re.subn(r'<h2 id="open">.*(?=</main>)', "", text, flags=re.S)
+    text, link = re.subn(r'<li><a href="#open">[^<]*</a>', "", text)
+    text, swap = re.subn(r'href="koval-brand\.%s\.html"' % other, 'href="%s"' % label(lang, "/pl/brand/", "/brand/"), text)
+    if (cut, link, swap) != (1, 1, 1):
+        problems.append("site page %s: the book changed its shape" % lang)
+    write(os.path.join(ROOT, "site", *label(lang, ("brand",), ("pl", "brand")), "index.html"), text)
 
 
 if os.path.exists(os.path.join(HERE, "src", "book.en.html")):
@@ -298,9 +302,6 @@ for path in MARKS:
 
 # ---- PDF, PNG and ICO, from the SVG files only
 
-CUT = ("swarog-symbol-dark.svg", "swarog-symbol-light.svg")  # the originals end outside their viewBox, see logo/proposal
-
-
 def export():
     from PIL import Image
 
@@ -310,8 +311,7 @@ def export():
     for path in MARKS:      # nothing may be cut off by the viewBox
         x, y, w, h = [float(v) for v in inkscape(path, "--query-all").splitlines()[0].split(",")[1:]]
         root = ElementTree.parse(path).getroot()
-        if (x < -.1 or y < -.1 or x + w > float(root.get("width")) + .1 or y + h > float(root.get("height")) + .1) and not (
-                os.path.basename(path) in CUT and "proposal" not in path):
+        if (x < -.1 or y < -.1 or x + w > float(root.get("width")) + .1 or y + h > float(root.get("height")) + .1):
             problems.append("cut off by its viewBox: " + os.path.relpath(path, ROOT))
 
     def pdf(name):
