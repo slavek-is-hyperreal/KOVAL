@@ -1764,14 +1764,15 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     let mut env = HashMap::new();
     env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
     env.insert("GIT_ALLOW_PROTOCOL".to_string(), protocol.to_string());
-    let git = |args: &[&str]| -> bool {
+    // For `source::is_redirect`.
+    env.insert("LC_ALL".to_string(), "C".to_string());
+    let run = |args: &[&str]| {
         let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-C", &dest_str];
         full.extend(options.iter().map(String::as_str));
         full.extend_from_slice(args);
-        run_with_timeout("git", &full, &env, dest, timeout)
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        run_with_timeout("git", &full, &env, dest, timeout).ok()
     };
+    let git = |args: &[&str]| run(args).is_some_and(|o| o.status.success());
 
     std::fs::create_dir_all(dest)
         .map_err(|e| format!("Failed to create build directory: {}", e))?;
@@ -1779,8 +1780,10 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     if !git(&["init", "-q"]) {
         return Err("Failed to initialise build repository".to_string());
     }
-    if !git(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
-        return Err(format!("Failed to fetch git ref: {}", git_ref));
+    match run(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
+        Some(o) if o.status.success() => {}
+        Some(o) if crate::source::is_redirect(&o.stderr) => return Err(crate::source::REDIRECTS.to_string()),
+        _ => return Err(format!("Failed to fetch git ref: {}", git_ref)),
     }
     if !git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]) {
         return Err(format!("Failed to checkout git ref: {}", git_ref));

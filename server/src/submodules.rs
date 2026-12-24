@@ -230,6 +230,8 @@ impl Git<'_> {
         full.extend_from_slice(args);
         let mut env = HashMap::new();
         env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
+        // For `source::is_redirect`.
+        env.insert("LC_ALL".to_string(), "C".to_string());
         if !self.opts.allow_file {
             env.insert("GIT_ALLOW_PROTOCOL".to_string(), "https".to_string());
         }
@@ -383,15 +385,21 @@ fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, 
                 crate::source::Denied::Unresolved => fail("cannot fetch commit"),
             })?
         };
-        let fetch = |args: &[&str]| {
+        // A redirect ends the job at once; any other failure is `false`.
+        let fetch = |args: &[&str]| -> Result<bool, String> {
             let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
             all.extend_from_slice(args);
-            git.ok(&dest, &all)
+            match git.run(&dest, &all) {
+                Ok(o) if !o.status.success() && crate::source::is_redirect(&o.stderr) => {
+                    Err(refused(format!("{:?}: {}", full, crate::source::REDIRECTS)))
+                }
+                o => Ok(o.is_ok_and(|o| o.status.success())),
+            }
         };
         // The pinned commit, shallow; a server that does not serve a commit
         // by id gets one full fetch of its branches instead.
-        let shallow = fetch(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", &e.url, &e.commit]);
-        if !shallow && !fetch(&["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", &e.url]) {
+        let shallow = fetch(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", &e.url, &e.commit])?;
+        if !shallow && !fetch(&["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", &e.url])? {
             return Err(fail("cannot fetch commit"));
         }
         let spec = format!("{}^{{commit}}", e.commit);

@@ -23,7 +23,7 @@ address and one command to try. It speaks Polish with a Polish locale, else Engl
   the first login, with an authenticator app.
 
 You need beforehand: `rustup` (to build KOVAL and for the toolchain of Rust builds), and Docker with the
-compose plugin if you want accounts (Keycloak).
+compose plugin if you want accounts (Keycloak). The server needs `git` 2.37 or newer to fetch sources.
 
 ### Only the account
 

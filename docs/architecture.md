@@ -240,7 +240,7 @@ Rust builds go through the same policy and scan, but without a `[swarog]` table 
 
 ### Source addresses
 
-`server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. The rules for a user are in [api.md](api.md#source-addresses).
+`server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. To fetch by name the host needs git 2.37 or newer. The rules for a user are in [api.md](api.md#source-addresses).
 
 ### Dry run
 

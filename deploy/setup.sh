@@ -281,6 +281,13 @@ look() {
     elif [ "$new" = 0 ]; then row NOTE "$(say "system programs" "programy systemowe")" "$(say "not found (the installation is not touched)" "nie widzę (instalacji nie ruszam)"): ${MISSING_PKGS[*]}"
     elif have apt-get; then row MISSING "$(say "system programs" "programy systemowe")" "$(say "I will install" "zainstaluję"): ${MISSING_PKGS[*]}"
     else row BLOCK "$(say "system programs" "programy systemowe")" "$(say "install these with your package manager" "zainstaluj je swoim menedżerem pakietów"): ${MISSING_PKGS[*]}"; fi
+    # Not among the packages to install: the distribution may have nothing newer.
+    if have git; then
+        local gitv; gitv=$(git --version 2>/dev/null | sed -n 's/^git version \([0-9]\{1,4\}\)\.\([0-9]\{1,4\}\).*/\1 \2/p' || true)
+        if [ -z "$gitv" ] || [ "${gitv% *}" -lt 2 ] || { [ "${gitv% *}" -eq 2 ] && [ "${gitv#* }" -lt 37 ]; }; then
+            row $bad "git 2.37" "$(say "KOVAL needs git 2.37 or newer to fetch sources; install a newer git, then run me again" "KOVAL potrzebuje git 2.37 lub nowszego do pobierania źródeł; zainstaluj nowszy git i uruchom mnie ponownie")"
+        fi
+    fi
 
     if have docker && docker compose version >/dev/null 2>&1; then row OK "Docker + compose" "$(say "for Keycloak (logins)" "dla Keycloaka (logowanie)")"
     else row MISSING "Docker + compose" "$(say "needed only with Keycloak: install Docker Engine and the compose plugin" "potrzebne tylko z Keycloakiem: zainstaluj Docker Engine i wtyczkę compose")"; fi

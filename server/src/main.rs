@@ -203,6 +203,10 @@ async fn main() {
         std::process::exit(1);
     }
 
+    if let Some(warning) = source::start_warning() {
+        eprintln!("{warning}");
+    }
+
     // One server per database: the queue and the running builds live in the
     // memory of one process. Held until the process ends.
     let _database_lock = match recovery::lock_database(std::path::Path::new(&db_path)) {

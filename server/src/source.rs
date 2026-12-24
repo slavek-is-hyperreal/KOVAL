@@ -4,20 +4,27 @@
 //! address (the rule of webhook destinations, [`crate::webhook::is_forbidden_ip`]),
 //! unless the server's administrator names its host in
 //! `KOVAL_SOURCE_ALLOW_HOSTS`. `git` is then told to use exactly the addresses
-//! that were checked and to follow no redirect.
+//! that were checked and to follow no redirect. To fetch by name this needs
+//! [`MIN_GIT`] or newer.
 //!
 //! With `HTTPS_PROXY` set the proxy resolves the name again; what it may reach
 //! is the proxy's own rule.
 
 use crate::webhook::{is_forbidden_ip, parse_host_ip};
 use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::OnceLock;
+
+/// The first `git` with `http.curloptResolve`.
+pub const MIN_GIT: (u32, u32) = (2, 37);
 
 /// Hosts, separated by commas, that may have an address that is not public.
 pub const ALLOW_ENV: &str = "KOVAL_SOURCE_ALLOW_HOSTS";
 
 const HTTPS_ONLY: &str = "Only https:// project URLs are permitted";
 const CREDENTIALS: &str = "project URL must not contain a user name or password";
-const NOT_PUBLIC: &str = "project URL leads to an address that is not public; the server's administrator can allow the host with KOVAL_SOURCE_ALLOW_HOSTS";
+pub const NOT_PUBLIC: &str = "project URL leads to an address that is not public; the server's administrator can allow the host with KOVAL_SOURCE_ALLOW_HOSTS";
+pub const GIT_TOO_OLD: &str = "fetching a source by name needs git 2.37 or newer on the server, and the server's git is older or its version cannot be read; tell the administrator";
+pub const REDIRECTS: &str = "the server at this address answers with a redirect, and KOVAL follows none: give the final address of the repository (often the one ending in .git)";
 const NOT_PLAIN: &str = "project URL: write the host in its plain form (a name or an address, optionally a port)";
 
 /// Why `git` must not be started.
@@ -99,6 +106,45 @@ pub fn check_request(project: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_git_version(out: &str) -> Option<(u32, u32)> {
+    let mut parts = out.trim().strip_prefix("git version ")?.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor: String = parts.next()?.chars().take_while(char::is_ascii_digit).collect();
+    Some((major, minor.parse().ok()?))
+}
+
+/// The version of the `git` on the `PATH`. Kept once it has been read; a
+/// failure is not kept. Not run through the job's command runner, which fails
+/// for a cancelled job.
+fn git_version() -> Option<(u32, u32)> {
+    static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
+    if let Some(v) = VERSION.get() {
+        return Some(*v);
+    }
+    let out = std::process::Command::new("git").arg("--version").output().ok().filter(|o| o.status.success())?;
+    let v = parse_git_version(&String::from_utf8_lossy(&out.stdout))?;
+    Some(*VERSION.get_or_init(|| v))
+}
+
+/// What the server says at start when its `git` cannot fetch by name.
+pub fn start_warning() -> Option<String> {
+    let found = match git_version() {
+        Some(v) if v >= MIN_GIT => return None,
+        Some((major, minor)) => format!("this is {major}.{minor}"),
+        None => "its version cannot be read".to_string(),
+    };
+    Some(format!("WARNING: git 2.37 or newer is needed to fetch sources by name ({found}). Such builds fail until git is updated."))
+}
+
+/// Whether a failed `git fetch` (run with `LC_ALL=C` and redirects off) was
+/// answered with a redirect. Only this is taken from what `git` says.
+pub fn is_redirect(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).lines().any(|line| {
+        line.starts_with("fatal: unable to access ")
+            && line.rsplit_once("The requested URL returned error: ").is_some_and(|(_, code)| matches!(code.trim(), "301" | "302" | "303" | "307" | "308"))
+    })
+}
+
 fn system_resolver(host: &str, port: u16) -> Vec<IpAddr> {
     (host, port).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect()).unwrap_or_default()
 }
@@ -106,15 +152,23 @@ fn system_resolver(host: &str, port: u16) -> Vec<IpAddr> {
 /// The `git` options of one fetch from `url`, after its name has been resolved
 /// and every address checked.
 pub fn git_options(url: &str) -> Result<Vec<String>, Denied> {
-    options_with(url, &allowed_hosts(), system_resolver)
+    options_with(url, &allowed_hosts(), git_version, system_resolver)
 }
 
-fn options_with(url: &str, allowed: &[String], resolve: fn(&str, u16) -> Vec<IpAddr>) -> Result<Vec<String>, Denied> {
+fn options_with(
+    url: &str,
+    allowed: &[String],
+    git: fn() -> Option<(u32, u32)>,
+    resolve: fn(&str, u16) -> Vec<IpAddr>,
+) -> Result<Vec<String>, Denied> {
     let parsed = check(url, allowed).map_err(Denied::Refused)?;
     let host = parsed.host_str().unwrap_or("");
     let mut out = vec!["-c".to_string(), "http.followRedirects=false".to_string()];
     if parse_host_ip(host).is_some() {
         return Ok(out);
+    }
+    if git().is_none_or(|v| v < MIN_GIT) {
+        return Err(Denied::Refused(GIT_TOO_OLD.to_string()));
     }
     let port = parsed.port_or_known_default().unwrap_or(443);
     let addrs = resolve(host, port);
@@ -179,12 +233,54 @@ mod tests {
         Vec::new()
     }
 
+    fn new_git() -> Option<(u32, u32)> {
+        Some((2, 37))
+    }
+
+    #[test]
+    fn source_needs_a_git_that_pins_to_fetch_by_name() {
+        for git in [(|| Some((2, 36))) as fn() -> Option<(u32, u32)>, || Some((1, 99)), || None] {
+            assert_eq!(refused(options_with("https://example.com/r", &[], git, public)), GIT_TOO_OLD);
+            // A numbered address has no name to pin.
+            assert!(options_with("https://93.184.216.34/r", &[], git, public).is_ok());
+        }
+        assert_eq!(parse_git_version("git version 2.39.5 (Apple Git-154)\n"), Some((2, 39)));
+        assert_eq!(parse_git_version("git version 2.37.0-rc0"), Some((2, 37)));
+        assert_eq!(parse_git_version("git version 2.45.1.windows.1"), Some((2, 45)));
+        assert_eq!(parse_git_version("something else"), None);
+    }
+
+    /// The real `git` against a local plain-HTTP server, as production runs it
+    /// but for the scheme.
+    #[test]
+    fn source_redirect_is_recognised_from_what_git_says() {
+        use std::io::{Read, Write};
+        for (status, redirect) in [(301, true), (302, true), (303, true), (307, true), (308, true), (404, false), (500, false)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/r", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for mut c in listener.incoming().flatten() {
+                    let _ = c.read(&mut [0u8; 65536]);
+                    let _ = write!(c, "HTTP/1.1 {status} X\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            });
+            let out = std::process::Command::new("git")
+                .args(["-c", "http.followRedirects=false", "ls-remote", &url])
+                .env("LC_ALL", "C")
+                .env("NO_PROXY", "*")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap();
+            assert_eq!(is_redirect(&out.stderr), redirect, "{status}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+
     #[test]
     fn source_options_pin_the_checked_addresses_and_stop_redirects() {
-        let Ok(o) = options_with("https://Example.com/r", &[], public) else { panic!("refused") };
+        let Ok(o) = options_with("https://Example.com/r", &[], new_git, public) else { panic!("refused") };
         assert_eq!(o, ["-c", "http.followRedirects=false", "-c", "http.curloptResolve=example.com:443:93.184.216.34,[2606:2800:220:1::1]"]);
-        assert_eq!(refused(options_with("https://example.com/r", &[], mixed)), NOT_PUBLIC);
-        assert_eq!(refused(options_with("https://example.com/r", &[], none)), "unresolved");
+        assert_eq!(refused(options_with("https://example.com/r", &[], new_git, mixed)), NOT_PUBLIC);
+        assert_eq!(refused(options_with("https://example.com/r", &[], new_git, none)), "unresolved");
     }
 
     #[test]
@@ -192,13 +288,13 @@ mod tests {
         let allow = parse_hosts(" git.home.lan , 10.0.0.1,[fd00::1],, ");
         assert_eq!(allow, ["git.home.lan", "10.0.0.1", "fd00::1"]);
         for url in ["https://git.home.lan:8443/r", "https://GIT.home.lan/r", "https://10.0.0.1/r", "https://[fd00::1]/r"] {
-            assert!(options_with(url, &allow, mixed).is_ok(), "{url}");
+            assert!(options_with(url, &allow, new_git, mixed).is_ok(), "{url}");
         }
         for url in ["https://other.home.lan/r", "https://sub.git.home.lan/r", "https://10.0.0.2/r"] {
-            assert_eq!(refused(options_with(url, &allow, mixed)), NOT_PUBLIC, "{url}");
+            assert_eq!(refused(options_with(url, &allow, new_git, mixed)), NOT_PUBLIC, "{url}");
         }
-        assert_eq!(refused(options_with("http://git.home.lan/r", &allow, mixed)), HTTPS_ONLY);
-        assert_eq!(refused(options_with("https://u:p@git.home.lan/r", &allow, mixed)), CREDENTIALS);
+        assert_eq!(refused(options_with("http://git.home.lan/r", &allow, new_git, mixed)), HTTPS_ONLY);
+        assert_eq!(refused(options_with("https://u:p@git.home.lan/r", &allow, new_git, mixed)), CREDENTIALS);
     }
 
     #[test]
@@ -221,7 +317,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
         let url = format!("https://koval-pin.invalid:{port}/r");
-        let Ok(options) = options_with(&url, &parse_hosts("koval-pin.invalid"), local) else { panic!("refused") };
+        let Ok(options) = options_with(&url, &parse_hosts("koval-pin.invalid"), new_git, local) else { panic!("refused") };
         let mut child = std::process::Command::new("git")
             .args(&options)
             .args(["ls-remote", &url])
