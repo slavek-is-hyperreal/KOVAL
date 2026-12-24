@@ -8,9 +8,12 @@ pub mod config;
 pub mod error;
 pub mod issuer;
 pub mod oidc;
+mod redirect;
 pub mod text;
 pub mod token;
 pub mod verify;
+#[cfg(test)]
+mod redirect_tests;
 
 pub use koval_lang::{self as lang, text, tr, word};
 

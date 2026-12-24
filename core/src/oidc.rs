@@ -6,6 +6,7 @@
 
 use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
+use crate::redirect::{self, Setting};
 use crate::text;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
@@ -74,7 +75,7 @@ fn net(e: reqwest::Error) -> KovalError {
 }
 
 pub fn http_client() -> Result<Client, KovalError> {
-    Client::builder()
+    redirect::client()
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| err(ErrorCode::Network, text!("cannot build http client: {e}", e)))
@@ -90,7 +91,7 @@ pub struct Discovery {
 
 pub fn discover(http: &Client, issuer: &str) -> Result<Discovery, KovalError> {
     let url = format!("{issuer}/.well-known/openid-configuration");
-    let resp = http.get(&url).send().map_err(net)?;
+    let resp = redirect::refuse(http.get(&url).send().map_err(net)?, Setting::Issuer)?;
     if !resp.status().is_success() {
         return Err(err(ErrorCode::Network, text!("OIDC discovery failed: HTTP {status}", status = resp.status().as_u16())));
     }
@@ -205,6 +206,7 @@ fn client_fields(s: &OidcSettings) -> Vec<(&str, &str)> {
 
 fn post_form(http: &Client, s: &OidcSettings, url: &str, form: &[(&str, &str)]) -> Result<TokenReply, KovalError> {
     let resp = http.post(url).form(&[form, &client_fields(s)].concat()).send().map_err(net)?;
+    let resp = redirect::refuse(resp, Setting::Issuer)?;
     let status = resp.status();
     let body = resp.text().map_err(net)?;
     if status.is_success() {
@@ -261,6 +263,7 @@ pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<Dev
         .form(&[client_fields(s), vec![("scope", s.scope.as_str()), ("code_challenge", challenge.as_str()), ("code_challenge_method", "S256")]].concat())
         .send()
         .map_err(net)?;
+    let resp = redirect::refuse(resp, Setting::Issuer)?;
     let status = resp.status();
     let body = resp.text().map_err(net)?;
     if !status.is_success() {
@@ -391,7 +394,7 @@ pub fn revoke_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> 
     let d = discover(http, &s.issuer)?;
     let url = d.revocation_endpoint.ok_or_else(|| err(ErrorCode::BadResponse, text!("the identity provider has no revocation endpoint")))?;
     let form = [client_fields(s), vec![("token", sess.refresh_token.as_str()), ("token_type_hint", "refresh_token")]].concat();
-    let resp = http.post(&url).form(&form).send().map_err(net)?;
+    let resp = redirect::refuse(http.post(&url).form(&form).send().map_err(net)?, Setting::Issuer)?;
     if resp.status().is_success() {
         Ok(())
     } else {

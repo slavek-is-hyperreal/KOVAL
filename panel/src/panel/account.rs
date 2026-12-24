@@ -117,7 +117,7 @@ impl Panel {
     async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
         let token = self.token(s).await?;
         let url = self.koval.base().to_string();
-        blocking(move || f(&ApiClient::without_redirects(Some(url), &ConfigToken(Some(token)))?)).await.map_err(plain)
+        blocking(move || f(&ApiClient::new(Some(url), &ConfigToken(Some(token)))?)).await.map_err(plain)
     }
 
     pub(super) async fn account(self: &Arc<Self>, s: &Arc<Session>, action: &str, state: &HashMap<String, String>) -> Res<Patch> {

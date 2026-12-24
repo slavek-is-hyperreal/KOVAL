@@ -235,11 +235,12 @@ pub fn read_key_list(path: &Path) -> Result<KeyList, KovalError> {
 /// `GET /keys` of `server_url`. No token is sent: the keys are public.
 pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
     let url = format!("{}/keys", server_url.trim_end_matches('/'));
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::redirect::client()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
     let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)))?;
+    let resp = crate::redirect::refuse(resp, crate::redirect::Setting::Server)?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         return Err(KovalError::from_http(status, &resp.text().unwrap_or_default(), None));
