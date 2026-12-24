@@ -152,8 +152,8 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 An embedded SQLite database (`KOVAL_DB`):
 
 1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
-2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), error text, artifact path.
-3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), the commit the worker built (`resolved_commit`), error text, artifact path.
+3. **pgo_profiles**: the instrumented job, the directory of its uploads and the merged `.profdata` of the last successful one.
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.

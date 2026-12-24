@@ -51,6 +51,8 @@ mod api_tests;
 mod stream_tests;
 #[cfg(test)]
 mod plan_tests;
+#[cfg(test)]
+mod pgo_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;

@@ -60,28 +60,31 @@ pub async fn upload_profiles_handler(
         return crate::apierr::err(StatusCode::BAD_REQUEST, "Instrumentation job is not in 'done' state");
     }
 
-    // 4. Resolve profiles directory
-    let profiles_dir = {
-        let conn = state.conn.lock().unwrap();
-        match db::get_pgo_profile(&conn, &instrument_job_id) {
-            Ok(Some(p)) => PathBuf::from(p.profiles_dir),
-            Ok(None) => {
-                let dir = state.artifacts_dir.join("pgo_profiles").join(&instrument_job_id);
-                if let Err(e) = std::fs::create_dir_all(&dir) {
-                    return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e));
-                }
-                if let Err(e) = db::insert_pgo_profile(&conn, &instrument_job_id, &dir.to_string_lossy(), &crate::clock::stored(now)) {
-                    return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert profile record: {}", e));
-                }
-                dir
-            }
-            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
-        }
+    // 4. The optimized build is configured like the instrumented one, or the
+    // profile would not match the code. Refuse before anything is written.
+    let recorded = recorded_build(&state.conn.lock().unwrap(), &instrument_job_id);
+    let (request, commit) = match recorded {
+        Ok((Some(request), Some(commit))) => (request, commit),
+        Ok(_) => return crate::apierr::err(StatusCode::BAD_REQUEST, NOT_RECORDED),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read the instrumented job's request: {}", e)),
     };
 
-    // 5. Read and validate multipart fields
+    // 5. A new directory for this upload: only its files are merged, and the
+    // profile of an earlier upload is never written again.
+    let profiles_dir = state.artifacts_dir.join("pgo_profiles").join(&instrument_job_id);
+    let mut upload = UploadDir { path: profiles_dir.join(uuid::Uuid::new_v4().to_string()), keep: false };
+    if let Err(e) = std::fs::create_dir_all(&upload.path) {
+        return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e));
+    }
+
+    // 6. Read and validate multipart fields
     let mut files_saved = 0;
-    while let Ok(Some(field)) = multipart.next_field().await {
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
+        };
         if files_saved >= 32 {
             return crate::apierr::err(StatusCode::BAD_REQUEST, "Maximum of 32 profile files is allowed");
         }
@@ -100,11 +103,12 @@ pub async fn upload_profiles_handler(
         };
 
         let clean_name = match std::path::Path::new(&file_name).file_name() {
-            Some(n) => n,
+            Some(n) => n.to_string_lossy(),
             None => continue,
         };
 
-        let dest_path = profiles_dir.join(clean_name);
+        // Numbered: several runs usually leave files of the same name.
+        let dest_path = upload.path.join(format!("{files_saved:02}-{clean_name}"));
         if let Err(e) = std::fs::write(&dest_path, &data) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save profile file: {}", e));
         }
@@ -115,10 +119,10 @@ pub async fn upload_profiles_handler(
         return crate::apierr::err(StatusCode::BAD_REQUEST, "No files uploaded");
     }
 
-    // 6. Merge raw profiles using llvm-profdata
-    let merged_path = profiles_dir.join("merged.profdata");
+    // 7. Merge raw profiles using llvm-profdata
+    let merged_path = upload.path.join("merged.profdata");
     let merged = {
-        let (dir, out) = (profiles_dir.clone(), merged_path.clone());
+        let (dir, out) = (upload.path.clone(), merged_path.clone());
         tokio::task::spawn_blocking(move || crate::pgo::merge(&dir, &out)).await
     };
     match merged {
@@ -127,18 +131,23 @@ pub async fn upload_profiles_handler(
         Err(join_err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Internal task join error: {}", join_err)),
     }
 
-    // 7. Update merged path in DB
+    // Record the profile, only now that there is one.
     {
         let conn = state.conn.lock().unwrap();
-        if let Err(e) = db::update_pgo_merged_path(&conn, &instrument_job_id, &merged_path.to_string_lossy()) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to update merged path: {}", e));
+        let stored = db::get_pgo_profile(&conn, &instrument_job_id).and_then(|row| {
+            if row.is_none() {
+                db::insert_pgo_profile(&conn, &instrument_job_id, &profiles_dir.to_string_lossy(), &crate::clock::stored(now))?;
+            }
+            db::update_pgo_merged_path(&conn, &instrument_job_id, &merged_path.to_string_lossy())
+        });
+        if let Err(e) = stored {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record the merged profile: {}", e));
         }
     }
+    upload.keep = true;
 
     // 8. Create and enqueue PGO Optimization Job
     let opt_job_id = uuid::Uuid::new_v4().to_string();
-    // The optimized build must be configured exactly like the instrumented
-    // one, or the profile would not match the code: inherit its CMake args.
     let settings = inherited_settings(&state.conn.lock().unwrap(), &instrument_job_id);
     let (inherited_cmake_args, inherited_options) = match settings {
         Ok(s) => s,
@@ -148,11 +157,12 @@ pub async fn upload_profiles_handler(
         id: opt_job_id.clone(),
         token_id: token.id,
         project: job_details.project.clone(),
-        git_ref: job_details.git_ref.clone(),
+        // The commit of the instrumented build, not the branch once more.
+        git_ref: commit,
         hardware: job_details.hardware.clone(),
-        binary: None,
-        package: None,
-        target: None,
+        binary: request.binary,
+        package: request.package,
+        target: request.target,
         job_type: "pgo_optimize".to_string(),
         pgo_source_job_id: Some(instrument_job_id.clone()),
         cmake_args: inherited_cmake_args.clone(),
@@ -277,6 +287,27 @@ pub async fn get_merged_profile_handler(
         )
             .into_response(),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read profile: {}", e)),
+    }
+}
+
+const NOT_RECORDED: &str = "This instrumented job was recorded by an older KOVAL server, which did not keep its target, binary, package or commit, so the optimized build cannot be configured like it. Start the instrumented build again and upload the profiles of the new one.";
+
+/// The request and the commit of a job, `None` where they were not recorded.
+fn recorded_build(conn: &rusqlite::Connection, job: &str) -> Result<(Option<db::StoredRequest>, Option<String>), rusqlite::Error> {
+    Ok((db::get_job_request(conn, job)?, db::get_job_resolved_commit(conn, job)?))
+}
+
+/// The directory of one upload: removed with its files unless the upload was recorded.
+struct UploadDir {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for UploadDir {
+    fn drop(&mut self) {
+        if !self.keep {
+            std::fs::remove_dir_all(&self.path).ok();
+        }
     }
 }
 

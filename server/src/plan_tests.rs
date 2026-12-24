@@ -279,6 +279,8 @@ fn assert_job_uses_key(root: &Path, sandbox: crate::sandbox::Config, job: Job, k
     let c = conn.lock().unwrap();
     let s = db::get_job_status(&c, &id).unwrap().unwrap();
     assert_eq!(s.status, "done", "{:?}", s.error_msg);
+    let recorded: Option<String> = c.query_row("SELECT resolved_commit FROM jobs WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(recorded.map(|r| r.len()), Some(40), "the worker did not record the commit");
     let (path, _, digest) = db::get_artifact(&c, &id).unwrap().unwrap();
     assert_eq!((std::fs::read_to_string(path).unwrap(), digest), ("cached".to_string(), sha("cached")), "not the cached artifact");
 }
