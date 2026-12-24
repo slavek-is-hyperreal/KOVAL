@@ -152,7 +152,7 @@ Build queued: job 00000000-0000-0000-0000-000000000000
 - `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed (10 when a restart of the server ended the job), 14 cancelled.
 - `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. The signature is checked as for `job download` (below). If it cannot be unpacked, for the reasons below, the archive is still a good result.
 
-With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
+With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`, and `connection` while the server does not answer, section 8), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, a server that does not answer for a while does not either (section 8), and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
 
 ```bash
 koval build https://github.com/you/my-project --profile machine.json --output out --json
@@ -366,7 +366,18 @@ koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval
 
 Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed` (10, `KV-I0001`, when a restart of the server ended it), 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
-Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. A `429` alone never ends the wait; `--timeout` does (exit 12, the job keeps running). Any other error of a status poll, a network error included, ends the command with that error.
+Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. A `429` alone never ends the wait; `--timeout` does (exit 12, the job keeps running). 
+**A server that does not answer** (a network fault, HTTP 408 or any 5xx such as 502, 503 or 504 of a proxy, a server being restarted) does not end the wait. A restarted server still has the waiting jobs, which stay queued; a build that was running when it stopped ends as `KV-I0001`, exit 10. `koval` asks again after 1, 2, 4, 8, 16 and then every 30 seconds (longer, up to 60 s, when the answer has `Retry-After`). It tells you once that the connection is lost and once that it is back. It gives up:
+
+- `job wait`: when `--timeout` passes (default 1800 s), with exit 12 (`KV-I0004`);
+- `build --wait`: after 10 minutes without any answer, with the last error (exit 10, or 12 when the requests time out);
+- `job log --follow`: the same 10 minutes.
+
+A mistyped server address looks the same as a server that is away, so it too is retried; the first message names the address asked, and Ctrl+C ends the wait.
+
+With `--json` the two moments are NDJSON lines of `"type": "connection"`: `{"job", "state": "lost", "code", "message"}` and `{"job", "state": "restored"}`. Skip types that you do not know.
+
+Errors that waiting does not mend end the command at once: 401 (after one new token) and 403, 404, a TLS certificate that is not accepted, an answer that cannot be read.
 
 ## 8a. Cancelling a Job and Following its Log
 
@@ -377,7 +388,7 @@ koval job log 00000000-0000-0000-0000-000000000000 [--follow] [--raw]
 
 `job cancel` asks the server to cancel a job (`POST /build/{id}/cancel`, see [api.md](api.md) 3e). A queued job never starts (`cancelled`); a running job is stopped and ends `cancelled` (`cancelling`). Cancelling a cancelled job again is fine. A job that already finished gives `KV-C0002` (exit 2). With `--json`: `{"type": "job_cancel", "job", "status"}`.
 
-`job log` prints the stored build log (`--json`: `{"type": "job_log", "job", "lines"}`). With `--follow` (`-f`) it streams the log live (`GET /build/{id}/log/stream`, api.md 3d) until the job ends: lines on stdout, status changes and skipped parts on stderr. With `--json` it writes NDJSON: `status` (`job`, `status`), `log` (`job`, `seq`, `first`, `lines`), `gap` (`job`, `from`, `to`: lines the client missed), `reset` (`job`, `reason`: discard the lines so far, the log follows from line 1, because the live view skipped output or because the project is built a second time) and a final `log_end` (`job`, `status`). Exit 0 when the job is `done`, 1 when it `failed` (an error document `KV-B0001`), 14 when it was `cancelled` (`KV-C0001`). A dropped connection is resumed from the last line seen (`Last-Event-ID`), up to 5 times in a row; 60 s without any data (the server sends a keep-alive every 15 s) counts as a dropped connection.
+`job log` prints the stored build log (`--json`: `{"type": "job_log", "job", "lines"}`). With `--follow` (`-f`) it streams the log live (`GET /build/{id}/log/stream`, api.md 3d) until the job ends: lines on stdout, status changes and skipped parts on stderr. With `--json` it writes NDJSON: `status` (`job`, `status`), `log` (`job`, `seq`, `first`, `lines`), `gap` (`job`, `from`, `to`: lines the client missed), `reset` (`job`, `reason`: discard the lines so far, the log follows from line 1, because the live view skipped output or because the project is built a second time) and a final `log_end` (`job`, `status`). Exit 0 when the job is `done`, 1 when it `failed` (an error document `KV-B0001`), 14 when it was `cancelled` (`KV-C0001`). A job that a restart of the server ended is `KV-I0001`, exit 10, as for `job wait`. A dropped connection is resumed from the last line seen (`Last-Event-ID`); 60 s without any data (the server sends a keep-alive every 15 s) counts as a dropped connection. While the server does not answer, `koval` waits for it as `job wait` does (section 8), up to 10 minutes. A stream that keeps breaking although the server answers is given up after 5 tries in a row.
 
 ---
 
@@ -535,7 +546,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job status` | `<job_id>` | Shows the full status of a job. |
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
-| `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled); `--raw` keeps control characters. |
+| `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
 | `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |

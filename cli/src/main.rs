@@ -14,6 +14,7 @@ mod archive;
 mod download;
 mod help;
 mod interrupt;
+mod link;
 mod live;
 mod meta;
 mod mode;
@@ -266,7 +267,7 @@ enum JobSubcommands {
     Status { job_id: String },
     /// Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished
     Cancel { job_id: String },
-    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 14 cancelled
+    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled
     Log {
         job_id: String,
         /// Stream the log live (Server-Sent Events) until the job ends
@@ -298,7 +299,7 @@ enum JobSubcommands {
         #[arg(long)]
         allow_unsigned: bool,
     },
-    /// Wait until a job finishes (NDJSON events with --json). Exit 0 done, 1 failed, 12 timeout, 14 cancelled
+    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled
     Wait {
         job_id: String,
         /// Give up after this many seconds (job keeps running on the server)
@@ -471,14 +472,32 @@ fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
     Ok(files)
 }
 
+/// The error of a job that ended `failed`.
+fn job_failed(job: &str, error_msg: Option<&str>) -> KovalError {
+    let msg = error_msg.unwrap_or("build failed").to_string();
+    let code = ErrorCode::of_failed_job(&msg);
+    let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
+    if code == ErrorCode::BuildFailed {
+        failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+    }
+    ref_hint(failed)
+}
+
+/// How long to stay away after a `429`.
+fn rate_limit_pause(e: &KovalError, otherwise: u64) -> Duration {
+    Duration::from_secs(e.retry_after_s.unwrap_or(otherwise).clamp(1, 60))
+}
+
 /// Poll a job until it reaches a terminal state. Intermediate changes are
 /// emitted as events; the final state is returned as the command result.
 /// `connect` makes a client with a token that is valid now: a wait can
-/// outlive an access token.
-fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64) -> Result<Output, KovalError> {
-    let mut api = connect()?;
-    // Whether the current client was accepted at least once.
-    let mut accepted = false;
+/// outlive an access token. A server that does not answer is asked again
+/// until `timeout`; without one (`u64::MAX`) as long as [`link::Link`] allows.
+fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64, link: &mut link::Link) -> Result<Output, KovalError> {
+    let mut api: Option<ApiClient> = None;
+    // Whether a 401 is answered with a new token: after the current one was
+    // accepted, and after an outage, which it may not have outlived.
+    let mut may_renew = false;
     let start = Instant::now();
     let spinner = if r.mode.progress {
         let pb = indicatif::ProgressBar::new_spinner();
@@ -487,6 +506,10 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
     } else {
         None
     };
+    let say = |line: &str| match &spinner {
+        Some(pb) => pb.suspend(|| eprintln!("{line}")),
+        None => eprintln!("{line}"),
+    };
     let mut last: Option<(String, Option<usize>)> = None;
     let finish = |pb: &Option<indicatif::ProgressBar>| {
         if let Some(pb) = pb {
@@ -494,28 +517,50 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
         }
     };
     loop {
-        let view = match api.job_status(job) {
+        let asked = match &api {
+            Some(a) => a.job_status(job),
+            None => connect().and_then(|a| api.insert(a).job_status(job)),
+        };
+        // After the request, which can itself take seconds.
+        let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
+        let view = match asked {
             Ok(v) => {
-                accepted = true;
+                may_renew = true;
+                link.back(r, job, &say);
                 v
             }
-            Err(e) if e.code == ErrorCode::Unauthorized && accepted => {
-                api = connect()?;
-                accepted = false;
+            Err(e) if e.code == ErrorCode::Unauthorized && may_renew => {
+                api = None;
+                may_renew = false;
                 continue;
             }
             // Rate limited: back off (honouring Retry-After) and keep waiting;
             // only the deadline ends the wait.
             Err(e) if e.code == ErrorCode::RateLimited => {
-                let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
+                link.back(r, job, &say);
                 if remaining.is_zero() {
                     finish(&spinner);
                     return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still not finished after {timeout}s (rate limited by the server)", job, timeout))
                         .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
                 }
-                let pause = Duration::from_secs(e.retry_after_s.unwrap_or_else(|| interval.max(1) * 2).clamp(1, 60));
+                let pause = rate_limit_pause(&e, interval.max(1).saturating_mul(2));
                 if spinner.is_none() && !r.mode.json {
                     eprintln!("{}", tr!("Rate limited by the server; retrying in {seconds} s", seconds = pause.as_secs()));
+                }
+                std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
+                continue;
+            }
+            Err(e) if e.is_temporary() => {
+                may_renew = true;
+                let pause = link.lost(r, job, &e, &say);
+                if timeout != u64::MAX && remaining.is_zero() {
+                    finish(&spinner);
+                    return Err(KovalError::new(ErrorCode::Timeout, text!("job {job}: no answer from the server when {timeout}s had passed ({why})", job, timeout, why = e.message_text()))
+                        .with_hint(text!("Resume with: koval job wait {job}", job)));
+                }
+                if timeout == u64::MAX && link.given_up() {
+                    finish(&spinner);
+                    return Err(link::gone(job, e).with_hint(text!("Resume with: koval job wait {job}", job)));
                 }
                 std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
                 continue;
@@ -543,13 +588,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             }
             "failed" => {
                 finish(&spinner);
-                let msg = view.status.error_msg.clone().unwrap_or_else(|| "build failed".to_string());
-                let code = ErrorCode::of_failed_job(&msg);
-                let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
-                if code == ErrorCode::BuildFailed {
-                    failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
-                }
-                return Err(ref_hint(failed));
+                return Err(job_failed(job, view.status.error_msg.as_deref()));
             }
             "cancelled" => {
                 finish(&spinner);
@@ -566,11 +605,30 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
     }
 }
 
-/// The exit of a finished job: done is a result, failed exit 1, cancelled exit 14.
-fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
+/// What the status says about a failed job: the log stream does not say why.
+/// A few attempts, so that one lost request does not blame the project.
+fn failure_reason(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str) -> Option<String> {
+    for tries in 0..4 {
+        match connect().and_then(|api| api.job_status(job)) {
+            Ok(v) => return v.status.error_msg,
+            Err(e) if tries < 3 && (e.is_temporary() || e.code == ErrorCode::RateLimited) => std::thread::sleep(link::pause(tries, e.retry_after_s)),
+            Err(_) => break,
+        }
+    }
+    None
+}
+
+/// The exit of a finished job: done is a result, failed exit 1 (10 when a
+/// restart of the server ended it), cancelled exit 14.
+fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, status: &str) -> Result<Output, KovalError> {
     match status {
         "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
-        "failed" => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job))),
+        "failed" => {
+            match failure_reason(connect, job) {
+                Some(msg) if ErrorCode::of_failed_job(&msg) != ErrorCode::BuildFailed => Err(job_failed(job, Some(&msg))),
+                _ => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job))),
+            }
+        }
         "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job))),
         other => Err(KovalError::new(ErrorCode::BadResponse, text!("job {job} ended with an unknown status '{other}'", job, other))),
     }
@@ -579,10 +637,10 @@ fn final_status(job: &str, status: &str) -> Result<Output, KovalError> {
 /// `koval job log --follow`: the live log (`GET /build/{id}/log/stream`).
 /// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
 /// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
-/// dropped connection is resumed with Last-Event-ID (up to 5 times in a row).
-fn job_log_follow(api: &ApiClient, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
-    let status = follow_log(api, r, job, raw, &mut live::Live::lines())?;
-    final_status(job, &status)
+/// dropped connection is resumed with Last-Event-ID; see [`follow_log`].
+fn job_log_follow(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
+    let status = follow_log(connect, r, job, raw, &mut live::Live::lines(), &mut link::Link::default())?;
+    final_status(connect, job, &status)
 }
 
 /// Writes to stdout past the renderer, which would remove escape sequences.
@@ -594,26 +652,61 @@ fn write_raw(text: &str) -> Result<(), KovalError> {
         .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot write the log: {e}", e = lang::io(&e))))
 }
 
-/// Streams the log until the job ends and returns its final status.
-fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool, live: &mut live::Live) -> Result<String, KovalError> {
+/// Streams the log until the job ends and returns its final status. A stream
+/// that breaks while the server answers is opened again up to 5 times in a
+/// row; a server that does not answer is waited for as [`link::Link`] allows.
+fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool, live: &mut live::Live, link: &mut link::Link) -> Result<String, KovalError> {
     let silence = Duration::from_secs(60);
+    let mut api = connect()?;
+    let mut may_renew = false;
     let mut last: Option<String> = None;
     let mut failures = 0;
     loop {
         let mut stream = match api.log_stream(job, last.as_deref()) {
             Ok(s) => s,
-            Err(e) if e.code == ErrorCode::RateLimited || (e.exit().retryable() && failures < 5) => {
-                failures += 1;
-                std::thread::sleep(Duration::from_secs(e.retry_after_s.unwrap_or(2).clamp(1, 60)));
+            Err(e) if e.code == ErrorCode::RateLimited => {
+                std::thread::sleep(rate_limit_pause(&e, 2));
+                continue;
+            }
+            Err(e) if e.is_temporary() || (e.code == ErrorCode::Unauthorized && may_renew) => {
+                // Is it the stream, or the server? The status tells.
+                match api.job_status(job) {
+                    Ok(_) if e.is_temporary() && failures < 5 => {
+                        link.back(r, job, &|line| live.say(line));
+                        failures += 1;
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                    Ok(_) => return Err(e),
+                    Err(again) if again.code == ErrorCode::RateLimited => std::thread::sleep(rate_limit_pause(&again, 2)),
+                    Err(again) if again.code == ErrorCode::Unauthorized && may_renew => {
+                        may_renew = false;
+                        match connect() {
+                            Ok(new) => api = new,
+                            // The identity provider is away as well.
+                            Err(x) if x.is_temporary() => {
+                                may_renew = true;
+                                wait_for_server(r, job, x, live, link)?;
+                            }
+                            Err(x) => return Err(x),
+                        }
+                    }
+                    Err(again) if again.is_temporary() => {
+                        may_renew = true;
+                        wait_for_server(r, job, again, live, link)?;
+                    }
+                    Err(again) => return Err(again),
+                }
                 continue;
             }
             Err(e) => return Err(e),
         };
+        may_renew = true;
+        link.back(r, job, &|line| live.say(line));
         loop {
             let ev = match stream.next(silence) {
                 Ok(Some(ev)) => ev,
                 Ok(None) => break,
-                Err(e) if e.exit().retryable() && failures < 5 => break,
+                Err(e) if e.is_temporary() && failures < 5 => break,
                 Err(e) => return Err(e),
             };
             failures = 0;
@@ -669,6 +762,16 @@ fn follow_log(api: &ApiClient, r: &Renderer, job: &str, raw: bool, live: &mut li
         }
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// One pause of [`follow_log`] while the server does not answer.
+fn wait_for_server(r: &Renderer, job: &str, e: KovalError, live: &live::Live, link: &mut link::Link) -> Result<(), KovalError> {
+    let pause = link.lost(r, job, &e, &|line| live.say(line));
+    if link.given_up() {
+        return Err(link::gone(job, e).with_hint(text!("Resume with: koval job log {job} --follow", job)));
+    }
+    std::thread::sleep(pause);
+    Ok(())
 }
 
 /// Points at `--ref` when the server could not fetch what was asked for.
@@ -752,7 +855,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
     } else {
         eprintln!("{}", tr!("Build queued: job {job}", job));
     }
-    follow_and_fetch(&api, config, tokens, r, &job, asked, after).map_err(|e| match e.code {
+    follow_and_fetch(config, tokens, r, &job, asked, after).map_err(|e| match e.code {
         ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
         // Fetching the same again is not the answer to a failed check.
         _ if e.exit() == ExitCode::VerifyFailed => e,
@@ -764,12 +867,14 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
 }
 
 /// What `build --wait` does after the job is queued.
-fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, asked: Expected, after: After) -> Result<Output, KovalError> {
+fn follow_and_fetch(config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, asked: Expected, after: After) -> Result<Output, KovalError> {
     // The stream is a convenience: whatever breaks it, the status tells how
     // the job ends.
     let mut live = if r.mode.progress && !after.log { live::Live::one_line() } else { live::Live::lines() };
     let short = live.is_one_line();
-    let followed = follow_log(api, r, job, false, &mut live);
+    let connect = || client(config, tokens);
+    let mut link = link::Link::default();
+    let followed = follow_log(&connect, r, job, false, &mut live, &mut link);
     let tail = live.finish();
     if short && matches!(followed.as_deref(), Ok("failed")) {
         eprintln!("{}", tr!("The last lines of the log (all of it: koval job log {job}):", job));
@@ -782,8 +887,7 @@ fn follow_and_fetch(api: &ApiClient, config: &Config, tokens: &dyn TokenSource, 
             eprintln!("{}", tr!("The live log is not available ({message}); waiting for the status.", message = one_line(&e.message)));
         }
     }
-    let connect = || client(config, tokens);
-    let result = job_wait(&connect, r, job, u64::MAX, 4)?;
+    let result = job_wait(&connect, r, job, u64::MAX, 4, &mut link)?;
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
@@ -965,7 +1069,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
                 JobSubcommands::Wait { job_id, timeout, interval } => {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
-                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval)?
+                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval, &mut link::Link::default())?
                 }
                 JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
@@ -986,7 +1090,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
                 JobSubcommands::Log { job_id, follow: true, raw } => {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
-                    job_log_follow(&api, r, &job_id, raw)?
+                    job_log_follow(&|| client(&config, &tokens), r, &job_id, raw)?
                 }
             }
         }

@@ -49,6 +49,10 @@ msgid "failed to build HTTP client: {e}"
 msgstr "nie udało się przygotować połączenia HTTP: {e}"
 
 #: core/src/client.rs
+msgid "log stream: the server did not answer within {seconds} s"
+msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
+
+#: core/src/client.rs
 msgid "download: the server did not answer within 120 s"
 msgstr "pobieranie: serwer nie odpowiedział przez 120 s"
 

@@ -1,11 +1,11 @@
 name: doctor-action
 on:
   push:
-    # test: always (every required check runs before main moves); dev: only when the action changes
+    # Every push: each required check runs before main moves. The paths below limit pull requests only.
     branches: [dev, test]
   pull_request:
     branches: [main]
-    paths: ['action/doctor/**', 'doctor/**', '.github/workflows/doctor-action.yml']
+    paths: ['action/doctor/**', 'doctor/**', 'swarog/rules/**', '.github/workflows/doctor-action.yml']
 permissions:
   contents: read
 concurrency:
@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The script alone, with a stand-in doctor
+        run: ./action/doctor/test-check.sh
       - name: Build the doctor and two test programs
         run: |
           cargo build --locked --release -p swarog-doctor
@@ -38,6 +40,29 @@ jobs:
           sed 's/__builtin_cpu_supports("avx2")/__builtin_cpu_supports("sse4.2")/' t/guarded.c > t/wrong.c
           grep -q 'sse4.2' t/wrong.c
           gcc -O2 -mno-avx2 -o t/wrong t/wrong.c
+          # asks cpuid for AVX2, not the operating system (no OSXSAVE, no XGETBV)
+          cat > t/noos.c <<'C'
+          #include <cpuid.h>
+          #include <stdio.h>
+          static int have;
+          __attribute__((target("avx2"), noinline)) static void f(int *a) {
+            typedef int v8 __attribute__((vector_size(32)));
+            v8 x; __builtin_memcpy(&x, a, 32); x += x; __builtin_memcpy(a, &x, 32);
+          }
+          int main(int c, char **v) {
+            (void)v;
+            int a[8] = {c,1,2,3,4,5,6,7};
+            unsigned ra, rb, rc, rd;
+            have = __get_cpuid_count(7, 0, &ra, &rb, &rc, &rd) && (rb & (1u << 5));
+            if (have) f(a);
+            printf("%d\n", a[3]);
+            return 0;
+          }
+          C
+          gcc -O2 -mno-avx2 -o t/noos t/noos.c
+          cp t/guarded 't/my app'
+          cp t/guarded t/closed
+          chmod 000 t/closed
           # the AVX2 function must really contain a VEX instruction
           objdump -d t/unguarded | grep -Eq 'vmovd|vpbroadcast|vpadd|vmovdqa|vzeroupper'
       - name: Unguarded AVX2 above x86-64-v2 must fail
@@ -78,6 +103,34 @@ jobs:
           binaries: t/blind
           fail-on: never
           doctor-path: target/release/swarog
+      - name: A mistyped name beside a good one must fail
+        id: typo
+        uses: ./action/doctor
+        continue-on-error: true
+        with:
+          binaries: t/guarded t/no-such-file
+          doctor-path: target/release/swarog
+      - name: A name with a blank, written with ?, must be checked
+        id: blank
+        uses: ./action/doctor
+        with:
+          binaries: t/my?app
+          doctor-path: target/release/swarog
+      - name: A file that may not be read must not pass
+        id: closed
+        uses: ./action/doctor
+        continue-on-error: true
+        with:
+          binaries: t/guarded t/closed
+          fail-on: never
+          doctor-path: target/release/swarog
+      - name: A guard without the operating system check must warn
+        id: noos
+        uses: ./action/doctor
+        with:
+          binaries: t/noos
+          min-cpu: x86-64-v2
+          doctor-path: target/release/swarog
       - name: Check the results
         env:
           BAD: ${{ steps.bad.outcome }}
@@ -89,6 +142,16 @@ jobs:
           WRONG_RESULT: ${{ steps.wrong.outputs.result }}
           BLIND: ${{ steps.blind.outcome }}
           BLIND_RESULT: ${{ steps.blind.outputs.result }}
+          TYPO: ${{ steps.typo.outcome }}
+          TYPO_RESULT: ${{ steps.typo.outputs.result }}
+          BLANK_RESULT: ${{ steps.blank.outputs.result }}
+          BLANK_CHECKED: ${{ steps.blank.outputs.checked }}
+          CLOSED: ${{ steps.closed.outcome }}
+          CLOSED_RESULT: ${{ steps.closed.outputs.result }}
+          NOOS_RESULT: ${{ steps.noos.outputs.result }}
+          NOOS_GUARDED: ${{ steps.noos.outputs.guarded }}
+          NOOS_UNKNOWN: ${{ steps.noos.outputs.unknown }}
+          NOOS_UNGUARDED: ${{ steps.noos.outputs.unguarded }}
         run: |
           # One check per line: under bash -e a failing [ a ] that is followed by && does not stop the step.
           [ "$BAD" = failure ] || { echo "::error::bad: outcome is '$BAD', expected failure"; exit 1; }
@@ -100,3 +163,13 @@ jobs:
           [ "$WRONG_RESULT" = fail ] || { echo "::error::wrong: result is '$WRONG_RESULT', expected fail"; exit 1; }
           [ "$BLIND" = failure ] || { echo "::error::blind: outcome is '$BLIND', expected failure"; exit 1; }
           [ "$BLIND_RESULT" = incomplete ] || { echo "::error::blind: result is '$BLIND_RESULT', expected incomplete"; exit 1; }
+          [ "$TYPO" = failure ] || { echo "::error::typo: outcome is '$TYPO', expected failure"; exit 1; }
+          [ "$TYPO_RESULT" = fail ] || { echo "::error::typo: result is '$TYPO_RESULT', expected fail"; exit 1; }
+          [ "$BLANK_RESULT" = pass ] || { echo "::error::blank: result is '$BLANK_RESULT', expected pass"; exit 1; }
+          [ "$BLANK_CHECKED" = 1 ] || { echo "::error::blank: checked is '$BLANK_CHECKED', expected 1"; exit 1; }
+          [ "$CLOSED" = failure ] || { echo "::error::closed: outcome is '$CLOSED', expected failure"; exit 1; }
+          [ "$CLOSED_RESULT" = incomplete ] || { echo "::error::closed: result is '$CLOSED_RESULT', expected incomplete"; exit 1; }
+          [ "$NOOS_RESULT" = warn ] || { echo "::error::noos: result is '$NOOS_RESULT', expected warn"; exit 1; }
+          [ "$NOOS_GUARDED" -gt 0 ] || { echo "::error::noos: guarded is '$NOOS_GUARDED', expected more than 0"; exit 1; }
+          [ "$NOOS_UNKNOWN" = 0 ] || { echo "::error::noos: unknown is '$NOOS_UNKNOWN', expected 0"; exit 1; }
+          [ "$NOOS_UNGUARDED" = 0 ] || { echo "::error::noos: unguarded is '$NOOS_UNGUARDED', expected 0"; exit 1; }

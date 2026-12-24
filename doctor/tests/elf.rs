@@ -497,3 +497,104 @@ fn damaged_code_never_panics_long() {
         damage_code(name, &b, rounds, 0x9e37_79b9_7f4a_7c15);
     }
 }
+
+/// Exit status, text and JSON of the doctor on an assembly-only program.
+fn asm_report(name: &str, asm: &str) -> (i32, String, serde_json::Value) {
+    let source = format!("__asm__(\".text\\n.globl _start\\n\" {asm:?});\n");
+    let (p, _) = compile_source(name, &source, &["-nostdlib", "-static", "-no-pie"]);
+    report_of(&p)
+}
+
+fn report_of(p: &Path) -> (i32, String, serde_json::Value) {
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_swarog"))
+            .args(["doctor", "--target", "ivybridge", "--no-closure"])
+            .args(extra)
+            .arg(p)
+            .output()
+            .unwrap()
+    };
+    let text = run(&[]);
+    let json = serde_json::from_slice(&run(&["--json"]).stdout).unwrap();
+    (text.status.code().unwrap(), String::from_utf8(text.stdout).unwrap(), json)
+}
+
+/// Bytes the decoder does not know, where the program runs into them: what
+/// they need was not checked, so the answer is not "nothing to do".
+#[test]
+fn unknown_instructions_on_a_path_are_incomplete() {
+    let cases = [
+        // `ud0`, then `06`, which is no instruction in 64-bit code.
+        ("row", "_start: .byte 0x0f,0xff,0xff,0x06,0xc3\n"),
+        // APX `mov %rax,%r16`, after a call that returns.
+        ("apx", "_start: ret\n.type f,@function\nf: call g\n.byte 0xd5,0x18,0x89,0xc0\nret\n.size f,.-f\n.type g,@function\ng: ret\n.size g,.-g\n"),
+        // Reached by a branch only.
+        ("branch", "_start: jz 1f\nret\n1: .byte 0x06\n"),
+    ];
+    for (name, asm) in cases {
+        let (code, text, json) = asm_report(name, asm);
+        assert_eq!(code, 3, "{name}: {text}");
+        assert!(text.contains("cannot be decoded"), "{name}: {text}");
+        assert!(!text.contains("nothing to do"), "{name}: {text}");
+        assert_eq!(json["files"][0]["undecodable_reached"], 1, "{name}");
+        assert_eq!(json["summary"]["not_analysed"], 1, "{name}");
+        assert_eq!(json["advice"][0]["action"], "not_analysed", "{name}");
+    }
+}
+
+/// Data in a code section, as hand-written assembly and Go have it: between
+/// functions, jumped over, after a return, or after a call that never returns.
+#[test]
+fn undecodable_data_no_path_reaches_is_a_note() {
+    let (code, text, json) = asm_report(
+        "data",
+        "_start: ret\n.byte 0x06,0x06\n.type f,@function\nf: jmp 1f\n.byte 0x06\n1: ret\n.byte 0x06\n.size f,.-f\n.type g,@function\ng: call f\n.size g,.-g\n.byte 0x06\n.type h,@function\nh: hlt\n.byte 0x06\n.size h,.-h\n",
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(json["files"][0]["undecodable"].as_u64().unwrap() > 0);
+    assert_eq!(json["files"][0]["undecodable_reached"], 0, "{text}");
+    assert!(text.contains("do not decode"), "{text}");
+    let advice = json["advice"][0]["text"].as_str().unwrap();
+    assert!(advice.contains("do not decode"), "{advice}");
+}
+
+/// The file is incomplete; what was proven elsewhere in it stays proven (the
+/// server reads these states).
+#[test]
+fn unknown_instructions_do_not_change_the_guard_states() {
+    let extra = "__asm__(\".text\\n.type odd,@function\\nodd: .byte 0x06\\nret\\n.size odd,.-odd\");\n";
+    let (p, _) = compile("guard-plain", &[]);
+    let (q, _) = compile_source("guard-odd", &format!("{PROGRAM}{extra}"), &[]);
+    let (before, after) = (report_of(&p), report_of(&q));
+    assert_eq!(before.0, 0, "{}", before.1);
+    assert_eq!(after.0, 3, "{}", after.1);
+    assert!(before.2["summary"]["guarded"].as_u64().unwrap() > 0);
+    assert_eq!(before.2["summary"]["guarded"], after.2["summary"]["guarded"]);
+    assert_eq!(after.2["summary"]["needs_action"], 0);
+}
+
+/// An object file has no known starts to walk from: its undecodable bytes
+/// cannot be told apart from data, so it is not clean.
+#[test]
+fn unknown_bytes_in_an_object_file_are_incomplete() {
+    let source = "__asm__(\".text\\nf: .byte 0x06\\nret\");\n";
+    let (p, _) = compile_source("object", source, &["-c"]);
+    let (code, text, json) = report_of(&p);
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("object file"), "{text}");
+    assert!(!text.contains("direct path"), "{text}");
+    assert_eq!(json["summary"]["not_analysed"], 1);
+}
+
+/// A `switch` case behind a jump table is not walked: in a function with an
+/// indirect jump, its undecodable bytes are not taken for data.
+#[test]
+fn unknown_instructions_behind_a_jump_table_are_incomplete() {
+    let (code, text, json) = asm_report(
+        "table",
+        "_start: ret\n.type f,@function\nf: and $1,%edi\njmp *.Ltab(,%rdi,8)\n.Lzero: ret\n.Lone: .byte 0x06\nret\n.size f,.-f\n.section .rodata\n.Ltab: .quad .Lzero,.Lone\n.text\n",
+    );
+    assert_eq!(code, 3, "{text}");
+    assert!(!text.contains("nothing to do"), "{text}");
+    assert_eq!(json["summary"]["not_analysed"], 1, "{text}");
+}

@@ -2,8 +2,9 @@
 
 Add it after your release build. It runs `swarog doctor` on your binaries and
 fails or warns when they use instructions above the CPU you promise to
-support, and no CPUID guard is proven for them. Catches the "illegal
-instruction" bug report before the release.
+support, and no CPUID guard is proven for them. It can find an "illegal
+instruction" bug before the release, **but with the default `fail-on` it does
+not fail on every unprotected instruction**: choose the setting first.
 
 ```yaml
 permissions:
@@ -15,14 +16,26 @@ steps:
     with:
       binaries: target/release/myapp
       min-cpu: x86-64-v2
-      fail-on: unguarded
+      fail-on: unguarded   # the default; stricter: unknown
 ```
 
+| `fail-on` | the step fails on | it lets through, with a warning |
+|---|---|---|
+| `unguarded` (default) | unprotected instructions in a file that has no CPU test at all; a test of the wrong CPU feature that `min-cpu` passes | everything "not proven". This includes a really unprotected instruction in a file that has one CPU test anywhere, also in a library linked into it (the two larger Rust programs of this project that we looked at contain `cpuid`; a "hello world" did not) |
+| `unknown` (stricter) | all of the above and every site that is not proven guarded | nothing that is not proven; but it also fails on correct programs whose guard the doctor cannot follow (see below) |
+
+Neither setting fails on a guard that tests the CPU and not the operating
+system: that is a warning. Neither sees what the doctor itself cannot see
+([limits](../../docs/swarog-doctor.md#guard-detection)). A file that cannot be
+read or fully analysed fails the step under every setting.
+
 Pin the action by tag or full commit SHA. The doctor is built from this
-repository at the same ref (`cargo install --locked --git ... --rev <ref>`)
-and cached with `actions/cache`; the first run compiles it (a few minutes).
-Needs a runner with `cargo` and `jq` (GitHub's Ubuntu images have both).
-x86-64 ELF files. Files that are neither ELF nor a static library are skipped;
+repository at the same ref. The ref is first resolved to its commit
+(`git ls-remote`), and the doctor is built (`cargo install --locked --git ...
+--rev <commit>`) and cached with `actions/cache` under that commit, so a moved
+tag or branch gets the new program; the first run compiles it (a few minutes).
+Needs a runner with `cargo`, `git` and `jq` (GitHub's Ubuntu images have them).
+x86-64 ELF files. Other files that a glob finds beside them are skipped;
 an ELF file for another machine fails the step. Static libraries
 count as not analysed. 32-bit x86 files are listed, but nothing in them is
 proven.
@@ -31,12 +44,18 @@ proven.
 
 | input | default | meaning |
 |---|---|---|
-| `binaries` | required | glob(s) of ELF files, relative to the workspace; `**` works; several globs separated by spaces |
+| `binaries` | required | glob(s) of ELF files, relative to the workspace; `**` works; several globs separated by spaces or newlines |
 | `min-cpu` | `x86-64-v2` | lowest CPU you support: `x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or a name like `nehalem`, `ivybridge`, `haswell`, `skylake-avx512` (see [swarog-doctor.md](../../docs/swarog-doctor.md)) |
 | `fail-on` | `unguarded` | `unguarded`: fail when a site has no guard mechanism in its file, or sits behind a test of the wrong CPU feature that `min-cpu` passes (for example SSE4.2 tested, AVX2 used); `unknown`: also fail when a guard is not proven; `never`: report only |
 | `closure` | `false` | also check the shared libraries the binary needs. Off because system libraries are not yours to fix |
-| `doctor-version` | the ref the action is used at | tag or commit of this repository to build the doctor from |
+| `doctor-version` | the ref the action is used at | tag, branch or full (40 characters) commit hash of this repository to build the doctor from |
 | `doctor-path` | none | use this `swarog` binary, install nothing |
+
+Every part of `binaries` must match at least one ELF file or static library,
+otherwise the step fails: a mistyped name is not passed over because another
+one matched. Spaces always separate, so write a space inside a name as `?`
+(`dist/my?app`); a glob such as `dist/*` finds such names as they are. Other
+files that a glob finds beside ELF files are skipped.
 
 ## Outputs
 
@@ -47,17 +66,23 @@ listed by name in the summary. If your program checks the needed feature in a
 way the doctor cannot follow, on top of a test it can, this is a false alarm:
 use `fail-on: never` for that file, or make the test direct.
 
-When the check itself fails (exit status 2, for example no ELF file among the
-matches) only `result` (`fail`) is set.
+When the check itself fails (exit status 2, for example a name that matches no
+ELF file, or a doctor that does not run) only `result` (`fail`) is set.
 
 `incomplete` (exit status 3, whatever `fail-on` says) means some file, or
 some library with `closure`, could not be read in full: no section headers, a
 section past the end of the file, sections that disagree with the program
-headers, more than 512 MiB, a static library, a library not found. Finding
+headers, more than 512 MiB, a static library, a library not found, bytes the
+program runs into that do not decode (newer instructions than the doctor
+knows). Finding
 nothing there proves nothing. The job summary has one row per file
 and the first five not-guarded sites of each, with function and missing
 feature. `warn` means something was found but `fail-on` lets it pass; it
-shows as a warning annotation.
+shows as a warning annotation. A file that may not be read, or a link that
+leads nowhere, or a directory that a glob may not enter, also gives
+`incomplete`. A guard without the operating system
+check is named in the summary and gives `warn` (under every `fail-on`, unless
+the result is worse).
 
 ## What "guarded" means, and its limits
 

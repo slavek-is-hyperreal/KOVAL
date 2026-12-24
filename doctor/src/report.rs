@@ -518,6 +518,7 @@ fn advise(
         });
     }
     if out.is_empty() {
+        let skipped = files.iter().any(|f| f.analysis.undecodable > 0);
         out.push(Advice {
             action: "none",
             file: None,
@@ -525,9 +526,14 @@ fn advise(
             features: Vec::new(),
             opt_in_keys: Vec::new(),
             reasons: Vec::new(),
-            text:
-                "nothing to do: every instruction outside the target is guarded, or there is none"
-                    .into(),
+            text: format!(
+                "nothing to do: every instruction outside the target is guarded, or there is none{}",
+                if skipped {
+                    " (among those decoded; some bytes do not decode and no direct path reaches them)"
+                } else {
+                    ""
+                }
+            ),
         });
     }
     out
@@ -614,6 +620,13 @@ pub fn human(r: &Report, verbose: bool) -> String {
         }
         for p in &a.not_analysed {
             let _ = writeln!(o, "  NOT FULLY ANALYSED: {}", p);
+        }
+        if a.undecodable > a.undecodable_reached && !a.relocatable {
+            let _ = writeln!(
+                o,
+                "  note: {} places in code sections do not decode and no direct path reaches them (data or padding, as far as this shows)",
+                a.undecodable - a.undecodable_reached
+            );
         }
         if a.outside == 0 {
             continue;

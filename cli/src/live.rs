@@ -34,6 +34,14 @@ impl Live {
         self.bar.is_some()
     }
 
+    /// Writes a line of its own to stderr, above the changing one.
+    pub fn say(&self, line: &str) {
+        match &self.bar {
+            Some(bar) => bar.suspend(|| eprintln!("{line}")),
+            None => eprintln!("{line}"),
+        }
+    }
+
     pub fn state(&self, state: &str) {
         if let Some(bar) = &self.bar {
             bar.set_message(state.to_string());
