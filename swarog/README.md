@@ -138,7 +138,7 @@ Bugs found by the matrix and the doc cross-check. The first five were fixed on 2
 3. **VPCLMULQDQ 256/512 on Ivy Bridge and Haswell (`llc` abort):** fixed. The feature rules are now per width (`vpclmulqdq+avx`, `vpclmulqdq+avx512f`; likewise `vaes`).
 4. **Fatal errors on immediates** (`vcvtps2ph`, `mpsadbw`, non-constant gather scale): fixed. They are per-function diagnostics now, and `vcvtps2ph` handles every rounding immediate, including MXCSR.RC.
 5. **Weak AVX-512 and other feature rules:** fixed. Each `llvm.x86.*` name has its own feature spec (`-swarog-list-features`); `doccheck.py --check` reports 0 FEATURE-MISMATCH and 40 documented differences (314 before).
-6. **Still open, by design:** `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ from native on Haswell by reduction order (stdarch uses an unordered reduction; FP reassociation, not changed), and 6 cells of the Pentium M column stay MISMATCH because the i686 oracle build does not fold an `fneg` into the FMA instruction, so the oracle itself returns a negated NaN (see fixes-2026-12.md, "Known limits").
+6. **Still open, by design:** `_mm512_reduce_add_ps` / `_mm512_reduce_mul_ps` differ from native on Haswell by reduction order (stdarch uses an unordered reduction; FP reassociation, not changed), and 6 cells of the Pentium M column stay MISMATCH because the i686 oracle build does not fold an `fneg` into the FMA instruction, so the oracle itself returns a negated NaN (see [guarantees.md](docs/guarantees.md#fma-without-fma-hardware)).
 
 Full lists: [rust-matrix/RESULTS.md](rust-matrix/RESULTS.md) and [doccheck-report.md](../archive/2026-12-18-doccheck-report/doccheck-report.md) (dated).
 
