@@ -418,6 +418,7 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
                 guard: Some(s.state.clone()),
                 reason: Some(format!("{}: {}", s.code, s.text)),
                 origin: s.origin,
+                count: s.count,
             })
             .collect();
         if out.outside > 0 {

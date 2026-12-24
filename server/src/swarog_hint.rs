@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::swarog::ScanResult;
+use crate::swarog::{ScanResult, Violation};
 
 /// Start of the warning; `koval` leaves that warning out and says it in the
 /// person's language (`cli/src/render.rs`).
@@ -36,12 +36,15 @@ const NO_REPLACEMENT: &[&str] = &[
     "amx_bf16", "amx_complex", "amx_fp16", "amx_int8", "amx_tile", "clzero", "cmpccxadd", "enqcmd",
     "fsgsbase", "fxsr", "invpcid", "kl", "lwp", "movdir64b", "movdiri", "monitorx", "pku", "ptwrite",
     "rao_int", "rdpru", "serialize", "tsxldtrk", "uintr", "waitpkg", "wbnoinvd", "wide_kl", "xsave",
-    "xsavec", "xsaveopt", "xsaves",
+    "xsavec", "xsaveopt", "xsaves", "cet_ss",
 ];
 /// Crates of the precompiled standard library that have instructions above the
 /// baseline (`swarog/docs/koval-integration.md` 8.5). Generic and inline code of
 /// `core` and `std` is compiled with the project, so the SWARog build reaches it.
 const PRECOMPILED: &[&str] = &["compiler_builtins", "std_detect"];
+/// Above the baseline of 32-bit code only: there the precompiled `core` and
+/// `std` may hold them too.
+const STD_32_BIT: &[&str] = &["cmov", "sse", "sse2"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Hint {
@@ -49,7 +52,8 @@ pub struct Hint {
     pub verdict: &'static str,
     /// Stable codes: `no_swarog_in_image`, `image_unreadable`,
     /// `no_replacement`, `unknown_features`, `opt_in`, `precompiled_std`,
-    /// `outside_rust_code`, `no_symbols`.
+    /// `std_32_bit`, `outside_rust_code`, `no_symbols`, `not_all_listed`,
+    /// `not_fully_checked`.
     pub reasons: Vec<&'static str>,
     pub features_without_replacement: Vec<String>,
     /// Keys of `[swarog] allow` that the instructions need.
@@ -75,6 +79,8 @@ pub enum Origin {
 
 pub fn origin(function: Option<&str>) -> Origin {
     let Some(f) = function else { return Origin::NoName };
+    // LTO renames local symbols to `name.llvm.<number>`.
+    let f = f.split_once(".llvm.").map_or(f, |(name, _)| name);
     // Rust symbols: v0, or legacy with its hash (C++ also starts with `_ZN`).
     if !(f.starts_with("_R") || (f.starts_with("_ZN") && f.ends_with('E') && f.contains("17h"))) {
         // Assembly, C, C++ or `#[no_mangle]`.
@@ -88,43 +94,43 @@ pub fn origin(function: Option<&str>) -> Origin {
 }
 
 /// `image` is whether the build image has SWARog (`Err`: it could not be read);
-/// `scans` are the findings that nothing accepted. `None` when no file has an
-/// instruction outside the target.
-pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool) -> Option<Hint> {
+/// `scans` are the findings that nothing accepted; `unread`: a returned file
+/// could not be scanned. `None` when no file has an instruction outside the
+/// target.
+pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool, unread: bool) -> Option<Hint> {
     if scans.iter().all(|r| r.outside == 0) {
         return None;
     }
     let mut without = BTreeSet::new();
     let mut opt_ins = BTreeSet::new();
-    let (mut unknown, mut any_replaceable) = (false, false);
+    let (mut unknown, mut any_replaceable, mut std_32_bit) = (false, false, false);
     // `by_needs` is complete; `violations` holds the first of each file.
-    let mut feature = |f: &str| {
-        if NO_REPLACEMENT.contains(&f) {
-            without.insert(f.to_string());
-            return false;
-        }
-        if let Some((_, key)) = WITH_OPT_IN.iter().find(|(name, _)| *name == f) {
-            opt_ins.insert(*key);
-        } else if !REPLACEABLE.contains(&f) {
-            unknown = true;
-            return false;
-        }
-        true
-    };
     for needs in scans.iter().filter(|r| r.outside > 0).flat_map(|r| r.by_needs.keys()) {
         // Every feature of the set must have a replacement.
         let mut all = true;
         for f in needs.split('+') {
-            all &= feature(f);
+            std_32_bit |= STD_32_BIT.contains(&f);
+            if NO_REPLACEMENT.contains(&f) {
+                without.insert(f.to_string());
+                all = false;
+            } else if let Some((_, key)) = WITH_OPT_IN.iter().find(|(name, _)| *name == f) {
+                opt_ins.insert(*key);
+            } else if !REPLACEABLE.contains(&f) {
+                unknown = true;
+                all = false;
+            }
         }
         any_replaceable |= all;
     }
-    let listed: Vec<Origin> = scans.iter().flat_map(|r| &r.violations).map(|v| v.origin).collect();
-    let all_listed = scans.iter().all(|r| r.violations.len() as u64 >= r.outside);
-    let has = |o: Origin| listed.contains(&o);
-    let only_precompiled = all_listed && !listed.is_empty() && listed.iter().all(|o| *o == Origin::Precompiled);
-    // The job's own `on_violation = "error"` would refuse or discard such a build.
-    let remainder = has(Origin::Precompiled) || !without.is_empty();
+    let listed: Vec<&Violation> = scans.iter().flat_map(|r| &r.violations).collect();
+    let all_listed = scans.iter().all(|r| r.violations.iter().map(|v| v.count).sum::<u64>() >= r.outside);
+    let has = |o: Origin| listed.iter().any(|v| v.origin == o);
+    let only_precompiled = all_listed && !listed.is_empty() && listed.iter().all(|v| v.origin == Origin::Precompiled);
+    // The pass refuses to compile these (`KV-B0003`, which `on_violation` does
+    // not change), unless all of them are in code it never sees.
+    let refused = |v: &&&Violation| v.needs.iter().any(|f| NO_REPLACEMENT.contains(&f.as_str()));
+    let refuses = !without.is_empty() && !(all_listed && listed.iter().filter(refused).all(|v| v.origin == Origin::Precompiled));
+    let incomplete = unread || scans.iter().any(ScanResult::not_fully_checked);
 
     let mut reasons = Vec::new();
     for (yes, code) in [
@@ -134,26 +140,31 @@ pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool) -> Option<
         (unknown, "unknown_features"),
         (!opt_ins.is_empty(), "opt_in"),
         (has(Origin::Precompiled), "precompiled_std"),
+        (std_32_bit, "std_32_bit"),
         (has(Origin::Other), "outside_rust_code"),
         (has(Origin::NoName), "no_symbols"),
+        (!all_listed, "not_all_listed"),
+        (incomplete, "not_fully_checked"),
     ] {
         if yes {
             reasons.push(code);
         }
     }
-    let nothing_replaceable = !any_replaceable && !unknown;
-    let verdict = if image == Ok(false) || nothing_replaceable || only_precompiled {
+    // Everything is where the SWARog build reaches it, or known not to be.
+    let told = all_listed && !unknown && !incomplete && !std_32_bit && !has(Origin::Other) && !has(Origin::NoName);
+    let verdict = if image == Ok(false) || refuses || only_precompiled || (!any_replaceable && !unknown) {
         "cannot_help"
-    } else if image == Ok(true) && any_replaceable && has(Origin::Rust) && without.is_empty() {
+    } else if image == Ok(true) && told && has(Origin::Rust) {
         "can_help"
     } else {
         "may_help"
     };
+    // `auto` returns the plain build (or fails) when anything remains; only
+    // `true` with `warn` returns what SWARog did lower.
+    let remainder = !told || has(Origin::Precompiled);
     let opt_ins: Vec<&'static str> = opt_ins.into_iter().collect();
     let (mut koval_toml, mut build_option) = (None, None);
     if verdict != "cannot_help" {
-        // `auto` returns the plain build (or fails) when anything remains; only
-        // `true` with `warn` returns what SWARog did lower.
         let mut t = String::from("[swarog]\nenable = ");
         t.push_str(if remainder || pgo { "true" } else { "\"auto\"" });
         if remainder {
@@ -190,6 +201,9 @@ impl Hint {
                 "unknown_features" => "For some of the features it is not known whether SWARog replaces them.".to_string(),
                 "opt_in" => format!("Some need an opt-in that changes what the program does: {} (see docs/koval-toml.md).", self.opt_ins.join(", ")),
                 "precompiled_std" => "Some are in the precompiled part of the standard library, which SWARog does not reach.".to_string(),
+                "std_32_bit" => "On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach.".to_string(),
+                "not_all_listed" => "There are more places than were examined, so where all of them come from is unknown.".to_string(),
+                "not_fully_checked" => "Part of the result could not be checked, and SWARog does not change that.".to_string(),
                 "outside_rust_code" => "Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them.".to_string(),
                 _ => "Some are in code without function names, so where they come from is unknown.".to_string(),
             });
@@ -213,7 +227,7 @@ impl Hint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarog::{apply_request, parse_policy_or, Enable, OnViolation, Violation};
+    use crate::swarog::{apply_request, parse_policy_or, Enable, OnViolation};
     use std::path::Path;
 
     const RUST: &str = "_ZN3app6kernel17h0123456789abcdefE";
@@ -231,13 +245,14 @@ mod tests {
                 guard: None,
                 reason: None,
                 origin: origin(*function),
+                count: 1,
             });
         }
         vec![r]
     }
 
     fn of(sites: &[(Option<&str>, &str)]) -> Hint {
-        hint(&found(sites), Ok(true), false).unwrap()
+        hint(&found(sites), Ok(true), false, false).unwrap()
     }
 
     #[test]
@@ -280,35 +295,72 @@ mod tests {
         assert_eq!(of(&[(Some("_ZN4core9core_arch3x8617h0123456789abcdefE"), "avx2")]).verdict, "can_help");
     }
 
+    /// The pass would refuse to compile, so following advice would break the job.
+    #[test]
+    fn a_refused_feature_beside_replaceable_ones_suggests_nothing() {
+        let h = of(&[(Some(RUST), "avx2"), (Some(RUST), "amx_tile")]);
+        assert_eq!((h.verdict, &h.koval_toml), ("cannot_help", &None), "{h:?}");
+        // In the precompiled library the pass never sees it.
+        let h = of(&[(Some(RUST), "avx2"), (Some(STD), "xsave")]);
+        assert_eq!((h.verdict, h.koval_toml.as_deref()), ("can_help", Some("[swarog]\nenable = true\non_violation = \"warn\"")), "{h:?}");
+    }
+
+    #[test]
+    fn a_group_of_sites_counts_as_its_instructions() {
+        let mut scans = found(&[(Some(STD), "fma4")]);
+        scans[0].outside = 3;
+        scans[0].violations[0].count = 3;
+        let h = hint(&scans, Ok(true), false, false).unwrap();
+        assert_eq!((h.verdict, h.reasons.as_slice()), ("cannot_help", ["precompiled_std"].as_slice()), "{h:?}");
+    }
+
+    #[test]
+    fn mixed_origins_and_unchecked_parts_do_not_get_auto() {
+        let warn = Some("[swarog]\nenable = true\non_violation = \"warn\"");
+        for other in [Some("asm_kernel"), None] {
+            let h = of(&[(Some(RUST), "avx2"), (other, "avx2")]);
+            assert_eq!((h.verdict, h.koval_toml.as_deref(), &h.build_option), ("may_help", warn, &None), "{h:?}");
+        }
+        let s = found(&[(Some(RUST), "avx2")]);
+        let h = hint(&s, Ok(true), false, true).unwrap();
+        assert_eq!((h.verdict, h.koval_toml.as_deref()), ("may_help", warn), "{h:?}");
+        let mut cut = s.clone();
+        cut[0].walk_cut = true;
+        assert_eq!(hint(&cut, Ok(true), false, false).unwrap().verdict, "may_help");
+        assert_eq!(of(&[(Some(RUST), "sse2")]).verdict, "may_help");
+        // LTO's suffix does not turn Rust into something else.
+        assert_eq!(origin(Some("_ZN3app6kernel17h0123456789abcdefE.llvm.123")), Origin::Rust);
+    }
+
     #[test]
     fn what_cannot_be_told_is_not_promised() {
         for (site, code) in [(Some("asm_kernel"), "outside_rust_code"), (Some("_ZN3app6kernelEv"), "outside_rust_code"), (None, "no_symbols")] {
             let h = of(&[(site, "avx2")]);
             assert_eq!((h.verdict, h.reasons.as_slice()), ("may_help", [code].as_slice()), "{h:?}");
-            assert!(h.koval_toml.is_some());
+            assert!(h.koval_toml.as_deref().is_some_and(|t| t.contains("warn")));
         }
         assert_eq!(of(&[(Some(RUST), "something_new")]).verdict, "may_help");
         // More findings than the file lists: the rest may be anywhere.
         let mut scans = found(&[(Some(STD), "fma")]);
         scans[0].outside = 50;
-        assert_eq!(hint(&scans, Ok(true), false).unwrap().verdict, "may_help");
+        assert_eq!(hint(&scans, Ok(true), false, false).unwrap().verdict, "may_help");
     }
 
     #[test]
     fn the_image_opt_ins_pgo_and_a_clean_result() {
         let s = found(&[(Some(RUST), "avx2")]);
-        let none = hint(&s, Ok(false), false).unwrap();
+        let none = hint(&s, Ok(false), false, false).unwrap();
         assert_eq!((none.verdict, &none.koval_toml), ("cannot_help", &None));
         assert!(none.text().contains("image has no SWARog"));
-        let unread = hint(&s, Err(()), false).unwrap();
+        let unread = hint(&s, Err(()), false, false).unwrap();
         assert_eq!((unread.verdict, unread.reasons.as_slice()), ("may_help", ["image_unreadable"].as_slice()));
-        let pgo = hint(&s, Ok(true), true).unwrap();
+        let pgo = hint(&s, Ok(true), true, false).unwrap();
         assert_eq!(pgo.koval_toml.as_deref(), Some("[swarog]\nenable = true"));
         assert_eq!(pgo.build_option, None);
         let rtm = of(&[(Some(RUST), "rtm")]);
         assert_eq!(rtm.build_option.as_deref(), Some("--swarog auto --swarog-allow rtm-abort"));
         assert_eq!(parse_policy_or(rtm.koval_toml.as_deref().unwrap(), Enable::Scan).unwrap().allow, ["rtm-abort"]);
-        assert!(hint(&[ScanResult::default()], Ok(true), false).is_none());
+        assert!(hint(&[ScanResult::default()], Ok(true), false, false).is_none());
     }
 
     /// The tables against the rules they summarise, under the scan's names.

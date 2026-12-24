@@ -696,6 +696,9 @@ pub struct Violation {
     /// For the Rust hint (`swarog_hint`).
     #[serde(skip)]
     pub origin: crate::swarog_hint::Origin,
+    /// Instructions this entry stands for (the guard analysis lists groups).
+    #[serde(skip)]
+    pub count: u64,
 }
 
 /// Result of scanning one file.
@@ -845,7 +848,7 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
                 (idx > 0).then(|| names[idx - 1].1.to_string())
             });
             let origin = crate::swarog_hint::origin(function.as_deref());
-            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None, origin });
+            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None, origin, count: 1 });
         }
     });
     if let Some(t) = stray {
@@ -1954,7 +1957,7 @@ mod tests {
             r.outside += 1;
             *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
-                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None, origin: Default::default() });
+                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None, origin: Default::default(), count: 1 });
             }
         }
         r.outside += 1;

@@ -518,9 +518,10 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   build can be asked for it, `koval build <project> --swarog auto`. It says so
   when SWARog cannot help (no replacement for the features, only the
   precompiled standard library, no SWARog in the server's Rust image) and when
-  it cannot tell (code that is not a Rust function, no function names). It
-  switches nothing on. When something will remain, it suggests `enable = true`
-  with `on_violation = "warn"`: `"auto"` would return the plain build or fail.
+  it cannot tell (code that is not a Rust function, no function names, more
+  places than were examined). It switches nothing on. When something may
+  remain, it suggests `enable = true` with `on_violation = "warn"`: `"auto"`
+  would return the plain build or fail.
 - `"scan"` never rebuilds and never fails a job; `allow` and `on_violation` do
   not apply to it.
 - `"auto"` never changes a build whose binaries fit the target. For C/C++ the

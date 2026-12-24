@@ -900,7 +900,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         ));
         if rust {
             let image = swarog::plugin_identity(v.rootfs).map(|p| p.is_some()).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, e));
-            meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard");
+            meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard", !unread1.is_empty());
             meta.warnings.extend(meta.hint.as_ref().map(|h| h.text()));
         }
         meta.scan = scan1;
