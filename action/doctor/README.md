@@ -53,7 +53,9 @@ matches) only `result` (`fail`) is set.
 `incomplete` (exit status 3, whatever `fail-on` says) means some file, or
 some library with `closure`, could not be read in full: no section headers, a
 section past the end of the file, sections that disagree with the program
-headers, more than 512 MiB, a static library, a library not found. Finding
+headers, more than 512 MiB, a static library, a library not found, bytes the
+program runs into that do not decode (newer instructions than the doctor
+knows). Finding
 nothing there proves nothing. The job summary has one row per file
 and the first five not-guarded sites of each, with function and missing
 feature. `warn` means something was found but `fail-on` lets it pass; it
