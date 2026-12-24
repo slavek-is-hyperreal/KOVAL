@@ -262,6 +262,11 @@ proof invalid, `KV-V0007` malformed bundle; `KV-V0008` (exit 2) when there are
 no keys to verify with. With `--json` the error document carries all checks
 in `details`.
 
+`koval job download` and `koval build --output` run the same checks with the
+pinned keys before the file gets its name, and remove a file that fails them.
+Without pinned keys they say that the signature was not verified; they do not
+fetch keys. See "Downloading a result" in `cli.md`.
+
 To verify without Koval's code, a third party needs: base64, the DSSE PAE,
 ML-DSA-87 and SLH-DSA-SHA2-256s verification with context `koval-dsse-v1`,
 SHA-384/512, and the RFC 9162 inclusion check with SHA-512.

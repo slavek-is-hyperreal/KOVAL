@@ -5,8 +5,8 @@
 use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::text;
-use koval_provenance::bundle::Bundle;
-use koval_provenance::keys::KeyList;
+pub use koval_provenance::bundle::Bundle;
+pub use koval_provenance::keys::KeyList;
 use koval_provenance::verify::{verify_bundle, FailureKind, Policy, Report, TrustedKeys};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -88,6 +88,12 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
 /// Verifies `artifact` against `bundle` with `keys`. On failure the error
 /// carries the report of the checks that ran in `details`.
 pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
+    verify_artifact_as(artifact, artifact, bundle_path, bundle, keys, source)
+}
+
+/// Like [`verify_artifact`] for a file that does not have its final name yet:
+/// the bytes are read from `file`, errors and the result name `artifact`.
+pub fn verify_artifact_as(file: &Path, artifact: &Path, bundle_path: &Path, bundle: &Bundle, keys: &KeyList, source: KeySource) -> Result<Verified, KovalError> {
     let (trusted, rejected) = TrustedKeys::from_list(keys);
     if trusted.is_empty() {
         let mut e = KovalError::new(ErrorCode::NoTrustedKeys, text!("the key list contains no usable key"));
@@ -97,7 +103,7 @@ pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, key
         }
         return Err(e);
     }
-    let digests = koval_provenance::digest::digest_file(artifact).map_err(|e| io(text!("cannot read artifact {artifact}: {e}", artifact = artifact.display(), e = lang::io(&e))))?;
+    let digests = koval_provenance::digest::digest_file(file).map_err(|e| io(text!("cannot read artifact {artifact}: {e}", artifact = artifact.display(), e = lang::io(&e))))?;
     let report = verify_bundle(bundle, &digests, &trusted, &Policy::default());
     if let Some((kind, check)) = report.failure() {
         let failed: Vec<String> = report.checks.iter().filter(|c| !c.ok).map(|c| format!("{}: {}", c.name, c.detail)).collect();

@@ -146,7 +146,7 @@ Build queued: job 00000000-0000-0000-0000-000000000000
 ```
 
 - `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed, 14 cancelled.
-- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. If it cannot be unpacked, for the reasons below, the archive is still a good result.
+- `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. The signature is checked as for `job download` (below). If it cannot be unpacked, for the reasons below, the archive is still a good result.
 
 With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
 
@@ -157,20 +157,37 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 ### Downloading a result
 
 ```bash
-koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force]
+koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force] [--allow-unsigned]
 ```
 
-Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete and its SHA-256 matches what the server states. An existing file is not replaced without `--force`.
+Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete, its SHA-256 matches what the server states and, with pinned keys, its signatures were verified. An existing file is not replaced without `--force`.
 
 `--extract` also unpacks the archive into `DIR/<job_id>/` (needs `gzip`). Regular files and directories are created, and of the permissions only the executable bit is kept. A symbolic link is made only when it points to a file name in its own directory that ends, directly or through other links, at a file of the archive, as library names do (`libfoo.so` to `libfoo.so.1`). An archive with any other link, a hard link, a special file, an absolute path, a `..` or an entry below a link is refused: nothing of it stays unpacked, the checked archive is kept. Unpacking is limited to 2048 MiB of files (`--max-size MIB`) and 200000 entries (`--max-entries N`); after a refusal the archive is already there, so run again with the higher limit and `--force`. A link may go through at most 8 other links. `--force` replaces the file and the directory `DIR/<job_id>`.
+
+#### Signatures
+
+`job download` and `build --output` check the signed provenance (section 8b, `provenance.md`) themselves, with the keys pinned in `trusted-keys.json` next to the config file. The check runs before the file gets its name and before anything is unpacked. It covers both post-quantum signatures, the digests of the downloaded bytes and the log inclusion proof. It does not compare the project or commit named in the statement with what you asked for.
+
+| Pinned keys | Provenance bundle | What happens |
+|---|---|---|
+| yes | verifies | the file is kept, `signature.state` is `verified` |
+| yes | wrong signature, untrusted key, or made for other bytes | error `KV-V....` (exit 20), the file is removed |
+| yes | the server has none | error `KV-V0002` (exit 20), nothing is downloaded; `job download --allow-unsigned` keeps the file as `not_signed` |
+| yes | cannot be fetched | the error of that request, nothing is downloaded |
+| no | present | the file is kept, `not_verified` (`no_pinned_keys`): nothing checked the signature |
+| no | the server has none | the file is kept, `not_signed` |
+| no | cannot be fetched | the file is kept, `not_verified` (`bundle_unavailable`) |
+
+A `trusted-keys.json` that cannot be read or is not a key list is an error (`KV-V0008`, or `KV-U0005` when reading fails); it is not treated as "no keys". How to pin keys: section 8b. Keys taken from the same server at the moment of the download would prove nothing, so this command never fetches them. `--allow-unsigned` accepts only the missing signature, never a failed one; `build` has no such option.
 
 ```text
 Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   SHA-256: 4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e (matches the server's)
-  Signed; verify with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
+  Signature verified: both signatures of the provenance bundle, made by keys pinned in /home/developer/.config/koval/trusted-keys.json, cover the bytes of this file
+  Check again with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-The last line appears when the server has a provenance bundle for the job (section 8b); it has `--fetch-keys` when no pinned key file exists. The SHA-256 comparison only detects transfer errors; to check that the server built the file, run `koval verify`. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked`, `extracted`, `programs` (paths of the unpacked programs), `verify_command`.
+"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle; it ends with `--fetch-keys` when no key is pinned, and such a check says `fetched`, not `pinned`) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null).
 
 | Situation | Code | Exit |
 |---|---|---|
@@ -178,6 +195,7 @@ The last line appears when the server has a provenance bundle for the job (secti
 | not finished | `KV-N0002` | 13 |
 | the build failed / was cancelled | `KV-B0001` / `KV-C0001` | 1 / 14 |
 | SHA-256 differs (the file is removed) | `KV-V0001` | 20 |
+| the signature check fails (see Signatures) | `KV-V0002` to `KV-V0007` | 20 |
 | transfer broke off (the partial file is removed) | `KV-I0002` | 10 |
 | file exists, or the archive is refused | `KV-U0005` | 2 |
 
@@ -465,7 +483,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
 | `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 14 cancelled); `--raw` keeps control characters. |
-| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force]` | Downloads the result, checks its SHA-256, optionally unpacks it. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
