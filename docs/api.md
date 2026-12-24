@@ -283,7 +283,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
-  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. Fields of `swarog`:
+  - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. When nothing was checked against the target CPU, the document has `isa_scan: {"status": "not_run", "reason": "..."}` (for any target; `swarog` is then absent, or its `scan` holds no instructions). No `isa_scan` member means that at least some x86 code was scanned; artifacts cached by an older server may lack it too. Fields of `swarog`:
     - `policy`: the `[swarog]` table in effect.
     - `applied`: whether the artifact was built with SWARog.
     - `decision`: why, in words.

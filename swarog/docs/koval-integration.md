@@ -74,6 +74,15 @@ allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, rds
 | `"auto"` (default for C/C++ and for any `[swarog]` table) | as before; **rebuilt once with SWARog** only if the scan finds instructions the target lacks | yes | SWARog build clean: it is the artifact. Otherwise `KV-B0002`, or the plain build with a warning when `on_violation = "warn"` |
 | `true` | clang + SWARog from the start | yes | `KV-B0002` unless `on_violation = "warn"` |
 
+The scan runs whenever the target is x86, whatever the profile names above the
+baseline; the build host's architecture stands for a job without `target`. For
+a profile with an empty feature list the pass gets `+sse2` (`-sse2` for
+`i686`), because the Rust wrapper refuses an empty list. A job that was not
+scanned, or whose result held no x86 code the scan could read, has
+`build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`. An x86
+build for a profile of an ARM CPU (no `target` named) is not scanned either:
+there is nothing to check it against.
+
 The rule is simple and predictable: **auto never changes a build that already fits
 the target.** The task suggested "auto = always run the pass, it is a no-op where the
 target has the feature". That is not true in two ways, so it was not adopted:
@@ -308,7 +317,8 @@ and instructions above the target give a warning. With a `[swarog]` table the po
 above applies; without the plugin in the image `enable = true` fails with `KV-B0003`
 and an out-of-target build under `"auto"` with `KV-B0002`.
 
-Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan;
+Without a VM (`KOVAL_SANDBOX=host-unsafe-dev`) there is no plugin and no scan
+(the job's `build_metadata.isa_scan` says so);
 `enable = true` is then an error.
 
 ### 8.2 How the plugin is loaded

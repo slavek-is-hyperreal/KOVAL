@@ -83,6 +83,105 @@ fn sha(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
 
+/// Profiles that name nothing above x86-64: the basic flags, the word
+/// `koval pgo instrument` sends, nothing at all.
+const BASIC_PROFILES: &[&[&str]] = &[&["fpu", "sse", "sse2", "lm"], &["native"], &[]];
+
+#[test]
+fn a_profile_with_nothing_above_x86_64_is_scanned() {
+    for flags in BASIC_PROFILES {
+        let jobs = runs_on(flags, "standard", "", &[Launch::Dirty], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "failed", "{flags:?}: {meta}");
+        assert!(error.starts_with("KV-B0002") && error.contains("avx2"), "{flags:?}: {error}");
+        let jobs = runs_on(flags, "standard", "[swarog]\nenable = \"scan\"\n", &[Launch::Dirty], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "done", "{flags:?}: {error}");
+        assert!(meta["swarog"]["warnings"].to_string().contains("cannot execute"), "{flags:?}: {meta}");
+        let jobs = runs_on(flags, "standard", "", &[Launch::Clean], 1);
+        let (status, error, meta, _) = &jobs[0];
+        assert_eq!(status.as_str(), "done", "{flags:?}: {error}");
+        assert!(meta["swarog"]["scan"][0]["instructions"].as_u64().unwrap() > 0, "{flags:?}: {meta}");
+        assert!(meta.get("isa_scan").is_none(), "{flags:?}: {meta}");
+    }
+}
+
+#[test]
+fn a_job_that_checked_nothing_says_so() {
+    for (toml, launch, why) in [
+        ("[swarog]\nenable = false\n", Launch::Dirty, "enable = false"),
+        ("", Launch::Script, "no x86 program or library"),
+    ] {
+        let jobs = runs_on(HW_FLAGS, "standard", toml, &[launch], 2);
+        for (status, error, meta, _) in &jobs {
+            assert_eq!(status.as_str(), "done", "{error}");
+            assert_eq!(meta["isa_scan"]["status"], "not_run", "{toml:?}: {meta}");
+            assert!(meta["isa_scan"]["reason"].as_str().unwrap().contains(why), "{toml:?}: {meta}");
+        }
+    }
+}
+
+/// The plain build has AVX2: a basic profile gets the same rebuild with SWARog as any other.
+#[test]
+fn a_profile_with_nothing_above_x86_64_is_rebuilt() {
+    use Launch::{Clean, Dirty};
+    for flags in BASIC_PROFILES {
+        let jobs = runs_on(flags, "standard", "", &[Dirty, Clean], 1);
+        let (status, error, meta, launches) = &jobs[0];
+        assert_eq!((status.as_str(), *launches), ("done", 2), "{flags:?}: {error}");
+        assert_eq!(meta["swarog"]["applied"], true, "{flags:?}: {meta}");
+        let jobs = runs_on(flags, "standard", "", &[Dirty, Dirty], 1);
+        let (status, error, _, launches) = &jobs[0];
+        assert_eq!((status.as_str(), *launches), ("failed", 2), "{flags:?}");
+        assert!(error.starts_with("KV-B0002") && error.contains("the SWARog build still has"), "{flags:?}: {error}");
+    }
+}
+
+/// What `koval pgo instrument` sends today: no rebuild for PGO, so it fails.
+#[test]
+fn a_pgo_job_for_a_basic_profile_is_scanned() {
+    let jobs = runs_on(&["native"], "pgo_instrument", "", &[Launch::Dirty], 1);
+    let (status, error, meta, launches) = &jobs[0];
+    assert_eq!((status.as_str(), *launches), ("failed", 1), "{meta}");
+    assert!(error.starts_with("KV-B0002") && error.contains("PGO jobs are not rebuilt"), "{error}");
+}
+
+/// Without a VM nothing is scanned, and the job says so.
+#[test]
+fn a_job_without_a_vm_says_that_nothing_was_checked() {
+    let root = Dir::new();
+    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let (url, _) = remote(&root.0, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    db::insert_token(&conn.lock().unwrap(), "h", "t", "t").unwrap();
+    let artifacts = root.0.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let job = job(&url);
+    let id = job.id.clone();
+    db::insert_job(&conn.lock().unwrap(), &id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+    crate::worker::process_job_with(&conn, job, &artifacts, || Ok(host_sandbox())).unwrap();
+    let c = conn.lock().unwrap();
+    let status = db::get_job_status(&c, &id).unwrap().unwrap();
+    assert_eq!(status.status, "done", "{:?}", status.error_msg);
+    let meta: serde_json::Value = serde_json::from_str(&db::get_job_build_metadata(&c, &id).unwrap().unwrap_or("{}".into())).unwrap();
+    assert_eq!(meta["isa_scan"]["status"], "not_run", "{meta}");
+    assert!(meta["isa_scan"]["reason"].as_str().unwrap().contains("without the Firecracker sandbox"), "{meta}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_shows_the_scan_of_a_basic_profile() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n")]);
+    for flags in BASIC_PROFILES {
+        let mut body = request(&url);
+        body["hardware"]["cpu"]["flags"] = json!(flags);
+        let plan = plan_of(&s, &body).await;
+        assert_eq!(plan.swarog.isa_scan, "after_build", "{flags:?}: {}", plan.swarog.reason);
+    }
+}
+
 fn image_id(rootfs: &str) -> String {
     format!("firecracker-vm kernel={} rootfs={}", sha("kernel"), sha(rootfs))
 }
@@ -818,12 +917,19 @@ enum Launch {
     Fails,
     /// The VM does not start.
     NoVm,
+    /// The build succeeds; it returns a script and no program.
+    Script,
 }
 
 /// Runs the same C job `jobs` times against one database, so that the cache
 /// works between them. Returns, per job, its status, error message, build
 /// metadata and the number of VM launches so far.
 fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
+    runs_on(HW_FLAGS, "standard", koval_toml, launches, jobs)
+}
+
+/// [`rebuilds`] for a profile with these CPU flags.
+fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
     use std::os::unix::fs::PermissionsExt;
     let root = Dir::new();
     let dir = root.0.clone();
@@ -840,11 +946,16 @@ fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, 
             Launch::Dirty => ("dirty", "0"),
             Launch::Clean => ("clean", "0"),
             Launch::Fails => ("clean", "2"),
+            Launch::Script => ("run.sh", "0"),
             Launch::NoVm => continue,
         };
         let guest = dir.join(format!("guest{i}"));
         std::fs::create_dir_all(guest.join("koval-out")).unwrap();
-        std::fs::copy(dir.join(program), guest.join("koval-out/prog")).unwrap();
+        if program == "run.sh" {
+            std::fs::write(guest.join("koval-out/prog"), "#!/bin/sh\n").unwrap();
+        } else {
+            std::fs::copy(dir.join(program), guest.join("koval-out/prog")).unwrap();
+        }
         std::fs::write(guest.join("exit_code"), exit).unwrap();
         std::fs::write(guest.join("log"), "log\n").unwrap();
         run("tar", &["--format=posix", "-cf", &format!("{}.tar", i + 1), "-C", &format!("guest{i}"), "koval-out", "exit_code", "log"]);
@@ -880,7 +991,9 @@ fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, 
     std::fs::create_dir_all(&artifacts).unwrap();
     (0..jobs)
         .map(|_| {
-            let job = job(&url);
+            let mut job = job(&url);
+            job.hardware.cpu.flags = flags.iter().map(|s| s.to_string()).collect();
+            job.job_type = job_type.to_string();
             let id = job.id.clone();
             db::insert_job(&conn.lock().unwrap(), &id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
             let sandbox = sandbox.clone();

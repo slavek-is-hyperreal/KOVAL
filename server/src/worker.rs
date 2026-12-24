@@ -357,7 +357,11 @@ fn run_job(
             Ok((p, meta, tt, ext, needs)) => {
                 rebuild_failed = meta.as_ref().is_some_and(|m| m.rebuild_failed.is_some());
                 let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
-                build_metadata = with_c_target(doc, needs.as_ref());
+                let not_checked = match &meta {
+                    Some(m) => m.not_checked.as_deref(),
+                    None => swarog_plan.as_ref().and_then(|p| p.not_scanned()),
+                };
+                build_metadata = with_isa_scan(with_c_target(doc, needs.as_ref()), not_checked);
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -384,7 +388,7 @@ fn run_job(
         };
         match backend.build(&request) {
             Ok(out) => {
-                build_metadata = metadata_json(None, &submodules, None, None);
+                build_metadata = with_isa_scan(metadata_json(None, &submodules, None, None), Some(NOT_SCANNED_WITHOUT_VM));
                 out.archive_path
             }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
@@ -443,6 +447,25 @@ fn metadata_json(
         doc["swarog_ext"] = serde_json::json!({ "link": x });
     }
     Some(doc.to_string())
+}
+
+/// Why nothing was checked, for builds that run on the host.
+const NOT_SCANNED_WITHOUT_VM: &str = "builds without the Firecracker sandbox are not scanned";
+
+/// Adds `isa_scan` to the build metadata of a job whose result nothing
+/// checked. A scanned job has none; its results are under `swarog.scan`.
+fn with_isa_scan(doc: Option<String>, not_checked: Option<&str>) -> Option<String> {
+    let Some(reason) = not_checked else { return doc };
+    let mut doc: serde_json::Value = doc
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
+    doc["isa_scan"] = serde_json::json!({ "status": "not_run", "reason": reason });
+    Some(doc.to_string())
+}
+
+/// The warning of a job whose result nothing checked.
+fn not_checked_warning(why: &str) -> String {
+    format!("nothing was checked against the target CPU: {why}")
 }
 
 /// Adds `c_target`, what a 32-bit result needs from the system it runs on
@@ -724,9 +747,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::swarog::{self, Enable, OnViolation};
     let plan = match v.swarog {
         Some(p) if p.scan => p,
-        // SWARog off or not an x86 target: the build as before.
-        _ => {
+        // Nothing to scan (`Plan::not_scanned`): the build as before.
+        other => {
             let built = run(&v.job.id, false)?;
+            if let Some(why) = other.and_then(|p| p.not_scanned()) {
+                log_warnings(v, [not_checked_warning(why)].iter());
+            }
             let r = time_travel_report(v, &built.out_dir).and_then(|tt| {
                 let ext = ext_link_report(v, &built.out_dir)?;
                 package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext, built.needs.clone()))
@@ -752,6 +778,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         left_out: Vec::new(),
         rebuild_failed: None,
         warnings: Vec::new(),
+        not_checked: None,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
     let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
@@ -978,13 +1005,26 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             r.file, r.prefetchw_as_hint
         ));
     }
+    // A scan that looked at nothing does not say "clean".
+    if meta.scan.iter().all(|r| r.instructions == 0) {
+        let why = if !unread1.is_empty() || meta.warnings.iter().any(|w| w.starts_with("ISA scan failed")) {
+            "the ISA scan could not read the result (see swarog.warnings and swarog.left_out)"
+        } else {
+            "the result holds no x86 program or library"
+        };
+        if meta.decision.starts_with("scan ") {
+            meta.decision = format!("nothing was checked: {why}");
+        }
+        meta.warnings.push(not_checked_warning(why));
+        meta.not_checked = Some(why.to_string());
+    }
     meta.warnings.extend(left_out.iter().map(|l| l.warning()));
     meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen"];
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked"];
     log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();
@@ -1927,6 +1967,7 @@ mod tests {
             compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
+            unscannable: None,
             first_with_swarog: false,
             features: vec!["+sse2".into()],
             compiler_overridden: None,
@@ -2856,6 +2897,7 @@ fn main() {
             left_out: Vec::new(),
             rebuild_failed: None,
             warnings: vec![],
+            not_checked: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
@@ -3354,17 +3396,33 @@ fn main() {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    #[test]
+    fn a_profile_without_features_still_accepts_guarded_code() {
+        use crate::isaguard::fixtures;
+        for flags in [&[][..], &["fpu", "sse", "sse2", "lm"]] {
+            let flags: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
+            let (res, _) = checked_on(&flags, "", fixtures::GUARDED, Err("no rebuild"));
+            let meta = res.unwrap_or_else(|e| panic!("{flags:?}: {e}"));
+            assert!(!meta.guarded.is_empty(), "{flags:?}: {meta:?}");
+        }
+    }
+
     /// `build_checked` with a fake VM: the "build" returns a program compiled
     /// on the host. `binary` is what the plain build returns, `rebuilt` what
     /// the SWARog build returns (`Err`: it fails with this message).
     fn checked(toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
+        checked_on(&crate::isaguard::fixtures::ivy(), toml_text, binary, rebuilt)
+    }
+
+    /// [`checked`] for a profile with these CPU flags.
+    fn checked_on(flags: &[String], toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
         use crate::isaguard::fixtures;
         use uuid::Uuid;
         let root = fixtures::dir("checked");
         let plain = fixtures::compile(&root.join("plain"), "prog", binary);
         let second = rebuilt.map(|m| fixtures::compile(&root.join("second"), "prog", m)).map_err(String::from);
         let mut hardware = schema::HardwareProfile::default();
-        hardware.cpu.flags = fixtures::ivy();
+        hardware.cpu.flags = flags.to_vec();
         let job = Job {
             id: Uuid::new_v4().to_string(),
             token_id: 1,
