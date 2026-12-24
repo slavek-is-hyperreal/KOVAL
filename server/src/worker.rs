@@ -287,11 +287,11 @@ fn run_job(
     if cacheable {
         let cached = {
             let conn = conn_mutex.lock().unwrap();
-            lookup_cached_artifact(&conn, &cache_key)
+            lookup_cached_artifact(&conn, job.token_id, &cache_key)
         };
         if let Some((cached_path, cached_sha, cached_meta)) = cached {
-            // Serve a copy under this job's own id, so that job ids of other
-            // tokens are never handed out. The build metadata goes with it.
+            // Serve a copy under this job's own id: every request has its own
+            // job and archive. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
             // The copy is re-hashed: a cached archive that changed on disk must
             // not get a fresh signature. On a mismatch the job is built again
@@ -1325,9 +1325,10 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
 /// `error_msg` of a cancelled job.
 pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
 
-/// Returns (artifact path, sha256) of a finished cached build, if any.
-pub(crate) fn lookup_cached_artifact(conn: &Connection, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
-    let job_id = db::get_cache_entry(conn, cache_key).ok()??;
+/// Returns (artifact path, sha256, build metadata) of a finished build in the
+/// cache of `owner`, if any.
+pub(crate) fn lookup_cached_artifact(conn: &Connection, owner: i64, cache_key: &str) -> Option<(PathBuf, String, Option<String>)> {
+    let job_id = db::get_cache_entry(conn, owner, cache_key).ok()??;
     let status = db::get_job_status(conn, &job_id).ok()??;
     if status.status != "done" {
         return None;
@@ -2183,21 +2184,24 @@ mod tests {
         db::insert_cache_entry(&conn, "key", "job-a", "2026-12-17T00:00:00Z").unwrap();
 
         // Not done yet -> miss.
-        assert!(lookup_cached_artifact(&conn, "key").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "key").is_none());
 
         db::update_job_status(&conn, "job-a", "done", None, Some("2026-12-17T00:01:00Z"), None).unwrap();
-        let (path, sha, meta) = lookup_cached_artifact(&conn, "key").expect("cache hit");
+        let (path, sha, meta) = lookup_cached_artifact(&conn, token_id, "key").expect("cache hit");
         assert_eq!(path, archive);
         assert_eq!(sha, "abc");
         assert_eq!(meta, None);
         // The build metadata of the original job comes with a cache hit.
         db::set_job_build_metadata(&conn, "job-a", "{\"schema\":1}").unwrap();
-        assert_eq!(lookup_cached_artifact(&conn, "key").unwrap().2.as_deref(), Some("{\"schema\":1}"));
+        assert_eq!(lookup_cached_artifact(&conn, token_id, "key").unwrap().2.as_deref(), Some("{\"schema\":1}"));
+
+        // Another user's cache -> miss.
+        assert!(lookup_cached_artifact(&conn, token_id + 1, "key").is_none());
 
         // Unknown key -> miss; missing file -> miss.
-        assert!(lookup_cached_artifact(&conn, "other").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "other").is_none());
         std::fs::remove_file(&archive).unwrap();
-        assert!(lookup_cached_artifact(&conn, "key").is_none());
+        assert!(lookup_cached_artifact(&conn, token_id, "key").is_none());
 
         std::fs::remove_dir_all(&dir).ok();
     }

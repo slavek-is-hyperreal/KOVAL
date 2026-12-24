@@ -92,7 +92,9 @@ The current version of each decision; the date is when it was last changed.
   the requester), `org` (one organisation / Keycloak group), `instance`, or
   `public` (open-source projects only). Default: `user`. The scope is part of
   the cache lookup, never only of the result filter, so a build of another
-  scope is never served or even confirmed to exist.
+  scope is never served or even confirmed to exist. In the code today: `user`
+  only (2026-12-24, every user has an own cache). The other scopes, and the
+  administrator's separate access through the API, are not built.
 - **Own transparency log, crypto-agile** (2026-12-18): an append-only Merkle
   log of build provenance, designed after Certificate Transparency / Trillian
   / Rekor (Apache-2.0, may be reused with notices) but not using Rekor's
@@ -158,7 +160,7 @@ The current version of each decision; the date is when it was last changed.
 
 - **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
 - **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, build log endpoint.
-- **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection.
+- **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection; one per user.
 - **Firecracker sandbox.** Each build in its own microVM through the jailer, no network, own uid, cgroup limits, strict output extraction, fail-closed default. Systemd service for the server. Own guest kernel (Linux 6.18) and Debian 13 root filesystems (Rust and C/C++).
 - **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6, wasm32) and PGO (instrument, upload, merge, optimize).
 - **C and C++ backend** for CMake, autotools and Makefile projects on x86_64 and 32-bit x86, with `[c] cmake_args`, `SOURCE_DATE_EPOCH`, and `-ffp-contract=off` for reproducible numerics.

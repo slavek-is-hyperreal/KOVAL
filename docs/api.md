@@ -50,7 +50,7 @@ The API enforces a sliding-window rate limit per token (default 20 requests per 
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
 - **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the identity of the running server, the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
-- **Sharing**: the cache is shared by all users of an instance.
+- **Sharing**: none. Every user has an own cache; what one user built is never served to another, and the same program is built once per user. A user is the principal of the request: a Keycloak identity (`sub`; all its access tokens, and a service account has its own), or one legacy API token. Two legacy tokens of one person are two users, and a token that replaces another starts with an empty cache. An administrator has an own cache like everybody else; separate administrator access to other users' entries is planned and does not exist yet.
 - **After an update of the server** the cache starts from zero: the first build of each project is slower again, and `plan` answers `miss` until then. A restart without an update keeps the cache. See [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
@@ -238,7 +238,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
   "swarog": {"mode": "auto", "applied": "unknown", "reason": "...", "isa_scan": "after_build",
              "target_features": ["avx", "sse3"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
   "link_rules": [], "time_travel": null,
-  "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "no artifact is stored under this key"},
+  "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "your cache holds no artifact for this key"},
   "warnings": []
 }
 ```
@@ -246,8 +246,8 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
-- `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means an artifact is stored under the key; the job verifies its digest before serving it.
-- **Cache visibility** is that of builds: the cache is shared by all users, so a job of yours with the same key would be served from it. The plan says no more than that: it looks the key up only after your own request fetched the source, and returns no job id, owner, time or digest of the stored entry.
+- `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
+- **Cache visibility** is that of builds: the answer is about your own cache only ([Build Caching](#build-caching)). Whether another user built the same changes nothing in it. The key itself does not depend on who asks. The plan looks the key up only after your own request fetched the source, and returns no job id, time or digest of the stored entry.
 
 **Errors**:
 
@@ -1014,7 +1014,7 @@ curl -sL http://localhost:8080/probe/static/x86_64 -o koval-probe
 #### Optimal Build Request / Forge Install
 `POST /forge/install`
 
-Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is cached, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
+Accepts a hardware profile from the client probe and enqueues a standard build job (no PGO; no cross target other than the 32-bit one below). If an identical build is in the caller's own cache, the worker finishes the job immediately from the cache. Needs the `koval-build` role.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)

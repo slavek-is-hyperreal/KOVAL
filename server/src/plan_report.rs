@@ -16,9 +16,9 @@ pub fn cache_answer(job_type: &str, key: Option<&str>, stored: bool) -> PlanCach
     } else if key.is_none() {
         ("unknown", "the checkout selects its own toolchain or cargo configuration; without a VM a plan does not run it")
     } else if stored {
-        ("hit", "an artifact is stored under this key; the job verifies its digest before serving it")
+        ("hit", "your cache holds an artifact for this key; the job verifies its digest before serving it")
     } else {
-        ("miss", "no artifact is stored under this key")
+        ("miss", "your cache holds no artifact for this key")
     };
     PlanCache { status: status.to_string(), key: key.map(str::to_string), reason: reason.to_string() }
 }
