@@ -220,6 +220,10 @@ pub struct FileAnalysis {
     /// then listed in `not_analysed`; the guard states of its other sites
     /// stand.
     pub undecodable_reached: u64,
+    /// An object file: there is nothing to walk from, so none of its
+    /// undecodable bytes can be taken for data.
+    #[serde(skip)]
+    pub relocatable: bool,
     /// `symtab`, `dynsym` (stripped) or `none`.
     pub symbols: &'static str,
     /// Functions known (symbols and `.eh_frame`).
@@ -450,6 +454,14 @@ pub fn analyze(
             "bytes that the program runs into cannot be decoded ({}: {}): newer instructions than the decoder knows, or data taken for code; what they need is not checked",
             unknown.len(),
             first.join(", ")
+        ));
+    }
+
+    a.relocatable = view.relocatable;
+    if view.relocatable && a.undecodable > 0 {
+        a.not_analysed.push(format!(
+            "bytes of this object file cannot be decoded ({}): newer instructions than the decoder knows, or data; it is not linked, so no path tells which",
+            a.undecodable
         ));
     }
 

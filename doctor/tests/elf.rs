@@ -572,3 +572,16 @@ fn unknown_instructions_do_not_change_the_guard_states() {
     assert_eq!(before.2["summary"]["guarded"], after.2["summary"]["guarded"]);
     assert_eq!(after.2["summary"]["needs_action"], 0);
 }
+
+/// An object file has no known starts to walk from: its undecodable bytes
+/// cannot be told apart from data, so it is not clean.
+#[test]
+fn unknown_bytes_in_an_object_file_are_incomplete() {
+    let source = "__asm__(\".text\\nf: .byte 0x06\\nret\");\n";
+    let (p, _) = compile_source("object", source, &["-c"]);
+    let (code, text, json) = report_of(&p);
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("object file"), "{text}");
+    assert!(!text.contains("direct path"), "{text}");
+    assert_eq!(json["summary"]["not_analysed"], 1);
+}

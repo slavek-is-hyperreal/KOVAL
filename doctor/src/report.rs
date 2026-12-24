@@ -621,7 +621,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
         for p in &a.not_analysed {
             let _ = writeln!(o, "  NOT FULLY ANALYSED: {}", p);
         }
-        if a.undecodable > a.undecodable_reached {
+        if a.undecodable > a.undecodable_reached && !a.relocatable {
             let _ = writeln!(
                 o,
                 "  note: {} places in code sections do not decode and no direct path reaches them (data or padding, as far as this shows)",

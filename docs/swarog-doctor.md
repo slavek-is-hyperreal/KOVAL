@@ -112,10 +112,13 @@ falls through only inside the same known function.
 - Not reached: data or padding as far as this shows. `files[].undecodable`
   counts them, the text output has a note, exit code unchanged.
 
+An object file (`.o`) is not linked and has nothing to walk from: any such
+bytes in it make it not fully analysed.
+
 Not caught, and only counted in `undecodable`: an unknown instruction reached
 only through an indirect jump or call where no function is known (stripped
 files without `.eh_frame`), after a call outside every known function, after
-another unknown instruction, or in an object file beyond what its start shows.
+another unknown instruction.
 
 When the sections are missing, the segments are swept as they are, so data in
 an executable segment can show up as sites that are not real.
