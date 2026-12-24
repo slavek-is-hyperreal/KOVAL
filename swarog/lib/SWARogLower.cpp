@@ -59,6 +59,7 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>

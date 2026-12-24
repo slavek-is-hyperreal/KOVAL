@@ -15,7 +15,9 @@ static cl::opt<int> OptDbgBf16Mut(
              "elements swapped; 199: denormal half read as zero; 200: bfloat values kept (not rewritten to half); 201: fptrunc to bfloat not expanded; "
              "202: fast-math flags and nofpclass kept on what becomes half; "
              "203: values cross the calling convention without the empty asm; 204: bfloat kept with "
-             "AVX-NE-CONVERT; 205: intrinsics keep their bfloat form; 206: asm operands as vectors of half"));
+             "AVX-NE-CONVERT; 205: intrinsics keep their bfloat form; 206: asm operands as vectors of half; 207: local "
+             "functions keep half in their signature; 208: MemorySanitizer checks the empty asm; 209: x86 "
+             "instructions on bfloat taken for unknown operations; 210: asm outputs in a struct as half"));
 
 // ---- bf16 and half elements, in integers --------------------------------------
 // The bits of <N x i32> (N a multiple of 4) as far as the optimizer knows: an empty asm.
@@ -25,7 +27,19 @@ Value *bf16Opaque(IRBuilder<> &B, Value *V) {
   auto *T = vty(B.getInt32Ty(), 4);
   InlineAsm *Asm = InlineAsm::get(FunctionType::get(T, {T}, false), "", "=x,0,~{dirflag},~{fpsr},~{flags}",
                                   /*hasSideEffects=*/false);
-  return inChunks(B, V, 4, [&](Value *P) -> Value * { return B.CreateCall(Asm, {P}); });
+  bool Msan = B.GetInsertBlock()->getParent()->hasFnAttribute(Attribute::SanitizeMemory);
+  return inChunks(B, V, 4, [&](Value *P) -> Value * {
+    CallInst *C = B.CreateCall(Asm, {P});
+    // it reads and writes nothing: the optimizer may merge, hoist and drop it
+    C->setDoesNotAccessMemory();
+    C->setDoesNotThrow();
+    C->addFnAttr(Attribute::WillReturn);
+    // MemorySanitizer takes an asm operand for a use. The value is only passed on here (a
+    // struct with an unset member, say), so it is not to be checked
+    if (Msan && OptDbgBf16Mut != 208)
+      C->setMetadata(LLVMContext::MD_nosanitize, MDNode::get(B.getContext(), {}));
+    return C;
+  });
 }
 
 // <N x i32> float bits -> the bf16 value in the low 16 bits of each lane: round to nearest
@@ -266,7 +280,8 @@ Value *lowerNeCvt(Ctx &X, bool Half, int Pick) {
 // So after the lowering a bfloat is carried as its 16 bits:
 //  * inside functions and in memory it is an i16, a vector of bf16 a vector of i16;
 //  * only where the calling convention needs a floating-point type (arguments, returns,
-//    calls, varargs) it is a half, which the x86 psABI passes like bfloat. Every such
+//    calls, varargs; not of the functions whose calls are all in this module: those pass
+//    i16, so that inlined helpers leave no asm behind and loops vectorize) it is a half, which the x86 psABI passes like bfloat. Every such
 //    value crosses an empty asm (bf16Opaque), so no optimization ever derives an integer
 //    from a half: InstCombine would write a mask of its sign as fabs, which the backend
 //    computes through float, and a test of its bits as a class test of half.
@@ -277,6 +292,8 @@ struct Bf16Retype {
   Type *Half, *I16, *BF;
   std::map<std::pair<Type *, Type *>, Type *> Types;
   std::vector<std::string> &Errors;
+  // Functions of this module whose calls are all here: they take and return i16
+  SmallPtrSet<Value *, 16> Local;
 
   // T with every bfloat replaced by Leaf (i16, half or bfloat).
   Type *map(Type *T, Type *Leaf) {
@@ -431,7 +448,8 @@ struct Bf16Retype {
                           "llvm.experimental.vector.", "llvm.lifetime.", "llvm.dbg.", "llvm.invariant."})
         if (N.starts_with(P))
           return true;
-      return false;
+      // the x86 instructions that stay take and give bfloat (call() converts around them)
+      return N.starts_with("llvm.x86.") && OptDbgBf16Mut != 209;
     }
     if (auto *A = dyn_cast<AtomicRMWInst>(&I))
       return A->getOperation() == AtomicRMWInst::Xchg;
@@ -460,6 +478,21 @@ struct Bf16Retype {
       }
     for (Instruction *I : Ops)
       expand(*I, Compiled);
+  }
+
+  // The declaration of the intrinsic ID for this function type; null if it has no such form.
+  Function *intrinsicFor(Intrinsic::ID ID, FunctionType *FT) {
+    SmallVector<llvm::Type *, 4> Over;
+#if LLVM_VERSION_MAJOR >= 23
+    bool Fits = Intrinsic::isSignatureValid(ID, FT, Over);
+#else
+    SmallVector<Intrinsic::IITDescriptor, 8> Table;
+    Intrinsic::getIntrinsicInfoTableEntries(ID, Table);
+    ArrayRef<Intrinsic::IITDescriptor> Ref = Table;
+    bool Fits = Intrinsic::matchIntrinsicSignature(FT, Ref, Over) == Intrinsic::MatchIntrinsicTypes_Match;
+#endif
+    Function *F = Fits ? swarog_compat::intrinsicDecl(&M, ID, Over) : nullptr;
+    return F && F->getFunctionType() == FT ? F : nullptr;
   }
 
   void refuse(Instruction &I) {
@@ -560,6 +593,20 @@ struct Bf16Retype {
       R = V->getType() == Ty ? V : B.CreateConstrainedFPCast(ID, V, Ty);
     } else if (ID == Intrinsic::experimental_constrained_fptrunc && Ty != Wide) {
       R = Trunc(C->getArgOperand(0));
+    } else if (isa<ConstrainedFPIntrinsic>(I)) {
+      // any other strict operation: the same one on float, between exact extensions and the
+      // conversion back (integer to bfloat goes through float, as in the native build)
+      SmallVector<Value *, 4> Args;
+      SmallVector<Type *, 4> P;
+      for (Value *A : C->args()) {
+        Args.push_back(Ext(A));
+        P.push_back(Args.back()->getType());
+      }
+      if (Function *Fn = intrinsicFor(ID, FunctionType::get(Wide, P, false))) {
+        CallInst *Op = B.CreateCall(Fn, Args);
+        Op->addFnAttr(Attribute::StrictFP);
+        R = Wide != Ty ? Trunc(Op) : Op;
+      }
     } else if (auto *RMW = dyn_cast<AtomicRMWInst>(&I)) {
       // the compare-exchange loop the backend would make, on the 16 bits
       auto Op = RMW->getOperation();
@@ -633,9 +680,10 @@ struct Bf16Retype {
     I.eraseFromParent();
   }
 
-  AttributeList withoutFPClass(AttributeList AL, unsigned Args) {
+  // Ints: the values are i16, where nofpclass would not be valid IR.
+  AttributeList withoutFPClass(AttributeList AL, unsigned Args, bool Ints = false) {
 #if LLVM_VERSION_MAJOR >= 17
-    if (OptDbgBf16Mut == 202)
+    if (OptDbgBf16Mut == 202 && !Ints)
       return AL;
     AL = AL.removeAttributeAtIndex(M.getContext(), AttributeList::ReturnIndex, Attribute::NoFPClass);
     for (unsigned K = 0; K < Args; ++K)
@@ -657,18 +705,43 @@ struct Bf16Retype {
     return AL;
   }
 
-  // Replaces F by a function with half where the old one had bfloat (same body, name and
-  // attributes). Its arguments become i16 at once.
-  Function *signature(Function *F) {
+  // May F take and return i16? All its callers must be calls in this module that can be
+  // rewritten: internal, or an inline function of C++ (every object has its own copy, so this
+  // one becomes internal), its address not taken, not named by assembly text.
+  static bool callsAreOurs(const Function &F, const std::string &AsmText) {
+    if (F.isDeclaration() || F.isIntrinsic() || !(F.hasLocalLinkage() || F.hasLinkOnceODRLinkage()) ||
+        F.isVarArg() || F.hasFnAttribute(Attribute::Naked) || F.hasAddressTaken() || !F.hasName() ||
+        (F.hasComdat() && F.getComdat()->getName() != F.getName()) ||
+        AsmText.find(F.getName().str()) != std::string::npos)
+      return false;
+    auto MustTail = [](const User *U) {
+      auto *C = dyn_cast<CallInst>(U);
+      return C && C->isMustTailCall();
+    };
+    for (const BasicBlock &BB : F)
+      for (const Instruction &I : BB)
+        if (MustTail(&I))
+          return false;
+    return llvm::none_of(F.users(), MustTail);
+  }
+
+  // Replaces F by a function of the new type (same body, name and attributes): Leaf where
+  // the old one had bfloat. With half its arguments become i16 at once.
+  void signature(Function *F, Type *Leaf) {
     FunctionType *Old = F->getFunctionType();
-    auto *FT = cast<FunctionType>(map(Old, Half));
+    auto *FT = cast<FunctionType>(map(Old, Leaf));
     Function *N = Function::Create(FT, F->getLinkage(), F->getAddressSpace());
     M.getFunctionList().insert(F->getIterator(), N);
     N->copyAttributesFrom(F);
     N->setComdat(F->getComdat());
+    if (Leaf == I16) {
+      N->setLinkage(GlobalValue::InternalLinkage);
+      N->setComdat(nullptr);
+      Local.insert(N);
+    }
     N->copyMetadata(F, 0);
     N->takeName(F);
-    N->setAttributes(withoutFPClass(memoryTypes(N->getAttributes(), N->arg_size()), N->arg_size()));
+    N->setAttributes(withoutFPClass(memoryTypes(N->getAttributes(), N->arg_size()), N->arg_size(), Leaf == I16));
     N->splice(N->begin(), F);
     Instruction *At = N->empty() ? nullptr : &*N->getEntryBlock().getFirstInsertionPt();
     for (auto [I, A] : llvm::enumerate(F->args())) {
@@ -676,18 +749,22 @@ struct Bf16Retype {
       New->takeName(&A);
       Type *T = Old->getParamType(I);
       A.mutateType(map(T, I16));
-      if (A.use_empty())
+      if (A.use_empty() && !A.isUsedByMetadata())
         continue;
       Value *In = New;
-      if (has(T)) {
+      if (has(T) && Leaf != I16) {
         IRBuilder<> B(At);
-        In = convert(B, New, T, I16);
+        if (!A.use_empty())
+          In = convert(B, New, T, I16);
+        else if (!T->isStructTy() && !T->isArrayTy()) // debug information only
+          In = B.CreateBitCast(New, map(T, I16));
+        else
+          continue;
       }
       A.replaceAllUsesWith(In);
     }
     F->replaceAllUsesWith(N);
     F->eraseFromParent();
-    return N;
   }
 
   // Memory, locals, constants: every bfloat of the instruction becomes i16.
@@ -704,6 +781,9 @@ struct Bf16Retype {
       if (isa<FPMathOperator>(I))
         I.copyFastMathFlags(FastMathFlags());
       I.mutateType(map(I.getType(), I16));
+      // what a load says of the bfloat value does not hold for its bits
+      I.setMetadata("fpmath", nullptr);
+      I.setMetadata("nofpclass", nullptr);
     }
     if (auto *A = dyn_cast<AllocaInst>(&I))
       A->setAllocatedType(map(A->getAllocatedType(), I16));
@@ -772,17 +852,8 @@ struct Bf16Retype {
         return;
       auto *FT = cast<FunctionType>(map(S.Type, I16));
       Intrinsic::ID ID = Callee->getIntrinsicID();
-      SmallVector<llvm::Type *, 4> Over;
-#if LLVM_VERSION_MAJOR >= 23
-      bool Fits = Intrinsic::isSignatureValid(ID, FT, Over);
-#else
-      SmallVector<Intrinsic::IITDescriptor, 8> Table;
-      Intrinsic::getIntrinsicInfoTableEntries(ID, Table);
-      ArrayRef<Intrinsic::IITDescriptor> Ref = Table;
-      bool Fits = Intrinsic::matchIntrinsicSignature(FT, Ref, Over) == Intrinsic::MatchIntrinsicTypes_Match;
-#endif
-      Function *F = Fits ? swarog_compat::intrinsicDecl(&M, ID, Over) : nullptr;
-      if (!F || F->getFunctionType() != FT) {
+      Function *F = intrinsicFor(ID, FT);
+      if (!F) {
         Errors.push_back("swarog: cannot lower " + Callee->getName().str() + " on bfloat in function " +
                          CB->getFunction()->getName().str() + " (target without bf16 hardware)");
         return;
@@ -793,8 +864,16 @@ struct Bf16Retype {
     if (auto *Asm = dyn_cast<InlineAsm>(CB->getCalledOperand())) {
       // a vector operand stays a vector of i16 (no register class takes a vector of half
       // without AVX512-FP16); a scalar one is a half, in an XMM register like a bfloat
-      auto Leaf = [&](llvm::Type *T) { return T->isVectorTy() || OptDbgBf16Mut == 206 ? I16 : Half; };
-      auto As = [&](llvm::Type *T) { return OptDbgBf16Mut == 206 ? map(T, Half) : map(T, Leaf(T)); };
+      // (several outputs come as a struct: the same holds for each member)
+      std::function<llvm::Type *(llvm::Type *)> As = [&](llvm::Type *T) -> llvm::Type * {
+        if (auto *St = dyn_cast<StructType>(T); St && has(St) && OptDbgBf16Mut != 210) {
+          SmallVector<llvm::Type *, 4> E;
+          for (llvm::Type *X : St->elements())
+            E.push_back(As(X));
+          return StructType::get(M.getContext(), E, St->isPacked());
+        }
+        return map(T, T->isVectorTy() && OptDbgBf16Mut != 206 ? I16 : Half);
+      };
       SmallVector<llvm::Type *, 8> P;
       for (llvm::Type *T : S.Type->params())
         P.push_back(As(T));
@@ -815,6 +894,11 @@ struct Bf16Retype {
       }
       return;
     }
+    if (Local.count(CB->getCalledOperand())) { // the values are i16 already
+      CB->mutateFunctionType(cast<FunctionType>(map(S.Type, I16)));
+      CB->setAttributes(withoutFPClass(memoryTypes(CB->getAttributes(), CB->arg_size()), CB->arg_size(), true));
+      return;
+    }
     // the calling convention
     ArgsAs(Half);
     CB->mutateFunctionType(cast<FunctionType>(map(S.Type, Half)));
@@ -833,9 +917,25 @@ struct Bf16Retype {
     std::vector<Site> Sites;
     std::vector<Instruction *> Insts;
     std::vector<std::pair<ReturnInst *, llvm::Type *>> Returns;
-    SmallVector<Function *, 16> Changed;
+    SmallVector<std::pair<Function *, llvm::Type *>, 16> Changed;
+#if LLVM_VERSION_MAJOR >= 23
+    std::string AsmText;
+    for (const auto &A : M.getModuleInlineAsm())
+      AsmText += A.Asm;
+#else
+    std::string AsmText = M.getModuleInlineAsm();
+#endif
+    for (Function &F : M)
+      for (Instruction &I : instructions(F))
+        if (auto *C = dyn_cast<CallBase>(&I))
+          if (auto *A = dyn_cast<InlineAsm>(C->getCalledOperand()))
+            AsmText += std::string(A->getAsmString()) + "\n";
+    for (Function *F : Work)
+      if (!F->isIntrinsic() && has(F->getFunctionType()))
+        Changed.push_back({F, OptDbgBf16Mut != 207 && callsAreOurs(*F, AsmText) ? I16 : Half});
     for (Function *F : Work) {
       llvm::Type *Ret = F->getReturnType();
+      bool Abi = llvm::any_of(Changed, [&](auto &P) { return P.first == F && P.second == Half; });
       for (BasicBlock &BB : *F)
         for (Instruction &I : BB) {
           Insts.push_back(&I);
@@ -844,14 +944,12 @@ struct Bf16Retype {
             for (Value *A : CB->args())
               S.Args.push_back(A->getType());
             Sites.push_back(std::move(S));
-          } else if (auto *R = dyn_cast<ReturnInst>(&I); R && R->getReturnValue() && has(Ret))
+          } else if (auto *R = dyn_cast<ReturnInst>(&I); R && R->getReturnValue() && Abi && has(Ret))
             Returns.push_back({R, Ret});
         }
-      if (!F->isIntrinsic() && has(F->getFunctionType()))
-        Changed.push_back(F);
     }
-    for (Function *F : Changed)
-      signature(F);
+    for (auto &[F, Leaf] : Changed)
+      signature(F, Leaf);
     for (Instruction *I : Insts)
       retype(*I);
     for (Site &S : Sites)

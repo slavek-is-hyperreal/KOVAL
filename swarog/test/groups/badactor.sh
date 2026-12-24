@@ -109,4 +109,21 @@ badactor_round2() {
     check "$n" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN $XF -w -DCASE=$c -c $HERE/badactor2_refused.c -o $B/refused.o"
   done
   check "badactor/2.7 half to float under -ffp-model=strict: no library call" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -ffp-model=strict -mavx512f -c $HERE/badactor2_strict.c -o $B/strict.o && ! nm -u $B/strict.o | grep ."
+  # Third review (the fixes of the second one)
+  for cpu in core2 haswell; do for c in 1 2; do
+    check "badactor/3.1 inline asm with a bf16 vector and a second output, case $c: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512bf16 -mavx512vl -DCASE=$c -c $HERE/badactor3_asm.c -o $B/asm3.o"
+  done; done
+  for c in 1 2 3 4; do
+    n="badactor/3.2 strict conversions of integers and __bf16, case $c"
+    if ! $CLANG -O2 -ffp-model=strict -w -DCASE=$c -c "$HERE/badactor3_strict.c" -o "$B/strict3.n.o" 2> /dev/null; then
+      skip "$n" "the native build of LLVM $LLVM_MAJOR refuses it too"; continue
+    fi
+    check "$n" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 -ffp-model=strict -w -DCASE=$c -c $HERE/badactor3_strict.c -o $B/strict3.o"
+  done
+  if $CLANG -O0 -w -fsanitize=memory "$HERE/badactor3_msan.c" -o "$B/msan.n" 2> /dev/null && "$B/msan.n" 2> /dev/null; then
+    ba2_run "badactor/3.3 a struct of __bf16 with an unset member under MemorySanitizer" core2 -O0 "-fsanitize=memory" "$HERE/badactor3_msan.c"
+  else skip "badactor/3.3 MemorySanitizer" "no runtime, or the native program does not run"; fi
+  for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
+    check "badactor/3.4 the target's own vcvtneps2bf16 stays: $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx2 -mavxneconvert -c $HERE/badactor3_ne.c -o $B/ne3.o"
+  done; done
 }
