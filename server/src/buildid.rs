@@ -79,6 +79,35 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
     }
 
+    /// The file without the test modules written in it: from `#[cfg(test)]`
+    /// and `mod ... {` to the closing brace in the first column that a blank
+    /// line or the end of the file follows (a brace of a fixture inside a
+    /// string is not followed by one). Code after such a module stays.
+    fn without_test_modules(text: &str) -> String {
+        let mut lines = text.lines().peekable();
+        let mut out = String::new();
+        while let Some(line) = lines.next() {
+            let opens = |l: &&str| l.contains("mod ") && l.ends_with('{');
+            if line == "#[cfg(test)]" && lines.peek().is_some_and(opens) {
+                while let Some(l) = lines.next() {
+                    if l == "}" && lines.peek().is_none_or(|n| n.is_empty()) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn code_after_a_test_module_is_still_scanned() {
+        let text = "a();\n#[cfg(test)]\nmod t {\n    const C: &str = \"\n}\nint x;\";\n}\n\nb();\n";
+        assert_eq!(without_test_modules(text), "a();\n\nb();\n");
+    }
+
     /// The server's sources without their unit tests.
     fn sources() -> Vec<(String, String)> {
         fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
@@ -89,13 +118,7 @@ mod tests {
                     walk(&p, root, out);
                 } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
                     let text = std::fs::read_to_string(&p).unwrap();
-                    // Up to the first test module written in the file (a
-                    // `mod x_tests;` line elsewhere does not count).
-                    let end = text
-                        .match_indices("#[cfg(test)]\n")
-                        .find(|(at, m)| text[at + m.len()..].lines().next().is_some_and(|l| l.contains("mod ") && l.ends_with('{')))
-                        .map_or(text.len(), |(at, _)| at);
-                    out.push((name, text[..end].to_string()));
+                    out.push((name, without_test_modules(&text)));
                 }
             }
         }
@@ -206,7 +229,7 @@ mod tests {
             (r#"pgo.rs"#, r#""rustc""#, r#"finds llvm-profdata; the merged profile is hashed"#),
             (r#"pgo.rs"#, r#""bwrap""#, r#"merges profiles; the merged profile is hashed"#),
             (r#"swarog.rs"#, r#"tool"#, r#"unsquashfs: reads the plugin identity, which is in the key"#),
-            (r#"isaguard.rs"#, r#"program"#, r#"the proof child: this same executable"#),
+            (r#"isaguard.rs"#, r#"program"#, r#"the proof child: this same executable, through `prlimit` when the host has it"#),
             (r#"sandbox/mod.rs"#, r#"program"#, r#"the runner behind `run_ok`: its callers are listed"#),
             (r#"sandbox/mod.rs"#, r#""cp""#, r#"copies the input tree"#),
             (r#"sandbox/mod.rs"#, r#"&system_tool("cp")"#, r#"copies the input tree"#),

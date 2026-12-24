@@ -182,7 +182,7 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
 
-**Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `python3`, `mkfs.ext4`, `unsquashfs`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
+**Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
 
 **After an update of the server the cache starts from zero:** a program stored by another server build is never served to a new request, so the first build of each project is slower again. A restart of the same executable keeps the cache; a rebuild of the same source can give another executable and so another cache. Nothing is deleted: old entries and archives stay on disk, and their jobs' files can still be downloaded. Going back to exactly the old executable makes its entries match again.
 
