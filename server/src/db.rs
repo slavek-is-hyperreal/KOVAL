@@ -254,6 +254,13 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         conn.execute("ALTER TABLE jobs ADD COLUMN options_json TEXT;", [])?;
     }
 
+    // The rest of the request (`StoredRequest`), written last: NULL means the
+    // server cannot rebuild the job from its row (see `recovery`).
+    let has_request: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs') WHERE name = 'request_json'", [], |r| r.get(0))?;
+    if has_request == 0 {
+        conn.execute("ALTER TABLE jobs ADD COLUMN request_json TEXT;", [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -624,6 +631,25 @@ pub fn get_job_cmake_args(conn: &Connection, id: &str) -> Result<Option<Vec<Stri
         .optional()?
         .flatten();
     Ok(json.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).filter(|v| !v.is_empty()))
+}
+
+/// What a request names besides the columns, `cmake_args_json` and
+/// `options_json`.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRequest {
+    pub binary: Option<String>,
+    pub package: Option<String>,
+    pub target: Option<String>,
+}
+
+/// Stores [`StoredRequest`]. Call it after everything else about the request is
+/// stored: it says that the row is complete.
+pub fn set_job_request(conn: &Connection, job: &crate::queue::Job) -> Result<(), rusqlite::Error> {
+    let request = StoredRequest { binary: job.binary.clone(), package: job.package.clone(), target: job.target.clone() };
+    let json = serde_json::to_string(&request).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    conn.execute("UPDATE jobs SET request_json = ?2 WHERE id = ?1", params![job.id, json])?;
+    Ok(())
 }
 
 /// Stores the build options of a job (call after `insert_job`).

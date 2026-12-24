@@ -176,7 +176,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **403 Forbidden**: Keycloak token without the `koval-build` role (`KV-A0003`).
 - **422 Unprocessable Entity**: The body is not valid JSON for this schema.
 - **429 Too Many Requests**: Rate limit exceeded.
-- **503 Service Unavailable**: Bounded memory queue is full (`KOVAL_QUEUE_CAPACITY`, default 10); the job is recorded as failed.
+- **503 Service Unavailable**: Bounded memory queue is full (`KOVAL_QUEUE_CAPACITY`, default 10); the job is recorded as failed. Jobs brought back after a restart do not count.
 
 #### Example Command
 ```bash
@@ -280,7 +280,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **queued_at** (String): ISO 8601 timestamp representing job creation time.
   - **started_at** (String or Null): ISO 8601 timestamp representing when compilation began.
   - **finished_at** (String or Null): ISO 8601 timestamp representing job completion time.
-  - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details.
+  - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details. It starts with `KV-I0001:` when the server, not the project, is the reason: the server restarted while the build was running, or could not bring a waiting job back. Start such a job again (for a PGO optimization: upload the profiles again). Waiting jobs otherwise survive a restart ([architecture.md](architecture.md#what-a-restart-does)).
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
@@ -434,7 +434,8 @@ their job logs when it starts.
 
 A job whose VM did not finish (timeout, cancel) has no log from the output
 disk; its log is then what the live view saw (see 3d), with a last line
-saying so.
+saying so. A job that a restart of the server ended may have no stored log
+(**404**), or only the log of its first build.
 
 ---
 
@@ -537,6 +538,8 @@ data: {"status":"done"}
   client that stays connected always ends with the complete log. A client
   that reconnects with `Last-Event-ID` only after the job ended gets no
   `reset`; if a live line said that output was skipped, start from line 1.
+- **Restart of the server**: the connection breaks. After a reconnect a job
+  that was running is `failed`; a waiting one is followed as before.
 - **Access** is checked again every 15 s: revoking the token closes the
   stream without `end`. The expiry time of a Keycloak access token is
   checked only when the stream opens.
@@ -616,7 +619,7 @@ curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/ca
 
 ### 4. Webhook Management
 
-Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets.
+Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost.
 
 #### A. Register a Webhook URL
 `POST /webhooks`

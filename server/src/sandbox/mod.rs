@@ -108,7 +108,7 @@ impl Config {
             kernel: get("KOVAL_FC_KERNEL").map(PathBuf::from).unwrap_or_default(),
             rootfs: get("KOVAL_FC_ROOTFS").map(PathBuf::from).unwrap_or_default(),
             rootfs_c: get("KOVAL_FC_ROOTFS_C").map(PathBuf::from),
-            jobs_dir: get("KOVAL_FC_JOBS_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/srv/koval/jobs")),
+            jobs_dir: jobs_dir(get("KOVAL_FC_JOBS_DIR")),
             helper: get("KOVAL_JAIL_HELPER")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/usr/local/libexec/koval/koval-jail")),
@@ -147,6 +147,11 @@ impl Config {
         }
         Ok(c)
     }
+}
+
+/// Where the job directories of the VMs are (`KOVAL_FC_JOBS_DIR`).
+pub fn jobs_dir(value: Option<String>) -> PathBuf {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/srv/koval/jobs"))
 }
 
 /// SHA-256 of a file, cached per (path, size, mtime), so large files are read once.

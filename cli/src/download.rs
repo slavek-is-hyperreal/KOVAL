@@ -195,7 +195,7 @@ fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError
         "done" => Ok(view.artifact_sha256),
         "failed" => {
             let why = view.status.error_msg.unwrap_or_else(|| "build failed".to_string());
-            Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed, there is nothing to download: {why}", job, why)))
+            Err(KovalError::new(ErrorCode::of_failed_job(&why), text!("job {job} failed, there is nothing to download: {why}", job, why)))
         }
         "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled, there is nothing to download", job))),
         other => Err(KovalError::new(ErrorCode::NotFinished, text!("job {job} is still '{other}'", job, other))

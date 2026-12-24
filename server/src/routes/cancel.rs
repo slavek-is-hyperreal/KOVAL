@@ -58,8 +58,9 @@ pub async fn cancel_handler(State(state): State<AppState>, headers: HeaderMap, P
                     CancelOutcome::Requested => answer(StatusCode::ACCEPTED, &job_id, "cancelling"),
                     CancelOutcome::TooLate => finished(&job_id, "finishing"),
                 },
-                // No worker runs it (the server restarted while it was
-                // building): nothing to stop, only the record to close.
+                // No worker runs it (the start of the server closes such
+                // records, see `recovery`): nothing to stop, only the record
+                // to close.
                 None => match db::finish_job(&conn, &job_id, "cancelled", &now, Some(crate::worker::CANCELLED_MSG)) {
                     Ok(true) => {
                         webhook = db::job_owner_and_project(&conn, &job_id).ok().flatten();

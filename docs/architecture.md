@@ -152,7 +152,7 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 An embedded SQLite database (`KOVAL_DB`):
 
 1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
-2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, error text, artifact path.
+2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), error text, artifact path.
 3. **pgo_profiles**: uploaded `.profraw` files, merged `.profdata`, and the parent instrumented job.
 4. **artifacts**: checksums, sizes and paths of packages.
 5. **rate_limit**: per-principal request timestamps.
@@ -161,6 +161,31 @@ An embedded SQLite database (`KOVAL_DB`):
 8. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
+
+---
+
+## What a Restart Does
+
+The queue, the running builds, cancel requests and live logs are in the memory of one process. At start the server
+settles what the database still shows as unfinished (`server/src/recovery.rs`), before it accepts requests:
+
+| Job at start | What happens |
+|---|---|
+| `queued` | goes back into the queue, oldest first; these jobs do not count against `KOVAL_QUEUE_CAPACITY` |
+| `queued`, but the row does not hold the whole request (recorded by an older server, or half written) | `failed`, `KV-I0001`: it is never built as something else |
+| `queued`, and the account is blocked or expired | `failed`, not started |
+| `building` | `failed`, `KV-I0001`: the project is not at fault, start the job again |
+| `done`, `failed`, `cancelled` | unchanged |
+
+A webhook for a job ended this way is sent at most once: delivery is not stored, so a server that stops during it
+does not send again. A stop by systemd changes no row; the next start does.
+
+The work directories of finished jobs of this database are removed (build and metadata directories in the temporary
+directory, job directories in `KOVAL_FC_JOBS_DIR`). Links are not followed and other directories stay. Checkouts of
+`POST /plan` left by a crash are not removed.
+
+One database has one server: the server holds a lock on `<KOVAL_DB>.lock`, and a second one on the same database ends
+at start without touching any job.
 
 ---
 
