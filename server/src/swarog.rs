@@ -693,6 +693,12 @@ pub struct Violation {
     pub guard: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// For the Rust hint (`swarog_hint`).
+    #[serde(skip)]
+    pub origin: crate::swarog_hint::Origin,
+    /// Instructions this entry stands for (the guard analysis lists groups).
+    #[serde(skip)]
+    pub count: u64,
 }
 
 /// Result of scanning one file.
@@ -841,7 +847,8 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
                 let idx = names.partition_point(|(a, _)| *a <= ip);
                 (idx > 0).then(|| names[idx - 1].1.to_string())
             });
-            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
+            let origin = crate::swarog_hint::origin(function.as_deref());
+            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None, origin, count: 1 });
         }
     });
     if let Some(t) = stray {
@@ -1291,6 +1298,10 @@ pub struct Metadata {
     pub guarded: Vec<crate::isaguard::GuardedFile>,
     /// Instructions not proven guarded, per file (before exceptions).
     pub unproven: Vec<crate::isaguard::UnprovenFile>,
+    /// Rust, scan only: whether SWARog can help with what is left, and how to
+    /// switch it on (`swarog_hint`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<crate::swarog_hint::Hint>,
     /// Static libraries that are not in the result (`leftout`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<crate::leftout::LeftOut>,
@@ -1946,7 +1957,7 @@ mod tests {
             r.outside += 1;
             *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
             if r.violations.len() < SCAN_LIST_MAX {
-                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None });
+                r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None, origin: Default::default(), count: 1 });
             }
         }
         r.outside += 1;

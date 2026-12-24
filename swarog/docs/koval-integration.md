@@ -420,7 +420,7 @@ SWARog. What that means:
 The pass does not recognise a CPUID check; the scan does, when it can prove it
 (`swarog doctor` guard level 2, `docs/swarog-doctor.md`, section "The server's
 host scan"). A Rust project without a `[swarog]` table is still only warned
-(`"scan"`, owner decision 2026-12-19); the rest of this section applies to
+(`"scan"`, owner decision 2026-12-19), and the warning says whether SWARog can help and how to switch it on (`build_metadata.swarog.hint`, owner decision 2026-12-24); the rest of this section applies to
 projects that choose `"auto"` or `true`.
 
 
