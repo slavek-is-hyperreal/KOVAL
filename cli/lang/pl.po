@@ -257,8 +257,8 @@ msgid "If you expect this server not to sign, accept it without a check: koval j
 msgstr "Jeśli ten serwer ma nie podpisywać, przyjmij plik bez sprawdzenia: koval job download {job} --allow-unsigned"
 
 #: cli/src/download.rs
-msgid "{message_text}; the file was removed"
-msgstr "{message_text}; plik usunięto"
+msgid "{message_text}; the downloaded data was removed, nothing was written to that path"
+msgstr "{message_text}; pobrane dane usunięto, pod tą ścieżką nic nie zapisano"
 
 #: cli/src/download.rs
 msgid "{message_text} (the checked archive is kept: {target})"

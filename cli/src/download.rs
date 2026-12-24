@@ -58,6 +58,9 @@ impl Signature {
     }
 }
 
+/// What `verify_command` ends with when no key is pinned.
+const FETCH_KEYS: &str = " --fetch-keys";
+
 impl Downloaded {
     pub fn human(&self, p: Painter) -> String {
         let check = if self.checked { word!("matches the server's") } else { word!("not checked: the server stated none") };
@@ -65,7 +68,8 @@ impl Downloaded {
         if let Some(dir) = &self.extracted {
             out += &tr!("  Unpacked into {dir}\n", dir = one_line(dir));
         }
-        let command = self.verify_command.as_deref().map(one_line).unwrap_or_default();
+        // People are not offered the server's own keys as a check.
+        let command = self.verify_command.as_deref().map(|c| one_line(c.strip_suffix(FETCH_KEYS).unwrap_or(c))).unwrap_or_default();
         out += &match (self.signature.state, self.signature.reason) {
             ("verified", _) => {
                 let keys = one_line(self.signature.keys.as_deref().unwrap_or_default());
@@ -300,7 +304,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         let from = PathBuf::from(format!("server:/build/{job}/provenance"));
         let source = verify::KeySource::Pinned(pin_path.display().to_string());
         verify::verify_artifact_as(part, &target, &from, bundle, keys, source).map(drop).map_err(|e| {
-            let m = text!("{message_text}; the file was removed", message_text = e.message_text());
+            let m = text!("{message_text}; the downloaded data was removed, nothing was written to that path", message_text = e.message_text());
             e.with_message(m)
         })
     };
@@ -347,7 +351,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         programs: extracted.as_ref().map(|d| programs(Path::new(d))).unwrap_or_default(),
         here,
         extracted,
-        verify_command: bundle.is_some().then(|| format!("koval verify {} --job {job}", shell_word(&target.to_string_lossy()))),
+        verify_command: bundle.is_some().then(|| format!("koval verify {} --job {job}{}", shell_word(&target.to_string_lossy()), if keys.is_some() { "" } else { FETCH_KEYS })),
         signature,
         pin: (format!("{}/keys", server.trim_end_matches('/')), pin_path.display().to_string()),
     }))

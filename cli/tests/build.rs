@@ -717,6 +717,24 @@ fn build_output_with_a_wrong_signature_fails_without_a_download() {
     assert!(!docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("job download"), "{}", text(&o));
 }
 
+#[test]
+fn build_output_of_an_unsigned_job_with_pinned_keys_names_the_way_out() {
+    let d = temp("sig-build-unsigned");
+    let config = pinned(&d);
+    let (srv, _) = server(vec![
+        ("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#)),
+        ("GET /build/j1/log/stream", log_stream("done")),
+        ("GET /build/j1/status", ok(DONE)),
+        ("GET /build/j1/binary", binary(&program())),
+    ]);
+    let out = d.join("out");
+    let p = profile(&d);
+    let o = with_config(&config, &srv, &["build", "https://example.invalid/p", "--profile", &p, "--output", out.to_str().unwrap(), "--json"]);
+    assert_eq!(failure(&o), (Some(20), "KV-V0002".to_string()), "{}", text(&o));
+    assert!(files(&out).is_empty(), "{:?}", files(&out));
+    assert!(docs(&o).pop().unwrap()["hint"].as_str().unwrap().contains("--allow-unsigned"), "{}", text(&o));
+}
+
 /// With pinned keys a missing or unreadable bundle cannot pass for a check.
 #[test]
 fn pinned_keys_refuse_an_unsigned_job_unless_allowed() {
@@ -771,7 +789,11 @@ fn without_pinned_keys_the_signature_is_not_verified() {
         let doc = docs(&o).pop().unwrap();
         assert_eq!((doc["signature"]["state"].as_str(), doc["signature"]["reason"].as_str()), (Some(state), reason), "{doc}");
         assert!(doc["signature"]["keys"].is_null());
-        assert!(!doc["verify_command"].to_string().contains("--fetch-keys"), "{doc}");
+        // The field keeps its meaning; people are not shown that form.
+        match reason {
+            Some("no_pinned_keys") => assert!(doc["verify_command"].as_str().unwrap().ends_with(" --fetch-keys"), "{doc}"),
+            _ => assert!(doc["verify_command"].is_null(), "{doc}"),
+        }
         let o = koval(&srv, &[&args[..], &["--force"]].concat());
         let shown = text(&o);
         assert!(shown.contains(words), "missing {words:?} in {shown}");

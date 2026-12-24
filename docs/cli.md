@@ -187,7 +187,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
   Check again with: koval verify out/00000000-0000-0000-0000-000000000000.tar.gz --job 00000000-0000-0000-0000-000000000000
 ```
 
-"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null).
+"Ready, run it" is printed only for a `verified` build for this machine; otherwise the line says `Program:`. The SHA-256 comparison only detects transfer errors. With `--json`: `"type": "downloaded"` with `job`, `file`, `bytes`, `sha256`, `checked` (the SHA-256 only), `extracted`, `programs` (paths of the unpacked programs), `verify_command` (when there is a bundle; it ends with `--fetch-keys` when no key is pinned, and such a check says `fetched`, not `pinned`) and `signature`: `state` (`verified`, `not_verified`, `not_signed`), `reason` (`no_pinned_keys`, `bundle_unavailable` or null), `keys` (the pinned file that was used, or null).
 
 | Situation | Code | Exit |
 |---|---|---|
