@@ -3688,6 +3688,17 @@ fn main() {
         bytes
     }
 
+    /// A shared library, built by the host's compiler.
+    fn shared_library() -> Vec<u8> {
+        let d = crate::isaguard::fixtures::dir("quiet_so");
+        std::fs::write(d.join("a.c"), "int one(void) { return 1; }\n").unwrap();
+        let st = std::process::Command::new("cc").args(["-O2", "-shared", "-fPIC", "-o", "liba.so", "a.c"]).current_dir(&d).status().unwrap();
+        assert!(st.success());
+        let bytes = std::fs::read(d.join("liba.so")).unwrap();
+        std::fs::remove_dir_all(&d).ok();
+        bytes
+    }
+
     /// The header of an AArch64 program.
     fn arm_elf() -> Vec<u8> {
         let mut b = b"\x7fELF\x02\x01\x01".to_vec();
@@ -3751,11 +3762,12 @@ fn main() {
                 file("lib/cmake/a/aConfig.cmake", b"set(a_FOUND TRUE)\n", 0o644),
                 // A library itself is read, so it is not in the list.
                 file("lib/liba.a", &static_library(), 0o644),
+                file("lib/liba.so", &shared_library(), 0o755),
                 file("share/man/man1/a.1.gz", b"\x1f\x8b\x08\x00", 0o644),
             ],
         );
         assert_eq!(doc["swarog"]["unread"]["total"], 6, "{doc}");
-        assert_eq!(doc["swarog"]["scan"].as_array().unwrap().len(), 2, "{doc}");
+        assert_eq!(doc["swarog"]["scan"].as_array().unwrap().len(), 3, "{doc}");
         assert_eq!(doc["swarog"]["unread"]["notable"], 0, "{doc}");
         assert!(doc.get("isa_scan").is_none(), "{doc}");
         assert_eq!(doc["swarog"]["decision"], CLEAN_DECISION);
