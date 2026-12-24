@@ -10,6 +10,16 @@ concurrency:
   group: swarog-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  nightly-groups:
+    # every test group is run by swarog-sde at night, or is named as an exception with its reason
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/test-check-nightly-groups.py
+      - run: python3 -I scripts/check-nightly-groups.py
   plugin:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

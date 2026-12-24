@@ -48,9 +48,9 @@ jobs:
           - part: intext
             groups: intext badactor
           - part: integer
-            groups: wide512 sse4 equiv bmi
+            groups: mem512 wide512 sse4 equiv bmi
           - part: rest
-            groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime
+            groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime bf16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +102,7 @@ jobs:
           [ -f ~/sde.tar.xz ] || curl -fsSL --retry 3 -o ~/sde.tar.xz "$SDE_URL"
           echo "$SDE_SHA256  $HOME/sde.tar.xz" | sha256sum -c -
           tar -xJf ~/sde.tar.xz -C "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/$SDE_NAME/sde64" # without it every comparison is skipped
           echo "SDE=$RUNNER_TEMP/$SDE_NAME/sde64" >> "$GITHUB_ENV"
           # SDE attaches to the program it starts
           sudo sysctl -w kernel.yama.ptrace_scope=0
@@ -116,6 +117,7 @@ jobs:
           TEST_GROUPS: ${{ matrix.groups }}
         run: |
           export PLUGIN=$PWD/swarog/build/SWARogLower-llvm$LLVM_MAJOR.so LLVM_BIN=${LLVM_DIR%/lib/cmake/llvm}/bin
+          [ -n "$TEST_GROUPS" ] || { echo "no test groups for this part"; exit 1; }
           mkdir -p "$RUNNER_TEMP/t"; export T=$RUNNER_TEMP/t
           # shellcheck disable=SC2016
           printf '%s\n' $TEST_GROUPS | xargs -P "$(nproc)" -I{} bash -c '
@@ -123,4 +125,5 @@ jobs:
             echo "{} rc=$rc $(grep ^checks: "$T/{}.out")"; [ $rc = 0 ]' || failed=1
           echo "== skipped, and why"; grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
           echo "== failed"; grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+          if grep -qE 'SKIP \((SDE unset|no 32-bit C library)' "$T"/*.out; then echo "tests were skipped for want of SDE or 32-bit libraries"; failed=1; fi
           [ -z "${failed:-}" ]
