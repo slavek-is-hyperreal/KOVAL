@@ -6,7 +6,44 @@
 <description>Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.</description>
 <language>pl</language>
 <atom:link rel="self" type="application/rss+xml" href="https://koval.slavekm.pl/pl/blog/rss.xml"/>
-<lastBuildDate>Tue, 22 Dec 2026 22:40:00 GMT</lastBuildDate>
+<lastBuildDate>Wed, 23 Dec 2026 14:55:00 GMT</lastBuildDate>
+<item>
+<title>Mamo, chcę komputer do LLM-ów</title>
+<link>https://koval.slavekm.pl/pl/blog/2026-12-23-llm-computer-at-home/</link>
+<guid isPermaLink="false">tag:koval.slavekm.pl,2026-12-23:pl/2026-12-23-llm-computer-at-home</guid>
+<pubDate>Wed, 23 Dec 2026 14:55:00 GMT</pubDate>
+<dc:creator>Sławek Majcher</dc:creator>
+<category>swarog</category>
+<category>bitnet</category>
+<category>eee-pc</category>
+<description>Laptop mojej mamy ze strychu, procesor 900 MHz bez SSE3 i model językowy. Jedno słowo co kilka sekund, za to tekst dokładnie taki jak na szybszym komputerze.</description>
+<content:encoded>&lt;p&gt;– Mamo, chcę komputer do LLM-ów!&lt;/p&gt;
+&lt;p&gt;– Mamy komputer do LLM-ów w domu.&lt;/p&gt;
+&lt;p&gt;Komputer do LLM-ów w domu:&lt;/p&gt;
+&lt;p&gt;&lt;img src=&quot;https://koval.slavekm.pl/img/blog/eee-pc-bitnet.jpg&quot; alt=&quot;Netbook Eee PC z włączonym programem. Na ekranie: procesor Celeron M 900 MHz, 989 MB pamięci, zdanie „Once upon a time, a small computer” dopisane przez model i pomiar: 20 tokenów, 7,5 s na token, 2 minuty 51 sekund.&quot; loading=&quot;lazy&quot;&gt;&lt;/p&gt;
+&lt;p&gt;Ten komputer to Eee PC. Kupiła go moja mama jako lekki laptop, żeby móc pracować na nim w szkole. Był jednak słaby nawet jak na rok produkcji i tak naprawdę w miarę działał na nim tylko XP. Gdy strony WWW zaczęły się zacinać, trafił na półkę, a potem do pudła na strychu.&lt;/p&gt;
+&lt;p&gt;Bateria umarła (cud, że Li-Ion nie poszedł tropem &lt;a href=&quot;https://www.youtube.com/watch?v=lLJtqwNZO84&quot;&gt;starej reklamy Apple&lt;/a&gt;: burn, baby, burn, disco inferno), ale była WYMIENIALNA (wink, wink do obecnych producentów), więc komputer działa. Chciałem go do czegoś wykorzystać, choćby jako zwykły odtwarzacz Spotify. Zderzyłem się ze ścianą: brak wsparcia, a do tego Chrome, który potrzebuje instrukcji, których wcale potrzebować nie musi.&lt;/p&gt;
+&lt;p&gt;Wtedy się wkurzyłem. Postanowiłem pokazać, że nawet LLM-a na tym odpalę.&lt;/p&gt;
+&lt;p&gt;Uczciwie: laptop ma procesor Celeron M 900 MHz i 1 GB pamięci, a zna tylko SSE i SSE2. Program na ekranie to bitnet.cpp Microsoftu. Jego szybki kod jest napisany pod AVX2, którego ten procesor nie ma.&lt;/p&gt;
+&lt;p&gt;Ja napisałem początek zdania: „Once upon a time, a small computer”. Model dopisał: „was given a new purpose”. Mały komputer dostał nowe zadanie.&lt;/p&gt;
+&lt;h2&gt;Jak to działa&lt;/h2&gt;
+&lt;p&gt;Ten sam szybki kod zbudowany bez SWARoga kończy się tu od razu błędem nieznanej instrukcji. &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;SWARog&lt;/a&gt; działa w trakcie kompilacji: każdą instrukcję, której procesor nie zna, zamienia na ciąg takich, które zna. Źródła programu zostały bez zmian. Zamiany trafiły w 1794 miejsca w kodzie.&lt;/p&gt;
+&lt;p&gt;Najważniejsze jest to, że wynik się nie zmienia. W dwóch próbach po 64 tokeny netbook napisał co do bajtu to samo co komputer z procesorem Core i5.&lt;/p&gt;
+&lt;h2&gt;Jak szybko&lt;/h2&gt;
+&lt;p&gt;Wolno. Token to słowo albo jego kawałek.&lt;/p&gt;
+&lt;div class=&quot;table-scroll&quot; tabindex=&quot;0&quot;&gt;&lt;table&gt;
+&lt;tr&gt;&lt;th&gt;Model&lt;/th&gt;&lt;th&gt;Rozmiar pliku&lt;/th&gt;&lt;th&gt;Czas na token&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Falcon-E 1B&lt;/td&gt;&lt;td&gt;666 MB&lt;/td&gt;&lt;td&gt;ok. 7,5 s&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Falcon-E 1B, tryb szybszy&lt;/td&gt;&lt;td&gt;666 MB&lt;/td&gt;&lt;td&gt;ok. 5,2 s&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;BitNet 2B&lt;/td&gt;&lt;td&gt;1188 MB&lt;/td&gt;&lt;td&gt;ok. 35 s&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;p&gt;Tryb szybszy zaokrągla w obliczeniach dwa razy zamiast raz, więc przy niektórych pytaniach tekst wychodzi inny. Ostatni model jest większy niż cała pamięć tego komputera, więc jego części są ciągle doczytywane z dysku. Też działa, ale sprawdzone było tylko 6 tokenów. To pojedyncze pomiary, a nie średnie z wielu prób.&lt;/p&gt;
+&lt;p&gt;To, co widać na zdjęciu, czyli 20 tokenów, zajęło 2 minuty i 51 sekund. Do rozmowy się to nie nadaje.&lt;/p&gt;
+&lt;h2&gt;Co z tego wynika&lt;/h2&gt;
+&lt;p&gt;Poza satysfakcją to także dobry sprawdzian. Jeśli kod pisany pod nowe procesory daje ten sam wynik na sprzęcie bez SSE3, to zamienniki naprawdę liczą to, co powinny. Każdy z nich jest porównywany z prawdziwą instrukcją, ale cały działający program sprawdza jeszcze, czy wszystkie razem do siebie pasują.&lt;/p&gt;
+&lt;p&gt;Czego to nie dowodzi: że dla każdego pytania tekst będzie identyczny. Na netbooku sprawdzone były dwa.&lt;/p&gt;
+&lt;p&gt;Ta wersja została zbudowana ręcznie, jeszcze nie przez serwer KOVAL. Stan reszty prac jest na &lt;a href=&quot;https://koval.slavekm.pl/pl/roadmap/&quot;&gt;roadmapie&lt;/a&gt;.&lt;/p&gt;</content:encoded>
+</item>
 <item>
 <title>Co już działa, co jest w toku i co dalej</title>
 <link>https://koval.slavekm.pl/pl/blog/2026-12-22-what-works-and-what-is-next/</link>

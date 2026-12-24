@@ -57,6 +57,17 @@ test('broken internal link fails, a good one passes', () => {
   build(both({}, '[x](/blog/2026-12-22-a/) [y](/pl/blog/)'));
 });
 
+test('an image is a described file of this site, absolute in the feeds', () => {
+  const site = both({}, 'Text.\n\n![A "small" <computer>](/img/a.jpg)');
+  assert.throws(() => build(site), /broken internal link/);
+  fs.mkdirSync(path.join(site, 'img'));
+  fs.writeFileSync(path.join(site, 'img', 'a.jpg'), 'x');
+  const out = build(site);
+  assert.match(out.get('blog/2026-12-22-a/index.html'), /<img src="\/img\/a\.jpg" alt="A &quot;small&quot; &lt;computer&gt;" loading="lazy">/);
+  assert.ok(out.get('blog/feed.xml').includes('src=&quot;https://koval.slavekm.pl/img/a.jpg'));
+  for (const bad of ['![](/img/a.jpg)', '![x](https://example.com/a.jpg)', '![x](/img/../a.jpg)', 'text ![x](/img/a.jpg)']) assert.throws(() => mdToHtml(bad, 'f'), /image/, bad);
+});
+
 test('--check sees edited and stale output', () => {
   const site = both();
   assert.deepEqual(run(site), []);
