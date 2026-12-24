@@ -96,6 +96,13 @@ Paths are filled in at install time:
 - `KOVAL_FETCH_SYSROOT`: a pinned Rust toolchain readable by `koval`;
   needed when `server.env` is first created.
 
+The template cannot know the names of your image files: the build scripts put
+the SWARog commit into them. After the first install set `KOVAL_FC_KERNEL`,
+`KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to your
+files (remove `KOVAL_FC_ROOTFS_C` when you have no C/C++ image: while a name
+points to no file, every job fails with "sandbox not configured") and restart
+`koval.service`. The wizard does this itself.
+
 - The service runs as `koval`. Its data lives in
   `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in
   `/etc/koval/server.env` (`root:koval 0640`). That file is not
@@ -116,6 +123,8 @@ Paths are filled in at install time:
 ## Undo
 
 ```bash
+sudo systemctl disable --now koval.service      # if it was installed
+sudo rm /etc/systemd/system/koval.service /etc/koval/server.env
 sudo systemctl disable --now koval-cgroup.service
 sudo rm /etc/systemd/system/koval-cgroup.service /etc/sudoers.d/koval-jail /etc/koval/jail.conf
 sudo rm -r /usr/local/libexec/koval /usr/local/lib/koval

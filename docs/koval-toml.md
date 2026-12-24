@@ -40,8 +40,8 @@ All specified criteria in a single rule must be met for the rule to apply (logic
 | `min_gpu_vram_gb` | Float | Minimum dedicated VRAM capacity of at least one target GPU in Gigabytes. |
 | `min_gpu_shared_memory_kb` | Integer | Minimum compute shared memory / LDS per workgroup in Kilobytes (e.g. `32`, `64`). |
 | `gpu_subgroup_size` | Integer | Required SIMD wave/subgroup width (e.g. `32` for Wave32, `64` for Wave64 on AMD GCN). |
-| `require_gpu_features` | Array of Strings | Required Vulkan hardware features (e.g. `["shader_int64", "buffer_int64_atomics", "shared_int64_atomics", "vulkan_memory_model", "timeline_semaphores", "buffer_device_address"]`). |
-| `require_gpu_driver` | String | Case-insensitive substring match for Vulkan driver name (e.g. `"radv"`, `"amdvlk"`, `"nvidia"`). |
+| `require_gpu_features` | Array of Strings | Required Vulkan hardware features (e.g. `["shader_int64", "buffer_int64_atomics", "shared_int64_atomics", "vulkan_memory_model", "timeline_semaphores", "buffer_device_address"]`), or `subgroup_<operation>` for a supported subgroup operation. An unknown name never matches. |
+| `require_gpu_driver` | String | Case-insensitive substring match in the Vulkan driver name or driver info (e.g. `"radv"`, `"amdvlk"`, `"nvidia"`). |
 | `min_cpu_base_freq_mhz` | Integer | Minimum base CPU frequency in MHz. |
 | `min_cpu_max_freq_mhz` | Integer | Minimum turbo/maximum CPU frequency in MHz. |
 | `min_numa_nodes` | Integer | Minimum number of detected NUMA nodes. |
@@ -82,7 +82,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_ADMIN_TOKEN`, `KOVAL_BCRYPT_COST`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_MAX_SUBMODULE_DEPTH`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, which it uses for link flags.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET` and `KOVAL_CC_FLAGS`, which it uses for C/C++ builds.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
@@ -477,7 +477,7 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `[swarog]` table, C/C++ projects get `"auto"` and Rust projects get `"scan"`:
   the build is returned as it is, and instructions above the target only produce
   a warning. Many crates keep fast versions behind `is_x86_feature_detected!`,
-  which are safe but look the same to the scan. A Rust project whose intrinsics
+  which are safe, but the scan cannot prove every such guard. A Rust project whose intrinsics
   are *not* behind such a check should set `enable = "auto"`.
 - `"scan"` never rebuilds and never fails a job; `allow` and `on_violation` do
   not apply to it.
@@ -488,7 +488,7 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `#![feature]` stays refused and incremental compilation is off.
 - A build that still does not fit fails with `KV-B0002` (`isa_violation`),
   naming the instructions and functions. Set `on_violation = "warn"` when the
-  out-of-target code only runs after a CPUID check.
+  out-of-target code only runs after a CPUID check that the server cannot prove.
 - SWARog cannot be applied when a C/C++ project sets `CC`/`CXX` itself, for PGO
   jobs under `"auto"` (use `enable = true`), or when the image has no plugin;
   `enable = true` then fails with `KV-B0003` (`swarog_failed`), as it does when

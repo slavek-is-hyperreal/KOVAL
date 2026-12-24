@@ -13,11 +13,11 @@ Owner's decision, 2026-12-21.
 A push to `test` runs every required workflow (`docs`, `rust`, `supply-chain`, `swarog`,
 `doctor-action`). When all of them succeeded for that commit, `promote` moves `main` to it:
 fast-forward only, never a merge commit or a force push. If `main` is not an ancestor of the commit,
-nothing moves and a person has to look. `kvm-probe` is informational and not required.
+nothing moves and a person has to look. `kvm-probe` (informational), `cacheparams` and `swarog-sde` are not required.
 
-The SWARog tests with Intel SDE and the Firecracker VM tests cannot run on GitHub's runners; they
-run on the build host before a commit is pushed to `test`, and their results are named in the commit
-or merge message.
+The Firecracker VM tests do not run on GitHub's runners. They and the SWARog tests with Intel SDE run
+on the build host before a commit is pushed to `test`, and their results are named in the commit or
+merge message. The SDE tests also run on GitHub every night (`swarog-sde`), after the fact.
 
 ## Versions
 

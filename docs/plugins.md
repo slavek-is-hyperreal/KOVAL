@@ -31,7 +31,7 @@ So Koval uses two layers:
 
 ## Phases and the sandbox
 
-Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is planned (see the roadmap) and not a configurable feature yet, and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, crates.io only, instead of in a VM. Phases 2 and 3 work as described.
+Every job runs in this order. Only phase 2 runs untrusted code. This is the target design; today the source allow-list of phase 0 is planned (see the roadmap) and not a configurable feature yet, and the Rust fetch phase runs `cargo vendor` in a `bwrap` sandbox on the host, crates.io only, instead of in a VM. Phase 2 works as described. In phase 3 the links of libraries are listed by the build and made by the host, and the SHA-256 is that of the packed archive.
 
 | Phase | Where | Network | Writes |
 |---|---|---|---|
@@ -192,8 +192,8 @@ This is the key for the out-of-process protocol. The in-process backends use the
 ## Toolchains inside the microVM
 
 **Today** each backend has its own guest root filesystem: the Rust image
-(Debian 13 with the pinned Rust toolchain, `KOVAL_FC_ROOTFS`) and the plain
-C/C++ image (`KOVAL_FC_ROOTFS_C`); the SHA-256 of the image that was booted is
+(Debian 13 with the pinned Rust toolchain, `KOVAL_FC_ROOTFS`) and the
+C/C++ image (`KOVAL_FC_ROOTFS_C`), both with the SWARog plugin; the SHA-256 of the image that was booted is
 part of the cache key. **Planned** for the plugin protocol: the guest root
 filesystem provides only the base system and C/C++ tools, and language
 toolchains come on a separate **read-only toolchain drive** for each plugin
@@ -212,7 +212,7 @@ version:
   the host.
 - **Build phase:** `cargo build --offline --locked`, with no network.
 
-## C/C++ backend (done, phase 1: x86_64, microVM only)
+## C/C++ backend (done: x86_64 and i686, microVM only)
 
 Implemented in `server/src/backend/c.rs`, `deploy/firecracker/guest-build-c.sh`
 and `server/src/sandbox/mod.rs`.
@@ -234,7 +234,7 @@ future image has it).
 
 **No network, no fetch phase.** Unlike Rust there is nothing to vendor
 automatically: the project must contain its dependencies (vendored sources; git
-submodules are fetched only when `koval.toml` asks, see [koval-toml.md](koval-toml.md#git-submodules-source)). `FetchContent`, `git clone` in a build
+submodules are fetched only when `koval.toml` or the request asks, see [koval-toml.md](koval-toml.md#git-submodules-source)). `FetchContent`, `git clone` in a build
 script and package downloads fail inside the VM.
 
 **Guest flow** (`guest-build-c.sh`; all inputs are NUL-separated files on

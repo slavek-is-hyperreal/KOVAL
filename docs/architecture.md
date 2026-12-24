@@ -53,7 +53,7 @@ follow the principle yet; P1 removes it.
 | Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
 | Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
 | API client | `core/` | schema, provenance | cli, panel |
-| Texts for people in many languages | `lang/` | | core, cli; every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
+| Texts for people in many languages | `lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
 | CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
 | Signatures and transparency log | `provenance/` | | server, core, cli |
@@ -120,7 +120,7 @@ The server never runs build scripts of a project on the host in the default mode
 The worker calls a `BuildBackend` trait (`server/src/backend/mod.rs`): `detect`, then `build`. The core keeps clone and checkout, configuration evaluation, PGO bookkeeping, packaging, hashing, the cache, artifacts and webhooks; a backend maps the computed flags onto its toolchain. Two backends exist:
 
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
-- **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64, no network at all. See `plugins.md`.
+- **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
 
 Backends are in-process today. An out-of-process plugin protocol (a `koval-plugin` binary inside the guest, with a manifest) is specified in `plugins.md` and is **(planned)**; the OxiScript plugin comes first.
 
@@ -166,13 +166,13 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test, the SWARog Ext link rules and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
 
 ---
 
 ## Webhooks
 
-After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-signed `POST` (signature over `timestamp.body`, `X-Koval-Timestamp`) to the principal's webhooks. Destinations must be `https`, are checked against loopback, private and metadata ranges after DNS resolution, the connection is pinned to the checked address, and redirects are not followed.
+After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-signed `POST` (signature over `timestamp.body`, `X-Koval-Timestamp`) to the principal's webhooks. Unless the server allows otherwise for development (`KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE`), destinations must be `https`, are checked against loopback, private and metadata ranges after DNS resolution, the connection is pinned to the checked address, and redirects are not followed.
 
 ---
 
@@ -182,12 +182,12 @@ After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-si
 
 - The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`deploy/images/build-c-image.sh`), and wrapper compilers that load it.
 - After every x86 C/C++ build the worker disassembles the returned binaries **on the host** (iced-x86) and compares them with the profile.
-- Under `[swarog] enable = "auto"` (the default), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
+- Under `[swarog] enable = "auto"` (the default for C/C++), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
 - Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
 
-Rust builds go through the same policy and scan; there a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`swarog/rustc-wrapper`, built by `deploy/images/build-rust-image.sh`).
+Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`swarog/rustc-wrapper`, built by `deploy/images/build-rust-image.sh`).
 
 ### Submodules
 

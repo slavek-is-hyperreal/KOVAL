@@ -147,7 +147,8 @@ sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-dir
 
 # 3. Install and start the service (loopback only, user `koval`).
 #    The guest kernel and root filesystems must already be in
-#    /usr/local/lib/koval/images (or KOVAL_IMAGES_DIR); see the deployment guide.
+#    /usr/local/lib/koval/images (or KOVAL_IMAGES_DIR), and their names in
+#    /etc/koval/server.env must be right; see the deployment guide.
 sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
      deploy/systemd/install-service.sh target/release/server
 ```
