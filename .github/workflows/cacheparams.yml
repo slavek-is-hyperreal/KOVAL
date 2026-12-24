@@ -10,6 +10,9 @@ permissions:
 concurrency:
   group: cacheparams-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # The fixed version of rust.yml; raise both together.
+  RUSTUP_TOOLCHAIN: "1.101.0"
 jobs:
   conformance:
     runs-on: ubuntu-24.04
@@ -18,6 +21,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: CPC-1 matrix (gcc, clang, C, C++17, Rust) and plain example builds
         run: cacheparams/test.sh

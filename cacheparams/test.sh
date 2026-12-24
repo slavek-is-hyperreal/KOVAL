@@ -44,7 +44,7 @@ run_cc() {
     log="$work/log"; rm -f "$work/p"
     # shellcheck disable=SC2046
     $cc $std -Wall -Wextra -I"$here/c" $(dflags "$inputs") "$here/tests/$src" -o "$work/p" 2>"$log"
-    if [ -x "$work/p" ]; then got=$("$work/p"); else got=ERR; fi
+    if [ -x "$work/p" ]; then got=$("$work/p") || got="ERR: exit status $?"; else got=ERR; fi
     check "$cc $std $name" "$want" "$got"
     case $name in
       "VERSION=2"*) total=$((total+1)); if grep -q 'newer convention' "$log"; then echo "ok   $cc $std VERSION=2 warns"; else echo "FAIL $cc $std VERSION=2 gave no warning"; fail=$((fail+1)); fi ;;
@@ -72,14 +72,18 @@ if [ "${SKIP_RUST:-0}" != 1 ]; then
   done
   check "rust rebuild after env change (full again)" "$FULL" "$(rust_run "$FULL_IN" | tail -n1)"
   check "rust rebuild after env change (default again)" "$DEF" "$(rust_run "" | tail -n1)"
-  (cd "$rdir" && cargo test -q 2>&1 | tail -n3)
-  (cd "$rdir" && env "${P}L1D_BYTES=65536" cargo test -q 2>&1 | grep -q 'test result: ok') && check "rust unit tests with L1D set" ok ok || check "rust unit tests with L1D set" ok FAIL
+  unit() { # label inputs; the exit status of cargo decides, not a line of its output
+    if (cd "$rdir" && env $(envs "$2") cargo test -q >"$work/unit.log" 2>&1); then check "$1" ok ok
+    else tail -n30 "$work/unit.log"; check "$1" ok FAIL; fi
+  }
+  unit "rust unit tests" ""
+  unit "rust unit tests with L1D set" L1D_BYTES=65536
 fi
 
 # Plain builds of the examples: no values, no special options.
 ex="$work/ex"; cp -r "$here/examples" "$here/c" "$work/" 2>/dev/null; mkdir -p "$work/cm"
-( cd "$work/examples" && sed -i 's|\.\./c|../c|' Makefile && make -s >/dev/null 2>&1 && ./hello_c ) | grep -q "^$DEF" && check "example make" ok ok || check "example make" ok FAIL
-( cd "$work/cm" && cmake -S ../examples -B . >/dev/null 2>&1 && cmake --build . >/dev/null 2>&1 && ./hello_cpp ) | grep -q "^$DEF" && check "example cmake" ok ok || check "example cmake" ok FAIL
+out=$( cd "$work/examples" && sed -i 's|\.\./c|../c|' Makefile && make -s >/dev/null 2>&1 && ./hello_c ) && grep -q "^$DEF" <<<"$out" && check "example make" ok ok || check "example make" ok FAIL
+out=$( cd "$work/cm" && cmake -S ../examples -B . >/dev/null 2>&1 && cmake --build . >/dev/null 2>&1 && ./hello_cpp ) && grep -q "^$DEF" <<<"$out" && check "example cmake" ok ok || check "example cmake" ok FAIL
 if [ "${SKIP_RUST:-0}" != 1 ]; then
   (cd "$rdir" && cargo build -q --examples 2>/dev/null) && check "example cargo" ok ok || check "example cargo" ok FAIL
 fi
