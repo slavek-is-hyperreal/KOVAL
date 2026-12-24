@@ -222,7 +222,7 @@ at run time are not scanned. Only files the job returns are scanned.
   - When SWARog was applied, the same document is also packed into the artifact as
     `koval-swarog.json`. A build output file with that name is refused.
   - A cache hit carries the metadata of the original job.
-- **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4; it is 5 now): the policy,
+- **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4): the policy,
   the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
   (version, commit, LLVM, sha256). The image digest was already in the key.
 

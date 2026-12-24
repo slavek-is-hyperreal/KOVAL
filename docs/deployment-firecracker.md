@@ -122,6 +122,16 @@ installer warns about such a line and does not change it.
   helper creates per-job cgroups in the service's mount namespace, and VMs
   need `/dev/kvm`.
 
+### Updating the server
+
+Install the new build with `install-service.sh` as above. Programs stored by
+the old server are not served again: the cache key names the running
+executable (and the jail helper and the vendoring `cargo`), so the first build
+of each project after an update is slower, and `koval plan` answers `miss`
+until then. A restart without an update keeps the cache. The old archives stay
+in `<data dir>/artifacts` and take the same space as before; see
+[architecture.md](architecture.md#cache-key-and-optimization-mapping).
+
 ## Undo
 
 ```bash
