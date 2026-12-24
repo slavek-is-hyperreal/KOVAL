@@ -20,7 +20,7 @@ import x86map  # noqa: E402
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "swarog", "matrix", "x86")
-DATE = ("23 December 2026", "23 grudnia 2026")
+DATE = ("24 December 2026", "24 grudnia 2026")
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 
 # mark -> (class, English, Polish)

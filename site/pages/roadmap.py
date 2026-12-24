@@ -12,7 +12,7 @@ import os
 import re
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-DATE = ("23 December 2026", "23 grudnia 2026", "2026-12-23")
+DATE = ("24 December 2026", "24 grudnia 2026", "2026-12-24")
 S={'en':{'done':'done','now':'in progress','next':'next','later':'later'},'pl':{'done':'gotowe','now':'w toku','next':'następne','later':'później'}}
 # (state, title, text, items); an item is ([state,] English title, Polish title, English text, Polish text)
 G=[
