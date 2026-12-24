@@ -133,7 +133,7 @@ fn check_manifests(root: &Path) -> Result<(), String> {
         };
         let doc: toml::Value =
             toml::from_str(&text).map_err(|e| format!("Cargo.toml is not valid TOML: {}", e.message()))?;
-        let mut found: Vec<String> = Vec::new();
+        let mut found: Vec<(String, String)> = Vec::new();
         let file = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy();
         scan_dependencies(&doc, &short(&file), &mut found)?;
         // Workspace members. A member that the workspace excludes is not one
@@ -157,8 +157,11 @@ fn check_manifests(root: &Path) -> Result<(), String> {
                 }
             }
         }
-        for rel in found {
-            queue.push(resolve_inside(root, &dir, &rel)?);
+        for (name, rel) in found {
+            let inside = resolve_inside(root, &dir, &rel).map_err(|_| {
+                format!("Dependency '{}' in {} has a path that points outside the repository", short(&name), short(&file))
+            })?;
+            queue.push(inside);
         }
     }
     Ok(())
@@ -191,7 +194,7 @@ fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>
 /// Goes over every dependency-like table, including target-specific,
 /// workspace, `[patch]` and `[replace]` tables: gathers each `path = "..."`
 /// and refuses a dependency from anywhere but crates.io or the repository.
-fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<String>) -> Result<(), String> {
+fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<(String, String)>) -> Result<(), String> {
     const DEP_TABLES: [&str; 5] =
         ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"];
     let refuse = |name: &str, what: &str| {
@@ -207,7 +210,7 @@ fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<String>) -> Re
                 return refuse(name, "comes from another registry");
             }
             if let Some(p) = dep.get("path").and_then(|p| p.as_str()) {
-                out.push(p.to_string());
+                out.push((name.clone(), p.to_string()));
             }
         }
         Ok(())
@@ -610,7 +613,8 @@ mod tests {
     fn path_dependency_outside_rejected() {
         let d = fixture();
         d.write("Cargo.toml", &format!("{}outside = {{ path = \"../outside\" }}\n", MANIFEST));
-        assert!(check_lockfile(&d.0).unwrap_err().contains("outside the repository"));
+        let e = check_lockfile(&d.0).unwrap_err();
+        assert!(e.contains("'outside' in Cargo.toml") && e.contains("outside the repository"), "{e}");
     }
 
     #[test]
@@ -621,7 +625,8 @@ mod tests {
             "m/Cargo.toml",
             "[package]\nname=\"m\"\nversion=\"0.1.0\"\n\n[target.'cfg(unix)'.build-dependencies]\nx = { path = \"../../outside\" }\n",
         );
-        assert!(check_lockfile(&d.0).unwrap_err().contains("outside the repository"));
+        let e = check_lockfile(&d.0).unwrap_err();
+        assert!(e.contains("'x' in m/Cargo.toml") && e.contains("outside the repository"), "{e}");
     }
 
     #[test]
