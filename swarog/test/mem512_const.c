@@ -47,7 +47,14 @@ CMP(s2, __m128d, cv_s2(_mm256_castsi256_si128(KQ), 4), cv_s2(RD(__m128i, _mm256_
 CMP(u4d, __m256d, cv_u4d(KQ, 4), cv_u4d(RD(__m256i, KQ), 4))
 CMP(s4f, __m128, cv_s4f(KQ, 4), cv_s4f(RD(__m256i, KQ), 4))
 #define IX _mm512_setr_epi32(0, 1, 2, 3, 3, 2, 1, 0, 8, 9, 10, 11, 4, 4, 5, 5)
-CMP(gather, __m512, _mm512_mask_i32gather_ps(KF, 0x5AF0, IX, table, 4),
+// run-tests-selftest.sh defines SWAROG_WRONG_CONSTANT: the constant side then takes one lane more, and
+// the program must report it
+#ifdef SWAROG_WRONG_CONSTANT
+#define GATHER_MASK 0x5AF1
+#else
+#define GATHER_MASK 0x5AF0
+#endif
+CMP(gather, __m512, _mm512_mask_i32gather_ps(KF, GATHER_MASK, IX, table, 4),
     _mm512_mask_i32gather_ps(RD(__m512, KF), RD(int, 0x5AF0), RD(__m512i, IX), table, 4))
 __attribute__((noinline)) static void scatter(void) {
   float a[16] = {0}, b[16] = {0};
