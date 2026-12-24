@@ -547,6 +547,16 @@ check("by hand, two Rust images: the newer one; no pattern is written", rc == 0
       and v.get("KOVAL_FC_ROOTFS_C") == "" and not any("*" in x for x in v.values()), (v, out))
 
 
+s = System()
+for side in ("vmlinux-6.18.68-koval.sha256", "vmlinux-6.18.68-koval.asc", "vmlinux-6.18.68-koval.config"):
+    write(os.path.join(s.images, side), "x", 0o644)
+    os.utime(os.path.join(s.images, side), (time.time() + 1000,) * 2)
+rc, out = s.run("--yes")
+v = settings(s)
+check("newer checksum and signature files beside the kernel are not the kernel", rc == 0
+      and v.get("KOVAL_FC_KERNEL", "").endswith("/vmlinux-6.18.68-koval"), (v, out))
+
+
 def upgrade(c_line):
     s = System()
     s.put("usr/local/lib/koval/images/my-kernel", "x")

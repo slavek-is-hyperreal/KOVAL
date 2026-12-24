@@ -18,3 +18,5 @@ jobs:
       - run: python3 -I docs/brand/build.py --check
       - run: python3 -I scripts/check-image-names.py
       - run: python3 -I scripts/test-check-image-names.py
+      # fakes only: no root, no network, no Docker, no VM
+      - run: python3 -I deploy/test-setup.py
