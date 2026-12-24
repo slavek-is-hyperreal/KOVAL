@@ -19,8 +19,8 @@ impl BuildBackend for RustBackend {
         binary: Option<&str>,
         package: Option<&str>,
     ) -> Result<Option<Detection>, String> {
-        // A missing Cargo.toml is an error (not `None`): the cargo backend is
-        // the only one, and the job failure text must stay as it was.
+        // A missing Cargo.toml is an error (not `None`); `backend::select` asks
+        // this backend only when the file exists, and the failure text must stay.
         let cargo_toml_content = match read_project_file(&src.join("Cargo.toml"))? {
             Some(c) => c,
             None => return Err("Cargo.toml not found in project repository root".to_string()),

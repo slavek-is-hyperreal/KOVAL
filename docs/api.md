@@ -47,7 +47,7 @@ The API enforces a sliding-window rate limit per token (default 20 requests per 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
-- **Cache Key**: SHA-256 of a canonical JSON document of everything that affects the result, including the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
+- **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Sharing**: the cache is shared by all users of an instance.
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
@@ -244,7 +244,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means an artifact is stored under the key; the job verifies its digest before serving it.
-- **Cache visibility** is that of builds: the cache is shared by all users and keyed on all inputs, so a job of yours with the same inputs would be served from it. The plan says no more than that: it looks the key up only after your own request fetched the source, and returns no job id, owner, time or digest of the stored entry.
+- **Cache visibility** is that of builds: the cache is shared by all users, so a job of yours with the same key would be served from it. The plan says no more than that: it looks the key up only after your own request fetched the source, and returns no job id, owner, time or digest of the stored entry.
 
 **Errors**:
 

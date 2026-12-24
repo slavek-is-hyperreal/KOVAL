@@ -3,7 +3,7 @@
 Dated 2026-12-18. Roadmap step 2 of "SWARog integration" (`docs/roadmap.md`): the
 C/C++ guest image runs SWARog through `clang -fpass-plugin`, the host checks the
 returned binaries against the target profile, and the job's metadata records what
-was lowered. Code: `server/src/swarog.rs`, `server/src/worker.rs` (`build_c_in_vm`),
+was lowered. Code: `server/src/swarog.rs`, `server/src/worker.rs` (`run_c_in_vm`),
 `deploy/firecracker/guest-build-c.sh`, `deploy/images/build-c-image.sh`,
 `swarog/lib/SWARogLower.cpp` (report).
 

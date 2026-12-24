@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// entries can never be confused with new ones.
 const CACHE_KEY_VERSION: u32 = 5;
 
-/// Everything that determines the bytes of a build artifact.
+/// The inputs of a build artifact that the cache key covers.
 ///
 /// The key is computed by the worker *after* the source has been fetched and
 /// the build configuration has been evaluated, so it is based on the resolved

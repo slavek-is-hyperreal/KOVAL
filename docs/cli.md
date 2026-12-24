@@ -281,7 +281,7 @@ koval pgo instrument "https://github.com/org/proj.git" --git-ref "v1.0" --cpu "n
 ```
 
 ### B. Upload Profiles & Trigger Optimization
-Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command:
+Once the instrumented binary has been executed on the target environment and has produced raw profiling files (`*.profraw`), place them in a directory and run the upload command. To choose where the instrumented program writes these files, run it with `LLVM_PROFILE_FILE` set, for example `LLVM_PROFILE_FILE=./profiles_dir/default_%m_%p.profraw`:
 ```bash
 koval pgo upload 00000000-0000-0000-0000-000000000000 ./profiles_dir
 ```

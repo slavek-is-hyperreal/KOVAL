@@ -1,7 +1,7 @@
 //! The files of a finished build: what is scanned and what is packed.
 //!
-//! One list serves both, so a file cannot reach the artifact without having
-//! been scanned. Programs are the files at the top of the output directory (as
+//! One list serves both, so the scan and the packing see the same files of the
+//! output directory. Programs are the files at the top of the output directory (as
 //! before libraries were returned); libraries, headers and pkg-config files
 //! keep the paths they have under the install prefix (`lib/`, `lib64/`,
 //! `include/`, `share/`).

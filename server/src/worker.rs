@@ -2290,8 +2290,8 @@ mod tests {
             "[package]\nname = \"hwsum\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n",
         )
         .unwrap();
-        // The fetch phase currently rejects crates without any dependency
-        // ("cargo vendor did not print a source replacement"), hence itoa.
+        // One dependency (itoa), so that the vendoring and the source
+        // replacement are exercised too.
         std::fs::write(
             src.join("Cargo.lock"),
             "version = 4\n\n[[package]]\nname = \"hwsum\"\nversion = \"0.1.0\"\ndependencies = [\n \"itoa\",\n]\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n",

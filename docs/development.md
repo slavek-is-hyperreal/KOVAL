@@ -57,8 +57,8 @@ Server settings:
 | `KOVAL_ADMIN_TOKEN` | unset | Value of the first admin token (see below). |
 | `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
-| `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. |
-| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source. |
+| `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. In a VM the limit is at least 30 s, and the jail helper accepts at most 7200 s. |
+| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source, and for `cargo vendor`. |
 | `KOVAL_MAX_CONCURRENT_PLANS` | `2` | Dry runs (`POST /plan`) that may run at the same time, at most one per user. |
 | `KOVAL_PLAN_TIMEOUT_SECS` | `120` | Deadline of one dry run, fetch included (at most 600). |
 | `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |

@@ -99,13 +99,14 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
                                   3. save job "queued" in SQLite, push to bounded queue
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
                                   5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
-                                  6. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
-                                  7. evaluate koval.toml rules, or the default hardware rules
-                                  8. vendor dependencies (Rust: bwrap on the host, crates.io only; interim, to move into a VM)
-                                  9. compute the cache key; on a hit copy the cached artifact, done
+                                  6. evaluate koval.toml rules, or the default hardware rules
+                                  7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
+                                  8. compute the cache key; on a hit copy the cached artifact, done
+                                  9. vendor dependencies (Rust: bwrap on the host, crates.io dependencies only; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
                                  11. collect: strict extraction of declared outputs  <------------ (one raw output disk)
+                                     x86: scan for instructions outside the target, one rebuild with SWARog when needed
                                  12. pack tar.gz, SHA-256, store artifact, sign provenance (when keys exist),
                                      status done/failed/cancelled, webhooks
         <-- GET /build/:id/status, /log, /binary
@@ -166,7 +167,7 @@ An embedded SQLite database (`KOVAL_DB`):
 
 `forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
-The cache key is the SHA-256 of canonical JSON over the backend, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test, the SWARog Ext link rules and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
+The cache key is the SHA-256 of canonical JSON over the backend, the project URL, toolchain versions, the hash of the guest image that was booted, job type, PGO profile hash, the resolved commit (never a branch name), the effective flags, features and environment, the normalised profile, the target, the selection, the CMake arguments, the `configure` and `make` arguments and the request's `binaries`, the fetched submodules (path, URL, commit), the `[time_travel]` test, the SWARog Ext link rules, for C/C++ the hash of the guest build script, and the SWARog plan (policy, opt-ins, target features, plugin identity). It is computed in the worker after the source is resolved. Instrumented PGO builds are never cached.
 
 ---
 
