@@ -63,7 +63,8 @@ for o in 0 3; do
   # Without SWARog the binary must contain AVX2, or the checks below prove nothing.
   # shellcheck disable=SC2086
   quiet cargo $B --target-dir plain$o
-  if bash swarog/tools/check-isa.sh plain$o/$T/release/avx2-demo ivb > isa-plain$o.txt; then die "the fixture has no AVX2 at opt-level $o"; fi
+  rc=0; bash swarog/tools/check-isa.sh plain$o/$T/release/avx2-demo ivb > isa-plain$o.txt || rc=$?
+  [ $rc = 1 ] || die "the fixture has no AVX2 at opt-level $o, or was not checked (check-isa.sh exit $rc)"
   # shellcheck disable=SC2086
   swcargo $B --target-dir sw$o > step.log 2>&1 || { tail -60 step.log >&2; die "the SWARog build failed at opt-level $o"; }
   bash swarog/tools/check-isa.sh sw$o/$T/release/avx2-demo ivb > isa$o.txt || { cat isa$o.txt >&2; die "instructions outside Ivy Bridge at opt-level $o"; }
@@ -92,7 +93,8 @@ fn main() {
 RS
 for o in 0 3; do
   quiet rustc --edition 2021 --crate-name fma --target $T -C opt-level=$o fma.rs -o fma-plain$o
-  if bash swarog/tools/check-isa.sh fma-plain$o ivb > isa-fma-plain.txt; then die "the FMA test has no FMA instruction at opt-level $o"; fi
+  rc=0; bash swarog/tools/check-isa.sh fma-plain$o ivb > isa-fma-plain.txt || rc=$?
+  [ $rc = 1 ] || die "the FMA test has no FMA instruction at opt-level $o, or was not checked (check-isa.sh exit $rc)"
   quiet $WRAPPER "$RUSTC" --edition 2021 --crate-name fma --crate-type bin --emit=link --target $T -C opt-level=$o fma.rs -o fma$o
   bash swarog/tools/check-isa.sh fma$o ivb > isa-fma.txt || { cat isa-fma.txt >&2; die "FMA: instructions outside Ivy Bridge at opt-level $o"; }
   [ "$(./fma$o)" = 3c90000000000000 ] || die "FMA: wrong result at opt-level $o"

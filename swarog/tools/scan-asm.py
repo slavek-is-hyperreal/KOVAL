@@ -10,7 +10,8 @@
 The binary scan is the final safety net: it disassembles with Intel XED (from
 the SDE kit), and reports every instruction whose ISA set is not valid on the
 target chip, with symbol, address and extension. Exit status: 0 = clean,
-1 = findings, 2 = usage / tool error.
+1 = findings, 2 = not checked (usage or tool error, a file that cannot be read,
+an unknown chip, or nothing to look at: no instruction, no source file).
 """
 import argparse, os, re, subprocess, sys
 
@@ -56,34 +57,46 @@ ASM_FILE_EXT = {".s", ".asm", ".nasm", ".masm", ".yasm"}
 C_EXT = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".inc", ".cu", ".m", ".mm", ".rs"}
 SKIP_DIRS = {".git", "node_modules", "target", "build", "__pycache__"}
 
+def fail(msg):
+    print(f"scan-asm: {msg}", file=sys.stderr)
+    sys.exit(2)
+
 def strip_comments(line):
     i = line.find("//")
     return line if i < 0 else line[:i]
 
 def scan_sources(paths):
     findings = []  # (path, kind, count)
+    errors = []
+    looked = 0  # files read
+    def unread(e):
+        errors.append(f"{e.filename}: cannot read: {e.strerror}")
     def one(path):
+        nonlocal looked
         ext = os.path.splitext(path)[1]
         low = ext.lower()
         if low in ASM_FILE_EXT or ext == ".S":
             try:
                 n = sum(1 for l in open(path, errors="replace") if l.strip() and not l.lstrip().startswith(("#", ";", "//", "@")))
-            except OSError:
-                return
+            except OSError as e:
+                return unread(e)
+            looked += 1
             findings.append((path, "asm-file", n))
         elif ext == ".pl" and re.search(r'(^|/)(crypto|perlasm)(/|$)', path):
             try:
                 txt = open(path, errors="replace").read()
-            except OSError:
-                return
+            except OSError as e:
+                return unread(e)
+            looked += 1
             n = len(re.findall(r'^\s*(?:&|\$code|\.text|\.globl|\.type)', txt, re.M))
             if n or "x86" in os.path.basename(path) or "asm" in txt[:4000]:
                 findings.append((path, "perlasm", n))
         elif ext in C_EXT:
             try:
                 lines = open(path, errors="replace").read().split("\n")
-            except OSError:
-                return
+            except OSError as e:
+                return unread(e)
+            looked += 1
             n = 0
             first = None
             for i, l in enumerate(lines, 1):
@@ -94,31 +107,45 @@ def scan_sources(paths):
             if n:
                 findings.append((f"{path}:{first}", "inline-asm", n))
     for p in paths:
+        before = looked, len(errors)
         if os.path.isdir(p):
-            for root, dirs, files in os.walk(p):
+            for root, dirs, files in os.walk(p, onerror=unread):
                 dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
                 for f in sorted(files):
                     one(os.path.join(root, f))
-        else:
+        elif os.path.exists(p):
             one(p)
-    return findings
+        else:
+            errors.append(f"{p}: no such file or directory")
+        if (looked, len(errors)) == before:
+            errors.append(f"{p}: no source file to scan")
+    return findings, errors
 
 # ---------------------------------------------------------------- binary scan
 XDIS = re.compile(r'^XDIS ([0-9a-fA-F]+):\s+(\S+)\s+(\S+)\s+(\S+)\s+([0-9A-Fa-f]+)\s+(.*)$')
 
 def is_elf32(path):
-    with open(path, "rb") as f:
-        h = f.read(5)
+    try:
+        with open(path, "rb") as f:
+            h = f.read(5)
+    except OSError as e:
+        fail(f"{path}: cannot read: {e.strerror}")
     if h[:4] != b"\x7fELF":
-        sys.exit(f"scan-asm: {path}: not an ELF file")
+        fail(f"{path}: not an ELF file")
     return h[4] == 1
 
-def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, errors="replace").stdout
+def xed(args):
+    try:
+        return subprocess.run([XED] + args, capture_output=True, text=True, errors="replace")
+    except OSError as e:
+        fail(f"cannot run {XED}: {e.strerror}")
+
+def run(args):
+    return xed(args).stdout
 
 def chip_valid(cache, chip, bits, key, hexbytes):
     if key not in cache:
-        out = run([XED, f"-{bits}", "-chip-check", chip, "-d", hexbytes])
+        out = run([f"-{bits}", "-chip-check", chip, "-d", hexbytes])
         cache[key] = "ERROR" not in out
     return cache[key]
 
@@ -129,13 +156,19 @@ def scan_binary(path, chip, allow, strict):
         # predate it and would flag MOVSXD & co. The ISA extensions themselves
         # are still checked against the chip.
         allow = set(allow) | {"LONGMODE"}
-    dis = run([XED, "-i", path, "-isa-set"]).split("\n")
+    # XED rejects an unknown chip with an error that the checks below would read as "valid".
+    if xed([f"-{bits}", "-chip-check", chip, "-d", "90"]).returncode != 0:
+        fail(f"{path}: not checked: {XED} fails on chip {chip} (see xed64 -chip-check-list)")
+    res = xed(["-i", path, "-isa-set"])
+    if res.returncode != 0:
+        fail(f"{path}: not checked: {XED} exit status {res.returncode}")
+    dis = res.stdout.split("\n")
     sec, sym = "?", "?"
-    has_bmi1 = "ERROR" not in run([XED, f"-{bits}", "-chip-check", chip, "-d", "c4e260f2c1"])
+    has_bmi1 = "ERROR" not in run([f"-{bits}", "-chip-check", chip, "-d", "c4e260f2c1"])
     # LZCNT is F3 0F BD; XED's chip tables decode those bytes as BSR on a chip
     # without LZCNT (which is what the CPU does), so the chip check below would
     # pass them silently. Probe the chip: does F3 0F BD decode as LZCNT?
-    has_lzcnt = "ICLASS:     LZCNT" in run([XED, f"-{bits}", "-chip-check", chip, "-d", "f30fbdc0"])
+    has_lzcnt = "ICLASS:     LZCNT" in run([f"-{bits}", "-chip-check", chip, "-d", "f30fbdc0"])
     cache, findings, total, notes = {}, [], 0, 0
     for l in dis:
         if l.startswith("# SECTION"):
@@ -183,6 +216,8 @@ def scan_binary(path, chip, allow, strict):
                 if not strict:
                     continue
             findings.append((sym, sec, addr, ext, isa, text))
+    if not total:
+        fail(f"{path}: not checked: no instruction read")
     return total, findings, notes
 
 def main():
@@ -196,16 +231,20 @@ def main():
     b.add_argument("--max", type=int, default=15)
     a = ap.parse_args()
     if a.mode == "src":
-        f = scan_sources(a.paths)
+        f, errors = scan_sources(a.paths)
         for p, k, n in f:
             print(f"{p}: {k} x{n}")
+        if errors:
+            for e in errors:
+                print(f"scan-asm: {e}", file=sys.stderr)
+            return 2
         print(f"scan-asm src: {len(f)} finding(s)")
         return 1 if f else 0
     chip = a.chip or CPU2CHIP.get(a.cpu or "")
     if not chip:
-        sys.exit("scan-asm: need --chip <XED chip> or --cpu <known llvm cpu>")
+        fail("need --chip <XED chip> or --cpu <known llvm cpu>")
     if not os.path.exists(XED):
-        sys.exit(f"scan-asm: xed not found at {XED} (set SDE_DIR or XED)")
+        fail(f"xed not found at {XED} (set SDE_DIR or XED)")
     total, f, notes = scan_binary(a.file, chip, set(x for x in a.allow.split(",") if x), a.strict)
     hist = {}
     for sym, sec, addr, ext, isa, text in f:

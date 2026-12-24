@@ -51,8 +51,12 @@ echo "== mutation 1: leave +popcnt and +sse4.1 in the function attributes"
 lower && "$ROOT/tools/check-isa.sh" fs.o core2 > /dev/null && echo "control: clean (ok)" || { echo "control FAILED"; fail=1; }
 for f in popcnt sse4.1; do
   lower -swarog-debug-keep-feature=$f
-  if "$ROOT/tools/check-isa.sh" fs.o core2 > m1.txt; then echo "MUTATION NOT DETECTED ($f)"; fail=1
-  else echo "detected ($f kept): $(head -1 m1.txt)"; fi
+  "$ROOT/tools/check-isa.sh" fs.o core2 > m1.txt; rc=$?
+  case $rc in # only 1 is a finding; 2 is "not checked"
+    0) echo "MUTATION NOT DETECTED ($f)"; fail=1 ;;
+    1) echo "detected ($f kept): $(head -1 m1.txt)" ;;
+    *) echo "control FAILED: check-isa exit $rc ($f)"; fail=1 ;;
+  esac
 done
 
 echo "== mutation 2: remove the RDRAND rule (freestanding code must get its error)"
