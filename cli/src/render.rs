@@ -388,6 +388,7 @@ impl Output {
                 };
                 let mut out = tr!("{title} {artifact}\n  Bundle: {bundle}\n  Keys:   {keys}\n", title = p.green(word!("VERIFIED")), artifact = one_line(&v.artifact), bundle = one_line(&v.bundle), keys);
                 out += &format!("  {}\n", revocation_line(&v.revocations, p));
+                out += &v.report.statement.as_ref().map(statement_human).unwrap_or_default();
                 for k in &v.report.skipped_keys {
                     out += &tr!("  Skipped key: {keyid}: {reason}\n", keyid = one_line(&k.keyid), reason = one_line(&k.reason));
                 }
@@ -399,6 +400,33 @@ impl Output {
             Output::Document(v) => document_human(v, p),
         }
     }
+}
+
+/// What a verified statement says was built. It names no CPU: the machine
+/// enters only as a digest of its profile.
+fn statement_human(st: &Value) -> String {
+    use koval_core::verify::statement;
+    let shown = |s: Option<&str>| s.filter(|s| !s.is_empty()).map_or_else(|| word!("not stated").to_string(), one_line);
+    let at = |pointer: &str| st.pointer(pointer).and_then(Value::as_str);
+    let cache = st.pointer("/predicate/runDetails/byproducts").and_then(Value::as_array).and_then(|b| b.iter().find(|x| x["name"] == "koval:cache")?.pointer("/annotations/status")?.as_str());
+    let how = match cache {
+        Some("built") => word!("built by this job").to_string(),
+        Some("cache_hit") => word!("served from the cache; the times are of this job, not of the compilation").to_string(),
+        other => shown(other),
+    };
+    let target = shown(at("/predicate/buildDefinition/externalParameters/target"));
+    tr!(
+        "  Project: {project}\n  Commit:  {commit} (ref {git_ref})\n  Target:  {target}\n  Job:     {job}, {how}\n  Time:    {finished}\n  Builder: {builder} (koval-server {version})\n",
+        project = shown(statement::source_repository(st)),
+        commit = shown(statement::source_commit(st)),
+        git_ref = shown(statement::source_ref(st)),
+        target,
+        job = shown(statement::job_id(st)),
+        how,
+        finished = shown(at("/predicate/runDetails/metadata/finishedOn")),
+        builder = shown(at("/predicate/runDetails/builder/id")),
+        version = shown(at("/predicate/runDetails/builder/version/koval-server"))
+    )
 }
 
 pub(crate) fn revocation_line(r: &koval_core::verify::Revocations, p: Painter) -> String {

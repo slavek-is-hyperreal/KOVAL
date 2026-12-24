@@ -529,6 +529,14 @@ msgid "Waiting for approval (the code expires in {expires_in} s)..."
 msgstr "Czekam na potwierdzenie (kod jest ważny {expires_in} s)..."
 
 #: cli/src/main.rs
+msgid "--project needs a URL"
+msgstr "--project potrzebuje adresu URL"
+
+#: cli/src/main.rs
+msgid "--commit needs the full commit hash: 40 or 64 hex digits"
+msgstr "--commit potrzebuje pełnego skrótu commita: 40 albo 64 cyfry szesnastkowe"
+
+#: cli/src/main.rs
 msgid "artifact '{artifact}' does not exist or is not a file"
 msgstr "„{artifact}” nie istnieje albo nie jest plikiem"
 
@@ -1141,6 +1149,34 @@ msgid "FAIL"
 msgstr "ŹLE"
 
 #: cli/src/render.rs
+msgid "not stated"
+msgstr "nie podano"
+
+#: cli/src/render.rs
+msgid "built by this job"
+msgstr "zbudowany w tym zadaniu"
+
+#: cli/src/render.rs
+msgid "served from the cache; the times are of this job, not of the compilation"
+msgstr "wydany z pamięci podręcznej; czas dotyczy tego zadania, nie kompilacji"
+
+#: cli/src/render.rs
+msgid ""
+"  Project: {project}\n"
+"  Commit:  {commit} (ref {git_ref})\n"
+"  Target:  {target}\n"
+"  Job:     {job}, {how}\n"
+"  Time:    {finished}\n"
+"  Builder: {builder} (koval-server {version})\n"
+msgstr ""
+"  Projekt: {project}\n"
+"  Commit:  {commit} (ref {git_ref})\n"
+"  Cel:     {target}\n"
+"  Zadanie: {job}, {how}\n"
+"  Czas:    {finished}\n"
+"  Budował: {builder} (koval-server {version})\n"
+
+#: cli/src/render.rs
 msgid "Revocations: checked with {from}"
 msgstr "Unieważnienia: sprawdzone w {from}"
 
@@ -1635,6 +1671,14 @@ msgstr "Zaufane klucze publiczne: zapisany dokument GET /keys (domyślnie truste
 #: koval --help
 msgid "Fetch the public keys from the configured server (trusted for this run only; reported as \"fetched\")"
 msgstr "Pobierz klucze publiczne z ustawionego serwera (zaufanie tylko na ten raz; w wyniku jako \"fetched\")"
+
+#: koval --help
+msgid "Require the signed statement to name this project. Equal: with or without user@, case of scheme and host, :443, a final / and .git"
+msgstr "Wymagaj, żeby podpisane oświadczenie wskazywało ten projekt. Równe: z user@ albo bez, wielkość liter schematu i hosta, :443, końcowe / i .git"
+
+#: koval --help
+msgid "Require the signed statement to name this commit (the full hash, 40 or 64 hex digits)"
+msgstr "Wymagaj, żeby podpisane oświadczenie wskazywało ten commit (pełny skrót, 40 albo 64 cyfry szesnastkowe)"
 
 #: koval --help
 msgid "Print the machine-readable description of commands, exit codes, errors and output types"

@@ -168,12 +168,12 @@ Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The da
 
 #### Signatures
 
-`job download` and `build --output` check the signed provenance (section 8b, `provenance.md`) themselves, with the keys pinned in `trusted-keys.json` next to the config file. The check runs before the file gets its name and before anything is unpacked. It covers both post-quantum signatures, the digests of the downloaded bytes and the log inclusion proof. It does not compare the project or commit named in the statement with what you asked for.
+`job download` and `build --output` check the signed provenance (section 8b, `provenance.md`) themselves, with the keys pinned in `trusted-keys.json` next to the config file. The check runs before the file gets its name and before anything is unpacked. It covers both post-quantum signatures, the digests of the downloaded bytes and the log inclusion proof. With pinned keys the statement must also belong to the requested job; `build --output` requires besides that it names the project and the ref you asked for, and the commit when `--ref` is a full commit hash ("Required values" in section 8b). A difference is `KV-V0001` (exit 20), also with `--allow-unsigned`, and the file is removed. `job download` knows only the job id, so it compares no project or commit: use `koval verify --project`. A ref that is the hash of an annotated tag object, not of its commit, is refused by `build --output`; ask for the tag by name.
 
 | Pinned keys | Provenance bundle | What happens |
 |---|---|---|
 | yes | verifies | the file is kept, `signature.state` is `verified` |
-| yes | wrong signature, untrusted or revoked key, or made for other bytes | error `KV-V....` (exit 20), the file is removed |
+| yes | wrong signature, untrusted or revoked key, made for other bytes, or a statement that does not say what was required | error `KV-V....` (exit 20), the file is removed |
 | yes | the server has none | error `KV-V0002` (exit 20), nothing is downloaded; `job download --allow-unsigned` keeps the file as `not_signed` |
 | yes | cannot be fetched | the error of that request, nothing is downloaded |
 | no | present | the file is kept, `not_verified` (`no_pinned_keys`): nothing checked the signature |
@@ -198,6 +198,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
 | the build failed / was cancelled | `KV-B0001` / `KV-C0001` | 1 / 14 |
 | the job was lost to a restart of the server (start it again) | `KV-I0001` | 10 |
 | SHA-256 differs (the file is removed) | `KV-V0001` | 20 |
+| the signed statement is not for the requested job, project, ref or commit (the file is removed) | `KV-V0001` | 20 |
 | the signature check fails (see Signatures) | `KV-V0002` to `KV-V0007` | 20 |
 | transfer broke off (the partial file is removed) | `KV-I0002` | 10 |
 | file exists, or the archive is refused | `KV-U0005` | 2 |
@@ -381,7 +382,7 @@ koval job log 00000000-0000-0000-0000-000000000000 [--follow] [--raw]
 ## 8b. Verifying an Artifact
 
 ```bash
-koval verify output.tar.gz [--bundle output.provenance.json | --job <job_id>] [--keys trusted-keys.json | --fetch-keys] [--json]
+koval verify output.tar.gz [--bundle output.provenance.json | --job <job_id>] [--keys trusted-keys.json | --fetch-keys] [--project URL] [--commit SHA] [--json]
 ```
 
 Checks an artifact against its signed provenance (`provenance.md`): the
@@ -390,6 +391,39 @@ required), that the signatures are exactly the signers listed inside the
 statement, the SHA-512 and SHA-384 digests of the file, and the inclusion
 proof in the server's transparency log against a checkpoint that is itself
 signed with both algorithms. Every check is run and reported.
+
+**What `VERIFIED` means.** The file is the one the server's statement was
+signed for. It does not mean that it is the program you expected: read the
+`Project`, `Commit`, `Target`, `Job`, `Time` and `Builder` lines, or demand them.
+The statement names no CPU, only the compilation target and a digest of the
+hardware profile.
+
+```text
+VERIFIED out/00000000-0000-0000-0000-000000000000.tar.gz
+  ...
+  Project: https://github.com/you/my-project
+  Commit:  0123456789abcdef0123456789abcdef01234567 (ref HEAD)
+  Target:  not stated
+  Job:     00000000-0000-0000-0000-000000000000, built by this job
+  Time:    2026-12-24T10:00:00Z
+  Builder: urn:koval:builder:koval-server (koval-server 0.1.0)
+```
+
+**Required values.** A value that differs, or that the statement does not hold,
+fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
+`statement.project` or `statement.commit` check (`statement.ref` for
+`build --output`).
+
+- `--project URL`: the project in the statement. Equal spellings: with or without
+  `user:password@`; any letter case of the scheme and the host; with or without
+  the https port `:443`; with or without one `/` and then one `.git` at the end.
+  Everything else must be the same byte for byte, the letter case of the path
+  included (`/Me/App` is not `/me/app`, even where the forge does not care). A URL
+  with `?` or `#` must match as written, apart from `user:password@`.
+- `--commit SHA`: the full hash, 40 or 64 hex digits, in any letter case. A
+  shortened hash is refused (`KV-U0001`).
+- `--job <job_id>` also requires that the bundle is that job's. A result served
+  from the cache has its own statement under its own job id.
 
 - **Bundle**: `--bundle <file>`; `--job <id>` downloads it from the server
   (`GET /build/{id}/provenance`, needs a token); by default
@@ -421,7 +455,8 @@ signed with both algorithms. Every check is run and reported.
   with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
   (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted,
   revoked or mismatched key id), `KV-V0006` (log proof invalid), `KV-V0007`
-  (malformed bundle); with `--json` the error document's `details` lists all
+  (malformed bundle), `KV-V0001` (not what `--project`, `--commit` or `--job`
+  require); with `--json` the error document's `details` lists all
   checks and the first failure. No keys at all: `KV-V0008`, exit 2.
 
 ---
@@ -459,7 +494,7 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
 | 13 | pending | yes | Not finished yet (`job download`) |
 | 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
-| 20 | verify_failed | no | Signature or digest verification failed |
+| 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required |
 | 130 | interrupted | no | Interrupted by the user |
 
 `KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:
@@ -505,7 +540,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `webhook delete` | `<id>` | Disables a webhook. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
-| `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
+| `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |
 | `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--configure-arg <arg>]... [--make-arg <arg>]... [--submodules <bool>] [--bin <name>]... [--swarog <mode>] [--swarog-allow <key>]... [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |

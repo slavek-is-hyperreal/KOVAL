@@ -200,7 +200,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "koval was interrupted (Ctrl+C) while waiting or downloading. The job on the server goes on.",
         hint: "To stop the job: koval job cancel <id>." }),
     (ErrorCode::VerifyFailed, CodeInfo { code: "KV-V0001", name: "verify_failed", exit: ExitCode::VerifyFailed,
-        summary: "Signature or digest verification failed (integrity error).", hint: "Do not use the artifact." }),
+        summary: "Signature or digest verification failed, or the signed statement is not for what was required (integrity error).", hint: "Do not use the artifact." }),
     (ErrorCode::SignatureMissing, CodeInfo { code: "KV-V0002", name: "signature_missing", exit: ExitCode::VerifyFailed,
         summary: "A signature the policy requires is absent: Koval provenance must carry both an ML-DSA-87 and an SLH-DSA-SHA2-256s signature, on the statement and on the log checkpoint.",
         hint: "Do not use the artifact. Fetch the bundle again from the server (GET /build/{id}/provenance); a bundle with one signature is never accepted." }),
