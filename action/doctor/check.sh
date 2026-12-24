@@ -6,7 +6,7 @@
 # result).
 # BINARIES is split at blanks; every part must name something that gets checked.
 set -uo pipefail
-: "${SWAROG:?}" "${BINARIES:?}" "${MIN_CPU:=x86-64-v2}" "${FAIL_ON:=unguarded}" "${CLOSURE:=false}"
+: "${SWAROG:?}" "${BINARIES=}" "${MIN_CPU:=x86-64-v2}" "${FAIL_ON:=unguarded}" "${CLOSURE:=false}"
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 OUT=${GITHUB_OUTPUT:-/dev/null}
 # The check itself failed: say so in the output too.
@@ -19,11 +19,37 @@ command -v jq >/dev/null || { echo "::error::jq is required"; die; }
 safe() { printf '%s' "$1" | tr '\000-\037\177`|<>%' '?' | head -c 300; }
 
 shopt -s globstar nullglob
-# What one pattern names, in $matches: the file of exactly that name, or else
-# the glob. The empty IFS keeps a name with a blank in one piece.
+# What one pattern names, in $matches: what the glob finds, and the file of
+# exactly that name (a[1]). The empty IFS keeps a name with a blank in one piece.
 expand() {
-  local IFS=
-  if [ -e "$1" ] || [ -L "$1" ]; then matches=("$1"); else matches=($1); fi
+  local IFS= m
+  matches=($1)
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    for m in ${matches[@]+"${matches[@]}"}; do [ "$m" = "$1" ] && return; done
+    matches+=("$1")
+  fi
+}
+# Directories the glob $1 had to list or to pass and may not, in $blocked: the
+# shell leaves them out without a word.
+declare -A shut=()
+shut_out() {
+  local IFS=/ parts i d before=""
+  blocked=()
+  [[ $1 == *[*?[]* ]] || return 0
+  read -r -d '' -a parts < <(printf '%s\0' "$1")
+  for ((i = 0; i <= ${#parts[@]}; i++)); do
+    local part=${parts[i]-} prefix="${parts[*]:0:i}" list=0
+    [ $i -lt ${#parts[@]} ] || [ "$before" = '**' ] || break
+    if [ $i -eq 0 ]; then prefix=.; elif [ -z "$prefix" ]; then prefix=/; fi
+    [[ $part == *[*?[]* || $before == '**' ]] && list=1
+    before=$part
+    expand "$prefix"
+    for d in ${matches[@]+"${matches[@]}"}; do
+      d=${d%/}; d=${d:-/}
+      [ -d "$d" ] && [ -z "${shut[$d]-}" ] || continue
+      if [ ! -x "$d" ] || { [ $list = 1 ] && [ ! -r "$d" ]; }; then shut[$d]=1; blocked+=("$d"); fi
+    done
+  done
 }
 set -f; patterns=($BINARIES); set +f
 [ ${#patterns[@]} -gt 0 ] || { echo "::error::binaries names nothing"; die; }
@@ -31,15 +57,20 @@ files=()      # to give to the doctor
 unreadable=() # named, but the file cannot be opened
 unmatched=0
 for pat in "${patterns[@]}"; do
-  expand "$pat"
   found=0
+  shut_out "$pat"
+  for d in ${blocked[@]+"${blocked[@]}"}; do unreadable+=("$d"); found=1; done
+  expand "$pat"
   for f in ${matches[@]+"${matches[@]}"}; do
     [ -d "$f" ] && continue
     if [ ! -e "$f" ]; then
       # A link that leads nowhere, or a glob's find that cannot be looked at;
       # anything else is a plain word that names nothing.
       [ -L "$f" ] || [[ $pat == *[*?[]* ]] || continue
-      unreadable+=("$f"); found=1; continue
+      found=1
+      d=.; [[ $f != */* ]] || d=${f%/*}
+      [ -n "${shut[$d]-}" ] || unreadable+=("$f")  # else the directory is listed
+      continue
     fi
     [ -f "$f" ] || continue
     if ! magic=$(head -c8 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n'); then

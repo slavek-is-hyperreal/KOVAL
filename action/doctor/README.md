@@ -34,8 +34,8 @@ repository at the same ref. The ref is first resolved to its commit
 (`git ls-remote`), and the doctor is built (`cargo install --locked --git ...
 --rev <commit>`) and cached with `actions/cache` under that commit, so a moved
 tag or branch gets the new program; the first run compiles it (a few minutes).
-Needs a runner with `cargo` and `jq` (GitHub's Ubuntu images have both).
-x86-64 ELF files. Files that are neither ELF nor a static library are skipped;
+Needs a runner with `cargo`, `git` and `jq` (GitHub's Ubuntu images have them).
+x86-64 ELF files. Other files that a glob finds beside them are skipped;
 an ELF file for another machine fails the step. Static libraries
 count as not analysed. 32-bit x86 files are listed, but nothing in them is
 proven.
@@ -77,7 +77,8 @@ nothing there proves nothing. The job summary has one row per file
 and the first five not-guarded sites of each, with function and missing
 feature. `warn` means something was found but `fail-on` lets it pass; it
 shows as a warning annotation. A file that may not be read, or a link that
-leads nowhere, also gives `incomplete`. A guard without the operating system
+leads nowhere, or a directory that a glob may not enter, also gives
+`incomplete`. A guard without the operating system
 check is named in the summary and gives `warn` (under every `fail-on`, unless
 the result is worse).
 

@@ -53,13 +53,26 @@ elf links/app clean
 ln -s gone links/dangling
 elf nosearch/app unguarded
 chmod 600 nosearch
+mkdir -p star tree/open tree/closed pass711/dir deep/a/shut plain/sub
+elf 'star/*' clean
+elf star/app unguarded
+elf tree/open/app clean
+elf tree/closed/app unguarded
+chmod 000 tree/closed
+elf pass711/dir/app clean
+chmod 111 pass711/dir
+elf deep/top clean
+elf deep/a/shut/app unguarded
+chmod 000 deep/a/shut
+elf plain/app clean
+chmod 000 plain/sub
 [ ! -r secret/closed ] || { echo "FAIL: a file of mode 000 is readable here (root?): the unreadable cases cannot be tested"; exit 1; }
 
 cases=0 failed=0
-# run name "binaries" [fail-on]
+# run name "binaries" [fail-on [closure]]
 run() {
   : > out; : > summary
-  SWAROG="$T/doctor" BINARIES="$2" FAIL_ON="${3:-unguarded}" GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/summary" \
+  SWAROG="$T/doctor" BINARIES="$2" FAIL_ON="${3:-unguarded}" CLOSURE="${4:-false}" GITHUB_OUTPUT="$T/out" GITHUB_STEP_SUMMARY="$T/summary" \
     bash "$here/check.sh" > log 2>&1
   rc=$?
   name=$1 cases=$((cases+1)) ok=1
@@ -96,6 +109,18 @@ run "a file that may not be read, beside a good one" 'secret/*'; expect 3 incomp
 run "a file that may not be read, alone" secret/closed; expect 3 incomplete checked=0 not-analysed=1
 run "a link that leads nowhere" 'links/*';          expect 3 incomplete checked=1 not-analysed=1
 run "a directory that may not be searched" 'clean nosearch/*'; expect 3 incomplete not-analysed=1
+
+run "a file really named * does not replace the glob" 'star/*'; expect 1 fail checked=2 unguarded=1
+run "a directory that may not be listed, under */" 'tree/*/app'; expect 3 incomplete checked=1 not-analysed=1; says summary tree/closed
+run "a directory that may not be listed, under **" 'deep/**';    expect 3 incomplete checked=1 not-analysed=1; says summary deep/a/shut
+run "a directory that may not be listed, under **/name" 'deep/**/top'; expect 3 incomplete not-analysed=1
+run "such a directory and no other match" 'tree/clos*/app';      expect 3 incomplete checked=0
+run "a directory to pass through, not to list" 'pass711/*/app';  expect 0 pass checked=1
+run "the same, written in full" pass711/dir/app;                 expect 0 pass checked=1
+run "a directory the pattern does not enter" 'plain/*';          expect 0 pass checked=1
+run "empty binaries" "";                                         expect 2 fail
+run "closure, a clean file" clean unguarded true;                expect 0 pass checked=1
+run "closure, a library not found" no-library unguarded true;    expect 3 incomplete
 
 run "exit 1: unguarded" unguarded;                  expect 1 fail unguarded=1
 run "exit 1: unknown" unknown;                      expect 0 warn unknown=1
