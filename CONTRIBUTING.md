@@ -53,7 +53,7 @@ The compose file passes the host's GPU render nodes (`/dev/dri/...`) into the co
 
 To maintain code health across all Koval packages, ensure your changes follow these rules:
 
-- **Formatting**: Run `cargo fmt` to format all workspace files before committing.
-- **Clippy Checks**: Run `cargo clippy --all-targets` to catch optimization or safety issues. Your code must compile with zero compiler warnings.
+- **Formatting**: Format the code you change as `rustfmt` does. Do not run `cargo fmt` over the whole workspace in a feature change: the tree is not rustfmt-clean yet ([docs/ci.md](docs/ci.md#known-state)).
+- **Clippy Checks**: Run `cargo clippy --workspace --all-targets -- -D warnings`, as the CI does, to catch optimization or safety issues. Your code must compile with zero compiler warnings.
 - **Texts for people** go through `tr!`, `text!` or `word!`, with a Polish translation in the same change: [docs/translations.md](docs/translations.md). Run `scripts/lang.py update`.
 - **Failsafe Operations**: **Strictly no calls to `.unwrap()` or `.expect()`** inside non-test libraries or server runtime code. All functions must propagate errors gracefully via standard `Result<T, E>` types to ensure the probe and orchestrator server never panic or crash under unexpected environments.

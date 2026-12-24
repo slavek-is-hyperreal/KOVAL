@@ -141,7 +141,7 @@ December 2026 no released Keycloak signs tokens with ML-DSA: the realm keys
 are RSA, ECDSA or EdDSA. Tracking: keycloak/keycloak issues #43692 (ML-DSA in
 OIDC/OAuth) and #44143 (issuing and verifying tokens with ML-DSA); RFC 9964
 registers ML-DSA algorithm names for JOSE. Until that ships, access tokens are
-signed classically (preferred: EdDSA or ES384) and kept short-lived; they are
+signed classically (ES384) and kept short-lived; they are
 session credentials, not long-term signatures. Provenance signatures on
 artifacts stay ML-DSA-87 + SLH-DSA. The server's `alg` allow-list is
 configuration, but only `ES384` is implemented today (ML-DSA is a marked

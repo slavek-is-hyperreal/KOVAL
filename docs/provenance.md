@@ -360,6 +360,9 @@ targeted, expensive attack. So a weak signature is still checked (it stops
 casual tampering and broken mirrors), it is just **never the only thing** we
 rely on, and every artifact records how it was verified.
 
+Levels are not recorded by the software yet: what rules 1 and 4 say about the
+provenance, the panel and `koval.toml` is planned ([Deferred](#deferred)).
+
 | Level | Meaning | Examples of evidence |
 |---|---|---|
 | `strong` | A signature we still trust | ML-DSA / SLH-DSA; RSA ≥ 3072 (OpenPGP, Authenticode); P-384 / P-521 |

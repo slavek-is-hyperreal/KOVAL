@@ -93,7 +93,7 @@ Measured times, in seconds:
 A saved result is used again in under 0.1 s.
 
 ### Output Example
-The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout. The probe takes several seconds because it runs short benchmarks, so run it on an otherwise idle machine. The example below is illustrative; the `browser` member is always `null` for this probe (it is filled by the in-browser probe only, see `hardware-profile.md` 6.6).
+The probe will inspect your hardware subsystems and print a single formatted JSON block to your stdout. The probe takes several seconds because it runs short benchmarks, so run it on an otherwise idle machine. The example below is illustrative; the `browser` member is always `null` for this probe (see `hardware-profile.md` 6.6), and the `probe` member (6.7) is left out.
 
 ```json
 {
@@ -139,7 +139,7 @@ The probe will inspect your hardware subsystems and print a single formatted JSO
         "api_version": "1.3.275",
         "vram_bytes": 1073741824,
         "visible_vram_bytes": 268435456,
-        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s",
+        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s PCIe",
         "max_compute_shared_memory_bytes": 32768,
         "max_workgroup_invocations": 1024,
         "max_workgroup_size": [1024, 1024, 1024],
@@ -203,15 +203,15 @@ If your target device does not have a graphics card or the Vulkan ICD drivers (`
     "devices": [
       {
         "name": "DRM Graphics Device (card0)",
-        "vendor_id": 0,
-        "device_id": 0,
+        "vendor_id": 32902,
+        "device_id": 9618,
         "device_type": "",
-        "driver_name": null,
+        "driver_name": "i915",
         "driver_info": null,
         "api_version": "",
         "vram_bytes": 0,
         "visible_vram_bytes": 0,
-        "pcie_info": "PCIe Link: x16 @ 8.0 GT/s",
+        "pcie_info": null,
         "max_compute_shared_memory_bytes": 0,
         "max_workgroup_invocations": 0,
         "max_workgroup_size": [0, 0, 0],

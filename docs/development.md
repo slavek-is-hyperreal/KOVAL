@@ -22,7 +22,7 @@ Koval is structured as a multi-package Cargo workspace. Here are the core develo
 ## 2. Bootstrapping Your Development Environment
 
 ### Run Automated Workspace Tests
-All workspace unit and integration test blocks compile and execute inside an isolated Docker container, ensuring identical results regardless of host configurations. Run:
+The workspace tests can run in a Docker container with the cross-compilation toolchains (CI runs `cargo test --workspace` directly, see [ci.md](ci.md)). Run:
 
 ```bash
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
@@ -67,7 +67,7 @@ Server settings:
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
-| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (plain Debian build image). C jobs fail with a clear message when unset. |
+| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (built by `deploy/images/build-c-image.sh`). C jobs fail with a clear message when unset. |
 | `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
@@ -100,24 +100,25 @@ There is no fixed or default token value. The fixed value that older versions do
 
 ## 3. Step-by-Step Tutorial: Adding a Hardware Parameter
 
-The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `schema/src/lib.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
+The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `schema/src/hardware.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
 
 ### Step 1: Add Fields to the Shared Crate
-Open `schema/src/lib.rs` and update the `CpuProfile` structure to include the new boolean field:
+Open `schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
 
 ```rust
-// schema/src/lib.rs
+// schema/src/hardware.rs
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct CpuProfile {
     pub flags: Vec<String>,
     pub cache_topology: String,
     pub core_count: usize,
+    #[serde(default)]
     pub hyperthreading: bool, // <-- Add this field
 }
 ```
 
-Update the `CpuProfile` constructor under the unit test mod (`test_hardware_profile_roundtrip`) to avoid compiler errors.
+Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `schema/src/lib.rs`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
 Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
@@ -128,11 +129,10 @@ Update the `collect` constructor to parse the hyperthreading property:
 // probe/src/cpu.rs
 use schema::CpuProfile;
 
-pub fn collect() -> CpuProfile {
+pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {
     let flags = read_cpu_flags();
-    let cache_topology = parse_cache();
-    let core_count = num_cpus::get();
-    
+    let cache_topology = parse_cache(cpu);
+
     // Simple mock detection: if logical threads are double physical cores
     let hyperthreading = check_hyperthreading_status();
 
@@ -165,12 +165,12 @@ pub struct ForgeRule {
 }
 ```
 
-Then, add the validation check inside `build_config`:
+Then, add the check inside `rule_matches`:
 
 ```rust
-// Inside build_config(...) in server/src/forge.rs
+// Inside rule_matches(...) in server/src/forge.rs
 
-// 9. Hyperthreading requirement
+// Hyperthreading requirement
 if let Some(req_ht) = rule.hyperthreading_required {
     if hardware.cpu.hyperthreading != req_ht {
         matched = false;
@@ -182,6 +182,10 @@ Save all files, verify compilation, and run tests locally:
 ```bash
 cargo test --workspace
 ```
+
+The server hands out prebuilt probes. After a change of the probe or of `schema/src/hardware.rs` commit it, run
+`scripts/build-probes.sh` and commit the new binaries; the CI (`scripts/check-probes.py`) fails until then.
+
 ---
 
 ## 4. SQLite Schema Verification & Debugging
@@ -244,6 +248,7 @@ pub const SUPPORTED_TARGETS: &[&str] = &[
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
     "i686-unknown-linux-musl",
+    "i686-unknown-linux-gnu",
     "arm-unknown-linux-gnueabihf",
     "wasm32-unknown-unknown",
     "your-new-triple-here",   // <-- add here
@@ -301,11 +306,8 @@ RUN rustup target add aarch64-unknown-linux-gnu \
 
 ### Step 3: Mirror the change in `Dockerfile.test`
 
-`Dockerfile.test` must match the production environment exactly.
-Add the same apt package and `rustup target add` line to `Dockerfile.test`.
-
-If the toolchain is missing from the test image, cross-compilation integration
-tests will pass locally but fail in CI with a linker-not-found error at runtime.
+Add the same apt package and `rustup target add` line to `Dockerfile.test`, so
+that the container can build for the target. The CI does not use this image.
 
 ### Step 4: Run the test suite
 
@@ -325,7 +327,8 @@ the `400 Bad Request` validation path — no route changes are needed.
 | `aarch64-unknown-linux-gnu` | ARM64 | Raspberry Pi 4, AWS Graviton, Apple Silicon servers | `gcc-aarch64-linux-gnu` |
 | `armv7-unknown-linux-gnueabihf` | ARM32 (ARMv7) | Raspberry Pi OS 32-bit, embedded ARM | `gcc-arm-linux-gnueabihf` |
 | `x86_64-unknown-linux-musl` | x86_64 musl | Static binaries, Alpine containers | `musl-tools` |
-| `i686-unknown-linux-musl` | x86 (32-bit) musl | Old Intel CPUs, netbooks, legacy servers | `gcc-multilib` |
+| `i686-unknown-linux-musl` | x86 (32-bit) musl | Old Intel CPUs, netbooks, legacy servers | none (a `gcc -m32` wrapper) |
+| `i686-unknown-linux-gnu` | x86 (32-bit), C/C++ projects | The same machines; Rust jobs are built for the musl target | none (the toolchain is in the C/C++ guest image) |
 | `arm-unknown-linux-gnueabihf` | ARM32 (ARMv6 hard float) | Raspberry Pi 1, Raspberry Pi Zero (ARMv6) | `gcc-arm-linux-gnueabihf` |
 | `wasm32-unknown-unknown` | WebAssembly | Browser and runtime modules | none (installed in the guest image only) |
 | *(none)* | native | Build box architecture | *(no cross-linker needed)* |

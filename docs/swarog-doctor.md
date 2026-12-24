@@ -441,7 +441,7 @@ Field contract:
   library directories (found by `default` or `ld.so.conf`, or the
   interpreter) gets no `rebuild_*` and no `needs_exception`: Koval neither
   builds nor scans it.
-- Errors: `{"schema": 1, "type": "error", "code": "KV-U0001" | "KV-U0005",
+- Errors: `{"schema": 2, "type": "error", "code": "KV-U0001" | "KV-U0005",
   "message": "..."}` (usage, local I/O), as in the `koval` CLI.
 
 Exit codes: 0 nothing to do (no instruction outside the target, or all

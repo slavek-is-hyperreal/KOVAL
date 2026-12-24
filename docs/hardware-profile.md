@@ -7,7 +7,7 @@
 | Status | Normative description of the existing format |
 | Date | 2026-12-03 |
 | Authority | This repository (Koval) is the authoritative source of the format. Other projects that read or write hardware profiles (for example OxiScript) follow this document and do not define their own variant. |
-| Implementation described | `schema/src/lib.rs` (`HardwareProfile` and the types it contains) (the profile types are in `schema/src/hardware.rs`) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
+| Implementation described | `schema/src/hardware.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
 
 ## 1. Scope
 
@@ -127,7 +127,7 @@ A Device object. The reference deserializer (`schema::VulkanDeviceProfile`) requ
 | Member | Type | Required | Unit | Meaning, source |
 |---|---|---|---|---|
 | `name` | string | yes | none | `VkPhysicalDeviceProperties.deviceName` of a Vulkan physical device whose type is not `VK_PHYSICAL_DEVICE_TYPE_CPU` (software rasterisers such as lavapipe are skipped). Fallback when no Vulkan device is found (always in the static binaries the server hands out, which cannot load Vulkan): `DRM Graphics Device (cardN)` for every `cardN` entry in `/sys/class/drm`. |
-| `vendor_id` | integer ≥ 0 | yes | none | PCI vendor id from `VkPhysicalDeviceProperties.vendorID` (for example 4098 = 0x1002 AMD). `0` for the DRM fallback (unknown). |
+| `vendor_id` | integer ≥ 0 | yes | none | PCI vendor id from `VkPhysicalDeviceProperties.vendorID` (for example 4098 = 0x1002 AMD); DRM fallback: the `vendor` file. `0`: unknown. |
 | `device_id` | integer ≥ 0 | yes | none | `VkPhysicalDeviceProperties.deviceID`; DRM fallback: the `device` file. `0`: unknown. |
 | `device_type` | string | yes | none | One of `IntegratedGpu`, `DiscreteGpu`, `VirtualGpu`, `Other` (any other Vulkan type). Empty string for the DRM fallback (unknown). |
 | `driver_name` | string or null | no | none | `VkPhysicalDeviceDriverProperties.driverName` (for example `radv`, `NVIDIA`). DRM fallback: the name of the kernel driver (for example `i915`), or null. |
@@ -239,7 +239,7 @@ A conforming consumer:
 
 ### 9.1 Who changes the format, and how
 
-- This document and `schema/src/lib.rs` change together, in the same commit, in this repository. A change to one without the other is a defect.
+- This document, `schema/src/hardware.rs` and `schema/hardware-profile.v0.schema.json` change together, in the same commit, in this repository. A change to one without the other is a defect.
 - **Additive change** (a new optional member, a new member of an object with a documented default): allowed in a minor update; old consumers ignore it (8.2), old producers omit it (consumers treat it as unknown).
 - **Breaking change** (renaming or removing a member, changing a type, a unit or a measurement method, making an optional member required): only together with the version field of 9.2 and a new major version; the server MUST keep accepting the previous major version for at least one release.
 - Every change adds a line to the change history (Annex C) with the date and the commit.
@@ -259,7 +259,7 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
     "cache_topology": "L1d:32K, L1i:32K, L2:512K",
     "core_count": 1,
     "cache_line_size": 64,
-    "kernel_version": "Linux version 6.1.0-18-686 ...",
+    "kernel_version": "Linux version 6.1.0-18-686",
     "cpu_base_freq_mhz": 900,
     "cpu_max_freq_mhz": 900
   },
@@ -269,7 +269,7 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
     "bandwidth_mbs": 1450.0,
     "latency_ns_l1": 3.4,
     "latency_ns_l2": 11.0,
-    "latency_ns_l3": 120.5,
+    "latency_ns_l3": null,
     "latency_ns_ram": 131.2
   },
   "storage": {
@@ -281,8 +281,8 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
   "gpu": {
     "devices": [
       {
-        "name": "DRM Graphics Device (card0)", "vendor_id": 0, "device_id": 0, "device_type": "",
-        "driver_name": null, "driver_info": null, "api_version": "",
+        "name": "DRM Graphics Device (card0)", "vendor_id": 32902, "device_id": 9618, "device_type": "",
+        "driver_name": "i915", "driver_info": null, "api_version": "",
         "vram_bytes": 0, "visible_vram_bytes": 0, "pcie_info": null,
         "max_compute_shared_memory_bytes": 0, "max_workgroup_invocations": 0,
         "max_workgroup_size": [0, 0, 0], "subgroup_size": 0, "supported_subgroup_operations": [],
@@ -309,7 +309,7 @@ These are properties of the current implementation that this document describes 
 - **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. 
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.
 - **B.9 Flags across architectures.** The same capability has different names on x86 and ARM, and some ARM kernels list features per CPU differently; rules that test `flags` must name the architecture's own spelling.
-- **B.10 Extended GPU members are required.** The reference Rust types require every non-`Option` GPU device member (6.4), so a profile written to the older, shorter device layout (only `name`, `vram_bytes`, `pcie_info`) is rejected by the server. The JSON Schema (`schema/hardware-profile.v0.schema.json`) lists the same members as required (`driver_name`, `driver_info` and `pcie_info` optional) and describes `browser`; a real probe output validates against it.
+- **B.10 Extended GPU members (fixed 2026-12-22).** The server used to refuse a device with only `name`, `vram_bytes` and `pcie_info`. The Rust types and the JSON Schema (`schema/hardware-profile.v0.schema.json`) now require only `name` (6.4).
 - **B.11 `visible_vram_bytes`.** It is the size of a whole heap, not the size of the CPU-visible window; see 6.4.
 
 ## Annex C: change history
