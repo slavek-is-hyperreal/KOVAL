@@ -96,14 +96,16 @@ Paths are filled in at install time:
 - `KOVAL_FETCH_SYSROOT`: a pinned Rust toolchain readable by `koval`;
   needed when `server.env` is first created.
 
-The template cannot know the names of your image files: the build scripts put
-the SWARog commit into them. After the first install set `KOVAL_FC_KERNEL`,
-`KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to your
-files and restart `koval.service`. The installer leaves a name empty when it finds
-no file under the template's name, and says so. Without a C/C++ image
-`KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel and the Rust image. While
-a name points to no file, every job fails with "sandbox not configured": the
-installer warns about such a line and does not change it.
+The build scripts put the SWARog commit into the image names, so the template
+holds the patterns `vmlinux*`, `koval-rust-*.squashfs` and `koval-c-*.squashfs`.
+For a line that `server.env` does not have yet, the installer writes the newest
+matching file of the images directory, or leaves it empty and says so. It never
+changes a line that is there: after adding or replacing images set
+`KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` in
+`/etc/koval/server.env` to your files and restart `koval.service`. Without a
+C/C++ image `KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel and the Rust
+image. While a name points to no file, every job fails with "sandbox not
+configured": the installer warns about such a line.
 
 - The service runs as `koval`. Its data lives in
   `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in

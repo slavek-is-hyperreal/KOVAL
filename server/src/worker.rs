@@ -1803,17 +1803,21 @@ pub(crate) fn fetch_timeout_secs() -> u64 {
 }
 
 /// Effective CMake arguments of a job (koval.toml, then the request's), or the
-/// reason they are refused: Rust projects and non-CMake C projects take none.
+/// reason they are refused: Rust projects and non-CMake C projects take none,
+/// from either source. An empty list asks for nothing.
 pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
     match detection {
         Detection::C(c) => {
             let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
             crate::backend::c::effective_cmake_args(c.system, &raw, request_args)
         }
-        _ if !request_args.is_empty() => {
+        _ => {
+            let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
+            if request_args.is_empty() && crate::backend::c::toml_cmake_args(&raw)?.is_empty() {
+                return Ok(Vec::new());
+            }
             Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
         }
-        _ => Ok(Vec::new()),
     }
 }
 
@@ -4291,6 +4295,11 @@ fn main() {
         std::fs::remove_file(dir.join("koval.toml")).unwrap();
         assert!(resolve_cmake_args(&rust, &dir, &req).unwrap_err().contains("only supported for C/C++"));
         assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        // The same for its koval.toml; an empty list asks for nothing.
+        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = []\n").unwrap();
+        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
+        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap_err().contains("only supported for C/C++"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

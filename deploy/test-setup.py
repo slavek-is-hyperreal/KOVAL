@@ -2,7 +2,7 @@
 """Test of setup.sh against made-up systems: every command that could touch a machine is a fake one in PATH
 (an unexpected use of sudo or docker fails), and the system files it looks at live under a fake root.
   deploy/test-setup.py            (no root, no network, no Docker)"""
-import os, re, shutil, sqlite3, subprocess, sys, tempfile
+import os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -524,11 +524,37 @@ check("by hand, no images: nothing names a missing file, and it is said", rc == 
       and all(k + " is empty" in out for k in IMAGE_KEYS), (v, out))
 
 s = System()
-for f in ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-trixie.squashfs", "koval-c-trixie.squashfs"):
-    s.put("usr/local/lib/koval/images/" + f, "x")
+NAMES = ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-swarog-0123456789ab-trixie.squashfs",
+         "koval-c-swarog-0123456789ab-trixie.squashfs")
+LIB_IMAGES = "/usr/local/lib/koval/images/"
+for f in NAMES:
+    s.put(LIB_IMAGES[1:] + f, "x")
+    s.put(LIB_IMAGES[1:] + f + ".sha256", "x")
 rc, out = by_hand(s)
-check("by hand, files with the template's names: all named, no warning", rc == 0 and all(settings(s).get(k) for k in IMAGE_KEYS)
-      and no_missing_file(s) and "WARNING" not in out and "is empty" not in out, (settings(s), out))
+v = settings(s)
+check("by hand, the builders' names: all named, no warning", rc == 0 and [v.get(k) for k in IMAGE_KEYS]
+      == [LIB_IMAGES + f for f in NAMES] and "WARNING" not in out and "is empty" not in out, (v, out))
+
+s = System()
+for f, age in (("koval-rust-1.101.0-swarog-ffffffffffff-trixie.squashfs", 2000),
+               ("koval-rust-1.101.0-swarog-000000000000-trixie.squashfs", 1000)):
+    s.put(LIB_IMAGES[1:] + f, "x")
+    os.utime(s.root + LIB_IMAGES + f, (time.time() - age,) * 2)
+rc, out = by_hand(s)
+v = settings(s)
+check("by hand, two Rust images: the newer one; no pattern is written", rc == 0
+      and v.get("KOVAL_FC_ROOTFS", "").endswith("-000000000000-trixie.squashfs") and v.get("KOVAL_FC_KERNEL") == ""
+      and v.get("KOVAL_FC_ROOTFS_C") == "" and not any("*" in x for x in v.values()), (v, out))
+
+
+s = System()
+for side in ("vmlinux-6.18.68-koval.sha256", "vmlinux-6.18.68-koval.asc", "vmlinux-6.18.68-koval.config"):
+    write(os.path.join(s.images, side), "x", 0o644)
+    os.utime(os.path.join(s.images, side), (time.time() + 1000,) * 2)
+rc, out = s.run("--yes")
+v = settings(s)
+check("newer checksum and signature files beside the kernel are not the kernel", rc == 0
+      and v.get("KOVAL_FC_KERNEL", "").endswith("/vmlinux-6.18.68-koval"), (v, out))
 
 
 def upgrade(c_line):

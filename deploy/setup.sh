@@ -165,6 +165,7 @@ newest() {   # newest <dir> <pattern>
     local f found=""
     for f in "$1"/$2; do
         [ -f "$f" ] || continue
+        case $f in *.sha256 | *.asc | *.sig | *.config | *.partial) continue ;; esac   # beside a kernel, not one
         if [ -z "$found" ] || [ "$f" -nt "$found" ]; then found=$f; fi
     done
     echo "$found"
