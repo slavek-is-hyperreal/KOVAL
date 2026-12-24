@@ -237,9 +237,21 @@ On the server host, when a secret key may have been copied:
 4. Give the users the new `GET /keys` document over a channel they trust, and
    say that older downloads must be built again.
 
-A verifier with a **pinned** key file learns of it only from a new key file:
-it replaces the saved one, or the user sets `"status": "revoked"` on the
-entry.
+How a verifier with a **pinned** key file learns of it:
+
+- **A new key file always works.** It replaces the saved one, or the user sets
+  `"status": "revoked"` on the entry.
+- **The check when online.** With pinned keys and a configured server,
+  `koval verify` also reads the server's `GET /keys` and marks as revoked the
+  pinned keys that the server revokes. The answer can only take trust away: it
+  never adds a key and never lifts a revocation. The output says whether the
+  check happened (`revocations`); without a server, without an answer, or when
+  the server's list does not name the keys that signed, it says
+  `NOT CHECKED` and verification goes on with the file alone.
+- **What this does not promise.** Whoever controls the server can hide a
+  revocation; the check helps once the operator has the server back. What was
+  seen online is not remembered: update the key file. Offline verification
+  knows only what the file says.
 
 ### Bundle
 
@@ -308,7 +320,8 @@ or statement signature that cannot be used ends the run early:
 Keys are **pinned** (`--keys`, or `trusted-keys.json` next to the CLI config
 file) or **fetched** (`--fetch-keys`, `GET /keys` of the configured server,
 trusted for that run only); the output says which, and each signature check
-shows the state of its key (`key_state` in `--json`). A key
+shows the state of its key (`key_state` in `--json`). With pinned keys the
+server is asked for revocations ([Revoking a key](#revoking-a-key)). A key
 list entry that cannot be used is skipped and named. Failures exit with code 20 and a stable
 code: `KV-V0002` signature missing, `KV-V0003` signature invalid, `KV-V0004`
 digest mismatch, `KV-V0005` untrusted, revoked or mismatched key id, `KV-V0006` log
@@ -392,7 +405,8 @@ are expected to be faster. A cache hit is signed too, so it also costs about
   normalised profile (it contains floating-point numbers), not over canonical
   JSON, so a third party cannot recompute it from the profile alone.
 - **A revocation signed by a key kept offline**, so that it can be handed on
-  by anyone and cannot be hidden by the server,. Signing it with the other slot would not help: both
+  by anyone and cannot be hidden by the server, and remembering on the client
+  what was seen online. Signing it with the other slot would not help: both
   secret keys lie in the same directory.
 - **LMS on an HSM** for a CNSA 2.0 strict deployment; FIPS 140-3 validated
   module; hardware-protected keys.

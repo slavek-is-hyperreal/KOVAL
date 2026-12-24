@@ -383,9 +383,15 @@ signed with both algorithms. Every check is run and reported.
   ```
 
 - **Revoked keys** (`provenance.md`, "Key states"): signatures of a `revoked`
-  key are refused, also old ones; `retired` keys still verify.
+  key are refused, also old ones; `retired` keys still verify. With pinned
+  keys and a configured server, `GET /keys` is read and can only take trust
+  away. `--json`: `revocations` is `{"checked": true, "from": ...}` or
+  `{"checked": false, "reason": "no_server" | "unreachable" |
+  "keys_not_listed", ...}`; `NOT CHECKED` is not a failure (exit 0), a
+  script that needs the check must read `checked`. When the server does not
+  answer, the request can take up to 10 seconds.
 - **Result**: exit 0 and a `verified` document (`--json`: `verified`,
-  `artifact`, `bundle`, `keys`, `checks`, `skipped_keys`,
+  `artifact`, `bundle`, `keys`, `revocations`, `checks`, `skipped_keys`,
   `statement`). Any failure exits
   with **20** and one of `KV-V0002` (signature missing), `KV-V0003`
   (signature invalid), `KV-V0004` (digest mismatch), `KV-V0005` (untrusted,

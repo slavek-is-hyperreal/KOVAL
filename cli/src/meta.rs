@@ -37,7 +37,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("version", "version", &["cli"]),
     ("hardware_profile", "probe", &["profile"]),
     ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
-    ("verified", "verify", &["verified", "artifact", "bundle", "keys", "checks", "skipped_keys", "statement"]),
+    ("verified", "verify", &["verified", "artifact", "bundle", "keys", "revocations", "checks", "skipped_keys", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
     ("error", "any command on failure", &["code", "class", "exit", "message", "hint", "retryable", "docs", "retry_after_s", "http_status", "details"]),

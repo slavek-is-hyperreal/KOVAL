@@ -84,7 +84,7 @@ enum Commands {
         #[arg(long, value_name = "FILE")]
         save: Option<String>,
     },
-    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure
+    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure. With pinned keys the configured server is asked for revocations
     Verify {
         /// The artifact file, e.g. <job>.tar.gz
         artifact: String,
@@ -823,7 +823,7 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
     if !artifact.is_file() {
         return Err(KovalError::new(ErrorCode::LocalIo, text!("artifact '{artifact}' does not exist or is not a file", artifact = artifact.display())));
     }
-    let (key_list, source) = if let Some(k) = keys {
+    let (mut key_list, source) = if let Some(k) = keys {
         (kv::read_key_list(std::path::Path::new(&k))?, KeySource::Pinned(k))
     } else if fetch_keys {
         let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("--fetch-keys needs a server URL")))?;
@@ -842,7 +842,22 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
             (kv::read_bundle(&p)?, p)
         }
     };
-    Ok(Output::Verified(kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source)?))
+    // Pinned keys: the server may only take trust away.
+    let revocations = matches!(source, KeySource::Pinned(_)).then(|| kv::check_revocations(config.effective_server_url().as_deref(), &mut key_list, &bundle));
+    match kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source) {
+        Ok(mut v) => {
+            if let Some(r) = revocations {
+                v.revocations = r;
+            }
+            Ok(Output::Verified(v))
+        }
+        Err(mut e) => {
+            if let (Some(r), Some(d)) = (revocations, e.details.as_mut()) {
+                d["revocations"] = serde_json::json!(r);
+            }
+            Err(e)
+        }
+    }
 }
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {

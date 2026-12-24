@@ -22,12 +22,73 @@ pub enum KeySource {
     Fetched(String),
 }
 
+/// Whether the pinned keys were compared with the server's current list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Revocations {
+    /// False: a key revoked since the key file was saved is still accepted.
+    pub checked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<NotChecked>,
+    /// The failure of the request, when `reason` is `unreachable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotChecked {
+    /// The caller did not run [`check_revocations`].
+    NotAsked,
+    NoServer,
+    Unreachable,
+    /// The server's list does not name every key that signed.
+    KeysNotListed,
+}
+
+impl Revocations {
+    fn checked(from: &str) -> Self {
+        Revocations { checked: true, from: Some(from.to_string()), reason: None, error: None }
+    }
+
+    fn not_checked(reason: NotChecked, from: Option<String>, error: Option<String>) -> Self {
+        Revocations { checked: false, from, reason: Some(reason), error }
+    }
+}
+
+/// Asks the server which of the pinned `keys` it has revoked and marks them.
+/// The answer can only take trust away ([`KeyList::take_revocations`]); it
+/// never adds a key. A server that was broken into can hide a revocation.
+pub fn check_revocations(server_url: Option<&str>, keys: &mut KeyList, bundle: &Bundle) -> Revocations {
+    let Some(server) = server_url else {
+        return Revocations::not_checked(NotChecked::NoServer, None, None);
+    };
+    let url = format!("{}/keys", server.trim_end_matches('/'));
+    match fetch_key_list(server) {
+        Ok(current) => {
+            keys.take_revocations(&current);
+            let signatures = bundle.dsse_envelope.signatures.iter().chain(&bundle.log.checkpoint.signatures);
+            let mut signers = signatures.map(|s| &s.keyid).peekable();
+            if signers.peek().is_some() && signers.all(|id| current.state(id).is_some()) {
+                Revocations::checked(&url)
+            } else {
+                Revocations::not_checked(NotChecked::KeysNotListed, Some(url), None)
+            }
+        }
+        Err(e) => Revocations::not_checked(NotChecked::Unreachable, Some(url), Some(e.message)),
+    }
+}
+
 /// The result of a successful verification.
 #[derive(Debug, Clone, Serialize)]
 pub struct Verified {
     pub artifact: String,
     pub bundle: String,
     pub keys: KeySource,
+    /// For pinned keys, [`check_revocations`] fills this in; fetched keys are
+    /// the server's current list.
+    pub revocations: Revocations,
     pub report: Report,
 }
 
@@ -119,7 +180,11 @@ pub fn verify_artifact(artifact: &Path, bundle_path: &Path, bundle: &Bundle, key
         }
         return Err(e);
     }
-    Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, report })
+    let revocations = match &source {
+        KeySource::Fetched(url) => Revocations::checked(url),
+        KeySource::Pinned(_) => Revocations::not_checked(NotChecked::NotAsked, None, None),
+    };
+    Ok(Verified { artifact: artifact.display().to_string(), bundle: bundle_path.display().to_string(), keys: source, revocations, report })
 }
 
 #[cfg(test)]
