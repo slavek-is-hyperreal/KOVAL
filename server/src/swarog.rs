@@ -58,6 +58,12 @@ const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
 pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
 const SCAN_LIST_MAX: usize = 20;
+/// Undecodable places inside known functions of one file that are kept for the
+/// jump-table rule of `code::reached_unknown` (the walk needs none of them).
+/// In doubt, the ones past the limit count as reached.
+const SCAN_UNDECODABLE_MAX: usize = if cfg!(test) { 4 } else { 1 << 20 };
+/// Addresses of reached undecodable bytes named per file.
+const SCAN_UNKNOWN_AT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -712,8 +718,18 @@ pub struct ScanResult {
     /// accepted as a hint (`swarog_doctor::isa::is_prefetchw_hint` cites the
     /// manuals), not counted as violations.
     pub prefetchw_as_hint: u64,
-    /// Bytes in executable sections that do not decode (data in code).
+    /// Places in executable sections that do not decode: data in code, or
+    /// instructions newer than the decoder.
     pub undecodable: u64,
+    /// Those of them that control flow reaches (`swarog_doctor::code::reached_unknown`,
+    /// as in the doctor): what they need is not checked. Object files are not
+    /// linked, so no path is walked in them: their places are only counted,
+    /// and whether they are code is not known. A returned program that links
+    /// them is checked on its own.
+    pub undecodable_reached: u64,
+    /// Addresses of the first of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub undecodable_reached_at: Vec<String>,
 }
 
 /// An ELF header that names an x86 machine, whatever else it says.
@@ -761,6 +777,8 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
     let mut fmt = iced_x86::FastFormatter::new();
     let mut text = String::new();
     let mut stray = None;
+    let mut invalid = Vec::new();
+    let mut invalid_dropped = 0usize;
     code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, aligned| {
         let known = || {
             let i = functions.partition_point(|f| f.start <= ins.ip());
@@ -771,6 +789,14 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
         }
         if ins.is_invalid() {
             r.undecodable += 1;
+            // Outside every known function only the walk can reach it.
+            if known() {
+                if invalid.len() < SCAN_UNDECODABLE_MAX {
+                    invalid.push(ins.ip());
+                } else {
+                    invalid_dropped += 1;
+                }
+            }
             return;
         }
         r.instructions += 1;
@@ -807,10 +833,18 @@ fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r
             r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None });
         }
     });
-    match stray {
-        Some(t) => Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable")),
-        None => Ok(true),
+    if let Some(t) = stray {
+        return Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable"));
     }
+    if !view.relocatable {
+        let reached = code::reached_unknown(&e, bytes, &view.ranges, &functions, &invalid);
+        r.undecodable_reached += (reached.len() + invalid_dropped) as u64;
+        // The sweep does not count what a branch into an instruction reaches.
+        r.undecodable = r.undecodable.max(r.undecodable_reached);
+        let room = SCAN_UNKNOWN_AT.saturating_sub(r.undecodable_reached_at.len());
+        r.undecodable_reached_at.extend(reached.iter().take(room).map(|a| format!("{a:#x}")));
+    }
+    Ok(true)
 }
 
 /// The name of an archive member from its header field `raw`; `long` is the
@@ -1047,6 +1081,23 @@ pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec
         ));
     }
     w
+}
+
+/// One sentence per file whose control flow reaches bytes that do not decode:
+/// it was not fully checked. Proofs and exceptions do not clear this.
+pub fn not_fully_checked(scans: &[ScanResult]) -> Vec<String> {
+    scans
+        .iter()
+        .filter(|r| r.undecodable_reached > 0)
+        .map(|r| {
+            let at = if r.undecodable_reached_at.is_empty() { String::new() } else { format!(": {}", r.undecodable_reached_at.join(", ")) };
+            format!(
+                "{}: not fully checked: the code runs into bytes that cannot be decoded ({}{at}): newer instructions than the \
+                 decoder knows, or data taken for code; what they need was not checked against the target CPU",
+                r.file, r.undecodable_reached
+            )
+        })
+        .collect()
 }
 
 /// Short text of the violations for an error message (first 5 per file).
@@ -1495,6 +1546,47 @@ mod tests {
     const LZCNT: &[u8] = &[0xf3, 0x0f, 0xbd, 0xc1];
     const ENDBR64: &[u8] = &[0xf3, 0x0f, 0x1e, 0xfa];
     const RET: &[u8] = &[0xc3];
+
+    /// [`elf_with_code`] with its symbol defined in the code section, so that
+    /// it is a known function of `size` bytes (0: to the end of the section).
+    fn elf_with_function(code: &[u8], size: u8) -> Vec<u8> {
+        let mut file = elf_with_code(code);
+        let sym: &[u8] = &[1, 0, 0, 0, 0x12, 0, 0, 0, 0, 0x10];
+        let at = file.windows(sym.len()).position(|w| w == sym).unwrap();
+        file[at + 6] = 1;
+        file[at + 16] = size;
+        file
+    }
+
+    fn scan_file(file: &[u8]) -> ScanResult {
+        let d = std::env::temp_dir().join(format!("koval_scan_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&d, file).unwrap();
+        let flags: Vec<String> = IVY.iter().map(|s| s.to_string()).collect();
+        let r = scan_elf(&d, &flags).unwrap().unwrap();
+        std::fs::remove_file(&d).ok();
+        r
+    }
+
+    #[test]
+    fn an_object_file_reaches_nothing_and_a_program_does() {
+        // `ud0`, then `06`, which is no instruction in 64-bit code; `ret`.
+        let code = [&[0x0f, 0xff, 0xff, 0x06][..], RET].concat();
+        let mut file = elf_with_function(&code, 0);
+        let program = scan_file(&file);
+        assert_eq!((program.undecodable_reached, program.undecodable_reached_at.len()), (1, 1), "{program:?}");
+        file[16] = 1; // ET_REL: not linked, no path leads anywhere
+        let r = scan_file(&file);
+        assert_eq!((r.undecodable, r.undecodable_reached), (1, 0), "{r:?}");
+    }
+
+    #[test]
+    fn data_outside_the_known_functions_is_not_reached_however_much_there_is() {
+        // `ret`, the whole function; then more undecodable places than the
+        // scan keeps.
+        let r = scan_file(&elf_with_function(&[RET, &[0x06; 64]].concat(), 1));
+        assert!(r.undecodable > SCAN_UNDECODABLE_MAX as u64, "{r:?}");
+        assert_eq!(r.undecodable_reached, 0, "{r:?}");
+    }
 
     #[test]
     fn scan_finds_avx2_on_ivy_bridge_and_names_the_function() {

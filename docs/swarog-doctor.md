@@ -367,6 +367,14 @@ from the findings only the instructions **proven** (`evidence.kind` of
   the branch is not taken) and recorded as warnings, as are
   `wrong_feature_test` findings.
 
+The scan treats bytes that do not decode as the doctor does (above), with the
+same function: reached ones mean that the file was not fully checked. That fails
+the job under `on_violation = "error"` and is a warning otherwise. One
+difference: in object files and static libraries the scan only counts them,
+because a library with tables in hand-written assembly would else be lost from
+the result. Whether they are code is then not known; a returned program that
+links them is checked on its own.
+
 With `enable = "scan"` a scan that fails is a warning in the job's metadata
 (`ISA scan failed: ...`), and no `scan` results are recorded: that build was
 not checked, and `build_metadata.isa_scan` says `not_run`.
