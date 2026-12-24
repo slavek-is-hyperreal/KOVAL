@@ -538,6 +538,57 @@ async fn the_plan_shows_the_options_of_the_request_and_their_source() {
 }
 
 #[tokio::test]
+async fn the_plan_refuses_an_unknown_key_of_the_c_table() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n"), ("koval.toml", "[c]\nmake_arg = [\"V=1\"]\n")]);
+    let (status, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let message = v["message"].as_str().unwrap();
+    assert!(message.starts_with("koval.toml [c]: unknown key \"make_arg\"; the nearest known key is \"make_args\""), "{v}");
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// A Rust project whose `koval.toml` adds `[c] cmake_args` to the usual rules.
+fn rust_remote_with_cmake_args(root: &Path) -> (String, String) {
+    let toml = format!("{RUST_KOVAL}\n[c]\ncmake_args = [\"-DA=1\"]\n");
+    remote(root, &[("Cargo.toml", RUST_MANIFEST), ("src/main.rs", "fn main() {}\n"), ("koval.toml", &toml)])
+}
+
+#[tokio::test]
+async fn the_plan_refuses_cmake_args_in_the_file_of_a_rust_project() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = rust_remote_with_cmake_args(&d.0);
+    let (status, v) = send(&s, Some("alice"), request(&url).to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("cmake_args are only supported for C/C++"), "{v}");
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// The job itself, not only the plan: the cache holds what it would have been served.
+#[test]
+fn a_rust_job_with_cmake_args_in_its_file_fails() {
+    let d = Dir::new();
+    let (url, commit) = rust_remote_with_cmake_args(&d.0);
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    let artifacts = d.0.join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let job = job(&url);
+    {
+        let c = conn.lock().unwrap();
+        db::insert_token(&c, "h", "t", "t").unwrap();
+        seed_cache(&c, &d.0, &rust_key(&url, &commit, &image_id("rust image"), true));
+        db::insert_job(&c, &job.id, 1, &job.project, &job.git_ref, &job.hardware, "t", &job.job_type, None).unwrap();
+    }
+    let (id, sandbox) = (job.id.clone(), vm_sandbox(&d.0));
+    crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(sandbox)).unwrap();
+    let s = db::get_job_status(&conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!(s.status, "failed", "{:?}", s.error_msg);
+    assert!(s.error_msg.as_deref().unwrap_or_default().contains("cmake_args are only supported for C/C++"), "{:?}", s.error_msg);
+}
+
+#[tokio::test]
 async fn the_request_chooses_submodules_over_koval_toml() {
     let d = Dir::new();
     let s = vm_server(&d.0);

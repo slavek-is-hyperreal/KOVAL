@@ -28,7 +28,7 @@ A `koval.toml` file is composed of an array of tables named `[[rules]]`. Each ru
 ### Hardware Match Criteria (Conditional Fields)
 All specified criteria in a single rule must be met for the rule to apply (logical AND).
 
-In `[[rules]]`, `[defaults]` and `[c]` an unknown key is ignored, not refused. Check the spelling: a rule whose only condition is misspelled has no condition and applies to every profile.
+In `[c]` an unknown key, a subtable included, is refused, and the error names the nearest known key. In `[[rules]]` and `[defaults]` an unknown key is ignored, not refused. Check the spelling: a rule whose only condition is misspelled has no condition and applies to every profile.
 
 | Field Name | Type | Description |
 |---|---|---|

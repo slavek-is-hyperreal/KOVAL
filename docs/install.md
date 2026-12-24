@@ -84,19 +84,41 @@ times in all, 2 seconds apart, then stops with an error; run it again. Details: 
 
 ## By hand
 
-The wizard runs these; you can too.
+The wizard runs these; you can too. First build the kernel and the images ([above](#guest-kernel-and-images)):
+the two scripts leave `build/rust-image/koval-rust-1.101.0-swarog-<commit12>-trixie.squashfs` and
+`build/c-image/koval-c-swarog-<commit12>-trixie.squashfs`, where `<commit12>` is the commit they were built from.
+In the block below put the path of your kernel; without a C/C++ image leave out the two mentions of `C_IMAGE`.
 
 ```bash
 cargo build --release --locked -p server -p koval-cli
 sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
-sudo deploy/firecracker/selftest.sh <vmlinux> <rootfs.squashfs>
-sudo KOVAL_FETCH_SYSROOT=/opt/pinned-rust-toolchain deploy/systemd/install-service.sh target/release/server
+
+# your three files: the kernel (its name must start with vmlinux) and the images, one of each
+KERNEL=/path/to/vmlinux-6.18.68-koval
+RUST_IMAGE=$(ls -t build/rust-image/koval-rust-*.squashfs | head -n 1)   # the newest one
+C_IMAGE=$(ls -t build/c-image/koval-c-*.squashfs | head -n 1)
+IMAGES=/usr/local/lib/koval/images              # where the server looks for them
+sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" "$RUST_IMAGE" "$C_IMAGE"
+sudo deploy/firecracker/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$IMAGES/$(basename "$RUST_IMAGE")"
+
+# the toolchain of Rust builds, outside your home: the service cannot read a home directory
+rustup toolchain install 1.101.0 --profile minimal
+sudo deploy/setup-lib/root.sh copy-toolchain "$(rustup run 1.101.0 rustc --print sysroot)" \
+    /usr/local/lib/koval/rust-1.101.0
+sudo KOVAL_FETCH_SYSROOT=/usr/local/lib/koval/rust-1.101.0 \
+    deploy/systemd/install-service.sh target/release/server
+
 sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
+# the P-384 signing keys at once (a timer does it from then on); Keycloak's first start takes a few minutes
+until curl -sf http://127.0.0.1:8180/realms/koval/.well-known/openid-configuration >/dev/null; do sleep 5; done
+KOVAL_DATA_DIR=/srv/koval deploy/keycloak/rotate-keys.sh
+install -D -m 0755 target/release/koval ~/.local/bin/koval      # ~/.local/bin must be on your PATH
 ```
 
-Copy the kernel and the images to `/usr/local/lib/koval/images` and set `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and
-`KOVAL_FC_ROOTFS_C` in `/etc/koval/server.env` to their real names. `install-service.sh` leaves a name empty when
-there is no file under the template's name, and says so. Without a C/C++ image leave the last one empty.
+`install-service.sh` writes into `/etc/koval/server.env` the newest file of `/usr/local/lib/koval/images` that
+matches `vmlinux*`, `koval-rust-*.squashfs` and `koval-c-*.squashfs`, and leaves a line empty when there is none.
+It never changes a line that is already there: for images added or replaced later, write their names into
+`KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` yourself.
 
 Then add to `/etc/koval/server.env` and restart `koval.service` (without this the server does not accept
 accounts):
@@ -104,6 +126,10 @@ accounts):
 ```bash
 KOVAL_AUTH_MODE=oidc
 KOVAL_OIDC_ISSUER=http://127.0.0.1:8180/realms/koval
+```
+
+```bash
+sudo systemctl restart koval.service
 ```
 
 And make the account and log in:

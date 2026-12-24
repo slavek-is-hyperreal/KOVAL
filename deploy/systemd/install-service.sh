@@ -7,7 +7,8 @@
 # kernel and root filesystems (default /usr/local/lib/koval/images).
 # KOVAL_FETCH_SYSROOT is a pinned Rust toolchain directory readable by the
 # service user (needed only when /etc/koval/server.env is created).
-# A new line of server.env never names an image file that is not there: it is left empty, and said so.
+# A new line of server.env names the newest image file that matches the template's pattern (checksum, signature
+# and config files beside it are skipped); never a file that is not there: without one the line is empty, and said so.
 set -euo pipefail
 umask 022
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
@@ -35,10 +36,22 @@ trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT"' EXIT
 render "$HERE/server.env.example" > "$TMP_ENV"
 render "$HERE/koval.service" > "$TMP_UNIT"
 IMAGE_KEYS="KOVAL_FC_KERNEL KOVAL_FC_ROOTFS KOVAL_FC_ROOTFS_C"
-# one such name makes the server refuse every job; only the template is changed here, never a line of server.env
+newest() {   # newest <name pattern>: the newest such file of $IMAGES, else nothing
+    local f found=""
+    for f in "$R$IMAGES"/$1; do
+        [ -f "$f" ] || continue
+        case $f in *.sha256 | *.asc | *.sig | *.config | *.partial) continue ;; esac   # beside a kernel, not one
+        if [ -z "$found" ] || [ "$f" -nt "$found" ]; then found=$f; fi
+    done
+    found=${found#"$R"}
+    safe_path "$found" || found=""
+    echo "$found"
+}
+# a name of a missing file makes the server refuse every job; only the template is changed here, never server.env
 for key in $IMAGE_KEYS; do
-    value=$(sed -n "s/^$key=//p" "$TMP_ENV")
-    [ -f "$R$value" ] || sed -i "s|^$key=.*|$key=|" "$TMP_ENV"
+    pattern=$(sed -n "s/^$key=//p" "$TMP_ENV")
+    value=$(newest "${pattern##*/}")
+    sed -i "s|^$key=.*|$key=$value|" "$TMP_ENV"
 done
 if [ ! -f "$R/etc/koval/server.env" ]; then
     [ -n "$SYSROOT" ] || { echo "set KOVAL_FETCH_SYSROOT (pinned Rust toolchain dir) for a new install" >&2; exit 1; }
