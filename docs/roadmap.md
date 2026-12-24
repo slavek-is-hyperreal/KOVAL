@@ -166,11 +166,11 @@ The current version of each decision; the date is when it was last changed.
 - **Multi-user authentication.** Keycloak/OIDC resource server (ES384 only), roles `koval-read` / `koval-build` / `koval-admin`, per-user principals, service accounts, break-glass admin, and a Keycloak deployment with key rotation. Legacy API tokens keep working.
 - **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `koval build`, `job wait`, `job download`.
 - **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
-- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`security-review-2026-12.md`).
+- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`../archive/2026-12-17-security-review-2026-12/security-review-2026-12.md`).
 - **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`swarog/docs/koval-integration.md`).
 - **Provenance, first slice:** signed statements, transparency log, `koval verify` (`provenance.md`).
 - **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`).
-- **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`results-llama-cpp-2026-12.md`).
+- **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`../archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md`).
 - **SWARog stages 1 to 4** (separate tool, `swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
 
 ---
@@ -946,10 +946,16 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
 
 ## Later
 
-- **Go plugin** (`dev_plans.md`) and other language toolchains behind the plugin protocol.
+- **Go plugin** (`GOAMD64`, `GOARM64`, `GOARM` from the CPU flags; PGO through `default.pgo`) and other language toolchains behind the plugin protocol.
 - **Shared LLVM link layer:** full LTO, PGO and BOLT against the hardware profile for every LLVM language, including mixed Rust and C programs.
 - **BOLT** binary optimization after PGO.
-- **Measured GPU fields in the profile** (upload and readback bandwidth, launch cost, compute throughput), proposed in `dev_plans.md`.
+- **Measured GPU fields in the profile**, for a consumer that places work on CPU or GPU
+  (OxiScript). An additive change of KHP version 0, measured by `koval-probe` per Vulkan device
+  under a hard time limit: `upload_mibs` and `readback_mibs` (MiB/s, copy of a 64 MiB buffer,
+  median), `launch_us` (empty dispatch plus wait, median), `compute_gops` (a fixed integer kernel
+  such as a 3x3 box blur, 10^9 simple operations per second), `driver_version` (so that a driver
+  update invalidates the measurements), and for the CPU `simd_mibs` (a fixed SIMD kernel on all
+  cores). `docs/hardware-profile.md`, the JSON Schema and `schema/src/lib.rs` change together.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
 - **`koval-ops`, an operations assistant** (2026-12-18): a small Rust service
   that reads Koval's events and logs through the JSON API, groups failed

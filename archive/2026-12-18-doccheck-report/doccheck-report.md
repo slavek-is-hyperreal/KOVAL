@@ -1,8 +1,8 @@
 # SWARog doc cross-check report (2026-12-18)
 
 **Status: dated snapshot, partly superseded.** The body below is the report of 2026-12-18, written
-against the plugin before the 2026-12 fixes ([fixes-2026-12.md](fixes-2026-12.md)). Current numbers
-(same Intrinsics Guide file, sha256 in [references.md](references.md), plugin of `dev` after the fixes,
+against the plugin before the 2026-12 fixes ([fixes-2026-12.md](../2026-12-18-fixes-2026-12/fixes-2026-12.md)). Current numbers
+(same Intrinsics Guide file, sha256 in [references.md](../../swarog/docs/references.md), plugin of `dev` after the fixes,
 `doccheck.py --check`):
 
 | Category | Snapshot below | After the fixes |
@@ -120,7 +120,7 @@ decides "target has the feature, keep native".
 | `round` modes 0-3 and MXCSR (imm bit 2) | [SDM] Vol. 2B 4-586 | CONSISTENT for the modes; see D2 for DAZ; imm bit 3 (suppress precision exception) is not reproduced (flags are out of scope, as documented). |
 | `vcvtps2ph` rounding | see D1 | was DIFFERS when MXCSR.RC is not nearest; fixed 2026-12 (MXCSR.DAZ still not modelled then; it is now) |
 | `rdtscp` | see D3 | DIFFERS (documented) |
-| AES / PCLMUL / SHA | written before stage 4 reached `dev` | semantics not re-read against the docs in this report (stage 4 checks them by FIPS-197, NIST and GCM known answers and by the SDE oracle, see [stage4-crypto.md](stage4-crypto.md)); the `aesni.*` classification issues listed above are fixed |
+| AES / PCLMUL / SHA | written before stage 4 reached `dev` | semantics not re-read against the docs in this report (stage 4 checks them by FIPS-197, NIST and GCM known answers and by the SDE oracle, see [stage4-crypto.md](../2026-12-18-stage4-crypto/stage4-crypto.md)); the `aesni.*` classification issues listed above are fixed |
 
 ## UNLISTED-IN-SWAROG, by Intel CPUID (intrinsics with an `llvm.x86.*` name and no table entry)
 

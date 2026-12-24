@@ -1,0 +1,68 @@
+# What the lowerings promise
+
+Decisions that still hold and that later changes must keep. They were first written in
+the stage reports and the fix list of December 2026, which are now [archived](../../archive/README.md)
+and describe the past. Where this page and the code disagree, find out which one is wrong.
+
+## Target features of a rewritten function
+
+- The new `target-features` are the function's ISA features that the target has, its mode
+  features (retpoline, speculative load hardening and the like), and then, last, its negations
+  and those of the target (an explicit `-aes`, for example)
+  (`rewrittenFeatures` in `lib/SWARogLower.cpp`). An ISA feature the target lacks is never
+  added or kept; a negation is never dropped.
+- One exception: where a rule accepts either of two features and the function has only the one
+  the target lacks, the other one is added (`otherAlternatives`).
+- `rdtscp` is not an LLVM feature. The pass derives it: SSE4.2 or SSE4a, the AMD CPUs listed in
+  `hasRdtscp`, or an explicit `+rdtscp`. K8 counts as lacking it.
+- LLVM does not list `aes` for Westmere to Broadwell and Silvermont, although they have AES-NI;
+  `makeTarget` adds it for these CPU names. A part with AES fused off needs `-aes` in the target
+  features or `SWAROG_LOWER_ALL=1`.
+
+## Scalar instructions
+
+- `crc32` is CRC32C (Castagnoli, reflected polynomial `0x82F63B78`) with no inversion. It is not
+  the CRC-32 of zlib and gzip.
+- `pcmpistr*` and `pcmpestr*`: all 128 values of the immediate are lowered; bit 7 is reserved and
+  is an error.
+- `pdep` and `pext` with a mask known only at run time loop over its set bits: **not constant
+  time**, do not use them with secret masks. A constant mask becomes straight-line code.
+- The pdep/pext and crypto helper functions are `linkonce_odr` hidden, not `internal`:
+  interprocedural passes rewrite the arguments of internal functions.
+- `tzcnt` on a target without BMI1: LLVM emits `rep bsf` (the same bytes) for `cttz` and tests
+  for zero itself, so compiled code is safe. The bytes cannot be told from a hand-written
+  `tzcnt`: `check-isa.sh` and `scan-asm` print a note and fail only with `--strict`. Use
+  `--strict` for a binary that may hold hand-written assembly.
+- `lzcnt` on a target without LZCNT is always a finding: it runs as `bsr` and gives another
+  number.
+- TBM: Intel SDE does not emulate it, so the oracle is a reference implementation written from
+  the AMD manual (`test/tbm_equiv.c`), anchored on the BMI1 `bextr` of real hardware or SDE.
+
+## Crypto
+
+- AES is bit-sliced and constant time by default. The S-box is the Boyar-Peralta depth-16
+  circuit (J. Boyar and R. Peralta, *A Small Depth-16 Circuit for the AES S-Box*, IFIP SEC
+  2012), written out from the paper, not copied from licensed code.
+- The opt-in `aes-table` is faster and **not constant time**: the table index depends on the key.
+- PCLMULQDQ is described in [fast-lowerings.md](fast-lowerings.md#4-pclmulqdq-without-pclmul-integer-multiplies).
+  SHA-1 and SHA-256 use no table.
+- What "constant time" claims: no branch, no `select`, no address, no shift amount and no division
+  depends on the data. It is checked on the IR (`-swarog-ct-check`, which must reject `aes-table`) and on
+  machine code (test group `ct`). It is not a timing proof for any processor, and no wall-clock
+  (dudect-style) test was run. It assumes that multiplies take constant time.
+- Key Locker is refused: wrapped keys cannot be emulated.
+
+## FMA without FMA hardware
+
+- NaN result: the first NaN of `a`, `b`, `c` in this order, quieted, never negated; an invalid
+  operation without a NaN input gives the default NaN (`fmaNaN`).
+- Two NaN multiplicands: native code is not stable (it depends on the 132/213/231 form the
+  compiler picks), so the lowering follows the definition of the intrinsic. The same holds for
+  an `fneg` that one compiler folds into the instruction and another does not: the i686 oracle
+  of the Rust matrix returns a negated NaN there.
+- f32 on a target with SSE2 is computed in double with rounding to odd (S. Boldo and
+  G. Melquiond, IEEE Transactions on Computers 57(4), 2008); f64, and f32 without SSE2, use an
+  integer helper. Without SSE2, x87 extended precision would break the error term.
+  `SWAROG_FMA_IMPL=int|odd` forces one of the two, for tests and benchmarks.
+- `fma-unfused` (opt-in) is a multiply and an add: two roundings, and other NaN bits.
+- Rounding modes and exception flags: see [Known limitations](../README.md#known-limitations-and-known-bugs).

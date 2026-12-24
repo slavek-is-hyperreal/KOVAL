@@ -1,7 +1,7 @@
 {
  "format": "swarog-x86-known", "version": 0,
  "mismatches": [
-  {"match": "_f(n)?m(add|sub|addsub|subadd)(_round)?_(pd|sd)$", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: the f64 FMA lowering rounds to nearest even and does not model MXCSR (docs/fixes-2026-12.md)"},
+  {"match": "_f(n)?m(add|sub|addsub|subadd)(_round)?_(pd|sd)$", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: the f64 FMA lowering rounds to nearest even and does not model MXCSR (README.md, known limitations, item 2)"},
   {"match": "^_mm(256)?_dp_p[sd]$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "known limit: NaN payloads are outside the exactness claim of the dpps/dppd lowering (README.md)", "nan_only": true},
   {"match": "^_mm(_mask|_maskz)?_(add|mul)_ph$", "results": ["mismatch"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): FP16 arithmetic through float picks another NaN payload than the native instruction", "nan_only": true},
   {"name": "_mm_cvtps_ph", "results": ["mismatch-mxcsr"], "rungs": ["x86-64", "core2", "pentium-m-m32", "ivybridge"], "why": "BUG (stage 5A): vcvtps2ph with a directed rounding immediate ignores MXCSR.DAZ"},

@@ -1,0 +1,15 @@
+notatka o pliku test_install.sh (dawniej test_install.sh)
+
+PL
+Co to było: Kopia instalatora, który generuje serwer, z wartościami dla localhost:8090.
+Kto i kiedy używał: Dodana 2026-05-26 razem z instalatorem. Kto i kiedy ją uruchamiał: nie wiadomo. Wspomina o niej tylko dev_plans.md.
+Dlaczego w archiwum: Stara kopia: instalator zmieniał się dalej bez niej. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: server/src/assets/install.sh (szablon, który serwer podaje pod GET /install/{project}).
+Ostatni commit w starym miejscu: 8ba95ff (2026-12-17)
+
+EN
+What it was: A copy of the installer that the server generates, with values for localhost:8090.
+Who used it and when: Added on 2026-05-26 with the installer. Who ran it and when: unknown. Only dev_plans.md names it.
+Why archived: An old copy: the installer changed without it. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: server/src/assets/install.sh (the template that the server serves at GET /install/{project}).
+Last commit in the old place: 8ba95ff (2026-12-17)

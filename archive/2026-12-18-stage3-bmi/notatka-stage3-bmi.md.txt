@@ -1,0 +1,15 @@
+notatka o pliku stage3-bmi.md (dawniej swarog/docs/stage3-bmi.md)
+
+PL
+Co to było: Raport z etapu 3 SWARoga: BMI1, BMI2, TBM, LZCNT i pokrewne.
+Kto i kiedy używał: Opis działania dla testów grupy bmi i dla czytających kod.
+Dlaczego w archiwum: Raport z końca etapu; liczby testów to stan z tamtego dnia. Decyzja właściciela z 2026-12-24: nic nie usuwamy.
+Co go zastępuje: swarog/docs/guarantees.md, swarog/rules/bmi.automagicon, swarog/README.md.
+Ostatni commit w starym miejscu: 2fafdb7 (2026-12-18)
+
+EN
+What it was: The report of SWARog stage 3: BMI1, BMI2, TBM, LZCNT and relatives.
+Who used it and when: The description of behaviour behind test group bmi and for readers of the code.
+Why archived: A report of the end of a stage; its test numbers are of that day. Owner's decision of 2026-12-24: nothing is deleted.
+What replaces it: swarog/docs/guarantees.md, swarog/rules/bmi.automagicon, swarog/README.md.
+Last commit in the old place: 2fafdb7 (2026-12-18)

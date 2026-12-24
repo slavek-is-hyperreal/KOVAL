@@ -67,5 +67,5 @@ claim about CPU tuning.
 ## Next
 
 Hand-written SSSE3/AVX kernels for TQ1_0/TQ2_0 (`pmaddubsw`, 128-bit),
-the first rung of the SIMD ladder ([ideas/swarog.md](../ideas/swarog.md)), should go well
+the first rung of the SIMD ladder ([ideas/swarog.md](../../ideas/swarog.md)), should go well
 beyond what the compiler finds in the generic code.
