@@ -627,3 +627,15 @@ fn installer_keeps_to_the_server_address() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn installer_works_with_a_wget_that_cannot_show_headers() {
+    let Some(busybox) = program("busybox") else {
+        eprintln!("SKIPPED: no BusyBox on this machine");
+        return;
+    };
+    let m = Machine::new(Shell::DashBusyboxTools);
+    m.script("wget", &format!("case \"$*\" in *--help*) echo '\t-q\t\tQuiet' >&2; exit 0 ;; esac\nfor a in \"$@\"; do [ \"$a\" = -S ] && {{ echo 'wget: unrecognized option: S' >&2; exit 1; }}; done\nexec '{}' wget \"$@\"", busybox.display()));
+    let r = m.run(Served::of(&good()), &[]);
+    assert!(r.ok && m.installed("bin/prog"), "{}", r.out);
+}

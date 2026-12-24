@@ -121,19 +121,23 @@ trap cleanup EXIT
 say "--> Downloading static hardware probe for %s..." "${TARGET_ARCH}"
 PROBE_PATH="${TMP_DIR}/koval-probe"
 
-# The server is asked at its own address only: a redirect is not followed, so that the token and the
+# The server is asked at its own address only: a redirect ends the installer, so that the token and the
 # program that is run here are those of this server.
 HEADERS="${TMP_DIR}/headers"
 ERRORS="${TMP_DIR}/errors"
 NO_REDIRECT=""
+SHOW_HEADERS=""
 # Check if curl or wget is available
 if command -v curl >/dev/null 2>&1; then
     CLIENT="curl"
 elif command -v wget >/dev/null 2>&1; then
     CLIENT="wget"
-    case "$(wget --help 2>&1)" in
+    WGET_HELP=$(wget --help 2>&1 || true)
+    case "$WGET_HELP" in
         *--max-redirect*) NO_REDIRECT="--max-redirect=0" ;;
     esac
+    # Not every wget can show the headers of an answer (-S).
+    if printf '%s\n' "$WGET_HELP" | grep -qE '^[[:space:]]+-S([[:space:]]|,)'; then SHOW_HEADERS="-S"; fi
 else
     warn "Error: Neither curl nor wget was found. Please install one of them."
     exit 1
@@ -158,9 +162,9 @@ ask() {
     if [ "$CLIENT" = "curl" ]; then
         curl -sSf -D "$HEADERS" -o "$OUT" "$@" "$URL" 2>"$ERRORS" || ASKED=$?
     else
-        # -S: the headers of the answer, on standard error.
+        # The headers of the answer go to standard error.
         # shellcheck disable=SC2086
-        wget -q -S $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
+        wget -q $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
         grep -v '^ ' "$HEADERS" > "$ERRORS" || true
     fi
     refuse_redirect
