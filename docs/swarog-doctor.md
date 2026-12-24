@@ -174,12 +174,17 @@ and can compute something else: such a processor ignores the F3 prefix and runs
   (`-mbmi`, `-march=haswell`) may rely on either. What to do: check both, or
   choose a target with BMI1.
 
+CPUID tests are not looked at here: a `tzcnt` that runs only after a test for
+BMI1 is counted too, and is harmless.
+
 The instructions are defined under TZCNT and BSF in volume 2 of the
 [Intel 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 The text output names the count and the first functions per file and explains
 once at the end; `--json` has the same in `notes`. It is common: at
 `--target x86-64-v2`, without libraries, 7 of 35 distribution programs and tools
-looked at on one machine had it, the two Rust ones among them.
+looked at on one machine had it, the two Rust ones among them. With libraries
+(the default) it is more common still: that machine's glibc has hundreds, so
+even `ls` gets the note.
 
 `prefetchw` in 64-bit code on a target without it is counted separately too
 (`prefetchw_as_hint`): it is only a hint. AMD APM volume 3 lists it as supported

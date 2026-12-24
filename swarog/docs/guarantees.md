@@ -35,7 +35,8 @@ and describe the past. Where this page and the code disagree, find out which one
   clears ZF and leaves CF undefined). LLVM emits `rep bsf` (the same bytes) for `cttz` and
   handles zero itself, so code compiled for such a target is safe. Code built for a processor
   with BMI1 may rely on `tzcnt`, and the bytes cannot tell: `check-isa.sh` and `scan-asm` print
-  a note and fail only with `--strict`; `swarog doctor` accepts it and explains
+  a note and fail only with `--strict`; `swarog doctor` accepts it (without looking at CPUID
+  guards) and explains
   ([swarog-doctor.md](../../docs/swarog-doctor.md)). Use `--strict` for a binary that may hold
   hand-written assembly.
 - `lzcnt` on a target without LZCNT is always a finding: it runs as `bsr` and gives another

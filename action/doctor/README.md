@@ -94,7 +94,8 @@ the value is the same, but the flags ZF and CF are not. LLVM and GCC emit these
 bytes on purpose (`rep bsf`) and handle 0 apart, and nobody can tell them from a
 `tzcnt` somebody meant, so this is information, not a warning: it is counted in
 `tzcnt-as-bsf`, listed in the job summary with the first functions, and never
-changes `result`. Rust programs built for such a CPU usually have some. It is
+changes `result`. CPUID tests are not looked at for this count: a `tzcnt`
+behind a test for BMI1 is counted too, and is harmless. Rust programs built for such a CPU usually have some. It is
 harmless where 0 never reaches the instruction or is tested apart, and ZF and CF
 are not read after it. Check this in hand-written assembly and in code built for
 a CPU with BMI1 (`-mbmi`, `-march=haswell`), or set `min-cpu` to a CPU with

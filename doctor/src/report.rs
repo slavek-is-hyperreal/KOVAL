@@ -158,7 +158,7 @@ pub struct Note {
     pub url: &'static str,
 }
 
-pub const TZCNT_NOTE: &str = "the target has no BMI1: its processor ignores the F3 prefix of `tzcnt` and runs `bsf`, so the program does not stop, but it can compute something else. For input 0, `tzcnt` gives the operand size (CF=1, ZF=0), `bsf` leaves the destination undefined (ZF=1). For other inputs the value is the same, the flags are not: `tzcnt` sets ZF when bit 0 of the input is set and clears CF; `bsf` clears ZF and leaves CF undefined. Why accepted: LLVM and GCC emit these bytes (`rep bsf`) on purpose where 0 is handled apart, and nobody can tell them from a `tzcnt` somebody meant. It is harmless when 0 never reaches the instruction, or is handled apart, and ZF and CF are not read after it; code built for a processor with BMI1 (for example with -mbmi or -march=haswell) may rely on either. What to do: check that 0 is tested and those flags are not used, or choose a target with BMI1. See the entries of TZCNT and BSF in volume 2 of the Intel 64 and IA-32 Architectures Software Developer's Manual.";
+pub const TZCNT_NOTE: &str = "the target has no BMI1: its processor ignores the F3 prefix of `tzcnt` and runs `bsf`, so the program does not stop, but it can compute something else. CPUID tests are not looked at here: a `tzcnt` that runs only after a test for BMI1 is counted too, and is harmless. For input 0, `tzcnt` gives the operand size (CF=1, ZF=0), `bsf` leaves the destination undefined (ZF=1). For other inputs the value is the same, the flags are not: `tzcnt` sets ZF when bit 0 of the input is set and clears CF; `bsf` clears ZF and leaves CF undefined. Why accepted: LLVM and GCC emit these bytes (`rep bsf`) on purpose where 0 is handled apart, and nobody can tell them from a `tzcnt` somebody meant. It is harmless when 0 never reaches the instruction, or is handled apart, and ZF and CF are not read after it; code built for a processor with BMI1 (for example with -mbmi or -march=haswell) may rely on either. What to do: check that 0 is tested and those flags are not used, or choose a target with BMI1. See the entries of TZCNT and BSF in volume 2 of the Intel 64 and IA-32 Architectures Software Developer's Manual.";
 
 /// Intel's page of the manual.
 pub const SDM_URL: &str =
@@ -564,7 +564,7 @@ fn advise(
                     ""
                 },
                 if tzcnt {
-                    "; but see the note on tzcnt, which runs here as bsf"
+                    "; but see the note on tzcnt, which would run here as bsf"
                 } else {
                     ""
                 }
@@ -664,7 +664,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 .collect();
             let _ = writeln!(
                 o,
-                "  note: {} tzcnt encodings run as bsf on this target (not counted; see the note at the end), first in: {}",
+                "  note: {} tzcnt encodings would run as bsf on this target (not counted; see the note at the end), first in: {}",
                 a.tzcnt_on_non_bmi,
                 first.join(", ")
             );
