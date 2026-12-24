@@ -22,7 +22,8 @@ Pin the action by tag or full commit SHA. The doctor is built from this
 repository at the same ref (`cargo install --locked --git ... --rev <ref>`)
 and cached with `actions/cache`; the first run compiles it (a few minutes).
 Needs a runner with `cargo` and `jq` (GitHub's Ubuntu images have both).
-x86-64 ELF files. Other files are skipped, except static libraries, which
+x86-64 ELF files. Files that are neither ELF nor a static library are skipped;
+an ELF file for another machine fails the step. Static libraries
 count as not analysed. 32-bit x86 files are listed, but nothing in them is
 proven.
 

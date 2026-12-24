@@ -31,9 +31,12 @@ A CI check built on it: the GitHub Action [`action/doctor`](../action/doctor/REA
   of Westmere to Broadwell, so an AES instruction is outside `ivybridge`
   although most Ivy Bridge chips have AES; describe a real machine with its
   profile instead. `rdtscp` and `monitor`, which LLVM does not model, are
-  added from `nehalem` and `core2` up.
+  added from `nehalem` and `core2` up. The older names `corei7` (`nehalem`),
+  `corei7-avx` (`sandybridge`), `core-avx-i` (`ivybridge`) and `core-avx2`
+  (`haswell`) are accepted too.
 - `native`: the flags of `/proc/cpuinfo` on this machine.
-- A KOVAL hardware profile (`*.json`, [hardware-profile.md](hardware-profile.md)):
+- A KOVAL hardware profile (a path to an existing file, or a name ending in
+  `.json`; [hardware-profile.md](hardware-profile.md)):
   its `cpu.flags`, as the server's scan uses them.
 
 ## Library closure
@@ -44,7 +47,8 @@ A CI check built on it: the GitHub Action [`action/doctor`](../action/doctor/REA
 read, so the result does not depend on the shell), then `DT_RUNPATH`, then
 the directories of `/etc/ld.so.conf` with its `include` lines (the source of
 `ld.so.cache`; the cache file is not read), then the default directories.
-`$ORIGIN` is expanded; entries with `$LIB` or `$PLATFORM` are skipped and
+`glibc-hwcaps/` directories, `/etc/ld.so.preload` and `DT_AUXILIARY` /
+`DT_FILTER` entries are not followed. `$ORIGIN` is expanded; entries with `$LIB` or `$PLATFORM` are skipped and
 listed in `closure.skipped_entries`. A candidate of the wrong class or
 machine is skipped. The program interpreter (`PT_INTERP`) is part of the
 closure. With `--sysroot`, every absolute path is looked up under it,
@@ -52,7 +56,8 @@ absolute symbolic links inside it included.
 
 A library that is not found is listed in `closure.unresolved` with the
 directories searched; it is never guessed, and the exit code is 1. Libraries
-loaded with `dlopen` are not visible to this walk.
+loaded with `dlopen` are not visible to this walk. With `--no-closure` only the
+given file is read, and the report says nothing about its libraries.
 
 ## What is read, and what is not analysed
 
@@ -80,8 +85,9 @@ A file is **not fully analysed** when something above cannot be trusted:
   an executable segment but in no section marked executable;
 - a dynamic table (symbols, relocations) that the section headers do not show;
 - truncated or oversized tables (limits: 4 million symbols, 8 million
-  relocations, 4 KiB per name);
-- more than 512 MiB, a static library.
+  relocations; a name longer than 4 KiB is only cut);
+- more than 512 MiB (a needed library that large is instead listed as not
+  found, exit code 1), a static library.
 
 Such a file is listed with its reasons (`files[].not_analysed` or
 `files[].error`), what could be decoded is still reported, **nothing in it is
@@ -93,7 +99,8 @@ An x32 ELF file, or one for another machine, is not read at all: exit code 2
 when it is the file asked about.
 
 An object file (`.o`) is read, but its branches are not relocated: its sites
-are listed as `unknown` (`relocatable_object`).
+are listed as `unknown` (`relocatable_object`), or as `unguarded` when the file
+has no CPU feature test at all.
 
 ## Classification with the rule files
 
@@ -148,7 +155,8 @@ target.
 A site is `guarded` when every path to it, across calls, passes a test that
 proves the features it needs. The proof is a data-flow analysis of the machine
 code; it needs no symbols for the code and does not look for patterns. 32-bit
-code is listed but never proven (`not_x86_64`).
+code is listed but never proven (`not_x86_64`, or `unguarded` when the file has
+no CPU feature test at all).
 
 1. **Facts.** A fact is "this CPU has feature F" or "the operating system
    saves this register state". `cpuid` with a known leaf (and subleaf) and
@@ -278,8 +286,7 @@ What the analysis does not see, or assumes:
 - That a leaf the code reads exists (`cpuid` leaf 0 says how many there are):
   an Intel CPU answers for a missing leaf with the data of its last one.
 - Compiled code that follows the System V calling convention and does not
-  write outside its objects. Functions that overwrite callee-saved registers
-  are detected.
+  write outside its objects. 
 - 32-bit relative offsets to functions stored in data (relative vtables) are
   not recognised as references: a function reached only so, and also through a
   proven call, could be wrongly `guarded`.
@@ -300,8 +307,8 @@ What the analysis does not see, or assumes:
 
 Known misses of the fixtures (`unknown` where a guard exists; listed in
 `doctor/tests/guards.rs`): a tristate flag at clang -O0, a feature level and a
-function pointer chosen by `cmov` at gcc -O2, and RustCrypto-style atomics at -O0 (read through calls that
-get the atomic's address).
+function pointer chosen by `cmov` at gcc -O2, and RustCrypto-style atomics at -O0 and in stripped -O3 builds
+(at -O0 they are read through calls that get the atomic's address).
 
 `doctor/tests/mutations.sh` breaks these rules one at a time and checks that
 the tests notice.
@@ -313,7 +320,9 @@ which instructions the target lacks. It uses this crate's reader and decoder,
 so both count the same instructions. A file the scan cannot read in full (the
 list above; more than 512 MiB) **fails the scan**, with the file and the
 reason; static libraries are scanned member by member, and nothing in them can
-be proven. For each file with instructions outside the target the server runs
+be proven. A static library that cannot be read, or has instructions outside the
+target, is instead left out of the result with a warning, unless it is asked for
+by name or nothing else would be returned ([koval-toml.md](koval-toml.md)). For each file with instructions outside the target the server runs
 the analysis in a child process (time, memory and output limits) and removes
 from the findings only the instructions **proven** (`evidence.kind` of
 `cpuid_branch` or `ifunc`). Everything else fails the build, as `unguarded` or

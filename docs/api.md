@@ -291,7 +291,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `scan_without_swarog`: the scan of the plain build when it was rebuilt.
     - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
     - `guarded`: instructions of the scan accepted because they are proven to run only after a CPUID test, per file: `file`, `instructions`, `by_needs` (count per missing feature set) and `tests` (features the tests prove).
-    - `unproven`: the rest, per file: `file`, `unguarded` and `unknown` (counts per feature set) and `reasons` (count per reason code, see `swarog-doctor.md`). `scan` keeps counting every instruction outside the target.
+    - `unproven`: the rest, per file: `file`, `unguarded` and `unknown` (counts per feature set) and `reasons` (count per reason code, see `swarog-doctor.md`; the server adds `no_guard`: the file has no CPU feature test, `unknown_evidence`: guarded only on evidence the server does not accept, `no_proof`: no proof was made). `scan` keeps counting every instruction outside the target.
     - `exceptions`: findings accepted by `[[swarog.exception]]` (deprecated; file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
     - `warnings`.
   - A 32-bit C/C++ build (`i686-unknown-linux-gnu`) has `build_metadata.c_target`: `target` and, when the files need one, `glibc_required`, `glibcxx_required` and `cxxabi_required` (the highest symbol version any returned file needs). The install script refuses a system with an older glibc.

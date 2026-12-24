@@ -243,7 +243,6 @@ fn ifunc_implementation_is_guarded() {
 
 /// The same ifunc, but `main` also calls the AVX2 implementation directly:
 /// that call is not behind the resolver, so the site must not be `guarded`.
-/// (The mutation check of the guard evidence makes this test fail.)
 #[test]
 fn ifunc_implementation_also_called_directly_is_not_guarded() {
     let d = work_dir("ifunc-direct");

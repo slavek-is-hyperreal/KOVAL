@@ -81,8 +81,7 @@ impl GuardState {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GuardEvidence {
-    /// `ifunc`: the function is an ifunc implementation, or reached only
-    /// from one. `cpuid_branch`: every path to the instruction passes a
+    /// `cpuid_branch`: every path to the instruction passes a
     /// successful test of the features it needs. `ifunc`: the same proof,
     /// through the implementation an ifunc resolver returns.
     pub kind: &'static str,
