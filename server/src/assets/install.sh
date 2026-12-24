@@ -82,6 +82,35 @@ if [ "$TARGET_ARCH" = "x86_64" ] || [ "$TARGET_ARCH" = "i686" ]; then
     fi
 fi
 
+# >>> checksum
+# The SHA-256 of a file, by the first program here that can compute it.
+digest_with() {
+    case "$1" in
+        sha256sum) sha256sum < "$2" ;;
+        shasum) shasum -a 256 < "$2" ;;
+        openssl) openssl dgst -sha256 < "$2" | sed 's/^.*= *//' ;;
+        busybox) busybox sha256sum < "$2" ;;
+    esac 2>/dev/null
+}
+sha256_of() {
+    for tool in sha256sum shasum openssl busybox; do
+        command -v "$tool" >/dev/null 2>&1 || continue
+        hex=$(digest_with "$tool" "$1") || continue
+        hex=${hex%% *}
+        case "$hex" in *[!0-9a-f]*) continue ;; esac
+        [ "${#hex}" -eq 64 ] || continue
+        printf '%s' "$hex"
+        return 0
+    done
+    return 1
+}
+# <<< checksum
+# Said before anything is measured or built, not after a long wait.
+if [ "${KOVAL_ALLOW_NO_CHECKSUM:-}" != "1" ] && ! sha256_of /dev/null >/dev/null; then
+    warn "Error: no program here can compute SHA-256 (tried sha256sum, shasum, openssl and busybox). Install one, or accept an unchecked download with KOVAL_ALLOW_NO_CHECKSUM=1."
+    exit 1
+fi
+
 # Create a secure temp directory
 TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
 cleanup() {
@@ -177,7 +206,7 @@ STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
 
 if [ "$STATUS" = "cached" ]; then
     DOWNLOAD_URL=$(echo "$RESPONSE" | grep -o '"download_url":"[^"]*' | grep -o '[^"]*$')
-    EXPECTED_SHA=$(echo "$RESPONSE" | grep -o '"sha256":"[^"]*' | grep -o '[^"]*$')
+    EXPECTED_SHA=$(echo "$RESPONSE" | grep -o '"sha256":"[^"]*' | grep -o '[^"]*$' || true)
     say "--> Found optimized cached build!"
 elif [ "$STATUS" = "building" ]; then
     JOB_ID=$(echo "$RESPONSE" | grep -o '"job_id":"[^"]*' | grep -o '[^"]*$')
@@ -186,16 +215,35 @@ elif [ "$STATUS" = "building" ]; then
     
     SPENT=0
     SHOWN=""
+    MISSED=0
     while true; do
         sleep 2
         SPENT=$((SPENT + 2))
+        ANSWERED="yes"
         if command -v curl >/dev/null 2>&1; then
-            STATUS_RESP=$(curl -sSf -H "Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status")
+            STATUS_RESP=$(curl -sSf --max-time 30 -H "Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status" 2>"${TMP_DIR}/status-error") || ANSWERED=""
         else
-            STATUS_RESP=$(wget -qO- --header="Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status")
+            STATUS_RESP=$(wget -qO- -T 30 --header="Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status" 2>"${TMP_DIR}/status-error") || ANSWERED=""
         fi
+        # A server that is restarted does not answer for a while; its jobs stay. busybox wget cannot tell
+        # that from a refusal, so every failed request is repeated and the last error is shown.
+        if [ -z "$ANSWERED" ]; then
+            MISSED=$((MISSED + 1))
+            if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi
+            SHOWN=""
+            if [ "$MISSED" -ge 60 ]; then
+                cat "${TMP_DIR}/status-error" >&2
+                warn "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later." "${JOB_ID}"
+                exit 1
+            fi
+            if [ "$MISSED" -eq 1 ]; then
+                warn "The status request failed; trying again, up to 60 times..."
+            fi
+            continue
+        fi
+        MISSED=0
         
-        JOB_STATUS=$(echo "$STATUS_RESP" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
+        JOB_STATUS=$(echo "$STATUS_RESP" | grep -o '"status":"[^"]*' | grep -o '[^"]*$' || true)
         case "$JOB_STATUS" in
             queued|building) ;;
             *) if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi ;;
@@ -204,7 +252,7 @@ elif [ "$STATUS" = "building" ]; then
         if [ "$JOB_STATUS" = "completed" ] || [ "$JOB_STATUS" = "done" ]; then
             DOWNLOAD_URL="/build/${JOB_ID}/binary"
             # Get expected SHA from status response
-            EXPECTED_SHA=$(echo "$STATUS_RESP" | grep -o '"artifact_sha256":"[^"]*' | grep -o '[^"]*$')
+            EXPECTED_SHA=$(echo "$STATUS_RESP" | grep -o '"artifact_sha256":"[^"]*' | grep -o '[^"]*$' || true)
             GLIBC_REQUIRED=$(echo "$STATUS_RESP" | grep -o '"glibc_required":"[0-9.]*' | grep -o '[0-9.]*$' || true)
             say "--> Build completed successfully!"
             break
@@ -267,25 +315,176 @@ else
     wget -qO "$BIN_PATH" --header="Authorization: Bearer ${TOKEN}" "$FULL_DOWNLOAD_URL"
 fi
 
-# Verify SHA256 checksum if coreutils / sha256sum exists
-if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "null" ]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-        say "--> Verifying checksum..."
-        ACTUAL_SHA=$(sha256sum "$BIN_PATH" | awk '{print $1}')
-        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            warn "Error: Checksum verification failed."
-            warn "Expected: %s" "${EXPECTED_SHA}"
-            warn "Actual:   %s" "${ACTUAL_SHA}"
-            exit 1
+# The archive is compared with the SHA-256 the server states: always, unless the
+# user has said that an unchecked download is acceptable.
+case "${EXPECTED_SHA:-}" in
+    *[!0-9a-f]*) EXPECTED_SHA="" ;;
+esac
+ACTUAL_SHA=$(sha256_of "$BIN_PATH") || ACTUAL_SHA=""
+if [ -z "${EXPECTED_SHA:-}" ] || [ -z "$ACTUAL_SHA" ]; then
+    if [ "${KOVAL_ALLOW_NO_CHECKSUM:-}" != "1" ]; then
+        if [ -z "${EXPECTED_SHA:-}" ]; then
+            warn "Error: the server stated no SHA-256 for this archive, so it cannot be compared. Nothing was installed. To accept that, set KOVAL_ALLOW_NO_CHECKSUM=1."
+        else
+            warn "Error: the SHA-256 of the downloaded file could not be computed. Nothing was installed. To accept that, set KOVAL_ALLOW_NO_CHECKSUM=1."
         fi
-        say "--> Checksum matches!"
+        exit 1
     fi
+    warn "Warning: the checksum was NOT compared (KOVAL_ALLOW_NO_CHECKSUM=1)."
+elif [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    warn "Error: the downloaded file does not have the SHA-256 the server states. Nothing was installed."
+    warn "Expected: %s" "${EXPECTED_SHA}"
+    warn "Actual:   %s" "${ACTUAL_SHA}"
+    exit 1
+else
+    say "--> The SHA-256 of the downloaded file equals the one the server states. This finds transfer damage, not who made the file."
 fi
 
+# The signed provenance of the archive is checked by an installed koval with the
+# keys the user has pinned; this script has no verifier of its own.
+KEYS_CONFIG="${KOVAL_CONFIG:-${HOME-.}/.config/koval/config.json}"
+case "$KEYS_CONFIG" in
+    */*) KEYS_FILE="${KEYS_CONFIG%/*}/trusted-keys.json" ;;
+    *) KEYS_FILE="trusted-keys.json" ;;
+esac
+KEYS_PINNED=""
+if [ -e "$KEYS_FILE" ] || [ -L "$KEYS_FILE" ]; then KEYS_PINNED="yes"; fi
+SIGNATURE=""
+if [ -n "$KEYS_PINNED" ] && command -v koval >/dev/null 2>&1; then
+    say "--> Checking the signatures of the archive with koval and the keys in %s..." "${KEYS_FILE}"
+    BUNDLE_PATH="${TMP_DIR}/provenance.json"
+    BUNDLE_URL="${FULL_DOWNLOAD_URL%/binary}/provenance"
+    GOT_BUNDLE="yes"
+    if command -v curl >/dev/null 2>&1; then
+        curl -sSfL -H "Authorization: Bearer ${TOKEN}" "$BUNDLE_URL" -o "$BUNDLE_PATH" || GOT_BUNDLE=""
+    else
+        wget -qO "$BUNDLE_PATH" --header="Authorization: Bearer ${TOKEN}" "$BUNDLE_URL" || GOT_BUNDLE=""
+    fi
+    if [ -z "$GOT_BUNDLE" ]; then
+        warn "Error: keys are pinned in %s, but the server gave no signed provenance for this build. Nothing was installed." "${KEYS_FILE}"
+        if [ -n "${JOB_ID:-}" ]; then
+            warn "To download it without that check: koval job download %s --allow-unsigned" "${JOB_ID}"
+        fi
+        exit 1
+    fi
+    # Standard input is this script when it is piped into sh: koval must not read it.
+    if ! KOVAL_SERVER="$SERVER_URL" koval verify "$BIN_PATH" --bundle "$BUNDLE_PATH" </dev/null; then
+        warn "Error: the signature check with koval did not succeed. Nothing was installed."
+        exit 1
+    fi
+    SIGNATURE="verified"
+    say "--> Signature verified: the archive matches the statement signed with the pinned keys. The project and commit named in it were not compared."
+fi
+
+# Unpacking: only files, directories and links between files of one directory.
+# The archive is listed and judged first, unpacked into a new empty directory,
+# then looked at again; nothing is installed before that.
+check_listing() {
+    LC_ALL=C tar -tzf "$BIN_PATH" > "${TMP_DIR}/names" 2> "${TMP_DIR}/tar-errors" || return 0
+    LC_ALL=C tar -tvzf "$BIN_PATH" > "${TMP_DIR}/long" 2>> "${TMP_DIR}/tar-errors" || return 0
+    # A warning means that tar would not take the archive as it is.
+    [ ! -s "${TMP_DIR}/tar-errors" ] || return 0
+    # One line of each listing per entry: the name, and its type and mode.
+    LC_ALL=C awk '
+        FILENAME == ARGV[1] { name[FNR] = $0; names = FNR; next }
+        {
+            long = FNR
+            p = name[FNR]
+            type = substr($0, 1, 1)
+            if (p ~ /[^ -~]/ || p ~ /[\\>]/) why = "characters"
+            else if (p ~ /^\// || p ~ /(^|\/)\.\.(\/|$)/) why = "path"
+            else if (type != "-" && type != "d" && type != "l") why = (type == "h") ? "hard" : "type"
+            else if (type == "-" && index($0, " -> ")) why = "hard"
+            else if (type == "-" && substr($0, 2, 9) ~ /[sS]/) why = "setuid"
+            else if (type == "d" && substr($0, 2, 3) !~ /^rw[xs]$/) why = "closed"
+            if (why != "") exit
+            gsub(/\/\/+/, "/", p)
+            while (sub(/\/\.\//, "/", p)) { }
+            while (sub(/^\.\//, "", p)) { }
+            sub(/\/\.$/, "", p)
+            sub(/\/$/, "", p)
+            if (p != "" && p != ".") {
+                if (p in seen) { why = "twice"; exit }
+                seen[p] = 1
+                if (type == "l") link[p] = 1
+            }
+        }
+        END {
+            if (why == "" && long != names) why = "lines"
+            if (why == "") for (p in seen) {
+                while (sub(/\/[^\/]*$/, "", p)) if (p in link) why = "through"
+            }
+            if (why == "") why = "ok"
+            print why
+        }
+    ' "${TMP_DIR}/names" "${TMP_DIR}/long"
+}
+check_tree() {
+    NEWLINE='
+'
+    # What cannot be walked through has not been looked at.
+    find "$EXTRACT_DIR" > "${TMP_DIR}/tree" 2>/dev/null || { echo closed; return; }
+    [ -z "$(find "$EXTRACT_DIR" -name "*${NEWLINE}*")" ] || { echo characters; return; }
+    [ -z "$(find "$EXTRACT_DIR" ! -type f ! -type d ! -type l)" ] || { echo type; return; }
+    find "$EXTRACT_DIR" -type l | while IFS= read -r link; do
+        target=$(readlink "$link") || target=""
+        case "$target" in
+            ''|.|..|*/*) echo link; break ;;
+        esac
+        # Follows the whole chain, which cannot leave the directory.
+        [ -f "$link" ] || { echo link; break; }
+    done
+}
+why_refused() {
+    case "$1" in
+        characters)
+            translate "a name in it has characters the installer does not accept"
+            ;;
+        path)
+            translate "a name in it is an absolute path or contains .."
+            ;;
+        type)
+            translate "it has an entry that is not a file, a directory or a link"
+            ;;
+        hard)
+            translate "it has a hard link"
+            ;;
+        setuid)
+            translate "it has a set-uid or set-gid file"
+            ;;
+        twice)
+            translate "a name is in it twice"
+            ;;
+        through)
+            translate "the path of an entry passes through a link"
+            ;;
+        link)
+            translate "a link does not end at a file in its own directory"
+            ;;
+        closed)
+            translate "it has a directory that its owner cannot read, write and enter"
+            ;;
+        unpack)
+            translate "tar could not unpack it"
+            ;;
+        *)
+            cat "${TMP_DIR}/tar-errors" >&2 2>/dev/null || true
+            translate "tar cannot list it exactly"
+            ;;
+    esac
+    warn "Error: the archive was not unpacked: %s. Nothing was installed." "$T"
+    exit 1
+}
+
 say "--> Extracting archive..."
+WHY=$(check_listing)
+[ "$WHY" = "ok" ] || why_refused "$WHY"
 EXTRACT_DIR="${TMP_DIR}/extracted"
-mkdir -p "$EXTRACT_DIR"
-tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR"
+mkdir "$EXTRACT_DIR"
+tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR" -o || why_refused unpack
+WHY=$(check_tree)
+[ -z "$WHY" ] || why_refused "$WHY"
+chmod -R u+rwX,go-w "$EXTRACT_DIR"
 
 # Ask user where to install
 INSTALL_DIR=""
@@ -379,10 +578,29 @@ fi
 echo ""
 FIRST=$(printf '%s' "$PROGRAMS" | head -n 1)
 if [ -n "$FIRST" ]; then
-    say "Ready, run it: %s" "${RUN_PREFIX}${FIRST}"
+    # "Ready" is said only for a verified result, as koval itself does.
+    if [ "$SIGNATURE" = "verified" ]; then
+        say "Ready, run it: %s" "${RUN_PREFIX}${FIRST}"
+    else
+        say "Program: %s" "${RUN_PREFIX}${FIRST}"
+    fi
     printf '%s' "$PROGRAMS" | tail -n +2 | while IFS= read -r more; do
         echo "    ${RUN_PREFIX}${more}"
     done
 else
     say "Installation complete!"
+fi
+
+if [ "$SIGNATURE" != "verified" ]; then
+    echo ""
+    if ! command -v koval >/dev/null 2>&1; then
+        say "Signature NOT checked: the command koval is not installed here."
+    else
+        say "Signature NOT checked: no keys are pinned in %s." "${KEYS_FILE}"
+    fi
+    say "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then run with your token:" "${SERVER_URL}" "${KEYS_FILE}"
+    echo "  KOVAL_SERVER=${SERVER_URL} koval job download ${JOB_ID:-JOB_ID} --extract"
+    if [ -n "$ACTUAL_SHA" ]; then
+        say "The SHA-256 of the archive installed here: %s" "${ACTUAL_SHA}"
+    fi
 fi
