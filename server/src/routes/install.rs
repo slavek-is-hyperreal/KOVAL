@@ -189,6 +189,9 @@ pub async fn install_script_handler(
         Ok(u) => u,
         Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
+    if let Err(e) = crate::source::check_request(&project) {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+    }
     let template = include_str!("../assets/install.sh");
 
     // Without ?ref=: the project's default branch, whatever its name.
@@ -263,6 +266,10 @@ pub async fn forge_install_handler(
             Err(e) => return auth::error_response(&e),
         }
     };
+
+    if let Err(e) = crate::source::check_request(&params.project) {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+    }
 
     // 1.5. Validate binary and package names if provided
     if let Some(ref b) = params.binary {

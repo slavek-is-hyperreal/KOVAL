@@ -236,7 +236,11 @@ Rust builds go through the same policy and scan, but without a `[swarog]` table 
 
 ### Submodules
 
-`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the https-only rule without credentials, paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
+`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the rules of project URLs (below), paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
+
+### Source addresses
+
+`server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. The rules for a user are in [api.md](api.md#source-addresses).
 
 ### Dry run
 

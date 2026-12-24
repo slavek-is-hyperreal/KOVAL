@@ -132,6 +132,10 @@ pub fn authenticate_build(state: &AppState, headers: &HeaderMap, now: crate::clo
 #[allow(clippy::result_large_err)]
 pub fn validate_request(payload: &JobRequest) -> Result<(&'static str, Option<Vec<String>>), Response> {
     let bad = |m: String| Err(crate::apierr::err(StatusCode::BAD_REQUEST, m));
+    // Before the address is stored anywhere.
+    if let Err(e) = crate::source::check_request(&payload.project) {
+        return bad(e);
+    }
     if let Some(ref t) = payload.target {
         if !crate::targets::is_supported(t) {
             return bad("Unsupported compilation target".to_string());

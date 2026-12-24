@@ -60,6 +60,11 @@ pub async fn upload_profiles_handler(
         return crate::apierr::err(StatusCode::BAD_REQUEST, "Instrumentation job is not in 'done' state");
     }
 
+    // A job stored by an older server may have an address that is refused now.
+    if let Err(e) = crate::source::check_request(&job_details.project) {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+    }
+
     // 4. The optimized build is configured like the instrumented one, or the
     // profile would not match the code. Refuse before anything is written.
     let recorded = recorded_build(&state.conn.lock().unwrap(), &instrument_job_id);

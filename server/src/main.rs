@@ -34,6 +34,7 @@ pub mod sandbox;
 pub mod swarog;
 pub mod isaguard;
 pub mod submodules;
+pub mod source;
 pub mod timetravel;
 pub mod extlink;
 pub mod extlink_sites;
@@ -1752,5 +1753,97 @@ mod tests {
         assert_eq!(get_status(&app, &uri, "unknown").await, StatusCode::UNAUTHORIZED);
         assert_eq!(get_status(&app, &uri, "owner_bearer").await, StatusCode::OK);
         assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::OK);
+    }
+
+    const PROFILE: &str = r#"{"cpu":{"flags":["avx2"],"cache_topology":"L1:32KB","core_count":4},
+        "memory":{"total_bytes":8589934592,"available_bytes":4294967296,"bandwidth_mbs":12000.0},
+        "storage":{"io_uring":false,"o_direct":true,"read_speed_mbs":450.0,"write_speed_mbs":400.0},
+        "gpu":{"devices":[]}}"#;
+
+    async fn send_json(app: &Router, uri: &str, body: String) -> (StatusCode, String) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, "Bearer test_bearer")
+            .body(Body::from(body))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Refused at the door: nothing is stored or queued, and the answer does not repeat it.
+    #[tokio::test]
+    async fn test_project_url_with_credentials_or_inner_address_is_refused_at_request() {
+        for url in [
+            "https://someone:s3cretpw@github.com/x/y",
+            "https://s3cretpw@github.com/x/y",
+            "HTTPS://someone:s3cretpw@github.com/x/y",
+            "http://someone:s3cretpw@github.com/x/y",
+            "someone:s3cretpw@github.com/x/y",
+            "https://someone:s3cret/pw@github.com/x/y",
+            "https://10.0.0.1/x",
+            "https://127.0.0.1:8443/x",
+            "https://[::1]/x",
+        ] {
+            // A router each: the rate limit counts per token.
+            let (app, conn, _queue, mut rx) = build_test_router();
+            let body = format!(r#"{{"project":"{url}","git_ref":"main","hardware":{PROFILE}}}"#);
+            let (status, answer) = send_json(&app, "/build", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "/build {url}: {answer}");
+            assert!(answer.contains("KV-U0004") && !answer.contains("s3cret"), "{answer}");
+            let query = url.replace(':', "%3A").replace('/', "%2F").replace('@', "%40").replace('[', "%5B").replace(']', "%5D");
+            let (status, answer) = send_json(&app, &format!("/forge/install?project={query}&ref=main"), PROFILE.to_string()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "/forge/install {url}: {answer}");
+            let req = Request::builder().uri(format!("/install/{query}")).header(header::HOST, "koval.test").body(Body::empty()).unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::BAD_REQUEST, "/install {url}");
+            assert!(rx.try_recv().is_err(), "nothing may be queued for {url}");
+            let jobs: i64 = conn.lock().unwrap().query_row("SELECT count(*) FROM jobs", [], |r| r.get(0)).unwrap();
+            assert_eq!(jobs, 0, "nothing may be stored for {url}");
+        }
+    }
+
+    /// A port on this machine that counts who connects, and hangs up.
+    fn counting_listener() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(c);
+            }
+        });
+        (port, count)
+    }
+
+    #[test]
+    fn test_fetch_does_not_connect_to_an_inner_address() {
+        let (port, seen) = counting_listener();
+        let dir = std::env::temp_dir().join(format!("koval_inner_{}", uuid::Uuid::new_v4()));
+        for (n, url) in [
+            // A name: only resolving it shows where it leads.
+            format!("https://localhost:{port}/r"),
+            format!("https://127.0.0.1:{port}/r"),
+            format!("http://127.0.0.1:{port}/r"),
+            format!("git://127.0.0.1:{port}/r"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(crate::worker::fetch_source(&url, "main", &dir.join(n.to_string())).is_err());
+            assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 0, "connected for {url}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_submodule_on_an_inner_address_is_refused() {
+        for url in ["https://127.0.0.1/x", "https://10.0.0.1/x", "https://[fe80::1]/x"] {
+            assert!(crate::submodules::validate_url(url).is_err(), "{url}");
+        }
     }
 }

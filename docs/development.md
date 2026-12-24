@@ -61,6 +61,7 @@ Server settings:
 | `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source, and for `cargo vendor`. |
 | `KOVAL_MAX_CONCURRENT_PLANS` | `2` | Dry runs (`POST /plan`) that may run at the same time, at most one per user. |
 | `KOVAL_PLAN_TIMEOUT_SECS` | `120` | Deadline of one dry run, fetch included (at most 600). |
+| `KOVAL_SOURCE_ALLOW_HOSTS` | unset | Hosts, separated by commas, from which sources may be fetched although their address is not public (a git server of your own). See [api.md](api.md#source-addresses). |
 | `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
