@@ -113,7 +113,7 @@ pub fn is_forbidden_ip(ip: IpAddr) -> bool {
     }
 }
 
-fn parse_host_ip(host: &str) -> Option<IpAddr> {
+pub(crate) fn parse_host_ip(host: &str) -> Option<IpAddr> {
     host.trim_start_matches('[').trim_end_matches(']').parse().ok()
 }
 

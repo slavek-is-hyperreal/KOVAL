@@ -988,6 +988,7 @@ async fn plan_does_not_run_a_toolchain_chosen_by_the_project() {
 async fn silent_remote() -> (tokio::net::TcpListener, String) {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("https://{}/p", l.local_addr().unwrap());
+    crate::source::test_fixtures::allow(&url);
     (l, url)
 }
 

@@ -145,7 +145,7 @@ Triggers a new background compilation job using a target hardware profile suppli
     - **nodes** (Array of Objects): NUMA node details (`id`, `cpu_list`, `memory_mb`, `distances`).
   - **browser** (Object or Null, Optional): browser capabilities. `koval-probe` writes `null`.
   - **probe** (Object, Optional): what `koval-probe` says about its own run, see [hardware-profile.md](hardware-profile.md). Never part of the cache key.
-- **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused.
+- **project** (String, Required): `https://` Git URL of the project to build, Rust or C/C++ (e.g. `"https://github.com/example/project.git"`). Other URLs and local paths are refused. What the address may be: [Source addresses](#source-addresses).
 - **git_ref** (String, Required): Branch, tag, or exact commit hash to check out (e.g. `"main"`), or `"HEAD"` for the project's default branch. It is resolved to a commit before anything else, and the build cache is keyed by the commit.
 - **package** (String, Optional): Rust only; C/C++ projects ignore it. The package to build, by its `name` (`cargo build -p`): normally the root package or a member of the workspace. Its programs are returned. A name that the project's `Cargo.lock` does not have fails the build (`KV-B0001`, also in `POST /plan`); without a readable lock cargo refuses it at build time instead. For the `features` of `koval.toml` see [koval-toml.md](koval-toml.md#cargotoml-feature-declarations).
 - **binary** (String, Optional): The name of one program to build (e.g. `"server"`). With `package`, that program of that package. Without `package`, cargo looks for it where `cargo build` at the root would: in a workspace with a root package that is the root package only (unless `default-members` says otherwise), so name the package too for a member's program. If both fields are omitted or `null`, a workspace without a root package is built as a whole, and otherwise what `cargo build` builds at the root.
@@ -164,6 +164,17 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **submodules** (Boolean, Optional): fetch git submodules or not, whatever `koval.toml` says.
 - **swarog** (Object, Optional): `enable` (`true` or `"auto"`) and `allow` (opt-ins), over the `[swarog]` table of `koval.toml`. A request cannot turn the check off.
 - **pgo_phase** (String, Optional): `"instrument"` builds an instrumented binary. Any other value is rejected with **400**. The optimization build is not requested here: it is created by uploading profiles (see section 9). If omitted or `null`, a standard build is performed.
+
+#### Source addresses
+
+The same rules hold for the project and for each of its submodules, in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
+
+- **No user name or password** in the address. It is refused with **400** (`KV-U0004`) and not stored.
+- **The host is written plainly**: a name or an IP address, optionally with a port. A name with non-ASCII letters is written in its `xn--` form.
+- **A public address.** Loopback, private, link-local, CGNAT and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
+- **No redirects.** `git` follows none, so give the address the repository really has (often the one ending in `.git`; a GitLab address without it, or the old address of a renamed repository, is redirected). The job, or `POST /plan` with **422**, says that the server answers with a redirect; where it points is not shown.
+
+The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
 
 #### Response Schema
 - **202 Accepted**: The job is successfully authenticated, saved to SQLite, and pushed into the build queue.
@@ -255,7 +266,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `KV-U0004` | Invalid request field, project URL (only `https://`) or git ref. |
+| 400 | `KV-U0004` | Invalid request field, project URL (see [Source addresses](#source-addresses)) or git ref. |
 | 401, 403 | `KV-A0002`, `KV-A0003` | As for `POST /build`. |
 | 422 | `KV-U0004` | The body is not valid JSON for this schema. |
 | 422 | `KV-B0001`, or the `KV-B` code of the cause | The build would fail: fetch failed, unsupported project, unreadable or invalid `koval.toml`, and so on. `message` is what the job's `error_msg` would say. |
@@ -989,7 +1000,7 @@ The script runs on Linux where `uname -m` says `x86_64`, `aarch64`, `i686` or `a
 
 ##### Input validation
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
-- **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`.
+- **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`, and the rules of [Source addresses](#source-addresses).
 - **ref**: same rules as git refs for builds (`[A-Za-z0-9._/-]`, max 256, no leading `-`, no `..`).
 - **token**: up to 512 chars from `[A-Za-z0-9._~+/=-]`.
 - **Host header**: `host[:port]` (`[A-Za-z0-9.:\[\]-]`, max 255). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
@@ -1044,7 +1055,7 @@ Accepts a hardware profile from the client probe and enqueues a standard build j
 - `Content-Type: application/json` (Required)
 
 ##### Query Parameters
-- **project** (String, Required): `https://` URL of the repository.
+- **project** (String, Required): `https://` URL of the repository ([Source addresses](#source-addresses)).
 - **ref** (String, Required): Target Git branch/tag/hash.
 - **binary**, **package** (String, Optional): same meaning and rules as in `POST /build`.
 - **target** (String, Optional): only `i686-unknown-linux-gnu`. The install script sends it when the machine's userland is 32-bit (`getconf LONG_BIT`).

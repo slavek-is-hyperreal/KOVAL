@@ -111,6 +111,7 @@ FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
 mkdir -p "$to/release-v1.18.0-x86_64"; : > "$to/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64"'''
 for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
     FAKES[name] = "exit 0"
+FAKES["git"] = 'echo "git version 2.43.0"'
 
 
 # only while install-service.sh runs: it believes it is root, and nothing it does reaches the real machine
@@ -228,6 +229,11 @@ rc, out = s.run("--check", lang="pl_PL.UTF-8")
 check("Polish by the locale", "Co tu jest" in out and "Niczego nie zmieniłem" in out, out)
 columns = {len(re.match(r"  .{8} .{30} ", l).group(0)) for l in out.splitlines() if re.match(r"  (OK|uwaga|brak|STOP) ", l)}
 check("the Polish table is aligned", columns == {42} and "adres serwera 127.0.0.1:8090" not in out, out)
+
+s = System()
+write(s.fake + "/bin/git", "#!/bin/sh\necho 'git version 2.34.1'\n")
+rc, out = s.run("--check")
+check("a git older than 2.37 stops a new installation", rc == 1 and re.search(r"STOPS +git 2\.37", out), out)
 
 s = System()
 os.remove(s.root + "/dev/kvm")

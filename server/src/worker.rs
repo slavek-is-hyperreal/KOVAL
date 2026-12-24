@@ -1752,18 +1752,33 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     // `git checkout -- <ref>` treats <ref> as a pathspec. Instead, fetch
     // exactly the requested ref (branch, tag or commit SHA) and detach on it.
     #[cfg(test)]
-    let url = &test_remotes::resolve(url);
+    let local = test_remotes::local(url);
+    #[cfg(not(test))]
+    let local: Option<String> = None;
+    // Checked and resolved before `git` is started.
+    let (url, options, protocol) = match local {
+        Some(path) => (path, Vec::new(), "file"),
+        None => match crate::source::git_options(url) {
+            Ok(options) => (url.to_string(), options, "https"),
+            Err(crate::source::Denied::Refused(why)) => return Err(why),
+            Err(crate::source::Denied::Unresolved) => return Err(format!("Failed to fetch git ref: {}", git_ref)),
+        },
+    };
+    let url = url.as_str();
     let timeout = fetch_timeout_secs();
     let dest_str = dest.to_string_lossy().to_string();
     let mut env = HashMap::new();
     env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-    let git = |args: &[&str]| -> bool {
+    env.insert("GIT_ALLOW_PROTOCOL".to_string(), protocol.to_string());
+    // For `source::is_redirect`.
+    env.insert("LC_ALL".to_string(), "C".to_string());
+    let run = |args: &[&str]| {
         let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-C", &dest_str];
+        full.extend(options.iter().map(String::as_str));
         full.extend_from_slice(args);
-        run_with_timeout("git", &full, &env, dest, timeout)
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        run_with_timeout("git", &full, &env, dest, timeout).ok()
     };
+    let git = |args: &[&str]| run(args).is_some_and(|o| o.status.success());
 
     std::fs::create_dir_all(dest)
         .map_err(|e| format!("Failed to create build directory: {}", e))?;
@@ -1771,8 +1786,10 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
     if !git(&["init", "-q"]) {
         return Err("Failed to initialise build repository".to_string());
     }
-    if !git(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
-        return Err(format!("Failed to fetch git ref: {}", git_ref));
+    match run(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
+        Some(o) if o.status.success() => {}
+        Some(o) if crate::source::is_redirect(&o.stderr) => return Err(crate::source::REDIRECTS.to_string()),
+        _ => return Err(format!("Failed to fetch git ref: {}", git_ref)),
     }
     if !git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]) {
         return Err(format!("Failed to checkout git ref: {}", git_ref));
@@ -1793,6 +1810,13 @@ pub(crate) mod test_remotes {
     pub fn serve(url: &str, repo: &std::path::Path) {
         let mut m = REMOTES.lock().unwrap_or_else(|e| e.into_inner());
         m.get_or_insert_with(HashMap::new).insert(url.to_string(), repo.to_string_lossy().into_owned());
+    }
+
+    /// The local repository that stands for `url` in a test: one that was
+    /// [`serve`]d, or a `file://` address a test gave directly.
+    pub fn local(url: &str) -> Option<String> {
+        let path = resolve(url);
+        (path != url || url.starts_with("file://")).then_some(path)
     }
 
     pub fn resolve(url: &str) -> String {
@@ -2031,12 +2055,9 @@ pub fn validate_git_ref(git_ref: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The rules of [`crate::source`] that need no network.
 pub fn validate_project_url(url: &str) -> Result<(), String> {
-    if url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
-        Ok(())
-    } else {
-        Err("Only https:// project URLs are permitted".to_string())
-    }
+    crate::source::check(url, &crate::source::allowed_hosts()).map(|_| ())
 }
 
 #[cfg(test)]

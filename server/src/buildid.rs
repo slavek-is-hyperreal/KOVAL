@@ -224,6 +224,7 @@ mod tests {
             (r#"worker.rs"#, r#""kill""#, r#"stops a build"#),
             (r#"worker.rs"#, r#"program"#, r#"the runner behind `run_with_timeout`: its callers are listed"#),
             (r#"submodules.rs"#, r#""git""#, r#"fetches the pinned commits, which are in the key"#),
+            (r#"source.rs"#, r#""git""#, r#"`git --version`: decides whether a source is fetched, not what is built from it"#),
             (r#"fetch.rs"#, r#""rustc""#, r#"finds the toolchain whose cargo is hashed"#),
             (r#"fetch.rs"#, r#""bwrap""#, r#"isolates the vendoring cargo, which is hashed"#),
             (r#"pgo.rs"#, r#""rustc""#, r#"finds llvm-profdata; the merged profile is hashed"#),

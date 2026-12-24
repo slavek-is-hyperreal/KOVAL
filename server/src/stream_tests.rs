@@ -382,6 +382,7 @@ async fn cancel_during_fetch_ends_the_job_cancelled() {
     let t = setup(100, live::StreamSlots::new(4, 64));
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let project = format!("https://{}/p", silent.local_addr().unwrap());
+    crate::source::test_fixtures::allow(&project);
     let id = uuid::Uuid::new_v4().to_string();
     db::insert_job(&t.conn.lock().unwrap(), &id, t.alice, &project, "main", &Default::default(), "t", "standard", None).unwrap();
     let job = crate::queue::Job {

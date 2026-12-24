@@ -634,8 +634,8 @@ submodule_depth = 2      # default 1: only the project's own submodules
   `KOVAL_MAX_SUBMODULE_DEPTH` (default 3, never above 8). Asking for more is
   `KV-B0006` (`submodule_depth`), and so is a tree nested deeper than
   `submodule_depth`.
-- Every submodule URL must pass the same https-only rule as project URLs and
-  have no credentials; `file://`, `ext::`, ssh, `git://`, local and relative
+- Every submodule URL must pass the same [rules as project URLs](api.md#source-addresses)
+  (https, no credentials, a public address, no redirects); `file://`, `ext::`, ssh, `git://`, local and relative
   paths, URLs starting with `-` are refused. Submodule paths must be relative
   with no `..`, empty, or `.git` components, and no parent may be a symbolic
   link. `update = ...` of anything but `checkout` (in particular `!command`)

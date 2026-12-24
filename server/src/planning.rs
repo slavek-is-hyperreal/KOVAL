@@ -59,7 +59,9 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
 
     // The requested branch/tag/commit, resolved to a commit SHA.
     let resolved_sha = fetch_source(&job.project, &job.git_ref, build_dir).map_err(|e| {
-        if e.starts_with("Failed to fetch git ref") || e.starts_with("Failed to checkout git ref") {
+        if e == crate::source::NOT_PUBLIC {
+            Request(e)
+        } else if e == crate::source::REDIRECTS || e.starts_with("Failed to fetch git ref") || e.starts_with("Failed to checkout git ref") {
             Project(e)
         } else {
             Server(e)
