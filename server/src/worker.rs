@@ -34,12 +34,22 @@ impl BuildWorker {
         }
     }
 
-    /// Starts the background build processing loop
-    pub fn start(mut self) {
+    /// Starts the background build processing loop. `backlog` holds the jobs
+    /// that waited before a restart: they go first, whatever the capacity of
+    /// the queue.
+    pub fn start(mut self, backlog: Vec<Job>) {
+        let mut backlog = std::collections::VecDeque::from(backlog);
         let limit = max_concurrent_builds(std::env::var("KOVAL_MAX_CONCURRENT_BUILDS").ok().as_deref());
         let slots = Arc::new(tokio::sync::Semaphore::new(limit));
         tokio::spawn(async move {
-            while let Some(job) = self.receiver.recv().await {
+            loop {
+                let job = match backlog.pop_front() {
+                    Some(job) => job,
+                    None => match self.receiver.recv().await {
+                        Some(job) => job,
+                        None => break,
+                    },
+                };
                 // A job cancelled while it waited in the queue never starts
                 // and does not wait for a build slot.
                 let still_queued = {
@@ -879,7 +889,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             Err(RunError::from("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string()))
         } else {
             plan.can_apply().map_err(RunError::from).and_then(|_| {
-                let id = uuid::Uuid::new_v4().to_string();
+                let id = second_build_id(&v.job.id);
                 begin_second_build(v.archive.parent().unwrap_or(Path::new(".")), &v.job.id);
                 let built = run(&id, true)?;
                 match swarog::scan_outputs(&built.out_dir, flags) {
@@ -1636,11 +1646,34 @@ pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
         .map_err(|_| format!("Failed to read {}", name))
 }
 
-fn build_dir_for(job_id: &str) -> PathBuf {
+/// The VM id of a job's second build. Derived from the job id (UUID version 8
+/// instead of 4), so that the next start of the server can tell whose work
+/// directory it finds.
+fn second_build_id(job_id: &str) -> String {
+    match uuid::Uuid::parse_str(job_id) {
+        Ok(id) => {
+            let mut bytes = id.into_bytes();
+            bytes[6] = (bytes[6] & 0x0f) | 0x80;
+            uuid::Uuid::from_bytes(bytes).to_string()
+        }
+        Err(_) => uuid::Uuid::new_v4().to_string(),
+    }
+}
+
+/// The job a VM id belongs to (see [`second_build_id`]).
+pub(crate) fn job_of_vm_id(vm_id: &str) -> String {
+    let mut id = vm_id.to_string();
+    if id.len() == 36 && id.as_bytes()[14] == b'8' {
+        id.replace_range(14..15, "4");
+    }
+    id
+}
+
+pub(crate) fn build_dir_for(job_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("koval_build_{}", job_id))
 }
 
-fn meta_dir_for(job_id: &str) -> PathBuf {
+pub(crate) fn meta_dir_for(job_id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("koval_meta_{}", job_id))
 }
 

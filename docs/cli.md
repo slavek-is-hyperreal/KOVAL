@@ -147,7 +147,7 @@ Build queued: job 00000000-0000-0000-0000-000000000000
   Result:  koval job download 00000000-0000-0000-0000-000000000000
 ```
 
-- `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed, 14 cancelled.
+- `--wait` follows the build until the job ends and then shows its status. In a terminal that is one changing line (the last lines of the log are shown if the build fails); `--log`, or output that is not a terminal, gives every line. Exit 0 done, 1 failed (10 when a restart of the server ended the job), 14 cancelled.
 - `--output DIR` implies `--wait` and downloads the result into `DIR` when the build is done. The archive stays as `DIR/<job_id>.tar.gz`; it is also unpacked into `DIR/<project>/` (`DIR/<project>-<start of the job id>/` when that exists), and the command says how to run the programs in it. The signature is checked as for `job download` (below). If it cannot be unpacked, for the reasons below, the archive is still a good result.
 
 With `--json` the output is NDJSON: `build_submitted` (`job`, `project`, `git_ref`) first, then the events of `job log --follow` (`status`, `log`, `gap`, `reset`), then `result` and, with `--output`, `downloaded`. A failure ends the stream with an `error` document. A broken or missing log stream does not end the wait, and an access token that expires during it is renewed (service account or `koval login`); `job wait` renews it too. Without `--wait` there is only `build_submitted`. The request is sent once: if it fails, look at `koval job list` before you send it again.
@@ -196,6 +196,7 @@ Downloaded out/00000000-0000-0000-0000-000000000000.tar.gz (48213 bytes)
 | no such job | `KV-N0001` | 7 |
 | not finished | `KV-N0002` | 13 |
 | the build failed / was cancelled | `KV-B0001` / `KV-C0001` | 1 / 14 |
+| the job was lost to a restart of the server (start it again) | `KV-I0001` | 10 |
 | SHA-256 differs (the file is removed) | `KV-V0001` | 20 |
 | the signature check fails (see Signatures) | `KV-V0002` to `KV-V0007` | 20 |
 | transfer broke off (the partial file is removed) | `KV-I0002` | 10 |
@@ -360,7 +361,7 @@ Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth
 koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval 4]
 ```
 
-Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
+Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed` (10, `KV-I0001`, when a restart of the server ended it), 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
 Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. A `429` alone never ends the wait; `--timeout` does (exit 12, the job keeps running). Any other error of a status poll, a network error included, ends the command with that error.
 

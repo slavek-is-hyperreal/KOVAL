@@ -316,6 +316,9 @@ pub async fn forge_install_handler(
         ) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
+        if let Err(e) = db::set_job_request(&conn, &job) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        }
     }
 
     // 5. Enqueue job

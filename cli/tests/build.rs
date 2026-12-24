@@ -272,6 +272,18 @@ fn a_failed_build_exits_1_with_its_reason() {
 }
 
 #[test]
+fn a_job_lost_to_a_server_restart_is_not_the_projects_fault() {
+    let d = temp("restarted");
+    let failed = r#"{"status":"failed","queued_at":"t0","started_at":null,"finished_at":null,"error_msg":"KV-I0001: the KOVAL server stopped while this build was running.","position":null,"job_type":"standard"}"#;
+    let (srv, _) = server(vec![("GET /build/j1/status", ok(failed))]);
+    for args in [&["job", "wait", "j1", "--json"][..], &["job", "download", "j1", "--output", d.to_str().unwrap(), "--json"][..]] {
+        let o = koval(&srv, args);
+        assert_eq!(failure(&o), (Some(10), "KV-I0001".to_string()), "{}", text(&o));
+        assert!(!text(&o).contains("fix the project"), "{}", text(&o));
+    }
+}
+
+#[test]
 fn only_a_finished_job_has_a_download() {
     let d = temp("states");
     let dir = d.to_str().unwrap();

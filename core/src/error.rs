@@ -234,6 +234,15 @@ impl ErrorCode {
     pub fn exit(self) -> ExitCode {
         self.info().exit
     }
+    /// The code of a `failed` job: the server starts `error_msg` with `KV-I0001`
+    /// when it, and not the project, is the reason (a restart).
+    pub fn of_failed_job(error_msg: &str) -> ErrorCode {
+        if error_msg.starts_with("KV-I0001:") {
+            ErrorCode::Infra
+        } else {
+            ErrorCode::BuildFailed
+        }
+    }
     /// What the code means.
     pub fn summary(self) -> Text {
         Text::new(&crate::LANGUAGES, self.info().summary, Vec::new())

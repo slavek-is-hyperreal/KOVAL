@@ -74,6 +74,14 @@ ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
 machine itself or through such a tunnel.
 
+## Restarts and updates
+
+`sudo systemctl restart koval.service` is safe at any time, but it ends the builds that are running: they are
+`failed` with `KV-I0001` and have to be started again. Waiting jobs stay in the queue. The first update to a server
+that keeps the whole request also ends the jobs that were waiting at that moment, because the older server did not
+record all of it. An install script that is asking for the status while the server is down stops with an error; run it
+again. Details: [architecture.md](architecture.md#what-a-restart-does).
+
 ## By hand
 
 The wizard runs these; you can too.

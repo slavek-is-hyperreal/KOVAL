@@ -8,6 +8,7 @@ koval_docs*.txt
 
 # Databases and Local Data
 *.db
+*.db.lock
 artifacts/
 data/
 repos/
