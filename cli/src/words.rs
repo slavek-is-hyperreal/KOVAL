@@ -34,6 +34,7 @@ pub fn swarog(decision: &str) -> String {
         "scan clean: SWARog not needed" => word!("not needed: the target processor knows every instruction of the program"),
         "scan only: instructions outside the target, SWARog not enabled" => word!("not used, although the program has instructions the target processor does not know"),
         "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean" => word!("used: the target processor did not know some instructions; they were replaced and none are left"),
+        "auto: rebuilt with SWARog; part of the result could not be checked" => word!("used: newer instructions were replaced, but part of the program could not be checked"),
         "auto: only static libraries had instructions outside the target; SWARog not applied" => word!("not needed: only static libraries, which were left out, had instructions the target processor does not know"),
         "auto: rebuilt with SWARog; only static libraries still have instructions outside the target" => word!("used: unknown instructions were replaced; static libraries that still have some were left out"),
         other => other,
@@ -58,7 +59,7 @@ mod tests {
             assert_ne!(swarog(text), text);
             seen += 1;
         }
-        assert_eq!(seen, 8);
+        assert_eq!(seen, 9);
         assert!(server.contains("auto: instructions outside the target, SWARog not applied: "));
         assert!(server.contains("auto: the rebuild with SWARog did not happen: "));
         assert_ne!(swarog("auto: the rebuild with SWARog did not happen: x"), "auto: the rebuild with SWARog did not happen: x");

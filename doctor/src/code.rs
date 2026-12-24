@@ -329,6 +329,21 @@ pub fn sweep(
     }
 }
 
+/// Branch targets that wait to be walked, and places found, that one call of
+/// `reached_unknown` keeps: far more than a real program needs, and a limit for
+/// a file made of branches (the walk also runs inside the server).
+pub const WALK_MAX: usize = 1 << 20;
+
+/// What `reached_unknown` found.
+#[derive(Debug, Clone, Default)]
+pub struct Reached {
+    /// The places, in order.
+    pub at: Vec<u64>,
+    /// `WALK_MAX` was hit: not everything was followed, so `at` may lack
+    /// places and the file is not fully checked.
+    pub cut: bool,
+}
+
 /// The places, in order, where control flow reaches bytes that are not an
 /// instruction the decoder knows: a newer instruction, as far as anybody can
 /// tell. Other undecodable bytes are data or padding in code sections
@@ -348,7 +363,7 @@ pub fn reached_unknown(
     ranges: &[Range],
     functions: &[Func],
     invalid: &[u64],
-) -> Vec<u64> {
+) -> Reached {
     let range_of = |a: u64| {
         let i = ranges.partition_point(|r| r.addr <= a).checked_sub(1)?;
         (a < ranges[i].bounds().1).then(|| (i, (a - ranges[i].addr) as usize))
@@ -359,17 +374,21 @@ pub fn reached_unknown(
     };
     // One bit per executable byte, as in `sweep`.
     let mut seen: Vec<Vec<u64>> = ranges.iter().map(|r| vec![0; r.size / 64 + 1]).collect();
-    let mut todo: Vec<u64> = functions
+    // The targets that wait in `todo`, so that none waits twice.
+    let mut queued = seen.clone();
+    let mut todo: Vec<u64> = Vec::new();
+    // Taken one at a time, when no branch target waits.
+    let mut roots = functions
         .iter()
         .map(|f| f.start)
         .chain(e.init_fini.iter().copied())
         .chain([e.entry])
-        .filter(|a| *a != 0)
-        .collect();
+        .filter(|a| *a != 0);
+    let mut cut = false;
     let mut found = Vec::new();
     let mut jumps = BTreeSet::new();
     let mut ins = Instruction::default();
-    while let Some(from) = todo.pop() {
+    while let Some(from) = todo.pop().or_else(|| roots.next()) {
         let Some((i, mut at)) = range_of(from) else {
             continue;
         };
@@ -384,14 +403,29 @@ pub fn reached_unknown(
             seen[i][at / 64] |= 1 << (at % 64);
             d.decode_out(&mut ins);
             if ins.is_invalid() {
-                found.push(ins.ip());
+                if found.len() < WALK_MAX {
+                    found.push(ins.ip());
+                } else {
+                    cut = true;
+                }
                 break;
             }
             if ins.flow_control() == FlowControl::IndirectBranch {
                 jumps.extend(function_of(ins.ip()));
             }
             if near(&ins) {
-                todo.push(ins.near_branch_target());
+                let target = ins.near_branch_target();
+                if let Some((j, k)) = range_of(target) {
+                    let (word, bit) = (k / 64, 1u64 << (k % 64));
+                    if (seen[j][word] | queued[j][word]) & bit == 0 {
+                        if todo.len() < WALK_MAX {
+                            queued[j][word] |= bit;
+                            todo.push(target);
+                        } else {
+                            cut = true;
+                        }
+                    }
+                }
             }
             let stops = matches!(
                 ins.flow_control(),
@@ -412,7 +446,7 @@ pub fn reached_unknown(
     );
     found.sort_unstable();
     found.dedup();
-    found
+    Reached { at: found, cut }
 }
 
 fn near(x: &Instruction) -> bool {

@@ -114,6 +114,9 @@ function counts as reached.
 - Not reached: data or padding as far as this shows. `files[].undecodable`
   counts them, the text output has a note, exit code unchanged.
 
+The walk keeps at most 1048576 branch targets waiting, far more than a real
+program needs. A file that exceeds this is not fully analysed, whatever it holds.
+
 An object file (`.o`) is not linked and has nothing to walk from: any such
 bytes in it make it not fully analysed.
 
@@ -396,6 +399,14 @@ from the findings only the instructions **proven** (`evidence.kind` of
 - `missing_os_check` sites are accepted (the target lacks the CPU feature, so
   the branch is not taken) and recorded as warnings, as are
   `wrong_feature_test` findings.
+
+The scan treats bytes that do not decode as the doctor does (above), with the
+same function: reached ones mean that the file was not fully checked. That fails
+the job under `on_violation = "error"` and is a warning otherwise. One
+difference: in object files and static libraries the scan only counts them,
+because a library with tables in hand-written assembly would else be lost from
+the result. Whether they are code is then not known; a returned program that
+links them is checked on its own.
 
 With `enable = "scan"` a scan that fails is a warning in the job's metadata
 (`ISA scan failed: ...`), and no `scan` results are recorded: that build was

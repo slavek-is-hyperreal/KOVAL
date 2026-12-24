@@ -542,6 +542,16 @@ fn unknown_instructions_on_a_path_are_incomplete() {
     }
 }
 
+/// A file made of branches: each `je +0` leaves one more target waiting. The
+/// walk keeps a limited number (1 << 20), and what it dropped is not clean.
+#[test]
+fn a_file_with_more_branches_than_the_walk_keeps_is_incomplete() {
+    let (code, text, json) = asm_report("branches", "_start: .rept 1048600\n.byte 0x74,0x00\n.endr\nret\n");
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("too many branches"), "{text}");
+    assert_eq!(json["summary"]["not_analysed"], 1);
+}
+
 /// Data in a code section, as hand-written assembly and Go have it: between
 /// functions, jumped over, after a return, or after a call that never returns.
 #[test]

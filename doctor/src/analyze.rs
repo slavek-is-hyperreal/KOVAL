@@ -227,6 +227,10 @@ pub struct FileAnalysis {
     /// then listed in `not_analysed`; the guard states of its other sites
     /// stand.
     pub undecodable_reached: u64,
+    /// The walk for them gave up (`code::WALK_MAX`): the file is then listed
+    /// in `not_analysed`.
+    #[serde(skip)]
+    pub walk_cut: bool,
     /// An object file: there is nothing to walk from, so none of its
     /// undecodable bytes can be taken for data.
     #[serde(skip)]
@@ -466,6 +470,8 @@ pub fn analyze(
         })
         .collect();
     let unknown = code::reached_unknown(e, b, &view.ranges, &fs, &invalid);
+    a.walk_cut = unknown.cut;
+    let unknown = unknown.at;
     a.undecodable_reached = unknown.len() as u64;
     // The sweep does not count what a branch into an instruction reaches.
     a.undecodable = a.undecodable.max(a.undecodable_reached);
@@ -492,6 +498,13 @@ pub fn analyze(
             unknown.len(),
             first.join(", ")
         ));
+    }
+
+    if a.walk_cut {
+        a.not_analysed.push(
+            "too many branches to follow all of them: whether the program runs into bytes that cannot be decoded is not checked"
+                .to_string(),
+        );
     }
 
     a.relocatable = view.relocatable;
