@@ -35,9 +35,9 @@ impl Drop for T {
 fn setup() -> T {
     let conn = db::init_db(":memory:").unwrap();
     let ts = crate::clock::now_stored();
-    let alice = db::insert_token(&conn, &auth::hash_token("alice_bearer").unwrap(), "Alice", &ts).unwrap();
-    let bob = db::insert_token(&conn, &auth::hash_token("bob_bearer").unwrap(), "Bob", &ts).unwrap();
-    db::insert_token_ex(&conn, &auth::hash_token("admin_bearer").unwrap(), "Admin", &ts, None, true).unwrap();
+    let alice = auth::store_token(&conn, "alice_bearer", "Alice", &ts, false).unwrap();
+    let bob = auth::store_token(&conn, "bob_bearer", "Bob", &ts, false).unwrap();
+    auth::store_token(&conn, "admin_bearer", "Admin", &ts, true).unwrap();
     let dir = std::env::temp_dir().join(format!("koval_revoke_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let conn = Arc::new(Mutex::new(conn));
@@ -108,7 +108,9 @@ async fn revoking_ends_waiting_and_running_work_and_stops_webhooks() {
     let t = setup();
     // A server that never answers keeps the running job in its `git fetch`.
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let running = queued(&t, t.alice, &format!("https://{}/p", silent.local_addr().unwrap()));
+    let project = format!("https://{}/p", silent.local_addr().unwrap());
+    crate::source::test_fixtures::allow(&project);
+    let running = queued(&t, t.alice, &project);
     let running_id = running.id.clone();
     let (conn, dir) = (t.conn.clone(), t.dir.clone());
     let build = tokio::task::spawn_blocking(move || worker::process_job(&conn, running, &dir).unwrap());
