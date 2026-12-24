@@ -80,7 +80,7 @@ target has the feature". That is not true in two ways, so it was not adopted:
 
 1. SWARog rewrites the target features of every function, including functions
    compiled with `__attribute__((target("avx2")))` behind a CPUID dispatch. An
-   intrinsic without a lowering (about 1000 AVX-512 ones) is then a hard error, so
+   intrinsic without a lowering (about 1000 AVX-512 ones then; far fewer since stage 5B) is then a hard error, so
    multi-variant code such as ggml's would stop building.
 2. The plugin needs clang, so "always" would switch every C build from gcc to
    clang. That changes documented results: the llama.cpp measurement in
@@ -99,7 +99,7 @@ proven to run only after a CPUID test (section 8.6); what it cannot prove still 
 
 **Opt-ins come only from `[swarog] allow`.** `koval.toml` `env` can set no `SWAROG_*`
 variable and no `KOVAL_SWAROG` (`is_blocked_env`, tested). The opt-ins are validated
-against the five the pass knows.
+against the six the pass knows.
 
 **Numeric results.** Lowerings are exact by default. FMA is lowered through an exact
 software fused multiply-add (f32 with SSE2: round to odd in double; otherwise an integer helper)
@@ -161,7 +161,8 @@ therefore comes from the **host**:
   with `iced-x86`, a pure-Rust decoder (MIT licence). Each instruction's CPUID
   features are compared with the profile's flags.
 - No external disassembler runs on the untrusted binary. ELF parsing is
-  bounds-checked, and files over 512 MiB or that are not x86 ELF are skipped.
+  bounds-checked. Files that are not x86 ELF are skipped; one that cannot be read in full or is
+  over 512 MiB fails the scan (`docs/swarog-doctor.md`).
 - Baseline x86-64 is always allowed, and so are hint-space encodings that execute
   as NOPs on older CPUs (`endbr64`, CET shadow-stack hints, bnd and xacquire
   prefixes).
@@ -194,8 +195,7 @@ at run time are not scanned. Only files the job returns are scanned.
     `lowered-optin:<key>` / `native`, `count`) and `dropped_features` (ISA features
     removed from the function). Header wrappers are folded into their callers.
 - **Getting the reports out.** The guest copies them to `$OUT/.koval-swarog/`. The
-  extractor brings them out with the outputs. They are not packed into the artifact,
-  because only top-level files are.
+  extractor brings them out with the outputs. They are not packed into the artifact.
 - **Reading the reports.** The host reads them with limits: 20000 files, 4 MiB
   each, 64 MiB in total, strict schema. It aggregates them as **guest claims**
   (`guest_report`); they never decide whether a build passes or fails.
@@ -220,7 +220,7 @@ at run time are not scanned. Only files the job returns are scanned.
   - When SWARog was applied, the same document is also packed into the artifact as
     `koval-swarog.json`. A build output file with that name is refused.
   - A cache hit carries the metadata of the original job.
-- **Cache key.** `CACHE_KEY_VERSION` is 4, with a new `swarog` field: the policy,
+- **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4; it is 5 now): the policy,
   the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
   (version, commit, LLVM, sha256). The image digest was already in the key.
 
@@ -400,10 +400,10 @@ projects that choose `"auto"` or `true`.
 
 - **Intrinsics with a lowering** (for example AVX2 in `memchr`) are lowered. The check
   still asks the real CPU, so the lowered branch is simply never taken.
-- **Intrinsics without a lowering** (most of AVX-512, `xgetbv` on a target without XSAVE)
+- **Intrinsics without a lowering** (AVX512-FP16 arithmetic, AMX, `xgetbv` on a target without XSAVE)
   are a hard error, even when the code would never run. Under `enable = true` the build
   fails with `KV-B0003`; under `auto` with `KV-B0002`, which quotes the refusal. This
-  affects crates with an AVX-512 path, and on targets without XSAVE everything that uses
+  affects crates with such a path, and on targets without XSAVE everything that uses
   RustCrypto's `cpufeatures`.
 - **A proven guard needs nothing** under `enable = "auto"`: the plain build is
   accepted and not rebuilt. What cannot be proven needs

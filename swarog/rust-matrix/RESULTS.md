@@ -1,5 +1,7 @@
 # SWARog Rust intrinsic matrix: results
 
+State of 2026-12-18; current: [support-matrix.md](../docs/support-matrix.md) and `swarog/matrix/x86/states-rust-llvm23.json`.
+
 Generated tables below come from `report.py` (see README.md). **The tables are the measured stage-3 run (2026-12-17/18): SWARog tip `b12be7f`, plugin built against LLVM 18.1.7.** They were not regenerated after stage 4 or after the 2026-12 fixes; the status of every finding and the after-fix numbers (a re-run of the affected units only) are in the next section.
 
 ## Toolchain

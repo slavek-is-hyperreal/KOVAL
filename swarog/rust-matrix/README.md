@@ -3,7 +3,7 @@
 Exercises every `core::arch::x86_64` / `x86` SIMD intrinsic of a Rust toolchain through SWARog and
 reports, per intrinsic and per target CPU, whether it lowered, ran and matched a native oracle.
 
-STATUS: run end to end for LLVM 18 with the stage-3 plugin; after the 2026-12 fixes only the affected units were re-run (`UNITS=<regex>`), the full matrix has not been regenerated (see RESULTS.md, which says which tables are the stage-3 measurement). No other LLVM major has been run yet.
+STATUS: run end to end for LLVM 18, last on 2026-12-18 after stage 4 and the 2026-12 fixes (RESULTS.md says which tables are that run and which the older stage-3 measurement); not run since stage 5B, and no other LLVM major has been run. What the current plugin does with every Rust function on LLVM 23, without comparing results: `swarog/matrix/x86/states-rust-llvm23.json` (`tools/x86matrix/rust_states.py`).
 
 ## Pipeline (one LLVM major at a time)
 

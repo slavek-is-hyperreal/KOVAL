@@ -2,7 +2,7 @@
 
 What SWARog does with an intrinsic is data: one rule per decision, in
 `swarog/rules/*.automagicon`. How a lowering works is code: a rule names a C++
-function of `swarog/lib/SWARogLower.cpp`. SWARog Ext uses the same format, schema
+function of `swarog/lib/SWARogLower.cpp` or of a file it includes (`swarog/lib/lower/*.inc`). SWARog Ext uses the same format, schema
 and tool: its link rules are described [below](#layer-link-swarog-ext); build-flag
 and source rules are planned (see `docs/roadmap.md`).
 
@@ -104,8 +104,8 @@ directly on half (`llvm.floor.f16`).
 
 ## Adding a rule
 
-1. Write the lowering function in `SWARogLower.cpp` (`Value *lowerX(Ctx &X, ...)`),
-   or reuse one. In a function with an opt-in variant, `X.variant()` says whether
+1. Write the lowering function (`Value *lowerX(Ctx &X, ...)`) in the file of its package,
+   `lib/lower/<package>.inc`, or in `SWARogLower.cpp`, or reuse one. In a function with an opt-in variant, `X.variant()` says whether
    the rule's key was given.
 2. A new function or argument is registered in `FUNCTIONS` in `automagicon.py`:
    the argument names, and the C++ expression for each word a rule may use.
@@ -122,7 +122,9 @@ A new opt-in key also goes into `OPT_INS` (`server/src/swarog.rs`) and
 
 ## AVX-512: ternary logic and shifts by an immediate
 
-Most of AVX-512 has no lowering. Lowered, for targets without the feature:
+Most of AVX-512 is lowered by the packages of stage 5B
+([wide512](stage5b-wide512.md), [intext](stage5b-intext.md), [float512](stage5b-float512.md),
+[mem512](stage5b-mem512.md), [bf16](stage5b-bf16.md)). These came first, for targets without the feature:
 
 | Instructions | Needs natively | Lowering |
 |---|---|---|
@@ -161,7 +163,7 @@ The machine-readable data is committed, one file per LLVM major,
   others; and only a run with Intel SDE can produce them, which CI and image
   builds do not have.
 - One line per intrinsic and sorted names keep the diff to the lines of the
-  changed rule (about 0.9 MB in total, 35 kB compressed).
+  changed rule (about 1.7 MB in total).
 
 ### Checks and update
 
@@ -173,7 +175,7 @@ The machine-readable data is committed, one file per LLVM major,
 After a change of a rule, a rung or a test, for every LLVM major:
 
 ```bash
-SWAROG_MATRIX_UPDATE=1 ctest --test-dir build-llvm19 -R 'swarog-(equiv|sse4|bmi|crypto|fp|matrix)'
+SWAROG_MATRIX_UPDATE=1 ctest --test-dir build-llvm19 -R 'swarog-(equiv|sse4|bmi|crypto|fp|sse3avx|wide512|intext|float512|mem512|bf16|matrix)'
 ```
 
 ### A new LLVM major

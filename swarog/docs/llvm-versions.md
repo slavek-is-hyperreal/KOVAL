@@ -1,7 +1,9 @@
 # SWARog on several LLVM majors (18, 19, 23)
 
 Dated 2026-12-18. (Since 2026-12-19 the per-version table entries below are `llvm` ranges in the
-rule files, [rules.md](rules.md); `-swarog-list-table` also prints `swarog-generic: fma` and `fmuladd`.)
+rule files, [rules.md](rules.md); `-swarog-list-table` also prints `swarog-generic: fma` and `fmuladd`.
+The counts and classes per version are those of the port; stage 5B lowers many of these names since then:
+[support-matrix.md](support-matrix.md).)
 
 One source (`lib/SWARogLower.cpp`) with `LLVM_VERSION_MAJOR` guards,
 one plugin build per LLVM major (`SWARogLower-llvm<major>.so`). The tests always use
@@ -205,6 +207,6 @@ two old-IR checks of `bmi` (pdep/pext AutoUpgrade, removed `rcp28`) and the AES
 sentinel (1).
 
 Not done: the Rust intrinsic matrix (`rust-matrix/`) still defaults to LLVM 18 and was
-not run on 19 or 23 (next roadmap step); 20 to 22 build and are untested; 16 and 17 do not build. GCC 13 at
+not run on 19 or 23 (the states of Rust functions on LLVM 23 come from `tools/x86matrix/rust_states.py`); 20 to 22 build and are untested; 16 and 17 do not build. GCC 13 at
 `-O2` (CMake `Release`) prints `-Wmaybe-uninitialized` for a few `Imm`/`Rc` locals of
 existing lowerings (all paths set them before use; not changed by the port).
