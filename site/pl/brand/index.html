@@ -3,91 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Księga znaku KOVAL‑a</title>
+<title>Księga znaku - KOVAL</title>
+<meta name="description" content="Znaki, kolory, pismo i sposób mówienia KOVALa i SWARoga.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/brand/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/brand/">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
 <style>
-:root {
-  color-scheme: light dark;
-  --koval-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
-  --koval-mono: "Noto Sans Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
-  --koval-size-small: .875rem;
-  --koval-size-body: 1.0625rem;
-  --koval-size-lead: 1.15rem;
-  --koval-size-h3: 1.1rem;
-  --koval-size-h2: 1.35rem;
-  --koval-size-h1: 2.1rem;
-  --koval-line-body: 1.6;
-  --koval-line-head: 1.2;
-  --koval-radius: .5rem;
-  --koval-radius-card: .6rem;
-  --koval-border: 1px;
-  --koval-focus-width: 2px;
-  --koval-focus-gap: 2px;
-  --koval-touch: 44px;
-  --koval-gap-1: .25rem;
-  --koval-gap-2: .5rem;
-  --koval-gap-3: 1rem;
-  --koval-gap-4: 1.5rem;
-  --koval-gap-5: 2.5rem;
-  --koval-bg: #f1f3f5;
-  --koval-surface: #ffffff;
-  --koval-bar: #e4e8ec;
-  --koval-hover: #e4e8ec;
-  --koval-line: #d3d8de;
-  --koval-control: #6b7683;
-  --koval-text: #1a1f26;
-  --koval-dim: #4a5360;
-  --koval-accent: #9c3510;
-  --koval-link: #1f4e9c;
-  --koval-done: #1a6b2e;
-  --koval-building: #1f4e9c;
-  --koval-queued: #7a5200;
-  --koval-failed: #b3211a;
-  --koval-cancelled: #4a5360;
-  --koval-warn-bg: #fff3e0;
-  --koval-failed-bg: #fdeceb;
-  --koval-done-bg: #e8f5ea;
-  --koval-action: #1f4e9c;
-  --koval-action-hover: #173d7c;
-  --koval-action-text: #ffffff;
-  --koval-focus: #1f4e9c;
-  --koval-mark-body: #141414;
-  --koval-mark-hammer: #1f4e9c;
-  --koval-mark-spark-1: #e9a800;
-  --koval-mark-spark-2: #e26a12;
-  --koval-mark-spark-3: #c9281c;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --koval-bg: #0f151d;
-    --koval-surface: #16202b;
-    --koval-bar: #1b2430;
-    --koval-hover: #1f2b39;
-    --koval-line: #2a3a4c;
-    --koval-control: #6b8097;
-    --koval-text: #d7dde5;
-    --koval-dim: #8492a3;
-    --koval-accent: #ffb454;
-    --koval-link: #79c0ff;
-    --koval-done: #7ee787;
-    --koval-building: #79c0ff;
-    --koval-queued: #e3b341;
-    --koval-failed: #ff7b72;
-    --koval-cancelled: #8492a3;
-    --koval-warn-bg: #3a2c14;
-    --koval-failed-bg: #3b1d1d;
-    --koval-done-bg: #12301b;
-    --koval-action: #ffb454;
-    --koval-action-hover: #ffc980;
-    --koval-action-text: #0f151d;
-    --koval-focus: #ffb454;
-    --koval-mark-body: #e6edf3;
-    --koval-mark-hammer: #e6edf3;
-    --koval-mark-spark-1: #ffb454;
-    --koval-mark-spark-2: #ffb454;
-    --koval-mark-spark-3: #ffb454;
-  }
-}
+:root { color-scheme: dark;   --koval-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;   --koval-mono: "Noto Sans Mono", ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;   --koval-size-small: .875rem;   --koval-size-body: 1.0625rem;   --koval-size-lead: 1.15rem;   --koval-size-h3: 1.1rem;   --koval-size-h2: 1.35rem;   --koval-size-h1: 2.1rem;   --koval-line-body: 1.6;   --koval-line-head: 1.2;   --koval-radius: .5rem;   --koval-radius-card: .6rem;   --koval-border: 1px;   --koval-focus-width: 2px;   --koval-focus-gap: 2px;   --koval-touch: 44px;   --koval-gap-1: .25rem;   --koval-gap-2: .5rem;   --koval-gap-3: 1rem;   --koval-gap-4: 1.5rem;   --koval-gap-5: 2.5rem; --koval-bg: #0f151d; --koval-surface: #16202b; --koval-bar: #1b2430; --koval-hover: #1f2b39; --koval-line: #2a3a4c; --koval-control: #6b8097; --koval-text: #d7dde5; --koval-dim: #8492a3; --koval-accent: #ffb454; --koval-link: #79c0ff; --koval-done: #7ee787; --koval-building: #79c0ff; --koval-queued: #e3b341; --koval-failed: #ff7b72; --koval-cancelled: #8492a3; --koval-warn-bg: #3a2c14; --koval-failed-bg: #3b1d1d; --koval-done-bg: #12301b; --koval-action: #ffb454; --koval-action-hover: #ffc980; --koval-action-text: #0f151d; --koval-focus: #ffb454; --koval-mark-body: #e6edf3; --koval-mark-hammer: #e6edf3; --koval-mark-spark-1: #ffb454; --koval-mark-spark-2: #ffb454; --koval-mark-spark-3: #ffb454;  }
 .koval-light {
   color-scheme: light;
   --koval-bg: #f1f3f5;
@@ -222,20 +148,145 @@ td small { display: block; padding-left: 1.6rem; white-space: nowrap; }
 .big { font-size: 2rem; line-height: 1.3; overflow-wrap: anywhere; }
 footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--koval-line); color: var(--koval-dim); }
 @media print { html { background: #fff; } h2, figure, tr { break-inside: avoid; } }
+:root { --bg: #0f151d; --panel: #16202b; --line: #2a3a4c; --text: #d7dde5; --dim: #8492a3; --accent: #ffb454; --ok: #7ee787; --link: #79c0ff; }
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0 auto; max-width: 54rem; padding: 2rem 1.25rem 4rem; }
+a { color: var(--link); }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.brand { font: 700 1.6rem/1 ui-monospace, "JetBrains Mono", monospace; color: var(--accent); text-decoration: none; letter-spacing: .05em; }
+header nav { display: flex; flex-wrap: wrap; }
+nav a { margin-left: 1rem; color: var(--dim); text-decoration: none; }
+nav a:hover, nav a[aria-current] { color: var(--text); }
+h1 { font-size: 2.1rem; line-height: 1.2; margin: 2.5rem 0 1rem; }
+h2 { font-size: 1.35rem; margin: 2.75rem 0 .75rem; color: var(--accent); }
+.lead { font-size: 1.15rem; color: var(--text); }
+.dim { color: var(--dim); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem 1.1rem; }
+.card b { display: block; font-size: 1.6rem; color: var(--ok); font-family: ui-monospace, monospace; }
+.card span { color: var(--dim); font-size: .95rem; }
+pre, code { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .92rem; }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .9rem 1rem; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 600; }
+.draft { background: #3a2c14; border: 1px solid var(--accent); border-radius: .5rem; padding: .6rem .9rem; margin-top: 1rem; }
+footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.projects { font-size: .9rem; color: var(--dim); border-bottom: 1px solid var(--line); padding-bottom: .6rem; margin-bottom: 1.2rem; }
+.projects a { margin-left: .9rem; color: var(--accent); text-decoration: none; }
+.projects a[aria-current] { text-decoration: underline; }
+.post-item { border-bottom: 1px solid var(--line); padding: .25rem 0 .75rem; }
+.post-item h2 { margin: 1.5rem 0 .25rem; }
+.post-item h2 a { color: var(--accent); text-decoration: none; }
+.post-item h2 a:hover { text-decoration: underline; }
+.byline, .crumbs { color: var(--dim); font-size: .92rem; margin: .25rem 0; }
+.crumbs { margin-top: 2rem; }
+.crumbs + h1 { margin-top: .5rem; }
+.post-body code, .post-item p { overflow-wrap: anywhere; }
+.post-body pre code { overflow-wrap: normal; }
+.post-body img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+.post-links { margin-top: 2.5rem; }
+.table-scroll { overflow-x: auto; }
+.feed { white-space: nowrap; text-decoration: none; }
+.feed:hover { text-decoration: underline; }
+.icon { color: var(--accent); vertical-align: -.12em; margin-right: .35rem; }
+.stage { border-left: 3px solid var(--line); padding-left: 1.2rem; margin: 2.5rem 0; }
+.stage h2 { margin-top: 0; }
+.stage-done { border-color: var(--ok); }
+.stage-now { border-color: var(--accent); }
+.stage-next { border-color: var(--link); }
+.steps { list-style: none; padding: 0; margin: 1rem 0 0; }
+.steps li { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .7rem 1rem; margin: .6rem 0; }
+.steps li > span:last-child { color: var(--dim); font-size: .95rem; }
+.pill { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .6rem; margin-left: .4rem; font-size: .78rem; white-space: nowrap; color: var(--dim); }
+.pill-done { color: var(--ok); }
+.pill-now { color: var(--accent); }
+.pill-next { color: var(--link); }
+.compat th:first-child { color: var(--text); min-width: 9rem; }
+.compat .dim { font-size: .85rem; }
+.mark { font-weight: 600; white-space: nowrap; }
+.mark-ok { color: var(--ok); }
+.mark-own { color: var(--dim); }
+.mark-part { color: var(--accent); }
+.mark-no { color: #ff8b80; }
+.brand img { display: block; }
+.x86map { font-size: .95rem; margin: 1.2rem 0; }
+.x86map .head, .x86map summary { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(5, minmax(0, 1fr)); gap: .5rem; align-items: center; }
+.x86map .head { color: var(--dim); font-size: .85rem; padding: 0 1rem .4rem; }
+.x86map details { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; margin: .4rem 0; }
+.x86map summary { cursor: pointer; padding: .65rem 1rem; list-style: none; }
+.x86map summary::-webkit-details-marker { display: none; }
+.x86map summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .6rem; }
+.x86map .name { font-weight: 600; }
+.x86map .name::before { content: "+"; display: inline-block; width: 1.1rem; color: var(--accent); }
+.x86map details[open] > summary .name::before { content: "\2212"; }
+.x86map small { display: block; margin-left: 1.1rem; color: var(--dim); font-weight: 400; }
+.x86map .cell i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.x86map .mark { white-space: normal; font-size: .86rem; }
+.x86map .sub { background: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
+.x86map .list { border-top: 1px solid var(--line); }
+.x86map .list p { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(5, minmax(0, 1fr)); gap: .5rem; align-items: center; margin: 0; padding: .28rem 1rem; }
+.x86map .list p:nth-child(even) { background: #ffffff08; }
+.x86map .list .cpus { position: sticky; top: 0; z-index: 1; background: var(--panel); color: var(--dim); font-size: .85rem; border-bottom: 1px solid var(--line); }
+.x86map .list h4 { margin: 0; padding: .7rem 1rem .25rem; color: var(--accent); font-size: .85rem; border-bottom: 1px solid var(--line); }
+.x86map .list b { font-size: .88rem; font-weight: 600; }
+.x86map .list i { font-style: normal; }
+.x86map code { font-size: .82rem; overflow-wrap: anywhere; }
+.x86map .list p > span small { margin: 0; font-size: .78rem; line-height: 1.35; }
+.x86map .list small a { white-space: nowrap; }
+.x86map .list p:not(.cpus) > span { display: block; min-width: 0; }
+td.pct { white-space: nowrap; }
+.x86map .gap p span[id] { scroll-margin-top: 1.5rem; }
+a.why { display: inline-block; min-width: 1.5rem; margin: -.3rem 0; padding: .3rem .35rem; text-align: center; text-decoration: none; font-weight: 700; }
+.x86map .gap { background: none; border: 0; border-radius: 0; margin: 0; border-top: 1px solid var(--line); font-size: .86rem; }
+.x86map .gap > summary { display: list-item; list-style: disclosure-closed inside; padding: .4rem 1rem; color: var(--dim); }
+.x86map .gap[open] > summary { list-style-type: disclosure-open; }
+.x86map .gap p { margin: 0; padding: .45rem 1rem; overflow-wrap: anywhere; }
+.x86map .gap p:has(span:target) { background: #ffb45426; box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 40rem) {
+  a.why { min-width: 2rem; margin: -.5rem 0; padding: .5rem .5rem; }
+  .x86map .head { display: none; }
+  .x86map summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .x86map .name { grid-column: 1 / -1; }
+  .x86map .cell { font-size: .88rem; }
+  .x86map .cell i { position: static; display: block; width: auto; height: auto; clip-path: none; font-style: normal; font-size: .78rem; color: var(--dim); }
+  .x86map .list p { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .1rem .4rem; padding: .4rem .8rem; }
+  .x86map .list p:not(.cpus) > span { grid-column: 1 / -1; }
+  .x86map .list .cpus span:first-child { display: none; }
+  .x86map .list .cpus { font-size: .74rem; }
+  .x86map .list h4 { margin: 0; padding: .7rem 1rem .25rem; color: var(--accent); font-size: .85rem; border-bottom: 1px solid var(--line); }
+.x86map .list b { font-size: 1rem; }
+  .x86map .list i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .x86map .list { position: relative; }
+}
+.only-dark { display: inline; } .only-light { display: none; }
+h2::before, h3::before { content: none; }
+.projects a, header nav a { display: inline; padding: 0; }
+p, ul, ol { margin: 1em 0; }
+.say p, .say b { margin-top: 0; }
+.say p { margin: 0; }
+.toc ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 1.5rem 0 0; list-style: none; border-block: 1px solid var(--line); }
+.toc a { display: block; margin: 0; padding: .35rem 0; color: var(--link); }
+.brand svg { display: block; width: 158px; height: 44px; }
+.demo, .tile { min-width: 0; }
 </style>
 </head>
 <body>
-<div class="top"><span>Księga znaku, wersja 1, grudzień 2026</span><a href="/brand/" lang="en" hreflang="en">English</a></div>
-<header class="hero">
-<div class="logo"><span class="only-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span><span class="only-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#141414" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#1f4e9c" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#1f4e9c" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#e9a800" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#e26a12" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#c9281c" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#141414" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#141414" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#141414" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></span></div>
-<h1>KOVAL buduje programy pod komputer, który masz.</h1>
-<p class="lead">Mierzy Twój komputer, buduje program ze źródeł dokładnie pod niego i oddaje gotowy. Nazwa to po prostu kowal: ktoś, kto robi narzędzie do ręki, która będzie go używać.</p>
-<p>KOVAL to hobby i otwarty projekt jednej osoby, Sławka Majchera. Tak ma wyglądać i tak ma mówić: porządna robota, bez popisów.</p>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/"><svg xmlns="http://www.w3.org/2000/svg" viewBox="6 8 888 248"><title>KOVAL</title><path fill="#e6edf3" d="M32 152 H248 V200 H224 A24 24 0 0 0 200 224 H224 V248 H104 V224 H128 A24 24 0 0 0 104 200 H80 A48 48 0 0 1 32 152 Z"/><path fill="#e6edf3" d="M128 146.0 L169.57 122.0 L121.57 38.86 L80.0 62.86 Z"/><path fill="#e6edf3" d="M146.37 93.82 L134.37 73.04 L233.1 16.04 L245.1 36.82 Z"/><path fill="#ffb454" d="M92.0 134.0 H56.0 L92.0 98.0 Z"/><path fill="#ffb454" d="M56 116.0 H32 L56 92.0 Z"/><path fill="#ffb454" d="M26.0 101.0 H14.0 L26.0 89.0 Z"/><g transform="translate(304 56)"><path fill="#e6edf3" fill-rule="evenodd" d="M0 48 H24 V192 H0 Z"/><path fill="#e6edf3" fill-rule="evenodd" d="M20 107 L79 48 H113 L41 120 L113 192 H79 L20 133 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(126 0)" d="M0 120 A73 73 0 1 1 146 120 A73 73 0 1 1 0 120 Z M24 120 A49 49 0 1 0 122 120 A49 49 0 1 0 24 120 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(280 0)" d="M0 48 H25.3 L48 116.1 L70.7 48 H96 L48 192 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(382 0)" d="M48 48 L96 192 H70.7 L62.7 168 H33.3 L25.3 192 H0 Z M41.3 144 H54.7 L48 123.9 Z"/><path fill="#e6edf3" fill-rule="evenodd" transform="translate(494 0)" d="M0 48 H24 V168 H88 V192 H0 Z"/></g></svg></a>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/brand/" hreflang="en" lang="en">English</a></nav>
 </header>
-<nav aria-label="Spis treści"><ol>
+<main>
+
+<h1>Księga znaku</h1>
+<p class="lead">Jak wyglądają i jak mówią KOVAL i SWARog: logo, kolory, pismo i to, czego z nimi nie robić.</p>
+<p>KOVAL to hobby i otwarty projekt jednej osoby, Sławka Majchera. Tak ma wyglądać i tak ma mówić: porządna robota, bez popisów.</p>
+<nav class="toc" aria-label="Spis treści"><ol>
 <li><a href="#voice">Jak KOVAL mówi</a><li><a href="#marks">Znaki</a><li><a href="#construction">Budowa i pole ochronne</a><li><a href="#versions">Wersje</a><li><a href="#swarog">KOVAL i SWARog</a><li><a href="#colour">Kolory</a><li><a href="#type">Pismo</a><li><a href="#parts">Przyciski, tabele, stany</a><li><a href="#wrong">Czego nie robić</a><li><a href="#badge">„Built with KOVAL”</a><li><a href="#name">Kto może używać nazwy i znaku</a><li><a href="#files">Pliki i zmienne</a>
 </ol></nav>
-<main>
+
 
 <h2 id="voice">Jak KOVAL mówi</h2>
 <p>Prosto, uczciwie i ciepło. Najpierw co się stało, potem co dalej. Mówi też, czego nie sprawdził. Jeśli wynik ma jakiś warunek, to warunek stoi w tym samym zdaniu, a nie w przypisie.</p>
@@ -476,6 +527,6 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--koval-
 <p>Żeby zmienić kolor, zmień <code>tokens.json</code> i uruchom <code>build.py</code>. Ta księga, <code>tokens.css</code> i strony logowania zmienią się same. Strona i panel mają na razie własne kopie.</p>
 
 </main>
-<footer>KOVAL i SWARog, licencja MIT. Ta strona działa bez sieci i niczego nie pobiera.</footer>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
 </body>
 </html>
