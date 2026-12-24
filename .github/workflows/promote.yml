@@ -3,7 +3,7 @@ name: promote
 # them succeeded for that commit, `main` moves to it (fast-forward only, never a merge or a force push).
 on:
   workflow_run:
-    workflows: [docs, rust, supply-chain, swarog, doctor-action]
+    workflows: [docs, rust, supply-chain, swarog, doctor-action, cacheparams]
     types: [completed]
     branches: [test]
 permissions:
@@ -25,10 +25,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          required="docs rust supply-chain swarog doctor-action"
+          required="docs rust supply-chain swarog doctor-action cacheparams"
           runs=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&branch=test&event=push&per_page=100")
           for w in $required; do
-            c=$(jq -r --arg w "$w" '[.workflow_runs[] | select(.name == $w)] | sort_by(.run_attempt) | last | .conclusion // "missing"' <<<"$runs")
+            # The newest run decides: the same commit can have several (run_attempt counts re-runs of one).
+            c=$(jq -r --arg w "$w" '[.workflow_runs[] | select(.name == $w)] | sort_by(.run_number, .run_attempt) | last | .conclusion // "missing"' <<<"$runs")
             echo "$w: $c"
             [ "$c" = success ] || { echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; }
           done
