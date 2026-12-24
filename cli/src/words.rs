@@ -19,6 +19,11 @@ pub fn state(s: &str) -> &str {
 /// The server's reason for using SWARog or not, for a reader who does not
 /// know what an ISA scan is. A text this version does not know is shown as is.
 pub fn swarog(decision: &str) -> String {
+    const UNREAD: &str = "; some returned files were not read";
+    if let Some(rest) = decision.strip_suffix(UNREAD) {
+        let said = swarog(rest);
+        return tr!("{said}; some returned files were not checked", said);
+    }
     const NOT_APPLIED: &str = "auto: instructions outside the target, SWARog not applied: ";
     if let Some(why) = decision.strip_prefix(NOT_APPLIED) {
         return tr!("not used, although the program has instructions the target processor does not know: {why}", why);
@@ -63,6 +68,10 @@ mod tests {
         assert!(server.contains("auto: instructions outside the target, SWARog not applied: "));
         assert!(server.contains("auto: the rebuild with SWARog did not happen: "));
         assert_ne!(swarog("auto: the rebuild with SWARog did not happen: x"), "auto: the rebuild with SWARog did not happen: x");
+        assert!(server.contains("; some returned files were not read"));
+        let clean = "scan clean: SWARog not needed";
+        let both = swarog(&format!("{clean}; some returned files were not read"));
+        assert!(both.starts_with(&swarog(clean)) && both.ends_with("some returned files were not checked"), "{both}");
         assert_eq!(swarog("something new"), "something new");
     }
 }

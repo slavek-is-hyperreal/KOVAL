@@ -80,7 +80,9 @@ a profile with an empty feature list the pass gets `+sse2` (`-sse2` for
 `i686`), because the Rust wrapper refuses an empty list. A job that was not
 scanned, or whose result held no x86 code the scan could read, has
 `build_metadata.isa_scan = {"status": "not_run", "reason": "..."}`; one whose
-result was only partly decoded has `"status": "incomplete"`. A
+result was only partly decoded, or holds scripts, archives or other files that
+can be run and that the scan does not read (`swarog.unread` lists every unread
+file), has `"status": "incomplete"`. A
 profile of an ARM CPU for an x86 build permits nothing above the baseline.
 
 The rule is simple and predictable: **auto never changes a build that already fits

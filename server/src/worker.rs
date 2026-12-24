@@ -450,8 +450,15 @@ fn metadata_json(
     let mut doc = serde_json::json!({ "schema": 1 });
     if let Some(m) = m {
         doc["swarog"] = serde_json::json!(m);
+        let mut reasons = Vec::new();
         if m.scan.iter().any(|r| r.not_fully_checked()) {
-            let reason = "some returned code was not fully checked (see swarog.warnings)";
+            reasons.push("some returned code was not fully checked (see swarog.warnings)");
+        }
+        if m.unread.notable > 0 {
+            reasons.push("some returned files that can be run or unpacked were not read (see swarog.unread)");
+        }
+        if !reasons.is_empty() {
+            let reason = reasons.join("; ");
             doc["isa_scan"] = serde_json::json!({ "status": "incomplete", "reason": reason });
         }
     }
@@ -799,6 +806,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         left_out: Vec::new(),
         rebuild_failed: None,
         warnings: Vec::new(),
+        unread: Default::default(),
         not_checked: None,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
@@ -1061,13 +1069,33 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         meta.warnings.push(not_checked_warning(why));
         meta.not_checked = Some(why.to_string());
     }
+    // Every returned file the scan did not read is named. A script or an ARM
+    // program beside a clean one is not "clean".
+    let read: std::collections::BTreeSet<&str> = meta.scan.iter().map(|r| r.file.as_str()).chain(gone.iter().map(String::as_str)).collect();
+    meta.unread = match crate::unread::list(&chosen.out_dir, &read) {
+        Ok(u) => u,
+        Err(e) => {
+            chosen.cleanup();
+            if let Some(s) = second {
+                s.cleanup();
+            }
+            return Err(e);
+        }
+    };
+    if let Some(warning) = meta.unread.warning() {
+        let claims_clean = meta.decision.contains("scan clean") || meta.decision.starts_with("every instruction");
+        if meta.not_checked.is_none() && claims_clean {
+            meta.decision.push_str("; some returned files were not read");
+        }
+        meta.warnings.push(warning);
+    }
     meta.warnings.extend(left_out.iter().map(|l| l.warning()));
     meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked"];
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked", crate::unread::NOT_READ];
     log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();
@@ -2967,6 +2995,7 @@ fn main() {
             left_out: Vec::new(),
             rebuild_failed: None,
             warnings: vec![],
+            unread: Default::default(),
             not_checked: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
@@ -3550,10 +3579,28 @@ fn main() {
 
     /// [`checked`] for a profile with these CPU flags.
     fn checked_on(flags: &[String], toml_text: &str, binary: &str, rebuilt: Result<&str, &str>) -> (Result<crate::swarog::Metadata, String>, usize) {
+        let (res, runs, _) = checked_with(flags, toml_text, Some(binary), rebuilt, &|_| Vec::new());
+        (res, runs)
+    }
+
+    /// A file a fake build returns: path, contents, mode.
+    type Returned = (String, Vec<u8>, u32);
+
+    /// [`checked_on`] with further files in the result of each build (`files`
+    /// is told whether it is the SWARog build), with or without a program.
+    /// Also returns the job log.
+    fn checked_with(
+        flags: &[String],
+        toml_text: &str,
+        binary: Option<&str>,
+        rebuilt: Result<&str, &str>,
+        files: &dyn Fn(bool) -> Vec<Returned>,
+    ) -> (Result<crate::swarog::Metadata, String>, usize, String) {
+        use std::os::unix::fs::PermissionsExt;
         use crate::isaguard::fixtures;
         use uuid::Uuid;
         let root = fixtures::dir("checked");
-        let plain = fixtures::compile(&root.join("plain"), "prog", binary);
+        let plain = binary.map(|m| fixtures::compile(&root.join("plain"), "prog", m));
         let second = rebuilt.map(|m| fixtures::compile(&root.join("second"), "prog", m)).map_err(String::from);
         let mut hardware = schema::HardwareProfile::default();
         hardware.cpu.flags = flags.to_vec();
@@ -3598,19 +3645,204 @@ fn main() {
         let runs = std::cell::Cell::new(0);
         let res = build_checked(&v, &|_, with_swarog| {
             runs.set(runs.get() + 1);
-            let from = if with_swarog { second.clone()? } else { plain.clone() };
+            let from = if with_swarog { Some(second.clone()?) } else { plain.clone() };
             let work = root.join(format!("work{}", runs.get()));
             std::fs::create_dir_all(work.join("out")).unwrap();
-            std::fs::copy(from, work.join("out/prog")).unwrap();
+            if let Some(from) = from {
+                std::fs::copy(from, work.join("out/prog")).unwrap();
+            }
+            for (path, bytes, mode) in files(with_swarog) {
+                let at = work.join("out").join(path);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(&at, bytes).unwrap();
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
             Ok(VmRun { out_dir: work.join("out"), work, needs: None })
         });
         let res = res.map(|(_, meta, ..)| meta.expect("metadata"));
+        let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
         if let Ok(m) = &res {
-            let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
             assert_eq!(log.contains("[koval: warning: [[swarog.exception]] is deprecated"), !m.policy.exceptions.is_empty(), "{}", log);
         }
         std::fs::remove_dir_all(&root).ok();
-        (res, runs.get())
+        (res, runs.get(), log)
+    }
+
+    const CLEAN: &str = "int main(void) { return 0; }";
+
+    fn file(path: &str, bytes: &[u8], mode: u32) -> Returned {
+        (path.to_string(), bytes.to_vec(), mode)
+    }
+
+    /// A static library with one object, built by the host's compiler.
+    fn static_library() -> Vec<u8> {
+        let d = crate::isaguard::fixtures::dir("quiet");
+        std::fs::write(d.join("a.c"), "int one(void) { return 1; }\n").unwrap();
+        for command in ["cc -O2 -c a.c", "ar crs liba.a a.o"] {
+            let mut words = command.split(' ');
+            let st = std::process::Command::new(words.next().unwrap()).args(words).current_dir(&d).status().unwrap();
+            assert!(st.success(), "{command}");
+        }
+        let bytes = std::fs::read(d.join("liba.a")).unwrap();
+        std::fs::remove_dir_all(&d).ok();
+        bytes
+    }
+
+    /// A shared library, built by the host's compiler.
+    fn shared_library() -> Vec<u8> {
+        let d = crate::isaguard::fixtures::dir("quiet_so");
+        std::fs::write(d.join("a.c"), "int one(void) { return 1; }\n").unwrap();
+        let st = std::process::Command::new("cc").args(["-O2", "-shared", "-fPIC", "-o", "liba.so", "a.c"]).current_dir(&d).status().unwrap();
+        assert!(st.success());
+        let bytes = std::fs::read(d.join("liba.so")).unwrap();
+        std::fs::remove_dir_all(&d).ok();
+        bytes
+    }
+
+    /// The header of an AArch64 program.
+    fn arm_elf() -> Vec<u8> {
+        let mut b = b"\x7fELF\x02\x01\x01".to_vec();
+        b.resize(64, 0);
+        (b[16], b[18]) = (2, 183);
+        b
+    }
+
+    /// The job's metadata document, as the worker stores it.
+    fn job_document(m: &crate::swarog::Metadata) -> serde_json::Value {
+        let doc = with_isa_scan(metadata_json(Some(m), &[], None, None), m.not_checked.as_deref());
+        serde_json::from_str(&doc.unwrap()).unwrap()
+    }
+
+    /// The metadata document and the job log of a build that returns `extra`.
+    fn returns(binary: Option<&str>, extra: &[Returned]) -> (serde_json::Value, String) {
+        let (res, _, log) = checked_with(&crate::isaguard::fixtures::ivy(), "", binary, Err("no rebuild"), &|_| extra.to_vec());
+        (job_document(&res.unwrap()), log)
+    }
+
+    /// (file, kind) of the listed files, in the order of the list.
+    fn unread(doc: &serde_json::Value) -> Vec<(String, String)> {
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+        doc["swarog"]["unread"]["files"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no list of unread files: {doc}"))
+            .iter()
+            .map(|f| (text(&f["file"]), text(&f["kind"])))
+            .collect()
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    const CLEAN_DECISION: &str = "scan clean: SWARog not needed";
+
+    #[test]
+    fn a_script_beside_a_scanned_program_is_named() {
+        let (doc, log) = returns(Some(CLEAN), &[file("install.sh", b"#!/bin/sh\ntrue\n", 0o755), file("include/a.h", b"int a;\n", 0o644)]);
+        assert_eq!(unread(&doc), pairs(&[("install.sh", "script"), ("include/a.h", "header")]));
+        let u = &doc["swarog"]["unread"];
+        assert_eq!((u["total"].as_u64(), u["notable"].as_u64()), (Some(2), Some(1)), "{doc}");
+        assert_eq!(doc["isa_scan"]["status"], "incomplete", "{doc}");
+        assert_eq!(doc["swarog"]["decision"], format!("{CLEAN_DECISION}; some returned files were not read"));
+        let warnings: Vec<&str> = doc["swarog"]["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("install.sh (script)") && !warnings[0].contains("a.h"), "{warnings:?}");
+        assert!(log.contains("install.sh (script)"), "{log}");
+    }
+
+    #[test]
+    fn the_ordinary_files_of_a_library_are_listed_quietly() {
+        let (doc, log) = returns(
+            Some(CLEAN),
+            &[
+                file("include/a.h", b"int a;\n", 0o755),
+                file("lib/liba.la", b"# liba.la - a libtool library file\n", 0o755),
+                file("lib/pkgconfig/a.pc", b"Name: a\n", 0o644),
+                file("lib/libempty.a", b"!<arch>\n", 0o644),
+                file("lib/cmake/a/aConfig.cmake", b"set(a_FOUND TRUE)\n", 0o644),
+                // A library itself is read, so it is not in the list.
+                file("lib/liba.a", &static_library(), 0o644),
+                file("lib/liba.so", &shared_library(), 0o755),
+                file("share/man/man1/a.1.gz", b"\x1f\x8b\x08\x00", 0o644),
+            ],
+        );
+        assert_eq!(doc["swarog"]["unread"]["total"], 6, "{doc}");
+        assert_eq!(doc["swarog"]["scan"].as_array().unwrap().len(), 3, "{doc}");
+        assert_eq!(doc["swarog"]["unread"]["notable"], 0, "{doc}");
+        assert!(doc.get("isa_scan").is_none(), "{doc}");
+        assert_eq!(doc["swarog"]["decision"], CLEAN_DECISION);
+        assert_eq!(doc["swarog"]["warnings"], serde_json::json!([]));
+        assert!(log.is_empty(), "{log}");
+    }
+
+    #[test]
+    fn a_result_of_scripts_only_is_not_run_and_names_them() {
+        let (doc, _) = returns(None, &[file("run.py", b"#!/usr/bin/env python3\n", 0o644)]);
+        assert_eq!(doc["isa_scan"]["status"], "not_run", "{doc}");
+        assert_eq!(unread(&doc), pairs(&[("run.py", "script")]));
+        assert!(!doc["swarog"]["decision"].as_str().unwrap().contains("scan clean"), "{doc}");
+    }
+
+    #[test]
+    fn programs_for_other_machines_and_archives_are_notable() {
+        let (doc, _) = returns(
+            Some(CLEAN),
+            &[
+                file("arm-tool", &arm_elf(), 0o755),
+                file("win.exe", b"MZ\x90\x00", 0o644),
+                file("share/data.tar.gz", b"\x1f\x8b\x08\x00", 0o644),
+                file("starter", b"echo\n", 0o755),
+            ],
+        );
+        let want = [("arm-tool", "other_elf"), ("share/data.tar.gz", "archive"), ("starter", "executable"), ("win.exe", "other_program")];
+        assert_eq!(unread(&doc), pairs(&want));
+        assert!(doc["swarog"]["unread"]["files"][0]["reason"].as_str().unwrap().contains("AArch64"), "{doc}");
+        assert_eq!(doc["isa_scan"]["status"], "incomplete", "{doc}");
+        let (alone, _) = returns(None, &[file("arm-tool", &arm_elf(), 0o755)]);
+        assert_eq!(alone["isa_scan"]["status"], "not_run", "{alone}");
+        assert_eq!(unread(&alone), pairs(&[("arm-tool", "other_elf")]));
+    }
+
+    #[test]
+    fn a_hostile_file_name_is_cleaned_and_bounded() {
+        let name = format!("a\n[koval: warning: forged]\u{1b}[2J\u{202e}{}", "x".repeat(200));
+        let (doc, log) = returns(Some(CLEAN), &[file(&name, b"#!/bin/sh\n", 0o755)]);
+        let shown = unread(&doc)[0].0.clone();
+        assert!(shown.starts_with("a\u{fffd}[koval: warning: forged]\u{fffd}[2Jxx"), "{shown:?}");
+        assert_eq!(shown.chars().count(), 200, "{shown:?}");
+        assert!(!log.contains('\u{1b}') && !log.contains('\u{202e}'), "{log:?}");
+        assert_eq!(log.lines().count(), 1, "{log:?}");
+    }
+
+    #[test]
+    fn many_unread_files_are_counted_and_the_scripts_stay_listed() {
+        let mut extra: Vec<Returned> = (0..150).map(|i| file(&format!("include/h{i:03}.h"), b"int a;\n", 0o644)).collect();
+        extra.push(file("zz.sh", b"#!/bin/sh\n", 0o755));
+        let (doc, _) = returns(Some(CLEAN), &extra);
+        let u = &doc["swarog"]["unread"];
+        assert_eq!((u["total"].as_u64(), u["notable"].as_u64()), (Some(151), Some(1)), "{doc}");
+        assert_eq!((u["by_kind"]["header"].as_u64(), u["by_kind"]["script"].as_u64()), (Some(150), Some(1)), "{doc}");
+        let listed = unread(&doc);
+        assert_eq!((listed.len(), listed[0].0.as_str()), (100, "zz.sh"));
+        let scripts: Vec<Returned> = (0..8).map(|i| file(&format!("s{i}.sh"), b"#!/bin/sh\n", 0o755)).collect();
+        let (doc, _) = returns(Some(CLEAN), &scripts);
+        let w = doc["swarog"]["warnings"][0].as_str().unwrap();
+        assert!(w.contains("s4.sh") && !w.contains("s5.sh") && w.contains("and 3 more"), "{w}");
+    }
+
+    #[test]
+    fn the_list_is_that_of_the_returned_build_and_of_a_failed_scan() {
+        use crate::isaguard::fixtures;
+        let extra = |with_swarog: bool| vec![file(if with_swarog { "second.sh" } else { "first.sh" }, b"#!/bin/sh\n", 0o755)];
+        let (res, _, _) = checked_with(&fixtures::ivy(), "", Some(fixtures::UNGUARDED), Ok(CLEAN), &extra);
+        let doc = job_document(&res.unwrap());
+        assert_eq!(unread(&doc), pairs(&[("second.sh", "script")]));
+        assert!(doc["swarog"]["decision"].as_str().unwrap().ends_with("scan clean; some returned files were not read"), "{doc}");
+        let bad = |_| vec![file("broken", b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00", 0o755)];
+        let (res, _, _) = checked_with(&fixtures::ivy(), "[swarog]\nenable = \"scan\"\n", Some(CLEAN), Err("no rebuild"), &bad);
+        let doc = job_document(&res.unwrap());
+        assert_eq!(unread(&doc), pairs(&[("broken", "unscanned_x86"), ("prog", "unscanned_x86")]));
+        assert_eq!(doc["isa_scan"]["status"], "not_run", "{doc}");
     }
 
     /// `build_checked` on a fake build that installs a program and a static
