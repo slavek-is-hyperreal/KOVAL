@@ -544,7 +544,7 @@ fn installer_waits_for_a_restarted_server() {
         let mut served = Served::of(&good());
         served.down = usize::MAX;
         let r = m.run(served, &[]);
-        assert!(!r.ok && r.out.contains("still does not answer"), "{}", r.out);
+        assert!(!r.ok && r.out.contains("keep failing"), "{}", r.out);
         assert_eq!(r.requests.iter().filter(|p| p.ends_with("/status")).count(), 60);
         m.assert_untouched("server gone");
     }

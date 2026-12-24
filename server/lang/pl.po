@@ -77,12 +77,12 @@ msgid "--> Waiting for compilation to finish..."
 msgstr "--> Czekam na koniec budowania..."
 
 #: server/src/assets/install.sh
-msgid "Error: the server still does not answer. The build job %s stays on the server; run the installer again later."
-msgstr "Błąd: serwer nadal nie odpowiada. Zadanie budowania %s zostaje na serwerze; uruchom instalator później jeszcze raz."
+msgid "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later."
+msgstr "Błąd: zapytania o stan wciąż się nie udają. Zadanie budowania %s zostaje na serwerze; uruchom instalator później jeszcze raz."
 
 #: server/src/assets/install.sh
-msgid "The server does not answer; trying again, up to 60 times..."
-msgstr "Serwer nie odpowiada; kolejne próby, najwyżej 60..."
+msgid "The status request failed; trying again, up to 60 times..."
+msgstr "Zapytanie o stan się nie udało; kolejne próby, najwyżej 60..."
 
 #: server/src/assets/install.sh
 msgid "--> Build completed successfully!"

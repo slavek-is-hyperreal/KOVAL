@@ -225,18 +225,19 @@ elif [ "$STATUS" = "building" ]; then
         else
             STATUS_RESP=$(wget -qO- -T 30 --header="Authorization: Bearer ${TOKEN}" "${SERVER_URL}/build/${JOB_ID}/status" 2>"${TMP_DIR}/status-error") || ANSWERED=""
         fi
-        # A server that is restarted does not answer for a while; its jobs stay.
+        # A server that is restarted does not answer for a while; its jobs stay. busybox wget cannot tell
+        # that from a refusal, so every failed request is repeated and the last error is shown.
         if [ -z "$ANSWERED" ]; then
             MISSED=$((MISSED + 1))
             if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi
             SHOWN=""
             if [ "$MISSED" -ge 60 ]; then
                 cat "${TMP_DIR}/status-error" >&2
-                warn "Error: the server still does not answer. The build job %s stays on the server; run the installer again later." "${JOB_ID}"
+                warn "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later." "${JOB_ID}"
                 exit 1
             fi
             if [ "$MISSED" -eq 1 ]; then
-                warn "The server does not answer; trying again, up to 60 times..."
+                warn "The status request failed; trying again, up to 60 times..."
             fi
             continue
         fi
