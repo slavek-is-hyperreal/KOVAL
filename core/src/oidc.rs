@@ -347,7 +347,8 @@ fn session_from(s: &OidcSettings, t: TokenResponse, old_refresh: Option<&str>) -
 
 /// Returns a valid access token from the stored session, refreshing and
 /// persisting it (including a rotated refresh token) when needed. Never starts
-/// a login: a missing or rejected session yields `KV-A0011`.
+/// a login: without a session for this issuer and client it returns `None`, and
+/// a rejected refresh yields `KV-A0011`.
 pub fn access_token_from_session(http: &Client, s: &OidcSettings, path: &Path) -> Result<Option<String>, KovalError> {
     let Some(mut sess) = load_session(path) else { return Ok(None) };
     if sess.issuer != s.issuer || sess.client_id != s.client_id {

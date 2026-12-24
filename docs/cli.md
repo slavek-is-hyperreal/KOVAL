@@ -340,7 +340,7 @@ koval job wait 00000000-0000-0000-0000-000000000000 [--timeout 1800] [--interval
 
 Polls until the job finishes. Exit code 0 when the job is `done`, 1 when it `failed`, 14 when it was `cancelled`, 12 when `--timeout` seconds pass (the job keeps running on the server). With `--json` it streams NDJSON events, one object per line.
 
-Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. Only `--timeout` ends the wait (exit 12, the job keeps running).
+Status polls are counted by the server in a separate, higher bucket (see [api.md](api.md), Rate Limiting), and the default `--interval 4` stays under even the general default limit. If the server still answers `429`, `job wait` does not fail: it waits for the `Retry-After` time (at least 1 s, at most 60 s) and keeps polling. A `429` alone never ends the wait; `--timeout` does (exit 12, the job keeps running). Any other error of a status poll, a network error included, ends the command with that error.
 
 ## 8a. Cancelling a Job and Following its Log
 

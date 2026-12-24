@@ -26,14 +26,14 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
   every way off that screen. The panel does not keep it. A webhook secret is never sent back.
 - The panel's log lines carry no token and no secret.
 - An unknown session is logged out; there is no fallback to another session.
-- A `404` from OxiTerm on a push means the session is gone: its login is dropped (and revoked at
-  Keycloak).
+- A `404` from OxiTerm on a push means the session is gone: its login is dropped; a signed-in
+  session is also revoked at Keycloak.
 - A user can open only builds of their own list; KOVAL checks ownership again.
 - Project names, refs, errors and log lines come from users and builds: control, bidirectional and
   zero-width characters are removed and lengths are capped before they are shown.
 - `/events` needs the shared `OXITERM_APP_TOKEN` (compared in constant time); `koval-panel` refuses
   to start without one of at least 16 characters.
-- A session without input for 8 hours is logged out.
+- A signed-in session without input for 8 hours is logged out.
 
 ## Webhooks and API tokens
 
