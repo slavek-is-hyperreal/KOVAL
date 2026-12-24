@@ -90,10 +90,11 @@ done
 
 args=(--target "$MIN_CPU" --json)
 [ "$CLOSURE" = true ] || args+=(--no-closure)
-tg=0 tu=0 tk=0 tw=0 checked=0 bad=0 partial=0
+tg=0 tu=0 tk=0 tw=0 tz=0 checked=0 bad=0 partial=0
 wrong=""
 noos=""
 skipped=""
+asbsf=""
 detail=""
 rows=""
 for f in ${unreadable[@]+"${unreadable[@]}"}; do
@@ -148,6 +149,19 @@ for f in ${files[@]+"${files[@]}"}; do
     noos+="- \`$name\`: ${os//$'\n'/; }"$'\n'
     echo "::warning::$name: a guard without the operating system check: ${os//$'\n'/; }"
   fi
+  # tzcnt without BMI1 runs as bsf: accepted, but said. An older doctor gives
+  # the count only.
+  z=$(jq -r '[.files[].tzcnt_on_non_bmi // 0] | add // 0' <<<"$json") || { bad=1; continue; }
+  if [ "$z" -gt 0 ]; then
+    tz=$((tz+z))
+    what=$(jq -r '[.files[] | (.name | split("/") | last) as $n | (.tzcnt_on_non_bmi // 0) as $c | select($c > 0)
+      | ([(.tzcnt_functions // [])[:3][]
+          | ((.demangled // .name // (if .address then "(function without a name)" else "(code outside known functions)" end)) | .[:80])
+            + (if .address then " (\(.address))" else "" end)] | join(", ")) as $f
+      | "\($n): \($c)" + (if $f == "" then "" else ", first in \($f)" end)]
+      | .[:8][] | gsub("[^ -~]|[`|<>%]"; "?") | .[:300]' <<<"$json") || { bad=1; continue; }
+    asbsf+="- \`$name\`: ${what//$'\n'/; }"$'\n'
+  fi
   # Counts of every analysed file (the binary, plus libraries when closure is on).
   read -r g u k < <(jq -r '[.files[].counts] | "\(map(.guarded)|add) \(map(.unguarded)|add) \(map(.unknown)|add)"' <<<"$json")
   tg=$((tg+g)); tu=$((tu+u)); tk=$((tk+k))
@@ -190,11 +204,13 @@ esac
   [ -z "$skipped" ] || { echo; echo "**Not fully analysed** (missing findings here do not mean there are none):"; echo; printf '%s' "$skipped"; }
   [ -z "$wrong" ] || { echo; echo "**Wrong CPU test** (\`$MIN_CPU\` passes the test, then meets an instruction it cannot run):"; echo; printf '%s' "$wrong"; }
   [ -z "$noos" ] || { echo; echo "**Warning: no operating system check** (the CPU feature is tested, but not that the system saves its registers; on a system that does not, the program stops with an illegal instruction):"; echo; printf '%s' "$noos"; }
+  [ -z "$asbsf" ] || { echo; echo "**For information: \`tzcnt\` runs as \`bsf\` on \`$MIN_CPU\`** (no BMI1: the F3 prefix is ignored and the program goes on; this does not change the result of the check). For input 0 \`tzcnt\` gives the operand size and \`bsf\` leaves the destination undefined; for other inputs the value is the same but the flags ZF and CF are not. LLVM and GCC emit these bytes on purpose (\`rep bsf\`), which cannot be told from a \`tzcnt\` somebody meant: it is harmless where 0 is handled apart and the flags are not read. In code built for a processor with BMI1, or written by hand, check both, or raise \`min-cpu\`. See TZCNT and BSF in volume 2 of the [Intel Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)."; echo; printf '%s' "$asbsf"; }
   [ -z "$detail" ] || { echo; echo "First sites (at most 5 per file):"; printf '%s\n' "$detail"; }
 } >> "$SUMMARY"
-{ echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "wrong-test=$tw"; echo "guarded=$tg"; } >> "$OUT"
+{ echo "result=$result"; echo "not-analysed=$partial"; echo "checked=$checked"; echo "unguarded=$tu"; echo "unknown=$tk"; echo "wrong-test=$tw"; echo "guarded=$tg"; echo "tzcnt-as-bsf=$tz"; } >> "$OUT"
 [ $tu -gt 0 ] && echo "::$([ "$FAIL_ON" != never ] && echo error || echo warning)::$tu instruction site(s) above $MIN_CPU have no CPUID guard"
 [ $tk -gt 0 ] && echo "::$([ "$FAIL_ON" = unknown ] && echo error || echo warning)::$tk instruction site(s) above $MIN_CPU have a guard that could not be proven"
+[ $tz -gt 0 ] && echo "::notice::$tz tzcnt instruction(s) run as bsf on $MIN_CPU (no BMI1): another value for input 0, other ZF and CF flags; see the job summary"
 [ "$result" = incomplete ] && exit 3
 [ "$result" = fail ] && exit 1
 exit 0

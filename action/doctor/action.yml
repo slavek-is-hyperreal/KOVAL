@@ -45,6 +45,9 @@ outputs:
   guarded:
     description: Sites proven guarded
     value: ${{ steps.run.outputs.guarded }}
+  tzcnt-as-bsf:
+    description: tzcnt instructions that min-cpu (no BMI1) runs as bsf. For information, it never changes result
+    value: ${{ steps.run.outputs.tzcnt-as-bsf }}
 runs:
   using: composite
   steps:
