@@ -62,3 +62,15 @@ pub async fn oidc_prefetch(
     }
     next.run(req).await
 }
+
+/// A request is authenticated before it stores anything, each under its own
+/// database lock. Call this under the lock that stores, so that nothing is
+/// stored for a principal revoked in between.
+#[allow(clippy::result_large_err)]
+pub(crate) fn still_active(conn: &rusqlite::Connection, principal: i64) -> Result<(), axum::response::Response> {
+    match crate::db::principal_is_active(conn, principal, crate::clock::now()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(crate::auth::error_response(&crate::auth::AuthError::InactiveToken)),
+        Err(e) => Err(crate::apierr::err(axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e))),
+    }
+}

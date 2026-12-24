@@ -184,6 +184,8 @@ struct Inner {
     last_seq: u64,
     phase: Option<&'static str>,
     cancel: CancelState,
+    /// `error_msg` of the cancelled job, when it is not the ordinary one.
+    cancel_reason: Option<&'static str>,
     finished: bool,
     /// Hash of all lines pushed so far, to compare with the stored log.
     hash: sha2::Sha256,
@@ -231,6 +233,7 @@ impl JobLive {
                 last_seq: 0,
                 phase: None,
                 cancel: CancelState::Running,
+                cancel_reason: None,
                 finished: false,
                 hash: sha2::Sha256::new(),
                 matches_stored: false,
@@ -409,10 +412,28 @@ impl JobLive {
 
     /// Records a cancel request unless the job is past the point of no return.
     pub fn request_cancel(&self) -> CancelOutcome {
+        self.cancel_with(None)
+    }
+
+    /// [`Self::request_cancel`] with the `error_msg` the job is to end with.
+    /// The first request decides it.
+    pub fn request_cancel_because(&self, reason: &'static str) -> CancelOutcome {
+        self.cancel_with(Some(reason))
+    }
+
+    /// The reason given with the first cancel request, if it had one.
+    pub fn cancel_reason(&self) -> Option<&'static str> {
+        self.lock().cancel_reason
+    }
+
+    fn cancel_with(&self, reason: Option<&'static str>) -> CancelOutcome {
         let mut g = self.lock();
         match g.cancel {
             CancelState::Committing => CancelOutcome::TooLate,
             _ => {
+                if g.cancel == CancelState::Running {
+                    g.cancel_reason = reason;
+                }
                 g.cancel = CancelState::CancelRequested;
                 self.cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 drop(g);

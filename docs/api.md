@@ -606,7 +606,8 @@ Scope `koval-build`. The owner or an administrator; anyone else gets
 | `cancelled` | **200** `{"status": "cancelled"}` | Nothing (idempotent). |
 | `done`, `failed` | **409** `KV-C0002` | Nothing. |
 
-A cancelled job has `error_msg` `KV-C0001: cancelled on request`, no
+A cancelled job has `error_msg` `KV-C0001: cancelled on request` (after a
+revocation of its owner, the text in [section C](#c-revoke-a-bearer-token)), no
 artifact, no cache entry and no signed provenance; its log stays readable.
 A cancel and the end of the build never both win: once the server starts
 signing a finished build's provenance (the transparency log is append-only),
@@ -622,7 +623,7 @@ curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/ca
 
 ### 4. Webhook Management
 
-Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost.
+Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost. Nothing is sent for a principal that is revoked or has expired, and revoking deactivates its webhooks for good ([section C](#c-revoke-a-bearer-token)).
 
 #### A. Register a Webhook URL
 `POST /webhooks`
@@ -873,6 +874,14 @@ Revokes/deactivates a registered Bearer token by its ID.
 
 Revoking a Keycloak principal row blocks that user or service account in Koval (restore with section D); revoking a legacy token is permanent.
 
+Revoking also ends the principal's work, in one step:
+
+- Waiting jobs end `cancelled`. No job of the principal starts afterwards.
+- Running jobs are stopped as by a cancel request (section 3e) and end `cancelled`. A job that is already signing its result finishes as `done`.
+- The principal's webhooks are deactivated. No new delivery starts, also not for the jobs named above; a delivery already on its way may still arrive.
+
+These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it is not active`, which an administrator reads with `GET /build/{id}/status`. Other tokens and users, of the same person too, keep their jobs and webhooks. A request that was being handled during the revocation is answered `401`.
+
 ##### Response Schema
 - **204 No Content**: Token successfully revoked.
 - **401 Unauthorized**: Missing or invalid authentication token.
@@ -891,6 +900,8 @@ curl -X DELETE http://localhost:8080/tokens/2 \
 `POST /tokens/{id}/restore`
 
 Unblocks a Keycloak principal row that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when.
+
+A restored principal can use Koval again. Cancelled jobs stay cancelled and deactivated webhooks stay deactivated: start the jobs and register the webhooks again.
 
 - **204 No Content**: restored (also when the row was not blocked).
 - **400 Bad Request** (`KV-U0004`): the row is a legacy or break-glass token; revoked legacy tokens stay revoked.

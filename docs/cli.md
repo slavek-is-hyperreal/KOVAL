@@ -82,7 +82,7 @@ Manage **legacy** API tokens. With Keycloak, people and agents do not need these
 >
 > **They have no effect in `oidc` mode:** tokens created here are rejected there. The only legacy-style token that works in `oidc` mode is the break-glass admin token, which is created locally on the server host (`server admin break-glass`), never through the CLI or the API.
 >
-> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; `token list --include-oidc` shows them (type `keycloak`, state `active` or `blocked`; JSON fields `oidc` and `active`). Deleting such a row with `token delete <id>` blocks that user in Koval; `token restore <id>` unblocks them again (the server records who restored and when). Only Keycloak rows can be restored: a revoked legacy token stays revoked (`KV-U0004`), create a new one. To remove access properly, change the user's roles in Keycloak.
+> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; `token list --include-oidc` shows them (type `keycloak`, state `active` or `blocked`; JSON fields `oidc` and `active`). Deleting such a row with `token delete <id>` blocks that user in Koval; `token restore <id>` unblocks them again (the server records who restored and when). Only Keycloak rows can be restored: a revoked legacy token stays revoked (`KV-U0004`), create a new one. To remove access properly, change the user's roles in Keycloak. `token delete` also cancels that token's or user's jobs and deactivates their webhooks; `token restore` brings neither back ([api.md](api.md#c-revoke-a-bearer-token)).
 
 ### A. Create a New Bearer Token
 ```bash

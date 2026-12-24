@@ -39,6 +39,9 @@ pub async fn register_webhook_handler(
 
     let created_at = crate::clock::stored(now);
     let conn = state.conn.lock().unwrap();
+    if let Err(r) = crate::routes::still_active(&conn, token.id) {
+        return r;
+    }
     let existing = match db::get_webhooks_for_token(&conn, token.id) {
         Ok(list) => list.len(),
         Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),

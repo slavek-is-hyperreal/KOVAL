@@ -89,6 +89,11 @@ pub fn max_concurrent_builds(value: Option<&str>) -> usize {
         .unwrap_or(1)
 }
 
+/// The `error_msg` of a job that a cancel request ended.
+fn cancel_message(live: &crate::live::JobLive) -> &'static str {
+    live.cancel_reason().unwrap_or(CANCELLED_MSG)
+}
+
 pub fn process_job(
     conn_mutex: &Arc<Mutex<Connection>>,
     job: Job,
@@ -113,7 +118,7 @@ pub fn process_job_with(
     let result = run_job(conn_mutex, job, artifacts_dir, &live, sandbox);
     if result.is_err() {
         // An internal error must not leave the job `building` for ever.
-        let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", CANCELLED_MSG) };
+        let (status, msg) = if live.begin_commit() { ("failed", "internal server error") } else { ("cancelled", cancel_message(&live)) };
         let conn = conn_mutex.lock().unwrap_or_else(|e| e.into_inner());
         db::finish_job(&conn, &job_id, status, &crate::clock::now_stored(), Some(msg))?;
     }
@@ -132,9 +137,14 @@ fn run_job(
     let now_str = crate::clock::now_stored();
 
     // 1. Transition state in DB: building. Only a job that is still queued
-    //    starts (it may have been cancelled).
+    //    starts (it may have been cancelled), and only for an active
+    //    principal, checked under the same lock.
     {
         let conn = conn_mutex.lock().unwrap();
+        if !db::principal_is_active(&conn, job.token_id, crate::clock::now())? {
+            db::cancel_queued_job(&conn, &job.id, &now_str, OWNER_REVOKED_MSG)?;
+            return Ok(());
+        }
         if !db::start_job(&conn, &job.id, &now_str)? {
             return Ok(());
         }
@@ -152,18 +162,16 @@ fn run_job(
     // requested ends `cancelled` instead, whatever error stopped it.
     let fail_job = |err_msg: &str| -> Result<(), Box<dyn std::error::Error>> {
         let finished_str = crate::clock::now_stored();
-        let webhooks = {
-            let conn = conn_mutex.lock().unwrap();
-            db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
-        };
         // The failure is final too: take the commit point, so that a cancel
         // that comes later is refused (409) instead of answered 202.
-        let (status, msg) = if live.begin_commit() { ("failed", err_msg) } else { ("cancelled", CANCELLED_MSG) };
+        let (status, msg) = if live.begin_commit() { ("failed", err_msg) } else { ("cancelled", cancel_message(live)) };
 
-        {
+        // Read the webhooks in the same step as the job ends.
+        let webhooks = {
             let conn = conn_mutex.lock().unwrap();
             db::finish_job(&conn, &job.id, status, &finished_str, Some(msg))?;
-        }
+            db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
+        };
 
         cleanup_job_dirs(&build_dir, &meta_dir);
 
@@ -1390,6 +1398,8 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
 
 /// `error_msg` of a cancelled job.
 pub const CANCELLED_MSG: &str = "KV-C0001: cancelled on request";
+/// `error_msg` of a job ended because its principal was revoked or expired.
+pub const OWNER_REVOKED_MSG: &str = "KV-C0001: cancelled: the account that asked for it is not active";
 
 /// Returns (artifact path, sha256, build metadata) of a finished build in the
 /// cache of `owner`, if any.
@@ -1421,11 +1431,6 @@ fn finish_job_done(
     let finished_str = crate::clock::now_stored();
     let webhooks = {
         let conn = conn_mutex.lock().unwrap();
-        db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
-    };
-
-    {
-        let conn = conn_mutex.lock().unwrap();
         db::insert_artifact(&conn, &job.id, &archive_path.to_string_lossy(), file_size, &sha256_hash)?;
         if let Some(m) = build_metadata {
             db::set_job_build_metadata(&conn, &job.id, m)?;
@@ -1434,7 +1439,8 @@ fn finish_job_done(
             db::insert_cache_entry(&conn, key, &job.id, &finished_str)?;
         }
         db::finish_job(&conn, &job.id, "done", &finished_str, None)?;
-    }
+        db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
+    };
 
     let payload = schema::WebhookPayload {
         job_id: job.id.clone(),

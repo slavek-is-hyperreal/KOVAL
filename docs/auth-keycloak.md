@@ -210,6 +210,8 @@ mode 0600. The token is printed only with `--print`. It is admin through
   their integer owner key. These rows are hidden from `GET /tokens` unless
   `?include_oidc=true`; revoking one (`DELETE /tokens/:id`) blocks the user
   and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
+  Blocking also cancels the user's jobs and deactivates their webhooks; unblocking
+  brings neither back (see [api.md](api.md#c-revoke-a-bearer-token)).
   `koval-admin` sets `oidc_admin` per request; it never counts as a
   bootstrap admin. `GET /whoami` returns `sub` (`legacy:<id>` for tokens).
 - Which routes need which role is listed in [api.md](api.md#authentication).
