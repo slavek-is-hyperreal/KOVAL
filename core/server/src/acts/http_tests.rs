@@ -498,7 +498,7 @@ async fn a_consent_holds_only_for_what_was_shown() {
 }
 
 /// `carry` inside `carry`: a future may not hold itself.
-fn carry_plain<'a>(n: &'a Net, object: &'a str, values: Value) -> std::pin::Pin<Box<dyn Future<Output = u16> + 'a>> {
+fn carry_plain<'a>(n: &'a Net, object: &'a str, values: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = u16> + 'a>> {
     Box::pin(async move { carry(n, "plugin.authorize", object, values, nothing).await.0 })
 }
 
