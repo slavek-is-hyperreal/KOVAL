@@ -773,3 +773,21 @@ async fn the_installer_takes_a_finished_build_that_was_not_scanned() {
     assert_eq!(r.built.lock().unwrap().len(), 1);
     assert!(ok && m.installed("bin/prog"), "{said}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_does_not_read_another_job_of_its_maker() {
+    let r = rig().await;
+    let alice = r.builder();
+    let own = r.build(&alice, HARDWARE).await.json()["job_id"].as_str().unwrap().to_string();
+    r.done(&own).await;
+    let unused = r.pass(&alice).await;
+    let bound = r.make(&alice, &format!("{PROJECT}-2"), "main").await.json()["code"].as_str().unwrap().to_string();
+    let bound = r.exchange(&bound, &format!("{PROJECT}-2"), "main").await.json()["pass"].as_str().unwrap().to_string();
+    assert_eq!(r.build(&bound, HARDWARE).await.status, 200);
+    for path in ["status", "binary", "provenance"] {
+        for pass in [&unused, &bound] {
+            assert_eq!(r.call("GET", &format!("/build/{own}/{path}"), Some(pass), None).await.status, 404, "{path}");
+        }
+    }
+    assert_eq!(r.call("GET", &format!("/build/{own}/binary"), Some(&alice), None).await.status, 200);
+}

@@ -773,3 +773,24 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
+
+/// The first request with a one-time code carries the code: it does not follow a redirect either.
+#[test]
+fn installer_sends_a_code_to_the_server_address_only() {
+    let mut wrong = Vec::new();
+    for (shell, client) in clients() {
+        for status in [301, 302, 303, 307, 308] {
+            let (other, arrived) = serve(Served::of(&good()));
+            let m = machine_with(shell, client);
+            let mut served = Served::of(&good());
+            served.redirect = Some(("/", status, other));
+            let r = m.run(served, &[("KOVAL_TOKEN", ""), ("KOVAL_INSTALL_CODE", "ABCDEFGH")]);
+            assert_eq!(r.requests, ["/install-pass"], "{client} {status}: {}", r.out);
+            let arrived = arrived.lock().unwrap();
+            if r.ok || !m.untouched() || !arrived.is_empty() {
+                wrong.push(format!("{client} {status}: arrived elsewhere: {arrived:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
