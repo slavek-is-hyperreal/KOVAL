@@ -1,0 +1,528 @@
+{
+  "about": "Four example manifests; the sheet in PACZKA.md 1.3 says which fields each kind has. In a real package the manifest is a part of its own of the .kovalplugin file, in canonical JSON, not inside the zip. Texts are English; other languages stand in lang/<code>.po of the package, with the English text as key. Sizes, digests and key ids are zeros as placeholders. 'chat-notifier' is invented: it lists its servers and names a preferred renderer.",
+  "manifests": {
+    "c": {
+      "format": 1,
+      "protocol": 0,
+      "id": "c",
+      "version": "0.1.0",
+      "kind": "language",
+      "name": "C and C++",
+      "summary": "Builds CMake, configure and make projects for 64-bit and 32-bit x86.",
+      "license": "MIT",
+      "publisher": "koval-project",
+      "created": "2026-12-24T00:00:00Z",
+      "signers": [
+        {
+          "alg": "ML-DSA-87",
+          "keyid": "koval:ml-dsa-87:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "alg": "SLH-DSA-SHA2-256s",
+          "keyid": "koval:slh-dsa-sha2-256s:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "hardware_profile_versions": ["0"],
+      "files": [
+        {
+          "path": "data/tools.json",
+          "role": "data",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/en.md",
+          "role": "docs",
+          "lang": "en",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/pl.md",
+          "role": "docs",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "lang/pl.po",
+          "role": "texts",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "rootfs.squashfs",
+          "role": "rootfs",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "entry": "/koval/plugin",
+      "commands": ["build"],
+      "permissions": [
+        {"name": "source.read", "why": "The compiler reads the project."},
+        {"name": "hardware.read", "why": "Flags depend on the target processor."},
+        {"name": "output.write", "why": "Returns the finished programs."}
+      ],
+      "sends_to": [],
+      "resources": {"min_memory_mib": 2048, "default_timeout_secs": 3600},
+      "language": {
+        "detect": [
+          {"file": "CMakeLists.txt"},
+          {"file": "meson.build", "refuse": "Meson projects are not supported yet."},
+          {"file": "configure"},
+          {"file": "Makefile"}
+        ],
+        "targets": ["x86_64-unknown-linux-gnu", "i686-unknown-linux-gnu"],
+        "flags": "cflags",
+        "fetch": "none",
+        "cache_values": "defines",
+        "pgo": "clang",
+        "pass_default": "auto",
+        "hooks": [{"interface": "llvm-pass", "llvm": "19"}],
+        "options": {
+          "cmake_args": {"type": "strings", "max_items": 64},
+          "configure_args": {"type": "strings", "max_items": 64},
+          "make_args": {"type": "strings", "max_items": 64}
+        }
+      },
+      "api": {
+        "actions": [{"name": "c.tool.read", "scope": "global", "suggest": ["koval-read"], "text": "See the tools of the C plugin"}],
+        "routes": [{"id": "tools", "method": "GET", "path": "/tools", "answer": "file", "file": "data/tools.json", "needs": ["c.tool.read"]}]
+      },
+      "function": {
+        "version": 0,
+        "things": {
+          "tool": {
+            "name": "Tool",
+            "plural": "Tools in this build image",
+            "key": ["name"],
+            "fields": {"name": {"type": "text", "name": "Name"}, "version": {"type": "text", "name": "Version"}, "purpose": {"type": "text", "name": "Purpose"}},
+            "hints": {"title": "name", "important": ["version"]}
+          }
+        },
+        "questions": {"tools": {"name": "Tools in this build image", "route": "tools", "gives": "many", "thing": "tool", "search": ["name"], "sort": ["name"]}},
+        "actions": {}
+      }
+    },
+    "swarog": {
+      "format": 1,
+      "protocol": 0,
+      "id": "swarog",
+      "version": "0.1.0",
+      "kind": "compiler-pass",
+      "name": "SWARog",
+      "summary": "Replaces x86 instructions the target processor lacks.",
+      "license": "MIT",
+      "publisher": "koval-project",
+      "created": "2026-12-24T00:00:00Z",
+      "signers": [
+        {
+          "alg": "ML-DSA-87",
+          "keyid": "koval:ml-dsa-87:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "alg": "SLH-DSA-SHA2-256s",
+          "keyid": "koval:slh-dsa-sha2-256s:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "hardware_profile_versions": ["0"],
+      "files": [
+        {
+          "path": "data/instructions.json",
+          "role": "data",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/en.md",
+          "role": "docs",
+          "lang": "en",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/pl.md",
+          "role": "docs",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "lang/pl.po",
+          "role": "texts",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "pass.squashfs",
+          "role": "drive",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "provides": [{"interface": "llvm-pass", "llvm": "19"}, {"interface": "llvm-pass", "llvm": "23"}],
+      "permissions": [
+        {"name": "change.build:c", "why": "Replaces instructions while C and C++ are compiled."},
+        {"name": "change.build:rust", "why": "Replaces instructions while Rust is compiled."},
+        {"name": "hardware.read", "why": "Only missing instructions are replaced."}
+      ],
+      "sends_to": [],
+      "api": {
+        "actions": [{"name": "swarog.instruction.read", "scope": "global", "suggest": ["koval-read"], "text": "See the list of instructions"}],
+        "routes": [
+          {
+            "id": "instructions",
+            "method": "GET",
+            "path": "/instructions",
+            "answer": "file",
+            "file": "data/instructions.json",
+            "needs": ["swarog.instruction.read"]
+          }
+        ]
+      },
+      "function": {
+        "version": 0,
+        "things": {
+          "instruction": {
+            "name": "Instruction",
+            "plural": "Instructions",
+            "key": ["id", "cpu", "llvm"],
+            "fields": {
+              "id": {"type": "text", "name": "Name"},
+              "cpu": {
+                "type": "choice",
+                "name": "Processor",
+                "choices": ["pentium-m-m32", "x86-64", "core2", "nehalem", "westmere", "ivybridge", "haswell", "sierraforest"]
+              },
+              "llvm": {"type": "choice", "name": "LLVM version", "choices": ["19", "23"]},
+              "state": {
+                "type": "state",
+                "name": "State",
+                "states": {
+                  "native": "good",
+                  "lowered": "good",
+                  "helper": "good",
+                  "untested": "attention",
+                  "n/a": "neutral",
+                  "opt-in": "attention",
+                  "refused": "bad"
+                }
+              },
+              "requires": {"type": "text", "name": "Needs"},
+              "rule": {"type": "text", "name": "Rule"}
+            },
+            "hints": {"title": "id", "important": ["state", "requires"]}
+          }
+        },
+        "questions": {
+          "instructions": {
+            "name": "Instructions and what happens to them",
+            "route": "instructions",
+            "gives": "many",
+            "thing": "instruction",
+            "filter": ["cpu", "llvm", "state"],
+            "required_filter": ["cpu", "llvm"],
+            "search": ["id", "rule"],
+            "sort": ["id", "state"],
+            "hints": {"default": {"cpu": "x86-64", "llvm": "19"}}
+          }
+        },
+        "actions": {}
+      }
+    },
+    "doctor": {
+      "format": 1,
+      "protocol": 0,
+      "id": "doctor",
+      "version": "0.1.0",
+      "kind": "scanner",
+      "name": "Doctor",
+      "summary": "Finds instructions the target processor cannot run.",
+      "license": "MIT",
+      "publisher": "koval-project",
+      "created": "2026-12-24T00:00:00Z",
+      "signers": [
+        {
+          "alg": "ML-DSA-87",
+          "keyid": "koval:ml-dsa-87:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "alg": "SLH-DSA-SHA2-256s",
+          "keyid": "koval:slh-dsa-sha2-256s:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "renderers": [
+        {
+          "id": "example-web",
+          "min_version": "2.0",
+          "required": false,
+          "plugin": {"id": "doctor-view", "version": "1.0", "where": "https://plugins.example.org/doctor-view"}
+        }
+      ],
+      "hardware_profile_versions": ["0"],
+      "files": [
+        {
+          "path": "docs/en.md",
+          "role": "docs",
+          "lang": "en",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/pl.md",
+          "role": "docs",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "lang/pl.po",
+          "role": "texts",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "rootfs.squashfs",
+          "role": "rootfs",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "entry": "/koval/plugin",
+      "commands": ["scan", "answer"],
+      "permissions": [
+        {"name": "artifact.read", "why": "Reads the finished program."},
+        {"name": "hardware.read", "why": "Compares it with the target processor."},
+        {"name": "findings.write", "why": "Returns what it found."}
+      ],
+      "sends_to": [],
+      "resources": {"min_memory_mib": 1024, "default_timeout_secs": 900},
+      "scanner": {"file_types": ["elf-x86"]},
+      "api": {
+        "actions": [
+          {"name": "doctor.report.read", "scope": "own", "suggest": ["koval-read"], "text": "Read reports about own jobs"},
+          {"name": "doctor.check.run", "scope": "own", "suggest": ["koval-build"], "text": "Check a finished job again"}
+        ],
+        "routes": [
+          {
+            "id": "report",
+            "method": "GET",
+            "path": "/report/{job}",
+            "answer": "result",
+            "select": "/report",
+            "needs": ["doctor.report.read"],
+            "job_access": {"param": "job", "action": "job.read"}
+          },
+          {
+            "id": "findings",
+            "method": "GET",
+            "path": "/report/{job}/findings",
+            "answer": "result",
+            "select": "/findings",
+            "needs": ["doctor.report.read"],
+            "job_access": {"param": "job", "action": "job.read"}
+          },
+          {
+            "id": "check",
+            "method": "POST",
+            "path": "/check/{job}",
+            "answer": "run",
+            "needs": ["doctor.check.run"],
+            "job_access": {"param": "job", "action": "artifact.read"},
+            "limits": {"timeout_secs": 900, "request_kib": 16, "answer_kib": 1024}
+          }
+        ]
+      },
+      "function": {
+        "version": 0,
+        "things": {
+          "report": {
+            "name": "Report",
+            "plural": "Reports",
+            "key": ["job", "file"],
+            "fields": {
+              "job": {"type": "ref", "to": "koval:job", "name": "Job"},
+              "file": {"type": "text", "name": "File"},
+              "target": {"type": "text", "name": "Target processor"},
+              "verdict": {"type": "state", "name": "Result", "states": {"fits": "good", "needs_action": "bad", "incomplete": "attention"}},
+              "instructions": {"type": "number", "name": "Instructions read"},
+              "outside": {"type": "number", "name": "Missing in the processor"},
+              "guarded": {"type": "number", "name": "Of these behind a proven test"}
+            },
+            "hints": {"title": "file", "important": ["verdict", "outside"]}
+          },
+          "finding": {
+            "name": "Finding",
+            "plural": "Findings",
+            "key": ["id"],
+            "fields": {
+              "id": {"type": "text", "name": "Number"},
+              "function": {"type": "text", "name": "Function"},
+              "address": {"type": "text", "name": "Address"},
+              "needs": {"type": "texts", "name": "Needs"},
+              "count": {"type": "number", "name": "How many"},
+              "guard": {"type": "state", "name": "Protection", "states": {"guarded": "good", "unknown": "attention", "unguarded": "bad"}},
+              "evidence": {"type": "texts", "name": "Evidence"},
+              "advice": {"type": "text", "name": "What to do"}
+            },
+            "hints": {"title": "function", "important": ["guard", "needs", "advice"]}
+          }
+        },
+        "questions": {
+          "report": {
+            "name": "Report of a job",
+            "route": "report",
+            "gives": "many",
+            "thing": "report",
+            "inputs": {"job": {"type": "ref", "to": "koval:job", "required": true}},
+            "then": ["findings"]
+          },
+          "findings": {
+            "name": "Findings of a job",
+            "route": "findings",
+            "gives": "many",
+            "thing": "finding",
+            "inputs": {"job": {"type": "ref", "to": "koval:job", "required": true}},
+            "filter": ["guard", "needs"],
+            "search": ["function"],
+            "sort": ["guard", "count"]
+          }
+        },
+        "actions": {
+          "check": {
+            "name": "Check again",
+            "route": "check",
+            "inputs": {
+              "job": {"type": "ref", "to": "koval:job", "required": true},
+              "processor": {"type": "text", "name": "Another processor", "max_length": 40}
+            },
+            "effect": {"text": "Shows a temporary report. The program and its recorded report do not change.", "changes": false, "can_be_undone": true},
+            "gives": "many",
+            "thing": "report"
+          }
+        }
+      }
+    },
+    "chat-notifier": {
+      "format": 1,
+      "protocol": 0,
+      "id": "chat-notifier",
+      "version": "0.1.0",
+      "kind": "notifier",
+      "name": "Chat message",
+      "summary": "Writes to a chat when a job ends.",
+      "license": "MIT",
+      "publisher": "example-author",
+      "created": "2026-12-24T00:00:00Z",
+      "signers": [
+        {
+          "alg": "ML-DSA-87",
+          "keyid": "koval:ml-dsa-87:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "alg": "SLH-DSA-SHA2-256s",
+          "keyid": "koval:slh-dsa-sha2-256s:sha384:000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "renderers": [
+        {
+          "id": "example-web",
+          "min_version": "2.0",
+          "required": true,
+          "plugin": {"id": "chat-view", "version": "0.3", "where": "https://plugins.example.org/chat-view"}
+        }
+      ],
+      "files": [
+        {
+          "path": "data/messages.json",
+          "role": "data",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/en.md",
+          "role": "docs",
+          "lang": "en",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "docs/pl.md",
+          "role": "docs",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "lang/pl.po",
+          "role": "texts",
+          "lang": "pl",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "path": "rootfs.squashfs",
+          "role": "rootfs",
+          "bytes": 0,
+          "sha384": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "entry": "/koval/plugin",
+      "commands": ["notify"],
+      "resources": {"min_memory_mib": 256, "default_timeout_secs": 30},
+      "permissions": [{"name": "job.event", "why": "Learns that a job ended: project, state, time."}, {"name": "send", "why": "Sends the message through KOVAL."}],
+      "sends_to": [
+        {
+          "host": "chat.example.org",
+          "port": 443,
+          "methods": ["POST"],
+          "path_prefix": "/api/messages",
+          "data": "Project name, state and time of the job.",
+          "secret_header": {"name": "Authorization", "setting": "chat_token"}
+        },
+        {
+          "host_from_setting": "own_server",
+          "port": 443,
+          "methods": ["POST"],
+          "path_prefix": "/",
+          "data": "The same, to a server the administrator enters."
+        }
+      ],
+      "settings": {"chat_token": {"type": "secret", "name": "Chat access key"}, "own_server": {"type": "host", "name": "Own server", "required": false}},
+      "api": {
+        "actions": [{"name": "chat-notifier.message.read", "scope": "global", "suggest": ["koval-read"], "text": "See the message texts"}],
+        "routes": [
+          {
+            "id": "messages",
+            "method": "GET",
+            "path": "/messages",
+            "answer": "file",
+            "file": "data/messages.json",
+            "needs": ["chat-notifier.message.read"]
+          }
+        ]
+      },
+      "function": {
+        "version": 0,
+        "things": {
+          "message": {
+            "name": "Message",
+            "plural": "Messages it sends",
+            "key": ["state"],
+            "fields": {
+              "state": {"type": "choice", "name": "Job ended as", "choices": ["done", "failed", "cancelled"]},
+              "text": {"type": "text", "name": "Text"}
+            },
+            "hints": {"title": "state", "important": ["text"]}
+          }
+        },
+        "questions": {"messages": {"name": "Messages it sends", "route": "messages", "gives": "many", "thing": "message", "search": ["state"], "sort": ["state"]}},
+        "actions": {}
+      }
+    }
+  }
+}
