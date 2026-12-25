@@ -269,7 +269,8 @@ struct Walk {
     found: Vec<(bool, String, usize, std::path::PathBuf, u64)>,
     /// A limit was reached.
     cut: bool,
-    /// Directories that were opened.
+    /// Directories that were opened; the tests look at it.
+    #[cfg_attr(not(test), allow(dead_code))]
     opened: usize,
 }
 
