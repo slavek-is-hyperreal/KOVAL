@@ -2,9 +2,18 @@
 //! (job state, source fetch, `koval.toml` evaluation, PGO bookkeeping, cache,
 //! hashing, artifact records, webhooks); a backend knows how to recognise a
 //! project, identify its toolchain and turn a checkout into an archive.
+//!
+//! Every backend describes its language (`BuildBackend::language`) in the shape
+//! of a plugin manifest's `language` part. The core asks that description, or
+//! a method of the trait where the format has no field for the answer.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+pub use koval_plugin_format::manifest::Language;
+
+use crate::sandbox::Config;
+use crate::worker::{RunError, VmJob, VmRun};
 
 pub mod c;
 pub mod rust;
@@ -16,7 +25,73 @@ pub enum Detection {
     C(c::CDetection),
 }
 
+/// The built-in languages, in the order they are asked about a checkout.
+pub fn all() -> [&'static dyn BuildBackend; 2] {
+    static RUST: rust::RustBackend = rust::RustBackend;
+    static C: c::CBackend = c::CBackend;
+    [&RUST, &C]
+}
+
+/// The language with this [`BuildBackend::id`].
+pub fn by_id(id: &str) -> Option<&'static dyn BuildBackend> {
+    all().into_iter().find(|b| b.id() == id)
+}
+
+/// How a language's flags reach its compiler (`language.flags`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flags {
+    /// `cflags`: `CFLAGS`, `CXXFLAGS`, `LDFLAGS`.
+    CFlags,
+    /// `rustflags`: `RUSTFLAGS` and cargo features.
+    RustFlags,
+}
+
+/// What a language's `detect` list says about a checkout.
+pub enum Hit {
+    None,
+    /// The first file of the list that is there.
+    Build(&'static str),
+    /// The same, when the list says why such a project is not built.
+    Refuse(String),
+}
+
+/// The first entry of `detect` whose file is in the checkout.
+pub fn first_hit(src: &Path, language: &'static Language) -> Result<Hit, String> {
+    for d in &language.detect {
+        if crate::worker::read_project_file(&src.join(&d.file))?.is_some() {
+            return Ok(match &d.refuse {
+                Some(why) => Hit::Refuse(why.clone()),
+                None => Hit::Build(&d.file),
+            });
+        }
+    }
+    Ok(Hit::None)
+}
+
+impl From<c::CDetection> for Detection {
+    fn from(found: c::CDetection) -> Self {
+        Detection::C(found)
+    }
+}
+
 impl Detection {
+    /// The language that made this detection.
+    pub fn backend(&self) -> &'static dyn BuildBackend {
+        let [rust, c] = all();
+        match self {
+            Detection::Rust(_) => rust,
+            Detection::C(_) => c,
+        }
+    }
+
+    /// The build system, where a language has several.
+    pub fn system(&self) -> Option<c::CBuildSystem> {
+        match self {
+            Detection::Rust(_) => None,
+            Detection::C(c) => Some(c.system),
+        }
+    }
+
     /// The cargo build mode, for the Rust backend only.
     pub fn rust_mode(&self) -> Option<&rust::BuildMode> {
         match self {
@@ -26,26 +101,32 @@ impl Detection {
     }
 }
 
-/// Picks the backend for a checkout. Priority: `Cargo.toml` (Rust) first,
-/// then the C/C++ build systems (see `c::CBackend`). A tree with none of them
-/// is an error naming what was looked for.
+/// Picks the backend for a checkout: the first language whose `detect` list
+/// names a file that is there, Rust (`Cargo.toml`) before C/C++. A refusal of
+/// one language counts only when no language builds. A tree nobody knows is an
+/// error naming what was looked for.
 pub fn select(
     src: &Path,
     binary: Option<&str>,
     package: Option<&str>,
 ) -> Result<(&'static dyn BuildBackend, Detection), String> {
-    static RUST: rust::RustBackend = rust::RustBackend;
-    static C: c::CBackend = c::CBackend;
-    // An existing Cargo.toml always selects the Rust backend, including its
-    // errors (bad `binary`, unparsable manifest).
-    if crate::worker::read_project_file(&src.join("Cargo.toml"))?.is_some() {
-        let d = RUST.detect(src, binary, package)?.ok_or("Cargo.toml not found in project repository root")?;
-        return Ok((&RUST, d));
+    let mut refused = None;
+    for backend in all() {
+        match first_hit(src, backend.language())? {
+            // A hit is final, with its errors (bad `binary`, unparsable manifest).
+            Hit::Build(file) => {
+                let found = backend.detect(src, binary, package)?;
+                return Ok((backend, found.ok_or_else(|| format!("{file} not found in project repository root"))?));
+            }
+            Hit::Refuse(why) => {
+                refused.get_or_insert(why);
+            }
+            Hit::None => {}
+        }
     }
-    if let Some(d) = C.detect(src, binary, package)? {
-        return Ok((&C, d));
-    }
-    Err("No supported project found in project repository root (looked for Cargo.toml, CMakeLists.txt, meson.build, configure, Makefile)".to_string())
+    Err(refused.unwrap_or_else(|| {
+        "No supported project found in project repository root (looked for Cargo.toml, CMakeLists.txt, meson.build, configure, Makefile)".to_string()
+    }))
 }
 
 impl Detection {
@@ -98,6 +179,62 @@ pub enum BuildError {
 pub trait BuildBackend: Send + Sync {
     /// Stable identifier, part of the cache key.
     fn id(&self) -> &'static str;
+    /// The language in the shape of a manifest's `language` part.
+    fn language(&self) -> &'static Language;
+
+    // What the manifest's `language` part has no field for.
+
+    /// The target a job is built for, from the requested one and the profile.
+    fn target(&self, requested: Option<&str>, hardware: &schema::HardwareProfile) -> Option<String>;
+    /// Whether this server can build for `target` at all (`in_vm`: in the sandbox).
+    fn check_environment(&self, _target: Option<&str>, _in_vm: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// The language's own root file system; `None` is the sandbox's default.
+    fn root_image(&self, _cfg: &Config) -> Result<Option<PathBuf>, String> {
+        Ok(None)
+    }
+    /// What the flags add to the cache key beyond themselves, under `cflags`.
+    fn flags_key_suffix(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile) -> Result<String, String> {
+        Ok(String::new())
+    }
+    /// Flags the language puts in front of all others in every compiler call.
+    fn wrapper_flags(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile) -> Result<Vec<&'static str>, String> {
+        Ok(Vec::new())
+    }
+    /// A target for which a CPU without extensions is nothing to warn about.
+    fn plain_target(&self, _target: Option<&str>) -> bool {
+        false
+    }
+    /// The source languages SWARog Ext link rules can name; none: no link rules.
+    fn link_languages(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// An addition to the options of the cache key of a job that names a package.
+    fn package_key_suffix(&self) -> &'static str {
+        ""
+    }
+    /// Whether a scan of this language's build can say what SWARog could do.
+    fn swarog_hint(&self) -> bool {
+        false
+    }
+    /// The build system as the plan names it.
+    fn build_system(&self, detection: &Detection) -> String;
+    /// Effective CMake arguments (`koval.toml`, then the request), or why they
+    /// are refused.
+    fn cmake_args(&self, _detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
+        if request.is_empty() && c::toml_cmake_args(raw_toml)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
+    }
+    /// How flags reach the compiler.
+    fn flags(&self) -> Flags {
+        match self.language().flags.as_str() {
+            "cflags" => Flags::CFlags,
+            _ => Flags::RustFlags,
+        }
+    }
     /// `Ok(None)` when the tree is not a project of this backend, `Err` when
     /// it is but the request cannot be satisfied.
     fn detect(
@@ -108,6 +245,103 @@ pub trait BuildBackend: Send + Sync {
     ) -> Result<Option<Detection>, String>;
     /// Toolchain identification for the cache key.
     fn tool_versions(&self, src: &Path) -> String;
+    /// One build in a microVM, with or without SWARog. `vendor` holds the
+    /// dependencies the core fetched (`language.fetch`); `vm_id` names the
+    /// VM's job directories (the job id, or a fresh UUID for a rebuild).
+    fn run_in_vm(
+        &self,
+        cfg: &Config,
+        v: &VmJob,
+        vendor: Option<&Path>,
+        vm_id: &str,
+        with_swarog: bool,
+    ) -> Result<VmRun, RunError>;
     /// Build and package.
     fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The manifests of the plugin format's own examples.
+    fn example(id: &str) -> serde_json::Value {
+        let text = include_str!("../../../../formats/plugin/tests/samples/examples.json");
+        let all: serde_json::Value = serde_json::from_str(text).unwrap();
+        all["manifests"][id].clone()
+    }
+
+    /// The format's parser on the C example with this `language` part.
+    fn manifest_takes(language: &Language) -> Result<(), String> {
+        let mut m = example("c");
+        m["language"] = serde_json::to_value(language).unwrap();
+        let bytes = koval_provenance::jcs::canonicalize(&m).unwrap();
+        koval_plugin_format::manifest::Manifest::parse(&bytes).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn the_c_description_differs_from_the_example_manifest_only_as_listed() {
+        let mut ours = c::CBackend.language().clone();
+        // 1. GNU make's other two file names.
+        ours.detect.retain(|d| d.file != "makefile" && d.file != "GNUmakefile");
+        // 2. The refusal says more than the example's.
+        ours.detect[1].refuse = Some("Meson projects are not supported yet.".to_string());
+        assert_eq!(serde_json::to_value(&ours).unwrap(), example("c")["language"]);
+        manifest_takes(c::CBackend.language()).unwrap();
+    }
+
+    #[test]
+    fn the_rust_description_is_a_manifest_but_for_scan_by_default() {
+        let mut ours = rust::RustBackend.language().clone();
+        assert!(manifest_takes(&ours).unwrap_err().contains("pass_default"));
+        ours.pass_default = "auto".to_string();
+        manifest_takes(&ours).unwrap();
+    }
+
+    #[test]
+    fn meson_is_refused_only_when_nobody_else_builds() {
+        let tree = |files: &[&str]| {
+            let d = std::env::temp_dir().join(format!("koval_select_{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&d).unwrap();
+            for f in files {
+                std::fs::write(d.join(f), "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
+            }
+            let r = select(&d, None, None).map(|(b, _)| b.id());
+            std::fs::remove_dir_all(&d).ok();
+            r
+        };
+        assert_eq!(tree(&["meson.build", "Cargo.toml"]), Ok("rust"));
+        assert!(tree(&["meson.build", "Makefile"]).unwrap_err().contains("meson is not available"));
+        assert!(tree(&["meson.build"]).unwrap_err().contains("meson is not available"));
+    }
+
+    /// Whether this is the C/C++ language is asked in `backend/` only.
+    #[test]
+    fn the_core_does_not_ask_whether_it_is_c() {
+        fn read(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() && !path.ends_with("backend") {
+                    read(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path, text));
+                }
+            }
+        }
+        let asks = |text: &str, what: &str| {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            text.match_indices(what).any(|(at, _)| !text[at + what.len()..].starts_with(word))
+        };
+        let mut files = Vec::new();
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        for name in ["worker.rs", "planning.rs", "sandbox/mod.rs"] {
+            assert!(files.iter().any(|(p, _)| p.ends_with(name)), "{name} was not read");
+        }
+        for (path, text) in &files {
+            for what in ["is_c", "Detection::C", "backend_id == \"c\""] {
+                assert!(!asks(text, what), "{}: {what}", path.display());
+            }
+        }
+    }
 }

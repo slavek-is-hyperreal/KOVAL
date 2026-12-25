@@ -2,15 +2,95 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
-use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection};
+use koval_plugin_format::manifest::{Detect, Hook};
+
+use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
+use crate::sandbox::Config;
+use crate::worker::{add_hardware_json, finish_vm_run, RunError, VmJob, VmRun};
 use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
 
 pub struct RustBackend;
 
+/// Rust as its plugin's manifest will describe it.
+static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
+    let targets = [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "i686-unknown-linux-gnu",
+        "i686-unknown-linux-musl",
+        "aarch64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
+        "arm-unknown-linux-gnueabihf",
+        "wasm32-unknown-unknown",
+    ];
+    Language {
+        detect: vec![Detect { file: "Cargo.toml".to_string(), refuse: None }],
+        targets: targets.map(str::to_string).to_vec(),
+        flags: "rustflags".to_string(),
+        fetch: "cargo".to_string(),
+        // The format knows no "scan" (`swarog::enable_of`): the plugin
+        // cannot say this yet.
+        pass_default: "scan".to_string(),
+        cache_values: Some("defines".to_string()),
+        pgo: Some("rustc".to_string()),
+        hooks: Some(vec![Hook { interface: "llvm-pass".to_string(), llvm: "23".to_string() }]),
+        options: None,
+    }
+});
+
 impl BuildBackend for RustBackend {
     fn id(&self) -> &'static str {
         "rust"
+    }
+
+    fn language(&self) -> &'static Language {
+        &LANGUAGE
+    }
+
+    fn target(&self, requested: Option<&str>, _hardware: &schema::HardwareProfile) -> Option<String> {
+        effective_target(requested).map(str::to_string)
+    }
+
+    fn package_key_suffix(&self) -> &'static str {
+        // Cargo jobs that name a package were once built without it: their old
+        // cache entries may hold another program.
+        ";cargo-package=2"
+    }
+
+    fn swarog_hint(&self) -> bool {
+        true
+    }
+
+    fn run_in_vm(
+        &self,
+        cfg: &Config,
+        v: &VmJob,
+        vendor: Option<&Path>,
+        vm_id: &str,
+        with_swarog: bool,
+    ) -> Result<VmRun, RunError> {
+        let mode = v.detection.rust_mode().ok_or_else(|| "rust backend given a non-Rust detection".to_string())?;
+        let vendor = vendor.ok_or_else(|| "rust backend given no vendored dependencies".to_string())?;
+        run_in_vm(cfg, v, mode, vendor, vm_id, with_swarog)
+    }
+
+    fn build_system(&self, detection: &Detection) -> String {
+        use BuildMode as M;
+        match detection.rust_mode() {
+            None => String::new(),
+            Some(mode) => match mode {
+                M::Workspace => "cargo, whole workspace".to_string(),
+                M::PackageInWorkspace(p) => format!("cargo, package {p}"),
+                M::PackageBinary(p, b) => format!("cargo, binary {b} of package {p}"),
+                M::SpecificBinary(b) => format!("cargo, binary {b}"),
+                M::MultiBin => "cargo, all binaries".to_string(),
+                M::Binaries(names, None) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, Some(p)) => format!("cargo, binaries {} of package {p}", names.join(", ")),
+                M::SinglePackage(p) => format!("cargo, package {p}"),
+            },
+        }
     }
 
     fn detect(
@@ -379,6 +459,76 @@ pub fn run_cargo_build(
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
     run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
+}
+
+/// One cargo build in a microVM, with or without SWARog. Every path handed to
+/// the guest is a guest path.
+fn run_in_vm(
+    cfg: &Config,
+    v: &VmJob,
+    mode: &crate::backend::rust::BuildMode,
+    vendor_dir: &Path,
+    vm_id: &str,
+    with_swarog: bool,
+) -> Result<VmRun, RunError> {
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
+
+    let target = if with_swarog { Some(swarog_target(v.job.target.as_deref())) } else { v.job.target.as_deref() };
+
+    // 1. Flags and environment with guest paths.
+    let mut flags = v.rustflags.to_string();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        flags = flags.replace(&*p.to_string_lossy(), &format!("{}/merged.profdata", GUEST_META));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    let mut env = v.build_config.env.clone();
+    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
+    let mut env = prepare_cargo_envs(&env, &flags, target);
+    if with_swarog {
+        env.extend(v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?.pass_env());
+    }
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+
+    // 2. cargo arguments: offline, locked, vendored sources only.
+    let features_joined = v.build_config.features.join(",");
+    let mut args: Vec<String> = prepare_cargo_args(mode, &v.build_config.features, &features_joined, target)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for a in [
+        "--offline".to_string(),
+        "--locked".to_string(),
+        "--config".to_string(),
+        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
+        "--config".to_string(),
+        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
+    ] {
+        args.push(a);
+    }
+    let collect = match mode {
+        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        // cargo builds only the named binaries: all it built is returned.
+        _ => Collect::Multi,
+    };
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::Rust,
+            job_id: vm_id,
+            src: v.build_dir,
+            vendor: Some(vendor_dir),
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target,
+            timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
+            ext_link: None,
+        },
+    );
+    finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
 }
 
 #[cfg(test)]

@@ -209,13 +209,25 @@ pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
     parse_policy_or(raw_toml, Enable::Auto)
 }
 
-/// What a project without a `[swarog]` table gets. C/C++: `auto`. Rust: `scan`
+/// What a project without a `[swarog]` table gets: the language's
+/// `pass_default`. C/C++: `auto`. Rust: `scan`
 /// (owner decision 2026-12-19): most crates with instructions above the target
 /// run them only after `is_x86_feature_detected!`, which the scan cannot see,
 /// so judging them would break builds that work. To be revisited when the scan
 /// recognises CPUID guards.
-pub fn default_enable(is_c: bool) -> Enable {
-    if is_c { Enable::Auto } else { Enable::Scan }
+pub fn enable_of(pass_default: &str) -> Enable {
+    match pass_default {
+        "on" => Enable::On,
+        "auto" => Enable::Auto,
+        "off" => Enable::Off,
+        _ => Enable::Scan,
+    }
+}
+
+/// [`enable_of`] the built-in C/C++ (`true`) or Rust description, for tests.
+#[cfg(test)]
+pub fn default_enable(c: bool) -> Enable {
+    enable_of(&crate::backend::by_id(if c { "c" } else { "rust" }).expect("built in").language().pass_default)
 }
 
 /// `parse_policy` with the mode used when there is no `[swarog]` table at all.

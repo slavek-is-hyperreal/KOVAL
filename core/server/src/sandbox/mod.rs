@@ -139,11 +139,10 @@ impl Config {
     /// image that was really booted.
     pub fn for_backend(&self, backend_id: &str) -> Result<Config, String> {
         let mut c = self.clone();
-        if backend_id == "c" {
-            c.rootfs = self
-                .rootfs_c
-                .clone()
-                .ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())?;
+        if let Some(backend) = crate::backend::by_id(backend_id) {
+            if let Some(rootfs) = backend.root_image(self)? {
+                c.rootfs = rootfs;
+            }
         }
         Ok(c)
     }
@@ -368,6 +367,10 @@ pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
     if cfg.mode == Mode::HostUnsafeDev {
         return Err("run_build called in host mode".to_string());
     }
+    #[cfg(test)]
+    if crate::plan_tests::capture::guest(b) {
+        return Err("recorded, not started".to_string());
+    }
     let job_dir = cfg.jobs_dir.join(b.job_id);
     let work = job_dir.with_extension("work");
     for d in [&job_dir, &work] {
@@ -502,7 +505,12 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let guest_exit = std::fs::read_to_string(meta_out.join("exit_code"))
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok());
-    let guest_log = std::fs::read(meta_out.join("log"))
+    let guest_log = std::fs::File::open(meta_out.join("log"))
+        .and_then(|f| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, 4 << 20), &mut b)?;
+            Ok(b)
+        })
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
     Ok(VmResult { out_dir: out, guest_exit, guest_log })

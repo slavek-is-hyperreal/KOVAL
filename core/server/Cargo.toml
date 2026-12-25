@@ -8,6 +8,7 @@ license = "MIT"
 koval-lang = { path = "../../formats/lang" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
+koval-plugin-format = { path = "../../formats/plugin" }
 koval-log = { path = "../../formats/log" }
 libc = "0.2"
 zeroize = "1"

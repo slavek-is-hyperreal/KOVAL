@@ -1665,6 +1665,7 @@ dependencies = [
  "jsonwebtoken",
  "koval-lang",
  "koval-log",
+ "koval-plugin-format",
  "koval-provenance",
  "lettre",
  "libc",
