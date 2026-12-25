@@ -130,7 +130,15 @@ fn triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     trigger("log_request_closed", "UPDATE OF closed_at ON access_requests", "WHEN OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL", "'request.closed'", "NULL", "NULL", "NEW.id")?;
     trigger("log_break_glass", "INSERT ON tokens", "WHEN NEW.kind = 'break_glass'", "'break_glass.made'", "NULL", "NEW.id", "NULL")?;
     trigger("log_fetch", "UPDATE OF resolved_commit ON jobs", "WHEN NEW.resolved_commit IS NOT NULL", "'fetch'", "NEW.id", "NEW.token_id", "NULL")?;
-    trigger("log_cache_stored", "INSERT ON user_cache", "", "'cache.stored'", "NEW.job_id", "NEW.token_id", "NULL")
+    trigger("log_cache_stored", "INSERT ON user_cache", "", "'cache.stored'", "NEW.job_id", "NEW.token_id", "NULL")?;
+    crate::plugins::tables::log_triggers(conn)
+}
+
+/// Tests: the notes without a log.
+#[cfg(test)]
+pub(crate) fn prepare(conn: &Connection) -> Result<(), rusqlite::Error> {
+    migrate(conn)?;
+    triggers(conn)
 }
 
 /// Notes a line for what no trigger sees. A database without the table (a
@@ -211,6 +219,7 @@ impl Logbook {
         let done = match begun.act {
             Act::AccountBlock => active == Some(false),
             Act::RightsGrant => active == Some(true),
+            Act::PluginStop => begun.object.as_deref().and_then(|o| crate::plugins::tables::is_off(conn, o)) == Some(true),
             _ => false,
         };
         if let Some(log) = self.log() {
@@ -256,6 +265,23 @@ impl Logbook {
             Err(_) if act.need() == Need::Always => Ok(None),
             Err(_) => Err(()),
         }
+    }
+
+    /// [`Logbook::begun`] for an object that has a name and no number.
+    #[allow(clippy::result_unit_err)]
+    pub fn begun_on(&self, by: i64, act: Act, object: Option<Ident>) -> Result<Option<Begun>, ()> {
+        let need = act.need();
+        let begun = match self.book() {
+            None => return Ok(None),
+            Some(book) => book.log.as_ref().and_then(|l| l.begun(&person(by), act, Factor::None, object, None, None).ok()),
+        };
+        if begun.is_none() && need != Need::Always { Err(()) } else { Ok(begun) }
+    }
+
+    /// Somebody asked for a program that a blocked plugin took part in.
+    pub fn blocked_result(&self, by: i64, job: &str, given: bool) {
+        let entry = Entry { job: Uid::parse(job), ..person(by) };
+        self.record(&entry, Event::Access { action: Action::ArtifactRead, scope: Scope::Own, allowed: given, role: None, what: Ident::new("accept-blocked") });
     }
 
     /// The ending of [`Logbook::begun`]. False when the act has no whole record.
@@ -499,6 +525,10 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         "webhook.ok" | "webhook.failed" => {
             let result = if note.kind == "webhook.ok" { Outcome::Ok } else { Outcome::Failed };
             Event::Webhook { result, bytes: note.num.unwrap_or(0).max(0) as u64 }
+        }
+        // Plugins, publishers and their policy.
+        kind if kind.starts_with("plugin.") || kind.starts_with("publisher.") => {
+            return crate::plugins::tables::log_line(masker, kind, note.person, note.what.as_deref(), note.digest.as_deref());
         }
         // A note of a newer server: left alone would block all others.
         _ => return None,

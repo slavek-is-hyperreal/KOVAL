@@ -223,6 +223,8 @@ fn migrate_jobs_status_check(conn: &Connection) -> Result<(), rusqlite::Error> {
 
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
+    // First of all: it refuses a database of a newer server.
+    crate::plugins::tables::migrate(&conn)?;
     
     // Enable foreign keys
     conn.execute("PRAGMA foreign_keys = ON;", [])?;

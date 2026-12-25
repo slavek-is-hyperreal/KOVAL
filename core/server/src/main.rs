@@ -33,6 +33,9 @@ pub mod unread;
 pub mod options;
 pub mod outputs;
 pub mod planning;
+// Used by the routes and the worker from the next tasks on.
+#[allow(dead_code)]
+pub mod plugins;
 pub mod plan_report;
 pub mod sandbox;
 pub mod swarog;
@@ -179,6 +182,10 @@ fn main() {
     // The same analysis as a scan runs it, child process included.
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
         std::process::exit(isaguard::judge_main(&args[2..]));
+    }
+    // Reads one plugin package for an import.
+    if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
+        std::process::exit(plugins::store::child_main());
     }
     serve(args)
 }

@@ -13,6 +13,8 @@ pub mod install;
 pub mod passes;
 pub mod pgo;
 pub mod plan;
+#[allow(dead_code)]
+pub mod plugins;
 pub mod whoami;
 pub mod access;
 pub mod auth_config;
