@@ -30,7 +30,7 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
         targets: targets.map(str::to_string).to_vec(),
         flags: "rustflags".to_string(),
         fetch: "cargo".to_string(),
-        // The format knows no "scan" (`swarog::default_enable`): the plugin
+        // The format knows no "scan" (`swarog::enable_of`): the plugin
         // cannot say this yet.
         pass_default: "scan".to_string(),
         cache_values: Some("defines".to_string()),

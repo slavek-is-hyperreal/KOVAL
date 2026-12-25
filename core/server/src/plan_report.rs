@@ -272,7 +272,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
 fn certain_failures(plan: &planning::Plan, build_dir: &Path) -> Vec<String> {
     let found = if !plan.in_vm {
         None
-    } else if plan.backend.language().fetch != "cargo" {
+    } else if plan.backend.flags() == FlagKind::CFlags {
         // Without the PGO flags: their paths are the server's.
         let mut flags = plan.c_flags.clone();
         for list in [&mut flags.cflags, &mut flags.ldflags] {
