@@ -121,8 +121,7 @@ fn git_version() -> Option<(u32, u32)> {
     if let Some(v) = VERSION.get() {
         return Some(*v);
     }
-    let out = std::process::Command::new("git").arg("--version").output().ok().filter(|o| o.status.success())?;
-    let v = parse_git_version(&String::from_utf8_lossy(&out.stdout))?;
+    let v = parse_git_version(&crate::hostgit::version()?)?;
     Some(*VERSION.get_or_init(|| v))
 }
 

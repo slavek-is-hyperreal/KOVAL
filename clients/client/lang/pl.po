@@ -297,6 +297,14 @@ msgid "The error lists the sites. Make the build use LDFLAGS, or set [swarog_ext
 msgstr "Błąd wymienia te miejsca. Niech budowanie używa LDFLAGS albo ustaw [swarog_ext] on_unredirected = \"warn\", żeby je przyjąć i zapisać."
 
 #: clients/client/src/error.rs
+msgid "The source with its submodules and dependencies is larger than the server allows, or fetching it took longer than the server allows."
+msgstr "Źródło razem z podmodułami i zależnościami jest większe, niż pozwala serwer, albo pobierało się dłużej, niż pozwala serwer."
+
+#: clients/client/src/error.rs
+msgid "The message names the limit and the setting. Make the source smaller (fewer submodules or crates), or ask the administrator to raise it."
+msgstr "Komunikat podaje limit i nazwę ustawienia. Zmniejsz źródło (mniej podmodułów albo pakietów) lub poproś administratora o większy limit."
+
+#: clients/client/src/error.rs
 msgid "The server reported an infrastructure error (HTTP 5xx or queue full)."
 msgstr "Serwer ma problem u siebie (HTTP 5xx albo pełna kolejka)."
 
