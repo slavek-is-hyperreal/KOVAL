@@ -83,6 +83,16 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("DELETE", "/install-codes/{code}",                "own",     [401, 401, 403, 204, 204, 204, 403, 403, 204, 403, 403]),
     ("DELETE", "/install-codes/{code}",                "other",   [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
     ("DELETE", "/install-codes/{code}",                "missing", [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
+    // Newer than the role file: what stands here for svc-admin and gui-admin has their ceiling in it.
+    ("GET",    "/access/request",                      "",        [401, 401, 200, 200, 200, 200, 403, 403, 200, 403, 403]),
+    ("POST",   "/access/request",                      "",        [401, 401, 403, 409, 409, 409, 403, 403, 409, 403, 403]),
+    ("POST",   "/access/invitations",                  "",        [401, 401, 403, 403, 403, 201, 403, 403, 403, 403, 403]),
+    ("GET",    "/access/invitations",                  "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("DELETE", "/access/invitations/{invitation}",     "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/access/invitations/{invitation}",     "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/access/requests",                     "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("DELETE", "/access/requests/{request}",           "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/access/requests/{request}",           "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
 ];
 
 /// Where the server now answers otherwise than [`MATRIX`], on purpose: without
@@ -254,6 +264,20 @@ fn code_of(w: &World, owner: i64) -> (i64, String) {
     (made.id, made.code)
 }
 
+/// An open invitation of `owner`, or a request that used it up.
+fn invitation(w: &World, owner: i64, used: bool) -> i64 {
+    let conn = w.state.conn.lock().unwrap();
+    // From when they were an administrator.
+    conn.execute("UPDATE tokens SET no_invite_iat = NULL WHERE id = ?1", [owner]).unwrap();
+    let now = crate::clock::unix_now();
+    let made = crate::access_request::invite(&conn, owner, "", now).unwrap();
+    if !used {
+        return made.id;
+    }
+    let who = crate::access_request::Person { issuer: "https://id.example", subject: "asks", name: None, email: None, email_verified: false };
+    crate::access_request::ask(&conn, &who, &made.code, now, None).unwrap()
+}
+
 /// One cell: the status the server answers this caller on this route.
 async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &str) -> Answer {
     let w = world(shared);
@@ -314,6 +338,13 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
         uri = uri.replace("{id}", &id.to_string());
     }
 
+    for (name, used) in [("{invitation}", false), ("{request}", true)] {
+        if uri.contains(name) {
+            let id = if object == "missing" { 999 } else { invitation(&w, owner, used) };
+            uri = uri.replace(name, &id.to_string());
+        }
+    }
+
     let json_type = "application/json";
     let build = |phase: Value| {
         json!({"project": PROJECT, "git_ref": "main", "hardware": schema::HardwareProfile::default(), "pgo_phase": phase}).to_string()
@@ -321,7 +352,8 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
         ("POST", "/build?instrument") => (json_type, build(json!("instrument"))),
-        ("POST", "/plan" | "/forge/install" | "/webhooks") => (json_type, "{}".to_string()),
+        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/access/invitations") => (json_type, "{}".to_string()),
+        ("POST", "/access/request") => (json_type, json!({"password": "AAAAA-AAAAA-AAAAA-AAAAA"}).to_string()),
         ("POST", "/install-codes") => (json_type, json!({"project": PROJECT, "ref": "main"}).to_string()),
         ("POST", "/install-pass") => (json_type, json!({"code": "AAAA-AAAA", "project": PROJECT, "ref": "main"}).to_string()),
         ("POST", "/pgo/profiles/{job}") => ("multipart/form-data; boundary=X", "--X--\r\n".to_string()),

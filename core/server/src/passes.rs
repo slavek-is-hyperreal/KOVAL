@@ -430,8 +430,9 @@ pub const WRONG_PER_MINUTE: u32 = 5;
 const MINUTE: Duration = Duration::from_secs(60);
 const ADDRESSES: usize = 4096;
 
-#[derive(Default)]
 pub struct Throttle {
+    /// What is tried here, for the log.
+    what: &'static str,
     wrong: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     logged: Mutex<Option<(Instant, u64)>>,
 }
@@ -448,6 +449,10 @@ fn of(ip: IpAddr) -> IpAddr {
 }
 
 impl Throttle {
+    pub fn named(what: &'static str) -> Throttle {
+        Throttle { what, wrong: Default::default(), logged: Default::default() }
+    }
+
     /// Whether a code from this address is looked at.
     pub fn allowed(&self, ip: IpAddr, now: Instant) -> bool {
         let table = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
@@ -475,7 +480,7 @@ impl Throttle {
             Some((since, n)) if now.saturating_duration_since(*since) < MINUTE => *n += 1,
             other => {
                 let before = other.map(|(_, n)| n).unwrap_or(0);
-                eprintln!("install codes: wrong tries (in the minute before: {before})");
+                eprintln!("{}: wrong tries (in the minute before: {before})", self.what);
                 *other = Some((now, 1));
             }
         }

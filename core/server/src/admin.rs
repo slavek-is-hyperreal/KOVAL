@@ -66,7 +66,7 @@ pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oid
         let english = koval_lang::Lang::ENGLISH;
         format!("koval-server: {}\nkoval-server: {}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english)))
     })?;
-    let mut warnings = Vec::new();
+    let mut warnings = oidc.warnings.clone();
     if let Err(e) = crate::routes::install::resolve_server_url(None, get("KOVAL_PUBLIC_URL").as_deref()) {
         warnings.push(format!(
             "KOVAL_PUBLIC_URL: {e}. It is http(s)://host[:port]; until then the installer answers 400.\n\
@@ -149,9 +149,15 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        Some("roles") => {
+            let red = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            koval_lang::set(koval_lang::Lang::from_env());
+            crate::rolefile::check_command(&args[1..], &|k| std::env::var(k).ok(), &mut std::io::stdout(), red)
+        }
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
         _ => {
             eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
+            eprintln!("       server admin roles check FILE");
             eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
             2
         }

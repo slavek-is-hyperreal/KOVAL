@@ -46,20 +46,18 @@ pub mod extlink_sites;
 pub mod fetch;
 pub mod hostgit;
 pub mod room;
+mod jwt;
 pub mod oidc;
+pub mod rolefile;
 pub mod admin;
 pub mod passes;
-// The routes come with the coordinator's merge; then this allow goes.
-#[allow(dead_code)]
 pub mod access_request;
-#[allow(dead_code)]
 pub mod mail;
 pub mod provenance;
 pub mod live;
 pub mod apierr;
 pub mod clock;
 pub mod advisories;
-#[allow(dead_code, unused_imports)]
 mod rolemap;
 // Not wired yet (task 6d): drop the allow with the first caller.
 #[allow(dead_code)]
@@ -67,6 +65,8 @@ pub mod event_log;
 pub mod rights;
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod role_tests;
 #[cfg(test)]
 mod api_tests;
 #[cfg(test)]
@@ -213,7 +213,18 @@ async fn main() {
 
     // Rows of earlier versions hold a subject alone: they are people of the
     // issuer configured now.
-    db::bind_issuer(&conn, &oidc_cfg.issuer).expect("Failed to bind the accounts to the issuer");
+    // Their subject is `sub`; where the role file takes the number from another
+    // claim they are nobody of this provider and stay as they are.
+    let by_sub = oidc_cfg.role_file.as_ref().is_none_or(|f| f.1.subject_at() == ["sub"]);
+    let bound = if by_sub { db::bind_issuer(&conn, &oidc_cfg.issuer).expect("Failed to bind the accounts to the issuer") } else { 0 };
+    if bound > 0 {
+        println!("{bound} account(s) of an earlier version belong to {} now.", oidc_cfg.issuer);
+        println!("Konta z poprzedniej wersji ({bound}) należą teraz do {}.", oidc_cfg.issuer);
+    }
+    if oidc_cfg.role_file.is_some() {
+        // People of another provider cannot sign in any more.
+        auth::end_grants_of_others(&conn, Some(&oidc_cfg.issuer)).expect("Failed to end what people of another provider had open");
+    }
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
@@ -237,7 +248,32 @@ async fn main() {
 
     // 5. Authentication settings. The provider is not asked yet: break-glass
     // works while it is down.
-    let auth = auth::AuthSettings { oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)), signin: Default::default() };
+    let role_file = oidc_cfg.role_file.as_ref().map(|f| f.0.clone());
+    let auth = auth::AuthSettings {
+        oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
+        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone())),
+    };
+    // SIGHUP: read the role file again. Without one the signal ends the
+    // program, as before.
+    if let Some(path) = role_file {
+        println!("Role file: {}", path.display());
+        let mut told = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).expect("SIGHUP cannot be received");
+        let (oidc, conn) = (auth.oidc.clone(), shared_conn.clone());
+        tokio::spawn(async move {
+            while told.recv().await.is_some() {
+                let (path, oidc, conn) = (path.clone(), oidc.clone(), conn.clone());
+                let read = tokio::task::spawn_blocking(move || {
+                    let issuer = std::env::var("KOVAL_OIDC_ISSUER").ok();
+                    match rolefile::reload(&path, rolefile::ROOT, issuer.as_deref(), &oidc, &conn) {
+                        Ok(said) | Err(said) => eprintln!("{said}"),
+                    }
+                });
+                if let Err(e) = read.await {
+                    eprintln!("role file: {e}");
+                }
+            }
+        });
+    }
     // Bind the port now: a clash ends the start before any job is touched.
     // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
     // 127.0.0.1 behind a local TLS-terminating reverse proxy).

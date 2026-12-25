@@ -23,6 +23,7 @@ pub enum What {
     Service,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     pub what: What,
@@ -51,6 +52,8 @@ pub struct Comparison {
     notes: Vec<Text>,
 }
 
+// What is data here is for task 6b, which shows it in its own frame.
+#[cfg_attr(not(test), allow(dead_code))]
 impl Comparison {
     pub fn changes(&self) -> &[Change] {
         &self.changes
@@ -65,11 +68,22 @@ impl Comparison {
     /// The whole report as plain text. A line that starts with `!` is one to
     /// show in red.
     pub fn show(&self, lang: Lang) -> String {
+        self.show_changes(lang) + &self.show_entries(lang)
+    }
+
+    /// Only what is different.
+    pub fn show_changes(&self, lang: Lang) -> String {
         let mut out = Vec::new();
         out.push(if self.changes.is_empty() { text!("No change of rights.") } else { text!("Changes:") }.show(lang));
         for c in &self.changes {
             out.push(format!("{} {}", if c.red { "!" } else { " " }, c.text.show(lang)));
         }
+        out.join("\n") + "\n"
+    }
+
+    /// Only what the new mapping says.
+    pub fn show_entries(&self, lang: Lang) -> String {
+        let mut out = Vec::new();
         out.push(text!("Rights of each line of the new mapping, before the ceiling of a program:").show(lang));
         for e in &self.entries {
             let key = shown(&e.key);

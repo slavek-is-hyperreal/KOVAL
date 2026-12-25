@@ -41,6 +41,11 @@ impl Rights {
         self.0.get(action).is_some_and(|held| *held >= scope)
     }
 
+    /// Every action with the word of its scope, for `GET /whoami`.
+    pub fn words(&self) -> BTreeMap<&'static str, &'static str> {
+        self.0.iter().map(|(name, scope)| (*name, scope.word())).collect()
+    }
+
     /// Everything of a bundle that is not dangerous.
     pub fn holds_bundle(&self, bundle: Bundle) -> bool {
         ACTIONS.iter().filter(|a| !a.dangerous).all(|a| a.in_bundle(bundle).is_none_or(|s| self.allows(a.name, s)))
@@ -54,6 +59,17 @@ pub enum Kind {
     Service,
     BreakGlass,
     Pass,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Person => "person",
+            Kind::Service => "service",
+            Kind::BreakGlass => "break_glass",
+            Kind::Pass => "pass",
+        }
+    }
 }
 
 /// The one a request was admitted for, put into the request by the gate of

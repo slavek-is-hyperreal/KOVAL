@@ -1,14 +1,23 @@
-//! OIDC resource-server side: validates Keycloak access tokens (JWT) against a
-//! cached JWKS. Design: `docs/auth-keycloak.md`.
+//! OIDC resource-server side: validates the identity provider's tokens (JWT)
+//! against a cached JWKS and asks the mapping (`rolemap`) who they name and
+//! what they allow. Design: `docs/auth-keycloak.md`, `docs/roles.md`.
+//!
+//! The mapping, the keys and the time of the last question belong together
+//! ([`Active`]): one check uses one of them from its begin to its end, and
+//! another mapping replaces all of it at once.
 //!
 //! Verification is synchronous and uses only cached keys. Fetching keys is
 //! async and happens in `OidcVerifier::prepare`, which a middleware calls
 //! before the handlers run (a handler holds a std mutex and cannot await).
 
-use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
-use crate::rolemap::{Decision, RoleMap, Today};
+use crate::jwt::{self, Jwk, Key};
+use crate::rolefile;
+use crate::rolemap::{Algorithm, Decision, RoleMap, Today};
+use koval_lang::text;
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -39,6 +48,13 @@ pub struct OidcConfig {
     pub allowed_clients: Vec<String>,
     /// The public client `koval login` uses, announced by `GET /auth/config`.
     pub cli_client_id: String,
+    /// The role file (`KOVAL_ROLE_MAP`) as it was read. With one, only it says
+    /// who comes in, and of the fields above only `issuer` is filled from it.
+    pub role_file: Option<(PathBuf, RoleMap)>,
+    /// `KOVAL_PUBLIC_URL`: what a service of an ID-token provider names as audience.
+    pub public_url: Option<String>,
+    /// What is only worth a line at start.
+    pub warnings: Vec<String>,
 }
 
 fn list(s: &str) -> Vec<String> {
@@ -49,10 +65,11 @@ fn list(s: &str) -> Vec<String> {
 ///
 /// Policy (docs/provenance.md, trust levels): 256-bit elliptic curves
 /// (P-256 / ES256, Ed25519 / EdDSA) are treated as broken and are refused;
-/// `none` and `HS*` are never allowed. Only ES384 is supported today.
+/// `none` and `HS*` are never allowed. RS256 is only for a provider whose entry
+/// in the role file says so, never through this setting.
 ///
 /// Extension point: ML-DSA-44/65/87 (RFC 9964 JOSE names) will be added here
-/// and in `key_from_jwk` once Keycloak signs with them. Not implemented.
+/// and in `jwt` once Keycloak signs with them. Not implemented.
 pub fn parse_alg(name: &str) -> Result<Algorithm, String> {
     let n = name.trim();
     let up = n.to_ascii_uppercase();
@@ -60,8 +77,9 @@ pub fn parse_alg(name: &str) -> Result<Algorithm, String> {
         return Err(format!("algorithm '{n}' is never allowed"));
     }
     match n {
-        "ES384" => Ok(Algorithm::ES384),
+        "ES384" => Ok(Algorithm::Es384),
         "ES256" | "EdDSA" | "Ed25519" => Err(format!("algorithm '{n}': 256-bit curves are not accepted; use ES384")),
+        "RS256" => Err("algorithm 'RS256' is switched on only for one provider, in the role file (KOVAL_ROLE_MAP, \"sign_in_algs\"; docs/roles.md)".into()),
         other if other.starts_with("ML-DSA") => Err(format!("algorithm '{other}' is not implemented yet")),
         other => Err(format!("unsupported algorithm '{other}' (supported: ES384)")),
     }
@@ -86,6 +104,11 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
             &format!("KOVAL_AUTH_MODE={mode} już nie istnieje, usuń to ustawienie"),
         ));
     }
+    let public_url = get("KOVAL_PUBLIC_URL").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(path) = rolefile::configured(get)? {
+        let map = rolefile::load(&path, rolefile::ROOT, get("KOVAL_OIDC_ISSUER").as_deref()).map_err(|e| rolefile::both(&e))?;
+        return Ok(with_role_file(path, map, public_url, get));
+    }
     let issuer = get("KOVAL_OIDC_ISSUER")
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
@@ -104,63 +127,52 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
     let service_clients = list(&get("KOVAL_OIDC_SERVICE_CLIENTS").unwrap_or_default());
     allowed_clients.extend(service_clients.clone());
     let role_client = get("KOVAL_OIDC_ROLE_CLIENT").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "koval-api".into());
-    Ok(OidcConfig { issuer, audience, role_client, algs, service_clients, allowed_clients, cli_client_id })
+    Ok(OidcConfig { issuer, audience, role_client, algs, service_clients, allowed_clients, cli_client_id, role_file: None, public_url, warnings: Vec::new() })
 }
 
-/// What KOVAL permission a token carries (composites are expanded by Keycloak).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Roles {
-    pub read: bool,
-    pub build: bool,
-    pub admin: bool,
-}
-
-impl Roles {
-    pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Roles {
-        let mut r = Roles::default();
-        for n in names {
-            match n {
-                "koval-admin" => r.admin = true,
-                "koval-build" => r.build = true,
-                "koval-read" => r.read = true,
-                _ => {}
-            }
+/// The settings of a server with a role file: the file replaces the lists of
+/// the environment, and a setting that no longer counts is named.
+pub fn with_role_file(path: PathBuf, map: RoleMap, public_url: Option<String>, get: &dyn Fn(&str) -> Option<String>) -> OidcConfig {
+    let mut warnings: Vec<String> = map.warnings().iter().map(rolefile::both).collect();
+    for name in ["KOVAL_OIDC_AUDIENCE", "KOVAL_OIDC_ALGS", "KOVAL_OIDC_CLI_CLIENT", "KOVAL_OIDC_CLIENTS", "KOVAL_OIDC_SERVICE_CLIENTS", "KOVAL_OIDC_ROLE_CLIENT"] {
+        if get(name).is_some_and(|v| !v.trim().is_empty()) {
+            warnings.push(rolefile::both(&text!("{name} is ignored: the role file says it now", name)));
         }
-        // admin implies build implies read
-        r.build |= r.admin;
-        r.read |= r.build;
-        r
     }
-    pub fn any(&self) -> bool {
-        self.read
+    OidcConfig {
+        issuer: map.issuer().to_string(),
+        audience: String::new(),
+        role_client: String::new(),
+        algs: vec![map.algorithm()],
+        service_clients: Vec::new(),
+        allowed_clients: Vec::new(),
+        cli_client_id: String::new(),
+        role_file: Some((path, map)),
+        public_url,
+        warnings,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity {
-    pub sub: String,
-    pub preferred_username: Option<String>,
-    pub azp: String,
-    /// The roles the token carries, before any ceiling of its program.
-    pub roles: Roles,
-    /// Until when the token holds.
-    pub exp: Option<u64>,
-    /// Who this is and what this request may do (`crate::rolemap`).
-    pub decision: Decision,
 }
 
 /// A token of the provider that is good in itself, whatever it allows.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
-    pub sub: String,
+    /// Who this is, which roles they have and what this request may do.
+    pub decision: Decision,
     /// When the provider says it issued the token.
     pub iat: Option<u64>,
-    /// `NoRole` when the token is good and carries no KOVAL role.
-    pub identity: Result<Identity, OidcError>,
+    /// Until when the token holds.
+    pub exp: Option<u64>,
+    /// What to call them in lists; only for display.
+    pub shown_name: String,
+    /// The name and address as the provider sent them: typed by a stranger.
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Only a literal `true` of the provider.
+    pub email_verified: bool,
 }
 
-/// The mapping while no role file is configured. Task 4 reads the file here.
-fn built_in(cfg: &OidcConfig) -> RoleMap {
+/// The mapping while no role file is configured.
+pub(crate) fn built_in(cfg: &OidcConfig) -> RoleMap {
     let allowed: Vec<&str> = cfg.allowed_clients.iter().map(String::as_str).collect();
     let services: Vec<&str> = cfg.service_clients.iter().map(String::as_str).collect();
     RoleMap::built_in(&Today {
@@ -177,87 +189,43 @@ fn built_in(cfg: &OidcConfig) -> RoleMap {
 pub enum OidcError {
     /// Not a usable JWT, signature or claim failure. Coarse static reason.
     Invalid(&'static str),
-    /// Valid token, but it carries no KOVAL role (HTTP 403).
-    NoRole,
+}
+
+/// A time claim that is there must be a whole number; `null` is not.
+fn time(claims: &Map<String, Value>, name: &str) -> Result<Option<u64>, OidcError> {
+    claims.get(name).map(|v| v.as_u64().ok_or(OidcError::Invalid("invalid token"))).transpose()
+}
+
+fn text_of(claims: &Map<String, Value>, name: &str) -> Option<String> {
+    claims.get(name).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from)
 }
 
 #[derive(Deserialize)]
-struct ClientRoles {
-    #[serde(default)]
-    roles: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Claims {
-    sub: String,
-    // A time claim that is present must be a whole number.
-    #[serde(default, deserialize_with = "whole_number")]
-    exp: Option<u64>,
-    #[serde(default, rename = "nbf", deserialize_with = "whole_number")]
-    _nbf: Option<u64>,
-    #[serde(default, deserialize_with = "whole_number")]
-    iat: Option<u64>,
-    azp: Option<String>,
-    typ: Option<String>,
-    preferred_username: Option<String>,
-    #[serde(default)]
-    resource_access: HashMap<String, ClientRoles>,
-}
-
-/// A claim that is there must be a whole number; `null` is not.
-fn whole_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    u64::deserialize(d).map(Some)
-}
-
-#[derive(Deserialize, Debug)]
 struct JwkSet {
-    keys: Vec<Jwk>,
-}
-
-#[derive(Deserialize, Debug)]
-struct Jwk {
-    kty: String,
-    kid: Option<String>,
-    alg: Option<String>,
-    #[serde(rename = "use")]
-    use_: Option<String>,
-    crv: Option<String>,
-    x: Option<String>,
-    y: Option<String>,
-}
-
-#[derive(Clone)]
-struct CachedKey {
-    key: DecodingKey,
-    alg: Algorithm,
-}
-
-/// Builds a verification key from a JWK. Only EC P-384 is accepted; P-256 and
-/// Ed25519 (and anything else) are ignored.
-fn key_from_jwk(j: &Jwk) -> Option<(String, CachedKey)> {
-    let kid = j.kid.clone()?;
-    if j.use_.as_deref().is_some_and(|u| u != "sig") {
-        return None;
-    }
-    if j.kty != "EC" || j.crv.as_deref() != Some("P-384") {
-        return None;
-    }
-    if j.alg.as_deref().is_some_and(|a| a != "ES384") {
-        return None;
-    }
-    let key = DecodingKey::from_ec_components(j.x.as_deref()?, j.y.as_deref()?).ok()?;
-    Some((kid, CachedKey { key, alg: Algorithm::ES384 }))
+    /// One entry that cannot be read does not take the others away.
+    keys: Vec<Value>,
 }
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
-/// Where the provider's keys come from, and the ones it gave.
+/// Where the provider's keys come from, and the ones it gave. Only keys for
+/// the one algorithm of this provider are kept.
 struct KeySource {
+    /// Exactly as the mapping names it.
     issuer: String,
+    algorithm: Algorithm,
     http: reqwest::Client,
     /// The keys and when the provider gave them (never yet: `None`).
-    keys: RwLock<(HashMap<String, CachedKey>, Option<Instant>)>,
+    keys: RwLock<(HashMap<String, Key>, Option<Instant>)>,
     jwks_uri: RwLock<Option<String>>,
+    /// Serializes fetches (single flight) and remembers the last attempt.
+    last_fetch: Arc<tokio::sync::Mutex<Option<Instant>>>,
+}
+
+/// A mapping with the keys of its provider.
+struct Active {
+    map: Arc<RoleMap>,
+    source: Arc<KeySource>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -270,22 +238,39 @@ enum Have {
 
 pub struct OidcVerifier {
     cfg: OidcConfig,
-    map: std::sync::OnceLock<RoleMap>,
-    source: Arc<KeySource>,
-    /// Serializes fetches (single flight) and remembers the last attempt.
-    last_fetch: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    active: RwLock<Arc<Active>>,
     clock: Clock,
+    /// The minute of the last line about tokens without a list of roles.
+    said: std::sync::atomic::AtomicU64,
 }
 
 impl KeySource {
-    async fn fetch(&self) -> Result<HashMap<String, CachedKey>, String> {
+    fn new(map: &RoleMap) -> Arc<KeySource> {
+        // The keys belong to the issuer only when they come from the address it names (RFC 8725, 3.8).
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("http client");
+        Arc::new(KeySource {
+            issuer: map.issuer().to_string(),
+            algorithm: map.algorithm(),
+            http,
+            keys: Default::default(),
+            jwks_uri: Default::default(),
+            last_fetch: Default::default(),
+        })
+    }
+
+    async fn fetch(&self) -> Result<HashMap<String, Key>, String> {
         let known = self.jwks_uri.read().unwrap().clone();
         let uri = match known {
             Some(u) => u,
             None => {
-                let doc: serde_json::Value = self.get(&format!("{}/.well-known/openid-configuration", self.issuer)).await?;
+                // OpenID Connect Discovery 1.0, 4.1: a last slash of the issuer is taken away before.
+                let doc: Value = self.get(&format!("{}/.well-known/openid-configuration", self.issuer.trim_end_matches('/'))).await?;
                 if doc.get("issuer").and_then(|v| v.as_str()) != Some(self.issuer.as_str()) {
-                    return Err("discovery issuer does not match KOVAL_OIDC_ISSUER".into());
+                    return Err("discovery names another issuer than the settings".into());
                 }
                 let u = doc.get("jwks_uri").and_then(|v| v.as_str()).ok_or("discovery has no jwks_uri")?.to_string();
                 if !jwks_uri_is_acceptable(&self.issuer, &u) {
@@ -299,7 +284,16 @@ impl KeySource {
             // The provider may have moved it: the next attempt asks again where the keys are.
             *self.jwks_uri.write().unwrap() = None;
         })?;
-        Ok(set.keys.iter().filter_map(key_from_jwk).collect())
+        let keys: HashMap<String, Key> =
+            set.keys.into_iter().filter_map(|k| Jwk::deserialize(k).ok()).filter_map(|k| Key::from_jwk(&k, self.algorithm)).collect();
+        if keys.is_empty() {
+            let kind = match self.algorithm {
+                Algorithm::Es384 => "P-384",
+                Algorithm::Rs256 => "RSA of 2048 to 8192 bits",
+            };
+            eprintln!("oidc: {uri} lists no key for {} ({kind}, with a kid): nobody can sign in", self.algorithm.name());
+        }
+        Ok(keys)
     }
 
     /// A JSON document from exactly this address, of a bounded size.
@@ -336,24 +330,42 @@ impl OidcVerifier {
     }
 
     pub fn with_clock(cfg: OidcConfig, clock: Clock) -> Self {
-        // The keys belong to the issuer only when they come from the address it names (RFC 8725, 3.8).
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("http client");
-        let source = Arc::new(KeySource { issuer: cfg.issuer.clone(), http, keys: Default::default(), jwks_uri: Default::default() });
-        OidcVerifier { cfg, map: Default::default(), source, last_fetch: Default::default(), clock }
+        let map = cfg.role_file.as_ref().map(|f| f.1.clone()).unwrap_or_else(|| built_in(&cfg));
+        let source = KeySource::new(&map);
+        OidcVerifier { cfg, active: RwLock::new(Arc::new(Active { map: Arc::new(map), source })), clock, said: Default::default() }
     }
 
+    /// The settings of the start; the mapping may be another one since.
+    #[cfg(test)]
     pub fn config(&self) -> &OidcConfig {
         &self.cfg
     }
 
-    /// Tests only: another mapping than the built-in one, before the first sign-in.
+    fn active(&self) -> Arc<Active> {
+        self.active.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Tests only: these keys, as if the provider had just given them.
     #[cfg(test)]
-    pub(crate) fn set_map(&self, map: RoleMap) {
-        assert!(self.map.set(map).is_ok(), "the mapping is in use already");
+    pub(crate) fn give_keys(&self, keys: &[Value]) {
+        let source = self.active().source.clone();
+        let taken = keys.iter().filter_map(|k| Key::from_jwk(&Jwk::deserialize(k).unwrap(), source.algorithm)).collect();
+        *source.keys.write().unwrap() = (taken, Some((self.clock)()));
+    }
+
+    /// The mapping in force now.
+    pub fn map(&self) -> Arc<RoleMap> {
+        self.active().map.clone()
+    }
+
+    /// Puts another mapping in force. With the same issuer and algorithm the
+    /// keys stay; else nothing of the old provider does, and a question to it
+    /// that is still under way ends in a place that nobody reads any more.
+    pub fn set_map(&self, map: RoleMap) {
+        let mut active = self.active.write().unwrap_or_else(|e| e.into_inner());
+        let same = active.source.issuer == map.issuer() && active.source.algorithm == map.algorithm();
+        let source = if same { active.source.clone() } else { KeySource::new(&map) };
+        *active = Arc::new(Active { map: Arc::new(map), source });
     }
 
     /// Makes sure the key for `token`'s `kid` is cached, asking the provider
@@ -363,23 +375,24 @@ impl OidcVerifier {
     /// Keycloak. Tokens with a disallowed algorithm or without `kid` never
     /// trigger a fetch.
     pub async fn prepare(&self, token: &str) {
-        let Ok(h) = decode_header(token) else { return };
-        if !self.cfg.algs.contains(&h.alg) {
+        let Some(h) = jwt::header(token) else { return };
+        let source = self.active().source.clone();
+        if h.alg != source.algorithm.name() {
             return;
         }
         let Some(kid) = h.kid else { return };
-        let mut last = match self.have(&kid) {
+        let mut last = match self.have(&source, &kid) {
             Have::Fresh => return,
             // One request asks; the others go on with the key they have, so a
             // provider that hangs does not hold up everybody.
-            Have::Old => match self.last_fetch.clone().try_lock_owned() {
+            Have::Old => match source.last_fetch.clone().try_lock_owned() {
                 Ok(l) => l,
                 Err(_) => return,
             },
-            Have::No => self.last_fetch.clone().lock_owned().await,
+            Have::No => source.last_fetch.clone().lock_owned().await,
         };
         // Another request may have fetched while this one waited for the lock.
-        if self.have(&kid) == Have::Fresh {
+        if self.have(&source, &kid) == Have::Fresh {
             return;
         }
         let now = (self.clock)();
@@ -389,7 +402,6 @@ impl OidcVerifier {
         *last = Some(now);
         // A task of its own: a client that hangs up does not stop the fetch it
         // caused, or somebody could keep new keys away from the server.
-        let source = self.source.clone();
         let fetch = tokio::spawn(async move {
             match source.fetch().await {
                 Ok(map) => *source.keys.write().unwrap() = (map, Some(now)),
@@ -403,88 +415,69 @@ impl OidcVerifier {
     }
 
     /// The key of this `kid`, unless the provider gave it too long ago.
-    fn key(&self, kid: &str) -> Option<(CachedKey, Duration)> {
-        let keys = self.source.keys.read().unwrap();
+    fn key(&self, source: &KeySource, kid: &str) -> Option<(Key, Duration)> {
+        let keys = source.keys.read().unwrap();
         let age = (self.clock)().saturating_duration_since(keys.1?);
         keys.0.get(kid).filter(|_| age < JWKS_KEEP).map(|k| (k.clone(), age))
     }
 
-    fn have(&self, kid: &str) -> Have {
-        match self.key(kid) {
+    fn have(&self, source: &KeySource, kid: &str) -> Have {
+        match self.key(source, kid) {
             Some((_, age)) if age < JWKS_FRESH => Have::Fresh,
             Some(_) => Have::Old,
             None => Have::No,
         }
     }
 
-    /// Tests only: who a token lets in.
-    #[cfg(test)]
-    pub fn verify(&self, token: &str) -> Result<Identity, OidcError> {
-        self.read(token)?.identity
+    /// At most one line a minute, whoever sends such tokens.
+    fn say_roles_missing(&self, now: u64) {
+        let minute = now / 60;
+        if self.said.swap(minute, std::sync::atomic::Ordering::Relaxed) != minute {
+            eprintln!("oidc: a good token had no list of roles where \"roles_at\" of the role file says");
+        }
     }
 
-    /// Validates `token` against the cached keys. Pure and synchronous.
+    /// Validates `token` against the cached keys and the mapping in force.
+    /// Pure and synchronous.
     pub fn read(&self, token: &str) -> Result<Verified, OidcError> {
-        let header = decode_header(token).map_err(|_| OidcError::Invalid("malformed token"))?;
-        // Allow-list first: this is the check that keeps `none`/HS* out even if
-        // the library or a future key type would accept them.
-        if !self.cfg.algs.contains(&header.alg) {
-            return Err(OidcError::Invalid("algorithm not allowed"));
+        let active = self.active();
+        let (map, source) = (&active.map, &active.source);
+        let no = |why| Err(OidcError::Invalid(why));
+        let Some(header) = jwt::header(token) else { return no("malformed token") };
+        // The mapping says what this provider signs with; `none` and HS* have no name there.
+        if header.alg != source.algorithm.name() {
+            return no("algorithm not allowed");
         }
-        let kid = header.kid.ok_or(OidcError::Invalid("missing kid"))?;
-        let (ck, _) = self.key(&kid).ok_or(OidcError::Invalid("unknown key"))?;
-        // Key family must match the header algorithm (no key confusion).
-        if ck.alg != header.alg {
-            return Err(OidcError::Invalid("algorithm does not match key"));
+        let Some(kid) = header.kid else { return no("missing kid") };
+        let Some((key, _)) = self.key(source, &kid) else { return no("unknown key") };
+        let claims = jwt::claims(token, &key).map_err(OidcError::Invalid)?;
+
+        let now = u64::try_from(crate::clock::unix_now()).unwrap_or(0);
+        let (exp, nbf, iat) = (time(&claims, "exp")?, time(&claims, "nbf")?, time(&claims, "iat")?);
+        let Some(exp) = exp else { return no("invalid token") };
+        if exp.saturating_add(CLOCK_SKEW_S) <= now {
+            return no("expired");
         }
-        let mut v = Validation::new(header.alg);
-        v.algorithms = vec![header.alg];
-        v.leeway = CLOCK_SKEW_S;
-        v.validate_exp = true;
-        v.validate_nbf = true;
-        v.set_issuer(&[self.cfg.issuer.as_str()]);
-        v.set_audience(&[self.cfg.audience.as_str()]);
-        v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        // The claims as they stand, so that the mapping can walk them.
-        let data = decode::<serde_json::Value>(token, &ck.key, &v).map_err(|e| {
-            use jsonwebtoken::errors::ErrorKind::*;
-            OidcError::Invalid(match e.kind() {
-                ExpiredSignature => "expired",
-                ImmatureSignature => "not yet valid",
-                InvalidIssuer => "wrong issuer",
-                InvalidAudience => "wrong audience",
-                InvalidSignature => "bad signature",
-                _ => "invalid token",
-            })
-        })?;
-        let claims = data.claims;
-        let c = Claims::deserialize(&claims).map_err(|_| OidcError::Invalid("invalid token"))?;
-        if let Some(t) = &c.typ {
-            if !t.eq_ignore_ascii_case("Bearer") {
-                return Err(OidcError::Invalid("not an access token"));
-            }
+        if nbf.is_some_and(|t| t > now.saturating_add(CLOCK_SKEW_S)) {
+            return no("not yet valid");
         }
-        let azp = c.azp.ok_or(OidcError::Invalid("missing azp"))?;
-        if !self.cfg.allowed_clients.iter().any(|a| a == &azp) {
-            return Err(OidcError::Invalid("client not allowed"));
-        }
-        let roles = c
-            .resource_access
-            .get(&self.cfg.role_client)
-            .map(|r| Roles::from_names(r.roles.iter().map(|s| s.as_str())))
-            .unwrap_or_default();
-        if !roles.any() {
-            return Ok(Verified { sub: c.sub, iat: c.iat, identity: Err(OidcError::NoRole) });
-        }
-        // Built at the first sign-in: tests change the lists of the clients
-        // before that, never after.
-        let map = self.map.get_or_init(|| built_in(&self.cfg));
-        let decision = map.decide(&claims, header.typ.as_deref(), None, &Default::default()).map_err(|refused| {
+        // Issuer, audience, program and person: the mapping.
+        let claims = Value::Object(claims);
+        let decision = map.decide(&claims, header.typ.as_deref(), self.cfg.public_url.as_deref(), &Default::default()).map_err(|refused| {
             eprintln!("oidc: token refused: {refused}");
-            OidcError::Invalid("invalid token")
+            OidcError::Invalid(refused.reason())
         })?;
-        let identity = Identity { sub: c.sub.clone(), preferred_username: c.preferred_username, azp, roles, exp: c.exp, decision };
-        Ok(Verified { sub: c.sub, iat: c.iat, identity: Ok(identity) })
+        if self.cfg.role_file.is_some() && decision.roles_missing() && map.reads_roles() {
+            self.say_roles_missing(now);
+        }
+        let claims = claims.as_object().expect("made above");
+        let email = text_of(claims, "email");
+        let email_verified = claims.get("email_verified") == Some(&Value::Bool(true));
+        let name = text_of(claims, "name").or_else(|| text_of(claims, "preferred_username"));
+        let shown_name = text_of(claims, "preferred_username")
+            .or_else(|| email.clone().filter(|_| email_verified))
+            .unwrap_or_else(|| decision.subject().to_string());
+        Ok(Verified { decision, iat, exp: Some(exp), shown_name, name, email, email_verified })
     }
 }
 
@@ -497,10 +490,6 @@ pub fn looks_like_jwt(s: &str) -> bool {
 mod jwk_tests {
     use super::*;
 
-    fn jwk(v: serde_json::Value) -> Option<(String, CachedKey)> {
-        key_from_jwk(&serde_json::from_value(v).unwrap())
-    }
-
     #[test]
     fn the_keys_address_is_https_unless_the_whole_provider_is_local() {
         let (far, local) = ("https://idp.example/realms/koval", "http://127.0.0.1:8180/realms/koval");
@@ -510,17 +499,5 @@ mod jwk_tests {
         for (issuer, uri) in [(far, "http://idp.example/certs"), (far, "http://127.0.0.1/certs"), (local, "http://idp.example/certs"), (far, "file:///etc/keys"), (far, "https://a@idp.example/certs"), (far, "/certs"), (far, "")] {
             assert!(!jwks_uri_is_acceptable(issuer, uri), "{uri}");
         }
-    }
-
-    #[test]
-    fn only_p384_keys_are_accepted() {
-        // Public-point values are not validated here beyond decoding; use real-looking base64url.
-        let xy = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v";
-        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-256","kid":"a","x":xy,"y":xy})).is_none());
-        assert!(jwk(serde_json::json!({"kty":"OKP","crv":"Ed25519","kid":"b","x":xy})).is_none());
-        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"c","alg":"ES256","x":xy,"y":xy})).is_none());
-        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"d","use":"enc","x":xy,"y":xy})).is_none());
-        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","x":xy,"y":xy})).is_none(), "kid is required");
-        assert!(jwk(serde_json::json!({"kty":"EC","crv":"P-384","kid":"e","alg":"ES384","x":xy,"y":xy})).is_some());
     }
 }

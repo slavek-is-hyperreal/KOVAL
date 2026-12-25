@@ -1,5 +1,6 @@
 //! The role file: which person or service a verified token names, and what it
-//! may do at KOVAL. The pure part: no files, no network, no database.
+//! may do at KOVAL. The pure part: no files, no network, no database (reading
+//! the file and putting it in force: `rolefile`; the token's signature: `jwt`).
 //!
 //! - [`actions`]: the one table of core actions, scopes, bundles, `dangerous`;
 //! - [`read`] and [`Unchecked::check`]: a strict reader; what is checked is
@@ -17,8 +18,9 @@ mod json;
 #[cfg(test)]
 mod tests;
 
-pub use actions::{action, Action, Bundle, Scope, ACTIONS};
-pub use decide::{By, Decision, Kind, Refused, Right, Source};
-pub use diff::{compare, Change, Comparison, Entry, What};
-pub use file::{read, Algorithm, Checks, PluginActions, RoleMap, Today, TokenKind, Unchecked, MAX_FILE};
-pub use json::Refusal;
+pub use actions::{action, Bundle, Scope, ACTIONS};
+pub use decide::{Decision, Kind};
+pub use diff::compare;
+pub use file::{read, Algorithm, Checks, PluginActions, RoleMap, Today, TokenKind, MAX_FILE};
+#[cfg(test)]
+use {decide::{By, Refused}, diff::What, json::Refusal};

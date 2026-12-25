@@ -2,9 +2,9 @@ use crate::clock::Timestamp;
 use rusqlite::Connection;
 use schema::Token;
 use crate::db;
-use crate::oidc::{self, OidcError, OidcVerifier};
+use crate::oidc::{self, OidcError, OidcVerifier, Verified};
 use crate::rights::{Kind, Rights};
-use crate::rolemap::{self, Bundle};
+use crate::rolemap::{self, Bundle, Scope};
 use crate::signin::SignIn;
 use std::sync::Arc;
 
@@ -246,43 +246,96 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         rate_limit_check(conn, token.id, now, limit, poll)?;
         return Ok(SignedIn { token, kind: Kind::BreakGlass, rights, until: None });
     }
-    let refuse = |e| match e {
-        OidcError::Invalid(r) => AuthError::Oidc(r),
-        OidcError::NoRole => AuthError::Forbidden("token carries no KOVAL role"),
-    };
-    let known = settings.oidc.read(raw_token).map_err(refuse)?;
-    let id = match known.identity {
-        Ok(id) => id,
-        Err(e) => {
-            // A person KOVAL knows has lost every role; nobody gets a row for this.
-            if let Some(row) = db::principal_row(conn, &settings.oidc.config().issuer, &known.sub)? {
-                crate::passes::note_build_role(conn, row, false, known.iat, crate::clock::unix_now())?;
-            }
-            return Err(refuse(e));
+    let known = verified(settings, raw_token)?;
+    let decision = &known.decision;
+    if !decision.has_any() {
+        // Nobody gets a row for this. A person KOVAL knows may have lost every role.
+        if let Some(row) = db::principal_row(conn, decision.issuer(), decision.subject())? {
+            note_roles(conn, row, &known)?;
         }
-    };
-    let decision = &id.decision;
+        return Err(AuthError::Forbidden(if decision.koval_roles().is_empty() {
+            "token carries no KOVAL role"
+        } else {
+            "none of your roles may do anything through this program"
+        }));
+    }
     let (kind, written) = match decision.kind() {
         rolemap::Kind::Person => (Kind::Person, db::KIND_PERSON),
         rolemap::Kind::Service => (Kind::Service, db::KIND_SERVICE),
     };
-    let name = format!("oidc:{}", id.preferred_username.as_deref().unwrap_or(&id.sub));
+    let name = format!("oidc:{}", known.shown_name);
     let token = db::upsert_principal(conn, decision.issuer(), decision.subject(), written, &name, &crate::clock::stored(now))?;
-    // What a person loses with the role ends at once. Looked at before the
-    // ceiling of the program: a program that may only read takes nothing away.
-    crate::passes::note_build_role(conn, token.id, id.roles.build, known.iat, crate::clock::unix_now())?;
+    note_roles(conn, token.id, &known)?;
+    // Whoever has a role does not wait for one any more.
+    if crate::access_request::waiting_since(conn, decision.issuer(), decision.subject())?.is_some() {
+        crate::access_request::settled(conn, decision.issuer(), decision.subject(), crate::clock::unix_now())?;
+    }
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
     rate_limit_check(conn, token.id, now, limit, poll)?;
-    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision), until: id.exp })
+    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision), until: known.exp })
+}
+
+fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
+    settings.oidc.read(raw_token).map_err(|OidcError::Invalid(why)| AuthError::Oidc(why))
+}
+
+/// What a person loses with a role ends at once. Looked at before the ceiling
+/// of the program: a program that may only read takes nothing away.
+fn note_roles(conn: &Connection, row: i64, known: &Verified) -> Result<(), rusqlite::Error> {
+    let (d, now) = (&known.decision, crate::clock::unix_now());
+    let build = d.roles_give("pair.create", Scope::Own) && d.roles_give("job.create", Scope::Own);
+    crate::passes::note_build_role(conn, row, build, known.iat, now)?;
+    crate::access_request::note_invite_role(conn, row, d.roles_give("invite.write", Scope::All), known.iat, now)
+}
+
+/// Ends the open codes, passes and invitations of everybody of the identity
+/// provider but the people of `issuer` (`None`: of everybody): they cannot sign
+/// in as themselves any more, so no sign-in will show that a role is gone.
+pub fn end_grants_of_others(conn: &Connection, issuer: Option<&str>) -> Result<(), rusqlite::Error> {
+    let now = crate::clock::unix_now();
+    let rows: Vec<i64> = conn
+        .prepare("SELECT id FROM tokens WHERE subject IS NOT NULL AND (?1 IS NULL OR IFNULL(issuer, '') <> ?1)")?
+        .query_map([issuer], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for row in rows {
+        crate::passes::note_build_role(conn, row, false, None, now)?;
+        crate::access_request::note_invite_role(conn, row, false, None, now)?;
+    }
+    Ok(())
+}
+
+/// A person the provider vouches for, also without any role here: for the one
+/// route outside the gate (`routes::access`). No service, no pass, no
+/// break-glass, nobody whose account an administrator blocked.
+pub fn vouched_person(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Verified, AuthError> {
+    const PEOPLE: AuthError = AuthError::Forbidden("only a person signed in with their own account can do this");
+    if raw_token.starts_with(crate::passes::PASS_PREFIX) {
+        return Err(PEOPLE);
+    }
+    if !oidc::looks_like_jwt(raw_token) {
+        authenticate_break_glass(conn, raw_token, now)?;
+        return Err(PEOPLE);
+    }
+    let known = verified(settings, raw_token)?;
+    if known.decision.kind() != rolemap::Kind::Person {
+        return Err(PEOPLE);
+    }
+    if let Some(row) = db::principal_row(conn, known.decision.issuer(), known.decision.subject())? {
+        note_roles(conn, row, &known)?;
+        if !db::principal_is_active(conn, row, now)? {
+            return Err(AuthError::InactiveToken);
+        }
+    }
+    Ok(known)
 }
 
 /// Tests only: [`authenticate`] and one bundle's check.
 #[cfg(test)]
 pub fn authenticate_request(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, need: Need) -> Result<Token, AuthError> {
     let who = authenticate(settings, conn, raw_token, now, limit, need == Need::Poll)?;
-    if need == Need::Build && !who.rights.allows("job.create", rolemap::Scope::Own) {
+    if need == Need::Build && !who.rights.allows("job.create", Scope::Own) {
         return Err(AuthError::Forbidden("role koval-build is required"));
     }
     Ok(who.token)

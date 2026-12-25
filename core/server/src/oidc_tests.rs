@@ -5,6 +5,7 @@
 use crate::auth::{self, AuthError, AuthSettings, Need};
 use crate::db;
 use crate::oidc::*;
+use crate::rolemap::Bundle;
 use axum::{extract::State, routing::get, Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
@@ -36,7 +37,52 @@ impl TestKey {
             public: kp.public_key().as_ref().to_vec(),
         }
     }
-    fn jwk(&self) -> Value {
+    /// An RSA key of `bits` bits, made by `openssl` (`ring` makes none): one per test program and length.
+    pub(crate) fn rsa(kid: &str, bits: u32) -> TestKey {
+        static MADE: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(Vec::new());
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if !made.iter().any(|m| m.0 == bits) {
+            let script = format!("openssl genrsa {bits} 2>/dev/null | openssl rsa -traditional -outform DER 2>/dev/null");
+            let out = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
+            assert!(out.stdout.len() > 1000, "openssl 3 is needed: {}", String::from_utf8_lossy(&out.stderr));
+            made.push((bits, out.stdout));
+        }
+        let der = made.iter().find(|m| m.0 == bits).unwrap().1.clone();
+        TestKey { kid: kid.into(), alg: Algorithm::RS256, pkcs8: der, public: Vec::new() }
+    }
+    /// The two numbers of the public key, as `openssl` reads them.
+    fn rsa_numbers(&self) -> (Vec<u8>, Vec<u8>) {
+        let hex = self.openssl(&["rsa", "-inform", "DER", "-in", "KEY", "-noout", "-modulus"], b"");
+        let hex = String::from_utf8(hex).unwrap();
+        let hex = hex.trim().strip_prefix("Modulus=").unwrap().to_string();
+        let n = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        (n, vec![1, 0, 1])
+    }
+    /// `openssl` with this key in the place of KEY.
+    fn openssl(&self, args: &[&str], input: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let file = std::env::temp_dir().join(format!("koval_test_key_{}", uuid::Uuid::new_v4()));
+        crate::write_secret_file(&file, "").unwrap();
+        std::fs::write(&file, &self.pkcs8).unwrap();
+        let args: Vec<&str> = args.iter().map(|a| if *a == "KEY" { file.to_str().unwrap() } else { a }).collect();
+        let mut child = std::process::Command::new("openssl").args(&args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(out.status.success(), "openssl {args:?}");
+        out.stdout
+    }
+    /// Signed with RS256 by `openssl` itself, which also takes keys that are too short.
+    pub(crate) fn mint_with_openssl(&self, claims: &Value) -> String {
+        let signed = format!("{}.{}", B64.encode(json!({"alg": "RS256", "kid": self.kid}).to_string()), B64.encode(claims.to_string()));
+        let signature = self.openssl(&["dgst", "-sha256", "-sign", "KEY", "-keyform", "DER"], signed.as_bytes());
+        format!("{signed}.{}", B64.encode(signature))
+    }
+    pub(crate) fn jwk(&self) -> Value {
+        if self.alg == Algorithm::RS256 {
+            let (n, e) = self.rsa_numbers();
+            return json!({"kty": "RSA", "use": "sig", "kid": self.kid, "alg": "RS256", "n": B64.encode(n), "e": B64.encode(e)});
+        }
         let n = (self.public.len() - 1) / 2;
         json!({
             "kty": "EC", "use": "sig", "kid": self.kid,
@@ -48,7 +94,8 @@ impl TestKey {
     pub(crate) fn mint(&self, claims: &Value) -> String {
         let mut h = Header::new(self.alg);
         h.kid = Some(self.kid.clone());
-        jsonwebtoken::encode(&h, claims, &EncodingKey::from_ec_der(&self.pkcs8)).unwrap()
+        let key = if self.alg == Algorithm::RS256 { EncodingKey::from_rsa_der(&self.pkcs8) } else { EncodingKey::from_ec_der(&self.pkcs8) };
+        jsonwebtoken::encode(&h, claims, &key).unwrap()
     }
 }
 
@@ -67,7 +114,7 @@ struct IdpState {
 
 pub(crate) struct Idp {
     st: IdpState,
-    issuer: String,
+    pub(crate) issuer: String,
 }
 
 async fn discovery(State(s): State<IdpState>) -> Json<Value> {
@@ -107,10 +154,18 @@ impl Idp {
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
         Idp { st, issuer }
     }
-    fn set_keys(&self, keys: &[&TestKey]) {
+    pub(crate) fn set_keys(&self, keys: &[&TestKey]) {
         *self.st.keys.lock().unwrap() = keys.iter().map(|k| k.jwk()).collect();
     }
-    fn jwks_hits(&self) -> usize {
+    /// How long the key set takes.
+    pub(crate) fn slow(&self, ms: usize) {
+        self.st.slow.store(ms, Ordering::SeqCst);
+    }
+    /// The issuer that the discovery document names.
+    pub(crate) fn calls_itself(&self, issuer: &str) {
+        *self.st.discovery_issuer.lock().unwrap() = Some(issuer.into());
+    }
+    pub(crate) fn jwks_hits(&self) -> usize {
         self.st.jwks_hits.load(Ordering::SeqCst)
     }
     pub(crate) fn cfg(&self) -> OidcConfig {
@@ -134,15 +189,20 @@ impl Idp {
 }
 
 /// Test clock the tests can advance.
-fn test_clock() -> (Arc<Mutex<Instant>>, Arc<dyn Fn() -> Instant + Send + Sync>) {
+pub(crate) fn test_clock() -> (Arc<Mutex<Instant>>, Arc<dyn Fn() -> Instant + Send + Sync>) {
     let t = Arc::new(Mutex::new(Instant::now()));
     let t2 = t.clone();
     (t, Arc::new(move || *t2.lock().unwrap()))
 }
 
-async fn check(v: &OidcVerifier, token: &str) -> Result<Identity, OidcError> {
+pub(crate) async fn check(v: &OidcVerifier, token: &str) -> Result<Verified, OidcError> {
     v.prepare(token).await;
-    v.verify(token)
+    v.read(token)
+}
+
+/// The token is good and nobody gave its owner a role.
+fn no_role(r: Result<Verified, OidcError>) -> bool {
+    r.is_ok_and(|v| !v.decision.has_any() && v.decision.koval_roles().is_empty())
 }
 
 pub(crate) fn with(c: &Value, k: &str, val: Value) -> Value {
@@ -157,13 +217,14 @@ async fn good_token_and_role_mapping() {
     let idp = Idp::start(&[&k]).await;
     let v = OidcVerifier::new(idp.cfg());
     let id = check(&v, &k.mint(&idp.claims(&["koval-build"]))).await.unwrap();
-    assert_eq!(id.sub, "user-1");
-    assert_eq!(id.preferred_username.as_deref(), Some("alice"));
-    assert_eq!(id.roles, Roles { read: true, build: true, admin: false });
+    assert_eq!(id.decision.subject(), "user-1");
+    assert_eq!(id.shown_name, "alice");
+    let holds = |v: &Verified| Bundle::ALL.map(|b| v.decision.holds_bundle(b));
+    assert_eq!(holds(&id), [true, true, false]);
     let id = check(&v, &k.mint(&idp.claims(&["koval-admin"]))).await.unwrap();
-    assert_eq!(id.roles, Roles { read: true, build: true, admin: true });
+    assert_eq!(holds(&id), [true, true, true]);
     let id = check(&v, &k.mint(&idp.claims(&["koval-read", "offline_access"]))).await.unwrap();
-    assert_eq!(id.roles, Roles { read: true, build: false, admin: false });
+    assert_eq!(holds(&id), [true, false, false]);
     // a service-account client from configuration is accepted
     let c = with(&idp.claims(&["koval-build"]), "azp", json!("ci-bot"));
     assert!(check(&v, &k.mint(&c)).await.is_ok());
@@ -346,14 +407,14 @@ async fn missing_role_typ_and_azp() {
     let idp = Idp::start(&[&k]).await;
     let v = OidcVerifier::new(idp.cfg());
     let base = idp.claims(&[]);
-    assert_eq!(check(&v, &k.mint(&base)).await, Err(OidcError::NoRole));
+    assert!(no_role(check(&v, &k.mint(&base)).await));
     // roles on a different client are not KOVAL roles
     let other = with(&base, "resource_access", json!({ "account": { "roles": ["koval-admin"] } }));
-    assert_eq!(check(&v, &k.mint(&other)).await, Err(OidcError::NoRole));
+    assert!(no_role(check(&v, &k.mint(&other)).await));
     // no resource_access at all
     let mut bare = base.clone();
     bare.as_object_mut().unwrap().remove("resource_access");
-    assert_eq!(check(&v, &k.mint(&bare)).await, Err(OidcError::NoRole));
+    assert!(no_role(check(&v, &k.mint(&bare)).await));
     let ok = idp.claims(&["koval-read"]);
     assert_eq!(check(&v, &k.mint(&with(&ok, "typ", json!("ID")))).await, Err(OidcError::Invalid("not an access token")));
     assert_eq!(check(&v, &k.mint(&with(&ok, "azp", json!("some-other-client")))).await, Err(OidcError::Invalid("client not allowed")));
@@ -406,13 +467,16 @@ fn config_parsing() {
     let c = config_from_lookup(&get(&[("KOVAL_AUTH_MODE", ""), ("KOVAL_OIDC_ISSUER", "http://127.0.0.1:8180/realms/koval/")])).unwrap();
     assert_eq!(c.issuer, "http://127.0.0.1:8180/realms/koval");
     assert_eq!(c.audience, "koval-api");
-    assert_eq!(c.algs, vec![Algorithm::ES384]);
+    assert_eq!(c.algs, vec![crate::rolemap::Algorithm::Es384]);
     assert_eq!(c.allowed_clients, vec!["koval-cli".to_string(), "koval-panel".to_string()]);
     // a provider whose CLI client has another name
     let c = config_from_lookup(&get(&[("KOVAL_OIDC_ISSUER", "https://x"), ("KOVAL_OIDC_CLI_CLIENT", "my-cli")])).unwrap();
     assert_eq!((c.cli_client_id.as_str(), c.allowed_clients.clone()), ("my-cli", vec!["my-cli".to_string(), "koval-panel".to_string()]));
     // HS* in the allow-list is a startup error
     assert!(config_from_lookup(&get(&[("KOVAL_OIDC_ISSUER", "https://x"), ("KOVAL_OIDC_ALGS", "ES384,HS256")])).is_err());
+    // RS256 is switched on in the role file, for one provider
+    let e = config_from_lookup(&get(&[("KOVAL_OIDC_ISSUER", "https://x"), ("KOVAL_OIDC_ALGS", "RS256")])).unwrap_err();
+    assert!(e.contains("KOVAL_ROLE_MAP"), "{e}");
 }
 
 // ---- request-level behaviour: identity, ownership, modes, HTTP codes ----
@@ -619,7 +683,7 @@ async fn http_routes_return_401_403_and_whoami_sub() {
 
 // ---- /auth/config, include_oidc listing, restore ----
 
-fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
+pub(crate) fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
     let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
     let (queue, _rx) = crate::queue::JobQueue::new(5);
     let state = crate::routes::AppState {
@@ -880,9 +944,12 @@ async fn a_token_is_read_strictly() {
     let good = k.mint_raw(plain, &claims);
     assert!(check(&v, &good).await.is_ok());
     // Marks that Microsoft and others put there change nothing, a key brought along is not looked at.
-    for more in [r#""x5t":"abc""#, r#""jku":"https://evil.example/keys""#, r#""jwk":{"kty":"EC"}"#, r#""x5u":"https://evil.example/c""#] {
-        let token = k.mint_raw(&format!(r#"{{"alg":"ES384","kid":"k1",{more}}}"#), &claims);
-        assert!(check(&v, &token).await.is_ok(), "{more}");
+    let stranger = TestKey::new("k1", true);
+    let own = format!(r#""jwk":{}"#, stranger.jwk());
+    for more in [r#""x5t":"abc""#, r#""jku":"https://evil.example/keys""#, r#""x5u":"https://evil.example/c""#, own.as_str()] {
+        let header = format!(r#"{{"alg":"ES384","kid":"k1",{more}}}"#);
+        assert!(check(&v, &k.mint_raw(&header, &claims)).await.is_ok(), "{more}");
+        assert!(check(&v, &stranger.mint_raw(&header, &claims)).await.is_err(), "{more}");
     }
     let parts: Vec<&str> = good.split('.').collect();
     let mut bad = vec![
