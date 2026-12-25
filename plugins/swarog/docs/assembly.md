@@ -1,0 +1,122 @@
+# Assembly files
+
+The compiler pass sees LLVM IR, so `.s` and `.S` files are out of its reach. `swarog-as` is
+SWARog for them: an assembler with the command line of GNU `as` that replaces single x86
+instructions the target CPU lacks. Every other instruction, every label and every byte of data
+stays. The host's scan of the finished binary decides as before; nothing here relaxes it.
+
+| Group | Instructions | State |
+|---|---|---|
+| BMI1 | `andn bextr blsi blsmsk blsr tzcnt` | replaced |
+| BMI2 | `bzhi mulx pdep pext rorx sarx shlx shrx` | replaced |
+| LZCNT, POPCNT, MOVBE | `lzcnt popcnt movbe` | replaced |
+| ADX | `adcx adox` | replaced |
+| SSE3 to AVX-512, AES, SHA and others with vector registers | | stay, listed in the report with what they need |
+| the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | not reached |
+
+## Which files it reads
+
+C and C++ builds with SWARog (`[swarog]` in `koval.toml`). The build image has
+`/usr/lib/koval/swarog/as/as`, which is first on `PATH`, and a wrapper around clang
+(`bin/swarog-cc`). So these all arrive at `swarog-as`: `.s` and `.S` through the compiler, CMake's
+language `ASM`, `gcc` called by name, and `as` in a rule of a Makefile; for 64-bit and 32-bit
+targets. Not reached: an assembler called by its full path, `nasm` and `yasm` (`.asm` files), and
+the assembly of Rust projects.
+
+With clang, a file goes through `swarog-as` first. If nothing was replaced, clang assembles the
+file itself, so the object is what it was before.
+
+## How it works
+
+`swarog-as` is LLVM's own assembler with another end (`asm/Rewrite.h`, an `MCELFStreamer`). LLVM's
+parser reads both syntaxes and expands macros, `.rept` and conditions; each finished instruction
+then comes to the streamer, which writes it, or the sequence that replaces it. Labels, the size of
+jumps, alignment, relocations and unwind information are computed afterwards, by LLVM, for the
+longer code.
+
+The file is read twice. The first pass replaces nothing: it finds the places and everything in
+the file that depends on the length of the code. The second pass writes. The work is done in a
+child process with a limit on time (120 seconds) and memory (4 GiB). If there is nothing to
+replace, or the file or an option is not understood, or the child ends badly, the ordinary
+assembler runs with the original arguments, and the report says why.
+
+A replacement (`asm/Sequences.inc`) has this frame:
+
+```text
+lea   -(128 + slots)(%rsp), %rsp     over the red zone (32-bit code has none)
+mov   scratch registers, slots
+pushf
+...   read the operands, compute, put the new flags into the saved ones, write the result
+popf
+mov   slots, scratch registers
+lea   (128 + slots)(%rsp), %rsp
+```
+
+What it promises:
+
+- Only the destination changes, and those flags the SDM defines for the instruction. Flags it
+  calls undefined keep their old value.
+- A memory operand is read or written once, with the size and the segment it had, before any
+  register it uses changes. Relative to the stack pointer it is corrected.
+- The 128 bytes below the stack pointer survive (System V ABI for x86-64, section 3.2.2, "The
+  Stack Frame"). What is below them is overwritten, as a signal handler may do at any time. Code
+  that switches to a stack with no room below it cannot be told apart and would break.
+- Where the function has `.cfi` directives, a debugger or an exception finds the caller after
+  every step.
+- It is slow: 10 to 40 instructions for one, and `pdep` and `pext` a loop of 32 or 64 turns.
+
+## What is refused
+
+One place stays, with file and line in the report, when the instruction writes the stack pointer;
+raw bytes before it may be its prefix; the unwind information is written as raw bytes
+(`.cfi_escape`); the section is writable, or holds no code; the code is for another processor mode
+than the file; the displacement is near 2 GiB; or the instruction is itself written as raw bytes.
+
+The whole file stays when its text depends on the length of its code:
+
+- a number added to a label in code (`jmp a+3`, `. - 5`), or a distance from `rip`;
+- a jump to an address written as a number, or written as raw bytes (`.byte 0xeb, 7`);
+- raw bytes the program runs that are no instructions;
+- a jump through a register in a file that also takes the address of code: the distance between
+  the entries may be counted by hand;
+- after the replacement: a short jump that cannot reach (`jrcxz`, `loop`), `.org`, or a condition
+  on the size of code.
+
+A table of data between functions is not taken for code. An indirect jump in one file to an
+address computed in another is not seen.
+
+## Constant time
+
+Every rule says `constant_time`, and it means: no branch and no address depends on the data. The
+only jumps are those of the counted loops of `pdep` and `pext`. It is a weaker claim than the
+constant-time checker's of the pass ([guarantees.md](guarantees.md#crypto)): the sequences use
+`cmov`, shifts by `cl`, `mul`, `bsf` and `bsr`, whose time is taken not to depend on the data. On
+some old processors it does. No timing was measured. `test/asm/check_code.py` checks the machine
+code of every form.
+
+## Report
+
+One JSON file per assembly file, in the pass's format with the member `assembly`. The server puts
+the places into `build_metadata.swarog.guest_report.assembly` (see [api.md](../../../docs/api.md)), into
+`koval-swarog.json` beside the program, and into the signed provenance statement. A place is
+`replaced` with the rule and the test that compares it with the real instruction, or `refused`
+with a reason. When a build fails, the error names the places that stayed.
+
+The scan accepts `tzcnt` on a CPU without BMI1, because compilers write it as `rep bsf` on purpose
+([guarantees.md](guarantees.md#scalar-instructions)). In an assembly file it is known to be written by
+hand: it is replaced, and one that could not be is a warning.
+
+## Tests
+
+`GROUPS_RUN=asm test/run-tests.sh`:
+
+- Every rule in every size and operand form (44687 forms in 64-bit code, 12715 in 32-bit), 8 inputs each,
+  beside the real instruction: all registers, the flags, the memory, the red zone. The real one runs under
+  Intel SDE, and on the processor itself when it has all of them. `test/asm/checksum.txt` holds the
+  results, so that a machine without either still checks the replacements.
+- Intel SDE 10.17 keeps the upper half of the destination of `adcx` and `adox` with 32-bit operands. The
+  SDM clears it (volume 1, 3.4.1.1), and so does the replacement. The test accepts exactly this difference
+  under SDE and counts it. It has not yet been compared on a real processor with ADX.
+- `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
+- `unwind.c`: one instruction at a time, a signal handler looks for the caller.
+- Mutations 220 to 259.

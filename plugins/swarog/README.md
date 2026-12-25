@@ -128,7 +128,7 @@ Limitations:
 - x86 only. The AVX-512 ladder is partial: most of it is lowered since stage 5B, but FP16 arithmetic and AVX512ER are refused; so are AMX and most of AVX10.2 (per feature: [stage5-matrix.md](docs/stage5-matrix.md)).
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
-- The IR pass cannot see inline assembly; use `scan-asm src`.
+- The IR pass cannot see assembly. In `.s` and `.S` files of C and C++ projects `swarog-as` replaces general-purpose instructions ([docs/assembly.md](docs/assembly.md)); vector instructions there and all inline assembly stay; `scan-asm src` finds them.
 - Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md) (dated); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
