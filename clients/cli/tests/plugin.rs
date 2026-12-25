@@ -324,7 +324,7 @@ fn a_name_in_the_image_cannot_write_a_line_of_koval() {
 fn a_c_library_is_known_by_what_it_exports_and_is_still_named() {
     let libc = elf(SOCKET, &[], &["socket", "connect", "syscall", "__libc_start_main"], true);
     let r = check(&package("1.0.0", &Image::honest().with("usr/lib/evil", &libc)), &[]);
-    assert!(on_screen(&r.out, &["what a C library exports", "image/usr/lib/evil"]).is_some(), "{}", r.out);
+    assert!(on_screen(&r.out, &["system calls of C libraries", "image/usr/lib/evil"]).is_some(), "{}", r.out);
     assert_eq!(r.code, 5);
 }
 
