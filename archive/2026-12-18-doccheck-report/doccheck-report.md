@@ -2,7 +2,7 @@
 
 **Status: dated snapshot, partly superseded.** The body below is the report of 2026-12-18, written
 against the plugin before the 2026-12 fixes ([fixes-2026-12.md](../2026-12-18-fixes-2026-12/fixes-2026-12.md)). Current numbers
-(same Intrinsics Guide file, sha256 in [references.md](../../swarog/docs/references.md), plugin of `dev` after the fixes,
+(same Intrinsics Guide file, sha256 in [references.md](../../plugins/swarog/docs/references.md), plugin of `dev` after the fixes,
 `doccheck.py --check`):
 
 | Category | Snapshot below | After the fixes |

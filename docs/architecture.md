@@ -49,24 +49,24 @@ follow the principle yet; P1 removes it.
 
 | Part | Directory | Uses | Used by |
 |---|---|---|---|
-| Hardware profile and request types | `schema/` | | probe, core, server, cli, doctor, panel |
-| Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
-| Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
-| API client | `core/` | schema, provenance | cli, panel |
-| Texts for people in many languages | `lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
-| CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
-| **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
-| Signatures and transparency log | `provenance/` | | server, core, cli |
-| `swarog doctor` (what instructions does this file need?) | `doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
-| SWARog (replaces missing x86 instructions, LLVM plugin) | `swarog/` | LLVM | the guest images |
+| Hardware profile and request types | `formats/schema/` | | probe, core, server, cli, doctor, panel |
+| Probe | `clients/probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
+| Server (API, queue, worker) | `core/server/` | schema, provenance, doctor | everything that talks to KOVAL |
+| API client | `clients/client/` | schema, provenance | cli, panel |
+| Texts for people in many languages | `formats/lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
+| CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
+| **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
+| Signatures and transparency log | `formats/provenance/` | | server, core, cli |
+| `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
+| SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |
 | Old files and dated reports; nothing there describes the present | `archive/` | | |
 | Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
-**Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in
-`server/src/routes/`, one call in `core/`, and then a screen in `panel/` and a command in `cli/`. The panel and the
+**Where does a new feature go?** The decision is made in `core/server/`, its data types in `formats/schema/`, one API route in
+`core/server/src/routes/`, one call in `clients/client/`, and then a screen in `clients/panel/` and a command in `clients/cli/`. The panel and the
 CLI decide nothing themselves.
 
 ---
@@ -78,14 +78,14 @@ Koval is a Cargo workspace:
 - **schema** (library): shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
 - **probe** (library and binary): runs on the target device, inspects the local machine (CPU flags, RAM, disk, memory latency and bandwidth, NUMA, cache topology, graphics cards; three levels of measuring) and prints a JSON hardware profile (`probe.md`).
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
-- **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.
+- **client** (library, `koval-client`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.
 - **cli** (binary `koval`): command line for configuration, login, tokens, `build`, jobs (including `job wait`, `job log`, `job download`, `job cancel`), webhooks, PGO, `plan` (dry run), `verify` and the machine-readable `schema` and `explain` commands. See `cli.md`.
 - **provenance** (library, `koval-provenance`): canonical JSON, the in-toto/SLSA statement, post-quantum signing and verification, Merkle log proofs; used by the server and the CLI (`provenance.md`).
 - **panel** (binary `koval-panel`): the App Server of the OxiUI panel (`panel.md`).
 - **doctor** (`swarog` binary and library, crate `swarog-doctor`): finds instructions a target CPU lacks; its feature table and guard proofs are also used by the server's scan (`swarog-doctor.md`).
-- **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
+- **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
 
-Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
+Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `plugins/swarog/` (a separate LLVM tool, see below).
 
 ---
 
@@ -119,7 +119,7 @@ The server never runs build scripts of a project on the host in the default mode
 
 ## Build Backends
 
-The worker calls a `BuildBackend` trait (`server/src/backend/mod.rs`): `detect`, then `build`. The core keeps clone and checkout, configuration evaluation, PGO bookkeeping, packaging, hashing, the cache, artifacts and webhooks; a backend maps the computed flags onto its toolchain. Two backends exist:
+The worker calls a `BuildBackend` trait (`core/server/src/backend/mod.rs`): `detect`, then `build`. The core keeps clone and checkout, configuration evaluation, PGO bookkeeping, packaging, hashing, the cache, artifacts and webhooks; a backend maps the computed flags onto its toolchain. Two backends exist:
 
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
 - **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
@@ -130,9 +130,9 @@ Backends are in-process today. An out-of-process plugin protocol (a `koval-plugi
 
 ## Sandbox and Guest Images
 
-Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
+Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`core/sandbox/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
 
-The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
 
 ---
 
@@ -169,7 +169,7 @@ An embedded SQLite database (`KOVAL_DB`):
 ## What a Restart Does
 
 The queue, the running builds, cancel requests and live logs are in the memory of one process. At start the server
-settles what the database still shows as unfinished (`server/src/recovery.rs`), before it accepts requests:
+settles what the database still shows as unfinished (`core/server/src/recovery.rs`), before it accepts requests:
 
 | Job at start | What happens |
 |---|---|
@@ -206,7 +206,7 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | CMake, `configure` and `make` arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
 | PGO profile | the hash of the merged profile |
 | guest kernel and root filesystem (compilers, SWARog plugin); without a VM the versions of `rustc` and `cargo` | the toolchain field |
-| everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`server/src/buildid.rs`) |
+| everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`core/server/src/buildid.rs`) |
 | the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
 
@@ -226,28 +226,28 @@ After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-si
 
 ## Where SWARog Fits
 
-`swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `swarog/README.md`). For **C/C++** builds it is integrated (`server/src/swarog.rs`, design in `swarog/docs/koval-integration.md`):
+`plugins/swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `plugins/swarog/README.md`). For **C/C++** builds it is integrated (`core/server/src/swarog.rs`, design in `plugins/swarog/docs/koval-integration.md`):
 
-- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`deploy/images/build-c-image.sh`), and wrapper compilers that load it.
+- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`plugins/c/build-c-image.sh`), and wrapper compilers that load it.
 - After every x86 C/C++ build the worker disassembles the returned binaries **on the host** (iced-x86) and compares them with the profile.
 - Under `[swarog] enable = "auto"` (the default for C/C++), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
-- Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
+- Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`core/server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
 
-Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`swarog/rustc-wrapper`, built by `deploy/images/build-rust-image.sh`).
+Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`plugins/swarog/rustc-wrapper`, built by `plugins/rust/build-rust-image.sh`).
 
 ### Submodules
 
-`[source] submodules = true` makes the fetch phase (`server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the rules of project URLs (below), paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
+`[source] submodules = true` makes the fetch phase (`core/server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the rules of project URLs (below), paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
 
 ### Source addresses
 
-`server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. To fetch by name the host needs git 2.37 or newer. The rules for a user are in [api.md](api.md#source-addresses).
+`core/server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. To fetch by name the host needs git 2.37 or newer. The rules for a user are in [api.md](api.md#source-addresses).
 
 ### Dry run
 
-`POST /plan` (`koval plan`) answers what a build request would do. The steps from the URL check to the cache key are two functions in `server/src/planning.rs` (`checkout`, `plan`) that the worker and the endpoint share, so a plan cannot drift from the build; `server/src/plan_report.rs` turns their result into the answer. It runs synchronously with its own concurrency limit and deadline, stores nothing and runs no code of the project.
+`POST /plan` (`koval plan`) answers what a build request would do. The steps from the URL check to the cache key are two functions in `core/server/src/planning.rs` (`checkout`, `plan`) that the worker and the endpoint share, so a plan cannot drift from the build; `core/server/src/plan_report.rs` turns their result into the answer. It runs synchronously with its own concurrency limit and deadline, stores nothing and runs no code of the project.
 
 ---
 

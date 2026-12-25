@@ -7,9 +7,9 @@ Written at the end of stage 2 (2026-12-18). Later changes that touch this stage:
 - The feature rule `sse42.crc32` -> `crc32` (LLVM 18 selects the CRC32 instruction only with the separate `crc32` feature), so a hand-written `-mattr=+sse4.2` without `+crc32` now lowers instead of aborting the backend; test `table/crc32` ([fixes-2026-12.md](../2026-12-18-fixes-2026-12/fixes-2026-12.md), row 5; [doccheck-report.md](../2026-12-18-doccheck-report/doccheck-report.md), item 11).
 - `mpsadbw` with a non-constant immediate and the `vcvtps2ph` immediates are per-function diagnostics, no longer fatal errors; `vcvtps2ph` honours MXCSR.RC (row 4).
 - `round` is now lowered inline, without a libm call, and its compares honour MXCSR.DAZ
-  ([fast-lowerings.md](../../swarog/docs/fast-lowerings.md), section 1).
+  ([fast-lowerings.md](../../plugins/swarog/docs/fast-lowerings.md), section 1).
 - The doc cross-check counts are in [doccheck-report.md](../2026-12-18-doccheck-report/doccheck-report.md) (a dated snapshot with a status table); the lowering table had 190 entries then (stage 5B added
-  several hundred, see [support-matrix.md](../../swarog/docs/support-matrix.md)).
+  several hundred, see [support-matrix.md](../../plugins/swarog/docs/support-matrix.md)).
 
 Everything below is lowered mechanically from a fixed semantics table and is
 checked bit for bit against the native instruction (Intel SDE `-nhm` as the
@@ -34,7 +34,7 @@ that have the feature keep the native instruction.
 | `sse41.phminposuw` | `umin` reduction + index of the first minimum | |
 | `sse41.ptestz/ptestc/ptestnzc` | 128-bit and/andn compare | |
 | `sse41.round.ps/pd/ss/sd` | `roundeven`/`floor`/`ceil`/`trunc` per imm[1:0] | imm bit 2 (current direction, `_MM_FROUND_CUR_DIRECTION`): follows MXCSR.RC. With SSE2 this is the add/sub magic-number sequence (not libm, because i386 libm `rint` follows the x87 control word, not MXCSR); it may raise "inexact" even when imm bit 3 asks to suppress it. Modes 0-3 call libm (or SSE4.1 when the target has it). Exception flags in general are not reproduced. |
-| `rdtscp` (opt-in `rdtscp-lfence`) | `lfence; rdtsc`, processor id = 0 | Warning per use. Without the opt-in: [SWARog Runtime](../../swarog/docs/runtime.md) since 2026-12-22 (before: hard error). No SSE2 (no `lfence`): hard error. |
+| `rdtscp` (opt-in `rdtscp-lfence`) | `lfence; rdtsc`, processor id = 0 | Warning per use. Without the opt-in: [SWARog Runtime](../../plugins/swarog/docs/runtime.md) since 2026-12-22 (before: hard error). No SSE2 (no `lfence`): hard error. |
 
 `pcmpgtq` and the rest of `smmintrin.h` (blend_epi16/ps/pd, cvtepi*/cvtepu*,
 extract/insert, min/max, mul_epi32, mullo_epi32, cmpeq_epi64, ceil/floor,

@@ -1,6 +1,6 @@
 # SWARog: automatic SIMD laddering (idea, 2026-12-17)
 
-> Built since: stages 1 to 4 and the integration into Koval ([swarog/README.md](../swarog/README.md)); [docs/roadmap.md](../docs/roadmap.md) is the current plan.
+> Built since: stages 1 to 4 and the integration into Koval ([plugins/swarog/README.md](../plugins/swarog/README.md)); [docs/roadmap.md](../docs/roadmap.md) is the current plan.
 
 Status: research idea from the owner. Not scheduled.
 
@@ -201,7 +201,7 @@ A long-running hobby project, spread over months. Quality over speed.
    contributors or agents can work in parallel without conflicts. At the
    same time, **port to LLVM 16–23**: one source, version guards, one plugin
    build per LLVM major, and the full test matrix per version.
-3. **Work list from the official documentation** (`swarog/tools/doccheck/`):
+3. **Work list from the official documentation** (`plugins/swarog/tools/doccheck/`):
    the Intel Intrinsics Guide, the SDM and the AMD APM. The repo cites these
    documents but never stores them.
 4. **Work packages** cut by family and operation, sized by weight:

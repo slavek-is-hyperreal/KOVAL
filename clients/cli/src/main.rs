@@ -1,0 +1,1292 @@
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use koval_client::error::{ErrorCode, ExitCode, KovalError};
+use koval_client::issuer::{self, IssuerSource, ResolvedIssuer, Use};
+use koval_client::oidc::{self, OidcSettings};
+use koval_client::text::one_line;
+use koval_client::verify::{is_full_commit, Expected};
+use koval_client::token::{ChainTokenSource, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
+use koval_client::lang::{self, Text};
+use koval_client::{text, tr, ApiClient, Config};
+use std::io::IsTerminal;
+use std::time::{Duration, Instant};
+
+mod archive;
+mod download;
+mod help;
+mod interrupt;
+mod link;
+mod live;
+mod meta;
+mod mode;
+mod probecmd;
+mod render;
+mod words;
+
+use mode::{ColorArg, EnvSnapshot, Mode};
+use render::{Output, Renderer};
+
+koval_client::lang::languages!("pl");
+
+#[derive(Parser, Debug)]
+#[command(name = "koval", version, about = "Koval High-Performance Compiler Sandbox CLI")]
+pub struct Cli {
+    /// Machine-readable output: one JSON document (NDJSON for streams)
+    #[arg(long, global = true)]
+    json: bool,
+    /// When to use color in human output
+    #[arg(long, global = true, value_enum, default_value = "auto")]
+    color: ColorArg,
+    /// Never prompt (koval never prompts; accepted for script compatibility)
+    #[arg(long, global = true)]
+    no_input: bool,
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Manage CLI configuration settings
+    Config(ConfigArgs),
+    /// The users and services that have signed in (administrators)
+    Token(TokenArgs),
+    /// Make a one-time code that lets the installer on another computer build one project for it
+    InstallCode {
+        /// The project's https address
+        #[arg(required_unless_present_any = ["list", "withdraw"])]
+        project: Option<String>,
+        /// Branch, tag or commit (default: the project's default branch)
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+        /// Your codes and passes that are waiting, in use or just ended
+        #[arg(long, conflicts_with_all = ["project", "git_ref", "withdraw"])]
+        list: bool,
+        /// End a code or pass of yours, and the build it made
+        #[arg(long, value_name = "ID", conflicts_with_all = ["project", "git_ref"])]
+        withdraw: Option<i64>,
+    },
+    /// Track and inspect compilation job histories
+    Job(JobArgs),
+    /// Manage active webhook notification endpoints
+    Webhook(WebhookArgs),
+    /// Profile-Guided Optimization (PGO) operations
+    Pgo(PgoArgs),
+    /// Build a project for a machine. Without --profile the machine is this one, measured now
+    Build {
+        #[command(flatten)]
+        request: RequestArgs,
+        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
+        #[arg(long)]
+        wait: bool,
+        /// Download the result into this directory when the build is done and unpack it there (implies --wait)
+        #[arg(long, value_name = "DIR")]
+        output: Option<String>,
+        /// Show the whole build log in a terminal instead of one changing line
+        #[arg(long)]
+        log: bool,
+    },
+    /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
+    Plan(RequestArgs),
+    /// Hardware profile of this machine (measured now), or of a saved profile file
+    Probe {
+        /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
+        #[arg(long, default_value = "quick", value_parser = ["quick", "standard", "full"])]
+        level: String,
+        /// Show this profile file instead of measuring
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["level", "cache"])]
+        read: Option<String>,
+        /// Keep the result in this file and use it again while the machine stays the same
+        #[arg(long, value_name = "FILE")]
+        cache: Option<String>,
+        /// Also write the profile to this file, for `koval plan --profile`
+        #[arg(long, value_name = "FILE")]
+        save: Option<String>,
+    },
+    /// Verify an artifact against its signed provenance: both post-quantum signatures (ML-DSA-87 and SLH-DSA), the artifact digest and the transparency log proof. Exit 20 on any failure. With pinned keys the configured server is asked for revocations
+    Verify {
+        /// The artifact file, e.g. <job>.tar.gz
+        artifact: String,
+        /// Provenance bundle (default: <name>.provenance.json next to <name>.tar.gz, else <artifact>.provenance.json)
+        #[arg(long)]
+        bundle: Option<String>,
+        /// Download the bundle of this job from the server instead of reading a file
+        #[arg(long, conflicts_with = "bundle")]
+        job: Option<String>,
+        /// Pinned public keys: a saved GET /keys document (default: trusted-keys.json next to the config file, if present)
+        #[arg(long)]
+        keys: Option<String>,
+        /// Fetch the public keys from the configured server (trusted for this run only; reported as "fetched")
+        #[arg(long, conflicts_with = "keys")]
+        fetch_keys: bool,
+        /// Require the signed statement to name this project. Equal: with or without user@, case of scheme and host, :443, a final / and .git
+        #[arg(long, value_name = "URL")]
+        project: Option<String>,
+        /// Require the signed statement to name this commit (the full hash, 40 or 64 hex digits)
+        #[arg(long, value_name = "SHA")]
+        commit: Option<String>,
+    },
+    /// Print the machine-readable description of commands, exit codes, errors and output types
+    Schema {
+        /// Only the command tree
+        #[arg(long, conflicts_with_all = ["errors", "output"])]
+        commands: bool,
+        /// Only exit codes and error codes
+        #[arg(long, conflicts_with_all = ["commands", "output"])]
+        errors: bool,
+        /// Field contract of one output document type (e.g. jobs)
+        #[arg(long, value_name = "TYPE")]
+        output: Option<String>,
+    },
+    /// Explain a stable error code, e.g. KV-A0002
+    Explain {
+        code: String,
+    },
+    /// Sign in at the identity provider (device flow). Never waits in agent mode (--json or --no-input)
+    Login {
+        /// Accept an issuer that differs from the cached one (use only when the change is expected)
+        #[arg(long)]
+        accept_new_issuer: bool,
+    },
+    /// Revoke the stored login and delete it
+    Logout,
+    /// Print CLI and output-contract versions
+    Version,
+}
+
+/// The options that make a build request: the same for `build` and `plan`.
+#[derive(Args, Debug)]
+struct RequestArgs {
+    /// Project git URL
+    project: String,
+    /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+    #[arg(long = "ref", alias = "git-ref", default_value = "HEAD")]
+    git_ref: String,
+    /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it `build` measures this machine and `plan` assumes a machine with no known CPU features
+    #[arg(long, value_name = "FILE")]
+    profile: Option<String>,
+    /// Compilation target triple. Default: the build host's; C/C++ builds take
+    /// i686-unknown-linux-gnu when the profile is of a 32-bit x86 CPU
+    #[arg(long)]
+    target: Option<String>,
+    /// Build only this binary
+    #[arg(long)]
+    binary: Option<String>,
+    /// Build only this package
+    #[arg(long)]
+    package: Option<String>,
+    /// Extra CMake cache definition -DNAME=VALUE (repeatable)
+    #[arg(long = "cmake-arg", value_name = "-DNAME=VALUE", allow_hyphen_values = true)]
+    cmake_args: Vec<String>,
+    /// Argument of ./configure, such as --enable-avx (repeatable)
+    #[arg(long = "configure-arg", value_name = "ARG", allow_hyphen_values = true)]
+    configure_args: Vec<String>,
+    /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
+    #[arg(long = "make-arg", value_name = "VAR=VALUE")]
+    make_args: Vec<String>,
+    /// Fetch git submodules, or not (default: what koval.toml says)
+    #[arg(long)]
+    submodules: Option<bool>,
+    /// Return these binaries (repeatable; not with --binary)
+    #[arg(long = "bin", value_name = "NAME")]
+    binaries: Vec<String>,
+    /// Always build with SWARog ("true") or rebuild when needed ("auto")
+    #[arg(long, value_name = "auto|true", value_parser = ["auto", "true"])]
+    swarog: Option<String>,
+    /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
+    #[arg(long = "swarog-allow", value_name = "KEY")]
+    swarog_allow: Vec<String>,
+    /// The instrumented build of PGO
+    #[arg(long)]
+    pgo_instrument: bool,
+}
+
+impl RequestArgs {
+    fn into_request(self, hardware: schema::HardwareProfile) -> schema::JobRequest {
+        schema::JobRequest {
+            hardware,
+            project: self.project,
+            git_ref: self.git_ref,
+            binary: self.binary,
+            package: self.package,
+            target: self.target,
+            pgo_phase: self.pgo_instrument.then(|| "instrument".to_string()),
+            cmake_args: (!self.cmake_args.is_empty()).then_some(self.cmake_args),
+            options: schema::BuildOptions {
+                configure_args: self.configure_args,
+                make_args: self.make_args,
+                submodules: self.submodules,
+                binaries: self.binaries,
+                swarog: swarog_request(self.swarog, self.swarog_allow),
+            },
+        }
+    }
+}
+
+#[derive(Args, Debug)]
+struct ConfigArgs {
+    #[command(subcommand)]
+    command: ConfigSubcommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConfigSubcommands {
+    /// Save the target Koval server API base URL
+    SetServer { url: String },
+    /// Save the identity provider's issuer address (with Keycloak: the realm URL); it wins over server discovery
+    SetIssuer { url: String },
+    /// View the current active CLI configuration
+    Show,
+}
+
+#[derive(Args, Debug)]
+struct TokenArgs {
+    #[command(subcommand)]
+    command: TokenSubcommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum TokenSubcommands {
+    /// List the users and service accounts, blocked ones too (Admin only)
+    List,
+    /// Block a user or service account, or end a break-glass token, by ID
+    Delete { id: i64 },
+    /// Unblock a user or service account that was blocked (Admin only)
+    Restore { id: i64 },
+}
+
+#[derive(Args, Debug)]
+struct JobArgs {
+    #[command(subcommand)]
+    command: JobSubcommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum JobSubcommands {
+    /// List last 50 jobs for the active developer token
+    List {
+        /// Jobs of every user (administrators only)
+        #[arg(long)]
+        all: bool,
+    },
+    /// Inspect the detailed status of a specific job
+    Status { job_id: String },
+    /// Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished
+    Cancel { job_id: String },
+    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled
+    Log {
+        job_id: String,
+        /// Stream the log live (Server-Sent Events) until the job ends
+        #[arg(long, short = 'f')]
+        follow: bool,
+        /// Write the log bytes as the build produced them, control characters included
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Download the result of a finished job as <DIR>/<job_id>.tar.gz, checking its SHA-256
+    Download {
+        job_id: String,
+        /// Directory to write into (made if missing)
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        output: String,
+        /// Also unpack the archive into <DIR>/<job_id>/
+        #[arg(long)]
+        extract: bool,
+        /// Largest total size of the unpacked files, in MiB
+        #[arg(long, value_name = "MIB", default_value_t = archive::MAX_SIZE_MIB, requires = "extract")]
+        max_size: u64,
+        /// Largest number of files, directories and links unpacked
+        #[arg(long, value_name = "N", default_value_t = archive::MAX_ENTRIES, requires = "extract")]
+        max_entries: u64,
+        /// Replace the file and the unpacked directory if they exist
+        #[arg(long)]
+        force: bool,
+        /// With pinned keys, accept a job that the server did not sign. A wrong signature is still refused
+        #[arg(long)]
+        allow_unsigned: bool,
+    },
+    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled
+    Wait {
+        job_id: String,
+        /// Give up after this many seconds (job keeps running on the server)
+        #[arg(long, default_value_t = 1800)]
+        timeout: u64,
+        /// Poll interval in seconds (default 4 stays under the default server rate limit)
+        #[arg(long, default_value_t = 4)]
+        interval: u64,
+    },
+}
+
+#[derive(Args, Debug)]
+struct WebhookArgs {
+    #[command(subcommand)]
+    command: WebhookSubcommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum WebhookSubcommands {
+    /// Register a new webhook target endpoint with HMAC signing secret
+    Create {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        secret: String,
+    },
+    /// List registered webhooks for the active token
+    List,
+    /// Deactivate a webhook endpoint by ID
+    Delete { id: i64 },
+}
+
+#[derive(Args, Debug)]
+struct PgoArgs {
+    #[command(subcommand)]
+    command: PgoSubcommands,
+}
+
+#[derive(Subcommand, Debug)]
+enum PgoSubcommands {
+    /// Submit a new job with PGO phase set to 'instrument'
+    Instrument {
+        /// Project git URL
+        project: String,
+        /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
+        #[arg(long, default_value = "HEAD")]
+        git_ref: String,
+        /// target architecture target triple
+        #[arg(long)]
+        target: Option<String>,
+        /// Hardware profile of the target machine (JSON written by `koval probe --save` or koval-probe). Without it this machine is measured. The optimized build uses the same profile
+        #[arg(long, value_name = "FILE")]
+        profile: Option<String>,
+        // Refused with a hint. Hidden and without help: --help and `koval schema` do not offer it.
+        #[arg(long, hide = true)]
+        cpu: Option<String>,
+    },
+    /// Upload profraw files and trigger optimization phase
+    Upload {
+        /// Instrumented job ID
+        instrument_job_id: String,
+        /// Directory containing .profraw files
+        profiles_dir: String,
+    },
+}
+
+/// Resolves the OIDC issuer: env, then config, then the server's
+/// `/auth/config`. Records a newly discovered issuer in the config (best
+/// effort; `persist` makes a save failure an error).
+fn resolve_issuer(config: &mut Config, use_: Use, accept_new: bool) -> Result<Option<ResolvedIssuer>, KovalError> {
+    let env = std::env::var("KOVAL_OIDC_ISSUER").ok();
+    let server = config.effective_server_url();
+    let snapshot = config.clone();
+    let mut discover = || match &server {
+        Some(s) => Ok(issuer::fetch_auth_config(s)?.issuer),
+        None => Ok(None),
+    };
+    issuer::resolve(env.as_deref(), &snapshot, use_, accept_new, &mut discover)
+}
+
+/// The `swarog` member of a request, when a flag asks for one.
+fn swarog_request(enable: Option<String>, allow: Vec<String>) -> Option<schema::SwarogRequest> {
+    if enable.is_none() && allow.is_empty() {
+        return None;
+    }
+    let enable = enable.map(|e| if e == "true" { schema::SwarogEnable::Bool(true) } else { schema::SwarogEnable::Mode(e) });
+    Some(schema::SwarogRequest { enable, allow: (!allow.is_empty()).then_some(allow) })
+}
+
+/// Token source that reports a configuration problem instead of being skipped.
+struct Failing(KovalError);
+
+impl TokenSource for Failing {
+    fn name(&self) -> &'static str {
+        "oidc issuer"
+    }
+    fn token(&self) -> Result<String, KovalError> {
+        Err(self.0.clone())
+    }
+}
+
+fn token_chain(config: &mut Config) -> ChainTokenSource {
+    // Environment first (break-glass, or an access token), then an OIDC
+    // service account and a stored OIDC login. The issuer is looked up (and
+    // possibly discovered) only when an OIDC source could actually be used.
+    let env_token = std::env::var("KOVAL_TOKEN").map(|t| !t.trim().is_empty()).unwrap_or(false);
+    let service = std::env::var("KOVAL_OIDC_CLIENT_ID").map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let wants_oidc = !env_token && (service || oidc::session_path().exists());
+    let mut oidc_sources: Vec<Box<dyn TokenSource>> = Vec::new();
+    if wants_oidc {
+        match resolve_issuer(config, Use::Cached, false) {
+            Ok(r) => {
+                let iss = r.map(|r| {
+                    if r.cache {
+                        config.cache_discovered_issuer(&r.issuer);
+                        let _ = config.save();
+                    }
+                    r.issuer
+                });
+                oidc_sources.push(Box::new(ServiceAccount::from_env_with_issuer(iss.clone())));
+                oidc_sources.push(Box::new(DeviceFlow::new(iss.as_deref().map(|i| OidcSettings::for_issuer(i).client(config.cli_client_id())), oidc::session_path())));
+            }
+            Err(e) => oidc_sources.push(Box::new(Failing(e))),
+        }
+    }
+    let mut chain: Vec<Box<dyn TokenSource>> = vec![Box::new(EnvToken::new())];
+    chain.extend(oidc_sources);
+    ChainTokenSource(chain)
+}
+
+fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
+    ApiClient::new(config.effective_server_url(), tokens)
+}
+
+/// Largest hardware profile file read.
+const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
+
+fn read_profile(path: &str) -> Result<schema::HardwareProfile, KovalError> {
+    use std::io::Read;
+    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, text!("cannot read the profile '{path}': {e}", path, e = lang::io(&e)));
+    let mut text = String::new();
+    std::fs::File::open(path).map_err(io)?.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut text).map_err(io)?;
+    if text.len() as u64 > MAX_PROFILE_BYTES {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the profile '{path}' is larger than 1 MiB", path)));
+    }
+    serde_json::from_str(&text)
+        .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("'{path}' is not a hardware profile: {e}", path, e)))
+}
+
+fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
+    let io = |m: Text| KovalError::new(ErrorCode::LocalIo, m);
+    let path = std::path::Path::new(dir);
+    if !path.is_dir() {
+        return Err(io(text!("directory '{dir}' does not exist or is not a directory", dir)));
+    }
+    let entries = std::fs::read_dir(path).map_err(|e| io(text!("failed to read directory '{dir}': {e}", dir, e = lang::io(&e))))?;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("profraw") {
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let content = std::fs::read(&p).map_err(|e| io(text!("failed to read file '{title}': {e}", title = p.display(), e = lang::io(&e))))?;
+            files.push((name, content));
+        }
+    }
+    if files.is_empty() {
+        return Err(io(text!("no .profraw files found in directory '{dir}'", dir)));
+    }
+    Ok(files)
+}
+
+/// The error of a job that ended `failed`.
+fn job_failed(job: &str, error_msg: Option<&str>) -> KovalError {
+    let msg = error_msg.unwrap_or("build failed").to_string();
+    let code = ErrorCode::of_failed_job(&msg);
+    let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
+    if code == ErrorCode::BuildFailed {
+        failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+    }
+    ref_hint(failed)
+}
+
+/// How long to stay away after a `429`.
+fn rate_limit_pause(e: &KovalError, otherwise: u64) -> Duration {
+    Duration::from_secs(e.retry_after_s.unwrap_or(otherwise).clamp(1, 60))
+}
+
+/// Poll a job until it reaches a terminal state. Intermediate changes are
+/// emitted as events; the final state is returned as the command result.
+/// `connect` makes a client with a token that is valid now: a wait can
+/// outlive an access token. A server that does not answer is asked again
+/// until `timeout`; without one (`u64::MAX`) as long as [`link::Link`] allows.
+fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64, link: &mut link::Link) -> Result<Output, KovalError> {
+    let mut api: Option<ApiClient> = None;
+    // Whether a 401 is answered with a new token: after the current one was
+    // accepted, and after an outage, which it may not have outlived.
+    let mut may_renew = false;
+    let start = Instant::now();
+    let spinner = if r.mode.progress {
+        let pb = indicatif::ProgressBar::new_spinner();
+        pb.enable_steady_tick(Duration::from_millis(120));
+        Some(pb)
+    } else {
+        None
+    };
+    let say = |line: &str| match &spinner {
+        Some(pb) => pb.suspend(|| eprintln!("{line}")),
+        None => eprintln!("{line}"),
+    };
+    let mut last: Option<(String, Option<usize>)> = None;
+    let finish = |pb: &Option<indicatif::ProgressBar>| {
+        if let Some(pb) = pb {
+            pb.finish_and_clear();
+        }
+    };
+    loop {
+        let asked = match &api {
+            Some(a) => a.job_status(job),
+            None => connect().and_then(|a| api.insert(a).job_status(job)),
+        };
+        // After the request, which can itself take seconds.
+        let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
+        let view = match asked {
+            Ok(v) => {
+                may_renew = true;
+                link.back(r, job, &say);
+                v
+            }
+            Err(e) if e.code == ErrorCode::Unauthorized && may_renew => {
+                api = None;
+                may_renew = false;
+                continue;
+            }
+            // Rate limited: back off (honouring Retry-After) and keep waiting;
+            // only the deadline ends the wait.
+            Err(e) if e.code == ErrorCode::RateLimited => {
+                link.back(r, job, &say);
+                if remaining.is_zero() {
+                    finish(&spinner);
+                    return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still not finished after {timeout}s (rate limited by the server)", job, timeout))
+                        .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
+                }
+                let pause = rate_limit_pause(&e, interval.max(1).saturating_mul(2));
+                if spinner.is_none() && !r.mode.json {
+                    eprintln!("{}", tr!("Rate limited by the server; retrying in {seconds} s", seconds = pause.as_secs()));
+                }
+                std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
+                continue;
+            }
+            Err(e) if e.is_temporary() => {
+                may_renew = true;
+                let pause = link.lost(r, job, &e, &say);
+                if timeout != u64::MAX && remaining.is_zero() {
+                    finish(&spinner);
+                    return Err(KovalError::new(ErrorCode::Timeout, text!("job {job}: no answer from the server when {timeout}s had passed ({why})", job, timeout, why = e.message_text()))
+                        .with_hint(text!("Resume with: koval job wait {job}", job)));
+                }
+                if timeout == u64::MAX && link.given_up() {
+                    finish(&spinner);
+                    return Err(link::gone(job, e).with_hint(text!("Resume with: koval job wait {job}", job)));
+                }
+                std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
+                continue;
+            }
+            Err(e) => {
+                finish(&spinner);
+                return Err(e);
+            }
+        };
+        let st = view.status.status.clone();
+        let key = (st.clone(), view.status.position);
+        if last.as_ref() != Some(&key) {
+            let ev = Output::JobEvent { job: job.to_string(), status: st.clone(), position: view.status.position };
+            match &spinner {
+                Some(pb) => pb.set_message(ev.to_human(r.painter()).trim_end().to_string()),
+                None if r.mode.json => r.emit(&ev),
+                None => eprint!("{}", ev.to_human(r.painter())),
+            }
+            last = Some(key);
+        }
+        match st.as_str() {
+            "done" => {
+                finish(&spinner);
+                return Ok(Output::JobResult { job: job.to_string(), status: view });
+            }
+            "failed" => {
+                finish(&spinner);
+                return Err(job_failed(job, view.status.error_msg.as_deref()));
+            }
+            "cancelled" => {
+                finish(&spinner);
+                return Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job)));
+            }
+            _ => {}
+        }
+        if start.elapsed() >= Duration::from_secs(timeout) {
+            finish(&spinner);
+            return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still '{st}' after {timeout}s", job, st, timeout))
+                .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
+        }
+        std::thread::sleep(Duration::from_secs(interval.max(1)));
+    }
+}
+
+/// What the status says about a failed job: the log stream does not say why.
+/// A few attempts, so that one lost request does not blame the project.
+fn failure_reason(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str) -> Option<String> {
+    for tries in 0..4 {
+        match connect().and_then(|api| api.job_status(job)) {
+            Ok(v) => return v.status.error_msg,
+            Err(e) if tries < 3 && (e.is_temporary() || e.code == ErrorCode::RateLimited) => std::thread::sleep(link::pause(tries, e.retry_after_s)),
+            Err(_) => break,
+        }
+    }
+    None
+}
+
+/// The exit of a finished job: done is a result, failed exit 1 (10 when a
+/// restart of the server ended it), cancelled exit 14.
+fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, status: &str) -> Result<Output, KovalError> {
+    match status {
+        "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
+        "failed" => {
+            match failure_reason(connect, job) {
+                Some(msg) if ErrorCode::of_failed_job(&msg) != ErrorCode::BuildFailed => Err(job_failed(job, Some(&msg))),
+                _ => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job))),
+            }
+        }
+        "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job))),
+        other => Err(KovalError::new(ErrorCode::BadResponse, text!("job {job} ended with an unknown status '{other}'", job, other))),
+    }
+}
+
+/// `koval job log --follow`: the live log (`GET /build/{id}/log/stream`).
+/// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
+/// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
+/// dropped connection is resumed with Last-Event-ID; see [`follow_log`].
+fn job_log_follow(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
+    let status = follow_log(connect, r, job, raw, &mut live::Live::lines(), &mut link::Link::default())?;
+    final_status(connect, job, &status)
+}
+
+/// Writes to stdout past the renderer, which would remove escape sequences.
+fn write_raw(text: &str) -> Result<(), KovalError> {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    out.write_all(text.as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot write the log: {e}", e = lang::io(&e))))
+}
+
+/// Streams the log until the job ends and returns its final status. A stream
+/// that breaks while the server answers is opened again up to 5 times in a
+/// row; a server that does not answer is waited for as [`link::Link`] allows.
+fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool, live: &mut live::Live, link: &mut link::Link) -> Result<String, KovalError> {
+    let silence = Duration::from_secs(60);
+    let mut api = connect()?;
+    let mut may_renew = false;
+    let mut last: Option<String> = None;
+    let mut failures = 0;
+    loop {
+        let mut stream = match api.log_stream(job, last.as_deref()) {
+            Ok(s) => s,
+            Err(e) if e.code == ErrorCode::RateLimited => {
+                std::thread::sleep(rate_limit_pause(&e, 2));
+                continue;
+            }
+            Err(e) if e.is_temporary() || (e.code == ErrorCode::Unauthorized && may_renew) => {
+                // Is it the stream, or the server? The status tells.
+                match api.job_status(job) {
+                    Ok(_) if e.is_temporary() && failures < 5 => {
+                        link.back(r, job, &|line| live.say(line));
+                        failures += 1;
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                    Ok(_) => return Err(e),
+                    Err(again) if again.code == ErrorCode::RateLimited => std::thread::sleep(rate_limit_pause(&again, 2)),
+                    Err(again) if again.code == ErrorCode::Unauthorized && may_renew => {
+                        may_renew = false;
+                        match connect() {
+                            Ok(new) => api = new,
+                            // The identity provider is away as well.
+                            Err(x) if x.is_temporary() => {
+                                may_renew = true;
+                                wait_for_server(r, job, x, live, link)?;
+                            }
+                            Err(x) => return Err(x),
+                        }
+                    }
+                    Err(again) if again.is_temporary() => {
+                        may_renew = true;
+                        wait_for_server(r, job, again, live, link)?;
+                    }
+                    Err(again) => return Err(again),
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        may_renew = true;
+        link.back(r, job, &|line| live.say(line));
+        loop {
+            let ev = match stream.next(silence) {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(e) if e.is_temporary() && failures < 5 => break,
+                Err(e) => return Err(e),
+            };
+            failures = 0;
+            if ev.id.is_some() {
+                last = ev.id.clone();
+            }
+            let data: serde_json::Value = serde_json::from_str(&ev.data)
+                .map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("log stream: bad event data: {e}", e)))?;
+            let num = |k: &str| data.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+            let text = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            match ev.name.as_str() {
+                "log" => {
+                    let lines: Vec<String> = data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    if live.is_one_line() {
+                        live.log(&lines);
+                    } else if raw && !r.mode.json {
+                        write_raw(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+                    } else {
+                        r.emit(&Output::LogLines { job: job.to_string(), seq: num("seq"), first: num("first"), lines });
+                    }
+                }
+                "gap" => {
+                    let o = Output::LogGap { job: job.to_string(), from: num("from"), to: num("to") };
+                    if live.is_one_line() {
+                        continue;
+                    }
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "reset" => {
+                    let o = Output::LogReset { job: job.to_string(), reason: text("reason") };
+                    if live.is_one_line() {
+                        live.restart();
+                        continue;
+                    }
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "status" => {
+                    let o = Output::JobEvent { job: job.to_string(), status: text("status"), position: None };
+                    if live.is_one_line() {
+                        live.state(words::state(&text("status")));
+                        continue;
+                    }
+                    if r.mode.json { r.emit(&o) } else { eprint!("{}", o.to_human(r.painter())) }
+                }
+                "end" => return Ok(text("status")),
+                _ => {}
+            }
+        }
+        failures += 1;
+        if failures > 5 {
+            return Err(KovalError::new(ErrorCode::Network, text!("log stream of job {job} ended without its end event", job))
+                .with_hint(text!("Resume with: koval job log {job} --follow", job)));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// One pause of [`follow_log`] while the server does not answer.
+fn wait_for_server(r: &Renderer, job: &str, e: KovalError, live: &live::Live, link: &mut link::Link) -> Result<(), KovalError> {
+    let pause = link.lost(r, job, &e, &|line| live.say(line));
+    if link.given_up() {
+        return Err(link::gone(job, e).with_hint(text!("Resume with: koval job log {job} --follow", job)));
+    }
+    std::thread::sleep(pause);
+    Ok(())
+}
+
+/// Points at `--ref` when the server could not fetch what was asked for.
+fn ref_hint(e: KovalError) -> KovalError {
+    if e.message.contains("Failed to fetch git ref") || e.message.contains("Failed to checkout git ref") {
+        e.with_hint(text!("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built)."))
+    } else {
+        e
+    }
+}
+
+/// A job id as a path and URL segment.
+fn check_job_id(id: &str) -> Result<(), KovalError> {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        Ok(())
+    } else {
+        Err(KovalError::new(ErrorCode::UsageGeneric, text!("'{id}' is not a job id", id)))
+    }
+}
+
+/// What `koval build` does when the job is queued.
+struct After {
+    wait: bool,
+    output: Option<String>,
+    /// Every line of the log also in a terminal.
+    log: bool,
+    /// The build is for this machine.
+    here: bool,
+    /// Names the directory of the unpacked result.
+    name: String,
+}
+
+/// The name of a project for a directory: the last part of its URL.
+fn project_name(url: &str) -> String {
+    let last = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("");
+    let name: String = last.trim_end_matches(".git").chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(64).collect();
+    match name.trim_start_matches(['.', '-']) {
+        "" => "build".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// `koval build`: submit (never retried), and with `--wait` or `--output`
+/// follow the job to its end.
+fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, after: After) -> Result<Output, KovalError> {
+    let saved = args.profile.as_deref().map(read_profile).transpose()?;
+    let api = client(config, tokens)?;
+    // A directory that cannot be made must not cost a build.
+    if let Some(dir) = &after.output {
+        std::fs::create_dir_all(dir).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot use the output directory '{dir}': {e}", dir, e = lang::io(&e))))?;
+    }
+    let hardware = match saved {
+        Some(p) => p,
+        None => probecmd::this_machine(r.mode)?,
+    };
+    let req = args.into_request(hardware);
+    let job = api
+        .submit_job(&req)
+        .map_err(|e| match e.code {
+            ErrorCode::RateLimited => e,
+            _ if e.exit().retryable() => e.with_hint(text!("The build may have been queued: look at `koval job list` before you send it again.")),
+            _ => e,
+        })?
+        .id;
+    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
+    // What the signed statement of the result has to name.
+    let asked = Expected {
+        job: None,
+        project: Some(req.project.clone()),
+        git_ref: Some(req.git_ref.clone()),
+        commit: Some(req.git_ref.clone()).filter(|r| is_full_commit(r)),
+    };
+    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
+    if !after.wait && after.output.is_none() {
+        return Ok(submitted);
+    }
+    // Before the job id is shown: from then on Ctrl+C has an answer.
+    interrupt::watch(r.mode, interrupt::waiting(&job));
+    if r.mode.json {
+        r.emit(&submitted);
+    } else {
+        eprintln!("{}", tr!("Build queued: job {job}", job));
+    }
+    follow_and_fetch(config, tokens, r, &job, asked, after).map_err(|e| match e.code {
+        ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        // Fetching the same again is not the answer to a failed check.
+        _ if e.exit() == ExitCode::VerifyFailed => e,
+        _ => {
+            let hint = text!("{hint} The job is {job}: koval job wait {job}, then koval job download {job}.", hint = e.effective_hint_text(), job);
+            e.with_hint(hint)
+        }
+    })
+}
+
+/// What `build --wait` does after the job is queued.
+fn follow_and_fetch(config: &Config, tokens: &dyn TokenSource, r: &Renderer, job: &str, asked: Expected, after: After) -> Result<Output, KovalError> {
+    // The stream is a convenience: whatever breaks it, the status tells how
+    // the job ends.
+    let mut live = if r.mode.progress && !after.log { live::Live::one_line() } else { live::Live::lines() };
+    let short = live.is_one_line();
+    let connect = || client(config, tokens);
+    let mut link = link::Link::default();
+    let followed = follow_log(&connect, r, job, false, &mut live, &mut link);
+    let tail = live.finish();
+    if short && matches!(followed.as_deref(), Ok("failed")) {
+        eprintln!("{}", tr!("The last lines of the log (all of it: koval job log {job}):", job));
+        for l in tail {
+            eprintln!("  {}", koval_client::text::plain(&l));
+        }
+    }
+    if let Err(e) = followed {
+        if !r.mode.json {
+            eprintln!("{}", tr!("The live log is not available ({message}); waiting for the status.", message = one_line(&e.message)));
+        }
+    }
+    let result = job_wait(&connect, r, job, u64::MAX, 4, &mut link)?;
+    let Some(dir) = after.output else { return Ok(result) };
+    r.emit(&result);
+    let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
+    download::run(r, &connect, job, asked, &dir, unpack, false, false)
+}
+
+/// The server says which client id `koval login` uses at its identity
+/// provider; kept only for the issuer it names, and only when it is not ours.
+fn learn_client_id(config: &mut Config, issuer: &str) {
+    let Some(server) = config.effective_server_url() else { return };
+    let Ok(announced) = issuer::fetch_auth_config(&server) else { return };
+    if announced.issuer.as_deref().map(|i| i.trim_end_matches('/')) != Some(issuer) {
+        return;
+    }
+    let id = Some(announced.cli_client_id).filter(|i| i != oidc::CLI_CLIENT_ID);
+    if id != config.oidc_client_id {
+        config.oidc_client_id = id;
+        let _ = config.save();
+    }
+}
+
+/// `koval login`. Human mode runs the device flow and prints the URL and code
+/// on stderr. Agent mode (`--json`, `--no-input`) never waits for a person: it
+/// succeeds only through a non-interactive source (service account).
+fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, KovalError> {
+    let resolved = resolve_issuer(config, Use::Verify, accept_new)?.ok_or_else(|| {
+        KovalError::new(ErrorCode::UsageGeneric, text!("no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces none"))
+            .with_hint(text!("Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at your KOVAL server: koval config set-server <url>."))
+    })?;
+    learn_client_id(config, &resolved.issuer);
+    let settings = OidcSettings::for_issuer(&resolved.issuer).client(config.cli_client_id());
+    let remember = |config: &mut Config| {
+        if resolved.cache {
+            config.cache_discovered_issuer(&resolved.issuer);
+            let _ = config.save();
+        }
+    };
+    let sa = ServiceAccount::from_env_with_issuer(Some(settings.issuer.clone()));
+    if sa.is_configured() {
+        sa.token()?;
+        remember(config);
+        return Ok(Output::LoggedIn { source: "service account", issuer: settings.issuer });
+    }
+    if agent {
+        return Err(KovalError::new(ErrorCode::TokenSourceUnavailable, text!("device login needs a human and is disabled in agent mode"))
+            .with_hint(text!("Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE for a service account, or run `koval login` in a terminal.")));
+    }
+    // Show where the user is about to authenticate before anything is sent.
+    eprintln!("{}", tr!("Identity provider: {issuer} (from {label})", issuer = one_line(&settings.issuer), label = render::source_word(resolved.source.label())));
+    let http = oidc::http_client()?;
+    let auth = oidc::start_device_authorization(&http, &settings)?;
+    match &auth.verification_uri_complete {
+        Some(u) => eprintln!("{}", tr!("To sign in, open:\n  {u}\nand confirm the code {user_code}.", u = one_line(u), user_code = one_line(&auth.user_code))),
+        None => eprintln!("{}", tr!("To sign in, open:\n  {verification_uri}\nand enter the code {user_code}.", verification_uri = one_line(&auth.verification_uri), user_code = one_line(&auth.user_code))),
+    }
+    eprintln!("{}", tr!("Waiting for approval (the code expires in {expires_in} s)...", expires_in = auth.expires_in));
+    let sess = oidc::poll_device_token(&http, &settings, &auth, &mut std::thread::sleep)?;
+    oidc::save_session(&oidc::session_path(), &sess)?;
+    remember(config);
+    Ok(Output::LoggedIn { source: "device flow", issuer: settings.issuer })
+}
+
+/// Default pinned key file: `trusted-keys.json` next to the config file.
+fn default_pinned_keys() -> std::path::PathBuf {
+    Config::file_path().parent().map(|p| p.join("trusted-keys.json")).unwrap_or_else(|| "trusted-keys.json".into())
+}
+
+#[allow(clippy::too_many_arguments)]
+/// `koval verify`. Keys: `--keys` (pinned), else `--fetch-keys` (fetched
+/// from the server, reported as such), else the default pinned file.
+fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, keys: Option<String>, fetch_keys: bool, project: Option<String>, commit: Option<String>) -> Result<Output, KovalError> {
+    use koval_client::verify::{self as kv, KeySource};
+    if project.as_deref().is_some_and(|p| p.trim().is_empty()) {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("--project needs a URL")));
+    }
+    if commit.as_deref().is_some_and(|c| !is_full_commit(c)) {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("--commit needs the full commit hash: 40 or 64 hex digits")));
+    }
+    // With --job the bundle must be that job's.
+    let asked = Expected { job: job.clone(), project, git_ref: None, commit };
+    let artifact = std::path::Path::new(artifact);
+    if !artifact.is_file() {
+        return Err(KovalError::new(ErrorCode::LocalIo, text!("artifact '{artifact}' does not exist or is not a file", artifact = artifact.display())));
+    }
+    let (mut key_list, source) = if let Some(k) = keys {
+        (kv::read_key_list(std::path::Path::new(&k))?, KeySource::Pinned(k))
+    } else if fetch_keys {
+        let server = config.effective_server_url().ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("--fetch-keys needs a server URL")))?;
+        let mut fetched = kv::fetch_key_list(&server)?;
+        // A revocation the user has pinned holds against the server's list.
+        let path = default_pinned_keys();
+        let pinned = download::pinned_keys(&path).map_err(|e| e.with_hint(text!("Repair or remove {path}: the revocations written there apply to fetched keys too.", path = path.display())))?;
+        if let Some(pinned) = pinned {
+            fetched.take_revocations(&pinned);
+        }
+        (fetched, KeySource::Fetched(format!("{}/keys", server.trim_end_matches('/'))))
+    } else {
+        let p = default_pinned_keys();
+        if !p.is_file() {
+            return Err(KovalError::new(ErrorCode::NoTrustedKeys, text!("no --keys given and no pinned key file at {title}", title = p.display())));
+        }
+        (kv::read_key_list(&p)?, KeySource::Pinned(p.display().to_string()))
+    };
+    let (bundle, bundle_path) = match job {
+        Some(id) => (client(config, tokens)?.provenance_bundle(&id)?, std::path::PathBuf::from(format!("server:/build/{id}/provenance"))),
+        None => {
+            let p = bundle.map(std::path::PathBuf::from).unwrap_or_else(|| kv::default_bundle_path(artifact));
+            (kv::read_bundle(&p)?, p)
+        }
+    };
+    // Pinned keys: the server may only take trust away.
+    let revocations = matches!(source, KeySource::Pinned(_)).then(|| kv::check_revocations(config.effective_server_url().as_deref(), &mut key_list, &bundle));
+    match kv::verify_artifact(artifact, &bundle_path, &bundle, &key_list, source) {
+        Ok(mut v) => {
+            if let Some(r) = revocations {
+                v.revocations = r;
+            }
+            v.expect(&asked).map(Output::Verified)
+        }
+        Err(mut e) => {
+            if let (Some(r), Some(d)) = (revocations, e.details.as_mut()) {
+                d["revocations"] = serde_json::json!(r);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
+    let agent = cli.no_input || r.mode.json;
+    // These four need nothing from the file, and `explain` is where its error
+    // sends the reader. Saving checks the file again, so it stays as it is.
+    let mut config = match Config::load() {
+        Ok(c) => c,
+        Err(_) if matches!(cli.command, Commands::Version | Commands::Explain { .. } | Commands::Schema { .. } | Commands::Probe { .. }) => Config::default(),
+        Err(e) => return Err(e),
+    };
+    let tokens = token_chain(&mut config);
+    let out = match cli.command {
+        Commands::Config(c) => match c.command {
+            ConfigSubcommands::SetServer { url } => {
+                config.server_url = Some(url.clone());
+                config.save()?;
+                Output::ConfigSaved { key: "server_url", value: url }
+            }
+            ConfigSubcommands::SetIssuer { url } => {
+                let url = issuer::validate_issuer(&url, text!("the command line"))?;
+                config.oidc_issuer = Some(url.clone());
+                config.oidc_issuer_source = Some(issuer::SOURCE_MANUAL.to_string());
+                config.save()?;
+                Output::ConfigSaved { key: "oidc_issuer", value: url }
+            }
+            ConfigSubcommands::Show => {
+                let env_issuer = std::env::var("KOVAL_OIDC_ISSUER").ok().filter(|v| !v.trim().is_empty());
+                let (oidc_issuer, oidc_issuer_source) = match env_issuer {
+                    Some(v) => (Some(v.trim().trim_end_matches('/').to_string()), Some(IssuerSource::Env.label().to_string())),
+                    None => (config.oidc_issuer.clone(), config.oidc_issuer.as_ref().map(|_| config.oidc_issuer_source.clone().unwrap_or_else(|| issuer::SOURCE_MANUAL.to_string()))),
+                };
+                Output::Config {
+                    path: Config::file_path().display().to_string(),
+                    server_url: config.effective_server_url(),
+                    token_set: tokens.token().is_ok(),
+                    oidc_issuer,
+                    oidc_issuer_source,
+                }
+            }
+        },
+        Commands::Token(t) => {
+            let api = client(&config, &tokens)?;
+            match t.command {
+                TokenSubcommands::List => Output::Tokens(api.list_tokens()?),
+                TokenSubcommands::Restore { id } => {
+                    api.restore_token(id)?;
+                    Output::TokenRestored { id }
+                }
+                TokenSubcommands::Delete { id } => {
+                    api.delete_token(id)?;
+                    Output::TokenDeleted { id }
+                }
+            }
+        }
+        Commands::Job(j) => {
+            let api = client(&config, &tokens)?;
+            match j.command {
+                JobSubcommands::List { all } => Output::Jobs(api.list_jobs(all)?),
+                JobSubcommands::Status { job_id } => {
+                    let status = api.job_status(&job_id)?;
+                    Output::JobStatus { job: job_id, status }
+                }
+                JobSubcommands::Wait { job_id, timeout, interval } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval, &mut link::Link::default())?
+                }
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
+                    let limits = archive::Limits { size_mib: max_size, entries: max_entries };
+                    let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
+                    download::run(r, &|| client(&config, &tokens), &job_id, Expected::default(), &output, unpack, force, allow_unsigned)?
+                }
+                JobSubcommands::Cancel { job_id } => {
+                    let a = api.cancel_job(&job_id)?;
+                    Output::JobCancel { job: job_id, status: a.status }
+                }
+                JobSubcommands::Log { job_id, follow: false, raw } => {
+                    let text = api.job_log(&job_id)?;
+                    if raw && !r.mode.json {
+                        write_raw(&text)?;
+                        return Ok(None);
+                    }
+                    Output::JobLog { text, job: job_id }
+                }
+                JobSubcommands::Log { job_id, follow: true, raw } => {
+                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
+                    job_log_follow(&|| client(&config, &tokens), r, &job_id, raw)?
+                }
+            }
+        }
+        Commands::InstallCode { project, git_ref, list, withdraw } => {
+            let api = client(&config, &tokens)?;
+            match (project, withdraw, list) {
+                (_, Some(id), _) => {
+                    api.withdraw_install_code(id)?;
+                    Output::InstallWithdrawn { id }
+                }
+                (Some(project), None, false) => Output::InstallCode(api.create_install_code(&project, git_ref.as_deref())?),
+                _ => Output::InstallCodes(api.list_install_codes()?),
+            }
+        }
+        Commands::Webhook(w) => {
+            let api = client(&config, &tokens)?;
+            match w.command {
+                WebhookSubcommands::Create { url, secret } => Output::WebhookCreated(api.create_webhook(&url, &secret)?),
+                WebhookSubcommands::List => Output::Webhooks(api.list_webhooks()?),
+                WebhookSubcommands::Delete { id } => {
+                    api.delete_webhook(id)?;
+                    Output::WebhookDeleted { id }
+                }
+            }
+        }
+        Commands::Pgo(p) => {
+            match p.command {
+                PgoSubcommands::Instrument { project, git_ref, target, profile, cpu } => {
+                    if cpu.is_some() {
+                        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the option --cpu was removed: it never chose a processor"))
+                            .with_hint(text!("Leave it out to build for this machine, or use --profile FILE (written by `koval probe --save FILE` on the target machine).")));
+                    }
+                    let saved = profile.as_deref().map(read_profile).transpose()?;
+                    let api = client(&config, &tokens)?;
+                    let hardware = match saved {
+                        Some(p) => p,
+                        None => probecmd::this_machine(r.mode)?,
+                    };
+                    let req = schema::JobRequest {
+                        hardware,
+                        project,
+                        git_ref,
+                        binary: None,
+                        package: None,
+                        target,
+                        pgo_phase: Some("instrument".to_string()),
+                        cmake_args: None,
+                        options: Default::default(),
+                    };
+                    Output::PgoSubmitted { job: api.submit_job(&req)?.id }
+                }
+                PgoSubcommands::Upload { instrument_job_id, profiles_dir } => {
+                    let api = client(&config, &tokens)?;
+                    let files = read_profraw_dir(&profiles_dir)?;
+                    if !r.mode.json {
+                        eprintln!("{}", tr!("Uploading {count} .profraw files...", count = files.len()));
+                    }
+                    Output::PgoUploaded(api.upload_pgo_profiles(&instrument_job_id, files)?)
+                }
+            }
+        }
+        Commands::Plan(args) => {
+            let profile = args.profile.clone();
+            let hardware = match &profile {
+                Some(path) => read_profile(path)?,
+                None => Default::default(),
+            };
+            let req = args.into_request(hardware);
+            let api = client(&config, &tokens)?;
+            let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
+                if e.http_status == Some(404) {
+                    e.with_hint(text!("The server has no plan endpoint; it is older than this CLI."))
+                } else {
+                    e
+                }
+            })?;
+            if profile.is_none() {
+                plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
+            }
+            Output::Plan(Box::new(plan))
+        }
+        Commands::Build { request, wait, output, log } => {
+            let after = After { wait, output, log, here: request.profile.is_none(), name: project_name(&request.project) };
+            build(&config, &tokens, r, request, after)?
+        }
+        Commands::Probe { level, read, cache, save } => {
+            let profile = match read {
+                Some(path) => read_profile(&path)?,
+                None => probecmd::measure(&level, cache, r.mode.progress)?,
+            };
+            if let Some(path) = save {
+                probecmd::save(&path, &profile)?;
+            }
+            Output::Profile(Box::new(profile))
+        }
+        Commands::Verify { artifact, bundle, job, keys, fetch_keys, project, commit } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys, project, commit)?,
+        Commands::Schema { commands, errors, output } => {
+            let section = if commands { meta::Section::Commands } else if errors { meta::Section::Errors } else { meta::Section::All };
+            meta::schema(&Cli::command(), section, output.as_deref())?
+        }
+        Commands::Explain { code } => meta::explain(&code)?,
+        Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
+        Commands::Logout => {
+            let resolved = resolve_issuer(&mut config, Use::Cached, false)?
+                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, text!("KOVAL_OIDC_ISSUER is not set and the server announces no issuer")))?;
+            let settings = OidcSettings::for_issuer(&resolved.issuer).client(config.cli_client_id());
+            let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
+            Output::LoggedOut { had_session: had }
+        }
+        Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },
+    };
+    Ok(Some(out))
+}
+
+fn main() {
+    let env = EnvSnapshot::capture();
+    let stdout_tty = std::io::stdout().is_terminal();
+    let stderr_tty = std::io::stderr().is_terminal();
+
+    lang::set(lang::Lang::from_env());
+    let parsed = help::localized(Cli::command()).try_get_matches().and_then(|m| Cli::from_arg_matches(&m));
+    let cli = match parsed {
+        Ok(c) => c,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) {
+                e.exit();
+            }
+            // Parse failure: honour --json even though clap could not finish parsing.
+            let wants_json = env.output_json || std::env::args().any(|a| a == "--json");
+            let mode = Mode::resolve(wants_json, ColorArg::Auto, &env, stdout_tty, stderr_tty);
+            let err = help::usage_error(&e);
+            Renderer { mode }.emit_error(&err);
+            std::process::exit(ExitCode::Usage.code());
+        }
+    };
+
+    let mode = Mode::resolve(cli.json, cli.color, &env, stdout_tty, stderr_tty);
+    let renderer = Renderer { mode };
+    let result = run(cli, &renderer);
+    // If Ctrl+C is being answered, its document is the only one.
+    let _last = interrupt::hold();
+    match result {
+        Ok(Some(out)) => renderer.emit(&out),
+        Ok(None) => {}
+        Err(e) => {
+            renderer.emit_error(&e);
+            std::process::exit(e.exit().code());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_name_is_a_plain_directory_name() {
+        for (url, want) in [
+            ("https://github.com/BurntSushi/ripgrep.git", "ripgrep"),
+            ("https://example.invalid/a/b/", "b"),
+            ("git@example.invalid:x.git", "x"),
+            ("https://example.invalid/..", "build"),
+            ("https://example.invalid/.git", "build"),
+            ("https://example.invalid/-rf\u{1b}[2J", "rf2J"),
+            ("", "build"),
+        ] {
+            assert_eq!(project_name(url), want, "{url}");
+        }
+    }
+
+    #[test]
+    fn build_takes_exactly_the_options_of_plan_plus_what_to_do_afterwards() {
+        let ids = |name: &str| {
+            let root = Cli::command();
+            let c = root.find_subcommand(name).unwrap();
+            let mut v: Vec<String> = c.get_arguments().map(|a| a.get_id().to_string()).collect();
+            v.sort();
+            v
+        };
+        let mut want = ids("plan");
+        want.extend(["log", "output", "wait"].map(str::to_string));
+        want.sort();
+        assert_eq!(ids("build"), want);
+    }
+}
