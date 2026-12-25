@@ -1470,7 +1470,7 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
     text = text.replace(&crate::sandbox::guest_c_script_sha256(), "<guest-c>");
     for rule in crate::extlink::builtin() {
         let one = crate::extlink::parse_policy(&format!("[swarog_ext]\nlink = [{:?}]\n", rule.id), &crate::extlink::builtin());
-        if let Some(plan) = one.ok().flatten().and_then(|p| crate::extlink::plan(p, &crate::extlink::builtin(), true, None, true).ok()) {
+        if let Some(plan) = one.ok().flatten().and_then(|p| crate::extlink::plan(p, &crate::extlink::builtin(), &["c", "c++"], None, true).ok()) {
             let cache = format!("{:?}", plan.cache_string());
             text = text.replace(&cache[1..cache.len() - 1], "<ext>");
         }

@@ -347,9 +347,10 @@ pub struct Plan {
     pub rules: Vec<LinkRule>,
 }
 
-/// Checks the enabled rules against the job. `language` is `c` for the
-/// C/C++ backend (whose builds may mix C and C++), anything else otherwise.
-pub fn plan(policy: Policy, all: &[LinkRule], is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Plan, String> {
+/// Checks the enabled rules against the job. `languages` are the source
+/// languages of the build that rules can name (C/C++ builds mix both); none
+/// means the build takes no link rules.
+pub fn plan(policy: Policy, all: &[LinkRule], languages: &[&str], target: Option<&str>, in_vm: bool) -> Result<Plan, String> {
     if !in_vm {
         return Err(err("link rules run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"));
     }
@@ -357,7 +358,7 @@ pub fn plan(policy: Policy, all: &[LinkRule], is_c: bool, target: Option<&str>, 
     let mut rules = Vec::new();
     for id in &policy.link {
         let r = all.iter().find(|r| &r.id == id).ok_or_else(|| err(format!("unknown rule {:?}", id)))?;
-        if !is_c || !r.when.languages.iter().any(|l| l == "c" || l == "c++") {
+        if !r.when.languages.iter().any(|l| languages.contains(&l.as_str())) {
             return Err(err(format!("rule {} applies to C/C++ builds only (languages: {})", id, r.when.languages.join(", "))));
         }
         if !r.when.targets.iter().any(|t| t == target) {
@@ -795,6 +796,7 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
 
 #[cfg(test)]
 mod tests {
+    const C: &[&str] = &["c", "c++"];
     use super::*;
 
     fn rules() -> Vec<LinkRule> {
@@ -902,18 +904,18 @@ mod tests {
     fn test_plan_conditions() {
         let r = rules();
         let p = parse_policy("[swarog_ext]\nlink = [\"ct-memcmp\", \"audit-unbounded-copy\"]\n", &r).unwrap().unwrap();
-        assert!(plan(p.clone(), &r, true, None, true).is_ok());
-        assert!(plan(p.clone(), &r, true, Some("x86_64-unknown-linux-gnu"), true).is_ok());
-        assert!(plan(p.clone(), &r, false, None, true).unwrap_err().contains("C/C++ builds only"));
-        assert!(plan(p.clone(), &r, true, Some("i686-unknown-linux-gnu"), true).unwrap_err().contains("does not apply to the target"));
-        assert!(plan(p, &r, true, None, false).unwrap_err().contains("Firecracker"));
+        assert!(plan(p.clone(), &r, C, None, true).is_ok());
+        assert!(plan(p.clone(), &r, C, Some("x86_64-unknown-linux-gnu"), true).is_ok());
+        assert!(plan(p.clone(), &r, &[], None, true).unwrap_err().contains("C/C++ builds only"));
+        assert!(plan(p.clone(), &r, C, Some("i686-unknown-linux-gnu"), true).unwrap_err().contains("does not apply to the target"));
+        assert!(plan(p, &r, C, None, false).unwrap_err().contains("Firecracker"));
     }
 
     #[test]
     fn test_flags_and_guest_files() {
         let r = rules();
         let p = parse_policy("[swarog_ext]\nlink = [\"audit-unbounded-copy\", \"ct-memcmp\"]\n", &r).unwrap().unwrap();
-        let pl = plan(p, &r, true, None, true).unwrap();
+        let pl = plan(p, &r, C, None, true).unwrap();
         let (c, l) = pl.build_flags();
         assert_eq!(c, ["-fno-builtin-memcmp", "-fno-builtin-bcmp"]);
         assert_eq!(l, ["-Wl,--wrap=memcmp", "-Wl,--wrap=bcmp", "-Wl,--wrap=__memcmpeq", "/run/in/koval-ext/xl-1.o"]);
@@ -925,7 +927,7 @@ mod tests {
         assert!(!f.contains_key("xl-0.c"), "a detect rule has no replacement");
         assert!(String::from_utf8_lossy(&f["xl-symbols"]).contains("strcpy\0"));
         // Only detect rules: no flags at all.
-        let d = plan(parse_policy("[swarog_ext]\nlink = [\"audit-unbounded-copy\"]\n", &r).unwrap().unwrap(), &r, true, None, true).unwrap();
+        let d = plan(parse_policy("[swarog_ext]\nlink = [\"audit-unbounded-copy\"]\n", &r).unwrap().unwrap(), &r, C, None, true).unwrap();
         assert_eq!(d.build_flags(), (vec![], vec![]));
         assert_eq!(d.ctl_files().iter().find(|(n, _)| n == "xl-rules").unwrap().1, b"");
         // The cache text names the rules and changes with the policy.
@@ -1003,7 +1005,7 @@ mod tests {
             for d in [&ctl, &out, &obj] {
                 std::fs::create_dir_all(d).unwrap();
             }
-            let pl = plan(parse_policy(toml, rule_set).unwrap().unwrap(), rule_set, true, None, true).unwrap();
+            let pl = plan(parse_policy(toml, rule_set).unwrap().unwrap(), rule_set, C, None, true).unwrap();
             for (n, data) in pl.ctl_files() {
                 std::fs::write(ctl.join(n), data).unwrap();
             }
@@ -1056,7 +1058,7 @@ mod tests {
         {
             let d = std::env::temp_dir().join(format!("koval_xl_exit6_{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(d.join(RESULTS_DIR)).unwrap();
-            let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), true, None, true).unwrap();
+            let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), C, None, true).unwrap();
             let cases = cmp3_cases();
             let good: String = cases.iter().map(|c| format!("{} {}\n", cmp3_reference(c), cmp3_reference(c))).collect();
             std::fs::write(d.join("x.c"), "#include <string.h>\nint __wrap_memcmp(const void*,const void*,size_t);int __wrap_bcmp(const void*,const void*,size_t);int __wrap___memcmpeq(const void*,const void*,size_t);\n").unwrap();

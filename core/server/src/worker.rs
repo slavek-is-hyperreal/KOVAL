@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Receiver;
 
-use crate::backend::{BuildError, BuildRequest, Detection};
+use crate::backend::{BuildBackend, BuildError, BuildRequest, Detection, Flags};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -535,12 +535,12 @@ pub(crate) fn swarog_plan(
     raw_toml: &str,
     job: &Job,
     env: &HashMap<String, String>,
-    is_c: bool,
+    backend: &dyn BuildBackend,
     in_vm: bool,
     rootfs: &Path,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
-    let mut policy = swarog::parse_policy_or(raw_toml, swarog::default_enable(is_c))?;
+    let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;
     if let Some(request) = &job.options.swarog {
         swarog::apply_request(&mut policy, request)?;
     }
@@ -568,7 +568,7 @@ pub(crate) fn swarog_plan(
     // build they only reach C code compiled by build scripts, which SWARog
     // does not handle either way; rustc itself cannot be replaced there.
     let none = HashMap::new();
-    let plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if is_c { env } else { &none }, plugin);
+    let plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if backend.flags() == Flags::CFlags { env } else { &none }, plugin);
     if plan.first_with_swarog {
         plan.can_apply().map_err(|e| format!("{}: SWARog cannot be applied: {}", swarog::CODE_FAILED, e))?;
     }
@@ -577,10 +577,10 @@ pub(crate) fn swarog_plan(
 
 /// The job's SWARog Ext link rules (`[swarog_ext] link`), checked against
 /// the job; `None` without rules.
-pub(crate) fn ext_link_plan(raw_toml: &str, is_c: bool, target: Option<&str>, in_vm: bool) -> Result<Option<crate::extlink::Plan>, String> {
+pub(crate) fn ext_link_plan(raw_toml: &str, backend: &dyn BuildBackend, target: Option<&str>, in_vm: bool) -> Result<Option<crate::extlink::Plan>, String> {
     let rules = crate::extlink::builtin();
     match crate::extlink::parse_policy(raw_toml, &rules)? {
-        Some(p) => crate::extlink::plan(p, &rules, is_c, target, in_vm).map(Some),
+        Some(p) => crate::extlink::plan(p, &rules, backend.link_languages(), target, in_vm).map(Some),
         None => Ok(None),
     }
 }
@@ -2822,7 +2822,7 @@ fn main() {
             let mut flags = crate::backend::c::rule_flags(hardware, &config, toml_text).unwrap();
             flags.cflags.splice(0..0, c_default_flags(hardware, &config, job.target.as_deref()));
             flags.finalize();
-            let plan = swarog_plan(toml_text, &job, &build_config.env, true, true, &cfg.rootfs).unwrap().unwrap();
+            let plan = swarog_plan(toml_text, &job, &build_config.env, crate::backend::by_id("c").unwrap(), true, &cfg.rootfs).unwrap().unwrap();
             let policy = crate::timetravel::parse_policy(toml_text).unwrap();
             let arguments = crate::options::Arguments { make: make.iter().map(|s| s.to_string()).collect(), ..Default::default() };
             let meta_dir = root.join(format!("meta-{}", name));
@@ -3265,7 +3265,7 @@ fn main() {
         hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
         for (name, toml_text, rule_set) in cases {
             let policy = extlink::parse_policy(&toml_text, rule_set).unwrap().expect("[swarog_ext]");
-            let plan = extlink::plan(policy, rule_set, true, None, true).unwrap();
+            let plan = extlink::plan(policy, rule_set, &["c", "c++"], None, true).unwrap();
             let job = Job {
                 id: Uuid::new_v4().to_string(),
                 token_id: 1,
@@ -4163,25 +4163,25 @@ fn main() {
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         // A file that is not an image: no plugin, which `auto` tolerates until it needs it.
         let no_image = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let plan = |toml: &str, job: &Job, is_c: bool, in_vm: bool| swarog_plan(toml, job, &cc, is_c, in_vm, &no_image);
-        let p = plan("", &job, false, true).unwrap().unwrap();
+        let plan = |toml: &str, job: &Job, language: &str, in_vm: bool| swarog_plan(toml, job, &cc, crate::backend::by_id(language).unwrap(), in_vm, &no_image);
+        let p = plan("", &job, "rust", true).unwrap().unwrap();
         assert!(p.scan && !p.first_with_swarog, "a Rust job is scanned by default, as a C/C++ job is");
         assert_eq!(p.policy.enable, crate::swarog::Enable::Scan, "without [swarog] a Rust job only gets warnings");
-        assert_eq!(plan("", &job, true, true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
-        assert_eq!(plan("[swarog]\n", &job, false, true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
+        assert_eq!(plan("", &job, "c", true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
+        assert_eq!(plan("[swarog]\n", &job, "rust", true).unwrap().unwrap().policy.enable, crate::swarog::Enable::Auto);
         assert_eq!(p.compiler_overridden, None, "CC does not replace rustc");
-        assert_eq!(plan("", &job, true, true).unwrap().unwrap().compiler_overridden.as_deref(), Some("CC"));
-        for is_c in [false, true] {
-            assert!(!plan("[swarog]\nenable = false\n", &job, is_c, true).unwrap().unwrap().scan);
-            assert!(plan("[swarog]\nenable = 3\n", &job, is_c, true).is_err(), "a bad [swarog] table fails the job");
+        assert_eq!(plan("", &job, "c", true).unwrap().unwrap().compiler_overridden.as_deref(), Some("CC"));
+        for language in ["rust", "c"] {
+            assert!(!plan("[swarog]\nenable = false\n", &job, language, true).unwrap().unwrap().scan);
+            assert!(plan("[swarog]\nenable = 3\n", &job, language, true).is_err(), "a bad [swarog] table fails the job");
         }
-        let e = plan("[swarog]\nenable = true\n", &job, false, true).unwrap_err();
+        let e = plan("[swarog]\nenable = true\n", &job, "rust", true).unwrap_err();
         assert!(e.contains("no SWARog plugin") || e.contains("unsquashfs"), "{}", e);
         // Host mode has no plugin: nothing is scanned, and `true` is an error.
-        assert!(plan("", &job, false, false).unwrap().is_none());
-        assert!(plan("[swarog]\nenable = true\n", &job, false, false).unwrap_err().starts_with("KV-B0003"));
+        assert!(plan("", &job, "rust", false).unwrap().is_none());
+        assert!(plan("[swarog]\nenable = true\n", &job, "rust", false).unwrap_err().starts_with("KV-B0003"));
         job.target = Some("aarch64-unknown-linux-gnu".to_string());
-        assert!(!plan("", &job, false, true).unwrap().unwrap().scan);
+        assert!(!plan("", &job, "rust", true).unwrap().unwrap().scan);
     }
 
     /// SWARog end to end for Rust (direct-dev launcher): the avx2-demo fixture

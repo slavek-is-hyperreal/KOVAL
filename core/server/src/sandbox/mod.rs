@@ -139,11 +139,10 @@ impl Config {
     /// image that was really booted.
     pub fn for_backend(&self, backend_id: &str) -> Result<Config, String> {
         let mut c = self.clone();
-        if backend_id == "c" {
-            c.rootfs = self
-                .rootfs_c
-                .clone()
-                .ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())?;
+        if let Some(backend) = crate::backend::by_id(backend_id) {
+            if let Some(rootfs) = backend.root_image(self)? {
+                c.rootfs = rootfs;
+            }
         }
         Ok(c)
     }

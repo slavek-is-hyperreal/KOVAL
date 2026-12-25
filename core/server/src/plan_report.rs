@@ -1,6 +1,7 @@
 //! Describes a [`planning::Plan`] for `POST /plan`: where every flag comes
 //! from, what SWARog would do and what is only known after a build.
 
+use crate::backend::Flags as FlagKind;
 use crate::cache::is_cacheable_job_type;
 use crate::forge::{ForgeRule, KovalToml};
 use crate::queue::Job;
@@ -70,7 +71,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
     let target = job.target.as_deref();
     let mut out = Flags(Vec::new());
 
-    if plan.is_c {
+    if plan.backend.flags() == FlagKind::CFlags {
         let mut defaults = planning::c_default_flags(&job.hardware, config, target);
         let mut taken = [0usize; 3];
         for f in defaults.drain(..) {
@@ -117,7 +118,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             ldflags.into_iter().for_each(|v| out.add("ldflags", v, source));
         }
         // The compiler wrappers of a 32-bit build put these in front of all of the above.
-        for v in crate::ctarget::get(target)?.wrapper_flags(&job.hardware) {
+        for v in plan.backend.wrapper_flags(target, &job.hardware)? {
             out.add("cflags", v, WRAPPER_SOURCE);
         }
     } else {
@@ -142,7 +143,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
         }
     }
 
-    let cache_env: Vec<String> = if plan.cache_defines && !plan.is_c {
+    let cache_env: Vec<String> = if plan.cache_defines && plan.backend.flags() != FlagKind::CFlags {
         crate::cachedefs::rust_env(&job.hardware.cpu).into_iter().map(|(k, _)| k).collect()
     } else {
         Vec::new()
@@ -238,7 +239,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
         w.push("the hardware profile names no CPU features: the build gets no CPU-specific flags".to_string());
     } else if config.defaults.hardware
         // A 32-bit CPU with nothing above SSE2 is an ordinary C/C++ target.
-        && !(plan.is_c && job.target.as_deref() == Some(crate::ctarget::I686))
+        && !plan.backend.plain_target(job.target.as_deref())
         && crate::hwdefaults::cpu_features(&job.hardware, job.target.as_deref()).is_empty()
     {
         w.push("the default hardware rules add nothing: the profile's CPU does not fit the target architecture or names no known feature".to_string());
@@ -254,7 +255,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
         for name in blocked {
             w.push(format!("koval.toml [[rules]] #{}: the environment variable {name} is blocked and will not be set", i + 1));
         }
-        if plan.is_c && (rule.rustflags.is_some() || rule.features.is_some()) {
+        if plan.backend.flags() == FlagKind::CFlags && (rule.rustflags.is_some() || rule.features.is_some()) {
             w.push(format!("koval.toml [[rules]] #{}: rustflags and features do nothing in a C/C++ build", i + 1));
         }
     }
@@ -271,7 +272,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
 fn certain_failures(plan: &planning::Plan, build_dir: &Path) -> Vec<String> {
     let found = if !plan.in_vm {
         None
-    } else if plan.is_c {
+    } else if plan.backend.language().fetch != "cargo" {
         // Without the PGO flags: their paths are the server's.
         let mut flags = plan.c_flags.clone();
         for list in [&mut flags.cflags, &mut flags.ldflags] {
@@ -294,22 +295,7 @@ pub fn describe(
     let raw_toml = crate::worker::read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
     let mut all_warnings = if cache.status == "hit" { Vec::new() } else { certain_failures(plan, build_dir) };
     all_warnings.extend(warnings(job, plan));
-    let build_system = match &plan.detection {
-        crate::backend::Detection::C(c) => c.system.guest_name().to_string(),
-        crate::backend::Detection::Rust(mode) => {
-            use crate::backend::rust::BuildMode as M;
-            match mode {
-                M::Workspace => "cargo, whole workspace".to_string(),
-                M::PackageInWorkspace(p) => format!("cargo, package {p}"),
-                M::PackageBinary(p, b) => format!("cargo, binary {b} of package {p}"),
-                M::SpecificBinary(b) => format!("cargo, binary {b}"),
-                M::MultiBin => "cargo, all binaries".to_string(),
-                M::Binaries(names, None) => format!("cargo, binaries {}", names.join(", ")),
-                M::Binaries(names, Some(p)) => format!("cargo, binaries {} of package {p}", names.join(", ")),
-                M::SinglePackage(p) => format!("cargo, package {p}"),
-            }
-        }
-    };
+    let build_system = plan.backend.build_system(&plan.detection);
     let image = plan.in_vm.then(|| plan.tool_versions.as_deref().and_then(crate::provenance::image_digests)).flatten().map(|d| {
         let digest = |name: &str| d.iter().find(|(n, _)| n == name).and_then(|(_, set)| set.get("sha256")).cloned().unwrap_or_default();
         PlanImage { kernel: digest("kernel"), rootfs: digest("rootfs") }

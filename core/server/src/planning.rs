@@ -4,7 +4,7 @@
 //! Both the worker (`worker::run_job`) and `POST /plan` use these functions, so
 //! a plan cannot drift from the build. `POST /plan` runs no code of the project.
 
-use crate::backend::{BuildBackend, Detection};
+use crate::backend::{BuildBackend, Detection, Flags};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -125,7 +125,6 @@ pub struct Plan {
     pub backend: &'static dyn BuildBackend,
     pub detection: Detection,
     pub vm_cfg: crate::sandbox::Config,
-    pub is_c: bool,
     pub c_flags: crate::backend::c::CFlags,
     pub swarog: Option<crate::swarog::Plan>,
     /// Under `enable = "scan"`, whether the build image has SWARog (`None`: it
@@ -176,17 +175,12 @@ pub fn plan(
     // Each backend boots its own root filesystem; the cache key below must
     // name the same image, so both use this configuration.
     let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
-    let is_c = matches!(detection, Detection::C(_));
+    let language = backend.language();
+    let cflags = backend.flags() == Flags::CFlags;
     // From here on `job.target` is the effective target.
-    let effective;
-    let job: &Job = if is_c {
-        effective = Job { target: crate::ctarget::effective(job.target.as_deref(), &job.hardware), ..job.clone() };
-        &effective
-    } else {
-        let target = crate::backend::rust::effective_target(job.target.as_deref()).map(str::to_string);
-        effective = Job { target, ..job.clone() };
-        &effective
-    };
+    let target = backend.target(job.target.as_deref(), &job.hardware);
+    let effective = Job { target, ..job.clone() };
+    let job: &Job = &effective;
     // Time-travel test (`[time_travel]`): validated here, before any VM
     // starts. It needs the VM (the guest clock is set, never the host's) and
     // a target the VM can execute. Instrumented PGO builds are not run.
@@ -207,24 +201,21 @@ pub fn plan(
     };
     let time_travel_cache = time_travel.as_ref().map(|p| p.cache_string()).unwrap_or_default();
 
-    if cache_defines && !is_c {
+    // `cache_values`: as `-D` flags under `cflags` (below), else in the env.
+    let cache_values = cache_defines && language.cache_values.as_deref() == Some("defines");
+    if cache_values && !cflags {
         for (k, v) in crate::cachedefs::rust_env(&job.hardware.cpu) {
             build_config.env.insert(k, v);
         }
     }
-    if is_c {
-        if !in_vm {
-            return Err(Project("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev".to_string()));
-        }
-        crate::ctarget::get(job.target.as_deref()).map_err(Project)?;
-    }
+    backend.check_environment(job.target.as_deref(), in_vm).map_err(Project)?;
     // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
     // Default hardware rules first (the same CPU features as for Rust), then
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
     let raw = read_toml(build_dir)?;
-    let swarog = swarog_plan(&raw, job, &build_config.env, is_c, in_vm, &vm_cfg.rootfs).map_err(|e| {
+    let swarog = swarog_plan(&raw, job, &build_config.env, backend, in_vm, &vm_cfg.rootfs).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
         if e.starts_with("KV-") || e.starts_with("koval.toml") {
@@ -234,23 +225,19 @@ pub fn plan(
         }
     })?;
     // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
-    let ext_link = ext_link_plan(&raw, is_c, job.target.as_deref(), in_vm).map_err(Project)?;
+    let ext_link = ext_link_plan(&raw, backend, job.target.as_deref(), in_vm).map_err(Project)?;
     let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
-    if is_c {
+    if cflags {
         c_flags = crate::backend::c::rule_flags(&job.hardware, &config, &raw).map_err(Project)?;
         let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
         c_flags.cflags.splice(0..0, defaults);
-        if cache_defines {
+        if cache_values {
             let pgo = job.job_type.starts_with("pgo_");
             crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
         }
         c_flags.finalize();
-        // The guest script decides how the flags reach the build.
-        c_flags_rules = format!("{};guest={}", c_flags.cache_string(), crate::sandbox::guest_c_script_sha256());
-        let wrapper = crate::ctarget::get(job.target.as_deref()).map_err(Project)?.wrapper_flags(&job.hardware);
-        if !wrapper.is_empty() {
-            c_flags_rules.push_str(&format!(";wrapper={}", wrapper.join(" ")));
-        }
+        let suffix = backend.flags_key_suffix(job.target.as_deref(), &job.hardware).map_err(Project)?;
+        c_flags_rules = format!("{}{suffix}", c_flags.cache_string());
     }
 
     // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
@@ -259,29 +246,24 @@ pub fn plan(
     let cmake_args = resolve_cmake_args(&detection, build_dir, job.cmake_args.as_deref().unwrap_or_default()).map_err(Project)?;
 
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
-    let system = match &detection {
-        Detection::C(c) => Some(c.system),
-        Detection::Rust(_) => None,
-    };
-    let arguments = crate::options::arguments(system, &raw, &job.options).map_err(Project)?;
+    let arguments = crate::options::arguments(detection.system(), &raw, &job.options).map_err(Project)?;
     // Only what changes the build and is not in another field of the key.
     let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() {
         String::new()
     } else {
         serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries }).to_string()
     };
-    // Cargo jobs that name a package were once built without it: their old
-    // cache entries may hold another program.
-    if !is_c && job.package.is_some() {
-        options_cache.push_str(";cargo-package=2");
+    if job.package.is_some() {
+        options_cache.push_str(backend.package_key_suffix());
     }
 
     // Compiler flags of PGO jobs.
     let mut rustflags = build_config.rustflags.clone();
     let mut pgo_profile_sha256: Option<String> = None;
     let mut pgo_merged: Option<PathBuf> = None;
+    let clang_pgo = language.pgo.as_deref() == Some("clang");
     if job.job_type == "pgo_instrument" {
-        if is_c {
+        if clang_pgo {
             c_flags.append(&crate::backend::c::pgo_instrument_flags(&ctx.artifacts_dir.join("pgo").join(&job.id)));
         } else {
             let inst_flags = crate::pgo::instrument_flags(&job.id, ctx.artifacts_dir);
@@ -320,7 +302,7 @@ pub fn plan(
 
         pgo_profile_sha256 = Some(sha256_file(&merged_path).map_err(|e| Server(format!("Failed to hash merged PGO profile: {}", e)))?);
 
-        if is_c {
+        if clang_pgo {
             c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
         } else {
             let opt_flags = crate::pgo::optimize_flags(&merged_path);
@@ -343,7 +325,7 @@ pub fn plan(
         None
     };
     let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default();
-    let builder = crate::buildid::identity(&vm_cfg, in_vm, is_c).map_err(Server)?;
+    let builder = crate::buildid::identity(&vm_cfg, in_vm, language.fetch != "cargo").map_err(Server)?;
     let cache_key = tool_versions.as_ref().map(|tool_versions| {
         let input = crate::cache::CacheKeyInput {
             backend: backend.id(),
@@ -352,7 +334,7 @@ pub fn plan(
             pgo_profile_sha256: pgo_profile_sha256.as_deref(),
             project: &job.project,
             resolved_commit: &resolved_sha,
-            rustflags: if is_c { &c_flags_rules } else { &build_config.rustflags },
+            rustflags: if cflags { &c_flags_rules } else { &build_config.rustflags },
             swarog: swarog_cache.as_str(),
             features: build_config.features.iter().map(|s| s.as_str()).collect(),
             env: build_config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
@@ -390,7 +372,6 @@ pub fn plan(
         backend,
         detection,
         vm_cfg,
-        is_c,
         c_flags,
         swarog,
         scan_image,
