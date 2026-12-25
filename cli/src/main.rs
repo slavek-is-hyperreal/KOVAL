@@ -49,6 +49,21 @@ enum Commands {
     Config(ConfigArgs),
     /// The users and services that have signed in (administrators)
     Token(TokenArgs),
+    /// Make a one-time code that lets the installer on another computer build one project for it
+    InstallCode {
+        /// The project's https address
+        #[arg(required_unless_present_any = ["list", "withdraw"])]
+        project: Option<String>,
+        /// Branch, tag or commit (default: the project's default branch)
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+        /// Your codes and passes that are waiting, in use or just ended
+        #[arg(long, conflicts_with_all = ["project", "git_ref", "withdraw"])]
+        list: bool,
+        /// End a code or pass of yours, and the build it made
+        #[arg(long, value_name = "ID", conflicts_with_all = ["project", "git_ref"])]
+        withdraw: Option<i64>,
+    },
     /// Track and inspect compilation job histories
     Job(JobArgs),
     /// Manage active webhook notification endpoints
@@ -1090,6 +1105,17 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     interrupt::watch(r.mode, interrupt::waiting(&job_id));
                     job_log_follow(&|| client(&config, &tokens), r, &job_id, raw)?
                 }
+            }
+        }
+        Commands::InstallCode { project, git_ref, list, withdraw } => {
+            let api = client(&config, &tokens)?;
+            match (project, withdraw, list) {
+                (_, Some(id), _) => {
+                    api.withdraw_install_code(id)?;
+                    Output::InstallWithdrawn { id }
+                }
+                (Some(project), None, false) => Output::InstallCode(api.create_install_code(&project, git_ref.as_deref())?),
+                _ => Output::InstallCodes(api.list_install_codes()?),
             }
         }
         Commands::Webhook(w) => {
