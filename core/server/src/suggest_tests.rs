@@ -119,13 +119,11 @@ fn a_macro_switch_is_passed_through_a_variable_the_makefile_leaves_open() {
 
 #[test]
 fn configure_that_wants_a_configuration_gets_the_best_one_for_the_cpu() {
-    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "# list\nsandybridge: sandybridge\nhaswell: haswell\npenryn: penryn\n")]);
+    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "sandybridge: sandybridge\n")]);
     let log = "configure: *** No configuration given! ***\nconfigure: Please re-run 'configure' and specify one\n\
                configure:   haswell (haswell)\nconfigure:   sandybridge (sandybridge)\nconfigure:   penryn (penryn)\nconfigure:   zen (zen)\n";
     let s = ask(&root, &job(IVY), &[], "C/C++ build failed", log);
     assert_eq!(values(&s), ["configure_args sandybridge"]);
-    let found = s.unwrap();
-    assert_eq!((found.items[0].file.as_deref(), found.items[0].line), (Some("registry"), Some(2)));
     assert!(ask(&root, &job(IVY), &[], "C/C++ build failed", "error: haswell sandybridge penryn").is_none());
 }
 
@@ -141,12 +139,9 @@ fn a_processor_chosen_by_the_build_machine_is_not_passed_over_in_silence() {
     let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
     assert_eq!(doc["suggestions"]["request"]["cmake_args"], serde_json::json!(["-DTARGET=NEHALEM"]), "{doc}");
     assert_eq!(doc["swarog"]["warnings"].as_array().unwrap().len(), 1);
-    // A list of processors beside the build files knows more names.
-    let few = CHOOSES.replace("NEHALEM", "PENRYN");
-    for (list, best) in [("", "PENRYN"), ("Intel:\nPENRYN\nNEHALEM\nHASWELL\n", "NEHALEM"), ("nehalem\nhaswell\nzen\n", "PENRYN")] {
-        let s = ask(&tree(&[("CMakeLists.txt", &few), ("Targets.txt", list)]), &job(WESTMERE), &["avx"], REFUSED, "");
-        assert_eq!(values(&s), [format!("cmake_args -DTARGET={best}")]);
-    }
+    // Only names the build files compare with: a list in another file is not read.
+    let few = tree(&[("CMakeLists.txt", &CHOOSES.replace("NEHALEM", "PENRYN")), ("Targets.txt", "PENRYN\nNEHALEM\nHASWELL\n")]);
+    assert_eq!(values(&ask(&few, &job(WESTMERE), &["avx"], REFUSED, "")), ["cmake_args -DTARGET=PENRYN"]);
     // The same kind of CPU: the metadata stays as it was.
     let same = finished(Some("{}".into()), &job(IVY), &root, Note::default(), set(IVY));
     assert_eq!(same.as_deref(), Some("{}"));
@@ -164,20 +159,14 @@ fn a_wrong_processor_in_the_request_is_replaced() {
     wrong.cmake_args = Some(vec!["-DTARGET=NEHALEM".into()]);
     assert!(ask(&root, &wrong, &["avx2"], REFUSED, "").is_none());
 
-    // A word of ./configure; `auto` asks the build machine.
-    let files = [("configure", "#!/bin/sh\n"), ("registry", "haswell: haswell\nsandybridge: sandybridge\npenryn: penryn\n")];
-    let root = tree(&files);
-    let words = |flags: &str, word: &str| {
-        let mut j = job(flags);
-        j.options.configure_args = vec!["--enable-x".into(), word.into()];
-        ask(&root, &j, &["avx"], REFUSED, "").map(|s| s.request.options.configure_args)
-    };
-    assert_eq!(words(IVY, "haswell").unwrap(), ["--enable-x", "sandybridge"]);
-    assert_eq!(words(WESTMERE, "auto").unwrap(), ["--enable-x", "penryn"]);
-    assert!(words(IVY, "auto").is_none() && words(IVY, "penryn").is_none());
-    // A value of koval.toml cannot be changed by a request: no such command.
-    let filed = tree(&[files[0], files[1], ("koval.toml", "[c]\nconfigure_args = [\"haswell\"]\n")]);
-    assert!(ask(&filed, &job(IVY), &["avx2"], REFUSED, "").is_none());
+    // A word of ./configure is replaced only by a name that ./configure printed.
+    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "haswell: haswell\nsandybridge: sandybridge\npenryn: penryn\n")]);
+    let mut worded = job(IVY);
+    worded.options.configure_args = vec!["--enable-x".into(), "haswell".into()];
+    let asks = "configure: no configuration of that name; specify one of: sandybridge penryn zen";
+    let s = ask(&root, &worded, &[], "C/C++ build failed", asks).unwrap();
+    assert_eq!((s.request.options.configure_args, s.items[0].reason.as_str()), (vec!["--enable-x".to_string(), "sandybridge".into()], "wrong_cpu"));
+    assert!(ask(&root, &worded, &["avx2"], REFUSED, "").is_none());
 }
 
 /// Nothing can be suggested, but the person still hears about it.
@@ -194,12 +183,20 @@ fn a_foreign_processor_is_said_when_there_is_nothing_to_suggest() {
     // The wrong name is in koval.toml, which a request cannot change.
     let filed = |toml: &str| tree(&[("CMakeLists.txt", CHOOSES), ("koval.toml", toml)]);
     assert!(said(&filed("[c]\ncmake_args = [\"-DTARGET=HASWELL\"]\n"), &job(IVY)));
-    let configure = tree(&[
-        ("configure", "#!/bin/sh\n"),
-        ("registry", "haswell: haswell\nsandybridge: sandybridge\npenryn: penryn\n"),
-        ("koval.toml", "[c]\nconfigure_args = [\"haswell\"]\n"),
-    ]);
-    assert!(said(&configure, &job(IVY)));
+    // A word of ./configure; `auto` asks the build machine.
+    let configure = tree(&[("configure", "#!/bin/sh\n")]);
+    let word = |flags: &str, word: &str| {
+        let mut j = job(flags);
+        j.options.configure_args = vec![word.into()];
+        said(&configure, &j)
+    };
+    assert!(word(IVY, "haswell") && word(WESTMERE, "auto"));
+    let quiet = |flags: &str, word: &str| {
+        let mut j = job(flags);
+        j.options.configure_args = vec![word.into()];
+        finished(Some("{}".into()), &j, &configure, Note::default(), set(IVY)).as_deref() == Some("{}")
+    };
+    assert!(quiet(IVY, "auto") && quiet(IVY, "penryn") && quiet(WESTMERE, "shared"));
     // One that fits is not worth a word.
     assert!(!said(&filed("[c]\ncmake_args = [\"-DTARGET=NEHALEM\"]\n"), &job(IVY)));
 }

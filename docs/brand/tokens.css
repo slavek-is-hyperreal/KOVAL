@@ -142,3 +142,16 @@
   --koval-mark-spark-2: #ffb454;
   --koval-mark-spark-3: #ffb454;
 }
+/* Cut paper: the same in light and dark. frame: one drawing, twelve a second. */
+:root {
+  --koval-paper-light: #f1f3f5;
+  --koval-paper-white: #ffffff;
+  --koval-paper-cream: #fff3e0;
+  --koval-paper-yellow: #e9a800;
+  --koval-paper-orange: #e26a12;
+  --koval-paper-red: #c9281c;
+  --koval-paper-steel: #1f4e9c;
+  --koval-paper-ink: #141414;
+  --koval-paper-pale: #d3d8de;
+  --koval-frame: 83.333ms;
+}
