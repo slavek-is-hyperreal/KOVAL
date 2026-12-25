@@ -4,16 +4,23 @@
 //!
 //! - a **request proof** says "the holder of this key sends exactly this
 //!   request to this server now". It is accepted once and for a short time.
-//! - an **act proof** says "yes" to one stored record of a dangerous act. The
-//!   record holds what a person was shown; the proof signs its digest.
+//! - an **act proof** says what only a person says, after typing the password of
+//!   the key ([`Act`]): "yes" to one dangerous act, "show me its text", or "open
+//!   the administrator's part". The kind is signed, so none stands for another.
 //!
 //! The two use different FIPS 204 context strings. The context is part of what
 //! is signed (FIPS 204, algorithms 2 and 3), so a signature of one kind never
 //! verifies as the other, nor as a signature of a build statement
-//! ([`crate::keys::CONTEXT`]). [`RequestSigner`] can sign requests only, of
-//! the one level it was made with: a program that holds one cannot say "yes" to
-//! an act, nor raise its level. Opening the
-//! administrator's part is therefore an act as well, never a request.
+//! ([`crate::keys::CONTEXT`]).
+//!
+//! # Keys
+//!
+//! A [`FactorKey`] is the lasting key of a computer; it needs the password. For
+//! work without the password [`FactorKey::open_part`] makes a second, fresh key,
+//! has the lasting one sign its id and level, and drops the lasting one. What
+//! stays is a [`RequestSigner`]. The server knows its key only together with the
+//! opened part, for requests of that level, and forgets it when the part closes:
+//! whoever steals it from memory can never confirm an act.
 //!
 //! # The bytes that are signed
 //!
@@ -23,20 +30,28 @@
 //! | Request, context `koval-proof-request-v1` | Act, context `koval-proof-act-v1` |
 //! |---|---|
 //! | key id: SHA-384 of the public key, 48 bytes | key id, 48 bytes |
-//! | level: `full` or `read` | SHA-384 of the record, 48 bytes |
-//! | method, as sent | time |
-//! | path with query, as sent | address of the server |
-//! | SHA-384 of the body (of nothing, when there is none) | |
-//! | time: seconds since 1970, 8 bytes, big-endian | |
+//! | level: `full` or `read` | kind: `approve`, `show` or `open` |
+//! | method, as sent | SHA-384 of the fields of the act, 48 bytes |
+//! | path with query, as sent | time |
+//! | SHA-384 of the body (of nothing, when there is none) | one-time value |
+//! | time: seconds since 1970, 8 bytes, big-endian | address of the server |
 //! | one-time value, 24 random bytes | |
 //! | SHA-384 of the bearer token | |
 //! | address of the server, as its administrator set it | |
+//!
+//! The fields of an act, each with its length as above, in this order:
+//!
+//! - `approve`: wish, issuer, subject, SHA-384 of the snapshot, English text,
+//!   Polish text. `koval` takes the texts it has shown, so a false server cannot
+//!   have a signature for an act by showing another one.
+//! - `show`: wish, issuer, subject.
+//! - `open`: issuer, subject, level, id of the new key.
 //!
 //! # The text that is sent
 //!
 //! ```text
 //! koval1-request.<key id>.<level>.<time>.<one-time value>.<signature>
-//! koval1-act.<key id>.<time>.<signature>
+//! koval1-act.<key id>.<time>.<one-time value>.<signature>
 //! ```
 //!
 //! Binary fields are base64url without padding (RFC 4648, section 5), the time
@@ -72,6 +87,10 @@ pub const MAX_AHEAD_S: i64 = 10;
 pub const MAX_TEXT: usize = 6400;
 /// Longest address of a server.
 pub const MAX_SERVER: usize = 512;
+/// Longest path with query.
+pub const MAX_PATH: usize = 8192;
+/// Longest text of an act in one language.
+pub const MAX_SHOWN: usize = 4 << 20;
 /// Length of the stored secret, the seed of FIPS 204, algorithm 6.
 pub const SEED_LEN: usize = 32;
 /// Length of an encoded public key.
@@ -140,6 +159,7 @@ impl Request<'_> {
         (1..=16).contains(&self.method.len())
             && self.method.bytes().all(|b| b.is_ascii_uppercase())
             && self.path.starts_with('/')
+            && self.path.len() <= MAX_PATH
             && self.path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
             && server_is_sound(self.server)
     }
@@ -159,16 +179,33 @@ impl Request<'_> {
     }
 }
 
-/// Whether `server` can be the address of a server in a proof: visible ASCII,
-/// not empty, at most [`MAX_SERVER`] bytes. It is compared byte for byte.
+/// Whether `server` can be the address of a server in a proof. It is compared
+/// byte for byte, so there is one spelling: `https://host` or `https://host:port`
+/// in lower case, without the usual port and without anything behind; `http`
+/// only for this computer itself. A name with other letters is written `xn--`.
 pub fn server_is_sound(server: &str) -> bool {
-    (1..=MAX_SERVER).contains(&server.len()) && server.bytes().all(|b| b.is_ascii_graphic())
+    let (rest, usual, secure) = match (server.strip_prefix("https://"), server.strip_prefix("http://")) {
+        (Some(r), _) => (r, 443, true),
+        (_, Some(r)) => (r, 80, false),
+        _ => return false,
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) if !p.ends_with(']') => (h, Some(p)),
+        _ => (rest, None),
+    };
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n != 0 && n != usual && n.to_string() == p));
+    let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        // The way the standard library writes an address is the one spelling.
+        Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| a.to_string() == v6),
+        None => host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')),
+    };
+    server.len() <= MAX_SERVER && port_ok && host_ok && (secure || matches!(host, "localhost" | "127.0.0.1" | "[::1]"))
 }
 
 fn fields(all: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::with_capacity(all.iter().map(|f| f.len() + 4).sum());
     for f in all {
-        // A request line is far below 4 GiB; a longer one must not wrap round.
+        // Every caller has checked its lengths; a longer one must not wrap round.
         let len = u32::try_from(f.len()).expect("a field of a proof is shorter than 4 GiB");
         out.extend_from_slice(&len.to_be_bytes());
         out.extend_from_slice(f);
@@ -176,8 +213,57 @@ fn fields(all: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-fn act_message(key: &KeyId, record: &[u8; 48], time: i64, server: &str) -> Vec<u8> {
-    fields(&[&key.0, record, &time.to_be_bytes(), server.as_bytes()])
+/// Who somebody is: the provider and its number for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Person<'a> {
+    pub issuer: &'a str,
+    pub subject: &'a str,
+}
+
+/// What a person confirms with the password of the key. The server fills it
+/// from what it has stored, never from what the sender says about it.
+#[derive(Debug, Clone, Copy)]
+pub enum Act<'a> {
+    /// "Yes" to a dangerous act, after its text was shown and the word typed.
+    Approve {
+        /// The number of the wish.
+        wish: &'a str,
+        person: Person<'a>,
+        /// SHA-384 of the snapshot the texts were made from.
+        snapshot: [u8; 48],
+        /// The whole texts as they were received and shown.
+        en: &'a str,
+        pl: &'a str,
+    },
+    /// Shows the text of one wish; approves nothing.
+    ShowText { wish: &'a str, person: Person<'a> },
+    /// Opens the administrator's part for the key `session`.
+    OpenPart { person: Person<'a>, level: Level, session: KeyId },
+}
+
+impl Act<'_> {
+    fn is_sound(&self) -> bool {
+        let short = |s: &str| (1..=MAX_SERVER).contains(&s.len());
+        let who = |p: &Person| short(p.issuer) && short(p.subject);
+        match self {
+            Act::Approve { wish, person, en, pl, .. } => short(wish) && who(person) && [en, pl].iter().all(|t| (1..=MAX_SHOWN).contains(&t.len())),
+            Act::ShowText { wish, person } => short(wish) && who(person),
+            Act::OpenPart { person, .. } => who(person),
+        }
+    }
+
+    fn message(&self, key: &KeyId, time: i64, nonce: &Nonce, server: &str) -> Vec<u8> {
+        let (kind, all) = match self {
+            Act::Approve { wish, person, snapshot, en, pl } => {
+                ("approve", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes(), snapshot, en.as_bytes(), pl.as_bytes()]))
+            }
+            Act::ShowText { wish, person } => ("show", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
+            Act::OpenPart { person, level, session } => {
+                ("open", fields(&[person.issuer.as_bytes(), person.subject.as_bytes(), level.id().as_bytes(), &session.0]))
+            }
+        };
+        fields(&[&key.0, kind.as_bytes(), &sha384(&all), &time.to_be_bytes(), nonce, server.as_bytes()])
+    }
 }
 
 /// Why a proof is refused.
@@ -188,6 +274,8 @@ pub enum Refusal {
     Malformed,
     /// Made with another key than the given one.
     OtherKey,
+    /// Of another level than the one the part was opened with.
+    OtherLevel,
     /// Too old, or from the future. The sender's clock minus the server's, in
     /// seconds; not proven, only for a message.
     Clock { ahead: i64 },
@@ -207,6 +295,7 @@ impl std::fmt::Display for Refusal {
         match self {
             Refusal::Malformed => f.write_str("the proof cannot be read"),
             Refusal::OtherKey => f.write_str("the proof was made with another key"),
+            Refusal::OtherLevel => f.write_str("the proof is of another level than the opened part"),
             Refusal::Clock { ahead } if *ahead < 0 => write!(f, "the proof is {} s old by the server's clock", ahead.unsigned_abs()),
             Refusal::Clock { ahead } => write!(f, "the proof is {ahead} s ahead of the server's clock"),
             Refusal::Signature => f.write_str("the proof does not fit"),
@@ -227,10 +316,12 @@ pub struct FactorKey {
     seed: Zeroizing<[u8; SEED_LEN]>,
 }
 
-/// The part of a [`FactorKey`] that signs requests of one level and nothing
-/// else, for a helper process that keeps a key open. No `Debug`.
+/// A fresh key for the time the administrator's part is open, for a helper
+/// process. It signs requests of one level; the lasting key is not in it. No
+/// `Debug`.
 pub struct RequestSigner {
     signing: Signing,
+    public: Vec<u8>,
     level: Level,
 }
 
@@ -275,26 +366,34 @@ impl FactorKey {
         self.signing.request(request, level, now)
     }
 
-    /// Says "yes" to the act whose record has this SHA-384. Only after a person
-    /// has read the text of the record and typed the password of the key.
-    pub fn sign_act(&self, record: &[u8; 48], server: &str, now: i64) -> Result<String, String> {
-        if !server_is_sound(server) || !time_is_sound(now) {
-            return Err("no proof can be made for this server address or time".into());
+    /// Confirms an act, once. Only after a person has typed the password of the
+    /// key; for [`Act::Approve`] also read the text and typed the word.
+    pub fn sign_act(&self, act: &Act, server: &str, now: i64) -> Result<String, String> {
+        if !act.is_sound() || !server_is_sound(server) || !time_is_sound(now) {
+            return Err("no proof can be made for this act, server address or time".into());
         }
-        let id = self.id();
-        let sig = self.signing.raw(&act_message(&id, record, now, server), ACT_CONTEXT)?;
-        Ok(ActProof { key: id, time: now, sig }.text())
+        let (key, nonce) = (self.id(), nonce()?);
+        let sig = self.signing.raw(&act.message(&key, now, &nonce, server), ACT_CONTEXT)?;
+        Ok(ActProof { key, time: now, nonce, sig }.text())
     }
 
-    /// Gives up everything but the signing of requests of this level.
-    pub fn into_request_signer(self, level: Level) -> RequestSigner {
-        RequestSigner { signing: self.signing, level }
+    /// Makes a fresh key for requests of this level and the proof that opens
+    /// the administrator's part for it ([`Act::OpenPart`]). The server gets the
+    /// proof and [`RequestSigner::public_key`]. The lasting key ends here.
+    pub fn open_part(self, person: Person, level: Level, server: &str, now: i64) -> Result<(RequestSigner, String), String> {
+        let fresh = FactorKey::generate()?;
+        let proof = self.sign_act(&Act::OpenPart { person, level, session: fresh.id() }, server, now)?;
+        Ok((RequestSigner { signing: fresh.signing, public: fresh.public, level }, proof))
     }
 }
 
 impl RequestSigner {
     pub fn id(&self) -> KeyId {
         self.signing.id
+    }
+
+    pub fn public_key(&self) -> &[u8] {
+        &self.public
     }
 
     pub fn level(&self) -> Level {
@@ -312,8 +411,7 @@ impl Signing {
         if !request.is_sound() || !time_is_sound(now) {
             return Err("no proof can be made for this request".into());
         }
-        let mut nonce = [0u8; NONCE_LEN];
-        getrandom::getrandom(&mut nonce).map_err(|e| format!("random generator failed: {e}"))?;
+        let nonce = nonce()?;
         let sig = self.raw(&request.message(&self.id, level, now, &nonce), REQUEST_CONTEXT)?;
         Ok(RequestProof { key: self.id, level, time: now, nonce, sig }.text())
     }
@@ -321,6 +419,12 @@ impl Signing {
     fn raw(&self, message: &[u8], context: &[u8]) -> Result<Box<Signature>, String> {
         self.secret.try_sign(message, context).map(Box::new).map_err(|e| format!("ML-DSA-87 signing failed: {e}"))
     }
+}
+
+fn nonce() -> Result<Nonce, String> {
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::getrandom(&mut nonce).map_err(|e| format!("random generator failed: {e}"))?;
+    Ok(nonce)
 }
 
 fn signature_holds(public_key: &[u8], message: &[u8], sig: &Signature, context: &[u8]) -> bool {
@@ -352,13 +456,6 @@ pub struct RequestProof {
     sig: Box<Signature>,
 }
 
-/// What a checked request proof says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Proven {
-    pub key: KeyId,
-    pub level: Level,
-}
-
 impl RequestProof {
     pub fn read(text: &str) -> Result<Self, Refusal> {
         let [key, level, time, nonce, sig] = parts(text, REQUEST_TAG)?;
@@ -376,22 +473,29 @@ impl RequestProof {
         format!("{REQUEST_TAG}.{}.{}.{time}.{}.{}", URL64.encode(key.0), level.id(), URL64.encode(nonce), URL64.encode(&sig[..]))
     }
 
-    /// Checks everything: key, time, signature over `request` as the server
-    /// saw it, and that this proof was never accepted before. The one-time
-    /// value is used up only by a proof that is right in all else.
-    pub fn verify(&self, public_key: &[u8], request: &Request, now: i64, used: &dyn OneTime) -> Result<Proven, Refusal> {
+    /// Checks everything: key, level, time, signature over `request` as the
+    /// server saw it, and that this proof was never accepted before. The
+    /// one-time value is used up only by a proof that is right in all else.
+    ///
+    /// `public_key` and `level` are those the server stored when the part was
+    /// opened ([`Act::OpenPart`]). The level in the proof gives nothing: whoever
+    /// stole the key of a read-only part can write any level there.
+    pub fn verify(&self, public_key: &[u8], level: Level, request: &Request, now: i64, used: &dyn OneTime) -> Result<KeyId, Refusal> {
         if !request.is_sound() {
             return Err(Refusal::Malformed);
         }
         if KeyId::of(public_key) != self.key {
             return Err(Refusal::OtherKey);
         }
+        if self.level != level {
+            return Err(Refusal::OtherLevel);
+        }
         within_time(self.time, now)?;
         if !signature_holds(public_key, &request.message(&self.key, self.level, self.time, &self.nonce), &self.sig, REQUEST_CONTEXT) {
             return Err(Refusal::Signature);
         }
         used.take(&self.key, &self.nonce, self.time, now)?;
-        Ok(Proven { key: self.key, level: self.level })
+        Ok(self.key)
     }
 }
 
@@ -399,13 +503,14 @@ impl RequestProof {
 pub struct ActProof {
     key: KeyId,
     time: i64,
+    nonce: Nonce,
     sig: Box<Signature>,
 }
 
 impl ActProof {
     pub fn read(text: &str) -> Result<Self, Refusal> {
-        let [key, time, sig] = parts(text, ACT_TAG)?;
-        Ok(ActProof { key: KeyId(*binary(key)?), time: decimal(time)?, sig: binary(sig)? })
+        let [key, time, nonce, sig] = parts(text, ACT_TAG)?;
+        Ok(ActProof { key: KeyId(*binary(key)?), time: decimal(time)?, nonce: *binary(nonce)?, sig: binary(sig)? })
     }
 
     /// The key the sender claims to hold.
@@ -414,32 +519,35 @@ impl ActProof {
     }
 
     fn text(&self) -> String {
-        format!("{ACT_TAG}.{}.{}.{}", URL64.encode(self.key.0), self.time, URL64.encode(&self.sig[..]))
+        format!("{ACT_TAG}.{}.{}.{}.{}", URL64.encode(self.key.0), self.time, URL64.encode(self.nonce), URL64.encode(&self.sig[..]))
     }
 
-    /// Checks key, time and signature. There is no one-time value: the record
-    /// is one. **The caller must use the record up in the same transaction**
-    /// that accepts this proof, or the same "yes" counts twice.
-    pub fn verify(&self, public_key: &[u8], record: &[u8; 48], server: &str, now: i64) -> Result<KeyId, Refusal> {
+    /// Checks everything: key, time, signature over just this act, and that the
+    /// proof was never accepted before. `public_key` is that of a *factor* of
+    /// the act's person, never the key of an opened part. A wish must be used
+    /// up as well, in the transaction that does the act: two different proofs
+    /// for one wish are both right here.
+    pub fn verify(&self, public_key: &[u8], act: &Act, server: &str, now: i64, used: &dyn OneTime) -> Result<KeyId, Refusal> {
         if KeyId::of(public_key) != self.key {
             return Err(Refusal::OtherKey);
         }
         within_time(self.time, now)?;
-        self.signed_at(public_key, record, server)?;
+        self.signed_at(public_key, act, server)?;
+        used.take(&self.key, &self.nonce, self.time, now)?;
         Ok(self.key)
     }
 
     /// For looking at a stored proof later, as evidence: the time the signer
     /// wrote, when the signature holds. It says nothing about whether the
     /// proof was, or may be, accepted.
-    pub fn signed_at(&self, public_key: &[u8], record: &[u8; 48], server: &str) -> Result<i64, Refusal> {
-        if !server_is_sound(server) {
+    pub fn signed_at(&self, public_key: &[u8], act: &Act, server: &str) -> Result<i64, Refusal> {
+        if !act.is_sound() || !server_is_sound(server) {
             return Err(Refusal::Malformed);
         }
         if KeyId::of(public_key) != self.key {
             return Err(Refusal::OtherKey);
         }
-        if signature_holds(public_key, &act_message(&self.key, record, self.time, server), &self.sig, ACT_CONTEXT) {
+        if signature_holds(public_key, &act.message(&self.key, self.time, &self.nonce, server), &self.sig, ACT_CONTEXT) {
             Ok(self.time)
         } else {
             Err(Refusal::Signature)
@@ -497,7 +605,10 @@ pub trait OneTime {
 ///   and nothing from within a span is accepted. So a clock that ran far ahead
 ///   for a while and was put right locks nobody out.
 /// - **After a restart** the memory is empty. Proofs that the process before
-///   may have accepted are refused until they are too old.
+///   may have accepted are refused for [`GUARD`], measured by a clock nobody can
+///   set. By then they are too old, also when checking took a while or the
+///   server's clock was set back by some minutes. Who has a right clock waits
+///   11 seconds.
 pub struct Memory {
     inner: Mutex<Seen>,
     total: usize,
@@ -505,6 +616,11 @@ pub struct Memory {
     started: Instant,
     started_at: i64,
 }
+
+/// How long the time of the start counts. More than the 70 seconds a proof can
+/// live, with room for the clock. Not endless: a server that started with a
+/// clock far ahead would lock everybody out.
+const GUARD: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 struct Seen {
@@ -558,8 +674,10 @@ impl Memory {
     fn take_at(&self, running: Duration, key: &KeyId, nonce: &Nonce, time: i64, now: i64) -> Result<(), Refusal> {
         // The process before this one accepted nothing dated later than this.
         let before = self.started_at.saturating_add(MAX_AHEAD_S);
-        if time <= before && running < Duration::from_secs((MAX_AGE_S + MAX_AHEAD_S + 1).unsigned_abs()) {
-            return Err(Refusal::JustStarted { wait: (before + 1 - now).clamp(1, MAX_AGE_S) });
+        if time <= before && running < GUARD {
+            // By the sender's clock, as the next proof will be dated by it.
+            let rest = i64::try_from((GUARD - running).as_secs()).unwrap_or(0).saturating_add(1);
+            return Err(Refusal::JustStarted { wait: before.saturating_sub(time).saturating_add(1).min(rest) });
         }
         // A panic elsewhere leaves the set usable: each step below is complete.
         let mut seen = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
