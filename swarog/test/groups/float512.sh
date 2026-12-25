@@ -28,14 +28,29 @@ run_float512() {
   local W="-Wall -Wno-unused-function"
   group_equiv fmahalf "$HERE/float512_fmahalf.c" "-mavx512fp16 -mavx512vl -mavx512bw $W" -spr "${R[@]}"
   # special values against the table of real processors: needs neither SDE nor AVX-512 here
+  local FMASPECIAL_MD5=2041ce3b148e219abd2702502827e21b
   local sc
   for sc in "core2 -O2" "core2 -O0" "ivybridge -O2"; do
     local so=${sc#* } sn; sn=fmaspecial.${sc// /}
     if swarog_cc ${sc% *} "" $so -mavx512fp16 -mavx512vl "$HERE/float512_fmaspecial.c" -o $sn 2> $sn.err; then
       check "float512/fmaspecial $sc: all triples of special values as on a Xeon with FP16" \
-        bash -c "[ \"\$(./$sn | md5sum | cut -c1-32)\" = 2041ce3b148e219abd2702502827e21b ]"
+        bash -c "[ \"\$(./$sn | md5sum | cut -c1-32)\" = $FMASPECIAL_MD5 ]"
     else bad "float512/fmaspecial $sc build" "$(head -c 200 $sn.err)"; fi
   done
+  # fmahalf leaves 0 * infinity + NaN out (an emulating SDE answers otherwise than processors), so that table is
+  # the only guard of it: a processor with FP16 checks the table itself, and shows the rows where it differs
+  local hwf; hwf=$(grep -m1 '^flags' "${CPUINFO:-/proc/cpuinfo}")
+  if grep -q -w avx512_fp16 <<<"$hwf" && grep -q -w avx512vl <<<"$hwf"; then
+    rm -f fmaspecial.hw fmaspecial.hw.out
+    if $CLANG -O2 -mavx512fp16 -mavx512vl "$HERE/float512_fmaspecial.c" -o fmaspecial.hw 2> fmaspecial.hw.err; then
+      ./fmaspecial.hw > fmaspecial.hw.out 2>> fmaspecial.hw.err
+      if [ "$(md5sum < fmaspecial.hw.out | cut -c1-32)" = $FMASPECIAL_MD5 ]; then ok "float512/fmaspecial: the table is what this processor answers"
+      else
+        bad "float512/fmaspecial: the table is what this processor answers" "rows: processor (<), lowered core2 (>)"
+        ./fmaspecial.core2-O2 2> /dev/null | diff fmaspecial.hw.out - | head -20
+      fi
+    else bad "float512/fmaspecial native build" "$(head -c 200 fmaspecial.hw.err)"; fi
+  else skip "float512/fmaspecial: the table is what this processor answers" "no AVX512-FP16 here"; fi
   group_equiv u2f "$HERE/float512_u2f.c" "-mavx512fp16 -mavx512vl -mavx512dq $W" -spr "${R[@]}"
   group_equiv ps2ph "$HERE/float512_ps2ph.c" "-mf16c $W" -ivb "core2-O2|core2|-O2|-mrm" "core2-O0|core2|-O0|native" \
     "x86-64-O2|x86-64|-O2|-p4p" "pentium-m-m32|pentium-m|-O2 $M32|-p4"
