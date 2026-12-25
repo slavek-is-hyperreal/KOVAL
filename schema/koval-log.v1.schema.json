@@ -1,0 +1,416 @@
+{
+  "$id": "koval-log.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Readers skip fields and event names they do not know. A changed meaning is v 2.",
+  "properties": {
+    "act": {
+      "description": "dangerous act or stop",
+      "enum": [
+        "plugin.authorize",
+        "plugin.remove",
+        "plugin.import",
+        "plugin.stop",
+        "policy.write",
+        "rights.grant",
+        "admin.lock",
+        "account.block",
+        "notice.lower",
+        "factor.enrol",
+        "key.revoke",
+        "data.purge"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "action": {
+      "description": "action of the permission table",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "address": {
+      "description": "network address, only in class address",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "allowed": {
+      "description": "yes or no of a permission decision",
+      "type": "boolean"
+    },
+    "by": {
+      "description": "core, person or root",
+      "enum": [
+        "core",
+        "person",
+        "root"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "bytes": {
+      "description": "size",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "class": {
+      "description": "lasting, refused, ordinary or address",
+      "enum": [
+        "lasting",
+        "refused",
+        "ordinary",
+        "address"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "count": {
+      "description": "how many",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "digest": {
+      "description": "digest of the plugin file",
+      "pattern": "^sha384:[0-9a-f]{96}$",
+      "type": "string"
+    },
+    "event": {
+      "description": "what happened",
+      "examples": [
+        "plugin.import",
+        "plugin.authorize",
+        "plugin.disable",
+        "plugin.block",
+        "plugin.remove",
+        "publisher.add",
+        "publisher.revoke",
+        "start",
+        "end",
+        "permission.used",
+        "file.in",
+        "file.out",
+        "answer",
+        "refused",
+        "send.asked",
+        "send.done",
+        "send.refused",
+        "limit.hit",
+        "says",
+        "sign.in",
+        "sign.refused",
+        "callers.unknown",
+        "address",
+        "access",
+        "changed",
+        "account.block",
+        "job.created",
+        "job.started",
+        "job.ended",
+        "job.cancelled",
+        "fetch",
+        "cache.hit",
+        "cache.stored",
+        "cache.purged",
+        "sign",
+        "download",
+        "webhook.sent",
+        "act.begun",
+        "act.done",
+        "act.not_done",
+        "server.start",
+        "server.stop",
+        "still.here",
+        "status.polls",
+        "says.dropped",
+        "refusals.counted",
+        "lines.lost",
+        "recovered",
+        "restored",
+        "file.closed",
+        "file.deleted"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "exit": {
+      "description": "exit code",
+      "type": "integer"
+    },
+    "factor": {
+      "description": "computer, phone, root or none",
+      "enum": [
+        "computer",
+        "phone",
+        "root",
+        "none"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "file": {
+      "description": "name of a file of the log",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "first": {
+      "description": "first seq in that file",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "foreign": {
+      "additionalProperties": {
+        "maxLength": 500,
+        "type": "string"
+      },
+      "description": "words of strangers, cleaned",
+      "type": "object"
+    },
+    "heads": {
+      "additionalProperties": {
+        "properties": {
+          "digest": {
+            "pattern": "^sha384:[0-9a-f]{96}$",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "description": "last seq and digest of each class",
+      "type": "object"
+    },
+    "id": {
+      "description": "128 random bits",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "job": {
+      "description": "the job",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "key": {
+      "description": "id of a signing key",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "last": {
+      "description": "last seq in that file",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "last_digest": {
+      "description": "digest of that last line",
+      "pattern": "^sha384:[0-9a-f]{96}$",
+      "type": "string"
+    },
+    "limit": {
+      "description": "which limit was hit",
+      "enum": [
+        "time",
+        "memory",
+        "size",
+        "count",
+        "rate"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "memory": {
+      "description": "most memory of a run",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "method": {
+      "description": "method of an outgoing request",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "minute": {
+      "description": "the minute a number counts",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "ms": {
+      "description": "duration",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "nonce": {
+      "description": "128 random bits beside an address",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "of": {
+      "description": "id of the line this one belongs to",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "of_class": {
+      "description": "class a file or a recovery is about",
+      "enum": [
+        "lasting",
+        "refused",
+        "ordinary",
+        "address"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "permission": {
+      "description": "the permission used or refused",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "person": {
+      "description": "internal number of the person who did it",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "plugin": {
+      "description": "plugin id",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "prev": {
+      "description": "digest of the line before in the class",
+      "pattern": "^sha384:[0-9a-f]{96}$",
+      "type": "string"
+    },
+    "result": {
+      "description": "ok, refused or failed",
+      "enum": [
+        "ok",
+        "refused",
+        "failed"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "role": {
+      "description": "the role that decided",
+      "enum": [
+        "read",
+        "build",
+        "admin"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "run": {
+      "description": "one run of a plugin",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "scope": {
+      "description": "own, all or global",
+      "enum": [
+        "own",
+        "all",
+        "global"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "seq": {
+      "description": "count inside the class, from 1",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "severity": {
+      "description": "info, warn or error",
+      "enum": [
+        "info",
+        "warn",
+        "error"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    },
+    "sha384": {
+      "description": "digest of what was moved, signed or listed",
+      "pattern": "^sha384:[0-9a-f]{96}$",
+      "type": "string"
+    },
+    "target": {
+      "description": "internal number of the person it was done to",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "text": {
+      "description": "the core's own sentence, from fixed words",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "time": {
+      "description": "UTC, RFC 3339 with milliseconds",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "v": {
+      "const": 1,
+      "description": "version of the form; a changed meaning is 2",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "version": {
+      "description": "version of the plugin or the server",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "what": {
+      "description": "which setting, role, key or file; never its value",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "why": {
+      "description": "reason, from a fixed list",
+      "enum": [
+        "not_signed_in",
+        "wrong_role",
+        "no_permission",
+        "not_listed",
+        "bad_request",
+        "expired",
+        "size",
+        "rate",
+        "blocked",
+        "disabled",
+        "timeout",
+        "crash",
+        "by_owner",
+        "by_admin",
+        "full_log",
+        "other"
+      ],
+      "maxLength": 200,
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "class",
+    "seq",
+    "id",
+    "time",
+    "severity",
+    "event",
+    "text",
+    "prev"
+  ],
+  "title": "One line of KOVAL's event log, version 1",
+  "type": "object"
+}
