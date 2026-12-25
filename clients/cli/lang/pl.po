@@ -1451,6 +1451,14 @@ msgid "Retry after:"
 msgstr "Spróbuj za:"
 
 #: clients/cli/src/suggest.rs
+msgid "{file} needs {library}, which is not in the result: it runs only where that library is installed"
+msgstr "{file} potrzebuje {library}, a tej biblioteki nie ma w wyniku: zadziała tylko tam, gdzie jest zainstalowana"
+
+#: clients/cli/src/suggest.rs
+msgid "the project chooses its code by processor name, and the name was left to the build machine or does not fit the target's CPU"
+msgstr "projekt wybiera kod według nazwy procesora, a tę nazwę podała maszyna budująca albo nie pasuje ona do docelowego procesora"
+
+#: clients/cli/src/suggest.rs
 msgid "To build again with these options (not proven until such a build passes):"
 msgstr "Można zbudować ponownie z tymi opcjami (bez gwarancji, dopóki taki build nie przejdzie):"
 

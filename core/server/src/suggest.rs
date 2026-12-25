@@ -513,8 +513,7 @@ struct MacroSwitch {
 }
 
 /// Names declared with `#ifndef X`, tested with `#if X` and about a feature
-/// the CPU lacks. The best first: a feature the scan missed, then a switch of
-/// the choice at run time, then the most used.
+/// the CPU lacks. The best first: a feature the scan missed, then the most used.
 fn macro_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<String>) -> Vec<MacroSwitch> {
     let directive = |line: &str| line.trim_start().strip_prefix('#').map(|l| l.trim().to_string());
     let mut declared: BTreeMap<String, MacroSwitch> = BTreeMap::new();
@@ -552,7 +551,7 @@ fn macro_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<St
     let mut out: Vec<MacroSwitch> = declared.into_values().filter(|m| m.uses > 0).collect();
     out.sort_by_key(|m| {
         let missed = feature_of(&m.name).is_some_and(|f| needs.contains(&f));
-        (!missed, !chooses_at_run_time(&m.name), usize::MAX - m.uses, m.name.clone())
+        (!missed, usize::MAX - m.uses, m.name.clone())
     });
     out
 }
@@ -569,9 +568,8 @@ fn assigned(line: &str) -> Option<&str> {
     (end > 0 && ["=", ":=", "::=", "+=", "?="].iter().any(|op| rest.starts_with(op))).then(|| &l[..end])
 }
 
-/// A make variable that reaches the compiler's flags and that the Makefiles
-/// leave to the caller; else `CPPFLAGS`, only when no Makefile sets it (a value
-/// on the command line would replace theirs).
+/// A make variable that reaches the compiler's flags and that no Makefile sets
+/// (a value on the command line would replace theirs).
 fn flag_variable(files: &[Source]) -> Option<String> {
     let makefiles: Vec<&Source> = files.iter().filter(|f| is_make(&f.path)).collect();
     let set: BTreeSet<&str> = makefiles.iter().flat_map(|f| f.text.lines()).filter_map(assigned).collect();
@@ -586,11 +584,7 @@ fn flag_variable(files: &[Source]) -> Option<String> {
             }
         }
     }
-    used.iter()
-        .find(|n| ["MORE", "EXTRA", "USER"].iter().any(|w| n.contains(w)))
-        .or_else(|| used.iter().next())
-        .cloned()
-        .or_else(|| (!makefiles.is_empty() && !set.contains("CPPFLAGS")).then(|| "CPPFLAGS".to_string()))
+    used.into_iter().next()
 }
 
 /// A variable a build is told the processor with.
@@ -660,7 +654,7 @@ fn cpu_variable(files: &[Source], cmake: bool) -> Option<CpuVariable> {
     found
         .into_values()
         .filter(|v| v.offered.iter().filter_map(|n| cpu(n)).collect::<BTreeSet<_>>().len() >= 3 && from_outside.contains(&v.name))
-        .max_by_key(|v| (has_part(&v.name, &["TARGET"]), v.offered.len()))
+        .max_by_key(|v| v.offered.len())
 }
 
 /// The directory below the root that holds the project, when the root holds
@@ -1007,6 +1001,16 @@ pub fn before_rebuild(job: &Job, checkout: &Path, meta_dir: &Path) -> Vec<String
     lines
 }
 
+/// The metadata as it is signed: without the suggestions, which are unproven
+/// advice and not a fact about the build.
+pub fn for_signing(metadata: &str) -> Option<serde_json::Value> {
+    let mut doc: serde_json::Value = serde_json::from_str(metadata).ok()?;
+    if let Some(members) = doc.as_object_mut() {
+        members.remove("suggestions");
+    }
+    Some(doc)
+}
+
 /// The metadata of a cached build for another job: the request to repeat is
 /// this job's (its address and ref may be written otherwise).
 pub fn for_job(metadata: Option<String>, job: &Job) -> Option<String> {
@@ -1115,7 +1119,7 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
         missing.iter().map(|(file, library)| serde_json::json!({ "kind": "library_not_returned", "file": file, "library": library })).collect();
     if found.as_ref().is_some_and(|s| s.items.iter().any(|i| ["cpu_variable", "wrong_cpu"].contains(&i.reason.as_str()))) {
         notes.push(serde_json::json!({ "kind": "cpu_of_build_machine" }));
-        warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target (see suggestions)"));
+        warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"));
     }
     if !notes.is_empty() {
         doc["notes"] = notes.into();

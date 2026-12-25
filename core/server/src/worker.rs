@@ -294,7 +294,7 @@ fn run_job(
         let mut facts = base_facts.clone();
         facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
         facts.cache_status = cache_status.to_string();
-        facts.build_metadata = meta.and_then(|m| serde_json::from_str(m).ok());
+        facts.build_metadata = meta.and_then(crate::suggest::for_signing);
         facts.finished_on = Some(crate::clock::now_stored());
         let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
         match outcome {

@@ -320,6 +320,12 @@ fn a_make_variable_gets_the_value_its_test_wants() {
 }
 
 #[test]
+fn advice_is_not_signed() {
+    let doc = for_signing(r#"{"schema":1,"notes":[{"kind":"cpu_of_build_machine"}],"suggestions":{"proven":false}}"#).unwrap();
+    assert_eq!(doc, serde_json::json!({"schema": 1, "notes": [{"kind": "cpu_of_build_machine"}]}));
+}
+
+#[test]
 fn a_list_that_was_cut_is_said_to_be_incomplete() {
     let many: String = (0..MAX_ITEMS + 1).map(|i| format!("option(N{i}_AVX2 \"x\" ON)\n")).collect();
     let s = ask(&tree(&[("CMakeLists.txt", &format!("project(m)\n{many}"))]), &job(IVY), &["avx2"], REFUSED, "").unwrap();
