@@ -473,10 +473,6 @@ msgid "Check the project URL, and that the branch, tag or commit exists: name it
 msgstr "Sprawdź adres projektu oraz to, czy gałąź, tag albo commit istnieje. Podaje się je przez --ref (bez tego buduje się domyślna gałąź projektu)."
 
 #: clients/cli/src/main.rs
-msgid "'{id}' is not a job id"
-msgstr "„{id}” nie jest numerem zlecenia"
-
-#: clients/cli/src/main.rs
 msgid "cannot use the output directory '{dir}': {e}"
 msgstr "nie da się użyć katalogu „{dir}”: {e}"
 
@@ -2121,6 +2117,10 @@ msgid "Inspect the detailed status of a specific job"
 msgstr "Pokaż dokładny stan zlecenia"
 
 #: koval --help
+msgid "Look among the jobs of every user, not only your own (administrators)"
+msgstr "Szukaj wśród zleceń wszystkich użytkowników, nie tylko własnych (administratorzy)"
+
+#: koval --help
 msgid "Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished"
 msgstr "Anuluj zlecenie: czekające nigdy nie ruszy, trwające zostanie zatrzymane i skończy ze stanem `cancelled`. KV-C0002, jeśli już się skończyło"
 
@@ -2339,6 +2339,10 @@ msgstr "Plik z poświadczeniem (domyślnie: <name>.provenance.json obok <name>.t
 #: koval --help
 msgid "Download the bundle of this job from the server instead of reading a file"
 msgstr "Pobierz poświadczenie tego zlecenia z serwera zamiast czytać plik"
+
+#: koval --help
+msgid "Look for --job among the jobs of every user, not only your own (administrators)"
+msgstr "Szukaj zlecenia z --job wśród zleceń wszystkich użytkowników, nie tylko własnych (administratorzy)"
 
 #: koval --help
 msgid "Pinned public keys: a saved GET /keys document (default: trusted-keys.json next to the config file, if present)"
