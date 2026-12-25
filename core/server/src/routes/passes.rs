@@ -49,11 +49,14 @@ fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAdd
     forwarded.and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
 }
 
-/// The living pass of this request, counted against its maker like any other
-/// request of theirs.
+/// The living pass of this request. It has the limits of a principal, counted
+/// for itself.
 pub fn pass_of(state: &AppState, conn: &rusqlite::Connection, raw: &str, poll: bool) -> Result<passes::Pass, Response> {
     let pass = passes::find(conn, raw, crate::clock::unix_now()).map_err(refusal)?;
-    auth::rate_limit_check(conn, pass.owner, crate::clock::now(), state.rate_limit_limit, poll).map_err(|e| auth::error_response(&e))?;
+    let limit = if poll { state.rate_limit_limit.saturating_mul(auth::POLL_LIMIT_FACTOR) } else { state.rate_limit_limit };
+    if !state.auth.signin.passes.allowed(pass.id, poll, limit, Instant::now()) {
+        return Err(auth::error_response(&auth::AuthError::RateLimitExceeded));
+    }
     Ok(pass)
 }
 

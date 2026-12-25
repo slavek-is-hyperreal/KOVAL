@@ -830,3 +830,16 @@ async fn an_older_token_makes_no_code_after_the_roles_are_gone() {
     assert_eq!(r.call("GET", "/whoami", Some(&r.person("nobody", &[])), None).await.status, 403);
     assert_eq!(r.count("SELECT COUNT(*) FROM tokens WHERE subject = 'nobody'"), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_limited_for_itself() {
+    let r = rig_with_limit(20).await;
+    let pass = r.pass(&r.builder()).await;
+    let mut answers = Vec::new();
+    for _ in 0..21 {
+        answers.push(r.build(&pass, "not json").await.status);
+    }
+    assert_eq!((answers[19], answers[20]), (422, 429));
+    let polls = r.call("GET", "/build/x/status", Some(&pass), None).await.status;
+    assert_eq!(polls, 404, "status polls are counted apart");
+}

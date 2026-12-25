@@ -9,7 +9,7 @@
 //! database; a restart ends the open codes, which live ten minutes anyway), a
 //! pass as SHA-384 (256 random bits; it survives a restart).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read as _;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Mutex, OnceLock};
@@ -471,12 +471,53 @@ impl Throttle {
     }
 }
 
+/// The requests of each pass in the last minute, status polls apart. A pass
+/// has a count of its own, so whoever holds it cannot use up the requests of
+/// its maker, who must be able to withdraw it. In memory: a restart begins a
+/// new minute. Only living passes are counted, so the table is small.
+#[derive(Default)]
+pub struct PassRequests(Mutex<HashMap<(i64, bool), VecDeque<Instant>>>);
+
+impl PassRequests {
+    /// Counts one request; false when `limit` were answered in the last minute.
+    pub fn allowed(&self, pass: i64, poll: bool, limit: usize, now: Instant) -> bool {
+        let recent = |t: &Instant| now.saturating_duration_since(*t) < MINUTE;
+        let mut table = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !table.contains_key(&(pass, poll)) {
+            table.retain(|_, times| times.back().is_some_and(recent));
+        }
+        let times = table.entry((pass, poll)).or_default();
+        while times.front().is_some_and(|t| !recent(t)) {
+            times.pop_front();
+        }
+        if times.len() >= limit {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db;
 
     const P: &str = "https://example.com/p";
+
+    #[test]
+    fn each_pass_has_its_own_minute() {
+        let r = PassRequests::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(r.allowed(1, false, 2, at(0)) && r.allowed(1, false, 2, at(30)));
+        assert!(!r.allowed(1, false, 2, at(59)));
+        assert!(r.allowed(1, true, 2, at(59)) && r.allowed(2, false, 2, at(59)));
+        assert!(r.allowed(1, false, 2, at(61)), "the first one is a minute old");
+        assert!(!r.allowed(1, false, 2, at(62)));
+        assert!(r.allowed(3, false, 2, at(200)));
+        assert_eq!(r.0.lock().unwrap().len(), 1, "old passes are forgotten");
+    }
 
     /// The time of issue decides, and a restart forgets nothing.
     #[test]

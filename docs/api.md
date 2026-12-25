@@ -43,6 +43,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+- **An install pass** has a budget of its own, of the same size: its requests do not count as its maker's, who can always withdraw it.
 - **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
 - `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
 - **Failed sign-ins** with a bearer that is no JWT (that is, guesses at a break-glass token) are also limited per client address: after 20 within 60 seconds, further ones get the same `429` with `Retry-After`. A valid token is not refused because of failures of others at its address. The address is that of the connection (an IPv6 one counts by its /64); forwarded headers are not read, so everybody behind one reverse proxy shares one count of failures.

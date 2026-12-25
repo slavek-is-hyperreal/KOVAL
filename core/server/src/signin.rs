@@ -28,6 +28,8 @@ const ADDRESSES: usize = 4096;
 pub struct SignIn {
     /// Wrong pairing codes per address (`passes`).
     pub codes: crate::passes::Throttle,
+    /// Requests per install pass.
+    pub passes: crate::passes::PassRequests,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 
