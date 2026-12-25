@@ -2813,6 +2813,36 @@ fn main() {
         sums.push(sum_line(&String::from_utf8_lossy(&out.stdout)));
         assert!(sums.windows(2).all(|w| w[0] == w[1]), "{:?}", sums);
 
+        // Assembly files with instructions the CPU lacks: through the compiler, gcc and as by name, and
+        // CMake's ASM language. Every place is in the record that goes with the artifact.
+        for (name, fixture, hardware, bits, sites) in [
+            ("asm_make", "asm-make", &ivy, 64, 12),
+            ("asm_cmake", "asm-cmake", &ivy, 64, 4),
+            ("asm_make", "asm-make", &celeron, 32, 12),
+            ("asm_cmake", "asm-cmake", &celeron, 32, 4),
+        ] {
+            let run_name = format!("{fixture}-{bits}");
+            let (res, log, _) = build(&run_name, fixture, hardware, None, &[], "");
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{run_name}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            assert!(meta.applied && meta.scan.iter().all(|r| r.outside == 0), "{run_name}: {meta:?}");
+            let before: u64 = meta.scan_without_swarog.iter().flatten().map(|r| r.outside).sum();
+            let asm = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref()).expect("assembly in the record");
+            eprintln!("[{run_name}] {before} instructions outside without SWARog; replaced {}, refused {}", asm.replaced, asm.refused);
+            assert!(before > 0);
+            assert_eq!((asm.replaced, asm.refused, asm.files_not_read.len()), (sites, 0, 0), "{run_name}: {asm:?}");
+            assert!(asm.sites.iter().all(|s| s.line > 0 && s.rule.starts_with("asm.") && s.test == "asm/gpr"), "{asm:?}");
+            let x = unpack(&run_name, &archive);
+            let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
+            assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);
+            let out = Command::new(x.join(name)).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("bits={bits} match\n"), "{run_name}: {out:?}");
+        }
+        // What has no replacement is named with its place in the error.
+        let (res, log, _) = build("asm-refused", "asm-refused", &ivy, None, &[], "");
+        let e = res.expect_err("vector code in assembly has no replacement");
+        assert!(e.starts_with("KV-B0002") && e.contains("wide.S:6 vpaddd: it needs avx2"), "{e}\n{log}");
+
         let (res, log, _) = build("asm64", "i686-asm64", &celeron, None, &[], "");
         let e = res.expect_err("x86-64 assembly cannot be built for i686");
         eprintln!("[asm64] {}", e.lines().take(6).collect::<Vec<_>>().join(" | "));
