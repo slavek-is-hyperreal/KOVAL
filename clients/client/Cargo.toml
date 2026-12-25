@@ -20,3 +20,6 @@ getrandom = "0.2"
 argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"] }
 ring = "0.17"
 zeroize = "1"
+# Of the key file: opening without waiting, and whose process this is.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
