@@ -117,7 +117,8 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .measure { border-top: 1px solid var(--line); padding: 1.4rem 0 .4rem; margin-top: 1.4rem; }
 .measure .big { font-size: 2.8rem; }
 .parts { list-style: none; padding: 0; margin: .7rem 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: .4rem 1rem; font-size: .92rem; }
-.parts li { line-height: 1.35; }
+.parts li { line-height: 1.35; display: flex; gap: .35rem; align-items: baseline; }
+.parts .swatch { margin-right: .1rem; }
 .parts li > span { color: var(--dim); }
 .parts-short { grid-template-columns: 1fr; font-size: .85rem; gap: .2rem .5rem; margin: .5rem 0 1.2rem; }
 .cpus.wide { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .8rem; }
