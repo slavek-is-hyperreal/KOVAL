@@ -242,9 +242,17 @@ impl Drop for Clock {
 
 /// The start of a command line that sets the limits of a process: the largest
 /// file, memory, no core file (1, not 0: a dump that goes to a program
-/// ignores 0, see core(5)).
+/// ignores 0, see core(5)). Where the limit is 0 already, as in
+/// koval.service, it stays: only root may raise it again.
 pub fn prlimit(limits: &Limits) -> [String; 5] {
-    ["/usr/bin/prlimit".into(), format!("--fsize={}", limits.bytes), format!("--data={MEMORY}"), "--core=1".into(), "--".into()]
+    ["/usr/bin/prlimit".into(), format!("--fsize={}", limits.bytes), format!("--data={MEMORY}"), format!("--core={}", core_limit()), "--".into()]
+}
+
+fn core_limit() -> u64 {
+    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct it is given.
+    let known = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut now) } == 0;
+    if known { now.rlim_max.min(1) } else { 0 }
 }
 
 #[cfg(test)]
@@ -257,6 +265,25 @@ mod tests {
         std::fs::write(d.join("a/b/f"), [0; 100]).unwrap();
         std::os::unix::fs::symlink("/usr", d.join("link")).unwrap();
         d
+    }
+
+    #[test]
+    fn a_program_starts_also_where_core_files_are_off() {
+        let limits = Limits { bytes: 10_000, files: 9, reserve: 0 };
+        if !std::path::Path::new(&prlimit(&limits)[0]).is_file() {
+            return;
+        }
+        // In a process of its own, as koval.service (LimitCORE=0) starts the server.
+        if std::env::var_os("KOVAL_TEST_CORE_OFF").is_none() {
+            let me = std::env::current_exe().unwrap();
+            let o = std::process::Command::new("/usr/bin/prlimit").args(["--core=0:0", "--"]).arg(me)
+                .args(["--exact", "room::tests::a_program_starts_also_where_core_files_are_off"])
+                .env("KOVAL_TEST_CORE_OFF", "1").output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        }
+        let line = prlimit(&limits);
+        let o = std::process::Command::new(&line[0]).args(&line[1..]).arg("true").output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
 
     #[test]
