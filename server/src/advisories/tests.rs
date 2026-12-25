@@ -562,6 +562,17 @@ fn real_rustsec_entry_with_two_intervals() {
 }
 
 #[test]
+fn real_github_entry_with_a_short_version() {
+    let db = real(&["12", "13"]);
+    let a = db.of_package("crates.io", "boa_engine").next().expect("boa_engine");
+    assert_eq!(a.affected[0].ranges[0].events, [Event::Introduced("0.16.0".into()), Event::Fixed("0.19.0".into())]);
+    assert_eq!(on(&db, krate("boa_engine", "0.15.0"), &NoHistory).verdict, Verdict::NoneKnown);
+    let r = on(&db, krate("boa_engine", "0.16.0"), &NoHistory);
+    assert_eq!((r.verdict, r.findings[0].fixed.clone()), (Verdict::Found, vec!["0.19.0".to_string()]));
+    assert_eq!(on(&db, krate("boa_engine", "0.19.0"), &NoHistory).verdict, Verdict::NoneKnown);
+}
+
+#[test]
 fn real_debian_entries_and_releases_in_use() {
     let db = real(&["12", "13"]);
     let r = on(&db, deb("git", "1:2.39.5-0+deb12u2", "12"), &NoHistory);
@@ -671,5 +682,89 @@ fn the_report_serializes_in_one_form() {
     let none = run(&inv(vec![krate("itoa", "1.0.11")]), Policy::Warn).log_lines().join("\n").to_lowercase();
     for word in ["safe", "secure", "clean"] {
         assert!(!none.contains(word), "{none}");
+    }
+}
+
+// ---- a real copy ------------------------------------------------------------
+
+/// Not a test of the code: a look at a downloaded copy, for the mirror.
+///
+/// `KOVAL_GUARD_REAL_DATA=<dir> [KOVAL_GUARD_SCAN=1] [KOVAL_GUARD_LOCK=<checkout>]
+/// cargo test --release -p server real_copy -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a downloaded copy"]
+fn real_copy_report() {
+    let Some(dir) = std::env::var_os("KOVAL_GUARD_REAL_DATA").map(PathBuf::from) else { return };
+    if std::env::var_os("KOVAL_GUARD_SCAN").is_some() {
+        return scan(&dir);
+    }
+    let memory = || std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).collect::<Vec<_>>().join(", ");
+    println!("before: {}", memory());
+    let start = std::time::Instant::now();
+    let db = Database::load(&dir).expect("load");
+    println!("loaded in {:?}: {:?}, unreadable {}, incomplete {:?}, releases {:?}", start.elapsed(), db.ecosystems, db.unreadable, db.incomplete, db.debian_releases);
+    println!("after: {}", memory());
+    if let Some(root) = std::env::var_os("KOVAL_GUARD_LOCK").map(PathBuf::from) {
+        let mut i = Inventory::default();
+        let own = own_packages(&root);
+        // Not `read_project_file`: any size, for the look.
+        i.add_cargo_lock(std::fs::read_to_string(root.join("Cargo.lock")).map(Some).map_err(|e| e.to_string()), &own);
+        let start = std::time::Instant::now();
+        let r = check(&i, Ok(&db), Policy::Deny, 3, db.fetched_unix, &NoHistory);
+        println!("own crates {own:?}; {} entries; checked in {:?}: {:?}, refused {}, reasons {:?}", i.components.len(), start.elapsed(), r.verdict, r.refused, r.reasons);
+        println!("{}", r.log_lines().join("\n"));
+        for n in &r.not_compared {
+            println!("not compared: {} {:?} {:?}", n.component.name, n.component.version, n.why);
+        }
+    }
+}
+
+fn scan(dir: &Path) {
+    let mut count: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut add = |k: String| *count.entry(k).or_default() += 1;
+    for eco in ECOSYSTEMS {
+        for f in std::fs::read_dir(dir.join(eco)).into_iter().flatten().flatten() {
+            add(format!("{eco}: files"));
+            let a = match parse_advisory(&std::fs::read(f.path()).unwrap()) {
+                Ok(a) => a,
+                Err(e) => {
+                    let why = e.split(" at line").next().unwrap_or("").to_string();
+                    println!("{eco}: {:?}: {e}", f.file_name());
+                    add(format!("{eco}: NOT READ: {why}"));
+                    continue;
+                }
+            };
+            let prefix = a.id.split('-').next().unwrap_or("").to_string();
+            add(format!("{eco}: id {prefix}"));
+            add(format!("{eco}: severity {:?}", a.severity));
+            if a.withdrawn {
+                add(format!("{eco}: withdrawn"));
+            }
+            for x in a.affected.iter().filter(|x| !x.ecosystem.starts_with("Debian:") || DEBIAN_RELEASES.iter().any(|r| x.ecosystem.ends_with(r))) {
+                if x.notice {
+                    add(format!("{eco}: affected: notice"));
+                }
+                if x.ranges.is_empty() && x.versions.is_empty() {
+                    add(format!("{eco}: affected: neither range nor versions (undecided)"));
+                }
+                let scheme = if x.ecosystem.starts_with("Debian:") { Scheme::Debian } else { Scheme::Semver };
+                for r in &x.ranges {
+                    add(format!("{eco}: range {:?}", r.kind));
+                    for e in &r.events {
+                        match e {
+                            Event::Unknown => add(format!("{eco}: unknown event (undecided)")),
+                            Event::Introduced(v) | Event::Fixed(v) | Event::LastAffected(v) if r.kind != RangeKind::Git && v != "0" && !version::readable(scheme, v) => {
+                                add(format!("{eco}: unreadable version (undecided)"));
+                                println!("{}: {} version {v:?}", a.id, x.name);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (k, n) in count {
+        println!("{n:>7}  {k}");
     }
 }

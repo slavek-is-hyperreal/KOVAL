@@ -170,6 +170,19 @@ struct RawRange {
     events: Vec<BTreeMap<String, String>>,
 }
 
+/// GitHub's entries write some crates.io bounds short: `0.65` is `0.65.0`.
+/// Only bounds of the data are completed, never a version of a build; `0`
+/// stays, it stands before every version.
+fn whole_version(v: String) -> String {
+    let parts: Vec<&str> = v.split('.').collect();
+    let number = |p: &&str| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit());
+    match parts.len() {
+        1 if v != "0" && parts.iter().all(number) => v + ".0.0",
+        2 if parts.iter().all(number) => v + ".0",
+        _ => v,
+    }
+}
+
 /// Reads one OSV entry.
 pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
     let raw: RawAdvisory = serde_json::from_slice(bytes).map_err(|e| format!("not an OSV entry: {e}"))?;
@@ -203,6 +216,7 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
         .map(|a| {
             let notice = notice_all || text(&a.database_specific, "informational").is_some();
             let (ecosystem, name) = a.package.map(|p| (p.ecosystem, p.name)).unwrap_or_default();
+            let crates = ecosystem == "crates.io";
             let ranges = a
                 .ranges
                 .into_iter()
@@ -213,11 +227,12 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
                         "GIT" => RangeKind::Git,
                         _ => RangeKind::Unknown,
                     };
+                    let short = crates && matches!(kind, RangeKind::Semver | RangeKind::Ecosystem);
                     let events = r
                         .events
                         .into_iter()
                         .map(|e| {
-                            let mut it = e.into_iter();
+                            let mut it = e.into_iter().map(|(k, v)| (k, if short { whole_version(v) } else { v }));
                             match (it.next(), it.next()) {
                                 (Some((k, v)), None) => match k.as_str() {
                                     "introduced" => Event::Introduced(v),
