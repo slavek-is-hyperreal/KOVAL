@@ -1,0 +1,32 @@
+<section class="k-title">
+<h1>{{cut:What we check, and what we do not}}</h1>
+<p class="lead">A program from somebody else’s computer asks for trust. Here is what KOVAL gives you in return, and where it stops.</p>
+</section>
+
+<section>
+<h2>What is checked</h2>
+<dl class="k-checks">
+<dt>The replacement gives the same result</dt><dd>SWARog’s replacements are run against the real instruction, on random and awkward numbers, on real processors and in Intel’s emulator. Not every one has been compared on every processor; <a href="/compat/#sure">how sure each result is</a> stands beside it.</dd>
+<dt>The tests can fail</dt><dd>We break replacements on purpose. A test that does not notice is a bad test.</dd>
+<dt>Your processor can run it</dt><dd>The finished program is searched for instructions your processor lacks. In C and C++ such a build fails. In Rust you get a warning.</dd>
+<dt>The build is locked in</dt><dd>Every build runs in a virtual machine of its own, without a network and with limits on time and memory. Only the finished files come out.</dd>
+<dt>Secrets keep their time</dt><dd>Replacements for the instructions that encryption uses are written, by default, so that the way they run does not depend on the data.</dd>
+<dt>Where the file comes from</dt><dd>A server that has keys signs every build and writes it into a log that can only grow. <code>koval verify</code> checks both.</dd>
+</dl>
+</section>
+
+<section>
+<h2 id="signature">What a signature tells you</h2>
+<p>If the server signs, and you already have its true public key, <code>koval verify</code> shows</p>
+<ul><li>that this server built the file,</li><li>that nobody has changed the file since,</li><li>which project and version the server names as its source.</li></ul>
+<p>Name the project you expect. Then it is compared.</p>
+<h2>What it does not tell you</h2>
+<p>That the program is good, or harmless. You still have to trust its authors, and the server. A signature says where something comes from. It says nothing about manners.</p>
+<p>Without the server’s key nothing is verified, and <code>koval</code> says so.</p>
+</section>
+
+<section>
+<h2>For those who want the names</h2>
+<p>Two signatures on every build, ML-DSA-87 and SLH-DSA, both made to hold against quantum computers. Checksums SHA-384 and SHA-512. Virtual machines by Firecracker, on KVM. The statement has the form of in-toto and SLSA. The emulator is Intel SDE. Everything about it: <a href="{{repo}}/blob/main/docs/provenance.md">where a build comes from, and how to check it</a>.</p>
+<p>Found a weakness? Please <a href="/help/#weakness">tell us in private</a>.</p>
+</section>

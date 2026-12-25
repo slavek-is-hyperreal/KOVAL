@@ -3,28 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>C++ on any x86-64 - KOVAL</title>
 <meta name="description" content="What a C++ program can use on any x86-64 when KOVAL builds it with SWARog.">
 <link rel="canonical" href="https://koval.slavekm.pl/compat/cpp/x86-64/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/cpp/x86-64/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/cpp/x86-64/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="C++ on any x86-64 - KOVAL">
+<meta property="og:description" content="What a C++ program can use on any x86-64 when KOVAL builds it with SWARog.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/cpp/x86-64/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/">Blog</a><a href="/compat/" aria-current="true">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/compat/cpp/x86-64/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/cpp/x86-64/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<div class="k-flow">
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
-<p class="crumbs"><a href="/compat/">Compatibility</a> › <a href="/compat/cpp/">C++</a> · the same in: <a href="/compat/rust/x86-64/">Rust</a> · <a href="/compat/c/x86-64/">C</a></p>
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/cpp/">C++</a> · the same in: <a href="/compat/rust/x86-64/">Rust</a> · <a href="/compat/c/x86-64/">C</a></p>
 <h1>C++ on any x86-64</h1>
 <p class="lead">What a C++ program can use on any x86-64 when KOVAL builds it with SWARog.</p>
 <p>Another processor: <a href="/compat/cpp/pentium-m/">Pentium M</a> · <a href="/compat/cpp/core-2/">Core 2</a> · <a href="/compat/cpp/ivy-bridge/">Ivy Bridge</a> · <a href="/compat/cpp/haswell/">Haswell</a></p>
@@ -105,7 +119,12 @@
 <p><a href="/compat/c/amd-tbm/">AMD TBM</a> <small>19 functions</small><span class="cell"><i>any x86-64</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><b>100%</b> <small>sure 0%</small></span></p>
 <p><a href="/compat/c/amd-sse4a/">AMD SSE4a</a> <small>6 functions</small><span class="cell"><i>any x86-64</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 33%, Does not work 67%"><g><title>Builds, not surely compared: 33%</title><rect class="bar-builds" x="0%" y="0" width="33%" height="12" fill="url(#hatch)"/></g><g><title>Does not work: 67%</title><rect class="bar-missing" x="33%" y="9" width="67%" height="3"/></g></svg><b>33%</b> <small>sure 0%</small></span></p>
 <p><a href="/compat/c/amd-lwp-clzero-mwaitx-rdpru/">AMD LWP, CLZERO, MWAITX, RDPRU</a> <small>12 functions</small><span class="cell"><i>any x86-64</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 0%, Does not work 100%"><g><title>Does not work: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><b>0%</b> <small>sure 0%</small></span></p></div>
+</div>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

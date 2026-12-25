@@ -3,63 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KOVAL i SWARog: programy budowane pod Twój komputer</title>
-<meta name="description" content="KOVAL buduje programy pod konkretny procesor Twojej maszyny. SWARog sprawia, że kod z AVX2 działa na starszych procesorach, a testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie.">
+<meta name="color-scheme" content="light dark">
+<title>KOVAL: programy na komputer, który masz</title>
+<meta name="description" content="KOVAL mierzy komputer z Linuksem i buduje program ze źródeł dokładnie pod jego procesor. Gdy brakuje instrukcji, wstawia w ich miejsce inne.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="KOVAL: programy na komputer, który masz">
+<meta property="og:description" content="KOVAL mierzy komputer z Linuksem i buduje program ze źródeł dokładnie pod jego procesor. Gdy brakuje instrukcji, wstawia w ich miejsce inne.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Przejdź do treści</a>
 <header>
-  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/" hreflang="en" lang="en">English</a></nav>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/" hreflang="en" lang="en">English</a></li></ul></nav>
 </header>
-<main>
-<h1>Programy budowane pod komputer, który masz, a nie pod ten, dla którego zrobiono wydanie.</h1>
-<p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i może podpisać wynik.</p>
-<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona. Testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie, a co już porównano i na którym procesorze, pokazuje strona <a href="/pl/compat/">Zgodność</a>.</p>
-
-<div class="cards">
-  <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie. 11,3 tokenu na sekundę osiąga w szybszym, włączanym ręcznie trybie z podwójnym zaokrąglaniem (<code>fma-unfused</code>), a około 2 przy dokładnych obliczeniach.</span></div>
-  <div class="card"><b>84 / 84</b><span>Programy testowe SWARoga na prawdziwym Celeronie M (rodzina Pentium M, bez SSE3) dały wynik identyczny co do bajtu z oryginalnymi instrukcjami w emulatorze Intela.</span></div>
-  <div class="card"><b>2&times;</b><span>llama.cpp zbudowany przez KOVAL działał na komputerze z Ivy Bridge mniej więcej dwa razy szybciej niż oficjalne wydanie, z identycznym wynikiem (głównie dzięki nowszemu kompilatorowi). To nie jest reguła: inne zmierzone programy różniły się o kilka procent, a jeden był wolniejszy.</span></div>
+<main id="main">
+<section class="k-band k-yellow k-hero">
+<h1><span class="cut"><svg viewBox="-4 -108 133 136" width="53" height="54" aria-hidden="true"><path fill="currentColor" d="M3 -1L1 -78L17 -79L19 -1ZM18 -84L62 -7L49 1L4 -75ZM47 -3L49 -80L64 -79L65 -3Z"/><path fill="currentColor" fill-rule="evenodd" d="M97 -58L76 -47L67 -25L77 -1L96 10L113 -5L124 -27L115 -48ZM96 -44L88 -38L86 -25L90 -12L94 -8L102 -14L107 -27L102 -37Z"/><path fill="currentColor" d="M125 -53L124 2L108 2L108 -53Z"/></svg> <svg viewBox="-4 -108 473 136" width="189" height="54" aria-hidden="true"><path fill="currentColor" d="M12 -82L17 2L2 3L-5 -81ZM46 -48L15 -15L4 -25L34 -59ZM28 -39L52 -3L40 5L15 -30Z"/><path fill="currentColor" fill-rule="evenodd" d="M80 -60L59 -50L51 -24L60 -2L81 5L102 -2L112 -27L101 -51ZM80 -46L72 -39L67 -25L71 -12L81 -8L91 -13L95 -27L90 -40Z"/><path fill="currentColor" d="M125 -51L129 0L113 1L111 -50ZM114 -35L125 -53L141 -57L154 -39L156 0L141 1L138 -34L135 -42L134 -41L127 -27ZM141 -36L152 -54L172 -59L183 -39L186 -3L171 -2L168 -35L164 -42L160 -42L154 -28Z"/><path fill="currentColor" fill-rule="evenodd" d="M216 -54L200 -42L192 -22L201 1L220 7L239 -4L242 -26L235 -44ZM217 -39L210 -34L207 -22L212 -9L218 -7L226 -12L229 -25L225 -34Z"/><path fill="currentColor" d="M204 -47L208 24L195 25L190 -46ZM264 -48L267 -13L271 -6L278 -7L287 -21L299 -13L285 5L264 8L251 -8L247 -46ZM300 -50L303 2L286 3L284 -49ZM332 -66L331 -11L334 -7L340 -8L345 3L331 9L316 -6L316 -67ZM310 -51L343 -53L343 -43L310 -41ZM359 -27L387 -30L386 -33L380 -38L370 -34L368 -21L370 -10L378 -6L391 -10L396 -1L379 9L358 1L352 -21L359 -44L381 -52L400 -42L401 -19L360 -15ZM421 -51L422 1L408 1L405 -50ZM410 -32L421 -52L439 -56L441 -43L429 -41L422 -26ZM465 -5L458 17L443 12L450 -10Z"/></svg> <svg viewBox="-4 -108 248 136" width="99" height="54" aria-hidden="true"><path fill="currentColor" d="M18 -75L17 2L1 2L2 -75ZM47 -43L17 -13L6 -23L36 -53ZM27 -35L49 1L36 9L15 -27ZM76 -67L77 -15L81 -11L86 -12L91 0L76 7L63 -10L62 -67ZM57 -53L87 -56L88 -44L58 -42Z"/><path fill="currentColor" fill-rule="evenodd" d="M125 -59L104 -48L98 -25L106 -2L125 7L146 -2L153 -26L145 -48ZM125 -44L116 -39L113 -25L117 -12L125 -8L133 -12L137 -26L133 -38Z"/><path fill="currentColor" d="M117 -65L131 -82L141 -73L126 -58ZM170 -54L171 -2L156 -1L153 -54ZM157 -35L167 -56L188 -58L191 -46L177 -43L172 -29ZM205 -52L226 -4L210 3L190 -45ZM240 -48L224 2L215 26L200 20L209 -3L226 -53Z"/></svg> <svg viewBox="-4 -108 248 136" width="99" height="54" aria-hidden="true"><path fill="currentColor" d="M12 -54L19 -1L3 1L-3 -52ZM1 -37L13 -59L32 -57L44 -41L45 -1L30 -1L29 -36L25 -45L22 -44L14 -31ZM30 -40L44 -57L61 -63L75 -45L76 -4L58 -3L57 -39L55 -46L52 -45L42 -31Z"/><path fill="currentColor" fill-rule="evenodd" d="M105 -51L88 -43L79 -22L87 1L105 10L122 -3L133 -23L122 -43ZM105 -38L99 -34L96 -21L99 -9L104 -5L112 -11L117 -23L113 -34Z"/><path fill="currentColor" d="M133 -48L131 5L116 5L119 -48ZM174 -35L163 -42L157 -36L157 -34L165 -29L183 -20L182 -3L163 10L143 0L149 -11L161 -5L168 -11L169 -12L160 -18L140 -24L144 -44L162 -56L181 -47ZM194 -54L240 -63L210 -13L233 -13L233 -4L185 2L217 -47L196 -44Z"/></svg></span><span class="sr">Na komputer, który masz</span></h1>
+<div class="k-split">
+<p class="lead">KOVAL mierzy komputer z Linuksem i buduje program ze źródeł dokładnie pod jego procesor. Gdy program chce instrukcji, których procesor nie ma, KOVAL wstawia w ich miejsce inne albo mówi, że się nie da.</p>
+<div>
+<p class="k-state"><b>Wydania jeszcze nie ma, publicznego serwera też nie.</b> To, co działa, można przeczytać i wypróbować ze źródeł.</p>
+<p class="k-go"><a class="k-main" href="/pl/compat/">Czy zadziała na moim?</a> <a href="/pl/start/">Własny serwer ze źródeł</a></p>
 </div>
+</div>
+</section>
 
-<h2>Skąd wiadomo, że to działa</h2>
-<table>
-  <tr><th>Sprawdzenie</th><th>Co dowodzi</th></tr>
-  <tr><td>Intel SDE</td><td>Zamienniki są porównywane z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
-  <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
-  <tr><td>Stały czas</td><td>Zamiany instrukcji używanych w kryptografii (AES, PCLMULQDQ, SHA, tasowanie bajtów) domyślnie nie mają skoków ani adresów zależnych od danych.</td></tr>
-  <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>
-  <tr><td>Skan wyniku</td><td>Gotowy program jest skanowany: jeśli są w nim instrukcje, których procesor nie wykona, build w C i C++ domyślnie kończy się błędem, a w Ruście ostrzeżeniem.</td></tr>
-  <tr><td>Podpisane pochodzenie</td><td>Na serwerze z kluczami do podpisu każdy build jest podpisany postkwantowo (ML-DSA-87 i SLH-DSA) i zapisany w dzienniku, do którego można tylko dopisywać. <code>koval verify</code> to sprawdza.</td></tr>
-</table>
+<section>
+<h2><span class="cut"><svg viewBox="-4 -108 163 136" width="65" height="54" aria-hidden="true"><path fill="currentColor" d="M37 -74L39 -10L23 8L4 2L7 -9L17 -8L23 -16L22 -74Z"/><path fill="currentColor" fill-rule="evenodd" d="M72 -56L54 -46L48 -25L51 -3L72 8L91 -3L100 -23L91 -47ZM73 -40L65 -36L62 -24L64 -12L72 -7L78 -14L85 -24L79 -36Z"/><path fill="currentColor" d="M102 -50L99 1L84 1L86 -51ZM124 -75L124 -0L110 -0L109 -75ZM151 -45L122 -14L111 -25L140 -55ZM132 -35L155 -2L145 5L122 -27Z"/></svg> <svg viewBox="-4 -108 109 136" width="44" height="54" aria-hidden="true"><path fill="currentColor" d="M25 -65L22 -10L26 -4L31 -5L34 6L20 11L8 -6L10 -66ZM4 -51L35 -54L36 -44L6 -39Z"/><path fill="currentColor" fill-rule="evenodd" d="M71 -60L52 -52L43 -28L51 -5L68 6L90 -3L101 -26L92 -50ZM71 -45L62 -42L59 -28L63 -14L69 -9L79 -14L83 -27L79 -39Z"/></svg> <svg viewBox="-4 -108 227 136" width="91" height="54" aria-hidden="true"><path fill="currentColor" d="M16 -48L17 -0L-0 0L-0 -47ZM16 -72L18 -65L1 -60L0 -67Z"/><path fill="currentColor" fill-rule="evenodd" d="M51 -61L33 -49L25 -26L33 -2L54 7L72 -7L83 -28L73 -51ZM53 -45L46 -40L42 -25L45 -12L52 -10L61 -16L65 -28L60 -40Z"/><path fill="currentColor" d="M84 -81L82 -0L66 -0L68 -82ZM98 -53L146 -54L108 -7L132 -7L132 4L85 3L119 -41L98 -42ZM160 -51L158 2L139 1L143 -52ZM160 -76L161 -65L142 -63L141 -74ZM173 -26L204 -33L200 -38L192 -43L184 -38L182 -22L185 -9L196 -7L206 -15L214 -4L199 8L176 2L163 -20L172 -46L191 -59L213 -49L219 -24L175 -15Z"/></svg></span><span class="sr">Jak to idzie</span></h2>
+<ol class="k-three">
+<li><div class="k-tile"><img src="/img/parts/tape.svg" alt="" width="407" height="174" loading="lazy"></div><h3>1. Bierze miarę</h3><p>Mały program na Twoim komputerze ogląda procesor, pamięć i dysk. Trwa to kilka sekund.</p></li>
+<li><div class="k-tile"><img src="/img/parts/hammer.svg" alt="" width="248" height="157" loading="lazy"></div><h3>2. Buduje</h3><p>Drugi komputer, serwer KOVAL‑a, buduje program ze źródeł na tę miarę. Pracuje w maszynie wirtualnej, która nie ma sieci.</p></li>
+<li><div class="k-tile"><img src="/img/parts/seal.svg" alt="" width="224" height="222" loading="lazy"></div><h3>3. Oddaje</h3><p>Dostajesz gotowy program. Serwer, który ma klucze, jeszcze go podpisuje. <a href="/pl/trust/">Ile jest wart podpis</a></p></li>
+</ol>
+</section>
 
-<h2>Co jeszcze jest w środku</h2>
-<ul>
-  <li>Rust, C i C++ (CMake, autotools, Makefile), kompilacja na inne procesory od x86-64 po ARMv6 i WebAssembly, PGO.</li>
-  <li>Każdy build w osobnej mikromaszynie Firecracker: bez sieci, z własnym użytkownikiem i limitami.</li>
-  <li>Test podróży w czasie: program działa z zegarem ustawionym na rok 2038 albo inny, który wybierzesz, więc błąd roku 2038 widać już dziś.</li>
-  <li><code>swarog doctor</code>: których instrukcji programu Twój procesor nie wykona i gdzie są.</li>
-  <li>Wiersz poleceń dla ludzi i dla agentów oraz jeden panel na OxiUI, w terminalu i w przeglądarce.</li>
+<section class="k-band k-red k-poster">
+<div>
+<h2><span class="cut"><svg viewBox="-4 -108 363 136" width="145" height="54" aria-hidden="true"><path fill="currentColor" d="M5 -75L60 -80L19 -11L51 -12L51 -2L-5 4L37 -66L6 -65Z"/><path fill="currentColor" fill-rule="evenodd" d="M88 -60L65 -50L59 -26L70 -1L89 5L110 -6L118 -30L107 -54ZM89 -45L78 -40L78 -28L82 -12L88 -10L97 -16L101 -29L95 -42Z"/><path fill="currentColor" d="M118 -58L120 -4L104 -3L101 -57ZM141 -75L141 -13L147 -5L138 4L126 -6L125 -75ZM121 -35L143 -51L149 -42L126 -26Z"/><path fill="currentColor" fill-rule="evenodd" d="M177 -56L156 -44L153 -24L162 -3L179 5L198 -8L205 -29L195 -50ZM178 -43L168 -36L167 -26L173 -14L178 -10L187 -16L189 -28L185 -39Z"/><path fill="currentColor" d="M203 -54L206 -1L191 -1L187 -53ZM241 -67L238 -12L239 -7L246 -8L249 2L233 8L222 -7L224 -67ZM218 -52L249 -54L250 -43L218 -42ZM272 -52L285 -2L268 3L257 -49ZM300 -47L286 4L272 0L284 -51ZM300 -52L316 -1L302 4L285 -47ZM331 -51L317 3L300 -2L316 -56ZM354 -48L355 2L336 3L336 -48ZM351 -75L354 -65L339 -60L335 -69Z"/></svg> <svg viewBox="-4 -108 139 136" width="56" height="54" aria-hidden="true"><path fill="currentColor" d="M34 -39L24 -45L16 -39L16 -37L24 -32L42 -22L42 -3L23 6L3 -3L7 -13L22 -9L29 -12L27 -14L19 -21L1 -29L3 -48L24 -59L40 -50ZM69 -49L68 -0L51 -0L53 -49ZM70 -72L72 -63L56 -59L54 -67ZM82 -32L112 -38L110 -41L103 -45L92 -40L90 -26L94 -15L105 -10L117 -18L124 -7L107 5L84 -3L71 -24L79 -49L102 -63L124 -52L131 -25L84 -20ZM116 -1L114 7L120 11L113 21L99 12L105 -5Z"/></svg></span><span class="sr">Załatwi się</span></h2>
+<p class="lead">Nowsze programy chcą instrukcji, których starszy procesor nigdy nie miał. SWARog, wtyczka KOVAL‑a do kompilatora, wstawia w ich miejsce inne. Nowe zęby są szersze i trochę krzywe. Gryzą.</p>
+<p>Wszystkich wstawić nie umie. Wtedy budowanie staje i mówi, której instrukcji brakuje. <a href="/pl/compat/">Co umie, w liczbach</a></p>
+<p><a href="/pl/brand/#mascot">Co to za stwór?</a></p>
+</div>
+<img src="/img/mascot/replaced.svg" alt="" width="566" height="604">
+</section>
+
+<section>
+<h2><span class="cut"><svg viewBox="-4 -108 127 136" width="51" height="54" aria-hidden="true"><path fill="currentColor" d="M46 -56L35 -64L20 -58L13 -35L21 -14L34 -7L47 -18L55 -7L35 8L10 -5L-3 -35L9 -69L37 -80L55 -67Z"/><path fill="currentColor" fill-rule="evenodd" d="M93 -56L73 -48L60 -25L68 -1L90 11L112 1L119 -24L112 -45ZM91 -41L83 -38L79 -24L80 -10L91 -4L99 -9L104 -23L99 -35Z"/></svg> <svg viewBox="-4 -108 604 136" width="242" height="54" aria-hidden="true"><path fill="currentColor" d="M5 -50L48 -55L19 -8L41 -10L42 0L-5 7L26 -41L6 -39ZM68 -53L70 -1L54 -1L51 -52ZM55 -38L67 -54L84 -53L96 -39L96 -2L80 -2L79 -34L78 -41L74 -41L68 -29ZM83 -37L95 -54L111 -54L125 -38L125 -0L111 -0L109 -33L105 -43L101 -42L95 -30ZM148 -54L153 -1L134 -0L132 -53ZM146 -78L149 -70L132 -64L130 -72ZM164 -32L194 -36L191 -41L183 -46L175 -40L171 -26L179 -15L186 -11L200 -17L205 -5L187 2L168 -3L156 -24L161 -50L183 -61L204 -52L209 -26L165 -20ZM229 -55L233 -0L215 1L212 -54ZM218 -33L228 -54L249 -57L250 -45L237 -42L232 -27ZM255 -49L301 -55L272 -10L293 -9L293 -0L249 4L279 -41L256 -39ZM317 -58L337 -8L323 -2L300 -51ZM356 -55L336 -2L324 23L310 16L322 -8L341 -60ZM373 -74L375 -11L381 -6L374 5L360 -3L360 -74ZM406 -51L407 -1L391 -1L389 -50ZM405 -78L407 -66L390 -60L387 -71ZM450 -38L440 -45L434 -40L433 -38L441 -33L460 -25L460 -5L440 6L419 -1L424 -14L439 -8L447 -13L447 -16L436 -20L415 -28L421 -50L440 -59L457 -50ZM428 -68L442 -83L452 -75L438 -59ZM479 -53L484 -1L469 0L462 -51ZM468 -35L478 -55L498 -58L509 -41L511 -1L495 -1L494 -37L490 -44L487 -44L481 -29ZM495 -40L505 -56L523 -60L535 -44L540 -5L526 -3L520 -38L517 -45L514 -45L509 -33ZM560 -53L578 -5L563 -0L545 -47ZM596 -46L576 -1L565 24L551 18L561 -7L583 -51Z"/></svg></span><span class="sr">Co zmierzyliśmy</span></h2>
+<ul class="k-results">
+<li><b>84 z 84</b><p>Programy testowe SWARoga na prawdziwym Celeronie M, procesorze z rodziny Pentium M. Każdy wynik był taki sam, co do bajtu, jak z oryginalnymi instrukcjami w emulatorze Intela.</p></li>
+<li><b>???? → słowa</b><p>Model językowy BitNet Microsoftu wypisywał na procesorze bez AVX2 same znaki zapytania. Zbudowany ze SWARogiem odpowiada, jak trzeba. Zrobione ręcznie: przez serwer KOVAL‑a BitNet jeszcze się nie buduje.</p></li>
+<li><b>2 × szybciej, raz</b><p>llama.cpp zbudowany przez KOVAL działał na Core i5 z 2012 roku około dwa razy szybciej niż oficjalne wydanie, głównie dzięki nowszemu kompilatorowi. To nie jest reguła. Inne programy różniły się o kilka procent, a jeden był wolniejszy.</p></li>
 </ul>
+<p>Z 20 popularnych programów 12 buduje się bez niczego, 4 wymagają opcji, a 4 jeszcze się nie budują. <a href="/pl/compat/#projects">Które i dlaczego</a></p>
+</section>
 
-<h2>CACHEPARAMS</h2>
-<p>Programy pracujące porcjami dopasowanymi do pamięci podręcznej, bez znajomości architektur procesorów: wartości, gotowe pętle i pomiar. Wartości działają dziś, reszta powstaje: <a href="/pl/cacheparams/">CACHEPARAMS, szkic 2</a>.</p>
-
-<h2>Stan</h2>
-<p>Działa i jest przetestowany na maszynach autora. Wydania jeszcze nie ma: najpierw próby instalatora jednym poleceniem na innych komputerach i zestaw popularnych projektów. Co działa dziś, pokazuje strona <a href="/pl/compat/">Zgodność</a>, a co dalej, <a href="/pl/roadmap/">roadmapa</a>. KOVAL nie jest jeszcze udostępniony jako usługa publiczna. Rdzeń to wolne oprogramowanie na licencji MIT.</p>
-<pre>git clone https://github.com/slavek-is-hyperreal/KOVAL</pre>
+<section>
+<h2><span class="cut"><svg viewBox="-4 -108 133 136" width="53" height="54" aria-hidden="true"><path fill="currentColor" d="M3 -1L1 -78L17 -79L19 -1ZM18 -84L62 -7L49 1L4 -75ZM47 -3L49 -80L64 -79L65 -3Z"/><path fill="currentColor" fill-rule="evenodd" d="M97 -58L76 -47L67 -25L77 -1L96 10L113 -5L124 -27L115 -48ZM96 -44L88 -38L86 -25L90 -12L94 -8L102 -14L107 -27L102 -37Z"/><path fill="currentColor" d="M125 -53L124 2L108 2L108 -53Z"/></svg> <svg viewBox="-4 -108 240 136" width="96" height="54" aria-hidden="true"><path fill="currentColor" d="M38 -33L29 -42L19 -37L15 -25L19 -11L27 -5L39 -14L45 -3L27 9L9 -2L-0 -25L8 -48L32 -56L47 -44ZM61 -53L108 -53L72 -8L97 -8L97 4L46 6L82 -41L61 -42ZM116 -51L134 -6L120 -0L101 -46ZM152 -47L134 0L125 24L112 19L122 -4L136 -52ZM171 -49L176 2L161 4L155 -47ZM158 -35L172 -51L189 -53L199 -39L203 -1L187 0L186 -34L183 -40L179 -40L170 -26ZM187 -34L198 -55L216 -53L227 -39L232 -2L217 -1L214 -33L209 -40L206 -40L200 -28Z"/></svg> <svg viewBox="-4 -108 178 136" width="71" height="54" aria-hidden="true"><path fill="currentColor" d="M32 -36L23 -42L17 -39L16 -35L25 -30L40 -24L43 -4L21 6L3 -1L7 -12L21 -9L28 -12L28 -15L20 -19L3 -27L5 -48L25 -57L39 -46ZM72 -68L72 -11L74 -6L80 -10L85 3L70 9L58 -6L55 -67ZM48 -50L79 -56L81 -45L50 -39Z"/><path fill="currentColor" fill-rule="evenodd" d="M118 -53L99 -45L90 -22L98 -1L117 9L139 1L147 -24L137 -44ZM118 -39L109 -36L106 -22L109 -11L118 -4L127 -9L131 -23L126 -34Z"/><path fill="currentColor" d="M168 -51L169 -0L150 -0L150 -51ZM165 -74L170 -67L153 -60L150 -68Z"/></svg></span><span class="sr">Na czym stoi</span></h2>
+<p>Wydania jeszcze nie ma. Jedyny serwer KOVAL‑a działa na Core i5 z 2012 roku. Publicznego nie ma ze względu na koszty. Dziś można więc czytać albo <a href="/pl/start/">postawić serwer ze źródeł</a>.</p>
+<p>Co działa i co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Coś się zepsuło albo chcesz pomóc? <a href="/pl/help/">Pomoc i zgłoszenia</a>. KOVAL to wolne oprogramowanie na licencji MIT.</p>
+</section>
 </main>
-<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
 </body>
 </html>

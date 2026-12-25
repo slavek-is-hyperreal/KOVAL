@@ -14,7 +14,7 @@ style attributes: the site's Content-Security-Policy allows neither.
 Every number is counted (x86count.py) from plugins/swarog/matrix/x86/; X86_MATRIX names another
 directory. compat-data.json holds the digest of every data file and the day it was measured, so that
 a page cannot carry an old date over new data. The table of languages is kept here by hand, the
-projects in projects.py. Head, navigation and footer are taken from site/index.html and site/pl/index.html.
+projects in projects.py. Head, menu, footer and the number of the release come from frame.py.
 """
 import argparse
 import collections
@@ -29,20 +29,21 @@ import sys
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import frame as F  # noqa: E402
 import projects  # noqa: E402
 import x86count  # noqa: E402
 import x86desc  # noqa: E402
 import x86map  # noqa: E402
 import x86why  # noqa: E402
 
-SITE = os.path.normpath(os.path.join(HERE, ".."))
+SITE = F.SITE
 DATA = os.environ.get("X86_MATRIX") or x86map.REPO_DATA
 RECORD = os.path.join(HERE, "compat-data.json")
 SOURCES = ("cpp-llvm19.json", "instructions-llvm19.json", "intrinsics-llvm18.json", "intrinsics-llvm19.json", "intrinsics-llvm23.json",
            "inventory.json", "known-mismatches-llvm18.json", "rust-llvm23.json", "states-llvm19.json", "states-rust-llvm23.json",
            "tested-llvm18.json", "../../rust-matrix/results.csv")
 TESTED = "tested-llvm18.json"
-REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
+REPO = F.REPO
 MONTHS = ("January February March April May June July August September October November December".split(),
           "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia".split())
 SPLIT = 600  # a list with more functions gets one page per category
@@ -80,8 +81,13 @@ LANG = [  # row, Rust, C and C++; a cell is (mark, English, Polish) or a mark
      ("part", "x86-64 and 32-bit x86; no ARM yet", "x86-64 i 32-bitowe x86; jeszcze bez ARM")),
     (("Tuning with a profile (PGO)", "Strojenie na podstawie profilu (PGO)"), "yes", "yes"),
     (("SWARog replaces missing x86 functions", "SWARog zamienia brakujące funkcje x86"), "yes", "yes"),
-    (("SWARog in inline assembly and .S files", "SWARog we wstawkach asemblera i plikach .S"), "no", "no"),
+    (("SWARog in assembly (.S files)", "SWARog w asemblerze (pliki .S)"), "no",
+     ("part", "ordinary instructions, in the development branch; no vector instructions and no inline assembly yet", "zwykłe instrukcje, w gałęzi roboczej; jeszcze bez wektorowych i bez wstawek w kodzie")),
 ]
+
+
+def release(l):
+    return (" Version %s." % F.RELEASE, " Wersja %s." % F.RELEASE)[l] if F.RELEASE else (" There is no release yet.", " Wydania jeszcze nie ma.")[l]
 
 
 def slug(text):
@@ -227,25 +233,10 @@ def missing_reasons(language, i, l, p):
 class Pages:
     def __init__(self):
         self.files = {}  # path below site/ -> text
-        self.home = {}
-        for p in ("", "/pl"):
-            with open(SITE + p + "/index.html", encoding="utf-8") as f:
-                self.home[p] = f.read()
 
     def add(self, l, path, title, desc, parts_):
-        p, other = ("", "/pl") if l == 0 else ("/pl", "")
-        home = self.home[p]
-        head, foot = home[:home.index("<main>") + 6], home[home.index("</main>"):]
-        for pattern, new in (
-                (r"<title>.*?</title>", "<title>%s - KOVAL</title>" % title),
-                (r'<meta name="description" content=".*?">', '<meta name="description" content="%s">' % desc),
-                (r'<link rel="canonical" href=".*?">', '<link rel="canonical" href="https://koval.slavekm.pl%s%s">' % (p, path)),
-                (r'(<link rel="alternate" hreflang="..") href=".*?">', r'\1 href="https://koval.slavekm.pl%s%s">' % (other, path)),
-                (r'(<a href="%s/compat/")' % p, r'\1 aria-current="%s"' % ("page" if path == "/compat/" else "true")),
-                (r'<a href="%s/"( hreflang=)' % other, r'<a href="%s%s"\1' % (other, path))):
-            head, n = re.subn(pattern, new, head)
-            assert n == 1, (pattern, n)
-        self.files[(p + path + "index.html").lstrip("/")] = head + "\n" + "\n".join(x for x in parts_ if x) + "\n" + foot
+        main = '<div class="k-flow">\n%s\n</div>' % "\n".join(x for x in parts_ if x)
+        self.files[(F.PREFIX[l] + path + "index.html").lstrip("/")] = F.page(l, path, "%s - KOVAL" % title, desc, main)
 
     def problems(self):
         """What the generator itself must never write: scripts, styles the site forbids, links to nowhere."""
@@ -266,11 +257,23 @@ class Pages:
                     yield "%s: the link %s leads nowhere" % (k, href)
 
 
+# what is written on the box or in lscpu -> the processor of this page that it has at least everything of
+NAMES = [
+    (("Pentium M, Celeron M, Core Duo, Atom N2xx", "Pentium M, Celeron M, Core Duo, Atom N2xx"), "2003–2009", "Pentium M"),
+    (("Athlon 64, Phenom, the first 64-bit Pentium 4", "Athlon 64, Phenom, pierwsze 64-bitowe Pentium 4"), "2003–2011", ("any x86-64", "każdy x86-64")),
+    (("Core 2, Core i3, i5, i7 with three digits or with a 2 in front (i5-2400)", "Core 2, Core i3, i5, i7 z trzema cyframi albo z dwójką na początku (i5-2400)"), "2006–2012", "Core 2"),
+    (("Pentium and Celeron of the years since, AMD FX", "Pentium i Celeron z późniejszych lat, AMD FX"), ("since 2011", "od 2011"), "Core 2"),
+    (("Core i3, i5, i7 with a 3 in front (i5-3450)", "Core i3, i5, i7 z trójką na początku (i5-3450)"), "2012", "Ivy Bridge"),
+    (("Core i3, i5, i7 with a 4 in front and newer ones, AMD Ryzen", "Core i3, i5, i7 z czwórką na początku i nowsze, AMD Ryzen"), ("since 2013", "od 2013"), "Haswell"),
+]
+
+
 def overview(pages, languages, dates, source, l, p):
     t = lambda en, pl: (en, pl)[l]
-    title = t("Compatibility", "Zgodność")
-    desc = t("How much of x86 a Rust, C or C++ program can use on an older processor when KOVAL builds it, counted in three ways, and how sure each result is.",
-             "Ile z x86 program w Ruście, C lub C++ może użyć na starszym procesorze, gdy buduje go KOVAL: policzone na trzy sposoby i z podaną pewnością.")
+    one = lambda x: x if isinstance(x, str) else x[l]
+    title = t("Will it work?", "Czy zadziała?")
+    desc = t("How to find out whether KOVAL can build your program for your Linux computer: the processor, the project, and how sure each result is.",
+             "Jak sprawdzić, czy KOVAL zbuduje Twój program na Twój komputer z Linuksem: procesor, projekt i to, jak pewny jest każdy wynik.")
     chooser = []
     for x in languages:
         rows = []
@@ -283,24 +286,49 @@ def overview(pages, languages, dates, source, l, p):
     at = [r for r, _ in x86map.RUNGS].index("core2")
     f, ins, whole, extra = example.counts[at]
     n = lambda x: x86map.number(x, l)
-    ways = "".join('<li><h3>%s</h3><p class="big">%d%% <small>%s</small></p>%s<p>%s</p></li>' % (q, s.works_pct, of(s, l), bar(s, l), text)
+    ways = "".join('<li><h4>%s</h4><p class="big">%d%% <small>%s</small></p>%s<p>%s</p></li>' % (q, s.works_pct, of(s, l), bar(s, l), text)
                    for (q, _, text), s in zip(measures(l, "Rust"), (f, ins, whole)))
     levels = "".join("<li>%s<b>%s.</b> %s</li>" % (swatch(c), name[l], text[l]) for c, name, text in LEVELS)
     lang_rows = "\n".join('<tr><th>%s</th><td data-l="Rust">%s</td><td data-l="C, C++">%s</td></tr>' % (r[0][l], cell(r[1], l), cell(r[2], l)) for r in LANG)
     todo = lambda rows: '<ul class="projects-list">%s</ul>' % "".join(
         "<li><b>%s</b> <small>%s</small><br>%s</li>" % (name, lang, (en, pl)[l]) for name, lang, en, pl in rows)
     works, asked, no = (projects.many(x) for x in (projects.AS_IS, projects.WITH_OPTIONS, projects.NOT_YET))
+    names = "\n".join('<tr><th scope="row">%s</th><td data-l="%s">%s</td><td data-l="%s"><b>%s</b></td></tr>' % (
+        one(what), t("Year", "Rok"), one(year), t("Look at", "Patrz na"), one(which)) for what, year, which in NAMES)
     pages.add(l, "/compat/", title, desc, [
-        HATCH, "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates,
-        '<h2 id="choose">%s</h2>' % t("Choose your processor and language", "Wybierz procesor i język"),
-        "<p>%s</p>" % t("Each bar shows the functions of one language on one processor. Newer than Haswell? Then look at Haswell: you usually get at least that. Not sure what you have? “Any x86-64” holds for every 64-bit PC.",
-                        "Każdy pasek pokazuje funkcje jednego języka na jednym procesorze. Masz nowszy niż Haswell? Patrz na Haswella: zwykle masz co najmniej tyle. Nie wiesz, co masz? „Każdy x86-64” pasuje do każdego 64-bitowego PC."),
+        HATCH, "<h1>%s</h1>" % F.cut(title), '<p class="lead">%s</p>' % t(
+            "Mostly it does. It depends on two things: your computer, and the program.", "Zwykle tak. Zależy to od dwóch rzeczy: od komputera i od programu."),
+        '<p class="k-jump">%s</p>' % " ".join('<a href="#%s">%s</a>' % x for x in (
+            ("computer", t("My computer", "Mój komputer")), ("project", t("My program", "Mój program")), ("sure", t("The numbers", "Liczby")))),
+        '<h2 id="computer">%s</h2>' % t("1. Your computer", "1. Twój komputer"),
+        "<p>%s</p>" % t("A PC with Linux. Programs in Rust also for ARM. The replacements for missing instructions were tried on a real Celeron M without SSE3; the installer has not been tried on a machine that old yet.",
+                        "PC z Linuksem. Programy w Ruście także na ARM. Zamienniki brakujących instrukcji sprawdzono na prawdziwym Celeronie M bez SSE3; instalatora na tak starej maszynie jeszcze nie."),
+        "<p>%s</p>" % t("Which processor do you have? Type this in a terminal and look at the line “Model name”:", "Jaki masz procesor? Wpisz to w terminalu i spójrz na wiersz „Nazwa modelu”:"),
+        '<pre tabindex="0" role="region" aria-label="%s">$ lscpu\n%s</pre>' % (t("Example", "Przykład"), t("Model name:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz", "Nazwa modelu:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz")),
+        '<table class="compat stack k-names">\n<tr><th>%s</th><th>%s</th><th>%s</th></tr>\n%s\n</table>' % (
+            t("The name says", "W nazwie jest"), t("Year", "Rok"), t("Look at", "Patrz na"), names),
+        "<p>%s</p>" % t("We measured five processors. Yours has at least everything that the one in the last column has. Still not sure? “Any x86-64” holds for every 64-bit PC.",
+                        "Zmierzyliśmy pięć procesorów. Twój ma co najmniej wszystko, co ten z ostatniej kolumny. Dalej nie wiesz? „Każdy x86-64” pasuje do każdego 64-bitowego PC."),
+        '<h3 id="choose">%s</h3>' % t("What works there, by language", "Co na nim działa, według języka programu"),
+        "<p>%s</p>" % t("Each bar shows the special x86 functions a program can call. Most programs call few or none of them.", "Każdy pasek pokazuje specjalne funkcje x86, które program może wywołać. Większość programów używa ich mało albo wcale."),
         '<p class="key">%s</p>' % " ".join("<span>%s%s</span>" % (swatch(c), name[l].split(",")[0]) for c, name, _ in LEVELS),
-        '<div class="wide chooser">%s</div>' % "".join(chooser),
-        '<h2 id="sure">%s</h2>' % t("How sure is it?", "Jak bardzo to pewne?"),
+        '<div class="chooser">%s</div>' % "".join(chooser), dates,
+        '<h2 id="project">%s</h2>' % t("2. Your program", "2. Twój program"),
+        '<h3 id="languages">%s</h3>' % t("What each language gets", "Co ma każdy język"),
+        '<table class="compat stack">\n<tr><th></th><th>Rust</th><th>C, C++</th></tr>\n%s\n</table>' % lang_rows,
+        '<h3 id="projects">%s</h3>' % t("20 popular projects", "20 popularnych projektów"),
+        "<p>%s</p>" % t(
+            "They measure how far KOVAL gets; none of them has rules of its own. Whether one builds follows from general causes, named below. Built on %s without changes to their source, each with a short check of the result, for one processor (Ivy Bridge), partly with an earlier version of the server from the same day." % projects.DATE[0],
+            "To miara tego, jak daleko sięga KOVAL; żaden nie ma własnych reguł. O tym, czy się zbuduje, decydują ogólne przyczyny, podane niżej. Budowane %s bez zmian w źródłach, każdy z krótkim sprawdzeniem wyniku, na jeden procesor (Ivy Bridge), częściowo na wcześniejszej wersji serwera z tego samego dnia." % projects.DATE[1]),
+        "<h4>%s</h4>" % t("Build as they are: %d" % works, "Budują się bez niczego: %d" % works), todo(projects.AS_IS),
+        "<h4>%s</h4>" % t("Build with options: %d" % asked, "Budują się z opcjami: %d" % asked),
+        "<p>%s</p>" % t("We found these options by hand, with trials. In the development branch KOVAL works out options from a project's own files and prints them with the failed build; for each of them, a build with exactly what it printed passed its check.",
+                        "Te opcje znaleźliśmy ręcznie, próbami. W gałęzi roboczej KOVAL wyczytuje opcje z plików samego projektu i podaje je przy nieudanym buildzie; dla każdego z nich build dokładnie z tym, co podał, przeszedł sprawdzenie."), todo(projects.WITH_OPTIONS),
+        "<h4>%s</h4>" % t("Do not build yet: %d" % no, "Jeszcze się nie budują: %d" % no), todo(projects.NOT_YET),
+        '<h2 id="sure">%s</h2>' % t("3. How sure is it?", "3. Jak bardzo to pewne?"),
         "<p>%s</p>" % t("“Builds” and “gives the right result” are two different things, so every bar has four parts:", "„Buduje się” i „daje dobry wynik” to dwie różne rzeczy, dlatego każdy pasek ma cztery części:"),
         '<ul class="levels">%s</ul>' % levels,
-        '<h2 id="ways">%s</h2>' % t("One question, three numbers", "Jedno pytanie, trzy liczby"),
+        '<h3 id="ways">%s</h3>' % t("One question, three numbers", "Jedno pytanie, trzy liczby"),
         "<p>%s</p>" % t("How much of x86 works? It depends on what you count. Here for Rust on Core 2:", "Ile z x86 działa? Zależy, co liczyć. Tutaj Rust na Core 2:"),
         '<ol class="ways">%s</ol>' % ways,
         "<p>%s</p>" % t(
@@ -311,17 +339,6 @@ def overview(pages, languages, dates, source, l, p):
         '<p class="dim">%s</p>' % t(
             "The catalogue is the data of Intel XED, version %s, which also knows the sets of AMD. An instruction is counted once by its name, whatever its operand size." % source["tag"].lstrip("v"),
             "Katalog to dane programu Intel XED w wersji %s, który zna też zestawy AMD. Instrukcję liczymy raz, po nazwie, bez względu na rozmiar argumentów." % source["tag"].lstrip("v")),
-        '<h2 id="languages">%s</h2>' % t("What else a language gets", "Co jeszcze ma każdy język"),
-        '<table class="compat stack">\n<tr><th></th><th>Rust</th><th>C, C++</th></tr>\n%s\n</table>' % lang_rows,
-        '<h2 id="projects">%s</h2>' % t("20 popular projects", "20 popularnych projektów"),
-        "<p>%s</p>" % t(
-            "They measure how far KOVAL gets; none of them has rules of its own. Whether one builds follows from general causes, named below. Built on %s without changes to their source, each with a short check of the result, for one processor (Ivy Bridge), partly with an earlier version of the server from the same day." % projects.DATE[0],
-            "To miara tego, jak daleko sięga KOVAL; żaden nie ma własnych reguł. O tym, czy się zbuduje, decydują ogólne przyczyny, podane niżej. Budowane %s bez zmian w źródłach, każdy z krótkim sprawdzeniem wyniku, na jeden procesor (Ivy Bridge), częściowo na wcześniejszej wersji serwera z tego samego dnia." % projects.DATE[1]),
-        "<h3>%s</h3>" % t("Build as they are: %d" % works, "Budują się bez niczego: %d" % works), todo(projects.AS_IS),
-        "<h3>%s</h3>" % t("Build with options: %d" % asked, "Budują się z opcjami: %d" % asked),
-        "<p>%s</p>" % t("We found these options by hand, with trials. In the development branch KOVAL works out options from a project's own files and prints them with the failed build; for all four, a build with exactly what it printed passed its check.",
-                        "Te opcje znaleźliśmy ręcznie, próbami. W gałęzi roboczej KOVAL wyczytuje opcje z plików samego projektu i podaje je przy nieudanym buildzie; dla wszystkich czterech build dokładnie z tym, co podał, przeszedł sprawdzenie."), todo(projects.WITH_OPTIONS),
-        "<h3>%s</h3>" % t("Do not build yet: %d" % no, "Jeszcze się nie budują: %d" % no), todo(projects.NOT_YET),
         "<p>%s</p>" % t(
             'What comes next is on the <a href="/roadmap/">roadmap</a>. Every operation inside the compiler is in the <a href="%s/blob/dev/plugins/swarog/docs/support-matrix.md">full support matrix</a>.' % REPO,
             'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda operacja wewnątrz kompilatora jest w <a href="%s/blob/dev/plugins/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO)])
@@ -383,16 +400,16 @@ def language_page(pages, x, languages, dates, l, p):
     pages.add(l, "/compat/%s/" % x.slug, title, desc, [
         HATCH, crumbs(p, l, [], languages, x), "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates,
         "<h2>%s</h2>" % t("All processors compared", "Porównanie wszystkich procesorów"),
-        '<div class="wide cpus">%s</div>' % "".join(cards),
+        '<div class="cpus wide">%s</div>' % "".join(cards),
         "<p>%s</p>" % evidence(x, l), "<p>%s</p>" % x.lang["note"](DATA, l),
         "<h2>%s</h2>" % t("By extension, with every function", "Według rozszerzeń, z każdą funkcją"),
         "<p>%s</p>" % t("The order is that of Intel's Intrinsics Guide. A name opens the list of its functions. The large number says how many a program can use there, the small one how many are sure.%s" % (" C++ uses the same lists as C." if x.lists != x.slug else ""),
                         "Kolejność jak w Intel Intrinsics Guide. Nazwa otwiera listę funkcji. Duża liczba mówi, ilu z nich program może użyć, mała, ile jest pewnych.%s" % (" C++ ma te same listy co C." if x.lists != x.slug else "")),
-        '<div class="wide">%s</div>' % extension_rows(x, l, p, range(len(x86map.RUNGS)), "h3")])
+        '<div>%s</div>' % extension_rows(x, l, p, range(len(x86map.RUNGS)), "h3")])
 
 
 def crumbs(p, l, more, languages, x, tail="", shared=False):
-    links = ['<a href="%s/compat/">%s</a>' % (p, ("Compatibility", "Zgodność")[l])] + more
+    links = ['<a href="%s/compat/">%s</a>' % (p, ("Will it work?", "Czy zadziała?")[l])] + more
     others = [] if shared else ['<a href="%s/compat/%s/%s">%s</a>' % (p, y.slug, tail, y.title) for y in languages if y is not x]
     return '<p class="crumbs">%s%s</p>' % (" › ".join(links), (" · %s: " % ("the same in", "to samo w")[l]) + " · ".join(others) if others else "")
 
@@ -405,7 +422,7 @@ def cpu_page(pages, x, i, languages, data, l, p):
     dates = '<p class="dim">%s</p>' % (t("What builds: measured on %s. ", "Co się buduje: zmierzone %s. ") % built + (
         t("Results compared on this processor: %s.", "Wyniki porównane na tym procesorze: %s.") % day(tested["measured"], l) if tested else
         t("No results have been compared on this processor yet; what is sure here are its own instructions.", "Na tym procesorze nie porównano jeszcze żadnych wyników; pewne są tu tylko jego własne instrukcje."))
-        + t(" There is no release yet.", " Wydania jeszcze nie ma."))
+        + release(l))
     title = t("%s on %s" % (x.title, name[0]), "%s na %s" % (x.title, name[1]))
     desc = t("What a %s program can use on %s when KOVAL builds it with SWARog." % (x.title, name[0]),
              "Czego program w %s może użyć na procesorze %s, gdy KOVAL buduje go ze SWARogiem." % (IN_POLISH[x.title], name[1]))
@@ -525,10 +542,9 @@ def build(data):
         sys.exit("a language has no data")
     for l, p in enumerate(("", "/pl")):
         when = lambda *names: " – ".join(day(d, l) for d in sorted({f(data[n]["measured"] for n in names) for f in (min, max)}))
-        dates = '<p class="dim">%s</p>' % (
-            "What builds: measured on %s. Results compared: %s. There is no release yet.",
-            "Co się buduje: zmierzone %s. Porównanie wyników: %s. Wydania jeszcze nie ma.")[l] % (
-                when("states-llvm19.json", "states-rust-llvm23.json"), when(*(n for n in data if n.startswith(TESTED))))
+        dates = '<p class="dim">%s%s</p>' % ((
+            "What builds: measured on %s. Results compared: %s.", "Co się buduje: zmierzone %s. Porównanie wyników: %s.")[l] % (
+                when("states-llvm19.json", "states-rust-llvm23.json"), when(*(n for n in data if n.startswith(TESTED)))), release(l))
         overview(pages, languages, dates, counter.source, l, p)
         for x in languages:
             language_page(pages, x, languages, dates, l, p)

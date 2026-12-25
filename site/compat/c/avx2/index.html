@@ -3,28 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>AVX2 in C and C++ - KOVAL</title>
 <meta name="description" content="189 functions and what happens to each on five processors when KOVAL builds with SWARog.">
 <link rel="canonical" href="https://koval.slavekm.pl/compat/c/avx2/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/avx2/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/c/avx2/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="AVX2 in C and C++ - KOVAL">
+<meta property="og:description" content="189 functions and what happens to each on five processors when KOVAL builds with SWARog.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/c/avx2/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/">Blog</a><a href="/compat/" aria-current="true">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/compat/c/avx2/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/c/avx2/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<div class="k-flow">
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
-<p class="crumbs"><a href="/compat/">Compatibility</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
 <h1>AVX2 in C and C++</h1>
 <p class="lead">189 functions and what happens to each on five processors when KOVAL builds with SWARog.</p>
 <p class="dim">What builds: measured on 24 December 2026. Results compared: 22 December 2026 – 25 December 2026. There is no release yet.</p>
@@ -231,7 +245,12 @@
 <p><span><code>_mm_broadcastsi128_si256</code><small>Copies a 128-bit block into both halves <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_broadcastsi128_si256">Intel</a></small></span><b class="mark-part">~ <i>builds</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-ok">✓ <i>works</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-own">✓ <i>built in</i></b></p>
 <p><span><code>_mm_broadcastss_ps</code><small>Copies the lowest float into all elements <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_broadcastss_ps">Intel</a></small></span><b class="mark-part">~ <i>builds</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-ok">✓ <i>works</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-own">✓ <i>built in</i></b></p>
 <p><span><code>_mm_broadcastw_epi16</code><small>Copies the lowest int16 into all elements <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_broadcastw_epi16">Intel</a></small></span><b class="mark-part">~ <i>builds</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-ok">✓ <i>works</i></b><b class="mark-part">~ <i>builds</i></b><b class="mark-own">✓ <i>built in</i></b></p></div></div>
+</div>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

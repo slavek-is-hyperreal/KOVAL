@@ -3,28 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>C na Ivy Bridge - KOVAL</title>
 <meta name="description" content="Czego program w C może użyć na procesorze Ivy Bridge, gdy KOVAL buduje go ze SWARogiem.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/compat/c/ivy-bridge/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/ivy-bridge/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/c/ivy-bridge/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="C na Ivy Bridge - KOVAL">
+<meta property="og:description" content="Czego program w C może użyć na procesorze Ivy Bridge, gdy KOVAL buduje go ze SWARogiem.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/c/ivy-bridge/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Przejdź do treści</a>
 <header>
-  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/" aria-current="true">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/compat/c/ivy-bridge/" hreflang="en" lang="en">English</a></nav>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/c/ivy-bridge/" hreflang="en" lang="en">English</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<div class="k-flow">
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
-<p class="crumbs"><a href="/pl/compat/">Zgodność</a> › <a href="/pl/compat/c/">C</a> · to samo w: <a href="/pl/compat/rust/ivy-bridge/">Rust</a> · <a href="/pl/compat/cpp/ivy-bridge/">C++</a></p>
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/c/">C</a> · to samo w: <a href="/pl/compat/rust/ivy-bridge/">Rust</a> · <a href="/pl/compat/cpp/ivy-bridge/">C++</a></p>
 <h1>C na Ivy Bridge</h1>
 <p class="lead">Czego program w C może użyć na procesorze Ivy Bridge, gdy KOVAL buduje go ze SWARogiem.</p>
 <p>Inny procesor: <a href="/pl/compat/c/pentium-m/">Pentium M</a> · <a href="/pl/compat/c/x86-64/">każdy x86-64</a> · <a href="/pl/compat/c/core-2/">Core 2</a> · <a href="/pl/compat/c/haswell/">Haswell</a></p>
@@ -105,7 +119,12 @@
 <p><a href="/pl/compat/c/amd-tbm/">AMD TBM</a> <small>19 funkcji</small><span class="cell"><i>Ivy Bridge</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 100%, Nie działa 0%"><g><title>Buduje się, bez pewnego porównania: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><b>100%</b> <small>pewne 0%</small></span></p>
 <p><a href="/pl/compat/c/amd-sse4a/">AMD SSE4a</a> <small>6 funkcji</small><span class="cell"><i>Ivy Bridge</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 33%, Nie działa 67%"><g><title>Buduje się, bez pewnego porównania: 33%</title><rect class="bar-builds" x="0%" y="0" width="33%" height="12" fill="url(#hatch)"/></g><g><title>Nie działa: 67%</title><rect class="bar-missing" x="33%" y="9" width="67%" height="3"/></g></svg><b>33%</b> <small>pewne 0%</small></span></p>
 <p><a href="/pl/compat/c/amd-lwp-clzero-mwaitx-rdpru/">AMD LWP, CLZERO, MWAITX, RDPRU</a> <small>12 funkcji</small><span class="cell"><i>Ivy Bridge</i> <svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 100%"><g><title>Nie działa: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><b>0%</b> <small>pewne 0%</small></span></p></div>
+</div>
 </main>
-<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
 </body>
 </html>

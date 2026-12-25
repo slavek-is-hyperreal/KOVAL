@@ -1,0 +1,32 @@
+<section class="k-title">
+<h1>{{cut:Co sprawdzamy, a czego nie}}</h1>
+<p class="lead">Program z cudzego komputera wymaga zaufania. Oto, co KOVAL daje w zamian i gdzie to się kończy.</p>
+</section>
+
+<section>
+<h2>Co jest sprawdzane</h2>
+<dl class="k-checks">
+<dt>Czy zamiennik daje ten sam wynik</dt><dd>Zamienniki SWARoga porównujemy z prawdziwą instrukcją, na liczbach losowych i kłopotliwych, na prawdziwych procesorach i w emulatorze Intela. Nie każdy porównano na każdym procesorze; <a href="/pl/compat/#sure">jak pewny jest wynik</a>, napisano obok niego.</dd>
+<dt>Czy testy umieją nie przejść</dt><dd>Celowo psujemy zamienniki. Test, który tego nie zauważy, jest złym testem.</dd>
+<dt>Czy Twój procesor to wykona</dt><dd>W gotowym programie szukamy instrukcji, których procesor nie ma. W C i C++ takie budowanie kończy się błędem. W Ruście jest ostrzeżenie.</dd>
+<dt>Czy budowanie siedzi w zamknięciu</dt><dd>Każde odbywa się w osobnej maszynie wirtualnej, bez sieci, z limitem czasu i pamięci. Wychodzą z niej tylko gotowe pliki.</dd>
+<dt>Czy czas nie zdradza tajemnic</dt><dd>Zamienniki instrukcji używanych do szyfrowania są domyślnie napisane tak, żeby ich przebieg nie zależał od danych.</dd>
+<dt>Skąd jest plik</dt><dd>Serwer, który ma klucze, podpisuje każdy zbudowany program i wpisuje go do dziennika, do którego można tylko dopisywać. Jedno i drugie sprawdza <code>koval verify</code>.</dd>
+</dl>
+</section>
+
+<section>
+<h2 id="signature">Co mówi podpis</h2>
+<p>Jeśli serwer podpisuje, a Ty masz już jego prawdziwy klucz publiczny, <code>koval verify</code> pokazuje,</p>
+<ul><li>że plik zbudował ten serwer,</li><li>że nikt go potem nie zmienił,</li><li>jaki projekt i wersję serwer podaje jako źródło.</li></ul>
+<p>Podaj projekt, którego się spodziewasz. Wtedy zostanie porównany.</p>
+<h2>Czego nie mówi</h2>
+<p>Że program jest dobry albo nieszkodliwy. Autorom i serwerowi trzeba zaufać osobno. Podpis mówi, skąd coś jest. O manierach nie mówi nic.</p>
+<p>Bez klucza serwera nic nie jest sprawdzone i <code>koval</code> to mówi.</p>
+</section>
+
+<section>
+<h2>Dla tych, którzy chcą nazw</h2>
+<p>Dwa podpisy przy każdym programie, ML-DSA-87 i SLH-DSA, oba zrobione tak, żeby wytrzymać komputery kwantowe. Sumy kontrolne SHA-384 i SHA-512. Maszyny wirtualne Firecracker, na KVM. Zapis w postaci in-toto i SLSA. Emulator to Intel SDE. Wszystko o tym: <a href="{{repo}}/blob/main/docs/provenance.md">skąd jest program i jak to sprawdzić (po angielsku)</a>.</p>
+<p>Widzisz słabe miejsce? <a href="/pl/help/#weakness">Napisz nam o tym prywatnie</a>.</p>
+</section>

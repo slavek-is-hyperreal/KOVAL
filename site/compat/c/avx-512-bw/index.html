@@ -3,34 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>AVX-512 BW in C and C++ - KOVAL</title>
 <meta name="description" content="840 functions and what happens to each on five processors when KOVAL builds with SWARog.">
 <link rel="canonical" href="https://koval.slavekm.pl/compat/c/avx-512-bw/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/avx-512-bw/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/c/avx-512-bw/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="AVX-512 BW in C and C++ - KOVAL">
+<meta property="og:description" content="840 functions and what happens to each on five processors when KOVAL builds with SWARog.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/c/avx-512-bw/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/">Blog</a><a href="/compat/" aria-current="true">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/compat/c/avx-512-bw/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/c/avx-512-bw/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<div class="k-flow">
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
-<p class="crumbs"><a href="/compat/">Compatibility</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
 <h1>AVX-512 BW in C and C++</h1>
 <p class="lead">840 functions and what happens to each on five processors when KOVAL builds with SWARog.</p>
 <p class="dim">What builds: measured on 24 December 2026. Results compared: 22 December 2026 – 25 December 2026. There is no release yet.</p>
 <ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 5%, Almost 0%, Builds, not surely compared 95%, Does not work 0%"><g><title>Sure: 5%</title><rect class="bar-sure" x="0%" y="0" width="5%" height="12"/></g><g><title>Builds, not surely compared: 95%</title><rect class="bar-builds" x="5%" y="0" width="95%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>5%</b> sure</span></li><li><b>any x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 4%, Almost 0%, Builds, not surely compared 96%, Does not work 0%"><g><title>Sure: 4%</title><rect class="bar-sure" x="0%" y="0" width="4%" height="12"/></g><g><title>Builds, not surely compared: 96%</title><rect class="bar-builds" x="4%" y="0" width="96%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>4%</b> sure</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li></ul>
 <h2>The functions by kind</h2><ul><li><a href="/compat/c/avx-512-bw/arithmetic/">Arithmetic</a> <small>268 functions</small></li><li><a href="/compat/c/avx-512-bw/bit-manipulation/">Bit Manipulation</a> <small>1 function</small></li><li><a href="/compat/c/avx-512-bw/compare/">Compare</a> <small>192 functions</small></li><li><a href="/compat/c/avx-512-bw/convert/">Convert</a> <small>41 functions</small></li><li><a href="/compat/c/avx-512-bw/load/">Load</a> <small>18 functions</small></li><li><a href="/compat/c/avx-512-bw/logical/">Logical</a> <small>16 functions</small></li><li><a href="/compat/c/avx-512-bw/mask/">Mask</a> <small>52 functions</small></li><li><a href="/compat/c/avx-512-bw/miscellaneous/">Miscellaneous</a> <small>28 functions</small></li><li><a href="/compat/c/avx-512-bw/move/">Move</a> <small>12 functions</small></li><li><a href="/compat/c/avx-512-bw/set/">Set</a> <small>12 functions</small></li><li><a href="/compat/c/avx-512-bw/shift/">Shift</a> <small>82 functions</small></li><li><a href="/compat/c/avx-512-bw/store/">Store</a> <small>21 functions</small></li><li><a href="/compat/c/avx-512-bw/swizzle/">Swizzle</a> <small>97 functions</small></li></ul>
+</div>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

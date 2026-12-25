@@ -11,6 +11,8 @@ AS_IS = [
     ("llama.cpp b068191", "C++", "Parts of its code use instructions that the processor lacks; SWARog replaced them.",
      "Część kodu używa instrukcji, których procesor nie ma; zamienił je SWARog."),
     ("xxHash e626a72", "C", "The same: SWARog replaced its AVX2 and AVX-512 code.", "Tak samo: SWARog zamienił jego kod AVX2 i AVX-512."),
+    ("zstd f8745da", "C", "It has a file in assembly with BMI2 instructions. In the development branch SWARog replaces such instructions in assembly too. Built with a test image.",
+     "Ma plik w asemblerze z instrukcjami BMI2. W gałęzi roboczej SWARog zamienia takie instrukcje także w asemblerze. Zbudowany na próbnym obrazie."),
     ("whisper.cpp 96ec4d9", "C++", "An ordinary CMake project; everything it needs is in its source.", "Zwykły projekt CMake; wszystko, czego potrzebuje, ma w źródłach."),
     ("lz4 ebb370c, brotli eb91887, SQLite 0587294", "C", "Ordinary C without code for one processor only; everything needed is in the source.",
      "Zwykły C bez kodu tylko na jeden procesor; wszystko, co potrzebne, jest w źródłach."),
@@ -23,8 +25,6 @@ AS_IS = [
      "Buduje się z ostrzeżeniem: obok zwykłego kodu ma kod AVX2 i wybiera w czasie działania, a KOVAL nie umie jeszcze udowodnić każdego takiego wyboru."),
 ]
 WITH_OPTIONS = [
-    ("zstd f8745da", "C", "It has a file in assembly with BMI2 instructions, chosen while it runs. SWARog does not replace assembly, and the choice cannot be proven yet. One option leaves that code out.",
-     "Ma plik w asemblerze z instrukcjami BMI2, wybierany w czasie działania. SWARog nie zamienia asemblera, a tego wyboru nie umiemy jeszcze udowodnić. Jedna opcja pomija ten kod."),
     ("BLIS e8566eb", "C", "Its configure script wants the name of a processor family.", "Jego skrypt configure żąda nazwy rodziny procesorów."),
     ("ncnn 404c75f", "C++", "It builds a copy of its code for every kind of processor and chooses while it runs. Without options the result became too large. Options leave the other copies out.",
      "Buduje kopię kodu dla każdego rodzaju procesora i wybiera w czasie działania. Bez opcji wynik był za duży. Opcje pomijają pozostałe kopie."),

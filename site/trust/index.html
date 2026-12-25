@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Safety: what we check, and what we do not - KOVAL</title>
+<meta name="description" content="What KOVAL checks in a program it builds, what a signature proves, and what it does not.">
+<link rel="canonical" href="https://koval.slavekm.pl/trust/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/trust/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/trust/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Safety: what we check, and what we do not - KOVAL">
+<meta property="og:description" content="What KOVAL checks in a program it builds, what a signature proves, and what it does not.">
+<meta property="og:url" content="https://koval.slavekm.pl/trust/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/" aria-current="page">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/trust/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<section class="k-title">
+<h1><span class="cut"><svg viewBox="-4 -108 257 136" width="103" height="54" aria-hidden="true"><path fill="currentColor" d="M8 -77L32 -2L15 3L-7 -72ZM49 -69L31 4L16 1L32 -73ZM48 -73L73 -3L59 2L32 -67ZM90 -77L72 2L56 -1L74 -81ZM110 -76L108 -1L93 -1L93 -76ZM97 -36L112 -56L131 -53L143 -39L144 0L128 0L127 -34L124 -42L118 -43L107 -28Z"/><path fill="currentColor" fill-rule="evenodd" d="M176 -56L157 -46L148 -24L157 2L179 8L198 -2L208 -25L196 -49ZM178 -41L170 -36L168 -23L168 -9L177 -7L184 -14L190 -26L186 -38Z"/><path fill="currentColor" d="M206 -52L206 4L190 4L191 -52ZM233 -69L233 -13L237 -7L246 -9L249 2L232 8L219 -8L216 -69ZM210 -55L242 -57L244 -46L212 -42Z"/></svg> <svg viewBox="-4 -108 135 136" width="54" height="54" aria-hidden="true"><path fill="currentColor" d="M12 -52L25 -2L11 1L-3 -48ZM42 -46L26 3L11 -2L26 -52ZM42 -52L57 -2L43 3L28 -48ZM72 -47L57 2L41 -3L57 -52ZM81 -26L111 -33L110 -37L102 -43L94 -36L91 -24L95 -8L103 -5L115 -11L122 0L105 10L83 4L73 -23L81 -47L102 -58L124 -48L127 -22L82 -15Z"/></svg> <svg viewBox="-4 -108 300 136" width="120" height="54" aria-hidden="true"><path fill="currentColor" d="M35 -35L24 -44L16 -39L10 -26L16 -15L26 -11L36 -19L43 -9L28 3L7 -5L-4 -26L6 -48L26 -59L43 -45ZM67 -82L69 1L53 2L50 -81ZM54 -35L68 -57L91 -60L103 -40L106 0L88 1L87 -35L83 -44L75 -45L66 -28ZM115 -30L143 -36L143 -41L134 -43L126 -38L123 -26L126 -14L136 -9L148 -18L155 -6L137 6L115 -3L107 -25L114 -47L133 -58L154 -51L161 -24L116 -19ZM205 -35L194 -43L183 -38L179 -26L184 -13L192 -8L204 -17L211 -4L192 6L173 -2L161 -25L171 -51L197 -61L215 -48ZM232 -75L232 3L217 3L216 -75ZM260 -43L231 -13L221 -22L251 -52ZM243 -33L264 -0L251 8L231 -25ZM292 -4L285 18L271 13L277 -8Z"/></svg> <svg viewBox="-4 -108 177 136" width="71" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M21 -54L4 -43L-1 -21L8 1L25 6L42 -6L51 -24L42 -47ZM22 -41L16 -35L13 -22L18 -10L23 -8L31 -14L34 -24L30 -35Z"/><path fill="currentColor" d="M49 -50L52 -1L36 0L35 -49ZM73 -49L77 1L63 2L59 -47ZM62 -31L75 -50L97 -56L108 -38L111 -1L94 1L94 -34L90 -39L82 -39L75 -24Z"/><path fill="currentColor" fill-rule="evenodd" d="M140 -54L119 -44L115 -22L123 -1L142 8L159 -3L168 -26L158 -48ZM141 -40L132 -35L131 -23L133 -10L141 -7L148 -12L153 -26L148 -38Z"/><path fill="currentColor" d="M167 -73L169 -0L154 0L151 -73Z"/></svg> <svg viewBox="-4 -108 236 136" width="94" height="54" aria-hidden="true"><path fill="currentColor" d="M16 -55L28 0L12 4L-1 -51ZM44 -45L26 4L12 -2L29 -51ZM44 -53L59 -1L44 3L28 -48ZM76 -49L59 4L43 -1L60 -54ZM93 -75L91 2L76 2L77 -75ZM78 -31L93 -51L114 -52L128 -37L128 4L112 4L113 -32L108 -39L99 -40L90 -23Z"/><path fill="currentColor" fill-rule="evenodd" d="M158 -61L137 -49L131 -27L139 -3L160 6L179 -8L188 -31L178 -52ZM159 -46L151 -38L146 -27L150 -13L158 -9L166 -17L171 -30L166 -41Z"/><path fill="currentColor" d="M187 -58L188 -1L171 -0L170 -57ZM221 -68L217 -13L219 -8L224 -9L228 2L213 10L202 -9L204 -69ZM199 -54L227 -53L227 -43L199 -43Z"/></svg> <svg viewBox="-4 -108 134 136" width="54" height="54" aria-hidden="true"><path fill="currentColor" d="M8 -53L28 -0L12 5L-6 -49ZM42 -46L26 4L12 1L24 -51ZM42 -53L60 -1L44 4L27 -47ZM71 -51L58 4L43 -0L57 -54ZM80 -31L109 -37L109 -41L102 -43L93 -38L89 -27L93 -13L102 -8L115 -18L122 -7L104 6L81 -1L73 -27L80 -48L101 -58L120 -50L126 -27L82 -19Z"/></svg> <svg viewBox="-4 -108 129 136" width="52" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M23 -58L4 -45L-3 -23L7 -1L27 7L44 -7L53 -29L41 -50ZM25 -44L16 -36L13 -24L18 -12L24 -8L31 -16L34 -28L31 -40Z"/><path fill="currentColor" d="M49 -82L55 -2L38 -1L33 -81Z"/><path fill="currentColor" fill-rule="evenodd" d="M93 -55L70 -49L62 -24L67 -0L86 12L109 1L121 -22L109 -45ZM91 -40L82 -37L78 -23L80 -9L87 -5L98 -10L102 -22L98 -35Z"/></svg> <svg viewBox="-4 -108 159 136" width="64" height="54" aria-hidden="true"><path fill="currentColor" d="M18 -51L17 1L2 1L1 -52ZM4 -37L21 -57L40 -56L52 -39L51 3L36 2L38 -35L34 -44L28 -43L15 -28Z"/><path fill="currentColor" fill-rule="evenodd" d="M84 -59L64 -50L55 -28L63 -3L83 3L103 -4L111 -30L102 -50ZM83 -45L74 -41L71 -28L75 -14L83 -10L91 -15L96 -29L90 -40Z"/><path fill="currentColor" d="M140 -66L138 -11L140 -6L147 -8L151 5L135 9L122 -6L124 -67ZM116 -51L148 -53L149 -43L117 -40Z"/></svg></span><span class="sr">What we check, and what we do not</span></h1>
+<p class="lead">A program from somebody else’s computer asks for trust. Here is what KOVAL gives you in return, and where it stops.</p>
+</section>
+
+<section>
+<h2>What is checked</h2>
+<dl class="k-checks">
+<dt>The replacement gives the same result</dt><dd>SWARog’s replacements are run against the real instruction, on random and awkward numbers, on real processors and in Intel’s emulator. Not every one has been compared on every processor; <a href="/compat/#sure">how sure each result is</a> stands beside it.</dd>
+<dt>The tests can fail</dt><dd>We break replacements on purpose. A test that does not notice is a bad test.</dd>
+<dt>Your processor can run it</dt><dd>The finished program is searched for instructions your processor lacks. In C and C++ such a build fails. In Rust you get a warning.</dd>
+<dt>The build is locked in</dt><dd>Every build runs in a virtual machine of its own, without a network and with limits on time and memory. Only the finished files come out.</dd>
+<dt>Secrets keep their time</dt><dd>Replacements for the instructions that encryption uses are written, by default, so that the way they run does not depend on the data.</dd>
+<dt>Where the file comes from</dt><dd>A server that has keys signs every build and writes it into a log that can only grow. <code>koval verify</code> checks both.</dd>
+</dl>
+</section>
+
+<section>
+<h2 id="signature">What a signature tells you</h2>
+<p>If the server signs, and you already have its true public key, <code>koval verify</code> shows</p>
+<ul><li>that this server built the file,</li><li>that nobody has changed the file since,</li><li>which project and version the server names as its source.</li></ul>
+<p>Name the project you expect. Then it is compared.</p>
+<h2>What it does not tell you</h2>
+<p>That the program is good, or harmless. You still have to trust its authors, and the server. A signature says where something comes from. It says nothing about manners.</p>
+<p>Without the server’s key nothing is verified, and <code>koval</code> says so.</p>
+</section>
+
+<section>
+<h2>For those who want the names</h2>
+<p>Two signatures on every build, ML-DSA-87 and SLH-DSA, both made to hold against quantum computers. Checksums SHA-384 and SHA-512. Virtual machines by Firecracker, on KVM. The statement has the form of in-toto and SLSA. The emulator is Intel SDE. Everything about it: <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/main/docs/provenance.md">where a build comes from, and how to check it</a>.</p>
+<p>Found a weakness? Please <a href="/help/#weakness">tell us in private</a>.</p>
+</section>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>
