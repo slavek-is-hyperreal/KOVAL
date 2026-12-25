@@ -55,6 +55,69 @@ Sandbox levels, in order of preference:
    wall-clock timeout. It has no access to the database, secrets or other
    jobs' artifacts.
 
+## Making and examining a package (`koval plugin`)
+
+Done: the `.kovalplugin` file and the commands for its author and for the
+administrator. Not done: the server does not import plugins yet. All four
+commands work on local files and talk to no server.
+
+```sh
+koval plugin keygen --publisher acme --name "Acme tools" --keys ~/acme-keys
+koval plugin pack  my-plugin/ --publisher ~/acme-keys/publisher.json --output out/
+koval plugin sign  out/acme-scan-1.0.0.kovalplugin-unsigned --keys ~/acme-keys --output out/
+koval plugin check out/acme-scan-1.0.0.kovalplugin --publisher publisher.json
+```
+
+**Keys.** `keygen` makes one ML-DSA-87 and one SLH-DSA-SHA2-256s key and the
+publisher file `publisher.json`, in a new folder with mode 0700; each secret key
+is one file with mode 0600, as the provenance keys of a server are kept. A
+secret key is never an argument and never printed; `sign` refuses a folder or a
+key file that others can read. Give `publisher.json` to administrators and let
+them compare its key ids over a second way. Changing keys (renewal) has no
+command yet.
+
+**`pack`** takes a folder with `manifest.json` and the files it lists, and
+nothing else: an unlisted file, a link or a private key is refused.
+`manifest.json` is the manifest of the format without `signers`, `bytes` and
+`sha384` (`pack` fills them in; `lang` of documentation and translations may be
+left out). `created` comes from `manifest.json`, not from the clock, so the same
+files and the same publisher file give the same bytes. The result is not signed
+and no server takes it.
+
+**`sign`** adds both signatures (they are randomised, so two signed files differ
+in them) and reads the result back as the server will.
+
+**`check`** says `ERROR`, `warnings` or `nothing found`, never "safe". Exit 0,
+5 and 20; `--json` gives one document of type `plugin_check` with every finding
+and a stable `code`. `--against OLD.kovalplugin` shows what is new, `--all`
+lists everything. Without `--publisher` the signatures are not checked and the
+result is never `nothing found`. The root image and the drives are squashfs;
+`unsquashfs` unpacks them inside `bwrap`, without network, into a temporary
+folder (`TMPDIR`) that needs room for the whole unpacked image. Without these
+two programs the image is reported as not looked at.
+
+What it looks for:
+
+| Shown one by one | Counted |
+|---|---|
+| a script that uses `curl`, `wget`, `nc`, `git clone` or `/dev/tcp` and an address not in `sends_to`; eval of decoded text | programs that import network functions, `dlopen`, `ptrace`, `mount` |
+| a network system call made by a program itself, past the C library | set-user-id and set-group-id files |
+| packed programs, programs without a section table | programs that fetch (in a language), programs of no distribution package |
+| private keys, a missing `entry`, a pass plugin that is missing or for another LLVM | addresses elsewhere, system calls with an unreadable number |
+
+A C library is known by what it exports, never by its name or by the package
+list of the image (which is the author's word); such files are named on one
+line, and their system calls are not examined.
+
+**What it cannot find.** A program that does its harm only in one case (for one
+project, on one day), and any decision taken while running. Also not: names put
+together from pieces, code inside archives or compressed data within the image,
+code for other processors (counted), network use of Python, Perl and the like
+through their own libraries, a system call number that is computed (counted),
+a file that only pretends to be a C library (named, not examined). An author who
+adds many harmless findings of one kind pushes later ones of that kind behind
+"and N more"; `--all` shows them. The VM is the protection, not this command.
+
 ## Plugin package
 
 A plugin is a pinned container image (OCI) or microVM image with its own
