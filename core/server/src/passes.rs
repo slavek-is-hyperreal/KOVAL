@@ -9,7 +9,7 @@
 //! database; a restart ends the open codes, which live ten minutes anyway), a
 //! pass as SHA-384 (256 random bits; it survives a restart).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read as _;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Mutex, OnceLock};
@@ -109,6 +109,8 @@ pub enum Refused {
     Code,
     /// The pass is unknown, ended, or its maker may not build any more.
     Pass,
+    /// A newer token of the maker had no role to build.
+    Role,
     TooMany(&'static str),
     Failed(String),
 }
@@ -125,8 +127,10 @@ impl From<std::io::Error> for Refused {
     }
 }
 
-/// The maker must be active and, as far as the server has seen, allowed to build.
-const MAKER_MAY_BUILD: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = install_grants.token_id AND t.is_active = 1 AND t.can_build = 1)";
+/// The maker's account must still be active. Their rights were asked for when
+/// the code was made; a role to build that is later seen to be gone ends the
+/// grant ([`note_build_role`]).
+const MAKER_ACTIVE: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = install_grants.token_id AND t.is_active = 1)";
 
 pub struct Made {
     pub id: i64,
@@ -137,6 +141,10 @@ pub struct Made {
 /// earlier code for this project, and a pass for it that never built.
 pub fn make(conn: &Connection, owner: i64, project: &str, git_ref: &str, from: &str, now: i64) -> Result<Made, Refused> {
     let tx = conn.unchecked_transaction()?;
+    // Looked at under the lock that stores: a code outlives the token it is made with.
+    if tx.query_row(&format!("SELECT {ROLE_LOST}"), [owner], |r| r.get(0))? {
+        return Err(Refused::Role);
+    }
     tx.execute("DELETE FROM install_grants WHERE created_at < ?1", [now - KEEP_S])?;
     tx.execute(
         "UPDATE install_grants SET ended_at = ?3, note = COALESCE(note, 'replaced by a newer code')
@@ -182,14 +190,25 @@ pub struct Exchanged {
     pub maker: String,
 }
 
-/// Printable characters only: a name is shown on somebody else's terminal.
+/// Characters that cannot be seen but change how a line looks or compares:
+/// controls, line separators, marks of direction, and what Unicode calls
+/// default ignorable. The one list for what is shown on somebody else's terminal.
+pub fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// A name as it is shown on somebody else's terminal.
 pub fn clean_name(name: &str) -> String {
-    name.strip_prefix("oidc:")
-        .unwrap_or(name)
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '"' | '\\'))
-        .take(64)
-        .collect()
+    name.strip_prefix("oidc:").unwrap_or(name).chars().filter(|c| !invisible(*c) && !matches!(c, '"' | '\\')).take(64).collect()
+}
+
+/// A text of a build as one printable line, without escape sequences.
+pub fn one_line(text: &str) -> String {
+    let lines = text.split(['\n', '\r']).map(|l| crate::live::clean_line(l.as_bytes()).chars().filter(|c| !invisible(*c)).collect::<String>());
+    lines.filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Exchanges a code for a pass. One statement turns "unused" into "used", so
@@ -202,7 +221,7 @@ pub fn exchange(conn: &Connection, code: &str, project: &str, git_ref: &str, fro
             &format!(
                 "UPDATE install_grants SET used_at = ?4, used_from = ?5, pass_hash = ?6, pass_expires = ?7
                  WHERE code_hash = ?1 AND project = ?2 AND git_ref = ?3 AND used_at IS NULL AND ended_at IS NULL
-                   AND code_expires > ?4 AND {MAKER_MAY_BUILD}
+                   AND code_expires > ?4 AND {MAKER_ACTIVE}
                    AND (SELECT COUNT(*) FROM install_grants o WHERE o.token_id = install_grants.token_id AND o.used_at > ?4 - 3600) < {PASSES_PER_HOUR}
                  RETURNING id, token_id"
             ),
@@ -255,6 +274,7 @@ fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &s
 }
 
 /// A pass as a handler sees it.
+#[derive(Debug, Clone)]
 pub struct Pass {
     pub id: i64,
     pub owner: i64,
@@ -269,7 +289,7 @@ pub fn find(conn: &Connection, raw: &str, now: i64) -> Result<Pass, Refused> {
     conn.query_row(
         &format!(
             "SELECT id, token_id, project, git_ref, job_id, request_hash FROM install_grants
-             WHERE pass_hash = ?1 AND ended_at IS NULL AND pass_expires > ?2 AND {MAKER_MAY_BUILD}"
+             WHERE pass_hash = ?1 AND ended_at IS NULL AND pass_expires > ?2 AND {MAKER_ACTIVE}"
         ),
         params![pass_hash(raw), now],
         |r| Ok(Pass { id: r.get(0)?, owner: r.get(1)?, project: r.get(2)?, git_ref: r.get(3)?, job_id: r.get(4)?, request_hash: r.get(5)? }),
@@ -295,6 +315,38 @@ pub fn end_all_of(conn: &Connection, owner: i64, now: i64) -> Result<(), rusqlit
         params![owner, now],
     )
     .map(drop)
+}
+
+/// A stored `iat` is at most this far ahead: a provider whose clock was wrong
+/// once must not keep a person from making codes for ever.
+const IAT_AHEAD_S: i64 = 24 * 3600;
+
+/// True when the newest token seen of a principal had no role to build. Both
+/// times are the provider's `iat`, so no clock is compared with another; in the
+/// same second the token without the role wins.
+const ROLE_LOST: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = ?1 AND IFNULL(t.no_build_iat, -1) >= IFNULL(t.build_iat, 0))";
+
+/// Remembers a sign-in of `owner` with or without the role to build. When the
+/// newest token has none, what they had open ends. It is the time of issue
+/// that counts, not the order in which tokens are shown, also after a restart.
+/// A token without `iat` never proves the role newer, and takes it away as if
+/// issued now.
+pub fn note_build_role(conn: &Connection, owner: i64, build: bool, iat: Option<u64>, now: i64) -> Result<(), rusqlite::Error> {
+    let at = iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + IAT_AHEAD_S));
+    if build {
+        let Some(at) = at else { return Ok(()) };
+        return conn.execute("UPDATE tokens SET build_iat = ?2 WHERE id = ?1 AND IFNULL(build_iat, 0) < ?2", params![owner, at]).map(drop);
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("UPDATE tokens SET no_build_iat = ?2 WHERE id = ?1 AND IFNULL(no_build_iat, -1) < ?2", params![owner, at.unwrap_or(now)])?;
+    tx.execute(
+        &format!(
+            "UPDATE install_grants SET ended_at = ?2, note = 'the role to build was taken away'
+             WHERE token_id = ?1 AND ended_at IS NULL AND {ROLE_LOST}"
+        ),
+        params![owner, now],
+    )?;
+    tx.commit()
 }
 
 /// After a restart no open code can be matched: their key is gone.
@@ -427,5 +479,94 @@ impl Throttle {
                 *other = Some((now, 1));
             }
         }
+    }
+}
+
+/// The requests of each pass in the last minute, status polls apart. A pass
+/// has a count of its own, so whoever holds it cannot use up the requests of
+/// its maker, who must be able to withdraw it. In memory: a restart begins a
+/// new minute. Only living passes are counted, so the table is small.
+#[derive(Default)]
+pub struct PassRequests(Mutex<HashMap<(i64, bool), VecDeque<Instant>>>);
+
+impl PassRequests {
+    /// Counts one request; false when `limit` were answered in the last minute.
+    pub fn allowed(&self, pass: i64, poll: bool, limit: usize, now: Instant) -> bool {
+        let recent = |t: &Instant| now.saturating_duration_since(*t) < MINUTE;
+        let mut table = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !table.contains_key(&(pass, poll)) {
+            table.retain(|_, times| times.back().is_some_and(recent));
+        }
+        let times = table.entry((pass, poll)).or_default();
+        while times.front().is_some_and(|t| !recent(t)) {
+            times.pop_front();
+        }
+        if times.len() >= limit {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    const P: &str = "https://example.com/p";
+
+    #[test]
+    fn each_pass_has_its_own_minute() {
+        let r = PassRequests::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(r.allowed(1, false, 2, at(0)) && r.allowed(1, false, 2, at(30)));
+        assert!(!r.allowed(1, false, 2, at(59)));
+        assert!(r.allowed(1, true, 2, at(59)) && r.allowed(2, false, 2, at(59)));
+        assert!(r.allowed(1, false, 2, at(61)), "the first one is a minute old");
+        assert!(!r.allowed(1, false, 2, at(62)));
+        assert!(r.allowed(3, false, 2, at(200)));
+        assert_eq!(r.0.lock().unwrap().len(), 1, "old passes are forgotten");
+    }
+
+    /// The time of issue decides, and a restart forgets nothing.
+    #[test]
+    fn an_older_sign_in_makes_no_code_after_a_newer_one_without_the_role() {
+        let file = std::env::temp_dir().join(format!("koval_role_{}.db", uuid::Uuid::new_v4()));
+        let now = 1_000_000;
+        let open = || db::init_db(&file).unwrap();
+        let conn = open();
+        let id = db::upsert_principal(&conn, "i", "s", db::KIND_PERSON, "oidc:s", "t").unwrap().id;
+        let living = |conn: &Connection| -> i64 { conn.query_row("SELECT COUNT(*) FROM install_grants WHERE ended_at IS NULL", [], |r| r.get(0)).unwrap() };
+        let make = |conn: &Connection| make(conn, id, P, "main", "x", now).map(|m| m.id);
+
+        note_build_role(&conn, id, true, Some(100), now).unwrap();
+        make(&conn).unwrap();
+        // An older token without the role takes nothing away.
+        note_build_role(&conn, id, false, Some(50), now).unwrap();
+        assert_eq!(living(&conn), 1);
+        make(&conn).unwrap();
+        // A newer one does, and the older one with the role changes nothing.
+        note_build_role(&conn, id, false, Some(200), now).unwrap();
+        assert_eq!(living(&conn), 0);
+        drop(conn);
+        let conn = open();
+        for iat in [Some(100), Some(200), None] {
+            note_build_role(&conn, id, true, iat, now).unwrap();
+            assert!(matches!(make(&conn), Err(Refused::Role)), "{iat:?}");
+        }
+        // The role is given back: a token issued later shows it.
+        note_build_role(&conn, id, true, Some(201), now).unwrap();
+        make(&conn).unwrap();
+        // A token without a time counts as issued now.
+        note_build_role(&conn, id, false, None, now).unwrap();
+        assert_eq!(living(&conn), 0);
+        // A time far ahead does not shut a person out for ever.
+        note_build_role(&conn, id, false, Some(u64::MAX), now).unwrap();
+        let later = now + IAT_AHEAD_S + 1;
+        note_build_role(&conn, id, true, Some(later as u64), later).unwrap();
+        make(&conn).unwrap();
+        std::fs::remove_file(&file).unwrap();
     }
 }

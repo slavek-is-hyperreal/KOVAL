@@ -220,3 +220,44 @@ fn repeated_failures_are_limited_but_break_glass_is_served() {
     let (code, answer) = get(server.port, "/whoami", &token);
     assert_eq!(code, 200, "{answer}");
 }
+
+/// In an emergency a mistyped or missing KOVAL_DB must not look like success.
+#[test]
+fn break_glass_for_a_database_that_is_not_there_is_an_error() {
+    let d = Dir::new();
+    let out = d.command(0).args(["admin", "break-glass"]).env("KOVAL_DB", d.0.join("tmp/other.db")).output().unwrap();
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(!d.0.join("tmp/other.db").exists());
+}
+
+/// `--check-config` answers as the start would, and touches nothing.
+#[test]
+fn the_settings_can_be_checked_without_a_start() {
+    let d = Dir::new();
+    let check = |env: &[(&str, &str)]| d.command(0).arg("--check-config").envs(env.iter().copied()).output().unwrap();
+    let good = [("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_TRUSTED_PROXY", "::ffff:127.0.0.1")];
+    let out = check(&good);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let refused: [&[(&str, &str)]; 7] = [
+        &[],
+        &[("KOVAL_OIDC_ISSUER", "http://idp.example.org/realms/koval")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_OIDC_ALGS", "ES256")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_AUTH_MODE", "both")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_TRUSTED_PROXY", "localhost")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_BIND", "everywhere")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_SMTP_HOST", "smtp.example.org")],
+    ];
+    for env in refused {
+        let (checked, started) = (check(env), run_to_end(&d, env));
+        for out in [&checked, &started] {
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{env:?}: {err}");
+            assert!(!err.contains("panicked"), "{env:?}: {err}");
+        }
+        assert_eq!(checked.stderr, started.stderr, "{env:?}");
+    }
+    assert!(!d.0.join("db/koval.db").exists());
+    let out = check(&[good[0], ("KOVAL_PUBLIC_URL", "koval.example.org")]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("KOVAL_PUBLIC_URL"));
+}

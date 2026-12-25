@@ -48,6 +48,63 @@ pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration
     Ok((path, plaintext, expires))
 }
 
+/// Reads the settings a server refuses to start with. Nothing is touched. The
+/// start itself reads them here too, so the two cannot differ. Returns the
+/// provider's settings and what is only worth a warning.
+pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oidc::OidcConfig, Vec<String>), String> {
+    let oidc = crate::oidc::config_from_lookup(get)?;
+    crate::routes::passes::trusted_proxy(get("KOVAL_TRUSTED_PROXY").as_deref())?;
+    if let Some(ip) = get("KOVAL_BIND").filter(|s| !s.is_empty()) {
+        ip.parse::<std::net::IpAddr>().map_err(|_| {
+            format!("koval-server: KOVAL_BIND is not an IP address: {ip}\nkoval-server: KOVAL_BIND nie jest adresem IP: {ip}")
+        })?;
+    }
+    if get("KOVAL_ARTIFACTS_DIR").is_some_and(|d| d.is_empty()) {
+        return Err("koval-server: KOVAL_ARTIFACTS_DIR must not be empty\nkoval-server: KOVAL_ARTIFACTS_DIR nie może być puste".into());
+    }
+    crate::mail::Settings::from_lookup(get).map_err(|e| {
+        let english = koval_lang::Lang::ENGLISH;
+        format!("koval-server: {}\nkoval-server: {}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english)))
+    })?;
+    let mut warnings = Vec::new();
+    if let Err(e) = crate::routes::install::resolve_server_url(None, get("KOVAL_PUBLIC_URL").as_deref()) {
+        warnings.push(format!(
+            "KOVAL_PUBLIC_URL: {e}. It is http(s)://host[:port]; until then the installer answers 400.\n\
+             KOVAL_PUBLIC_URL to http(s)://host[:port]; do tego czasu instalator odpowiada 400."
+        ));
+    }
+    Ok((oidc, warnings))
+}
+
+/// `koval-server --check-config`: would this program start with these settings?
+/// 0 yes, 1 no. It opens no database, no port and asks no provider.
+pub fn check_config() -> i32 {
+    match read_settings(&|k| std::env::var(k).ok()) {
+        Ok((_, warnings)) => {
+            warnings.iter().for_each(|w| eprintln!("{w}"));
+            println!("The settings are good.\nUstawienia są dobre.");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// Opens the server's own database, never a new one: a token in a database
+/// that no server reads would look like help and be none.
+fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
+    let no = |why: String| format!("KOVAL_DB={path}: {why}. Name the database of the running server (KOVAL_DB in its settings).\nKOVAL_DB={path}: to nie jest baza działającego serwera. Podaj tę z jego ustawień (KOVAL_DB).");
+    let is_ours = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('tokens', 'jobs')", [], |r| r.get::<_, i64>(0)))
+        .map_err(|e| no(e.to_string()))?;
+    if is_ours != 2 {
+        return Err(no("not a database of KOVAL".into()).into());
+    }
+    Ok(db::init_db(path)?)
+}
+
 /// Entry point for `server admin <args>`; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(|s| s.as_str()) {
@@ -77,7 +134,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
             let secret_dir = Path::new(&db_path).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-            let result = db::init_db(&db_path).map_err(|e| e.into()).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
+            let result = open_existing(&db_path).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
             match result {
                 Ok((path, token, expires)) => {
                     println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), clock::stored(expires));
@@ -163,6 +220,25 @@ mod tests {
         assert!(db::principal_is_active(&conn, person.id, clock::now()).unwrap());
         let shown = db::get_principal_records(&conn, clock::now()).unwrap();
         assert_eq!(shown.len(), 2, "{shown:?}");
+    }
+
+    #[test]
+    fn only_a_database_of_koval_is_opened() {
+        let dir = std::env::temp_dir().join(format!("koval-bg-db-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(path("empty.db"), "").unwrap();
+        std::fs::write(path("text.db"), "no database at all, but long enough to be looked at as one").unwrap();
+        rusqlite::Connection::open(path("other.db")).unwrap().execute_batch("CREATE TABLE notes (id INTEGER)").unwrap();
+        for name in ["missing.db", "empty.db", "text.db", "other.db"] {
+            let e = open_existing(&path(name)).unwrap_err().to_string();
+            assert!(e.contains("KOVAL_DB") && e.contains(name), "{e}");
+        }
+        assert!(!dir.join("missing.db").exists());
+        assert_eq!(std::fs::metadata(path("empty.db")).unwrap().len(), 0, "left as it was");
+        drop(db::init_db(path("koval.db")).unwrap());
+        assert!(open_existing(&path("koval.db")).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::net::IpAddr;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const DAY_MS: i64 = 86_400_000;
 /// A plugin's own lines per run.
@@ -377,6 +377,23 @@ fn new_chain() -> Chain {
     }
 }
 
+/// How long [`take`] waits.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Takes the lock of the folder. It belongs to the open file (flock(2)), and a
+/// program that is being started holds a copy of every open file until its
+/// exec: so a log closed a moment ago can look taken. Hence a short wait.
+fn take(lock: &File) -> Result<(), LogError> {
+    let begun = Instant::now();
+    while lock.try_lock().is_err() {
+        if begun.elapsed() >= LOCK_WAIT {
+            return Err(LogError::Disk(io::Error::new(io::ErrorKind::WouldBlock, "another process writes this log")));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 impl EventLog {
     /// Opens and repairs the log. The acts without an ending come back: look
     /// each up in the database and call [`EventLog::finish`].
@@ -390,7 +407,7 @@ impl EventLog {
         // The collector reads as a member of the group; nobody else.
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o750))?;
         let lock = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(dir.join("lock"))?;
-        lock.try_lock().map_err(|_| LogError::Disk(io::Error::new(io::ErrorKind::WouldBlock, "another process writes this log")))?;
+        take(&lock)?;
         let started = ((config.wall)(), (config.steady)());
         let mut inner = Inner {
             config,
@@ -1245,6 +1262,23 @@ mod tests {
         let log = w.open();
         log.record(&job("b"), Event::JobCreated {}).unwrap();
         assert_eq!(named(&w.sound(), "recovered")[0].bytes, Some(10 * MAX_LINE as u64));
+    }
+
+    #[test]
+    fn a_lock_held_for_a_moment_longer_is_waited_for() {
+        let w = World::new("moment");
+        drop(w.open());
+        // What a fork does: another holder of the same open file.
+        let held = OpenOptions::new().write(true).open(w.dir.join("lock")).unwrap();
+        held.lock().unwrap();
+        let copy = held.try_clone().unwrap();
+        drop(held);
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(copy);
+        });
+        assert!(w.try_open(Masker::new()).is_ok());
+        later.join().unwrap();
     }
 
     #[test]

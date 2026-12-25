@@ -449,14 +449,6 @@ msgid "the signatures are not those of the signer list in the manifest"
 msgstr "podpisy nie są tymi z listy podpisujących w manifeście"
 
 #: formats/plugin/src/package.rs
-msgid "not a name of a plugin package in the import folder"
-msgstr "to nie jest nazwa paczki wtyczki z folderu importu"
-
-#: formats/plugin/src/package.rs
-msgid "the name of the file is not the id and version of the plugin inside"
-msgstr "nazwa pliku to nie identyfikator i wersja wtyczki w środku"
-
-#: formats/plugin/src/package.rs
 msgid "not a plain file"
 msgstr "to nie jest zwykły plik"
 
@@ -467,6 +459,14 @@ msgstr "długość pliku nie jest taka, jak mówi nagłówek"
 #: formats/plugin/src/package.rs
 msgid "the zip does not have the length that the file list gives"
 msgstr "zip nie ma długości, która wynika z listy plików"
+
+#: formats/plugin/src/package.rs
+msgid "not a name of a plugin package in the import folder"
+msgstr "to nie jest nazwa paczki wtyczki z folderu importu"
+
+#: formats/plugin/src/package.rs
+msgid "the name of the file is not the id and version of the plugin inside"
+msgstr "nazwa pliku to nie identyfikator i wersja wtyczki w środku"
 
 #: formats/plugin/src/package.rs
 msgid "the zip is not the one that the file list allows"

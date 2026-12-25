@@ -3,8 +3,8 @@
 //! Nothing is stored: no job, webhook, cache entry or provenance.
 
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -16,6 +16,7 @@ use std::time::Duration;
 use crate::live::{JobLive, StreamSlots};
 use crate::planning::{self, PlanError};
 use crate::queue::Job;
+use crate::rights::Caller;
 use crate::routes::AppState;
 
 /// Limits of the plan endpoint.
@@ -63,12 +64,8 @@ impl Drop for PlanDir {
     }
 }
 
-pub async fn plan_handler(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
-    // The same authentication, role, rate limit and checks as a build.
-    let token = match super::build::authenticate_build(&state, &headers, crate::clock::now()) {
-        Ok(t) => t,
-        Err(r) => return r,
-    };
+pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: axum::body::Bytes) -> Response {
+    // The same checks as a build.
     let payload: JobRequest = match super::parse_json(&body) {
         Ok(p) => p,
         Err(r) => return r,
@@ -77,7 +74,7 @@ pub async fn plan_handler(State(state): State<AppState>, headers: HeaderMap, bod
         Ok(v) => v,
         Err(r) => return r,
     };
-    let Some(slot) = state.plans.slots.acquire(token.id) else {
+    let Some(slot) = state.plans.slots.acquire(caller.id) else {
         return crate::apierr::err_retry(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many plans are running (one per user); try again shortly",
@@ -86,7 +83,7 @@ pub async fn plan_handler(State(state): State<AppState>, headers: HeaderMap, bod
     };
     let job = Job {
         id: uuid::Uuid::new_v4().to_string(),
-        token_id: token.id,
+        token_id: caller.id,
         project: payload.project,
         git_ref: payload.git_ref,
         hardware: payload.hardware,

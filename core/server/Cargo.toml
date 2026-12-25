@@ -35,6 +35,10 @@ subtle = "2.6"
 jsonwebtoken = { version = "9.3", default-features = false }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "fast_fmt"] }
 swarog-doctor = { path = "../../plugins/doctor" }
+base64 = "0.22"
+# SMTP. Never with `tracing` (it would log the login) nor `builder` (more crates, one under 0BSD).
+lettre = { version = "0.11.23", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
-base64 = "0.22"
+# The stand-in mail server of the tests.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

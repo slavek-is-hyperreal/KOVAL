@@ -1,11 +1,11 @@
 use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::live::CancelOutcome;
 use crate::routes::AppState;
@@ -30,8 +30,8 @@ fn finished(job: &str, status: &str) -> Response {
 ///   `{"status": "cancelling"}`. The job ends `cancelled`.
 /// - cancelled: 200 again (idempotent).
 /// - done, failed, or signing its result: 409 with `KV-C0002`.
-pub async fn cancel_handler(State(state): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
-    if let Err(r) = crate::routes::log::authorize_job(&state, &headers, &job_id, auth::Need::Build, "Job not found") {
+pub async fn cancel_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(job_id): Path<String>) -> Response {
+    if let Err(r) = crate::routes::log::authorize_job(&state, &caller, &job_id, "Job not found") {
         return r;
     }
     let now = crate::clock::now_stored();

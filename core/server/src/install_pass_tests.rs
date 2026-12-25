@@ -28,6 +28,8 @@ struct Rig {
     /// The stand-in worker finishes a job only while this is set.
     working: Arc<AtomicBool>,
     built: Arc<Mutex<Vec<String>>>,
+    /// The build metadata of the jobs it finishes, if any.
+    metadata: Arc<Mutex<Option<String>>>,
 }
 
 struct Answer {
@@ -43,6 +45,11 @@ impl Answer {
 }
 
 async fn rig() -> Rig {
+    // The script's `sleep` does nothing here, so it asks very often.
+    rig_with_limit(100_000).await
+}
+
+async fn rig_with_limit(rate_limit_limit: usize) -> Rig {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let (queue, mut jobs) = JobQueue::new(50);
@@ -52,8 +59,7 @@ async fn rig() -> Rig {
         conn: Arc::new(Mutex::new(db::init_db(":memory:").unwrap())),
         queue: Arc::new(queue),
         artifacts_dir: artifacts.clone(),
-        // The script's `sleep` does nothing here, so it asks very often.
-        rate_limit_limit: 100_000,
+        rate_limit_limit,
         auth: crate::auth::AuthSettings { oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())), signin: Default::default() },
         streams: Default::default(),
         plans: Default::default(),
@@ -64,7 +70,8 @@ async fn rig() -> Rig {
     tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
     let working = Arc::new(AtomicBool::new(true));
     let built = Arc::new(Mutex::new(Vec::new()));
-    let (on, log, conn) = (working.clone(), built.clone(), state.conn.clone());
+    let metadata = Arc::new(Mutex::new(None::<String>));
+    let (on, log, conn, meta) = (working.clone(), built.clone(), state.conn.clone(), metadata.clone());
     tokio::spawn(async move {
         while let Some(job) = jobs.recv().await {
             while !on.load(Ordering::SeqCst) {
@@ -76,11 +83,14 @@ async fn rig() -> Rig {
             let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
             let conn = conn.lock().unwrap();
             db::insert_artifact(&conn, &job.id, &file.to_string_lossy(), bytes.len() as u64, &sha).unwrap();
+            if let Some(m) = meta.lock().unwrap().as_deref() {
+                db::set_job_build_metadata(&conn, &job.id, m).unwrap();
+            }
             db::update_job_status(&conn, &job.id, "done", None, Some(&crate::clock::now_stored()), None).unwrap();
             log.lock().unwrap().push(job.id);
         }
     });
-    Rig { state, url, idp, key, working, built }
+    Rig { state, url, idp, key, working, built, metadata }
 }
 
 impl Rig {
@@ -623,4 +633,242 @@ async fn the_installer_installs_with_a_code_and_busybox_wget() {
         assert!(ok && m.installed("bin/prog"), "{said}");
         assert!(said.contains("other users of this computer"), "{said}");
     }
+}
+
+// ---- further cases ----
+
+/// As `a_role_seen_taken_away_ends_what_the_person_made`, with every role gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_seen_without_any_role_ends_what_they_made() {
+    let r = rig().await;
+    let pass = r.pass(&r.builder()).await;
+    let code = r.make(&r.builder(), &format!("{PROJECT}-2"), "main").await.json()["code"].as_str().unwrap().to_string();
+    assert_eq!(r.call("GET", "/whoami", Some(&r.person("alice", &[])), None).await.status, 403);
+    let answers = (r.build(&pass, HARDWARE).await.status, r.exchange(&code, &format!("{PROJECT}-2"), "main").await.status);
+    assert_eq!(answers, (403, 403), "(build with the pass, exchange of the code)");
+}
+
+/// "The newest token seen" is the one issued last, not the one shown last.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_token_does_not_bring_a_role_back() {
+    let r = rig().await;
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], age: i64| r.key.mint(&with(&with(&with(&r.idp.claims(roles), "sub", json!("alice")), "iat", json!(now - age)), "exp", json!(now + 300 - age)));
+    let (old, new) = (token(&["koval-build"], 60), token(&["koval-read"], 0));
+    let pass = r.pass(&old).await;
+    assert_eq!(r.call("GET", "/whoami", Some(&new), None).await.status, 200);
+    assert_eq!(r.build(&pass, HARDWARE).await.status, 403);
+    assert_eq!(r.call("GET", "/whoami", Some(&old), None).await.status, 200);
+    assert_eq!(r.build(&pass, HARDWARE).await.status, 403, "after the older token was shown again");
+}
+
+/// Whoever holds a pass cannot keep its maker from withdrawing it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_requests_of_a_pass_do_not_use_up_its_makers() {
+    let r = rig_with_limit(20).await;
+    let alice = r.builder();
+    let pass = r.pass(&alice).await;
+    for _ in 0..25 {
+        r.build(&pass, "not json").await;
+    }
+    let list = r.call("GET", "/install-codes", Some(&alice), None).await.status;
+    let end = r.call("DELETE", "/install-codes/1", Some(&alice), None).await.status;
+    assert_eq!((list, end), (200, 204), "(list, withdraw)");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_reads_no_log_and_cancels_nothing_of_its_own_job() {
+    let r = rig().await;
+    r.working.store(false, Ordering::SeqCst);
+    let pass = r.pass(&r.builder()).await;
+    let job = r.build(&pass, HARDWARE).await.json()["job_id"].as_str().unwrap().to_string();
+    for (method, path) in [("GET", format!("/build/{job}/log")), ("GET", format!("/build/{job}/log/stream")), ("POST", format!("/build/{job}/cancel"))] {
+        let a = r.call(method, &path, Some(&pass), Some("{}".into())).await;
+        assert!(a.status == 401 || a.status == 403, "{method} {path}: {} {}", a.status, a.body);
+    }
+    // the other spellings of the header and of the pass
+    for bearer in [pass.to_uppercase(), format!(" {pass}"), format!("{pass} "), format!("{pass}.a.b")] {
+        let a = r.call("GET", "/whoami", Some(&bearer), None).await;
+        assert!(a.status == 401 || a.status == 403, "{bearer:?}: {}", a.status);
+    }
+    r.working.store(true, Ordering::SeqCst);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_builds_at_once_with_one_pass_are_one_job() {
+    let r = Arc::new(rig().await);
+    let pass = r.pass(&r.builder()).await;
+    let mut many = tokio::task::JoinSet::new();
+    for n in 0..20 {
+        let (r, pass) = (r.clone(), pass.clone());
+        many.spawn(async move { r.build(&pass, &HARDWARE.replace("\"core_count\": 1", &format!("\"core_count\": {}", 1 + n % 2))).await.status });
+    }
+    let answers = many.join_all().await;
+    assert!(answers.iter().all(|s| *s == 200 || *s == 409) && answers.contains(&200), "{answers:?}");
+    assert_eq!(r.count("SELECT COUNT(*) FROM jobs"), 1);
+}
+
+/// A caller without a sign-in is answered before the body is taken in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_body_is_not_waited_for_without_a_sign_in() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let r = rig().await;
+    let long = json!({"code": "A".repeat(5000), "project": PROJECT, "ref": "main"}).to_string();
+    assert_eq!(r.call("POST", "/install-pass", None, Some(long)).await.status, 413);
+    let mut open = Vec::new();
+    for path in ["/forge/install?project=x&ref=main", "/install-codes"] {
+        let mut s = tokio::net::TcpStream::connect(r.url.trim_start_matches("http://")).await.unwrap();
+        s.write_all(format!("POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer kip_0\r\nContent-Type: application/json\r\nContent-Length: 40000000\r\n\r\n{{").as_bytes()).await.unwrap();
+        let mut first = [0u8; 12];
+        if tokio::time::timeout(Duration::from_secs(3), s.read_exact(&mut first)).await.is_err() {
+            open.push(path);
+        }
+    }
+    assert!(open.is_empty(), "still waiting for 40 MB of a stranger: {open:?}");
+}
+
+/// Every form in which a proxy may name the client, and the proxy itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn clients_behind_the_named_proxy_are_counted_apart() {
+    let r = rig().await;
+    let client = reqwest::Client::new();
+    let mut wrong = Vec::new();
+    for (n, (proxy, form)) in [("127.0.0.1", "192.0.2.{}"), ("127.0.0.1", "203.0.113.7, 192.0.2.{}"), ("127.0.0.1", "192.0.2.{}:4711"), ("127.0.0.1", "[2001:db8:0:{}::1]:4711"), ("::ffff:127.0.0.1", "192.0.2.{}")].into_iter().enumerate() {
+        std::env::set_var("KOVAL_TRUSTED_PROXY", proxy);
+        let mut last = Vec::new();
+        for (host, tries) in [(10 + 2 * n, 6), (11 + 2 * n, 1)] {
+            for _ in 0..tries {
+                let a = client.post(format!("{}/install-pass", r.url)).header("x-forwarded-for", form.replace("{}", &host.to_string())).body("{}").send().await.unwrap();
+                last.push(a.status().as_u16());
+            }
+        }
+        if last != [403, 403, 403, 403, 403, 429, 403] {
+            wrong.push(format!("proxy {proxy}, {form}: {last:?}"));
+        }
+    }
+    std::env::remove_var("KOVAL_TRUSTED_PROXY");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_makers_name_holds_no_invisible_characters() {
+    for c in ['\u{61c}', '\u{2028}', '\u{2060}', '\u{ad}', '\u{e0041}', '\u{9b}', '\u{202e}'] {
+        assert_eq!(crate::passes::clean_name(&format!("oidc:al{c}ice")), "alice", "{:04x}", c as u32);
+    }
+}
+
+/// The status answer holds the build metadata, which has a "status" of its own when a result was not scanned.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_installer_takes_a_finished_build_that_was_not_scanned() {
+    let r = Arc::new(rig().await);
+    *r.metadata.lock().unwrap() = Some(json!({"schema": 1, "isa_scan": {"status": "not_run", "reason": "x"}}).to_string());
+    let code = r.code(&r.builder()).await;
+    // a script that still waits then is ended by the end of its pass
+    let later = r.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        later.sql("UPDATE install_grants SET pass_expires = 0");
+    });
+    let (m, ok, said) = install(&r, Machine::new(Shell::Dash), vec![("KOVAL_INSTALL_CODE".into(), code)]).await;
+    assert_eq!(r.built.lock().unwrap().len(), 1);
+    assert!(ok && m.installed("bin/prog"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_does_not_read_another_job_of_its_maker() {
+    let r = rig().await;
+    let alice = r.builder();
+    let own = r.build(&alice, HARDWARE).await.json()["job_id"].as_str().unwrap().to_string();
+    r.done(&own).await;
+    let unused = r.pass(&alice).await;
+    let bound = r.make(&alice, &format!("{PROJECT}-2"), "main").await.json()["code"].as_str().unwrap().to_string();
+    let bound = r.exchange(&bound, &format!("{PROJECT}-2"), "main").await.json()["pass"].as_str().unwrap().to_string();
+    assert_eq!(r.build(&bound, HARDWARE).await.status, 200);
+    for path in ["status", "binary", "provenance"] {
+        for pass in [&unused, &bound] {
+            assert_eq!(r.call("GET", &format!("/build/{own}/{path}"), Some(pass), None).await.status, 404, "{path}");
+        }
+    }
+    assert_eq!(r.call("GET", &format!("/build/{own}/binary"), Some(&alice), None).await.status, 200);
+}
+
+/// Other web pages can send plain text here without asking; that is no try of a code.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exchange_that_is_not_json_does_not_count_as_a_try() {
+    let r = rig().await;
+    let code = r.code(&r.builder()).await;
+    for _ in 0..6 {
+        reqwest::Client::new().post(format!("{}/install-pass", r.url)).header("content-type", "text/plain").body("x").send().await.unwrap();
+    }
+    assert_eq!(r.exchange(&code, PROJECT, "main").await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installer_script_is_not_kept_by_caches() {
+    let r = rig().await;
+    let a = r.call("GET", "/install/https%3A%2F%2Fexample.com%2Facme%2Ftool", None, None).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(a.headers.get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
+}
+
+/// An access token lives a few minutes; a code made with it would live longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_token_makes_no_code_after_the_roles_are_gone() {
+    let r = rig().await;
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], age: i64| r.key.mint(&with(&with(&with(&r.idp.claims(roles), "sub", json!("alice")), "iat", json!(now - age)), "exp", json!(now + 300 - age)));
+    let old = token(&["koval-build"], 60);
+    r.code(&old).await;
+    for (gone, status) in [(&["koval-read"][..], 200), (&[][..], 403)] {
+        assert_eq!(r.call("GET", "/whoami", Some(&token(gone, 30)), None).await.status, status);
+        let a = r.make(&old, PROJECT, "main").await;
+        assert_eq!(a.status, 403, "{}", a.body);
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE ended_at IS NULL"), 0);
+    }
+    assert_eq!(r.make(&token(&["koval-build"], 0), PROJECT, "main").await.status, 201, "the role was given back");
+    // Somebody KOVAL never let in gets no row.
+    assert_eq!(r.call("GET", "/whoami", Some(&r.person("nobody", &[])), None).await.status, 403);
+    assert_eq!(r.count("SELECT COUNT(*) FROM tokens WHERE subject = 'nobody'"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_limited_for_itself() {
+    let r = rig_with_limit(20).await;
+    let pass = r.pass(&r.builder()).await;
+    let mut answers = Vec::new();
+    for _ in 0..21 {
+        answers.push(r.build(&pass, "not json").await.status);
+    }
+    assert_eq!((answers[19], answers[20]), (422, 429));
+    let polls = r.call("GET", "/build/x/status", Some(&pass), None).await.status;
+    assert_eq!(polls, 404, "status polls are counted apart");
+}
+
+/// Whoever is signed in sends no more than the route can need either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_and_a_profile_have_bodies_of_their_size() {
+    let r = rig().await;
+    let long = |n: usize| json!({"project": PROJECT, "ref": "m".repeat(n)}).to_string();
+    assert_eq!(r.make(&r.builder(), PROJECT, &"m".repeat(200)).await.status, 201);
+    assert_eq!(r.call("POST", "/install-codes", Some(&r.builder()), Some(long(5000))).await.status, 413);
+    let pass = r.pass(&r.builder()).await;
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(1024 * 1024))).await.status, 413);
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(512 * 1024))).await.status, 200);
+}
+
+/// A job that could not be stored does not use the pass up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_not_spent_on_a_job_that_was_not_stored() {
+    let r = rig().await;
+    let pass = r.pass(&r.builder()).await;
+    for event in ["INSERT", "UPDATE"] {
+        r.sql(&format!("CREATE TRIGGER broken BEFORE {event} ON jobs BEGIN SELECT RAISE(ABORT, 'disk'); END"));
+        assert_eq!(r.build(&pass, HARDWARE).await.status, 500, "{event}");
+        r.sql("DROP TRIGGER broken");
+        assert_eq!(r.count("SELECT COUNT(*) FROM jobs"), 0, "{event}: half a job was left");
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE job_id IS NOT NULL"), 0, "{event}");
+    }
+    let a = r.build(&pass, HARDWARE).await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    r.done(a.json()["job_id"].as_str().unwrap()).await;
 }

@@ -1518,6 +1518,432 @@ msgstr "niepotrzebny: nieznane instrukcje miały tylko biblioteki statyczne, kt�
 msgid "used: unknown instructions were replaced; static libraries that still have some were left out"
 msgstr "użyty: nieznane instrukcje zostały zamienione; pominięto biblioteki statyczne, które nadal je mają"
 
+#: clients/cli/src/plugin/author.rs
+msgid "'{path}' is not a plain file"
+msgstr "'{path}' to nie jest zwykły plik"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{path}' is too large"
+msgstr "'{path}' jest za duży"
+
+#: clients/cli/src/plugin/author.rs
+msgid "the keys cannot be made"
+msgstr "nie można utworzyć kluczy"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{path}' already exists: name a new folder for the keys"
+msgstr "'{path}' już istnieje: podaj nowy folder na klucze"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{path}' is open to other users (mode {mode}): it must be for its owner only"
+msgstr "'{path}' jest dostępny dla innych użytkowników (tryb {mode}): ma być tylko dla właściciela"
+
+#: clients/cli/src/plugin/author.rs
+msgid "the file was packed for the key {keyid}, which is not an active key of this publisher: pack it again"
+msgstr "plik spakowano dla klucza {keyid}, który nie jest aktywnym kluczem tego wydawcy: spakuj go ponownie"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{path}' is not the secret key of its key id"
+msgstr "'{path}' nie jest tajnym kluczem o tym identyfikatorze"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{name}' is a link, a special file or too deep or one of too many: a plugin holds plain files only"
+msgstr "'{name}' to dowiązanie, plik specjalny, plik za głęboko albo jeden ze zbyt wielu: wtyczka zawiera tylko zwykłe pliki"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{name}' holds a private key: a plugin is published, so take it out"
+msgstr "'{name}' zawiera klucz prywatny: wtyczkę się publikuje, więc go usuń"
+
+#: clients/cli/src/plugin/author.rs
+msgid "manifest.json is not JSON: {why}"
+msgstr "manifest.json to nie JSON: {why}"
+
+#: clients/cli/src/plugin/author.rs
+msgid "manifest.json is an object with a list `files` of {{\"path\": ..., \"role\": ...}}"
+msgstr "manifest.json to obiekt z listą `files` z pozycjami {{\"path\": ..., \"role\": ...}}"
+
+#: clients/cli/src/plugin/author.rs
+msgid "leave `signers` out of manifest.json: `pack` writes it from the publisher file"
+msgstr "nie wpisuj `signers` do manifest.json: `pack` bierze je z pliku wydawcy"
+
+#: clients/cli/src/plugin/author.rs
+msgid "`publisher` of manifest.json is not {id}, the publisher of the publisher file"
+msgstr "`publisher` w manifest.json to nie {id}, wydawca z pliku wydawcy"
+
+#: clients/cli/src/plugin/author.rs
+msgid "the publisher file needs exactly one active {alg} key"
+msgstr "plik wydawcy musi mieć dokładnie jeden aktywny klucz {alg}"
+
+#: clients/cli/src/plugin/author.rs
+msgid "leave `bytes` and `sha384` out of manifest.json: `pack` measures the files"
+msgstr "nie wpisuj `bytes` ani `sha384` do manifest.json: `pack` mierzy pliki"
+
+#: clients/cli/src/plugin/author.rs
+msgid "manifest.json lists '{path}': there is no such file, or it is listed twice"
+msgstr "manifest.json wymienia '{path}': nie ma takiego pliku albo jest wpisany dwa razy"
+
+#: clients/cli/src/plugin/author.rs
+msgid "'{name}' is not listed in manifest.json ({count} such files): list it, or keep it out of the folder"
+msgstr "'{name}' nie ma w manifest.json (takich plików: {count}): dopisz go albo trzymaj poza folderem"
+
+#: clients/cli/src/plugin/author.rs
+msgid "manifest.json holds a number that is not whole or is too large"
+msgstr "manifest.json zawiera liczbę niecałkowitą albo za dużą"
+
+#: clients/cli/src/plugin/author.rs
+msgid "this file is signed already: sign what `koval plugin pack` wrote"
+msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
+
+#: clients/cli/src/plugin/check.rs
+msgid "the file given with --against is not a package that can be read"
+msgstr "pliku podanego w --against nie da się odczytać jako paczki"
+
+#: clients/cli/src/plugin/mod.rs
+msgid "'{path}': {e}"
+msgstr "'{path}': {e}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Plugin {id} {version}, {kind}, publisher {publisher} (its own words)"
+msgstr "Wtyczka {id} {version}, {kind}, wydawca {publisher} (jej słowa)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "nothing"
+msgstr "nic"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Asks for: {permissions}. Sends to: {servers}."
+msgstr "Prosi o: {permissions}. Wysyła do: {servers}."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "The file cannot be read as a plugin package."
+msgstr "Pliku nie da się odczytać jako paczki wtyczki."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Signatures: both verified with the publisher file given."
+msgstr "Podpisy: oba sprawdzone podanym plikiem wydawcy."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Signatures: NOT CHECKED, anybody may have made this file (give --publisher FILE)."
+msgstr "Podpisy: NIESPRAWDZONE, ten plik mógł zrobić każdy (podaj --publisher PLIK)."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Signatures: none, this file is not signed."
+msgstr "Podpisy: brak, ten plik nie jest podpisany."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Signatures: REFUSED."
+msgstr "Podpisy: ODRZUCONE."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Compared with version {version}."
+msgstr "Porównano z wersją {version}."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "The signatures of that older file are NOT verified."
+msgstr "Podpisy tego starszego pliku NIE są sprawdzone."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "ERROR"
+msgstr "BŁĄD"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NEW"
+msgstr "NOWE"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "WARNING"
+msgstr "UWAGA"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: ERROR."
+msgstr "Wynik: BŁĄD."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: warnings."
+msgstr "Wynik: ostrzeżenia."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: nothing found."
+msgstr "Wynik: nic nie znaleziono."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "This is not a proof of safety: choices made while running are not seen."
+msgstr "To nie dowód bezpieczeństwa: decyzji w trakcie działania tu nie widać."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "system calls of C libraries ({count} files), not examined: {names}"
+msgstr "wywołania systemowe bibliotek C (plików: {count}), niezbadane: {names}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "(and {count} more places)"
+msgstr "(i jeszcze {count} miejsc)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "... and {count} more of the kind {kind} (--all lists them)"
+msgstr "... i jeszcze {count} rodzaju {kind} (--all je wypisze)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "import network functions"
+msgstr "importują funkcje sieciowe"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "load code (dlopen)"
+msgstr "ładują kod (dlopen)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "trace programs (ptrace)"
+msgstr "śledzą programy (ptrace)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "mount file systems"
+msgstr "montują systemy plików"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "unreadable system calls"
+msgstr "nieczytelne wywołania systemowe"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "for another processor, not examined"
+msgstr "na inny procesor, niezbadane"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "private key text inside a program"
+msgstr "tekst klucza prywatnego w programie"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "set-user-id or set-group-id"
+msgstr "set-user-id lub set-group-id"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "fetch from the network"
+msgstr "pobierają z sieci"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "in no distribution package"
+msgstr "spoza pakietów dystrybucji"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "files with more findings than listed"
+msgstr "pliki z większą liczbą znalezisk, niż wypisano"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "new or changed files"
+msgstr "nowe lub zmienione pliki"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "servers not in sends_to"
+msgstr "serwery spoza sends_to"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Counted, not judged; in brackets those of distribution packages, says the image (--all lists them): {counts}"
+msgstr "Policzone, bez oceny; w nawiasie z pakietów dystrybucji, według obrazu (--all je wypisze): {counts}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "KOVAL does not take this package: {why}"
+msgstr "KOVAL nie przyjmie tej paczki: {why}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a private key is inside: {file}"
+msgstr "w środku jest klucz prywatny: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the program that KOVAL would start is not in the image: {file}"
+msgstr "programu, który KOVAL miałby uruchomić, nie ma w obrazie: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "no file on the drive is an LLVM pass plugin, though the plugin promises one for LLVM {value}"
+msgstr "żaden plik na dysku nie jest wtyczką przebiegu LLVM, choć wtyczka obiecuje ją dla LLVM {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the pass plugin {file} is for another LLVM than promised (promised / found: {value})"
+msgstr "przebieg {file} jest dla innego LLVM niż obiecany (obiecany / znaleziony: {value})"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "it cannot be told for which LLVM the pass plugin {file} was built (promised: {value})"
+msgstr "nie da się ustalić, dla którego LLVM zbudowano przebieg {file} (obiecany: {value})"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "this is another plugin than the one compared with, {value}"
+msgstr "to inna wtyczka niż ta, z którą porównano: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "ANOTHER PUBLISHER than before, which was {value}: an id belongs to its first publisher"
+msgstr "INNY WYDAWCA niż poprzednio (był {value}): identyfikator należy do pierwszego wydawcy"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "signed with other keys than the older version"
+msgstr "podpisana innymi kluczami niż starsza wersja"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT NEWER than the version compared with, {value}"
+msgstr "NIE NOWSZA niż wersja porównywana: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "not signed"
+msgstr "niepodpisana"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the signer was not checked"
+msgstr "nie sprawdzono, kto podpisał"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the older version was not fully looked at, so \"new\" may be wrong"
+msgstr "starszej wersji nie obejrzano w całości, więc oznaczenie \"nowe\" może być błędne"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT LOOKED AT, it is not a squashfs image: {file}"
+msgstr "NIE OBEJRZANO, to nie jest obraz squashfs: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT LOOKED AT, bwrap and unsquashfs are needed (packages bubblewrap, squashfs-tools): {file}"
+msgstr "NIE OBEJRZANO, potrzebne są bwrap i unsquashfs (pakiety bubblewrap, squashfs-tools): {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT LOOKED AT, the sandbox (bwrap) cannot start here: {file}"
+msgstr "NIE OBEJRZANO, piaskownica (bwrap) tu nie rusza: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT LOOKED AT, it is too large to unpack here: {file}"
+msgstr "NIE OBEJRZANO, za duży, by go tu rozpakować: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}"
+msgstr "obejrzano tylko CZĘŚCIOWO, części nie udało się rozpakować lub odczytać: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT LOOKED AT, it could not be unpacked: {file}"
+msgstr "NIE OBEJRZANO, nie udało się rozpakować: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a script that uses the network names {value}, not in sends_to: {file}"
+msgstr "skrypt używający sieci wymienia {value}, spoza sends_to: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a script starts {value}: {file}"
+msgstr "skrypt uruchamia {value}: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a script runs text that it decodes: {file}"
+msgstr "skrypt wykonuje tekst, który sam dekoduje: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "network system call past the C library, number {value}: {file}"
+msgstr "sieciowe wywołanie systemowe z pominięciem biblioteki C, numer {value}: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "packed, or without section table, so it cannot be read: {file}"
+msgstr "spakowany albo bez tablicy sekcji, więc nie da się go odczytać: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "network system calls in a file that exports what a C library exports: {file}"
+msgstr "sieciowe wywołania systemowe w pliku eksportującym to, co biblioteka C: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "asks for a new permission: {value}"
+msgstr "prosi o nowe uprawnienie: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "sends to a new or wider place: {value}"
+msgstr "wysyła w nowe lub szersze miejsce: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a new or wider action: {value}"
+msgstr "nowa lub szersza akcja: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a new or changed route: {value}"
+msgstr "nowa lub zmieniona trasa: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the manifest changed in: {value}"
+msgstr "manifest zmienił się w polu: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a file of the older version is gone: {value}"
+msgstr "zniknął plik starszej wersji: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "more than are listed ({value}) in {file}"
+msgstr "więcej, niż wypisano ({value}), w {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "imports network functions: {file}"
+msgstr "importuje funkcje sieciowe: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "loads code while running: {file}"
+msgstr "ładuje kod w trakcie działania: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "can trace other programs: {file}"
+msgstr "może śledzić inne programy: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "can mount file systems: {file}"
+msgstr "może montować systemy plików: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "system calls with a number that cannot be read: {file}"
+msgstr "wywołania systemowe o nieczytelnym numerze: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "code for another processor: {file}"
+msgstr "kod na inny procesor: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "set-user-id or set-group-id: {file}"
+msgstr "set-user-id lub set-group-id: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "fetches from the network: {file}"
+msgstr "pobiera z sieci: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "in no distribution package: {file}"
+msgstr "spoza pakietów dystrybucji: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "address {value} in {file}"
+msgstr "adres {value} w {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "private key text inside a program: {file}"
+msgstr "tekst klucza prywatnego w programie: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "new or changed: {file}"
+msgstr "nowy lub zmieniony: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "(was there before)"
+msgstr "(było już wcześniej)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid ""
+"Keys of the publisher {publisher} made. Publisher file: {file}\n"
+"Key ids, to compare over a second way:\n"
+"{ids}Keep the secret key files of that folder to yourself and out of the sources.\n"
+msgstr ""
+"Utworzono klucze wydawcy {publisher}. Plik wydawcy: {file}\n"
+"Identyfikatory kluczy, do porównania drugą drogą:\n"
+"{ids}Pliki tajnych kluczy z tego folderu zachowaj dla siebie i poza źródłami.\n"
+
+#: clients/cli/src/plugin/screen.rs
+msgid ""
+"Packed, not signed yet: {file} ({bytes} bytes)\n"
+"Digest: {digest}\n"
+msgstr ""
+"Spakowano, jeszcze bez podpisu: {file} (bajtów: {bytes})\n"
+"Skrót: {digest}\n"
+
+#: clients/cli/src/plugin/screen.rs
+msgid ""
+"Signed by {publisher}: {file} ({bytes} bytes)\n"
+"Digest: {digest}\n"
+msgstr ""
+"Podpisał {publisher}: {file} (bajtów: {bytes})\n"
+"Skrót: {digest}\n"
+
 #: koval --help
 msgid "Koval High-Performance Compiler Sandbox CLI"
 msgstr "KOVAL: buduje programy dokładnie pod Twój sprzęt, w bezpiecznej piaskownicy"
@@ -1877,6 +2303,78 @@ msgstr "Przyjmij inny serwer logowania niż zapamiętany (tylko gdy ta zmiana by
 #: koval --help
 msgid "Revoke the stored login and delete it"
 msgstr "Unieważnij zapisane logowanie i usuń je"
+
+#: koval --help
+msgid "Make, sign and examine plugin packages (local files only)"
+msgstr "Twórz, podpisuj i badaj paczki wtyczek (tylko pliki lokalne)"
+
+#: koval --help
+msgid "Make the two signing keys of a publisher and the publisher file"
+msgstr "Utwórz dwa klucze podpisu wydawcy i plik wydawcy"
+
+#: koval --help
+msgid "The publisher's id: small letters, digits and -"
+msgstr "Identyfikator wydawcy: małe litery, cyfry i -"
+
+#: koval --help
+msgid "The publisher's name for people"
+msgstr "Nazwa wydawcy dla ludzi"
+
+#: koval --help
+msgid "A new folder for the keys and publisher.json; keep it away from the sources"
+msgstr "Nowy folder na klucze i publisher.json; trzymaj go z dala od źródeł"
+
+#: koval --help
+msgid "Put a folder into one unsigned file; the same files give the same bytes"
+msgstr "Zapakuj folder w jeden niepodpisany plik; te same pliki dają te same bajty"
+
+#: koval --help
+msgid "The folder with manifest.json and the files it lists, and nothing else"
+msgstr "Folder z manifest.json i wymienionymi w nim plikami, i niczym więcej"
+
+#: koval --help
+msgid "The publisher file whose active keys will sign"
+msgstr "Plik wydawcy, którego aktywne klucze podpiszą"
+
+#: koval --help
+msgid "Where to write the file"
+msgstr "Gdzie zapisać plik"
+
+#: koval --help
+msgid "Sign a packed file with both post-quantum keys"
+msgstr "Podpisz spakowany plik oboma kluczami postkwantowymi"
+
+#: koval --help
+msgid "The file that `koval plugin pack` wrote"
+msgstr "Plik zapisany przez `koval plugin pack`"
+
+#: koval --help
+msgid "The folder of `koval plugin keygen`"
+msgstr "Folder z `koval plugin keygen`"
+
+#: koval --help
+msgid "Where to write the package"
+msgstr "Gdzie zapisać paczkę"
+
+#: koval --help
+msgid "Examine a package before trusting it. It never says \"safe\". Exit 0 nothing found, 5 warnings, 20 errors"
+msgstr "Zbadaj paczkę, zanim jej zaufasz. Nigdy nie mówi \"bezpieczna\". Kod 0: nic nie znaleziono, 5: ostrzeżenia, 20: błędy"
+
+#: koval --help
+msgid "The package (.kovalplugin), or a packed file that is not signed yet"
+msgstr "Paczka (.kovalplugin) albo spakowany, jeszcze niepodpisany plik"
+
+#: koval --help
+msgid "The publisher file to verify the signatures with, compared over a second way"
+msgstr "Plik wydawcy do sprawdzenia podpisów, porównany drugą drogą"
+
+#: koval --help
+msgid "An older version of the same plugin, to show what is new"
+msgstr "Starsza wersja tej samej wtyczki, żeby pokazać, co nowe"
+
+#: koval --help
+msgid "List every finding, not only the first screen"
+msgstr "Wypisz wszystkie znaleziska, nie tylko pierwszy ekran"
 
 #: koval --help
 msgid "Print CLI and output-contract versions"

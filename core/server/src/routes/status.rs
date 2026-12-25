@@ -1,20 +1,20 @@
 use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::routes::AppState;
 
 pub async fn status_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     Path(job_id): Path<String>,
 ) -> Response {
-    let pass = match crate::routes::passes::may_read_job(&state, &headers, &job_id, auth::Need::Poll, "Job not found") {
+    let pass = match crate::routes::passes::may_read_job(&state, &caller, &job_id, "Job not found") {
         Ok(p) => p,
         Err(r) => return r,
     };
@@ -50,9 +50,44 @@ pub async fn status_handler(
                     }
                 }
             }
+            if pass.is_some() {
+                val = for_the_installer(&val);
+            }
             (StatusCode::OK, Json(val)).into_response()
         }
         Ok(None) => crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
+    }
+}
+
+/// What the holder of an install pass is told: the four fields the installer
+/// uses, flat, so that a shell script finds one `status`. The message of a
+/// failed build is one printable line.
+fn for_the_installer(full: &serde_json::Value) -> serde_json::Value {
+    let mut short = serde_json::json!({ "status": full["status"] });
+    if let Some(text) = full["error_msg"].as_str() {
+        short["error_msg"] = crate::passes::one_line(text).into();
+    }
+    for (name, value) in [("artifact_sha256", &full["artifact_sha256"]), ("glibc_required", &full["build_metadata"]["c_target"]["glibc_required"])] {
+        if value.is_string() {
+            short[name] = value.clone();
+        }
+    }
+    short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_the_installer;
+    use serde_json::json;
+
+    #[test]
+    fn an_installer_gets_one_status_and_one_printable_line() {
+        let done = json!({"status": "done", "error_msg": null, "position": null, "job_type": "standard", "artifact_sha256": "ab",
+            "build_metadata": {"isa_scan": {"status": "not_run"}, "c_target": {"glibc_required": "2.36", "glibcxx_required": null}}});
+        assert_eq!(for_the_installer(&done), json!({"status": "done", "artifact_sha256": "ab", "glibc_required": "2.36"}));
+        let failed = json!({"status": "failed", "error_msg": "one\r\n\u{1b}[2Jtwo\u{202e}\u{9b}\u{2028}\tthree\n"});
+        assert_eq!(for_the_installer(&failed), json!({"status": "failed", "error_msg": "one two three"}));
+        assert_eq!(for_the_installer(&json!({"status": "queued", "position": 3})), json!({"status": "queued"}));
     }
 }

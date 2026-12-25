@@ -59,6 +59,10 @@ struct IdpState {
     jwks_hits: Arc<AtomicUsize>,
     disc_hits: Arc<AtomicUsize>,
     discovery_issuer: Arc<Mutex<Option<String>>>,
+    /// The key set answers 503 while this is set.
+    broken: Arc<std::sync::atomic::AtomicBool>,
+    /// How long the key set takes, in milliseconds.
+    slow: Arc<AtomicUsize>,
 }
 
 pub(crate) struct Idp {
@@ -73,9 +77,13 @@ async fn discovery(State(s): State<IdpState>) -> Json<Value> {
     Json(json!({ "issuer": iss, "jwks_uri": format!("{base}/jwks") }))
 }
 
-async fn jwks(State(s): State<IdpState>) -> Json<Value> {
+async fn jwks(State(s): State<IdpState>) -> Result<Json<Value>, axum::http::StatusCode> {
     s.jwks_hits.fetch_add(1, Ordering::SeqCst);
-    Json(json!({ "keys": *s.keys.lock().unwrap() }))
+    tokio::time::sleep(Duration::from_millis(s.slow.load(Ordering::SeqCst) as u64)).await;
+    if s.broken.load(Ordering::SeqCst) {
+        return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(Json(json!({ "keys": *s.keys.lock().unwrap() })))
 }
 
 impl Idp {
@@ -86,6 +94,8 @@ impl Idp {
             jwks_hits: Arc::new(AtomicUsize::new(0)),
             disc_hits: Arc::new(AtomicUsize::new(0)),
             discovery_issuer: Arc::new(Mutex::new(None)),
+            broken: Default::default(),
+            slow: Default::default(),
         };
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
@@ -432,8 +442,8 @@ async fn ownership_follows_sub_and_admin_role() {
     assert_eq!(alice.id, alice2.id);
 
     db::insert_job(&conn, "job-a", alice.id, "https://example.com/r", "main", &schema::HardwareProfile { ..Default::default() }, "2026-01-01T00:00:00Z", "standard", None).unwrap();
-    assert!(db::job_accessible_to(&conn, "job-a", alice.id).unwrap());
-    assert!(!db::job_accessible_to(&conn, "job-a", bob.id).unwrap());
+    assert!(db::job_accessible_to(&conn, "job-a", alice.id, false).unwrap());
+    assert!(!db::job_accessible_to(&conn, "job-a", bob.id, false).unwrap());
 
     // the cache follows the principal: both of alice's tokens reach her entry
     let archive = std::env::temp_dir().join(format!("koval_oidc_cache_{}", uuid::Uuid::new_v4()));
@@ -445,12 +455,14 @@ async fn ownership_follows_sub_and_admin_role() {
     assert!(crate::worker::lookup_cached_artifact(&conn, bob.id, "key").is_none());
     std::fs::remove_file(&archive).unwrap();
 
-    // a koval-admin sees everything, and only while the token says so
-    let boss = authn(&s, &conn, &tok("sub-boss", &["koval-admin"]), Need::Build).await.unwrap();
-    assert!(db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
-    let demoted = authn(&s, &conn, &tok("sub-boss", &["koval-build"]), Need::Build).await.unwrap();
-    assert_eq!(demoted.id, boss.id);
-    assert!(!db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
+    // a koval-admin sees everything, and only the request whose token says so
+    let reaches = |roles: &[&str]| {
+        let who = auth::authenticate(&s, &conn, &tok("sub-boss", roles), crate::clock::now(), 1000, false).unwrap();
+        (who.token.id, who.rights.allows("job.read", crate::rolemap::Scope::All))
+    };
+    let (boss, demoted) = (reaches(&["koval-admin"]), reaches(&["koval-build"]));
+    assert_eq!(boss.0, demoted.0);
+    assert!(boss.1 && !demoted.1);
 
     assert_eq!(db::principal_subject(&conn, alice.id).unwrap(), "sub-alice");
     // a principal row can never be authenticated by its stored hash
@@ -544,14 +556,7 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/whoami", get(crate::routes::whoami::whoami_handler))
-        .route("/jobs", get(crate::routes::jobs::list_jobs_handler))
-        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
-        .route("/build", axum::routing::post(crate::routes::build::build_handler))
-        .route("/plan", axum::routing::post(crate::routes::plan::plan_handler))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
-        .with_state(state);
+    let app = crate::router(state);
     let get_as = |uri: &str, tok: String| {
         let r = Request::builder().uri(uri).header(header::AUTHORIZATION, format!("Bearer {tok}")).body(Body::empty()).unwrap();
         let app = app.clone();
@@ -626,14 +631,7 @@ fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))
-        .route("/whoami", get(crate::routes::whoami::whoami_handler))
-        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
-        .route("/tokens/:id", axum::routing::delete(crate::routes::tokens::delete_token_handler))
-        .route("/tokens/:id/restore", axum::routing::post(crate::routes::tokens::restore_token_handler))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
-        .with_state(state);
+    let app = crate::router(state);
     (app, conn)
 }
 
@@ -727,4 +725,135 @@ async fn listing_block_restore_and_access_after_restore() {
     // unknown id
     assert_eq!(call(&app, "POST", "/tokens/99999/restore", Some(&glass_admin)).await.0, StatusCode::NOT_FOUND);
     let _ = glass_admin_id;
+}
+
+/// The keys come from the address that the issuer names, and from nowhere else.
+#[tokio::test]
+async fn keys_are_not_taken_from_where_a_redirect_points() {
+    let stranger = TestKey::new("stranger", true);
+    let other = Idp::start(&[&stranger]).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (issuer, to) = (base.clone(), format!("{}/jwks", other.issuer));
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") })) }))
+        .route("/jwks", get(move || async move { axum::response::Redirect::temporary(&to) }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut cfg = other.cfg();
+    cfg.issuer = base.clone();
+    let v = OidcVerifier::new(cfg);
+    let r = check(&v, &stranger.mint(&with(&other.claims(&["koval-admin"]), "iss", json!(base)))).await;
+    assert_eq!(r, Err(OidcError::Invalid("unknown key")));
+}
+
+/// A key that left the provider is dropped in time, also while only known keys are used.
+#[tokio::test]
+async fn a_removed_key_is_dropped_although_its_successor_is_known() {
+    let (old, new) = (TestKey::new("old", true), TestKey::new("new", true));
+    let idp = Idp::start(&[&old, &new]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    let token = |k: &TestKey| k.mint(&idp.claims(&["koval-read"]));
+    assert!(check(&v, &token(&new)).await.is_ok());
+    idp.set_keys(&[&new]);
+    *now.lock().unwrap() += Duration::from_secs(3600);
+    assert!(check(&v, &token(&new)).await.is_ok());
+    assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")), "an hour after the key was removed");
+}
+
+/// A provider that answers `/jwks` with whatever the test says.
+async fn provider_answering(keys: axum::response::Response<String>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let issuer = base.clone();
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") })) }))
+        .route(
+            "/jwks",
+            get(move || {
+                let keys = keys.clone();
+                async move { keys }
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+/// Keys count only in a plain, whole answer of a sane size.
+#[tokio::test]
+async fn keys_in_a_redirect_an_error_or_a_huge_answer_do_not_count() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let set = json!({ "keys": [k.jwk()] }).to_string();
+    let answer = |status: u16, body: String| axum::http::Response::builder().status(status).header("location", "/elsewhere").body(body).unwrap();
+    for (status, body, good) in [(200, set.clone(), true), (307, set.clone(), false), (203, set.clone(), false), (500, set.clone(), false), (200, format!("{set}{}", " ".repeat(600 * 1024)), false)] {
+        let size = body.len();
+        let base = provider_answering(answer(status, body)).await;
+        let mut cfg = idp.cfg();
+        cfg.issuer = base.clone();
+        let v = OidcVerifier::new(cfg);
+        let r = check(&v, &k.mint(&with(&idp.claims(&["koval-read"]), "iss", json!(base)))).await;
+        assert_eq!(r.is_ok(), good, "{status}, {size} bytes: {r:?}");
+    }
+}
+
+/// The provider stops answering: the last keys stay good for an hour after it
+/// gave them, it is asked every 30 seconds at most, and once it is back all is
+/// as before.
+#[tokio::test]
+async fn an_outage_of_the_provider_throws_nobody_out_for_an_hour() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    let token = k.mint(&idp.claims(&["koval-read"]));
+    let pass = |s: u64| *now.lock().unwrap() += Duration::from_secs(s);
+    assert!(check(&v, &token).await.is_ok());
+    pass(599);
+    assert!(check(&v, &token).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 1, "fresh keys are not asked for again");
+    idp.st.broken.store(true, Ordering::SeqCst);
+    pass(61);
+    for _ in 0..20 {
+        assert!(check(&v, &token).await.is_ok(), "11 minutes");
+    }
+    assert_eq!(idp.jwks_hits(), 2, "one attempt in 30 seconds");
+    pass(31);
+    assert!(check(&v, &token).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 3);
+    pass(3600 - 599 - 61 - 31 - 1);
+    assert!(check(&v, &token).await.is_ok(), "just under an hour");
+    pass(31);
+    let hits = idp.jwks_hits();
+    for _ in 0..20 {
+        assert_eq!(check(&v, &token).await, Err(OidcError::Invalid("unknown key")), "more than an hour");
+    }
+    assert_eq!(idp.jwks_hits(), hits + 1);
+    idp.st.broken.store(false, Ordering::SeqCst);
+    pass(31);
+    assert!(check(&v, &token).await.is_ok(), "the provider is back");
+}
+
+/// While one request asks a slow provider, others with a known key do not wait,
+/// and a client that hangs up does not stop the question.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_provider_holds_up_one_request_and_a_hang_up_loses_no_keys() {
+    let (old, new) = (TestKey::new("old", true), TestKey::new("new", true));
+    let idp = Idp::start(&[&old]).await;
+    let (now, clock) = test_clock();
+    let v = Arc::new(OidcVerifier::with_clock(idp.cfg(), clock));
+    let token = |k: &TestKey| k.mint(&idp.claims(&["koval-read"]));
+    assert!(check(&v, &token(&old)).await.is_ok());
+    idp.set_keys(&[&new]);
+    idp.st.slow.store(1500, Ordering::SeqCst);
+    *now.lock().unwrap() += Duration::from_secs(700);
+    // This one asks, and is gone before the answer.
+    assert!(tokio::time::timeout(Duration::from_millis(300), v.prepare(&token(&old))).await.is_err());
+    let start = Instant::now();
+    assert!(check(&v, &token(&old)).await.is_ok());
+    assert!(start.elapsed() < Duration::from_millis(700), "waited {:?}", start.elapsed());
+    // An unknown key waits for the question that is under way.
+    assert!(check(&v, &token(&new)).await.is_ok());
+    assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")));
+    assert_eq!(idp.jwks_hits(), 2);
 }

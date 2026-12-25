@@ -2,12 +2,12 @@
 //! server's public signing keys and the newest log checkpoint.
 
 use axum::{
-    extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::routes::log::is_job_id;
 use crate::routes::AppState;
 
@@ -18,9 +18,9 @@ fn json(bytes: Vec<u8>) -> Response {
 /// `GET /build/:id/provenance`: the bundle (statement signed with ML-DSA-87
 /// and SLH-DSA, log inclusion proof, signed checkpoint). Same access rule as
 /// status and binary: owner or admin, else 404.
-pub async fn bundle_handler(State(state): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+pub async fn bundle_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(job_id): Path<String>) -> Response {
     const NOT_FOUND: &str = "Provenance not found for this build job";
-    if let Err(r) = crate::routes::passes::may_read_job(&state, &headers, &job_id, auth::Need::Read, NOT_FOUND) {
+    if let Err(r) = crate::routes::passes::may_read_job(&state, &caller, &job_id, NOT_FOUND) {
         return r;
     }
     if !is_job_id(&job_id) {
