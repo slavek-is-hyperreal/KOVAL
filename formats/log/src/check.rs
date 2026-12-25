@@ -181,10 +181,12 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
     for (class, h) in known {
         confirmed[class.index()].insert(h.seq, ());
     }
+    // With a head of `lasting` from elsewhere, only lines up to it confirm.
+    let trusted = known.iter().filter(|k| k.0 == Class::Lasting).map(|k| k.1.seq).max().unwrap_or(u64::MAX);
     for path in &files {
         for line in Lines::open(path)? {
             let line = line?;
-            let Some(r) = read::record(&line.bytes).filter(|r| line.ended && r.class == Class::Lasting.name() && r.event == "file.closed") else { continue };
+            let Some(r) = read::record(&line.bytes).filter(|r| line.ended && r.class == Class::Lasting.name() && r.event == "file.closed" && r.seq <= trusted) else { continue };
             if let (Some(c), Some(last)) = (r.of_class.as_deref().and_then(Class::of_name), r.last) {
                 confirmed[c.index()].insert(last, ());
             }
@@ -243,10 +245,19 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
         }
         if broken.is_none() {
             let end = chain.head.as_ref().map_or(0, |h| h.seq);
-            let deleted = anchors.deleted.iter().filter(|d| d.class == i).map(|d| d.last).max().unwrap_or(0);
+            let newest = anchors.at[i].keys().next_back().copied().unwrap_or(0);
+            // Deletions take only from the front, so with lines left none of
+            // them excuses an end. With none left, they must cover from 1.
+            let mut gone = 0;
+            if chain.head.is_none() {
+                if let Some(digest) = anchors.at[i].get(&newest) {
+                    chain.start_recorded_by = anchors.start(i, newest.saturating_add(1), digest);
+                    gone = chain.start_recorded_by.map_or(0, |_| newest);
+                }
+            }
             if let Some(seq) = anchors.disputed[i] {
                 broken = Some(Broken { class: Some(class), problem: Problem::Changed, seq, file: None, line: 0 });
-            } else if anchors.at[i].keys().next_back().is_some_and(|&last| last > end.max(deleted)) {
+            } else if newest > end.max(gone) {
                 broken = Some(Broken { class: Some(class), problem: Problem::CutOff, seq: end + 1, file: files.last().cloned(), line: 0 });
             }
         }

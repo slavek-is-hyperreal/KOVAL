@@ -306,3 +306,23 @@ fn a_link_in_the_folder_is_named_not_followed() {
     std::os::unix::fs::symlink("/dev/null", dir.join("x.jsonl")).unwrap();
     assert!(!check(&dir, &[]).unwrap().is_whole());
 }
+
+#[test]
+fn a_recorded_deletion_in_the_middle_does_not_excuse_a_cut_end() {
+    let (mut log, _) = with_known();
+    for _ in 0..10 {
+        log.add(&entry(), &Event::JobCreated {});
+    }
+    let known = [(Class::Ordinary, log.head(Class::Ordinary))];
+    let o = log.lines[Class::Ordinary.index()].clone();
+    log.add(
+        &entry(),
+        &Event::FileDeleted { of_class: Class::Ordinary, file: id("o.jsonl"), first: 5, last: 10, last_digest: Digest::parse(&koval_log::digest(o[9].as_bytes())).unwrap() },
+    );
+    let dir = folder("cut");
+    write(&dir, &[("o.jsonl".into(), o[..4].to_vec()), ("l.jsonl".into(), log.lines[Class::Lasting.index()].clone())]);
+    assert_eq!(check(&dir, &known).unwrap().broken[0].problem, Problem::CutOff);
+    // and none left at all
+    write(&dir, &[("l.jsonl".into(), log.lines[Class::Lasting.index()].clone())]);
+    assert_eq!(check(&dir, &known).unwrap().broken[0].problem, Problem::CutOff);
+}
