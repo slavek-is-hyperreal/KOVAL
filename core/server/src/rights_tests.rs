@@ -568,7 +568,7 @@ async fn a_route_with_two_actions_starts_nothing_with_one() {
     let jobs = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap() };
     let grants = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM install_grants", [], |r| r.get(0)).unwrap() };
     let hardware: Value = json!(schema::HardwareProfile::default());
-    let build = |phase: Value| json!({"project": PROJECT, "ref": "main", "hardware": hardware, "pgo_phase": phase}).to_string();
+    let build = |phase: Value| json!({"project": PROJECT, "git_ref": "main", "hardware": hardware, "pgo_phase": phase}).to_string();
 
     // pgo.write without job.create: no upload, no job. (`koval-build` is mapped
     // to `uploader` alone here; the token needs a KOVAL name to come in at all.)

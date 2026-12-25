@@ -260,7 +260,8 @@ async fn a_job_of_an_old_database_stays_readable_and_is_refused() {
     }
     db::init_db(&path)
         .unwrap()
-        .execute("UPDATE tokens SET token_prefix = ?1, expires_at = '9999-01-01T00:00:00+00:00' WHERE id = 1", [auth::lookup_prefix("alice_bearer")])
+        // Migrated as an API token of the old version; the test signs in as its own user.
+        .execute("UPDATE tokens SET token_prefix = ?1, expires_at = '9999-01-01T00:00:00+00:00', kind = 'test' WHERE id = 1", [auth::lookup_prefix("alice_bearer")])
         .unwrap();
     let mut s = server_on(root, db::init_db(&path).unwrap());
     assert_eq!(db::get_job_details(&s.state.conn.lock().unwrap(), "old").unwrap().unwrap().git_ref, "main");
