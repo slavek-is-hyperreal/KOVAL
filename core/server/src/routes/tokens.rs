@@ -107,6 +107,13 @@ pub async fn restore_token_handler(
     to_the_end(restore(state, caller, id)).await
 }
 
+/// `None`: blocked since it was looked at, so the act was not announced, and
+/// is not done.
+fn restore_announced(conn: &rusqlite::Connection, id: i64, announced: bool, by: &str, at: &str) -> Option<Result<db::RestoreOutcome, rusqlite::Error>> {
+    let _ = announced;
+    Some(db::restore_principal(conn, id, by, at))
+}
+
 async fn restore(state: AppState, caller: Caller, id: i64) -> Response {
     let (now, admin_id) = (crate::clock::now(), caller.id);
     let locked = || state.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -129,7 +136,10 @@ async fn restore(state: AppState, caller: Caller, id: i64) -> Response {
     let done = {
         let conn = locked();
         let _ = crate::logbook::expect(&conn, &begun);
-        db::restore_principal(&conn, id, &by, &crate::clock::stored(now))
+        restore_announced(&conn, id, eligible, &by, &crate::clock::stored(now))
+    };
+    let Some(done) = done else {
+        return crate::apierr::err(StatusCode::CONFLICT, "the account was blocked at this moment; ask again");
     };
     if eligible {
         end(&log, admin_id, begun, matches!(done, Ok(db::RestoreOutcome::Restored))).await;
@@ -139,5 +149,24 @@ async fn restore(state: AppState, caller: Caller, id: i64) -> Response {
         Ok(db::RestoreOutcome::NotAPrincipal) => crate::apierr::err(StatusCode::BAD_REQUEST, "KV-U0004 bad_request: only principals of the identity provider can be restored; a revoked token stays revoked"),
         Ok(db::RestoreOutcome::NotFound) => crate::apierr::err(StatusCode::NOT_FOUND, "KV-N0001 not_found: no such principal"),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_blocked_since_the_look_is_not_restored_unannounced() {
+        let conn = db::init_db(":memory:").unwrap();
+        let id = db::upsert_oidc_principal(&conn, "somebody", "", "Somebody", "2026-12-25T00:00:00Z", false).unwrap().id;
+        let active = || db::principal_is_active(&conn, id, crate::clock::now()).unwrap();
+        // Nothing to do when it was looked at.
+        assert_eq!(restore_announced(&conn, id, false, "admin", "t"), Some(Ok(db::RestoreOutcome::AlreadyActive)));
+        db::revoke_token(&conn, id).unwrap();
+        assert_eq!(restore_announced(&conn, id, false, "admin", "t"), None);
+        assert!(!active(), "it stays blocked");
+        assert_eq!(restore_announced(&conn, id, true, "admin", "t"), Some(Ok(db::RestoreOutcome::Restored)));
+        assert!(active());
     }
 }

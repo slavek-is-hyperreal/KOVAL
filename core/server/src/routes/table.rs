@@ -216,6 +216,11 @@ pub static ROUTES: &[Route] = &[
     route(DELETE, "/admin/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
     route(GET, "/admin/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
     route(DELETE, "/admin/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
+    // The event log.
+    route(GET, "/events", Needs(&[("self.read", OWN)]), NoObject, h!(events::own_handler)).contents(),
+    route(GET, "/build/:id/events", Needs(&[("job.read", OWN)]), NotFound, h!(events::build_handler)).contents(),
+    route(GET, "/admin/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::everybody_handler)).contents(),
+    route(GET, "/admin/build/:id/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::build_handler)).contents(),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.

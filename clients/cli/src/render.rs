@@ -49,6 +49,7 @@ pub enum Output {
     Profile(Box<schema::HardwareProfile>),
     Document(Value),
     Plugin(Box<crate::plugin::Done>),
+    Log(Box<crate::eventlog::Done>),
 }
 
 /// ANSI painter; a no-op when color is off.
@@ -247,6 +248,7 @@ impl Output {
             Output::Plan(_) => "build_plan",
             Output::Profile(_) => "hardware_profile",
             Output::Plugin(done) => done.kind(),
+            Output::Log(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
@@ -296,6 +298,7 @@ impl Output {
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
             Output::Profile(profile) => json!({ "profile": profile }),
             Output::Plugin(done) => done.to_json(),
+            Output::Log(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -386,6 +389,7 @@ impl Output {
             Output::Plan(plan) => plan_human(plan, p),
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::Plugin(done) => done.to_human(),
+            Output::Log(done) => done.to_human(p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
                 tr!("{bar}\n  {title}\n  Job ID: {job}\n{bar}\n", bar, title = p.green(word!("PGO INSTRUMENTATION JOB SUBMITTED")), job = one_line(job))
@@ -719,7 +723,7 @@ impl Renderer {
         use std::io::Write;
         let mut w = self.stdout();
         let _ = if self.mode.json {
-            writeln!(w, "{}", out.to_json())
+            writeln!(w, "{}", crate::eventlog::mark(out.to_json()))
         } else {
             write!(w, "{}", out.to_human(self.painter()))
         };

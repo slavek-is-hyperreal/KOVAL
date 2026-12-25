@@ -114,6 +114,15 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/admin/access/requests",               "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("DELETE", "/admin/access/requests/{request}",     "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
     ("DELETE", "/admin/access/requests/{request}",     "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    // The event log.
+    ("GET",    "/events",                               "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/events",                   "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/events",                   "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/build/{job}/events",                   "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/admin/events",                         "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
 ];
 
 struct Shared {
@@ -425,7 +434,7 @@ fn every_row_names_actions_the_table_of_actions_has() {
     let pass: Vec<_> = ROUTES.iter().filter(|r| r.pass).map(|r| r.path).collect();
     assert_eq!(pass, ["/build/:id/status", "/build/:id/provenance", "/build/:id/binary", "/forge/install"]);
     let contents: Vec<_> = ROUTES.iter().filter(|r| r.contents).map(|r| r.path).collect();
-    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary"]);
+    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary", "/events", "/build/:id/events", "/admin/events", "/admin/build/:id/events"]);
     // Each route of one job has its twin, asked and noted in the same way.
     for own in ROUTES.iter().filter(|r| r.path.starts_with("/build/:id/")) {
         let twin = ROUTES.iter().find(|r| r.method == own.method && r.path == format!("/admin{}", own.path)).expect(own.path);
