@@ -1087,6 +1087,8 @@ done"#;
             ("KOVAL_MAIL_FROM", ""),
             ("KOVAL_MAIL_FROM", "KOVAL <koval@example.org>"),
             ("KOVAL_MAIL_TO", "a@example.org\r\nBcc: b@example.org"),
+            ("KOVAL_MAIL_TO", "a>\r\nRCPT TO:<b@example.org"),
+            ("KOVAL_MAIL_FROM", "a b@example.org"),
             ("KOVAL_MAIL_TO", "a@example.org,"),
             ("KOVAL_MAIL_PER_HOUR", "0"),
             ("KOVAL_MAIL_LANG", "xx"),
