@@ -224,7 +224,7 @@ Job 00000000-0000-0000-0000-000000000000
   Finished:  2026-05-17T18:07:30Z
   SHA-256:   4b16c3735895bf1b995215fea38359f797ca1bb89d09bc3536eb54f26549392e
 ```
-With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` and `build_metadata` once the job is done. The human view sums up `build_metadata` in a few lines (the SWARog decision and scan, the time test, the needed glibc) and, for a Rust project that is only scanned, says whether SWARog can help and how to switch it on; reports written inside the build are only in the JSON.
+With `--json` the document carries the same fields as `GET /build/{id}/status` (see [api.md](api.md#2-query-build-job-status)), including `artifact_sha256` and `build_metadata` once the job is done. The human view sums up `build_metadata` in a few lines (the SWARog decision and scan, the time test, the needed glibc) and, for a Rust project that is only scanned, says whether SWARog can help and how to switch it on; reports written inside the build are only in the JSON. When the server has `suggestions` (a C or C++ job), `koval job status` and a failed `koval build` print what to build again with: a ready `koval build` line and the same as a `koval.toml` `[c]` table. Nothing is run or written for you.
 
 Text that comes from a build or from another user (logs, error messages, project names) is shown with control characters other than newline and tab replaced, and without bidirectional and zero-width characters, so that it cannot drive your terminal or disguise what it says. `koval job log --raw` writes the log unchanged; the JSON output carries the data as it is.
 

@@ -1,0 +1,217 @@
+//! Small made-up projects; no name here is a real one.
+
+use super::*;
+
+fn tree(files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("koval_suggest_{}", uuid::Uuid::new_v4()));
+    for (path, text) in files {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    root
+}
+
+/// Features of an Ivy Bridge CPU, as `/proc/cpuinfo` spells them.
+const IVY: &str = "sse sse2 pni pclmulqdq ssse3 sse4_1 sse4_2 popcnt aes avx f16c rdrand fsgsbase";
+/// The same without AVX: a Westmere.
+const WESTMERE: &str = "sse sse2 pni pclmulqdq ssse3 sse4_1 sse4_2 popcnt aes";
+
+fn job(flags: &str) -> Job {
+    let flags: Vec<String> = flags.split(' ').map(str::to_string).collect();
+    Job {
+        id: "j".into(),
+        token_id: 1,
+        project: "https://example.invalid/made-up".into(),
+        git_ref: "HEAD".into(),
+        hardware: serde_json::from_value(serde_json::json!({
+            "cpu": {"flags": flags, "cache_topology": "L1:32KB", "core_count": 4},
+            "memory": {"total_bytes": 8589934592u64, "available_bytes": 4294967296u64, "bandwidth_mbs": 1.0},
+            "storage": {"io_uring": true, "o_direct": true, "read_speed_mbs": 1.0, "write_speed_mbs": 1.0},
+            "gpu": {"devices": []}
+        }))
+        .unwrap(),
+        binary: None,
+        package: None,
+        target: None,
+        job_type: "standard".into(),
+        pgo_source_job_id: None,
+        cmake_args: None,
+        options: Default::default(),
+    }
+}
+
+fn set(flags: &str) -> BTreeSet<String> {
+    flags.split(' ').map(norm).collect()
+}
+
+fn ask(root: &Path, job: &Job, needs: &[&str], error: &str, log: &str) -> Option<Suggestions> {
+    let note = Note { needs: needs.iter().map(|s| s.to_string()).collect(), missing: vec![] };
+    work_out(&Facts { job, root, note, failed: Some((error, log)), builder: set(IVY), limits: &LIMITS })
+}
+
+fn values(s: &Option<Suggestions>) -> Vec<String> {
+    s.iter().flat_map(|s| &s.items).map(|i| format!("{} {}", i.field, i.value)).collect()
+}
+
+const REFUSED: &str = "KV-B0002: the binaries contain instructions the target CPU cannot execute";
+
+#[test]
+fn a_project_below_the_root_gets_its_directory() {
+    let root = tree(&[
+        ("source/CMakeLists.txt", "cmake_minimum_required(VERSION 3.5)\nproject (vidpack)\n"),
+        ("source/common/CMakeLists.txt", "add_library(x OBJECT a.c)\n"),
+        ("doc/CMakeLists.txt", "project(manual)\n"),
+        ("build/make.sh", "cmake ../source\n"),
+    ]);
+    let s = ask(&root, &job(IVY), &[], "No supported project found in project repository root", "");
+    assert_eq!(values(&s), ["source_dir source"]);
+    let s = s.unwrap();
+    assert_eq!((s.items[0].file.as_deref(), s.items[0].line, s.proven), (Some("source/CMakeLists.txt"), Some(2), false));
+    assert_eq!(s.request.options.source_dir.as_deref(), Some("source"));
+    // Two directories of one rank: no guess.
+    let two = tree(&[("left/CMakeLists.txt", "project(a)\n"), ("right/CMakeLists.txt", "project(b)\n")]);
+    assert!(ask(&two, &job(IVY), &[], "No supported project found", "").is_none());
+}
+
+#[test]
+fn cmake_switches_for_features_the_cpu_lacks_are_turned_off() {
+    let root = tree(&[(
+        "CMakeLists.txt",
+        "project(tensorlet)\n\
+         option(TL_RUNTIME_CPU \"runtime dispatch cpu routines\" ON)\n\
+         option(TL_AVX \"avx\" ON)\n\
+         cmake_dependent_option(TL_AVX2 \"avx2\" ON \"TL_AVX\" OFF)\n\
+         option(TL_AVX512VNNI \"vnni\" ON)\n\
+         tl_option(TL_XOP \"xop\" ON)\n\
+         option(TL_F16C \"f16c\" ON)\n\
+         option(TL_FMA \"off already\" OFF)\n\
+         option(TL_SHARED_TESTS \"not a feature, though it starts like sha\" ON)\n",
+    )]);
+    let s = ask(&root, &job(IVY), &["avx2"], REFUSED, "");
+    assert_eq!(values(&s), ["cmake_args -DTL_RUNTIME_CPU=OFF", "cmake_args -DTL_AVX2=OFF", "cmake_args -DTL_AVX512VNNI=OFF", "cmake_args -DTL_XOP=OFF"]);
+    // Nothing was refused: nothing to switch off.
+    assert!(ask(&root, &job(IVY), &[], "C/C++ build failed", "").is_none());
+    // What the request already gives is left as the person set it.
+    let mut given = job(IVY);
+    given.cmake_args = Some(vec!["-DTL_AVX2=ON".into()]);
+    let s = ask(&root, &given, &["avx2"], REFUSED, "").unwrap();
+    assert!(!s.items.iter().any(|i| i.value.contains("TL_AVX2=")) && s.request.cmake_args[0] == "-DTL_AVX2=ON");
+}
+
+#[test]
+fn a_macro_switch_is_passed_through_a_variable_the_makefile_leaves_open() {
+    let files = [
+        ("Makefile", "include lib/flags.mk\ncheck: PLUSFLAGS += -g\nall:\n\t$(MAKE) x PLUSFLAGS=\"-g\"\n"),
+        ("lib/flags.mk", "CPPFLAGS += -DNS=1\nCFLAGS   += $(DEBUGFLAGS) $(PLUSFLAGS)\nDEBUGFLAGS ?= -Wall\n"),
+        ("lib/port.h", "#ifndef DYNAMIC_BMI2\n#  define DYNAMIC_BMI2 1\n#endif\n#ifndef STATIC_BMI2\n#endif\n#ifndef DYNAMIC_AVX\n#endif\n#if STATIC_BMI2\n#endif\n"),
+        ("lib/a.c", "#if DYNAMIC_BMI2\n#endif\n#if DYNAMIC_AVX\n#endif\n"),
+    ];
+    let s = ask(&tree(&files), &job(IVY), &["bmi2", "lzcnt"], REFUSED, "");
+    assert_eq!(values(&s), ["make_args PLUSFLAGS=-DDYNAMIC_BMI2=0"]);
+    assert_eq!(s.unwrap().items[0].file.as_deref(), Some("lib/port.h"));
+    // A Makefile that sets CPPFLAGS and leaves nothing open: a value on the
+    // command line would replace its own, so there is no suggestion.
+    let closed = tree(&[("Makefile", "CPPFLAGS += -DNS=1\n"), files[2], files[3]]);
+    assert!(ask(&closed, &job(IVY), &["bmi2"], REFUSED, "").is_none());
+}
+
+#[test]
+fn configure_that_wants_a_configuration_gets_the_best_one_for_the_cpu() {
+    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "# list\nsandybridge: sandybridge\nhaswell: haswell\n")]);
+    let log = "configure: *** No configuration given! ***\nconfigure: Please re-run 'configure' and specify one\n\
+               configure:   haswell (haswell)\nconfigure:   sandybridge (sandybridge)\nconfigure:   penryn (penryn)\nconfigure:   zen (zen)\n";
+    let s = ask(&root, &job(IVY), &[], "C/C++ build failed", log);
+    assert_eq!(values(&s), ["configure_args sandybridge"]);
+    let found = s.unwrap();
+    assert_eq!((found.items[0].file.as_deref(), found.items[0].line), (Some("registry"), Some(2)));
+    assert!(ask(&root, &job(IVY), &[], "C/C++ build failed", "error: haswell sandybridge penryn").is_none());
+}
+
+const CHOOSES: &str = "project(blas)\nif(DEFINED TARGET)\nendif()\n\
+    if (${TARGET} STREQUAL \"HASWELL\" OR ${TARGET} STREQUAL \"SANDYBRIDGE\" OR ${TARGET} STREQUAL \"NEHALEM\")\n\
+    elseif (\"${TCORE}\" STREQUAL \"CORE2\" OR \"${TCORE}\" STREQUAL \"PENRYN\" OR \"${TCORE}\" STREQUAL \"ZEN\")\nendif()\n";
+
+#[test]
+fn a_processor_chosen_by_the_build_machine_is_not_passed_over_in_silence() {
+    let root = tree(&[("CMakeLists.txt", CHOOSES)]);
+    // Built on an Ivy Bridge for a Westmere: said also when the build succeeds.
+    let done = finished(Some("{\"schema\":1,\"swarog\":{\"warnings\":[]}}".into()), &job(WESTMERE), &root, Note::default(), set(IVY)).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
+    assert_eq!(doc["suggestions"]["request"]["cmake_args"], serde_json::json!(["-DTARGET=NEHALEM"]), "{doc}");
+    assert_eq!(doc["swarog"]["warnings"].as_array().unwrap().len(), 1);
+    // The same kind of CPU: the metadata stays as it was.
+    let same = finished(Some("{}".into()), &job(IVY), &root, Note::default(), set(IVY));
+    assert_eq!(same.as_deref(), Some("{}"));
+    // A name the target cannot run, given by the person.
+    let mut wrong = job(IVY);
+    wrong.cmake_args = Some(vec!["-DTARGET=HASWELL".into()]);
+    assert!(ask(&root, &wrong, &["avx2"], REFUSED, "").is_none(), "the person's name is not replaced in the request");
+}
+
+#[test]
+fn a_program_without_its_library_is_warned_about_and_built_in() {
+    let root = tree(&[
+        ("CMakeLists.txt", "project (vidpack)\noption(ENABLE_SHARED \"Build shared library\" ON)\nadd_library(vidpack-shared SHARED a.c)\nset_target_properties(vidpack-shared PROPERTIES OUTPUT_NAME vidpack)\n"),
+    ]);
+    let dynamic = vec![("vidpack".to_string(), None, vec!["libc.so.6".to_string(), "libvidpack.so.9".to_string()])];
+    let missing = missing_libraries(&dynamic);
+    assert_eq!(missing, [("vidpack".to_string(), "libvidpack.so.9".to_string())]);
+    let done = finished(None, &job(IVY), &root, Note { needs: Default::default(), missing }, set(IVY)).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
+    assert!(doc["warnings"][0].as_str().unwrap().contains("libvidpack.so.9"), "{doc}");
+    assert_eq!(doc["suggestions"]["request"]["cmake_args"], serde_json::json!(["-DENABLE_SHARED=OFF"]));
+    // A library the result holds under its own name is not missing.
+    let whole = vec![dynamic[0].clone(), ("lib/libvidpack.so.9.1".to_string(), Some("libvidpack.so.9".to_string()), vec![])];
+    assert!(missing_libraries(&whole).is_empty());
+}
+
+#[test]
+fn a_hostile_project_gets_no_more_than_names_that_pass_a_request() {
+    let long = "A".repeat(5000);
+    let mut lists = format!("project(evil)\noption($(reboot)_AVX2 \"x\" ON)\noption(\"X_AVX2;rm -rf /\" \"x\" ON)\noption({long}_AVX2 \"x\" ON)\noption(CMAKE_AVX2 \"x\" ON)\noption(OK_AVX2 \"x\" ON)\n");
+    for i in 0..5000 {
+        lists.push_str(&format!("option(N{i}_AVX2 \"x\" ON)\n"));
+    }
+    let root = tree(&[("CMakeLists.txt", &lists), ("sub\u{202e}dir/CMakeLists.txt", "option(Z_AVX2 \"x\" ON)\n")]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
+    let s = ask(&root, &job(IVY), &["avx2"], REFUSED, "").unwrap();
+    assert_eq!(s.items.len(), MAX_ITEMS);
+    assert!(s.items.iter().all(|i| i.value.len() < 80 && i.value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=".contains(&b))), "{:?}", s.items);
+    assert!(s.items.iter().all(|i| !i.value.contains("CMAKE_") && !i.file.as_deref().unwrap_or("").contains('\u{202e}')));
+    assert!(s.request.options.swarog.is_none() && crate::options::validate(&s.request.options, None).is_ok());
+    // A limit that was reached is said.
+    let small = Limits { entries: 1, ..LIMITS };
+    let (_, cut) = read_tree(&root, &small);
+    assert!(cut);
+    let (files, cut) = read_tree(&tree(&[("huge.h", &"x".repeat(2 << 20))]), &LIMITS);
+    assert!(cut && files.is_empty());
+}
+
+#[test]
+fn processors_and_features_are_told_apart() {
+    assert_eq!(feature_of("GGX_AVX512_VNNI").as_deref(), Some("avx512vnni"));
+    assert_eq!(feature_of("USE_SSE4_1").as_deref(), Some("sse41"));
+    assert_eq!(feature_of("BUILD_SHARED_LIBS"), None);
+    let names: Vec<String> = ["HASWELL", "SANDYBRIDGE", "NEHALEM", "ZEN", "BULLDOZER"].map(String::from).into();
+    assert_eq!(best_cpu(names.iter(), &set(IVY)).map(String::as_str), Some("SANDYBRIDGE"));
+    assert_eq!(best_cpu(names.iter(), &set(WESTMERE)).map(String::as_str), Some("NEHALEM"));
+}
+
+/// Not a check: prints what is suggested for the checkouts named in
+/// `KOVAL_PROBE_SOURCES` (separated by `:`).
+#[test]
+#[ignore = "prints suggestions for real checkouts named in KOVAL_PROBE_SOURCES"]
+fn probe_real_sources() {
+    for dir in std::env::var("KOVAL_PROBE_SOURCES").unwrap_or_default().split(':').filter(|d| !d.is_empty()) {
+        let root = Path::new(dir);
+        let start = std::time::Instant::now();
+        for (what, flags) in [("same CPU", IVY), ("Westmere", WESTMERE)] {
+            let done = finished(Some("{}".into()), &job(flags), root, Note::default(), set(IVY)).unwrap();
+            let refused = ask(root, &job(flags), &["avx2", "bmi2", "lzcnt"], REFUSED, "");
+            println!("{dir} [{what}] done: {done:.400}\n{dir} [{what}] refused: {:#?}", refused);
+        }
+        println!("{dir}: {:?}", start.elapsed());
+    }
+}

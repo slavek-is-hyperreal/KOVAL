@@ -166,11 +166,16 @@ fn run_job(
         // The failure is final too: take the commit point, so that a cancel
         // that comes later is refused (409) instead of answered 202.
         let (status, msg) = if live.begin_commit() { ("failed", err_msg) } else { ("cancelled", cancel_message(live)) };
+        let advice = (status == "failed").then(|| crate::suggest::after_failure(&job, &build_dir, &meta_dir, artifacts_dir, msg)).flatten();
+        let msg = advice.as_ref().map_or_else(|| msg.to_string(), |a| format!("{msg}\n{}", a.text()));
 
         // Read the webhooks in the same step as the job ends.
         let webhooks = {
             let conn = conn_mutex.lock().unwrap();
-            db::finish_job(&conn, &job.id, status, &finished_str, Some(msg))?;
+            db::finish_job(&conn, &job.id, status, &finished_str, Some(&msg))?;
+            if let Some(a) = &advice {
+                db::set_job_build_metadata(&conn, &job.id, &serde_json::json!({ "schema": 1, "suggestions": a }).to_string())?;
+            }
             db::get_webhooks_delivery_info(&conn, job.token_id).ok().unwrap_or_default()
         };
 
@@ -385,7 +390,8 @@ fn run_job(
                     Some(m) => m.not_checked.as_deref(),
                     None => swarog_plan.as_ref().and_then(|p| p.not_scanned()),
                 };
-                build_metadata = with_isa_scan(with_c_target(doc, needs.as_ref()), not_checked);
+                let doc = with_isa_scan(with_c_target(doc, needs.as_ref()), not_checked);
+                build_metadata = crate::suggest::after_success(doc, &job, &build_dir, &meta_dir);
                 p
             }
             Err(msg) => return fail_job(&msg),
@@ -807,6 +813,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     let remaining_text = |j: &isaguard::Judged| swarog::violations_text(&swarog::uncovered(&j.remaining, excs));
     let judged1 = judge(&scan1, &first.out_dir);
     let verdict1 = verdict(&judged1, &unread1, &first.out_dir).inspect_err(|_| first.cleanup())?;
+    crate::suggest::note_scan(v.meta_dir, &swarog::uncovered(&judged1.remaining, excs));
     // The static libraries that are left out of the returned build.
     let mut left_out = Vec::new();
     let mut chosen = first;
@@ -958,7 +965,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
                 };
                 if fails {
                     chosen.cleanup();
-                    let what = if meta.rebuild_failed.is_some() {
+                    let what = if why.starts_with(crate::sandbox::REFUSED_OUTPUT) {
+                        "the server refused what the rebuild with SWARog returned, and would again for the same request"
+                    } else if meta.rebuild_failed.is_some() {
                         "the rebuild with SWARog did not happen, because that build did not finish (not an error of the project: build again)"
                     } else {
                         "SWARog could not fix that"
@@ -1086,6 +1095,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         package_outputs(&chosen.out_dir, &v.archive).map(|p| (p, tt, ext))
     })();
     let needs = chosen.needs.clone();
+    crate::suggest::note_outputs(v.meta_dir, &chosen.out_dir);
     chosen.cleanup();
     result.map(|(p, tt, ext)| (p, Some(meta), tt, ext, needs))
 }
@@ -1177,7 +1187,8 @@ pub(crate) fn finish_vm_run(
                     save_build_log(artifacts_dir, v, vm_id, &text);
                 }
             }
-            return Err(RunError::infrastructure(e));
+            let infrastructure = !e.starts_with(crate::sandbox::REFUSED_OUTPUT);
+            return Err(RunError { message: e, infrastructure });
         }
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);

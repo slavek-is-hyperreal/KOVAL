@@ -472,7 +472,8 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
         out += &tr!("  Position:  {x}\n", x);
     }
     if let Some(x) = &st.error_msg {
-        out += &tr!("  Error:     {title}\n", title = p.red(&plain(x)));
+        let suggested = s.build_metadata.as_ref().map_or(&Value::Null, |m| &m["suggestions"]);
+        out += &tr!("  Error:     {title}\n", title = p.red(&plain(crate::suggest::without_server_text(x, suggested))));
     }
     if let Some(x) = &s.artifact_sha256 {
         out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
@@ -541,7 +542,7 @@ fn metadata_human(m: &Value, p: Painter) -> String {
         out.push_str(&format!("  {} {}\n", p.yellow(word!("warning:")), one_line(&w)));
     }
     // One line each, so that the lines of koval.toml can be copied as they are.
-    for (indent, text) in hint.into_iter().flatten() {
+    for (indent, text) in hint.into_iter().chain(crate::suggest::block(&m["suggestions"])).flatten() {
         out.push_str(&format!("{:indent$}{}\n", "", one_line(&text)));
     }
     out
