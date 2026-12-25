@@ -198,6 +198,16 @@ async fn google_signs_with_rs256_and_people_have_the_roles_of_the_file() {
     let unchecked = v.read(&key.mint(&with(&google_claims(CLI, "1001"), "email_verified", json!("true")))).unwrap();
     assert!(!unchecked.email_verified);
     assert_eq!(unchecked.shown_name, "1001");
+    // A program without a person names this server as the audience, and is known by its number.
+    let mut with_service = google(json!([person("1001", &["koval-admin"])]));
+    with_service["providers"][0]["services"] = json!([{"client": "nightly", "subject": "5005", "koval_roles": ["koval-build"]}]);
+    let other = File::new(&with_service).verifier();
+    other.give_keys(&[key.jwk()]);
+    let of_service = |aud: &str| key.mint(&with(&google_claims("5005", "5005"), "aud", json!(aud)));
+    let service = other.read(&of_service("https://builds.example.org")).unwrap().decision;
+    assert!(service.kind() == crate::rolemap::Kind::Service && service.client() == "nightly" && service.allows("job.create", Scope::Own));
+    assert!(other.read(&of_service("https://other.example.org")).is_err(), "made for another KOVAL");
+    assert!(v.read(&of_service("https://builds.example.org")).is_err(), "not in the file");
     // Made for another program, or issued by a name that is nearly the same.
     for (claim, bad) in [("aud", json!("666.apps.googleusercontent.com")), ("azp", json!(PANEL)), ("iss", json!("accounts.google.com")), ("iss", json!("https://accounts.google.com/"))] {
         assert!(v.read(&key.mint(&with(&google_claims(CLI, "1001"), claim, bad.clone()))).is_err(), "{claim}: {bad}");

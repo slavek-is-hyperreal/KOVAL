@@ -95,6 +95,48 @@ fn a_file_that_is_not_roots_stops_the_start() {
     assert!(!d.0.join("db/koval.db").exists(), "nothing was touched");
 }
 
+/// The server under `unshare`, with everything it says.
+struct Running {
+    child: std::process::Child,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Running {
+    fn start(d: &Dir) -> Running {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut c = program(true);
+        d.settings(&mut c, port);
+        let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (sender, lines) = mpsc::channel();
+        for out in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] {
+            let sender = sender.clone();
+            std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| drop(sender.send(l))));
+        }
+        let r = Running { child, lines };
+        r.says("listening on");
+        r
+    }
+
+    /// Waits for a line with this in it.
+    #[track_caller]
+    fn says(&self, what: &str) {
+        let mut seen = Vec::new();
+        while seen.last().is_none_or(|l: &String| !l.contains(what)) {
+            match self.lines.recv_timeout(Duration::from_secs(60)) {
+                Ok(l) => seen.push(l),
+                Err(_) => panic!("no \"{what}\" in: {seen:#?}"),
+            }
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
 #[test]
 fn the_running_server_reads_the_file_again_when_told() {
     let d = Dir::new();
@@ -105,52 +147,36 @@ fn the_running_server_reads_the_file_again_when_told() {
     let (good, said) = d.check(true);
     assert!(good, "{said}");
 
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut c = program(true);
-    d.settings(&mut c, port);
-    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let (sender, lines) = mpsc::channel::<String>();
-    for out in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] {
-        let sender = sender.clone();
-        std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| drop(sender.send(l))));
-    }
-    drop(sender);
-    let mut seen = Vec::new();
-    let mut wait_for = |what: &str| loop {
-        match lines.recv_timeout(Duration::from_secs(60)) {
-            Ok(l) => {
-                seen.push(l);
-                if seen.last().unwrap().contains(what) {
-                    return true;
-                }
-            }
-            Err(_) => {
-                eprintln!("no \"{what}\" in: {seen:#?}");
-                return false;
-            }
-        }
-    };
-    let steps = (|| {
-        if !wait_for("listening on") {
-            return false;
-        }
-        d.write("koval-admin", r#", {"subject": "eve", "koval_roles": ["koval-build"]}"#);
-        tell(&child, "-HUP");
-        if !wait_for("person eve: new") {
-            return false;
-        }
-        // A broken one, twice, then a good one: the server is still there.
-        std::fs::write(d.roles(), "{").unwrap();
-        tell(&child, "-HUP");
-        if !wait_for("NOT taken") {
-            return false;
-        }
-        d.write("koval-admin", "");
-        tell(&child, "-HUP");
-        wait_for("person eve: removed")
-    })();
-    let alive = child.try_wait().unwrap().is_none();
-    child.kill().ok();
-    child.wait().unwrap();
-    assert!(steps && alive);
+    let mut server = Running::start(&d);
+    d.write("koval-admin", r#", {"subject": "eve", "koval_roles": ["koval-build"]}"#);
+    tell(&server.child, "-HUP");
+    server.says("person eve: new");
+    // A broken one, then a good one: the server is still there.
+    std::fs::write(d.roles(), "{").unwrap();
+    tell(&server.child, "-HUP");
+    server.says("NOT taken");
+    d.write("koval-admin", "");
+    tell(&server.child, "-HUP");
+    server.says("person eve: removed");
+    assert!(server.child.try_wait().unwrap().is_none());
+}
+
+/// An account of a version that knew no issuers is a `sub`: it is bound to the
+/// issuer of the file, but not where the file takes the number from elsewhere.
+#[test]
+fn the_running_server_binds_accounts_of_before_only_by_sub() {
+    let d = Dir::new();
+    d.write("koval-admin", "");
+    drop(Running::start(&d)); // makes the database
+    let db = rusqlite::Connection::open(d.0.join("db/koval.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(30)).unwrap();
+    db.execute("INSERT INTO tokens (token_hash, name, created_at, is_active, subject, kind) VALUES ('oidc$old', 'oidc:ada', 't', 1, 'ada', 'person')", []).unwrap();
+    let issuer = || db.query_row("SELECT issuer FROM tokens WHERE subject = 'ada'", [], |r| r.get::<_, Option<String>>(0)).unwrap();
+    let by_sub = std::fs::read_to_string(d.roles()).unwrap();
+    std::fs::write(d.roles(), by_sub.replace("\"people\"", "\"subject_at\": [\"oid\"], \"people\"")).unwrap();
+    drop(Running::start(&d));
+    assert_eq!(issuer(), None);
+    std::fs::write(d.roles(), by_sub).unwrap();
+    drop(Running::start(&d));
+    assert_eq!(issuer().as_deref(), Some(ISSUER));
 }
