@@ -1,9 +1,8 @@
-use bcrypt::{hash, verify, BcryptError};
 use crate::clock::Timestamp;
 use rusqlite::Connection;
 use schema::Token;
 use crate::db;
-use crate::oidc::{self, AuthMode, OidcError, OidcVerifier};
+use crate::oidc::{self, OidcError, OidcVerifier};
 use crate::signin::SignIn;
 use std::sync::Arc;
 
@@ -40,49 +39,6 @@ impl From<rusqlite::Error> for AuthError {
     }
 }
 
-impl From<BcryptError> for AuthError {
-    fn from(_: BcryptError) -> Self {
-        AuthError::InvalidToken
-    }
-}
-
-fn get_bcrypt_cost() -> u32 {
-    let default_cost = if cfg!(test) { 4 } else { 12 };
-    match std::env::var("KOVAL_BCRYPT_COST") {
-        Ok(val) => match val.parse::<u32>() {
-            Ok(cost) if (4..=31).contains(&cost) => cost,
-            _ => {
-                eprintln!("Warning: Invalid KOVAL_BCRYPT_COST '{}'. Must be between 4 and 31. Falling back to default: {}.", val, default_cost);
-                default_cost
-            }
-        },
-        Err(_) => default_cost,
-    }
-}
-
-/// Hashes a plain text token using bcrypt
-pub fn hash_token(raw_token: &str) -> Result<String, BcryptError> {
-    hash(raw_token, get_bcrypt_cost())
-}
-
-/// A fixed admin token string that used to be published in the docs.
-/// It is never accepted as the bootstrap token, and any stored token that
-/// matches it is revoked at startup.
-pub const KNOWN_DEFAULT_ADMIN_TOKEN: &str = "koval_tkn_default_admin";
-
-/// Revokes every active token whose plaintext is the publicly known default.
-/// Returns the number of tokens revoked.
-pub fn revoke_known_default_tokens(conn: &Connection) -> Result<usize, AuthError> {
-    let mut n = 0;
-    for t in db::get_active_tokens(conn)? {
-        if verify(KNOWN_DEFAULT_ADMIN_TOKEN, &t.token_hash).unwrap_or(false) {
-            db::revoke_token(conn, t.id)?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
-
 const FAST_HASH_PREFIX: &str = "sha256$";
 
 pub(crate) fn sha256_hex(input: &str) -> String {
@@ -106,26 +62,21 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Fast hash for high-entropy API tokens (random 122+ bit secrets). Not suitable for passwords.
+/// Hash of a high-entropy secret (a break-glass token is 122+ random bits).
+/// Not suitable for passwords.
 pub fn hash_token_fast(raw_token: &str) -> String {
     format!("{}{}", FAST_HASH_PREFIX, sha256_hex(raw_token))
 }
 
-/// True when the row holds a fast hash (not bcrypt).
-pub fn is_fast(stored: &str) -> bool {
-    stored.starts_with(FAST_HASH_PREFIX)
-}
-
-/// The fast comparison; false for a row that holds a bcrypt hash.
+/// The comparison with a stored hash; false for any other kind of row.
 pub fn verify_fast(raw_token: &str, stored: &str) -> bool {
     stored
         .strip_prefix(FAST_HASH_PREFIX)
         .is_some_and(|hex| constant_time_eq(sha256_hex(raw_token).as_bytes(), hex.as_bytes()))
 }
 
-/// Derives the database lookup key from a presented token.
-/// Tokens of the form `koval_<16 hex>_<secret>` carry their key; any other
-/// string (for example an operator-chosen bootstrap token) maps to a key
+/// Derives the database lookup key from a presented token. A generated token
+/// (`koval_<16 hex>_<secret>`) carries its key; any other string maps to a key
 /// derived from its SHA-256 digest.
 pub fn lookup_prefix(raw_token: &str) -> String {
     if let Some(rest) = raw_token.strip_prefix("koval_") {
@@ -145,80 +96,35 @@ pub fn generate_token() -> String {
     format!("koval_{}_{}", &id[..16], secret)
 }
 
-/// Stores an existing plaintext token (hashed, with lookup prefix). Returns the row id.
-pub fn store_token(
-    conn: &Connection,
-    plaintext: &str,
-    name: &str,
-    created_at: &str,
-    is_admin: bool,
-) -> Result<i64, rusqlite::Error> {
-    db::insert_token_ex(
-        conn,
-        &hash_token_fast(plaintext),
-        name,
-        created_at,
-        Some(&lookup_prefix(plaintext)),
-        is_admin,
-    )
+/// Tests only: a principal that signs in with a chosen string, so that they
+/// need no identity provider. It is a row of the break-glass kind (with an
+/// end, far away), and goes through the same check as break-glass.
+#[cfg(test)]
+pub fn store_token(conn: &Connection, plaintext: &str, name: &str, created_at: &str, is_admin: bool) -> Result<i64, rusqlite::Error> {
+    let id = db::insert_token_ex(conn, &hash_token_fast(plaintext), name, created_at, Some(&lookup_prefix(plaintext)), is_admin)?;
+    conn.execute("UPDATE tokens SET expires_at = '9999-01-01T00:00:00+00:00' WHERE id = ?1", [id])?;
+    Ok(id)
 }
 
-/// Generates and stores a new token. Returns (row id, plaintext token).
-pub fn create_token(
-    conn: &Connection,
-    name: &str,
-    created_at: &str,
-    is_admin: bool,
-) -> Result<(i64, String), rusqlite::Error> {
+/// Tests only: [`store_token`] with a generated string.
+#[cfg(test)]
+pub fn create_token(conn: &Connection, name: &str, created_at: &str, is_admin: bool) -> Result<(i64, String), rusqlite::Error> {
     let plaintext = generate_token();
     let id = store_token(conn, &plaintext, name, created_at, is_admin)?;
     Ok((id, plaintext))
 }
 
-/// Signs in with a legacy token and applies the rate limit, without the
-/// middleware of [`crate::signin`]: fast comparisons only.
-#[cfg(test)]
-pub fn authenticate_and_rate_limit(
-    conn: &Connection,
-    raw_token: &str,
-    now: Timestamp,
-    limit: usize,
-) -> Result<Token, AuthError> {
-    let token = authenticate_legacy(&SignIn::default(), conn, raw_token, now)?;
-    rate_limit_check(conn, token.id, now, limit, false)?;
-    Ok(token)
-}
-
-/// Verifies a legacy token (active, not expired) without touching the rate limit.
-/// Runs under the caller's database lock, so it never runs bcrypt: rows that
-/// need it are handled before, by [`crate::signin`].
-fn authenticate_legacy(signin: &SignIn, conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
-    // Look up the candidate row by key and verify it (one comparison).
-    let prefix = lookup_prefix(raw_token);
-    let mut matched_token: Option<Token> = None;
-    for t in db::get_active_tokens_by_prefix(conn, &prefix)? {
-        if verify_fast(raw_token, &t.token_hash) || signin.is_verified(raw_token, &t.token_hash) {
-            matched_token = Some(t);
-            break;
-        }
+/// Verifies a break-glass token: active, with an end that has not come. A row
+/// without an end is an API token of an earlier version and never signs in.
+fn authenticate_break_glass(conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
+    let token = db::get_active_tokens_by_prefix(conn, &lookup_prefix(raw_token))?
+        .into_iter()
+        .find(|t| verify_fast(raw_token, &t.token_hash))
+        .ok_or(AuthError::InvalidToken)?;
+    match db::token_expiry(conn, token.id)? {
+        Some(exp) if crate::clock::parse_stored(&exp).is_some_and(|e| now < e) => Ok(token),
+        _ => Err(AuthError::InvalidToken),
     }
-
-    let token = match matched_token {
-        Some(t) => t,
-        None => return Err(AuthError::InvalidToken),
-    };
-
-    if !token.is_active {
-        return Err(AuthError::InactiveToken);
-    }
-    if let Some(exp) = db::token_expiry(conn, token.id)? {
-        let expired = crate::clock::parse_stored(&exp).map(|e| now >= e).unwrap_or(true);
-        if expired {
-            return Err(AuthError::InvalidToken);
-        }
-    }
-
-    Ok(token)
 }
 
 /// Status polls (`Need::Poll`) are counted in their own bucket whose limit is
@@ -253,8 +159,8 @@ fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usi
     Ok(())
 }
 
-/// Which KOVAL permission a request needs (OIDC tokens; legacy tokens are not
-/// role-scoped and keep their admin flag).
+/// Which KOVAL permission a request needs (identity-provider tokens; a
+/// break-glass token is an administrator's and may do everything).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
     Read,
@@ -263,17 +169,20 @@ pub enum Need {
     Poll,
 }
 
-/// Authentication settings shared by all handlers.
+/// Authentication settings shared by all handlers. There is no state without
+/// an identity provider.
 #[derive(Clone)]
 pub struct AuthSettings {
-    pub mode: AuthMode,
-    pub oidc: Option<Arc<OidcVerifier>>,
+    pub oidc: Arc<OidcVerifier>,
     pub signin: Arc<SignIn>,
 }
 
+/// Tests only: a stand-in identity provider where nothing listens.
+#[cfg(test)]
 impl Default for AuthSettings {
     fn default() -> Self {
-        AuthSettings { mode: AuthMode::Legacy, oidc: None, signin: Default::default() }
+        let cfg = oidc::config_from_lookup(&|k| (k == "KOVAL_OIDC_ISSUER").then(|| "http://127.0.0.1:1/realms/koval".into())).unwrap();
+        AuthSettings { oidc: Arc::new(OidcVerifier::new(cfg)), signin: Default::default() }
     }
 }
 
@@ -296,13 +205,12 @@ pub fn error_response(e: &AuthError) -> axum::response::Response {
 
 /// Single entry point for request authentication.
 ///
-/// - `legacy`: KOVAL API tokens only (a JWT-shaped string is just an unknown token).
-/// - `both`: JWT-shaped bearers go to OIDC (and never fall back to legacy
-///   when they fail), everything else is a legacy token.
-/// - `oidc`: legacy tokens are rejected.
+/// A JWT-shaped bearer is checked against the identity provider (and never
+/// falls back to anything else); everything else can only be a break-glass
+/// token.
 ///
-/// The OIDC principal is the row of the token's `sub`; ownership checks, quotas
-/// and rate limits use its id exactly as they use a legacy token id.
+/// The principal of a JWT is the row of its `sub`; ownership checks, quotas
+/// and rate limits use its id.
 pub fn authenticate_request(
     settings: &AuthSettings,
     conn: &Connection,
@@ -311,23 +219,12 @@ pub fn authenticate_request(
     limit: usize,
     need: Need,
 ) -> Result<Token, AuthError> {
-    let jwt = settings.mode != AuthMode::Legacy && oidc::looks_like_jwt(raw_token);
-    if !jwt {
-        if settings.mode == AuthMode::Oidc {
-            // Only expiring break-glass tokens (local admin command) work here.
-            let t = authenticate_legacy(&settings.signin, conn, raw_token, now)?;
-            if db::token_expiry(conn, t.id)?.is_none() {
-                return Err(AuthError::InvalidToken);
-            }
-            rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
-            return Ok(t);
-        }
-        let t = authenticate_legacy(&settings.signin, conn, raw_token, now)?;
+    if !oidc::looks_like_jwt(raw_token) {
+        let t = authenticate_break_glass(conn, raw_token, now)?;
         rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
         return Ok(t);
     }
-    let verifier = settings.oidc.as_ref().ok_or(AuthError::InvalidToken)?;
-    let id = match verifier.verify(raw_token) {
+    let id = match settings.oidc.verify(raw_token) {
         Ok(id) => id,
         Err(OidcError::Invalid(r)) => return Err(AuthError::Oidc(r)),
         Err(OidcError::NoRole) => return Err(AuthError::Forbidden("token carries no KOVAL role")),
@@ -354,109 +251,39 @@ mod tests {
         init_db(":memory:").unwrap()
     }
 
+    fn sign_in(conn: &Connection, token: &str, now: Timestamp, limit: usize) -> Result<Token, AuthError> {
+        authenticate_request(&AuthSettings::default(), conn, token, now, limit, Need::Read)
+    }
+
     #[test]
     fn test_auth_verify_and_rate_limit() {
         let conn = setup_test_db();
         let raw_token = "koval_test_token_123";
-        let created_at = crate::clock::now_stored();
-
-        let token_id = store_token(&conn, raw_token, "Dev Token", &created_at, false).unwrap();
-        assert!(token_id > 0);
-
+        let token_id = store_token(&conn, raw_token, "Dev Token", &crate::clock::now_stored(), false).unwrap();
         let now = crate::clock::now();
-
-        // 1. Valid token verifies
-        let auth_res = authenticate_and_rate_limit(&conn, raw_token, now, 3);
-        assert!(auth_res.is_ok());
-        let token = auth_res.unwrap();
-        assert_eq!(token.id, token_id);
-        assert_eq!(token.name, "Dev Token");
-
-        // 2. Invalid token rejects
-        let invalid_res = authenticate_and_rate_limit(&conn, "wrong_token", now, 3);
-        assert_eq!(invalid_res, Err(AuthError::InvalidToken));
-
-        // 3. Rate limit triggers at threshold
-        // We already made 1 request. Let's make 2 more (total 3, limit is 3)
-        let res2 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(10), 3);
-        assert!(res2.is_ok());
-        let res3 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(20), 3);
-        assert!(res3.is_ok());
-
-        // 4th request should exceed rate limit
-        let res4 = authenticate_and_rate_limit(&conn, raw_token, now + std::time::Duration::from_millis(30), 3);
-        assert_eq!(res4, Err(AuthError::RateLimitExceeded));
-
-        // 4. Rate limit resets after window (60 seconds later)
-        let later = now + crate::clock::secs(61);
-        let res_reset = authenticate_and_rate_limit(&conn, raw_token, later, 3);
-        assert!(res_reset.is_ok());
+        let token = sign_in(&conn, raw_token, now, 3).unwrap();
+        assert_eq!((token.id, token.name.as_str()), (token_id, "Dev Token"));
+        assert_eq!(sign_in(&conn, "wrong_token", now, 3), Err(AuthError::InvalidToken));
+        for ms in [10, 20] {
+            assert!(sign_in(&conn, raw_token, now + std::time::Duration::from_millis(ms), 3).is_ok());
+        }
+        assert_eq!(sign_in(&conn, raw_token, now + std::time::Duration::from_millis(30), 3), Err(AuthError::RateLimitExceeded));
+        assert!(sign_in(&conn, raw_token, now + crate::clock::secs(61), 3).is_ok());
     }
 
     #[test]
-    fn test_bcrypt_cost_env_var() {
-        std::env::remove_var("KOVAL_BCRYPT_COST");
-        let h1 = hash_token("test").unwrap();
-        let cost1 = h1.split('$').nth(2).unwrap().parse::<u32>().unwrap();
-        assert_eq!(cost1, 4);
-
-        std::env::set_var("KOVAL_BCRYPT_COST", "5");
-        let h2 = hash_token("test").unwrap();
-        let cost2 = h2.split('$').nth(2).unwrap().parse::<u32>().unwrap();
-        assert_eq!(cost2, 5);
-
-        std::env::set_var("KOVAL_BCRYPT_COST", "3");
-        let h3 = hash_token("test").unwrap();
-        let cost3 = h3.split('$').nth(2).unwrap().parse::<u32>().unwrap();
-        assert_eq!(cost3, 4);
-
-        std::env::set_var("KOVAL_BCRYPT_COST", "abc");
-        let h4 = hash_token("test").unwrap();
-        let cost4 = h4.split('$').nth(2).unwrap().parse::<u32>().unwrap();
-        assert_eq!(cost4, 4);
-
-        std::env::remove_var("KOVAL_BCRYPT_COST");
-    }
-
-    #[test]
-    fn issued_token_has_lookup_prefix_and_authenticates() {
+    fn a_generated_token_carries_its_key_and_a_row_without_an_end_is_refused() {
         let conn = setup_test_db();
         let (id, plaintext) = create_token(&conn, "Dev", &crate::clock::now_stored(), false).unwrap();
         assert!(plaintext.starts_with("koval_"));
-        let t = authenticate_and_rate_limit(&conn, &plaintext, crate::clock::now(), 100).unwrap();
-        assert_eq!(t.id, id);
-
+        assert_eq!(sign_in(&conn, &plaintext, crate::clock::now(), 100).unwrap().id, id);
         // Same prefix, wrong secret must not authenticate.
         let mut forged = plaintext.clone();
         forged.pop();
         forged.push(if plaintext.ends_with('0') { '1' } else { '0' });
-        assert_eq!(
-            authenticate_and_rate_limit(&conn, &forged, crate::clock::now(), 100),
-            Err(AuthError::InvalidToken)
-        );
-
-        // Revoked tokens fail.
-        db::revoke_token(&conn, id).unwrap();
-        assert_eq!(
-            authenticate_and_rate_limit(&conn, &plaintext, crate::clock::now(), 100),
-            Err(AuthError::InvalidToken)
-        );
-    }
-
-    #[test]
-    fn auth_invalid_token_cost_bounded() {
-        let conn = setup_test_db();
-        for i in 0..20 {
-            create_token(&conn, &format!("t{}", i), &crate::clock::now_stored(), false).unwrap();
-        }
-        // Even with a high bcrypt cost configured, these invalid tokens must not trigger bcrypt.
-        std::env::set_var("KOVAL_BCRYPT_COST", "12");
-        let start = std::time::Instant::now();
-        for i in 0..50 {
-            let r = authenticate_and_rate_limit(&conn, &format!("koval_nope_{}", i), crate::clock::now(), 1000);
-            assert_eq!(r, Err(AuthError::InvalidToken));
-        }
-        std::env::remove_var("KOVAL_BCRYPT_COST");
-        assert!(start.elapsed() < std::time::Duration::from_secs(2), "invalid-token auth too slow: {:?}", start.elapsed());
+        assert_eq!(sign_in(&conn, &forged, crate::clock::now(), 100), Err(AuthError::InvalidToken));
+        // An API token of an earlier version: active, without an end.
+        conn.execute("UPDATE tokens SET expires_at = NULL WHERE id = ?1", [id]).unwrap();
+        assert_eq!(sign_in(&conn, &plaintext, crate::clock::now(), 100), Err(AuthError::InvalidToken));
     }
 }

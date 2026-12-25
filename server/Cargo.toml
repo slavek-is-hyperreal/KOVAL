@@ -13,7 +13,6 @@ tokio = { version = "1.38", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }
 # fallible_uint: usize/u64 conversions (checked), as rusqlite 0.31 had by default.
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
-bcrypt = "0.15"
 toml = "0.8"
 sha2 = "0.10"
 # Date and time (all use goes through src/clock.rs). No time zone database.

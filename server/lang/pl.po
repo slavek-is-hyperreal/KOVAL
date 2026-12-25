@@ -273,8 +273,8 @@ msgid "Signature NOT checked: no keys are pinned in %s."
 msgstr "Podpis NIE został sprawdzony: w %s nie ma przypiętych kluczy."
 
 #: server/src/assets/install.sh
-msgid "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then run with your token:"
-msgstr "Aby go sprawdzić: zapisz klucze serwera (%s/keys) jako %s po porównaniu ich z operatorem, a potem uruchom ze swoim tokenem:"
+msgid "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then sign in (koval login) and run:"
+msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera (%s/keys) jako %s, potem zaloguj się (koval login) i uruchom:"
 
 #: server/src/assets/install.sh
 msgid "The SHA-256 of the archive installed here: %s"

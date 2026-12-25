@@ -30,7 +30,7 @@ pub fn parse_ttl(s: &str) -> Result<Duration, String> {
     }
 }
 
-/// Creates an expiring admin token that also works in `oidc` mode, revoking any
+/// Creates an expiring admin token that needs no identity provider, revoking any
 /// earlier break-glass token. The plaintext goes to `<secret_dir>/break_glass_token`
 /// with mode 0600; it is returned only so the caller may print it on request.
 pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration, now: Timestamp) -> Result<(PathBuf, String, Timestamp), Box<dyn std::error::Error>> {
@@ -105,7 +105,6 @@ pub fn run(args: &[String]) -> i32 {
 mod tests {
     use super::*;
     use crate::auth::{AuthError, AuthSettings, Need};
-    use crate::oidc::AuthMode;
 
     #[test]
     fn ttl_parsing() {
@@ -124,12 +123,8 @@ mod tests {
         assert!(parse_ttl("86401s").is_err());
     }
 
-    fn settings(mode: AuthMode) -> AuthSettings {
-        AuthSettings { mode, oidc: None, signin: Default::default() }
-    }
-
     #[test]
-    fn break_glass_works_in_oidc_mode_until_it_expires() {
+    fn break_glass_works_without_the_identity_provider_until_it_expires() {
         let conn = db::init_db(":memory:").unwrap();
         let dir = std::env::temp_dir().join(format!("koval-bg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -143,11 +138,9 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        let oidc = settings(AuthMode::Oidc);
+        let oidc = AuthSettings::default();
         let t = auth::authenticate_request(&oidc, &conn, &token, now, 100, Need::Build).unwrap();
-        // it is an admin, but not a bootstrap admin
         assert!(db::is_token_admin(&conn, t.id).unwrap());
-        assert!(!db::has_active_admin(&conn).unwrap());
         // expired
         let later = now + secs(3600) + secs(1);
         assert_eq!(auth::authenticate_request(&oidc, &conn, &token, later, 100, Need::Build), Err(AuthError::InvalidToken));
@@ -159,11 +152,17 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_legacy_tokens_stay_rejected_in_oidc_mode() {
+    fn switching_old_tokens_off_leaves_break_glass_and_runs_twice() {
         let conn = db::init_db(":memory:").unwrap();
-        let (_, legacy) = auth::create_token(&conn, "old", &clock::now_stored(), true).unwrap();
-        assert_eq!(auth::authenticate_request(&settings(AuthMode::Oidc), &conn, &legacy, clock::now(), 100, Need::Read), Err(AuthError::InvalidToken));
-        assert!(auth::authenticate_request(&settings(AuthMode::Both), &conn, &legacy, clock::now(), 100, Need::Read).is_ok());
+        let old = db::insert_token(&conn, "sha256$old", "old", &clock::now_stored()).unwrap();
+        let person = db::upsert_oidc_principal(&conn, "sub", "oidc$0", "oidc:someone", &clock::now_stored(), false).unwrap();
+        db::insert_break_glass(&conn, "sha256$bg", "bg", &clock::now_stored(), "9999-01-01T00:00:00+00:00").unwrap();
+        assert_eq!(db::deactivate_api_tokens(&conn).unwrap(), 1);
+        assert_eq!(db::deactivate_api_tokens(&conn).unwrap(), 0);
+        assert!(!db::principal_is_active(&conn, old, clock::now()).unwrap());
+        assert!(db::principal_is_active(&conn, person.id, clock::now()).unwrap());
+        let shown = db::get_principal_records(&conn, clock::now()).unwrap();
+        assert_eq!(shown.len(), 2, "{shown:?}");
     }
 
     #[test]

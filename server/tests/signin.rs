@@ -11,6 +11,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const ISSUER: &str = "http://127.0.0.1:1/realms/koval";
+const JOB: &str = "00000000-0000-0000-0000-0000000000aa";
 /// An administrator token as versions with API tokens stored it.
 const OLD: &str = "signin-test-old-admin-token-0123456789";
 
@@ -58,7 +59,7 @@ impl Dir {
         let id = c.last_insert_rowid();
         c.execute(
             "INSERT INTO jobs (id, token_id, project, git_ref, hardware_json, status, queued_at, job_type)
-             VALUES ('old-job', ?1, 'https://example.com/r', 'main', ?2, 'done', '2026-05-17T16:53:00+00:00', 'standard')",
+             VALUES ('00000000-0000-0000-0000-0000000000aa', ?1, 'https://example.com/r', 'main', ?2, 'done', '2026-05-17T16:53:00+00:00', 'standard')",
             params![id, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()],
         )
         .unwrap();
@@ -166,9 +167,9 @@ fn old_tokens_are_switched_off_at_start_and_their_work_stays_readable() {
     let id = dir.old_token_with_work();
     for start in 1..=2 {
         let server = Server::start(&dir);
-        for path in ["/whoami", "/jobs", "/jobs?all=true", "/tokens", "/webhooks", "/build/old-job/status", "/build/old-job/log"] {
-            let (code, answer) = get(server.port, path, OLD);
-            assert!(code == 401 || code == 429, "{path} at start {start}: {answer}");
+        for path in ["/whoami".into(), "/jobs".into(), "/jobs?all=true".into(), "/tokens".into(), "/webhooks".into(), format!("/build/{JOB}/status"), format!("/build/{JOB}/log")] {
+            let (code, answer) = get(server.port, &path, OLD);
+            assert_eq!(code, 401, "{path} at start {start}: {answer}");
         }
         let c = dir.db();
         let row = |sql: &str| c.query_row(sql, [id], |r| r.get::<_, i64>(0)).unwrap();
@@ -178,11 +179,11 @@ fn old_tokens_are_switched_off_at_start_and_their_work_stays_readable() {
     }
     let token = dir.break_glass();
     let server = Server::start(&dir);
-    let (code, answer) = get(server.port, "/build/old-job/status", &token);
+    let (code, answer) = get(server.port, &format!("/build/{JOB}/status"), &token);
     assert_eq!(code, 200, "{answer}");
     let (code, answer) = get(server.port, "/jobs?all=true", &token);
     assert_eq!(code, 200, "{answer}");
-    assert!(answer.contains("old-job"), "{answer}");
+    assert!(answer.contains(JOB), "{answer}");
 }
 
 #[test]

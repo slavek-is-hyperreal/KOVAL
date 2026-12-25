@@ -38,7 +38,7 @@ fn app(rate: usize) -> Router {
         .route("/build", post(routes::build::build_handler))
         .route("/build/:id/status", get(routes::status::status_handler))
         .route("/jobs", get(routes::jobs::list_jobs_handler))
-        .route("/tokens", post(routes::tokens::create_token_handler))
+        .route("/tokens", axum::routing::get(routes::tokens::list_tokens_handler))
         .route("/tokens/:id", delete(routes::tokens::delete_token_handler))
         .fallback(crate::apierr::not_found_fallback)
         .with_state(state)
@@ -71,7 +71,7 @@ async fn error_bodies_are_json_with_kv_codes() {
     let (s, _, v) = call(&app, "GET", "/jobs", Some("wrong"), "").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert_err(&v, "KV-A0002");
-    let (s, _, v) = call(&app, "POST", "/tokens", Some("alice_bearer"), r#"{"name":"x"}"#).await;
+    let (s, _, v) = call(&app, "GET", "/tokens", Some("alice_bearer"), "").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_err(&v, "KV-A0003");
     let (s, _, v) = call(&app, "GET", "/build/nope/status", Some("alice_bearer"), "").await;
@@ -83,7 +83,7 @@ async fn error_bodies_are_json_with_kv_codes() {
     let (s, _, v) = call(&app, "POST", "/build", Some("alice_bearer"), "not json").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_err(&v, "KV-U0004");
-    let (s, _, v) = call(&app, "POST", "/tokens", Some("admin_bearer"), "{").await;
+    let (s, _, v) = call(&app, "POST", "/build", Some("admin_bearer"), "{").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_err(&v, "KV-U0004");
 }
@@ -139,10 +139,7 @@ async fn delete_unknown_token_is_404() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_err(&v, "KV-N0001");
     // An existing row is still revoked with 204.
-    let (s, _, v) = call(&app, "POST", "/tokens", Some("admin_bearer"), r#"{"name":"t"}"#).await;
-    assert_eq!(s, StatusCode::CREATED);
-    let id = v["id"].as_i64().unwrap();
-    let (s, _, _) = call(&app, "DELETE", &format!("/tokens/{id}"), Some("admin_bearer"), "").await;
+    let (s, _, _) = call(&app, "DELETE", "/tokens/2", Some("admin_bearer"), "").await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 }
 

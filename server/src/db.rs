@@ -356,6 +356,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
 
 // TOKEN QUERIES
 
+#[cfg(test)]
 pub fn insert_token(conn: &Connection, token_hash: &str, name: &str, created_at: &str) -> Result<i64, rusqlite::Error> {
     conn.execute(
         "INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES (?1, ?2, ?3, 1)",
@@ -365,6 +366,7 @@ pub fn insert_token(conn: &Connection, token_hash: &str, name: &str, created_at:
 }
 
 /// Inserts a token with an optional lookup prefix and admin flag.
+#[cfg(test)]
 pub fn insert_token_ex(
     conn: &Connection,
     token_hash: &str,
@@ -399,33 +401,19 @@ pub fn get_active_tokens_by_prefix(conn: &Connection, prefix: &str) -> Result<Ve
     rows.collect()
 }
 
-/// Active tokens created before lookup prefixes existed.
-pub fn get_active_legacy_tokens(conn: &Connection) -> Result<Vec<Token>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
-        "SELECT id, token_hash, name, created_at FROM tokens WHERE is_active = 1 AND token_prefix IS NULL",
-    )?;
-    let rows = stmt.query_map([], token_from_row)?;
-    rows.collect()
-}
-
-/// Sets the lookup prefix of a token and optionally replaces its stored hash.
-pub fn update_token_lookup(
-    conn: &Connection,
-    id: i64,
-    prefix: &str,
-    new_hash: Option<&str>,
-) -> Result<(), rusqlite::Error> {
-    match new_hash {
-        Some(h) => conn.execute(
-            "UPDATE tokens SET token_prefix = ?1, token_hash = ?2 WHERE id = ?3",
-            params![prefix, h, id],
-        )?,
-        None => conn.execute(
-            "UPDATE tokens SET token_prefix = ?1 WHERE id = ?2",
-            params![prefix, id],
-        )?,
-    };
-    Ok(())
+/// Switches off what earlier versions let in: API tokens, the rows that are
+/// neither a principal of the identity provider nor have an end (break-glass).
+/// Their waiting jobs end and their webhooks stop, as with a revocation; the
+/// rows, jobs, caches and provenance stay. Returns how many were switched off.
+pub fn deactivate_api_tokens(conn: &Connection) -> Result<usize, rusqlite::Error> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM tokens WHERE is_active = 1 AND subject IS NULL AND expires_at IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &ids {
+        revoke_token(conn, *id)?;
+    }
+    Ok(ids.len())
 }
 
 /// Returns true if the token row exists, is active and carries the admin flag.
@@ -501,28 +489,14 @@ pub fn principal_subject(conn: &Connection, id: i64) -> Result<String, rusqlite:
     Ok(s.unwrap_or_else(|| format!("legacy:{id}")))
 }
 
-pub fn has_active_admin(conn: &Connection) -> Result<bool, rusqlite::Error> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tokens WHERE is_active = 1 AND is_admin = 1",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(n > 0)
-}
-
+#[cfg(test)]
 pub fn get_token_by_hash(conn: &Connection, token_hash: &str) -> Result<Option<Token>, rusqlite::Error> {
     conn.query_row(
         "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE token_hash = ?1",
         params![token_hash],
         |row| {
-            let active_int: i32 = row.get(4)?;
-            Ok(Token {
-                id: row.get(0)?,
-                token_hash: row.get(1)?,
-                name: row.get(2)?,
-                created_at: row.get(3)?,
-                is_active: active_int == 1,
-            })
+            let active: i64 = row.get(4)?;
+            Ok(Token { id: row.get(0)?, token_hash: row.get(1)?, name: row.get(2)?, created_at: row.get(3)?, is_active: active == 1 })
         },
     )
     .optional()
@@ -975,25 +949,6 @@ pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &s
     Ok(count)
 }
 
-pub fn get_active_tokens(conn: &Connection) -> Result<Vec<Token>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE is_active = 1")?;
-    let token_iter = stmt.query_map([], |row| {
-        Ok(Token {
-            id: row.get(0)?,
-            token_hash: row.get(1)?,
-            name: row.get(2)?,
-            created_at: row.get(3)?,
-            is_active: true,
-        })
-    })?;
-    
-    let mut tokens = Vec::new();
-    for token in token_iter {
-        tokens.push(token?);
-    }
-    Ok(tokens)
-}
-
 // WEBHOOK QUERIES
 
 pub fn insert_webhook(
@@ -1071,33 +1026,25 @@ pub fn get_webhooks_delivery_info(
 
 // ADDITIONAL TOKEN ADMIN QUERIES
 
-/// Token rows for `GET /tokens`. Plain: active legacy tokens. With
-/// `include_oidc`: also Keycloak principal rows, including blocked (revoked)
-/// ones, so an administrator can find the id to restore.
-pub fn get_active_token_records(
-    conn: &Connection,
-    include_oidc: bool,
-) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
-    let sql = if include_oidc {
-        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 OR subject IS NOT NULL ORDER BY id"
-    } else {
-        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens WHERE is_active = 1 AND subject IS NULL ORDER BY id"
-    };
-    let mut stmt = conn.prepare(sql)?;
-    let iter = stmt.query_map([], |row| {
-        let oidc: i64 = row.get(3)?;
-        let active: i64 = row.get(4)?;
-        Ok(schema::TokenRecord {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            created_at: row.get(2)?,
-            oidc: oidc == 1,
-            active: active == 1,
-        })
-    })?;
+/// Rows for `GET /tokens`: every principal of the identity provider, blocked
+/// ones included, and break-glass rows that still work at `now`.
+pub fn get_principal_records(conn: &Connection, now: crate::clock::Timestamp) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, created_at, subject IS NOT NULL, is_active FROM tokens
+         WHERE subject IS NOT NULL OR (is_active = 1 AND expires_at IS NOT NULL) ORDER BY id",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            let oidc: i64 = row.get(3)?;
+            let active: i64 = row.get(4)?;
+            Ok(schema::TokenRecord { id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?, oidc: oidc == 1, active: active == 1 })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     let mut list = Vec::new();
-    for item in iter {
-        list.push(item?);
+    for r in rows {
+        if r.oidc || principal_is_active(conn, r.id, now)? {
+            list.push(r);
+        }
     }
     Ok(list)
 }
@@ -1272,13 +1219,10 @@ mod tests {
         let conn = setup_mem_db();
         let plain = insert_token(&conn, "$2b$12$plain", "Plain", "2026-05-17T16:53:00Z").unwrap();
         assert!(!is_token_admin(&conn, plain).unwrap());
-        assert!(!has_active_admin(&conn).unwrap());
         let admin = insert_token_ex(&conn, "$2b$12$admin", "Admin", "2026-05-17T16:53:00Z", None, true).unwrap();
         assert!(is_token_admin(&conn, admin).unwrap());
-        assert!(has_active_admin(&conn).unwrap());
         revoke_token(&conn, admin).unwrap();
         assert!(!is_token_admin(&conn, admin).unwrap());
-        assert!(!has_active_admin(&conn).unwrap());
     }
 
     #[test]
