@@ -253,6 +253,9 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     }
     let matching: Vec<usize> = (0..config.rules.len()).filter(|&i| forge::rule_matches(&config.rules[i], &job.hardware)).collect();
     let file = plan.files.name("rules");
+    for table in plan.files.replaced() {
+        w.push(format!("the recipe's [{table}] replaces the project's [{table}] whole: nothing of that table in koval.toml is used"));
+    }
     if !config.rules.is_empty() && matching.is_empty() {
         w.push(format!("none of the {} {file} [[rules]] matches this hardware profile", config.rules.len()));
     }
@@ -327,7 +330,7 @@ pub fn describe(
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),
         flags: flags(job, plan)?,
-        settings: plan.files.settings(job),
+        settings: plan.files.settings(job, crate::swarog::enable_of(&plan.backend.language().pass_default))?,
         recipe: crate::recipe::used(&job.options),
         cache_defines: plan.cache_defines,
         swarog: swarog_section(plan.swarog.as_ref(), &job.job_type, plan.scan_image),

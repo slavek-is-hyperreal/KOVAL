@@ -45,6 +45,9 @@ async fn a_table_of_the_recipe_stands_for_the_project_s_and_the_others_stay() {
     for (table, want) in [("c", &["request", "recipe"][..]), ("rules", &["koval.toml"]), ("cache", &["koval.toml"]), ("time_travel", &["default"])] {
         assert_eq!(sources(&v, table), want, "{table}");
     }
+    // The project's own [c] is gone, and that is said; nothing else is.
+    let gone: Vec<&String> = plan.warnings.iter().filter(|w| w.contains("replaces the project's")).collect();
+    assert!(gone.len() == 1 && gone[0].starts_with("the recipe's [c] replaces"), "{:?}", plan.warnings);
     assert_eq!(v["recipe"]["sha384"], sha384("[c]\nmake_args = [\"V=2\"]\n").as_str());
 
     // Rules and their flags come from the same file; an empty list is a table too.
@@ -108,6 +111,33 @@ async fn a_recipe_cannot_switch_the_check_off() {
     let v = plan_json(&s, &cooked(&off, "[swarog]\n")).await;
     assert_eq!((v["swarog"]["mode"].as_str(), v["swarog"]["isa_scan"].as_str()), (Some("auto"), Some("after_build")), "{v}");
     assert_eq!(sources(&v, "swarog"), ["recipe", "koval.toml"]);
+}
+
+/// Every key of `[swarog]` with its value and the one that decided it.
+#[tokio::test]
+async fn the_plan_says_who_decided_each_key_of_swarog() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let warn = "[swarog]\non_violation = \"warn\"\nallow = [\"rtm-abort\"]\n";
+    for (project, recipe, request_says, want) in [
+        ("", "[cache]\n", Value::Null, "enable=auto:default on_violation=error:default"),
+        (warn, "[cache]\n", Value::Null, "enable=auto:default allow=rtm-abort:koval.toml on_violation=warn:koval.toml"),
+        (warn, "[swarog]\nenable = \"auto\"\non_violation = \"error\"\n", Value::Null, "enable=auto:recipe allow=rtm-abort:koval.toml on_violation=error:recipe"),
+        ("[swarog]\nenable = false\n", "[swarog]\n", Value::Null, "enable=auto:recipe on_violation=error:default"),
+        // The request's list wins; its "auto" changes nothing here.
+        ("[swarog]\nenable = \"auto\"\n", "[swarog]\nallow = [\"rtm-abort\"]\n", json!({ "enable": "auto", "allow": ["fma-unfused"] }), "enable=auto:koval.toml allow=fma-unfused:request on_violation=error:default"),
+    ] {
+        let (url, _) = remote(&d.0, &[MAKE, ("koval.toml", project)]);
+        let mut body = cooked(&url, recipe);
+        if !request_says.is_null() {
+            body["swarog"] = request_says;
+        }
+        let v = plan_json(&s, &body).await;
+        let one = v["settings"].as_array().unwrap().iter().find(|s| s["table"] == "swarog").unwrap();
+        let said: Vec<String> =
+            one["keys"].as_array().unwrap().iter().map(|k| ["key", "value", "source"].map(|m| k[m].as_str().unwrap().to_string())).map(|[k, v, s]| format!("{k}={v}:{s}")).collect();
+        assert_eq!(said.join(" "), want, "{project:?} {recipe:?}");
+    }
 }
 
 /// Refused before anything is fetched or stored, by `/plan` and `/build` alike.

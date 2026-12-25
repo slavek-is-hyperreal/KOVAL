@@ -113,6 +113,15 @@ fn yes_no(s: &str) -> &str {
     }
 }
 
+fn setting_from(s: &str) -> &str {
+    match s {
+        "request" => word!("options"),
+        "recipe" => word!("recipe"),
+        "default" => word!("default"),
+        other => other,
+    }
+}
+
 fn cache_word(s: &str) -> &str {
     match s {
         "hit" => word!("hit"),
@@ -177,7 +186,13 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     }
     // Tables nobody wrote are only the defaults.
     for s in plan.settings.iter().filter(|s| s.sources.iter().any(|x| x != "default")) {
-        let from: Vec<&str> = s.sources.iter().map(|x| if x == "request" { word!("options") } else if x == "recipe" { word!("recipe") } else { x.as_str() }).collect();
+        for k in &s.keys {
+            line(word!("Settings:"), tr!("[{table}] {key} = {value} from: {files}", table = s.table, key = k.key, value = k.value, files = setting_from(&k.source)));
+        }
+        if !s.keys.is_empty() {
+            continue;
+        }
+        let from: Vec<&str> = s.sources.iter().map(|x| setting_from(x)).collect();
         line(word!("Settings:"), tr!("[{table}] from: {files}", table = s.table, files = from.join(", ")));
     }
     line(word!("Epoch:"), format!("SOURCE_DATE_EPOCH={}", plan.source_date_epoch));

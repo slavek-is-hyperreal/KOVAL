@@ -793,6 +793,18 @@ msgid "Uncertain:"
 msgstr "Niepewne:"
 
 #: clients/cli/src/render.rs
+msgid "options"
+msgstr "opcje"
+
+#: clients/cli/src/render.rs
+msgid "recipe"
+msgstr "przepis"
+
+#: clients/cli/src/render.rs
+msgid "default"
+msgstr "domyślne"
+
+#: clients/cli/src/render.rs
 msgid "hit"
 msgstr "jest"
 
@@ -877,16 +889,12 @@ msgid "Recipe:"
 msgstr "Przepis:"
 
 #: clients/cli/src/render.rs
-msgid "options"
-msgstr "opcje"
-
-#: clients/cli/src/render.rs
-msgid "recipe"
-msgstr "przepis"
-
-#: clients/cli/src/render.rs
 msgid "Settings:"
 msgstr "Ustawienia:"
+
+#: clients/cli/src/render.rs
+msgid "[{table}] {key} = {value} from: {files}"
+msgstr "[{table}] {key} = {value} skąd: {files}"
 
 #: clients/cli/src/render.rs
 msgid "[{table}] from: {files}"

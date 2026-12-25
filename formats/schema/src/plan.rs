@@ -68,9 +68,21 @@ pub struct PlanImage {
 pub struct PlanSetting {
     /// Without brackets: `rules`, `c`, `swarog`, ...
     pub table: String,
-    /// `request`, `recipe` and `koval.toml`, the first one wins; `default`
-    /// when none of them says anything.
+    /// `request`, `recipe` and `koval.toml`, the first one wins (except in
+    /// `[swarog]`, see `keys`); `default` when none of them says anything.
     pub sources: Vec<String>,
+    /// Only for `swarog`, where a later one cannot weaken the check: each key with its
+    /// value and the one that decided it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<PlanKey>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanKey {
+    pub key: String,
+    pub value: String,
+    /// One of `request`, `recipe`, `koval.toml` and `default`.
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

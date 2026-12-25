@@ -288,7 +288,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 ```
 
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
-- `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. `recipe`: the SHA-384 of the request's recipe, `null` without one.
+- `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. In `swarog` a later one cannot weaken the check, so that entry also has `keys`: `key`, `value` and the `source` that decided it. `recipe`: the SHA-384 of the request's recipe, `null` without one.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.

@@ -10,7 +10,7 @@
 //! request: checked before anything is stored, and with no table KOVAL does
 //! not know. The server is given the text, never a path or an address.
 
-use schema::{plan::PlanSetting, BuildOptions, RecipeUsed, SwarogEnable, SwarogRequest};
+use schema::{plan::{PlanKey, PlanSetting}, BuildOptions, RecipeUsed, SwarogEnable, SwarogRequest};
 use sha2::{Digest, Sha384};
 
 use crate::forge::{Defaults, ForgeRule, KovalToml};
@@ -92,8 +92,54 @@ impl Files {
         Ok(KovalToml { rules, defaults })
     }
 
+    /// The tables of the project that the recipe takes the place of.
+    pub fn replaced(&self) -> impl Iterator<Item = &str> {
+        self.recipe_has.iter().filter(|t| *t != "swarog" && self.project_has.contains(t)).map(String::as_str)
+    }
+
+    /// Each key of `[swarog]` with the one that decided it: the last of
+    /// project, recipe and request that changed the value, else the first that
+    /// wrote it.
+    fn swarog_keys(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanKey>, String> {
+        let wrote = |text: &str, key: &str| toml::from_str::<toml::Table>(text).ok().and_then(|t| t.get("swarog")?.get(key).cloned()).is_some();
+        let values = |p: &Policy| {
+            let word = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+            [
+                ("enable", word(serde_json::json!(p.enable))),
+                ("allow", p.allow.join(" ")),
+                ("on_violation", word(serde_json::json!(p.on_violation))),
+                ("exception", p.exceptions.iter().map(|e| e.file.as_str()).collect::<Vec<_>>().join(" ")),
+            ]
+        };
+        let mut policy = crate::swarog::parse_policy_or("", without_table)?;
+        let mut keys: Vec<PlanKey> =
+            values(&policy).into_iter().map(|(key, value)| PlanKey { key: key.to_string(), value, source: "default".to_string() }).collect();
+        for who in [PROJECT, RECIPE, "request"] {
+            match who {
+                PROJECT => policy = crate::swarog::parse_policy_or(&self.project, without_table)?,
+                RECIPE => tighten(&mut policy, &job.options)?,
+                _ => job.options.swarog.iter().try_for_each(|r| crate::swarog::apply_request(&mut policy, r))?,
+            }
+            let request = job.options.swarog.as_ref();
+            for (k, (key, value)) in keys.iter_mut().zip(values(&policy)) {
+                let says = match who {
+                    PROJECT => wrote(&self.project, key),
+                    RECIPE => wrote(&self.recipe, key),
+                    _ => (key == "enable" && request.is_some_and(|r| r.enable.is_some())) || (key == "allow" && request.is_some_and(|r| r.allow.is_some())),
+                };
+                if k.value != value || (says && k.source == "default") {
+                    *k = PlanKey { key: key.to_string(), value, source: who.to_string() };
+                }
+            }
+        }
+        // An empty list nobody wrote is not worth a line.
+        keys.retain(|k| !k.value.is_empty() || k.source != "default");
+        Ok(keys)
+    }
+
     /// For each table, who had a say in it, the first one first.
-    pub fn settings(&self, job: &Job) -> Vec<PlanSetting> {
+    /// `without_table`: the mode of the language without a `[swarog]` table.
+    pub fn settings(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanSetting>, String> {
         let o = &job.options;
         let asked = |table: &str| match table {
             "c" => !o.configure_args.is_empty() || !o.make_args.is_empty() || o.source_dir.is_some() || job.cmake_args.as_ref().is_some_and(|a| !a.is_empty()),
@@ -117,7 +163,8 @@ impl Files {
                 if sources.is_empty() {
                     sources.push("default".to_string());
                 }
-                PlanSetting { table: table.to_string(), sources }
+                let keys = if table == "swarog" { self.swarog_keys(job, without_table)? } else { Vec::new() };
+                Ok(PlanSetting { table: table.to_string(), sources, keys })
             })
             .collect()
     }

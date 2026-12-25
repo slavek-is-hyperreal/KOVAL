@@ -250,7 +250,10 @@ them. The one exception is `[swarog]`: it is laid over the project's, because it
 may only make the check stricter.
 
 `koval plan` lists every table with the files it comes from, and every flag and
-argument with its own source (`recipe [c] make_args`).
+argument with its own source (`recipe [c] make_args`). For `[swarog]` it names the
+source of each key. It warns about every table of the project that the recipe
+replaces: look there for a test (`[time_travel]`) or link rules (`[swarog_ext]`)
+that the project asks for and your recipe drops or softens.
 
 ### What a recipe may do
 
@@ -267,7 +270,7 @@ before you use it: they decide what program you get.
 | `[cache]` | yes | Constants with the cache sizes of your profile. |
 | `[swarog]` | only stricter | `enable = true` or `"auto"`, `allow`, `on_violation = "error"`. Refused: `enable = false`, `enable = "scan"`, `on_violation = "warn"` and `[[swarog.exception]]`, which would let instructions through that your CPU does not have. Only the project's own file can do that. |
 | `[swarog_ext]` | yes | Names of rules that are part of the server. No table names a file today; if one ever does, it means a file of the project, never one beside the recipe. |
-| `[time_travel]` | yes | An additional test in the build VM; `run` is a program the build returns. |
+| `[time_travel]` | yes | A test in the build VM; `run` is a program the build returns. It can take the place of the project's test; the plan warns. |
 | any other | no | Refused with its name, so that a new table is not open to recipes before somebody has decided it. |
 
 A recipe is checked before the job is stored: an invalid one is refused with
