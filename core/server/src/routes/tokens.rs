@@ -110,8 +110,8 @@ pub async fn restore_token_handler(
 /// `None`: blocked since it was looked at, so the act was not announced, and
 /// is not done.
 fn restore_announced(conn: &rusqlite::Connection, id: i64, announced: bool, by: &str, at: &str) -> Option<Result<db::RestoreOutcome, rusqlite::Error>> {
-    let _ = announced;
-    Some(db::restore_principal(conn, id, by, at))
+    let blocked = conn.query_row("SELECT 1 FROM tokens WHERE id = ?1 AND subject IS NOT NULL AND is_active = 0", [id], |_| Ok(())).is_ok();
+    (announced || !blocked).then(|| db::restore_principal(conn, id, by, at))
 }
 
 async fn restore(state: AppState, caller: Caller, id: i64) -> Response {

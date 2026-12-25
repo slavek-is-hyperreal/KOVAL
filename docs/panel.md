@@ -12,6 +12,8 @@ own token** and answers with a state patch. The page decides nothing.
 | One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`, [api.md](api.md); a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
 | Webhooks | The user's webhooks (`GET /webhooks`): add an address and secret (`POST /webhooks`, needs the build role), delete with a second confirmation (`DELETE /webhooks/{id}`) |
 | Install on another computer | From a build (its project and ref) or with an address and ref: a one-time code, the time left, the line to type there, the server it must name and a warning (English and Polish). One's own codes and passes with their notes, withdraw with a second confirmation. [api.md](api.md#installing-on-another-computer) |
+| Events of a build | From the page of a build: what happened to it, in order (`GET /build/{id}/events`) |
+| Event log (administrators, and whoever has `audit.read`) | Everybody's lines, newest first, 50 on a page (`GET /admin/events`); a search line; one line with all its fields, and from there the lines of the same person, build or event |
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /admin/tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
@@ -51,6 +53,28 @@ machines are added at the identity provider, not here.
 | An answer arrives after the user moved on | it does not move the screen; a failed delete, revoke or restore is still reported |
 | `Yes` or `Add` is pressed twice | one change at a time: the second press does nothing |
 | No build role, no admin role | a sentence that says which role is needed, not an error code alone |
+
+## The event log
+
+**Who and when.** Somebody whose build failed or was cancelled wants to know what happened and when. An administrator, or an auditor who
+administers nothing, looks for one thing: who did this, what was refused last night. The entry is on `Accounts`; for an auditor
+on the list of builds.
+
+The search line takes `person=7 result=refused since=2h event=sign.in job=<id> plugin=<id> until=2026-12-25`, or only the values. What is
+not understood is said and nothing is asked. The sentences are the same as in `koval log`; `Polski` / `English` changes the
+language of these two screens (at first that of `koval-panel`, `KOVAL_LANG`). Nothing refreshes by itself: every reading of the
+log is a line in it.
+
+| State | What the screen says |
+|---|---|
+| Loading, empty, no line fits | each in its own words under the table |
+| A long log, not searched to the end | that it is not, and which button goes on; never "nothing found" |
+| Damaged, or the server cannot write it | a red line above the table; the lines that can be read stay |
+| No right, or taken away meanwhile | which right it is; nothing of the log stays on the page |
+| Too many requests, no answer | what to press |
+
+Words of strangers are not in the list; on the page of one line they stand in quotation marks which they cannot close.
+A change that KOVAL made and could not write into its event log is told on the signed-in screens until the next click.
 
 The buttons at the bottom of each screen lead to the others, so a keyboard is enough (Tab, Shift-Tab, Enter).
 `Accounts` exists only for administrators; KOVAL checks the role again on every call.
@@ -92,10 +116,10 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
 - Logins are kept in memory: restarting `koval-panel` logs everyone out.
 - The page of a build does not show its `build_metadata`, the build's warnings included
   (`koval job status --json` has them).
-- No build can be started from the panel yet; no personas; the only administrator screen is Accounts.
+- No build can be started from the panel yet; no personas; the only administrator screens are Accounts and Event log.
   An administrator, too, sees only their own builds here; those of others: `koval job list --all`.
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
-- The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
+- The screens of the event log, the webhooks and the accounts are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
   `oxiterm-cli check`; not yet by eye in a terminal or a browser, nor against a real KOVAL.
 - The other screens were checked by eye in a browser (OxiTerm web client) and in an 80x24 SSH terminal, with a sample API and
   with a real KOVAL server building in Firecracker (live log, cancel, a rebuild with SWARog); not yet

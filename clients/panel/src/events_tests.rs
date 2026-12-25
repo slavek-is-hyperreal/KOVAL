@@ -57,7 +57,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
         let (status, body) = next.unwrap_or_else(|| (200, if everybody { usual() } else { story() }));
         (StatusCode::from_u16(status).unwrap(), Json(body)).into_response()
     }
-    Router::new().route("/admin/events", get(answer)).route("/build/:id/events", get(answer))
+    Router::new().route("/admin/events", get(answer)).route("/build/:id/events", get(answer)).route("/admin/build/:id/events", get(answer))
 }
 
 fn cell(s: &Patch, row: usize, n: usize) -> String {
