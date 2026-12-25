@@ -277,6 +277,7 @@ The general causes that are left, from the runs of 25 December 2026:
 | Development packages are missing (OpenSSL) | packages as blocks | planned |
 | The project lies in a subfolder | `[c] source_dir` and the same field in a request | in the development branch |
 | A project needs options that nobody told the user about | suggestions worked out from the project's own options, printed with the failed build | in the development branch; not shown in the panel |
+| The build downloads its dependencies while it runs, and the build machine has no network | dependencies named in `koval.toml` or a recipe file and fetched before the build, with suggestions, before `v0.1.0` (owner, 2026-12-25) | planned |
 | git lacks files that the authors generate for a release | source from a release archive | open, not decided |
 
 **Compatibility suite:** 20 popular projects, built before every release; the result is published with the reason for each, failures included. The list
