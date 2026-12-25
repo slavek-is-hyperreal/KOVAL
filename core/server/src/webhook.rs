@@ -193,8 +193,6 @@ async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Cl
     Ok((client, url))
 }
 
-/// Asynchronously delivers the WebhookPayload to a list of URLs with HMAC signing and retry backoffs.
-/// Fire-and-forget execution (doesn't block the caller). Policy comes from the environment.
 /// (job, delivered, size) of webhooks sent since the last look, for the event
 /// log; the oldest go when nobody looks.
 static SENT: std::sync::Mutex<Vec<(String, bool, u64)>> = std::sync::Mutex::new(Vec::new());
@@ -211,6 +209,8 @@ fn note_sent(job: &str, delivered: bool, bytes: usize) {
     sent.push((job.to_string(), delivered, bytes as u64));
 }
 
+/// Asynchronously delivers the WebhookPayload to a list of URLs with HMAC signing and retry backoffs.
+/// Fire-and-forget execution (doesn't block the caller). Policy comes from the environment.
 pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
     deliver_with_opts(payload, webhooks, WebhookOptions::from_env()).await
 }
