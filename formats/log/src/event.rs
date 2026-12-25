@@ -329,8 +329,8 @@ events! {
     GuardAlert { alert: Ident } => "guard.alert", Ordinary, After;
     GuardAlertClosed { alert: Ident } => "guard.alert_closed", Ordinary, After;
     /// An advisory was accepted for a time: the number of the exception.
-    GuardAllowed { exception: Ident } => "guard.allowed", Lasting, After;
-    GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, After;
+    GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
+    GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
     /// `gives`: the file gives more than the one in force before.
     RolesLoaded { sha384: Option<Digest>, gives: bool } => "roles.loaded", Lasting, Gate;

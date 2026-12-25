@@ -146,6 +146,9 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
     if let Err(r) = crate::routes::still_active(&conn, caller.id) {
         return r;
     }
+    if let Err(r) = crate::routes::still_written(&state) {
+        return r;
+    }
     let made = exceptions::add(&conn, caller.id, &program, &exception).and_then(|id| Ok((id, exceptions::list(&conn, Some(caller.id)).map_err(|e| e.to_string())?)));
     match made {
         Ok((id, list)) => (StatusCode::CREATED, Json(list.into_iter().find(|e| e.id == id))).into_response(),

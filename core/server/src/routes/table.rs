@@ -366,7 +366,8 @@ async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
 /// Routes whose POST gives a right or starts a job.
 fn gives(row: &Route) -> bool {
     let Needs(needs) = row.access else { return false };
-    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant"))
+    // To accept an advisory is a right too, whatever action the row names.
+    row.path.ends_with("/guard/exceptions") || needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant"))
 }
 
 /// The answer while the event log cannot be written.

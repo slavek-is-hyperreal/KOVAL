@@ -31,7 +31,7 @@ own there, else `own`. `allowed: true` with `own` says that the caller may do th
 somebody else's or none, the answer was still "not found". The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
 factor (they do not exist yet), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
 
-While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more
+While the log cannot be written: no new job, no code, pass or invitation, no unblocking, no advisory accepted for a time ([guard.md](guard.md)), and no role file that gives more
 than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
 answer then carries the header `koval-log: not-written` and the server's messages say it.
 
@@ -204,8 +204,8 @@ against the current schema.
 | `guard.verdict` | ordinary | after |
 | `guard.alert` | ordinary | after |
 | `guard.alert_closed` | ordinary | after |
-| `guard.allowed` | lasting | after |
-| `guard.allow_ended` | lasting | after |
+| `guard.allowed` | lasting | gate |
+| `guard.allow_ended` | lasting | always |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |
 | `key.made` | lasting | gate |
