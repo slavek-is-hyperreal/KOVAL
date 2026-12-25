@@ -1,12 +1,12 @@
 use axum::{
-    extract::{Path, Query, State, Json},
+    extract::{Extension, Path, Query, State, Json},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use uuid::Uuid;
 use serde::Deserialize;
 use crate::routes::AppState;
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::queue::{Job, QueueError};
 
@@ -237,30 +237,16 @@ pub async fn static_probe_handler(
 
 pub async fn forge_install_handler(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     Query(params): Query<ForgeInstallParams>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    // 1. Authenticate and enforce rate-limiting, before the body is looked at.
-    let Some(token_str) = crate::routes::passes::bearer(&headers) else {
-        return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
-    };
+    // The pass itself is looked up again under the lock that stores.
+    let token_str = crate::routes::passes::bearer(&headers).unwrap_or_default();
+    let with_pass = caller.pass.is_some();
+    let owner = caller.id;
     let now = crate::clock::now();
-    let with_pass = token_str.starts_with(crate::passes::PASS_PREFIX);
-    let owner = {
-        let conn = state.conn.lock().unwrap();
-        if with_pass {
-            match crate::routes::passes::pass_of(&state, &conn, token_str, false) {
-                Ok(pass) => pass.owner,
-                Err(r) => return r,
-            }
-        } else {
-            match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
-                Ok(t) => t.id,
-                Err(e) => return auth::error_response(&e),
-            }
-        }
-    };
     let hardware: schema::HardwareProfile = match crate::routes::parse_json(&body) {
         Ok(h) => h,
         Err(r) => return r,
@@ -435,7 +421,6 @@ mod tests {
     use axum::{
         body::Body,
         http::{header, Request, StatusCode},
-        routing::{get, post},
         Router,
     };
     use tower::util::ServiceExt;
@@ -465,12 +450,7 @@ mod tests {
             plans: Default::default(),
         };
 
-        let router = Router::new()
-            .route("/build", post(crate::routes::build::build_handler))
-            .route("/probe/static/:arch", get(super::static_probe_handler))
-            .route("/install/:project", get(super::install_script_handler))
-            .route("/forge/install", post(super::forge_install_handler))
-            .with_state(state);
+        let router = crate::router(state);
 
         (router, rx)
     }

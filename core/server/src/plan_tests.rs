@@ -426,7 +426,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
 use crate::live::StreamSlots;
 use crate::routes::plan::PlanSettings;
 use crate::routes::AppState;
-use axum::{body::Body, http::header, http::Request, http::StatusCode, routing::post, Router};
+use axum::{body::Body, http::header, http::Request, http::StatusCode, Router};
 use schema::plan::BuildPlan;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -457,7 +457,7 @@ fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duratio
         streams: Default::default(),
         plans: Arc::new(PlanSettings { slots: Arc::new(StreamSlots::new(1, 2)), timeout, dir: plans.clone(), sandbox }),
     };
-    let app = Router::new().route("/plan", post(crate::routes::plan::plan_handler)).with_state(state.clone());
+    let app = crate::router(state.clone());
     Server { app, state, plans, token }
 }
 

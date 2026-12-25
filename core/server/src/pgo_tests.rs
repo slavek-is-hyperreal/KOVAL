@@ -2,12 +2,11 @@
 //! instrumented job, and which files of which upload are merged.
 
 use crate::queue::{Job, JobQueue};
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::post,
     Router,
 };
 use serde_json::{json, Value};
@@ -50,10 +49,7 @@ fn server_on(root: PathBuf, conn: rusqlite::Connection) -> Server {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/pgo/profiles/:id", post(routes::pgo::upload_profiles_handler))
-        .with_state(state.clone());
+    let app = crate::router(state.clone());
     Server { app, state, jobs, root }
 }
 
@@ -264,7 +260,8 @@ async fn a_job_of_an_old_database_stays_readable_and_is_refused() {
     }
     db::init_db(&path)
         .unwrap()
-        .execute("UPDATE tokens SET token_prefix = ?1, expires_at = '9999-01-01T00:00:00+00:00' WHERE id = 1", [auth::lookup_prefix("alice_bearer")])
+        // Migrated as an API token of the old version; the test signs in as its own user.
+        .execute("UPDATE tokens SET token_prefix = ?1, expires_at = '9999-01-01T00:00:00+00:00', kind = 'test' WHERE id = 1", [auth::lookup_prefix("alice_bearer")])
         .unwrap();
     let mut s = server_on(root, db::init_db(&path).unwrap());
     assert_eq!(db::get_job_details(&s.state.conn.lock().unwrap(), "old").unwrap().unwrap().git_ref, "main");
