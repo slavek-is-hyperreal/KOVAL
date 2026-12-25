@@ -496,11 +496,12 @@ impl EventLog {
     /// Ends the counting of a run; writes "N more dropped".
     pub fn run_ended(&self, entry: &Entry) -> Result<(), LogError> {
         let mut inner = self.lock();
-        let Some(state) = entry.run.as_ref().and_then(|r| inner.runs.remove(r.as_str())) else { return Ok(()) };
-        if state.dropped > 0 {
-            inner.record(entry, &Event::Dropped { count: state.dropped })?;
-        }
-        Ok(())
+        let Some(run) = entry.run.as_ref().map(Uid::as_str) else { return Ok(()) };
+        let dropped = inner.runs.get(run).map_or(0, |state| state.dropped);
+        let written = if dropped > 0 { inner.record(entry, &Event::Dropped { count: dropped }).map(drop) } else { Ok(()) };
+        // Last: writing the line counts it for the run again.
+        inner.runs.remove(run);
+        written
     }
 
     /// A caller without a valid identity: only a number per address and minute.
@@ -1558,6 +1559,7 @@ mod tests {
         }
         assert_eq!(stop, 3);
         log.run_ended(&run).unwrap();
+        assert!(log.lock().runs.is_empty());
         let all = w.sound();
         assert_eq!(named(&all, "says").len(), 200);
         assert_eq!(named(&all, "says.dropped")[0].count, Some(100));

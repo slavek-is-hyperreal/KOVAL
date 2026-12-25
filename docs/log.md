@@ -77,6 +77,8 @@ Never in the log: source code, file contents, request or answer bodies, names of
 `time`), oldest first, in small memory. `read::shown` gives a line for `--json` and the API: without `foreign`, with
 `foreign_left_out`, unless asked. New fields and event names may come at any time and readers skip unknown ones; a changed
 meaning is `v: 2`.
+The closed lists of values in the schema (`action`, `why`, `act` and the like) may also grow within version 1, so check a line
+against the current schema.
 
 ## Events
 
