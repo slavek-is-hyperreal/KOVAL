@@ -21,6 +21,7 @@ pub mod log;
 pub mod cancel;
 pub mod provenance;
 pub mod table;
+pub mod events;
 
 /// Parses a JSON request body. Handlers that use this take the raw body and
 /// call it after authentication, so that its errors do not show the request

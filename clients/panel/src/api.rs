@@ -60,9 +60,10 @@ impl Koval {
         self.get(&job_path(job, "status")?, Some(token)).await
     }
 
-    pub async fn cancel(&self, job: &str, token: &str) -> Result<(), KovalError> {
+    /// Whether it stands in KOVAL's event log.
+    pub async fn cancel(&self, job: &str, token: &str) -> Result<bool, KovalError> {
         let path = job_path(job, "cancel")?;
-        check(self.http.post(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|_| ())
+        check(self.http.post(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|r| !koval_client::events::not_written(r.headers()))
     }
 
     /// The log so far, as text. No log yet is an empty one.

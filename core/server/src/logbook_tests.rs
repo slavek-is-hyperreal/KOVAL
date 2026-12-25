@@ -371,7 +371,8 @@ async fn no_account_is_restored_without_its_line() {
     let mut wrong = Vec::new();
     for _ in 0..400 {
         let (status, _, body) = w.ask("POST", &format!("/admin/tokens/{}/restore", w.user), ADMIN, "").await;
-        if status != StatusCode::NO_CONTENT {
+        // 409: blocked since it was looked at.
+        if !matches!(status, StatusCode::NO_CONTENT | StatusCode::CONFLICT) {
             wrong.push(body);
         }
     }
