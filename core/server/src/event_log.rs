@@ -1018,7 +1018,7 @@ impl Inner {
     fn too_many_refusals(&mut self, entry: &Entry, event: &Event) -> bool {
         use Event::*;
         let By::Person(person) = entry.by else { return false };
-        if !matches!(event, Refused { .. } | SendRefused { .. } | SignRefused { .. } | Access { allowed: false, .. }) {
+        if !matches!(event, Refused { .. } | SendRefused { .. } | SignRefused { .. } | ActDenied { .. } | Access { allowed: false, .. }) {
             return false;
         }
         let now = (self.config.wall)();

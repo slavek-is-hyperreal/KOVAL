@@ -31,7 +31,8 @@ own there, else `own`. `allowed: true` with `own` says that the caller may do th
 somebody else's or none, the answer was still "not found". The first request with a token is its `sign.in`. Not written yet: plugins,
 settings, how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
 
-A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`; "Refuse" leaves `act.refused`, and
+A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`. A step the server refused (no factor, a wrong
+proof, a program that may not) leaves `act.denied` with `why`. "Refuse" leaves `act.refused`, and
 "I did not ask for this" `act.disowned` with the number of wishes that ended. An approved act has `act.begun`, with the factor
 and the digest of what the person has read, and then `act.done` or `act.not_done`.
 
@@ -185,6 +186,7 @@ against the current schema.
 | `act.done` | lasting | reserve |
 | `act.not_done` | lasting | reserve |
 | `act.asked` | ordinary | always |
+| `act.denied` | refused | after |
 | `act.refused` | lasting | always |
 | `act.disowned` | lasting | always |
 | `server.start` | ordinary | always |

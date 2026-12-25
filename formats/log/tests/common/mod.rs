@@ -75,6 +75,7 @@ pub fn samples() -> Vec<Event> {
         ActDone { act: Act::DataPurge, of: line_id() },
         ActNotDone { act: Act::KeyRevoke, of: line_id() },
         ActAsked { act: Act::RightsGrant },
+        ActDenied { act: Some(Act::RightsGrant), why: Why::WrongProof },
         ActRefused { act: Act::DataPurge },
         ActDisowned { act: Act::AdminLock, count: 3 },
         ServerStart { version: id("0.1.0") },

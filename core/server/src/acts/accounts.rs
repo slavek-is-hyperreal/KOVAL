@@ -19,12 +19,12 @@ fn number(object: &str) -> Option<i64> {
     object.parse::<i64>().ok().filter(|n| *n > 0 && n.to_string() == object)
 }
 
-fn form(object: &str, values: &Value) -> Result<(), Text> {
+fn form(object: &str, values: &Value) -> Result<(), Line> {
     if number(object).is_none() {
-        return Err(text!("The object must be the number of an account."));
+        return Err(text!("The object must be the number of an account.").into());
     }
     if values.as_object().is_none_or(|v| !v.is_empty()) {
-        return Err(text!("This act takes no values."));
+        return Err(text!("This act takes no values.").into());
     }
     Ok(())
 }
@@ -64,7 +64,7 @@ fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error>
 
 fn found(tx: &Connection, asked: &Asked) -> Result<Account, Stop> {
     let id = number(&asked.object).ok_or_else(|| Stop::Failed("not the form that was checked".into()))?;
-    account(tx, id)?.ok_or_else(|| Stop::Impossible(text!("There is no account {id} of a person or a program of the identity provider.", id)))
+    account(tx, id)?.ok_or_else(|| Stop::Impossible(text!("There is no account {id} of a person or a program of the identity provider.", id).into()))
 }
 
 impl Account {
@@ -99,14 +99,14 @@ impl DangerousAct for RightsGrant {
         text!("Giving a blocked account its rights back must be approved by you in KOVAL.")
     }
 
-    fn form(&self, object: &str, values: &Value) -> Result<(), Text> {
+    fn form(&self, object: &str, values: &Value) -> Result<(), Line> {
         form(object, values)
     }
 
     fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
         let a = found(tx, asked)?;
         if a.active {
-            return Err(Stop::Impossible(text!("This account is not blocked.")));
+            return Err(Stop::Impossible(text!("This account is not blocked.").into()));
         }
         let mut lines = vec![text!("This blocked account can sign in and work again.").into(), a.who()];
         if a.admin {
@@ -155,17 +155,17 @@ impl DangerousAct for AdminLock {
         text!("Blocking an administrator must be approved by you in KOVAL.")
     }
 
-    fn form(&self, object: &str, values: &Value) -> Result<(), Text> {
+    fn form(&self, object: &str, values: &Value) -> Result<(), Line> {
         form(object, values)
     }
 
     fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
         let a = found(tx, asked)?;
         if !a.active {
-            return Err(Stop::Impossible(text!("This account is blocked already.")));
+            return Err(Stop::Impossible(text!("This account is blocked already.").into()));
         }
         if !is_administrator(tx, &*self.factors, a.id)? {
-            return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.")));
+            return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
         }
         // Only of the same provider: people of another one cannot sign in.
         let others: Vec<i64> = tx
@@ -179,7 +179,7 @@ impl DangerousAct for AdminLock {
             }
         }
         if remain.is_empty() {
-            return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.")));
+            return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));
         }
         let names = remain.iter().map(|r| format!("{} {}", r.id, quoted(&r.name))).collect::<Vec<_>>().join(", ");
         let mut lines: Vec<Line> = vec![text!("This ADMINISTRATOR is blocked and can do nothing any more.").into(), a.who()];

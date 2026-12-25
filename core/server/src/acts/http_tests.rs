@@ -333,13 +333,13 @@ async fn a_refusal_is_one_true_line_in_the_log() {
     let builder = n.token("b", "gui", &["koval-build"]);
     let ask = restore(5);
     // Event, act or action, why.
-    let cases: [(&str, &str, &str, &str, &str, &str, Option<&str>); 6] = [
-        ("/acts", &builder, "", &ask, "access", "rights.grant", None),
-        (&show, &gui, "", "{}", "act.denied", "rights.grant", Some("no_permission")),
-        (&show, &gui, "place open", "{}", "access", "rights.grant", None),
-        (&show, &panel, "place", "{}", "act.denied", "rights.grant", Some("no_factor")),
-        (&approve, &panel, "place", &yes, "act.denied", "rights.grant", Some("wrong_proof")),
-        (&disown, &panel, "place", r#"{"proof":{"phone":"bad"}}"#, "act.denied", "rights.grant", Some("wrong_proof")),
+    let cases = [
+        ("/acts", builder.as_str(), "", ask.as_str(), "access", "rights.grant", None),
+        (show.as_str(), gui.as_str(), "", "{}", "act.denied", "rights.grant", Some("no_permission")),
+        (show.as_str(), gui.as_str(), "place open", "{}", "access", "rights.grant", None),
+        (show.as_str(), panel.as_str(), "place", "{}", "act.denied", "rights.grant", Some("no_factor")),
+        (approve.as_str(), panel.as_str(), "place", yes.as_str(), "act.denied", "rights.grant", Some("wrong_proof")),
+        (disown.as_str(), panel.as_str(), "place", r#"{"proof":{"phone":"bad"}}"#, "act.denied", "rights.grant", Some("wrong_proof")),
     ];
     let mut before = lines().len();
     for (path, token, standing, body, event, what, why) in cases {

@@ -26,7 +26,7 @@ pub struct Asked {
 pub enum Stop {
     /// The act is not possible now. The person reads why; the program that
     /// asked learns nothing of it, and the wish goes on waiting.
-    Impossible(Text),
+    Impossible(Line),
     /// The database failed.
     Failed(String),
 }
@@ -128,7 +128,7 @@ pub trait DangerousAct: Send + Sync {
     /// Whether object and values have the right form. Says only what is wrong
     /// with the form. An act that needs a secret refuses it here by name: it
     /// is typed later ([`Approval::secrets`]).
-    fn form(&self, object: &str, values: &Value) -> Result<(), Text>;
+    fn form(&self, object: &str, values: &Value) -> Result<(), Line>;
 
     /// The snapshot; made again before the act is done, and on any difference
     /// but [`Snapshot::moment`] nothing is done.

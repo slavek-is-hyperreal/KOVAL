@@ -376,7 +376,7 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
         } else {
             let conn = w.state.conn.lock().unwrap();
             let who = crate::acts::Who { id: owner, client, standing: Default::default() };
-            w.state.auth.signin.acts.ask(&conn, &who, "rights.grant", "5", &json!({}), "", &Default::default()).unwrap().number
+            w.state.auth.signin.acts.ask(&conn, &who, "rights.grant", "5", &json!({}), "").unwrap().number
         };
         uri = uri.replace("{act}", &number);
     }

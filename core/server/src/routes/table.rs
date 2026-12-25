@@ -359,7 +359,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     request.extensions_mut().insert(caller);
     let response = next.run(request).await;
     // What the handler itself refused has its line too.
-    if response.status() == StatusCode::FORBIDDEN {
+    if response.status() == StatusCode::FORBIDDEN && response.extensions().get::<Told>().is_none() {
         if let Needs(needs) = row.access {
             let (name, scope) = response.extensions().get::<Refusal>().map_or(needs[0], |r| (r.0, r.1));
             log.access(by, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());

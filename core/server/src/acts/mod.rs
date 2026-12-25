@@ -183,7 +183,7 @@ pub enum No {
     NotFound,
     TooFast,
     UnknownAct,
-    Form(Text),
+    Form(Line),
     /// The person said of this program: "I did not ask for this".
     Stopped,
     TooManyWaiting,
@@ -197,7 +197,7 @@ pub enum No {
     /// Nothing was done: this is the text now.
     Changed(Box<Shown>),
     Word,
-    Impossible(Text),
+    Impossible(Line),
     /// The event log cannot be written; nothing was done.
     Log,
     /// Approved, and it failed; nothing was changed.
@@ -485,6 +485,8 @@ impl Engine {
         conn.execute("DELETE FROM acts WHERE status IN ('refused', 'expired') AND asked_at < ?1", [now - KEEP_S])?;
         conn.execute("UPDATE acts SET address = '' WHERE address <> '' AND asked_at < ?1", [now - KEEP_ADDRESS_S])?;
         conn.execute("DELETE FROM act_proofs WHERE used_at < ?1", [now - KEEP_S])?;
+        // A clock that was set back makes no stop longer than a day from now.
+        conn.execute("UPDATE act_stops SET until = ?1 WHERE until > ?1", [now + STOP_S])?;
         conn.execute("DELETE FROM act_stops WHERE until <= ?1", [now]).map(drop)
     }
 
@@ -498,22 +500,20 @@ impl Engine {
 
     /// Keeps a wish. Nothing is looked up that the asker does not own: the
     /// answer is the same whether the object exists or not.
-    #[allow(clippy::too_many_arguments)]
-    pub fn ask(&self, conn: &Connection, who: &Who, action: &str, object: &str, values: &Value, address: &str, log: &Logbook) -> Result<Answer, No> {
+    pub fn ask(&self, conn: &Connection, who: &Who, action: &str, object: &str, values: &Value, address: &str) -> Result<Answer, No> {
         let act = self.act(action)?;
         let values_json = values.to_string();
         if object.len() > MAX_OBJECT || values_json.len() > MAX_VALUES || !values.is_object() {
-            return Err(No::Form(text!("The object or the values are too long, or the values are no JSON object.")));
+            return Err(No::Form(text!("The object or the values are too long, or the values are no JSON object.").into()));
         }
         act.form(object, values).map_err(No::Form)?;
         let (now, steady) = (self.wall(), self.steady());
         let tx = begin(conn)?;
         self.end_overdue(&tx)?;
         if !who.standing.place {
-            // A clock that was set back does not make a stop longer.
             let stopped: bool = tx.query_row(
-                "SELECT COUNT(*) > 0 FROM act_stops WHERE person = ?1 AND client = ?2 AND until > ?3 AND until <= ?3 + ?4",
-                params![who.id, who.client, now, STOP_S],
+                "SELECT COUNT(*) > 0 FROM act_stops WHERE person = ?1 AND client = ?2 AND until > ?3",
+                params![who.id, who.client, now],
                 |r| r.get(0),
             )?;
             if stopped {
@@ -548,9 +548,6 @@ impl Engine {
             params![number, who.id, who.client, who.standing.place, address, action, object, values_json, now, steady, steady + ASKED_MS],
         )?;
         tx.commit()?;
-        if let Some(act) = LogAct::of_word(action) {
-            log.record(&by(who.id), Event::ActAsked { act });
-        }
         Ok(Answer { number, sentence: act.sentence(), until: now + ASKED_MS / 1000 })
     }
 
@@ -575,6 +572,16 @@ impl Engine {
         }
         polls.insert(id, now);
         Ok((act, Status::of(&status)))
+    }
+
+    /// For the event log alone: the act of a wish of this person.
+    pub fn act_of(&self, conn: &Connection, person: i64, number: &str) -> Option<&'static str> {
+        let act: Option<String> = conn
+            .query_row("SELECT act FROM acts WHERE number = ?1 AND person = ?2 ORDER BY id DESC LIMIT 1", params![number, person], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        self.find(&act?).map(|a| a.action())
     }
 
     /// All that waits for this person, newest first.
@@ -707,12 +714,13 @@ impl Engine {
     /// "Refuse", or with `disown` "I did not ask for this": that ends all
     /// wishes of the program and stops it for a day, unless it is the panel or
     /// a proven `koval`. Returns how many wishes ended.
-    pub fn refuse(&self, conn: &Connection, who: &Who, number: &str, proof: Option<&Proof>, disown: bool, log: &Logbook) -> Result<usize, No> {
+    pub fn refuse(&self, conn: &Mutex<Connection>, who: &Who, number: &str, proof: Option<&Proof>, disown: bool, log: &Logbook) -> Result<usize, No> {
         if !who.standing.place {
             return Err(No::Place);
         }
         let now = self.wall();
-        let tx = begin(conn)?;
+        let guard = locked(conn);
+        let tx = begin(&guard)?;
         let answer = match self.waiting(&tx, who, number)? {
             Err(no) => Err(no),
             Ok(wish) => match self.open(&tx, who, number, if disown { Purpose::Disown } else { Purpose::Refuse }, proof)? {
@@ -732,6 +740,8 @@ impl Engine {
             },
         };
         tx.commit()?;
+        // The line is forced to disk: not while others wait for the database.
+        drop(guard);
         let (n, wish) = answer?;
         if let Some(act) = LogAct::of_word(&wish.act) {
             log.record(&by(who.id), if disown { Event::ActDisowned { act, count: n as u64 } } else { Event::ActRefused { act } });
@@ -949,7 +959,8 @@ fn run(at_once: AtOnce, conn: &Connection, act: &str) {
     }
 }
 
-fn by(person: i64) -> Entry {
+/// Who a line is about.
+pub fn by(person: i64) -> Entry {
     Entry { by: By::Person(person.max(0) as u64), ..Entry::default() }
 }
 

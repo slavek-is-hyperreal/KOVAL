@@ -18,6 +18,7 @@ use crate::acts::act::{DangerousAct, Line};
 use crate::acts::factor::{NoProof, Proof, Standing};
 use crate::acts::{No, Sent, Shown, Status, Who, POLL_MS};
 use crate::rights::Caller;
+use crate::rolemap::Scope;
 use crate::routes::AppState;
 
 fn private(status: StatusCode, body: Value) -> Response {
@@ -54,7 +55,7 @@ fn no(why: No) -> Response {
         No::UnknownAct => say(StatusCode::UNPROCESSABLE_ENTITY, "unknown_act", "This server has no dangerous act of this name."),
         No::Form(why) => private(
             StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"schema": 1, "code": "KV-U0004", "reason": "form", "message": why.english(), "text": both(&why.into())}),
+            json!({"schema": 1, "code": "KV-U0004", "reason": "form", "message": why.en, "text": both(&why)}),
         ),
         No::Stopped => say(StatusCode::FORBIDDEN, "stopped", "The person said that they did not ask for the acts of this program. It cannot ask again for a day."),
         No::TooManyWaiting => wait("too_many_waiting", "Three acts of this program already wait for this person.", 60),
@@ -77,12 +78,39 @@ fn no(why: No) -> Response {
         No::Word => say(StatusCode::UNPROCESSABLE_ENTITY, "word", "The word does not fit. Nothing was done; the next try needs a new proof."),
         No::Impossible(why) => private(
             StatusCode::CONFLICT,
-            json!({"schema": 1, "code": "KV-U0004", "reason": "impossible", "message": why.english(), "text": both(&why.into())}),
+            json!({"schema": 1, "code": "KV-U0004", "reason": "impossible", "message": why.en, "text": both(&why)}),
         ),
         No::Log => super::table::log_down(),
         No::Undone => refusal(StatusCode::INTERNAL_SERVER_ERROR, "KV-I0001", "failed", "Approved, but it failed. Nothing was changed; ask for the act anew.", None),
         No::Failed(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+/// The answer to a refusal and its one line in the event log: a missing right
+/// is written by the gate, under the name of the act; the rest here.
+fn refused(state: &AppState, caller: &Caller, act: Option<&'static str>, why: No) -> Response {
+    use koval_log::event::{Act, Event, Why};
+    let word = match &why {
+        No::Right(action) => {
+            let scope = state.auth.signin.acts.find(action).map_or(Scope::All, |a| a.scope());
+            return super::refused_as(no(No::Right(action)), action, scope);
+        }
+        No::Place | No::Proof(NoProof::NeedsComputer) => Why::NoPermission,
+        No::Stopped => Why::Blocked,
+        No::Proof(NoProof::NoFactor) => Why::NoFactor,
+        No::Proof(NoProof::Wrong) => Why::WrongProof,
+        _ => return no(why),
+    };
+    state.auth.signin.log.record(&crate::acts::by(caller.id), Event::ActDenied { act: act.and_then(Act::of_word), why: word });
+    let mut response = no(why);
+    response.extensions_mut().insert(super::Told);
+    response
+}
+
+/// The same for a wish.
+fn refused_wish(state: &AppState, caller: &Caller, number: &str, why: No) -> Response {
+    let act = state.auth.signin.acts.act_of(&lock(state), caller.id, number);
+    refused(state, caller, act, why)
 }
 
 fn who<'a>(caller: &'a Caller, standing: &Option<Extension<Standing>>) -> Who<'a> {
@@ -127,17 +155,22 @@ pub async fn ask_handler(
     let Some(act) = state.auth.signin.acts.find(&ask.act) else { return no(No::UnknownAct) };
     let log = &state.auth.signin.log;
     if !caller.rights.may_ask(act.action(), act.scope()) {
-        log.access(caller.id, act.action(), koval_log::event::Scope::All, false, None);
-        return caller.rights.refused(act.action(), act.scope());
+        return super::refused_as(caller.rights.refused(act.action(), act.scope()), act.action(), act.scope());
     }
     let from = super::passes::address(&headers, peer.as_ref()).to_string();
-    let conn = lock(&state);
-    if let Err(r) = super::still_active(&conn, caller.id) {
-        return r;
-    }
-    match state.auth.signin.acts.ask(&conn, &who(&caller, &standing), act.action(), &ask.object, &ask.values, &from, log) {
-        Err(why) => no(why),
+    let asked = {
+        let conn = lock(&state);
+        if let Err(r) = super::still_active(&conn, caller.id) {
+            return r;
+        }
+        state.auth.signin.acts.ask(&conn, &who(&caller, &standing), act.action(), &ask.object, &ask.values, &from)
+    };
+    match asked {
+        Err(why) => refused(&state, &caller, Some(act.action()), why),
         Ok(a) => {
+            if let Some(act) = koval_log::event::Act::of_word(act.action()) {
+                log.record(&crate::acts::by(caller.id), koval_log::event::Event::ActAsked { act });
+            }
             let link = state.auth.signin.acts.panel().map(|p| format!("{p}/?act={}", a.number));
             private(
                 StatusCode::ACCEPTED,
@@ -179,7 +212,7 @@ pub async fn status_handler(
 pub async fn list_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, standing: Option<Extension<Standing>>) -> Response {
     let answer = state.auth.signin.acts.list(&lock(&state), &who(&caller, &standing));
     match answer {
-        Err(why) => no(why),
+        Err(why) => refused(&state, &caller, None, why),
         Ok(all) => {
             let acts: Vec<Value> = all
                 .iter()
@@ -235,7 +268,7 @@ pub async fn show_handler(
     };
     let answer = state.auth.signin.acts.show(&lock(&state), &who(&caller, &standing), &number, open.proof.map(Proof::from).as_ref(), &may(&caller));
     match answer {
-        Err(why) => no(why),
+        Err(why) => refused_wish(&state, &caller, &number, why),
         Ok(s) => {
             let mut body = shown(&s);
             body["schema"] = 1.into();
@@ -267,12 +300,13 @@ pub async fn approve_handler(
         Err(r) => return r,
     };
     let sent = Sent { digest: yes.snapshot, word: yes.word, proof: yes.proof.into(), secrets: yes.secrets.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect() };
-    let n = number.clone();
-    // Its last step may move many files.
+    let (n, again) = (number.clone(), (state.clone(), caller.clone()));
+    // It forces lines to disk, and its last step may move many files. It goes
+    // on also when whoever sent it hangs up.
     let done = tokio::task::spawn_blocking(move || state.auth.signin.acts.approve(&state.conn, &who(&caller, &standing), &n, &sent, &state.auth.signin.log, &may(&caller))).await;
     match done {
         Ok(Ok(())) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Approved.word()})),
-        Ok(Err(why)) => no(why),
+        Ok(Err(why)) => refused_wish(&again.0, &again.1, &number, why),
         Err(e) => no(No::Failed(e.to_string())),
     }
 }
@@ -285,7 +319,7 @@ pub async fn refuse_handler(
     number: Path<String>,
     body: Bytes,
 ) -> Response {
-    end(state.0, caller.0, standing, number.0, body, false)
+    end(state.0, caller.0, standing, number.0, body, false).await
 }
 
 /// `POST /acts/:number/disown`: "I did not ask for this".
@@ -296,18 +330,23 @@ pub async fn disown_handler(
     number: Path<String>,
     body: Bytes,
 ) -> Response {
-    end(state.0, caller.0, standing, number.0, body, true)
+    end(state.0, caller.0, standing, number.0, body, true).await
 }
 
-fn end(state: AppState, caller: Caller, standing: Option<Extension<Standing>>, number: String, body: Bytes, disown: bool) -> Response {
+async fn end(state: AppState, caller: Caller, standing: Option<Extension<Standing>>, number: String, body: Bytes, disown: bool) -> Response {
     let open: Open = match read(&body) {
         Ok(o) => o,
         Err(r) => return r,
     };
-    let proof = open.proof.map(Proof::from);
-    let answer = state.auth.signin.acts.refuse(&lock(&state), &who(&caller, &standing), &number, proof.as_ref(), disown, &state.auth.signin.log);
-    match answer {
-        Ok(ended) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Refused.word(), "ended": ended})),
-        Err(why) => no(why),
+    let (n, again) = (number.clone(), (state.clone(), caller.clone()));
+    // It forces a line to disk.
+    let done = tokio::task::spawn_blocking(move || {
+        let proof = open.proof.map(Proof::from);
+        state.auth.signin.acts.refuse(&state.conn, &who(&caller, &standing), &n, proof.as_ref(), disown, &state.auth.signin.log)
+    });
+    match done.await {
+        Ok(Ok(ended)) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Refused.word(), "ended": ended})),
+        Ok(Err(why)) => refused_wish(&again.0, &again.1, &number, why),
+        Err(e) => no(No::Failed(e.to_string())),
     }
 }

@@ -64,7 +64,7 @@ impl DangerousAct for Policy {
     fn sentence(&self) -> Text {
         Text::verbatim("policy")
     }
-    fn form(&self, _: &str, _: &Value) -> Result<(), Text> {
+    fn form(&self, _: &str, _: &Value) -> Result<(), Line> {
         Ok(())
     }
     fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
@@ -102,7 +102,7 @@ impl DangerousAct for Purge {
     fn sentence(&self) -> Text {
         Text::verbatim("purge")
     }
-    fn form(&self, _: &str, _: &Value) -> Result<(), Text> {
+    fn form(&self, _: &str, _: &Value) -> Result<(), Line> {
         Ok(())
     }
     fn look(&self, _: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
@@ -241,7 +241,7 @@ impl World {
     }
 
     fn ask(&self, w: &Who, act: &str, object: &str) -> Result<Answer, No> {
-        self.engine.ask(&locked(&self.conn), w, act, object, &json!({}), "192.0.2.7", &self.log)
+        self.engine.ask(&locked(&self.conn), w, act, object, &json!({}), "192.0.2.7")
     }
 
     /// A wish through the proven koval.
@@ -412,7 +412,7 @@ fn only_the_person_who_asked() {
     let shown = w.text(anna, &n);
     no!(w.show(&koval(eva), &n, Some(&w.code(eva))), No::NotFound);
     no!(w.yes(eva, &n, &shown), No::NotFound);
-    no!(w.engine.refuse(&locked(&w.conn), &koval(eva), &n, Some(&w.code(eva)), true, &w.log), No::NotFound);
+    no!(w.engine.refuse(&w.conn, &koval(eva), &n, Some(&w.code(eva)), true, &w.log), No::NotFound);
     no!(w.engine.status(&locked(&w.conn), &koval(eva), &n), No::NotFound);
     assert!(w.engine.list(&locked(&w.conn), &koval(eva)).unwrap().is_empty());
     // Another person's proof.
@@ -628,7 +628,7 @@ fn only_the_two_places_see_and_decide() {
     no!(w.engine.list(&locked(&w.conn), &bare), No::Place);
     no!(w.show(&bare, &n, Some(&w.code(admin))), No::Place);
     no!(w.approve(&bare, &n, &shown, w.code(admin)), No::Place);
-    no!(w.engine.refuse(&locked(&w.conn), &bare, &n, Some(&w.code(admin)), true, &w.log), No::Place);
+    no!(w.engine.refuse(&w.conn, &bare, &n, Some(&w.code(admin)), true, &w.log), No::Place);
     // Without the right to the act, neither text nor act.
     let never = |_: &dyn DangerousAct| false;
     no!(w.engine.show(&locked(&w.conn), &koval(admin), &n, Some(&w.code(admin)), &never), No::Right("policy.write"));
@@ -644,7 +644,7 @@ fn refusing_needs_a_factor_and_disowning_ends_one_program() {
     let admin = w.admin("anna");
     let (gui, other) = (who(admin, "gui", BARE), who(admin, "other", BARE));
     let ask = |who: &Who| w.ask(who, "policy.write", "x").unwrap().number;
-    let refuse = |n: &str, proof: Option<&Proof>, standing, disown| w.engine.refuse(&locked(&w.conn), &who(admin, "koval-panel", standing), n, proof, disown, &w.log);
+    let refuse = |n: &str, proof: Option<&Proof>, standing, disown| w.engine.refuse(&w.conn, &who(admin, "koval-panel", standing), n, proof, disown, &w.log);
     let n = ask(&gui);
     no!(refuse(&n, None, KOVAL, false), No::Proof(NoProof::NoFactor));
     no!(refuse(&n, None, KOVAL, true), No::Proof(NoProof::NoFactor));
@@ -692,7 +692,7 @@ fn a_server_without_the_factor_refuses_every_act() {
     let (admin, user) = (w.admin("anna"), w.blocked("bob"));
     let real = Engine::without_factor("https://koval.example");
     for (act, object) in [("rights.grant", user), ("admin.lock", admin)] {
-        let n = real.ask(&locked(&w.conn), &koval(admin), act, &object.to_string(), &json!({}), "", &w.log).unwrap().number;
+        let n = real.ask(&locked(&w.conn), &koval(admin), act, &object.to_string(), &json!({}), "").unwrap().number;
         for proof in [w.code(admin), Proof::Computer("key".into())] {
             no!(real.show(&locked(&w.conn), &who(admin, "koval-panel", KOVAL), &n, Some(&proof), &everything), No::Proof(NoProof::NoFactor));
             let sent = Sent { digest: String::new(), word: String::new(), proof, secrets: BTreeMap::new() };
