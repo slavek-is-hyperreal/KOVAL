@@ -256,6 +256,88 @@ fn a_hostile_project_gets_no_more_than_names_that_pass_a_request() {
 }
 
 #[test]
+fn a_switch_that_says_no_is_turned_on_and_never_off() {
+    let root = tree(&[(
+        "CMakeLists.txt",
+        "project(quiet)\noption(QT_NO_AVX2 \"leave avx2 out\" ON)\noption(QT_DISABLE_AVX512F \"leave it out\" OFF)\n\
+         option(QT_WITHOUT_FMA \"leave it out\")\noption(QT_AVX \"the CPU has it\" ON)\noption(QT_BMI2 \"found\" ${FOUND_BMI2})\n",
+    )]);
+    let s = ask(&root, &job(IVY), &["avx2"], REFUSED, "");
+    assert_eq!(values(&s), ["cmake_args -DQT_DISABLE_AVX512F=ON", "cmake_args -DQT_WITHOUT_FMA=ON", "cmake_args -DQT_BMI2=OFF"]);
+}
+
+#[test]
+fn a_cache_variable_is_a_switch_too() {
+    let root = tree(&[(
+        "CMakeLists.txt",
+        "project(cached)\nset(CV_AVX2 ON CACHE BOOL \"avx2 code\")\nset(CV_FMA OFF CACHE BOOL \"off already\")\n\
+         set(CV_BMI2 ON)\nset(CV_XOP \"flags\" CACHE STRING \"no switch\")\nset(CV_NO_AVX512F FALSE CACHE BOOL \"\")\n",
+    )]);
+    let s = ask(&root, &job(IVY), &["avx2"], REFUSED, "");
+    assert_eq!(values(&s), ["cmake_args -DCV_AVX2=OFF", "cmake_args -DCV_NO_AVX512F=ON"]);
+}
+
+#[test]
+fn switches_of_configure_are_read_from_its_text() {
+    let help = "#!/bin/sh\ncat <<EOF\n  --disable-avx2          leave out AVX2 code\n  --enable-avx512f        AVX-512 (default: no)\n\
+                  --enable-bmi2           (default: auto)\n  --disable-avx           the CPU has it\n  --disable-shared\nEOF\n";
+    let autoconf = format!("{help}case $1 in\n  -disable-* | --disable-*) ;;\nesac\n");
+    let root = tree(&[("configure", &autoconf)]);
+    // One that is on by its help; one that is only named when the scan missed it.
+    let s = ask(&root, &job(IVY), &["avx2", "bmi2"], REFUSED, "");
+    assert_eq!(values(&s), ["configure_args --disable-avx2", "configure_args --disable-bmi2"]);
+    assert_eq!((s.as_ref().unwrap().items[0].file.as_deref(), s.unwrap().items[0].line), (Some("configure"), Some(3)));
+    // A script that is not autoconf's need not know the opposite of a name.
+    let s = ask(&tree(&[("configure", help)]), &job(IVY), &["avx2", "bmi2"], REFUSED, "");
+    assert_eq!(values(&s), ["configure_args --disable-avx2"]);
+    // What the person gave stays, in either spelling; a word in koval.toml is no reason to be silent.
+    let mut given = job(IVY);
+    given.options.configure_args = vec!["--enable-avx2=yes".into()];
+    assert_eq!(values(&ask(&root, &given, &["avx2", "bmi2"], REFUSED, "")), ["configure_args --disable-bmi2"]);
+    let filed = tree(&[("configure", &autoconf), ("koval.toml", "[c]\nconfigure_args = [\"plain\"]\n")]);
+    assert_eq!(values(&ask(&filed, &job(IVY), &["avx2"], REFUSED, "")), ["configure_args --disable-avx2"]);
+}
+
+#[test]
+fn a_make_variable_gets_the_value_its_test_wants() {
+    let of = |text: &str| values(&ask(&tree(&[("Makefile", text)]), &job(IVY), &["avx2"], REFUSED, ""));
+    assert_eq!(of("USE_AVX2 ?= 1\nifeq ($(USE_AVX2),1)\nendif\n"), ["make_args USE_AVX2=0"]);
+    assert_eq!(of("USE_AVX2 = yes\nifeq ($(USE_AVX2), yes)\nendif\n"), ["make_args USE_AVX2=no"]);
+    assert_eq!(of("AVX2 := $(shell grep -c avx2 /proc/cpuinfo)\nifneq ($(AVX2),0)\nendif\n"), ["make_args AVX2=0"]);
+    assert_eq!(of("HAVE_AVX2 = 1\nifdef HAVE_AVX2\nendif\n"), ["make_args HAVE_AVX2="]);
+    assert_eq!(of("ifndef NO_AVX2\nCFLAGS += -mavx2\nendif\n"), ["make_args NO_AVX2=1"]);
+    // Off already, no test, or two tests that want different values: silence.
+    for unclear in [
+        "USE_AVX2 ?= 0\nifeq ($(USE_AVX2),1)\nendif\n",
+        "USE_AVX2 ?= 1\n",
+        "USE_AVX2 ?= 1\nifeq ($(USE_AVX2),1)\nendif\nifdef USE_AVX2\nendif\n",
+        "USE_AVX2 ?= 1\nifeq ($(USE_AVX2),$(OTHER))\nendif\n",
+        "NO_AVX2 = 1\nifndef NO_AVX2\nendif\n",
+    ] {
+        assert_eq!(of(unclear), [""; 0], "{unclear}");
+    }
+}
+
+#[test]
+fn a_list_that_was_cut_is_said_to_be_incomplete() {
+    let many: String = (0..MAX_ITEMS + 1).map(|i| format!("option(N{i}_AVX2 \"x\" ON)\n")).collect();
+    let s = ask(&tree(&[("CMakeLists.txt", &format!("project(m)\n{many}"))]), &job(IVY), &["avx2"], REFUSED, "").unwrap();
+    assert!(s.items.len() == MAX_ITEMS && s.incomplete);
+}
+
+#[test]
+fn what_a_finished_build_lacks_is_said_as_data_too() {
+    let root = tree(&[("CMakeLists.txt", CHOOSES)]);
+    let note = Note { missing: vec![("prog".into(), "libx.so.1".into())], ..Default::default() };
+    let done = finished(Some("{\"schema\":1,\"swarog\":{\"warnings\":[]}}".into()), &job(WESTMERE), &root, note, set(IVY)).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
+    assert_eq!(doc["notes"], serde_json::json!([{"kind": "library_not_returned", "file": "prog", "library": "libx.so.1"}, {"kind": "cpu_of_build_machine"}]), "{doc}");
+    // The same in English, marked, so that a client can say it itself.
+    let warnings = doc["swarog"]["warnings"].as_array().unwrap();
+    assert!(warnings.len() == 2 && warnings.iter().all(|w| w.as_str().unwrap().starts_with("Result note: ")), "{doc}");
+}
+
+#[test]
 fn processors_and_features_are_told_apart() {
     assert_eq!(feature_of("GGX_AVX512_VNNI").as_deref(), Some("avx512vnni"));
     assert_eq!(feature_of("USE_SSE4_1").as_deref(), Some("sse41"));
