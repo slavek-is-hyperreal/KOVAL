@@ -1,4 +1,4 @@
-//! API tests of `DELETE /tokens/{id}` and `POST /tokens/{id}/restore`: what
+//! API tests of `DELETE /admin/tokens/{id}` and `POST /admin/tokens/{id}/restore`: what
 //! happens to the principal's jobs and webhooks.
 
 use crate::queue::{Job, JobQueue};
@@ -117,7 +117,7 @@ async fn revoking_ends_waiting_and_running_work_and_stops_webhooks() {
     hook(&t, t.alice);
     hook(&t, t.bob);
 
-    assert_eq!(admin(&t, "DELETE", format!("/tokens/{}", t.alice)).await, StatusCode::NO_CONTENT);
+    assert_eq!(admin(&t, "DELETE", format!("/admin/tokens/{}", t.alice)).await, StatusCode::NO_CONTENT);
     assert_eq!(state_of(&t, &first.id), ended());
     assert_eq!(state_of(&t, &second.id), ended());
     assert_eq!(hooks_of(&t, t.alice), (0, 0));
@@ -159,7 +159,7 @@ async fn a_restart_ends_a_revoked_running_job_as_cancelled() {
     db::start_job(&t.conn.lock().unwrap(), &job.id, &crate::clock::now_stored()).unwrap();
     // The worker is still stopping the job when the server goes away.
     let _registration = live::register(&job.id);
-    assert_eq!(admin(&t, "DELETE", format!("/tokens/{}", t.alice)).await, StatusCode::NO_CONTENT);
+    assert_eq!(admin(&t, "DELETE", format!("/admin/tokens/{}", t.alice)).await, StatusCode::NO_CONTENT);
     // The reason holds also if the principal is active again by then.
     t.conn.lock().unwrap().execute("UPDATE tokens SET is_active = 1 WHERE id = ?1", [t.alice]).unwrap();
     recovery::recover(&t.conn.lock().unwrap()).unwrap();
@@ -180,11 +180,11 @@ async fn restoring_brings_back_no_jobs_and_no_webhooks() {
     let user = db::upsert_oidc_principal(&t.conn.lock().unwrap(), "sub-1", "oidc$x", "oidc:u", &crate::clock::now_stored(), false).unwrap().id;
     let job = queued(&t, user, "https://example.invalid/p");
     hook(&t, user);
-    assert_eq!(admin(&t, "DELETE", format!("/tokens/{user}")).await, StatusCode::NO_CONTENT);
+    assert_eq!(admin(&t, "DELETE", format!("/admin/tokens/{user}")).await, StatusCode::NO_CONTENT);
     // A row that reached the database after the revocation.
     let late = queued(&t, user, "https://example.invalid/late");
     hook(&t, user);
-    assert_eq!(admin(&t, "POST", format!("/tokens/{user}/restore")).await, StatusCode::NO_CONTENT);
+    assert_eq!(admin(&t, "POST", format!("/admin/tokens/{user}/restore")).await, StatusCode::NO_CONTENT);
     assert_eq!(state_of(&t, &job.id), ended());
     assert_eq!(state_of(&t, &late.id), ended());
     assert_eq!(hooks_of(&t, user), (0, 0));
@@ -194,7 +194,7 @@ async fn restoring_brings_back_no_jobs_and_no_webhooks() {
     assert_eq!(state_of(&t, &new.id), ("queued".into(), None));
     assert_eq!(hooks_of(&t, user), (1, 1));
     // Restoring an active principal changes nothing.
-    assert_eq!(admin(&t, "POST", format!("/tokens/{user}/restore")).await, StatusCode::NO_CONTENT);
+    assert_eq!(admin(&t, "POST", format!("/admin/tokens/{user}/restore")).await, StatusCode::NO_CONTENT);
     assert_eq!(state_of(&t, &new.id), ("queued".into(), None));
     assert_eq!(hooks_of(&t, user), (1, 1));
 }

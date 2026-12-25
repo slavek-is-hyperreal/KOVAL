@@ -1,5 +1,5 @@
 //! API contract tests: uniform JSON error bodies, rate-limit buckets,
-//! token revocation of unknown ids and `GET /jobs?all=true`.
+//! token revocation of unknown ids and `GET /admin/jobs`.
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
@@ -63,7 +63,7 @@ async fn error_bodies_are_json_with_kv_codes() {
     let (s, _, v) = call(&app, "GET", "/jobs", Some("wrong"), "").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert_err(&v, "KV-A0002");
-    let (s, _, v) = call(&app, "GET", "/tokens", Some("alice_bearer"), "").await;
+    let (s, _, v) = call(&app, "GET", "/admin/tokens", Some("alice_bearer"), "").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_err(&v, "KV-A0003");
     let (s, _, v) = call(&app, "GET", "/build/nope/status", Some("alice_bearer"), "").await;
@@ -127,11 +127,11 @@ async fn status_polls_use_their_own_higher_bucket() {
 #[tokio::test]
 async fn delete_unknown_token_is_404() {
     let app = app(100);
-    let (s, _, v) = call(&app, "DELETE", "/tokens/99999", Some("admin_bearer"), "").await;
+    let (s, _, v) = call(&app, "DELETE", "/admin/tokens/99999", Some("admin_bearer"), "").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_err(&v, "KV-N0001");
     // An existing row is still revoked with 204.
-    let (s, _, _) = call(&app, "DELETE", "/tokens/2", Some("admin_bearer"), "").await;
+    let (s, _, _) = call(&app, "DELETE", "/admin/tokens/2", Some("admin_bearer"), "").await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 }
 
@@ -144,14 +144,19 @@ async fn jobs_all_is_admin_only() {
     // Admin default stays "own jobs" (the admin has none).
     let (s, _, v) = call(&app, "GET", "/jobs", Some("admin_bearer"), "").await;
     assert_eq!((s, ids(&v)), (StatusCode::OK, vec![]));
-    let (s, _, v) = call(&app, "GET", "/jobs?all=true", Some("admin_bearer"), "").await;
+    let (s, _, v) = call(&app, "GET", "/admin/jobs", Some("admin_bearer"), "").await;
     assert_eq!(s, StatusCode::OK);
     let mut got = ids(&v);
     got.sort();
     assert_eq!(got, vec!["job-a".to_string(), "job-b".to_string()]);
-    let (s, _, v) = call(&app, "GET", "/jobs?all=true", Some("alice_bearer"), "").await;
+    let (s, _, v) = call(&app, "GET", "/admin/jobs", Some("alice_bearer"), "").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_err(&v, "KV-A0003");
+    // The question of an older client is not answered with something else.
+    for who in ["alice_bearer", "admin_bearer"] {
+        let (s, _, v) = call(&app, "GET", "/jobs?all=true", Some(who), "").await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    }
     // all=false is the default behaviour.
     let (s, _, v) = call(&app, "GET", "/jobs?all=false", Some("alice_bearer"), "").await;
     assert_eq!((s, ids(&v)), (StatusCode::OK, vec!["job-a".to_string()]));
@@ -185,6 +190,6 @@ async fn forced_db_error_does_not_leak_internal_text() {
 #[tokio::test]
 async fn forbidden_message_has_no_code_prefix() {
     let app = app(100);
-    let (_, _, v) = call(&app, "GET", "/jobs?all=true", Some("alice_bearer"), "").await;
+    let (_, _, v) = call(&app, "GET", "/admin/jobs", Some("alice_bearer"), "").await;
     assert!(!v["message"].as_str().unwrap().contains("KV-"), "{v}");
 }
