@@ -413,6 +413,10 @@ msgid "Read the log: koval job log {job}, then fix the project."
 msgstr "Przeczytaj log: koval job log {job}, a potem popraw projekt."
 
 #: clients/cli/src/main.rs
+msgid "Read the log: koval job log {job}{lines}"
+msgstr "Przeczytaj log: koval job log {job}{lines}"
+
+#: clients/cli/src/main.rs
 msgid "job {job} still not finished after {timeout}s (rate limited by the server)"
 msgstr "zlecenie {job} nie skończyło się przez {timeout} s (serwer ogranicza liczbę zapytań)"
 
@@ -1449,6 +1453,50 @@ msgstr "Co zrobić:"
 #: clients/cli/src/render.rs
 msgid "Retry after:"
 msgstr "Spróbuj za:"
+
+#: clients/cli/src/suggest.rs
+msgid "To build again with these options (not proven until such a build passes):"
+msgstr "Można zbudować ponownie z tymi opcjami (bez gwarancji, dopóki taki build nie przejdzie):"
+
+#: clients/cli/src/suggest.rs
+msgid "leaves out code for instructions the target CPU lacks"
+msgstr "pomija kod z instrukcjami, których docelowy procesor nie ma"
+
+#: clients/cli/src/suggest.rs
+msgid "turns off the choice of code while the program runs"
+msgstr "wyłącza wybieranie kodu w czasie działania programu"
+
+#: clients/cli/src/suggest.rs
+msgid "names the target's processor, so that the build machine does not choose"
+msgstr "podaje docelowy procesor, żeby nie wybierała go maszyna budująca"
+
+#: clients/cli/src/suggest.rs
+msgid "the target cannot run code for the processor named now, or the build machine chose it"
+msgstr "docelowy komputer nie wykona kodu dla podanego teraz procesora albo wybrała go maszyna budująca"
+
+#: clients/cli/src/suggest.rs
+msgid "./configure wants a configuration named"
+msgstr "./configure wymaga podania nazwy konfiguracji"
+
+#: clients/cli/src/suggest.rs
+msgid "the project is in this directory, not at the root"
+msgstr "projekt leży w tym katalogu, a nie w katalogu głównym"
+
+#: clients/cli/src/suggest.rs
+msgid "puts the library into the program, which did not come with it"
+msgstr "wbudowuje w program bibliotekę, której zabrakło w wyniku"
+
+#: clients/cli/src/suggest.rs
+msgid "The command (add --profile FILE if you gave one):"
+msgstr "Polecenie (dodaj --profile PLIK, jeśli był podany):"
+
+#: clients/cli/src/suggest.rs
+msgid "Or in the project's koval.toml:"
+msgstr "Albo w pliku koval.toml projektu:"
+
+#: clients/cli/src/suggest.rs
+msgid "The project is large and was not searched in full."
+msgstr "Projekt jest duży i nie został przeszukany w całości."
 
 #: clients/cli/src/words.rs
 msgid "done"
