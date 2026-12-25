@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "roles": {
+    "auditor": {
+      "description": "Sees every job and the audit log, changes nothing",
+      "allow": ["self.read", "job.read:all", "plugin.read", "audit.read"]
+    }
+  },
+  "providers": [
+    {
+      "issuer": "https://accounts.google.com",
+      "sign_in_algs": ["RS256"],
+      "token": "id",
+      "map": [],
+      "people": [
+        {
+          "subject": "000000000000000000001",
+          "koval_roles": ["koval-admin"],
+          "note": "made-up administrator, entered by the installer"
+        },
+        {
+          "subject": "000000000000000000002",
+          "koval_roles": ["koval-build", "auditor"],
+          "note": "made-up colleague with two roles, number told by telephone"
+        }
+      ],
+      "clients": {
+        "koval-cli": {"id": "000000000000-cli.apps.googleusercontent.com", "ceiling": ["koval-admin"], "protected_place": true},
+        "koval-panel": {"id": "000000000000-panel.apps.googleusercontent.com", "ceiling": ["koval-admin"], "protected_place": true}
+      }
+    }
+  ]
+}
