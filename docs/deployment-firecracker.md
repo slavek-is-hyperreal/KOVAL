@@ -69,10 +69,10 @@ guest limits the mirror to 8 KiB per 0.25 s. Boot time is unchanged (0.14 to
 1. Review `core/sandbox/koval-jail` and `core/sandbox/setup-host.sh`.
 2. Run:
    ```bash
-   sudo core/sandbox/setup-host.sh /path/to/release-v1.18.0-x86_64 [service-user]
+   sudo core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64 [service-user]
    ```
    The script checks the pinned SHA-256 of `firecracker` and `jailer`
-   v1.18.0, installs them under `/usr/local/lib/koval/firecracker/`, creates
+   v1.19.0, installs them under `/usr/local/lib/koval/firecracker/`, creates
    `/srv/koval/{jobs,jail}`, installs the helper and one sudoers line, and
    enables `koval-cgroup.service`.
 3. Run the self-test:
@@ -171,6 +171,56 @@ until then. A restart without an update keeps the cache. The old archives stay
 in `<data dir>/artifacts` and take the same space as before; see
 [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 
+### Updating Firecracker and the guest kernel
+
+`deploy/setup.sh` does not do this: it leaves an installed Firecracker and a kernel named in `server.env` as they
+are. By hand, in one terminal, from the new checkout, with no build running (a restart ends running builds).
+
+**1. Read the present settings.** Note what is printed. If one of the values is empty, stop here.
+
+```bash
+DATA=$(sudo sed -n 's/^JOBS_BASE=\(.*\)\/jobs$/\1/p' /etc/koval/jail.conf)
+OLD=$(sudo sed -n 's/^KOVAL_FC_KERNEL=//p' /etc/koval/server.env)
+ROOTFS=$(sudo sed -n 's/^KOVAL_FC_ROOTFS=//p' /etc/koval/server.env)
+KERNEL=/path/to/vmlinux-6.18.71-koval      # the new kernel, under a name of its own
+RELEASE=/path/to/release-v1.19.0-x86_64
+IMAGES=$(dirname "$OLD"); NEW=$IMAGES/$(basename "$KERNEL"); BEFORE=/usr/local/lib/koval/before-$(date +%Y%m%d%H%M%S)
+printf '%s\n' "data: $DATA" "old kernel: $OLD" "new kernel: $NEW" "image: $ROOTFS" "way back: $BEFORE"
+```
+
+**2. Install and test.** This is one command that ends at the first error. `cmp` is there because `copy-images` never
+replaces a file of the same name. `setup-host.sh` needs the data directory again (without it the helper would point
+to `/srv/koval`) and installs the helper of the checkout too.
+
+```bash
+sudo systemctl stop koval.service && sudo mkdir "$BEFORE" &&
+sudo cp -a /usr/local/lib/koval/firecracker/{firecracker,jailer} /usr/local/libexec/koval/koval-jail "$BEFORE/" &&
+sudo KOVAL_DATA_DIR="${DATA:?}" core/sandbox/setup-host.sh "$RELEASE" &&
+sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" && sudo cmp "$KERNEL" "$NEW" &&
+sudo core/sandbox/selftest.sh "$NEW" "$ROOTFS" && echo "GOOD: go on with step 3"
+```
+
+**3. Only after `GOOD`:** use the new kernel and start. Otherwise take the way back below.
+
+```bash
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$NEW"
+sudo systemctl start koval.service
+```
+
+Then build one project of each language. The kernel and the helper are part of the cache key, so the first build of
+each project is slower. The kernels 6.18.68 and 6.18.71 start with Firecracker 1.18.0 and 1.19.0 in every combination.
+
+**The way back**, from any point after the copies were made. The old kernel file stays where it was. In a new terminal
+set `BEFORE` (`ls -d /usr/local/lib/koval/before-*`) and `OLD` (the old kernel of step 1) again.
+
+```bash
+sudo systemctl stop koval.service
+sudo install -m 0755 "${BEFORE:?}/firecracker" "$BEFORE/jailer" /usr/local/lib/koval/firecracker/ &&
+sudo install -m 0755 "$BEFORE/koval-jail" /usr/local/libexec/koval/koval-jail &&
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=${OLD:?}" &&
+sudo systemctl start koval.service
+```
+
 ## Undo
 
 ```bash
@@ -225,6 +275,7 @@ The two images of 2026-12-24 are the current ones, installed with server commit
 | Image | Version | SHA-256 |
 |---|---|---|
 | Guest kernel `vmlinux` | Linux 6.18.68 (LTS), signature by Greg Kroah-Hartman `647F 2865 4894 E3BD 4571 99BE 38DB BDC8 6092 693E` verified; config based on Firecracker v1.18.0 `microvm-kernel-ci-x86_64-6.18.config`, no modules, no virtio-net or vsock, `INIT_ON_ALLOC_DEFAULT_ON`; gcc 13.3 | `3c110bd01fd64064ffa554cd6243d4bc7da3e5da7e4dab7da34da48e572d2608` |
+| Guest kernel `vmlinux`, 2026-12-25 | Linux 6.18.71 (LTS), the same signing key; built by `core/sandbox/kernel/build.sh` with the `config` beside it: as above, without `/dev/cpu/*/msr`, `iopl`/`ioperm` and the memory probe file, with kernel lockdown in integrity mode; gcc 13.3. The VM tests of the server passed with it and Firecracker 1.19.0. File `vmlinux-6.18.71-koval`. Not installed yet | `04e044f8a4140e1e98a4df68fa64379be13a9b52ec3a496b92d72b7fa3827922` |
 | Root filesystem (squashfs, zstd) | Debian 13.8 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 195 packages (gcc 14.2, clang/lld/llvm 19.1.7, cmake 3.31, git 2.47); trust chain from the bookworm release key | `fa945da8cfc74eb9fec53f69e54a210b5fe872f6d729c1767657c230120f4982` |
 | Rust plugin root filesystem (squashfs, zstd) | Debian 13 trixie + Rust 1.100.1 (LLVM 23.1.5) in `/opt/rust`, targets x86_64 gnu/musl, i686 gnu/musl, aarch64, armv7, armv6 and wasm32; cross gcc for aarch64/armhf, musl-tools; `llvm-profdata` matching rustc; `/etc/koval/plugin.json`. The Rust channel manifest's signature is verified against the pinned release key `108F 6620 5EAE B0AA A8DD 5E1C 85AB 96E6 FA1B E5FE`. Built by `plugins/rust/build-rust-image.sh` | `aa990ccae83dc7783fdac67b45fc8e671a8300a333614e2813c833e30a30c18b` |
 | C/C++ root filesystem with SWARog (squashfs, zstd), 2026-12-18 | Debian 13 trixie, `mmdebstrap --mode=unshare --variant=minbase`, 216 packages (gcc 14.2, clang-19 / llvm-19-dev `1:19.1.7-3+b1`, cmake 3.31, python3 3.13), archive keys limited to the two RSA-4096 trixie automatic keys. SWARog 0.5 from commit `dc3afb0d81fb` built inside against Debian's shared libLLVM 19 (`/usr/lib/koval/swarog/`, manifest `/etc/koval/swarog.json`, plugin sha256 `370775e1...2e58`); smoke test and SWARog `ctest` without SDE (13/13) passed during the build. File `koval-c-swarog-dc3afb0d81fb-trixie.squashfs`, built by `plugins/c/build-c-image.sh`. Installed 2026-12-18 | `8f12c21eeb262076297d8e94916079d347332cbaefac15d6246a2db8bec7964a` |
@@ -252,8 +303,8 @@ The server reads the SWARog manifest out of the images with
 `unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
 build also uses.
 
-`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh` are
-in the repository. The script that built the kernel is not committed yet.
+The kernel is built by `core/sandbox/kernel/build.sh OUTDIR` with the `config` beside it, the images by
+`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`.
 
 Known gaps:
 

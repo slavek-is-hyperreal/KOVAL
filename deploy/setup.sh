@@ -28,7 +28,7 @@ STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/koval-setup
 CONFIG=${KOVAL_CONFIG:-$HOME/.config/koval/config.json}
 SESSION=${KOVAL_OIDC_SESSION:-$(dirname "$CONFIG")/oidc-session.json}
 LIBK=/usr/local/lib/koval
-FC_VERSION=v1.18.0
+FC_VERSION=v1.19.0
 FC_URL=https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-x86_64.tgz
 RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' plugins/rust/build-rust-image.sh)
 KC_IMAGE=$(sed -n 's/^ *image: *//p' deploy/keycloak/compose.yaml)

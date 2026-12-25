@@ -1,9 +1,9 @@
 #!/bin/bash
 # One-time host setup for KOVAL Firecracker build sandboxes. Run as root:
-#   sudo ./setup-host.sh <path-to-firecracker-release-v1.18.0-x86_64-dir> [service-user]
+#   sudo ./setup-host.sh <path-to-firecracker-release-v1.19.0-x86_64-dir> [service-user]
 #
 # What it does (and nothing else):
-#   1. verifies the pinned SHA-256 of firecracker and jailer v1.18.0 and
+#   1. verifies the pinned SHA-256 of firecracker and jailer v1.19.0 and
 #      installs them root-owned to /usr/local/lib/koval/firecracker/;
 #   2. creates the service user (default: system user "koval") if missing;
 #   3. creates /srv/koval/jobs (service user, 0750) and /srv/koval/jail (root, 0711);
@@ -28,15 +28,15 @@ DATA=${KOVAL_DATA_DIR:-/srv/koval}
 [[ "$SVC" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "not a name for a service user: $SVC" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-FC_SHA=b33f46cd6d88834cf6a4f8d184f08f219809c636236bffd286d233a60602a2ba
-JAILER_SHA=ddadbaa15b5c942271a83b7040ca7259c8ccf92a9e08d44cce0b86fa407ba460
+FC_SHA=2f356bb4eeb6b2a2d7985825f68d88025a15d61b3018143c641c692de9da7c7a
+JAILER_SHA=774afbfb220a3eceadaf33175076ae7cfcfb00ddef9d862091b0f56ab1eb51d6
 
-echo "== 1. verify and install firecracker + jailer v1.18.0"
-echo "$FC_SHA  $SRC/firecracker-v1.18.0-x86_64" | sha256sum -c -
-echo "$JAILER_SHA  $SRC/jailer-v1.18.0-x86_64" | sha256sum -c -
+echo "== 1. verify and install firecracker + jailer v1.19.0"
+echo "$FC_SHA  $SRC/firecracker-v1.19.0-x86_64" | sha256sum -c -
+echo "$JAILER_SHA  $SRC/jailer-v1.19.0-x86_64" | sha256sum -c -
 install -d -o root -g root -m 0755 /usr/local/lib/koval/firecracker
-install -o root -g root -m 0755 "$SRC/firecracker-v1.18.0-x86_64" /usr/local/lib/koval/firecracker/firecracker
-install -o root -g root -m 0755 "$SRC/jailer-v1.18.0-x86_64" /usr/local/lib/koval/firecracker/jailer
+install -o root -g root -m 0755 "$SRC/firecracker-v1.19.0-x86_64" /usr/local/lib/koval/firecracker/firecracker
+install -o root -g root -m 0755 "$SRC/jailer-v1.19.0-x86_64" /usr/local/lib/koval/firecracker/jailer
 
 echo "== 2. service user: $SVC"
 if ! id -u "$SVC" >/dev/null 2>&1; then

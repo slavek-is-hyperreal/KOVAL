@@ -59,7 +59,7 @@ case $1 in
     apt-get) shift 3; for p in "$@"; do case $p in
         bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
     */setup-host.sh)
-        [ -f "$2/firecracker-v1.18.0-x86_64" ] || { echo "fake: no firecracker in $2" >&2; exit 1; }
+        [ -f "$2/firecracker-v1.19.0-x86_64" ] || { echo "fake: no firecracker in $2" >&2; exit 1; }
         mkdir -p "$R/etc/koval" "$R/usr/local/lib/koval/firecracker" "$R$KOVAL_DATA_DIR/jobs" "$R$KOVAL_DATA_DIR/jail"
         : > "$R/usr/local/lib/koval/firecracker/firecracker"; chmod +x "$R/usr/local/lib/koval/firecracker/firecracker"
         printf 'SERVICE_USER=koval\nJOBS_BASE=%s/jobs\n' "$KOVAL_DATA_DIR" > "$R/etc/koval/jail.conf"
@@ -145,7 +145,7 @@ echo "profile bwrap /usr/bin/bwrap {}" > "$3/usr/share/apparmor/extra-profiles/b
 }
 # only the Firecracker release is unpacked by the wizard itself
 FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
-mkdir -p "$to/release-v1.18.0-x86_64"; : > "$to/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64"'''
+mkdir -p "$to/release-v1.19.0-x86_64"; : > "$to/release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64"'''
 FAKES["apparmor_parser"] = 'echo "apparmor_parser $*" >> "$FAKE/user.log"; rm -f "$FAKE/userns_denied"'
 USERNS = '[ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; }'
 for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
@@ -192,10 +192,10 @@ class System:
         self.put("sys/fs/cgroup/cgroup.controllers", "cpu memory pids\n")
         self.put("proc/meminfo", "MemTotal:       16000000 kB\n")
         self.images = os.path.join(self.dir, "images")
-        for f in ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-swarog-abc-trixie.squashfs", "koval-c-swarog-abc-trixie.squashfs"):
+        for f in ("vmlinux-6.18.71-koval", "koval-rust-1.101.0-swarog-abc-trixie.squashfs", "koval-c-swarog-abc-trixie.squashfs"):
             write(os.path.join(self.images, f), "x", 0o644)
-        fc = self.dir + "/release-v1.18.0-x86_64"
-        write(fc + "/firecracker-v1.18.0-x86_64", "")
+        fc = self.dir + "/release-v1.19.0-x86_64"
+        write(fc + "/firecracker-v1.19.0-x86_64", "")
         self.answers = {"data_dir": "/srv/koval", "download": "yes", "images_dir": self.images,
                         "firecracker_dir": fc}
 
@@ -690,7 +690,7 @@ check("by hand, no images: nothing names a missing file, and it is said", rc == 
       and all(k + " is empty" in out for k in IMAGE_KEYS), (v, out))
 
 s = System()
-NAMES = ("vmlinux-6.18.68-koval", "koval-rust-1.101.0-swarog-0123456789ab-trixie.squashfs",
+NAMES = ("vmlinux-6.18.71-koval", "koval-rust-1.101.0-swarog-0123456789ab-trixie.squashfs",
          "koval-c-swarog-0123456789ab-trixie.squashfs")
 LIB_IMAGES = "/usr/local/lib/koval/images/"
 for f in NAMES:
@@ -714,13 +714,13 @@ check("by hand, two Rust images: the newer one; no pattern is written", rc == 0
 
 
 s = System()
-for side in ("vmlinux-6.18.68-koval.sha256", "vmlinux-6.18.68-koval.asc", "vmlinux-6.18.68-koval.config"):
+for side in ("vmlinux-6.18.71-koval.sha256", "vmlinux-6.18.71-koval.asc", "vmlinux-6.18.71-koval.config"):
     write(os.path.join(s.images, side), "x", 0o644)
     os.utime(os.path.join(s.images, side), (time.time() + 1000,) * 2)
 rc, out = s.run("--yes")
 v = settings(s)
 check("newer checksum and signature files beside the kernel are not the kernel", rc == 0
-      and v.get("KOVAL_FC_KERNEL", "").endswith("/vmlinux-6.18.68-koval"), (v, out))
+      and v.get("KOVAL_FC_KERNEL", "").endswith("/vmlinux-6.18.71-koval"), (v, out))
 
 
 def upgrade(c_line):
