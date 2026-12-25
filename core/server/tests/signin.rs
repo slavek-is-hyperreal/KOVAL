@@ -9,7 +9,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ISSUER: &str = "http://127.0.0.1:1/realms/koval";
 const JOB: &str = "00000000-0000-0000-0000-0000000000aa";
