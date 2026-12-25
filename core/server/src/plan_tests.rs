@@ -1348,6 +1348,9 @@ fn with_file(mut files: Vec<(String, Vec<u8>)>, name: &str, content: &str) -> Ve
     files
 }
 
+/// The files of a repository: name and content.
+type Files = Vec<(String, Vec<u8>)>;
+
 #[derive(Default, Clone)]
 struct Variant {
     profile32: bool,
@@ -1499,7 +1502,7 @@ fn mask_digests(text: &str) -> String {
 fn pinned_cases(root: &Path) -> Vec<(String, String)> {
     let v = Variant::default;
     let p32 = || Variant { profile32: true, ..v() };
-    let mut cases: Vec<(String, Vec<(String, Vec<u8>)>, Variant)> = Vec::new();
+    let mut cases: Vec<(String, Files, Variant)> = Vec::new();
     let mut add = |name: &str, files: Vec<(String, Vec<u8>)>, variant: Variant| cases.push((name.to_string(), files, variant));
 
     for f in ["cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
