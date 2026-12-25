@@ -379,6 +379,64 @@ fn an_ecosystem_that_was_not_fetched_covers_nothing() {
     assert!(r.not_compared.iter().all(|n| n.why == Why::NoDataForEcosystem));
 }
 
+#[test]
+fn deny_refuses_when_the_needed_data_was_not_fetched() {
+    let d = copy("nocrates");
+    std::fs::write(d.join("koval-advisories.json"), format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{"Debian":{{"files":2}}}}}}"#)).unwrap();
+    let database = Database::load(&d).unwrap();
+    let r = check(&inv(vec![krate("fips204", "0.5.1")]), Ok(&database), Policy::Deny, 3, now(), &NoHistory);
+    assert_eq!((r.refused, r.verdict), (true, Verdict::Refused));
+    assert_eq!(r.reasons, [Reason::DatabaseMissing]);
+    let deb = Component { name: "glibc".into(), version: Some("2.41-1".into()), source: Source::Debian { release: "14".into() } };
+    let r = run(&inv(vec![deb]), Policy::Deny);
+    assert_eq!(r.reasons, [Reason::DatabaseMissing], "a release that the data do not cover");
+}
+
+/// A git dependency whose repository has commit data is still compared by
+/// name and version: an answer "not at this commit" must not hide the other.
+#[test]
+fn git_dependency_is_compared_by_name_too() {
+    let c = Component {
+        name: "fips204".into(),
+        version: Some("0.5.1".into()),
+        source: Source::Git { repository: repository("https://github.com/example/libfoo"), commit: "3".repeat(40) },
+    };
+    assert_eq!(ids(&run(&inv(vec![c.clone()]), Policy::Warn)), ["RUSTSEC-2026-0707"]);
+    let a = parse_advisory(&std::fs::read(testdata().join("db/crates.io/RUSTSEC-2026-0707.json")).unwrap()).unwrap();
+    // The same advisory, naming the repository too, fixed at this commit.
+    let mut both = a.clone();
+    both.affected.extend(parse_advisory(&std::fs::read(testdata().join("db/GIT/OSV-2099-7.json")).unwrap()).unwrap().affected);
+    let list = [c];
+    let t = touched(&both, [(1, list.as_slice())], &NoHistory);
+    assert_eq!(t.first().map(|t| t.undecided.len()), Some(1));
+}
+
+/// Workspace members are the project itself; a vendored directory is not.
+#[test]
+fn own_packages_of_a_workspace() {
+    let d = copy("own");
+    for (dir, name) in [("", "app"), ("crates/a", "a"), ("tool", "tool"), ("vendor/x", "x")] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+        let ws = if dir.is_empty() { "[workspace]\nmembers = [\"crates/*\", \"tool\", \"../..\", \"link\"]\n" } else { "" };
+        std::fs::write(d.join(dir).join("Cargo.toml"), format!("[package]\nname = \"{name}\"\n{ws}")).unwrap();
+    }
+    std::os::unix::fs::symlink("/", d.join("link")).unwrap();
+    assert_eq!(own_packages(&d), ["a", "app", "tool"]);
+}
+
+#[test]
+fn a_cut_or_empty_guest_list_and_no_data_are_said() {
+    for list in [String::new(), "a\t1\ta\t1\n".repeat(20_001)] {
+        let mut i = Inventory::default();
+        i.add_guest_packages(&list, "13");
+        assert_eq!(i.failed.len(), 1);
+    }
+    let e = DbError::Missing(String::new());
+    let r = check(&inv(vec![krate("itoa", "1.0.11")]), Err(&e), Policy::Warn, 3, now(), &NoHistory);
+    let text = r.log_lines().join("\n");
+    assert!(text.contains("not checked") && !text.contains("0 components"), "{text}");
+}
+
 // ---- damaged data -----------------------------------------------------------
 
 fn copy(tag: &str) -> PathBuf {

@@ -235,7 +235,11 @@ impl Report {
             (DbState::Missing, _) => "no advisory data".to_string(),
             _ => "advisory data damaged".to_string(),
         };
-        let mut out = vec![format!("Guard: {data}; {} components compared, {} not identified", self.compared, self.not_compared.len())];
+        let counts = match self.database.state {
+            DbState::Ok => format!("{} components compared, {} not identified", self.compared, self.not_compared.len()),
+            _ => "not checked".to_string(),
+        };
+        let mut out = vec![format!("Guard: {data}; {counts}")];
         for f in &self.findings {
             let c = &f.component;
             let fixed = if f.fixed.is_empty() { "no fixed version".to_string() } else { format!("fixed in {}", f.fixed.join(", ")) };
@@ -552,11 +556,12 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
     };
     let done = match &c.source {
         Source::CratesIo | Source::Debian { .. } => versions(Basis::Exact, &mut take),
-        Source::Git { .. } => commits(&mut take).map_err(|_| {
-            // The crate's name and version still say something.
+        // Both: what the data says of the commit must not hide what it says of
+        // a crate with this name and version, and the other way round.
+        Source::Git { .. } => {
             let _ = versions(Basis::SameNameAndVersion, &mut take);
-            Some(Why::GitSource)
-        }),
+            commits(&mut take).map_err(|_| Some(Why::GitSource))
+        }
         Source::Submodule { .. } => commits(&mut take),
         // Without data, the project's own commit is not an unknown part.
         Source::Project { .. } => commits(&mut take).map_err(|_| None),
@@ -643,6 +648,12 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
             DbState::Ok if r.database.stale => r.reasons.push(Reason::DatabaseStale),
             DbState::Ok => {}
         }
+        // Data that lack a whole ecosystem or release are missing for a program
+        // that needs them.
+        let uncovered = |n: &NotCompared| matches!(n.why, Why::NoDataForEcosystem | Why::ReleaseNotInData) && matches!(n.component.source, Source::CratesIo | Source::Debian { .. });
+        if r.not_compared.iter().any(uncovered) {
+            r.reasons.push(Reason::DatabaseMissing);
+        }
         if !r.failed.is_empty() {
             r.reasons.push(Reason::ComponentListUnreadable);
         }
@@ -696,10 +707,11 @@ pub fn touched<'a, K>(advisory: &Advisory, lists: impl IntoIterator<Item = (K, &
                 _ => None,
             };
             let by_commit = commit_of(c).and_then(|(repo, commit)| match_commit(advisory, repo, commit, history)).map(|m| m.affected);
-            match by_commit.or(named) {
-                Some(Some(true)) => t.affected.push(c.clone()),
-                Some(None) => t.undecided.push(c.clone()),
-                _ => {}
+            // A "no" of one does not take back a "perhaps" of the other.
+            match any([by_commit, named].into_iter().flatten()) {
+                Some(true) => t.affected.push(c.clone()),
+                None => t.undecided.push(c.clone()),
+                Some(false) => {}
             }
         }
         if !t.affected.is_empty() || !t.undecided.is_empty() {

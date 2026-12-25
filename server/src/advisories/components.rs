@@ -6,10 +6,12 @@
 
 use super::database::clean;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 pub const MAX_LOCK_BYTES: usize = 16 << 20;
 const MAX_PACKAGES: usize = 20_000;
 const MAX_NAME_CHARS: usize = 256;
+const MAX_MEMBERS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
@@ -148,7 +150,50 @@ pub fn guest_packages(text: &str, release: &str) -> Vec<Component> {
     out
 }
 
+/// The names of the project's own crates, for [`cargo_lock`]: the root package
+/// and the workspace members that the root manifest names (a path, or `dir/*`).
+/// Read from the checkout without running cargo. A crate that cannot be read
+/// this way counts as a directory of unknown origin.
+pub fn own_packages(root: &Path) -> Vec<String> {
+    let Ok(root) = root.canonicalize() else { return Vec::new() };
+    // The manifest of a directory inside the checkout, links included.
+    let manifest = |dir: PathBuf| -> Option<toml::Value> {
+        let dir = dir.canonicalize().ok().filter(|d| d.starts_with(&root))?;
+        toml::from_str(&crate::worker::read_project_file(&dir.join("Cargo.toml")).ok()??).ok()
+    };
+    let name = |m: &toml::Value| m.get("package")?.get("name")?.as_str().map(str::to_string);
+    let Some(top) = manifest(root.clone()) else { return Vec::new() };
+    let mut out: Vec<String> = name(&top).into_iter().collect();
+    let members = top.get("workspace").and_then(|w| w.get("members")).and_then(|m| m.as_array());
+    let mut dirs = Vec::new();
+    for m in members.into_iter().flatten().filter_map(|m| m.as_str()).take(MAX_MEMBERS) {
+        let (path, all) = m.strip_suffix("/*").map_or((m, false), |p| (p, true));
+        if crate::submodules::validate_path(path).is_err() {
+            continue;
+        }
+        if all {
+            let found = std::fs::read_dir(root.join(path)).into_iter().flatten().flatten();
+            dirs.extend(found.map(|e| e.path()).take(MAX_MEMBERS));
+        } else {
+            dirs.push(root.join(path));
+        }
+    }
+    out.extend(dirs.into_iter().take(MAX_MEMBERS).filter_map(|d| name(&manifest(d)?)));
+    out.sort();
+    out.dedup();
+    out
+}
+
 impl Inventory {
+    pub fn add_guest_packages(&mut self, text: &str, release: &str) {
+        let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
+        if lines == 0 || lines > MAX_PACKAGES {
+            let why = if lines == 0 { "the package list is empty" } else { "the package list is too long, its end was not read" };
+            self.failed.push(Failure { list: "guest_packages".to_string(), why: why.to_string() });
+        }
+        self.components.extend(guest_packages(text, release));
+    }
+
     /// Takes the result of reading `Cargo.lock` (`Ok(None)`: there is none).
     pub fn add_cargo_lock(&mut self, read: Result<Option<String>, String>, own: &[String]) {
         let parsed = read.and_then(|t| t.ok_or_else(|| "there is no Cargo.lock".to_string())).and_then(|t| cargo_lock(&t, own));
