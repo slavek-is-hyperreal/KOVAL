@@ -1,18 +1,26 @@
 """Small jobs of deploy/setup.sh that need no root. Python standard library only.
 
-  helper.py kc-state               -> "admins=N second_factor=yes|no"
+  helper.py kc-state               -> "admins=N second_factor=yes|no enrolled=N" (enrolled: administrators
+                                      who have set up their second factor)
   helper.py kc-backup <file>       settings of the realm (not the users), mode 600
   helper.py kc-theme               KOVAL's look for the login page, when theme.py is there
+  helper.py provider-check <issuer>
+                                   can KOVAL use this identity provider? discovery, keys, device flow
+  helper.py token-admin <session file> <issuer> <audience> <cli client>
+                                   is the login koval has stored one the server takes as an administrator?
   helper.py config-set <file> <key>  value read from standard input into koval's config.json
 
 The kc- commands read KOVAL_DATA_DIR and KC_URL, as first-account.sh does; how they reach Keycloak is
 first-account.py's own code.
 """
+import base64
 import importlib.util
 import json
 import os
 import sys
+import time
 import urllib.parse
+import urllib.request
 
 KEYCLOAK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "keycloak")
 
@@ -41,7 +49,9 @@ def state():
     if flow:
         rows = kc.admin("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(fa.FLOW))
         flow = any(e["displayName"] == fa.ADMIN_STEP and e["requirement"] == "CONDITIONAL" for e in rows)
-    print("admins=%d second_factor=%s" % (len(admins), "yes" if flow else "no"))
+    enrolled = sum(any(c["type"] == "otp" or c["type"].startswith("webauthn")
+                       for c in kc.admin("GET", "/users/%s/credentials" % a["id"])) for a in admins)
+    print("admins=%d second_factor=%s enrolled=%d" % (len(admins), "yes" if flow else "no", enrolled))
 
 
 def backup(path):
@@ -58,6 +68,41 @@ def theme():
         return
     _, kc = keycloak()
     load("koval_theme", "theme.py").use_koval_theme(kc)
+
+
+def provider_check(issuer):
+    """What KOVAL's server needs of a provider, asked of the provider itself."""
+    def get(url):
+        if not (url.startswith("https://") or urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")):
+            sys.exit("koval: %s is not https" % url)
+        with urllib.request.urlopen(url, timeout=20) as r:
+            return json.load(r)
+
+    doc = get(issuer + "/.well-known/openid-configuration")
+    if doc.get("issuer") != issuer:
+        sys.exit("koval: the provider calls itself %r, not %r: give the issuer exactly as it does" % (doc.get("issuer"), issuer))
+    if not doc.get("device_authorization_endpoint"):
+        sys.exit("koval: the provider has no device authorization endpoint, which koval login needs")
+    keys = get(doc["jwks_uri"]).get("keys", [])
+    if not any(k.get("kty") == "EC" and k.get("crv") == "P-384" and k.get("use", "sig") == "sig" for k in keys):
+        sys.exit("koval: the provider publishes no P-384 signing key: KOVAL takes only ES384 tokens")
+    print("ok")
+
+
+def token_admin(session, issuer, audience, cli_client):
+    """Reads the claims of the stored access token. It came straight from the provider to this person, so its
+    signature is not checked here; the server checks it."""
+    with open(session, encoding="utf-8") as f:
+        token = json.load(f)["access_token"]
+    head, body = (json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))) for p in token.split(".")[:2])
+    aud = body.get("aud")
+    roles = body.get("resource_access", {}).get("koval-api", {}).get("roles", [])
+    ok = (head.get("alg") == "ES384" and body.get("iss") == issuer and body.get("azp") == cli_client
+          and audience in (aud if isinstance(aud, list) else [aud]) and "koval-admin" in roles
+          and body.get("exp", 0) > time.time() - 3600)
+    if not ok:
+        sys.exit("koval: this login is not an administrator's as the server reads it")
+    print("ok")
 
 
 def config_set(path, key):
@@ -80,6 +125,7 @@ def config_set(path, key):
 if __name__ == "__main__":
     command, rest = sys.argv[1], sys.argv[2:]
     try:
-        {"kc-state": state, "kc-backup": backup, "kc-theme": theme, "config-set": config_set}[command](*rest)
+        {"kc-state": state, "kc-backup": backup, "kc-theme": theme, "config-set": config_set,
+         "provider-check": provider_check, "token-admin": token_admin}[command](*rest)
     except Exception as e:  # one line for the wizard, which says what to do about it
         sys.exit("koval: %s: %s" % (command, e))

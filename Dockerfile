@@ -58,6 +58,7 @@ ENV KOVAL_ARTIFACTS_DIR=/koval/artifacts
 ENV KOVAL_QUEUE_CAPACITY=10
 ENV KOVAL_RATE_LIMIT=20
 ENV KOVAL_PORT=8731
+# Not set here: run with -e KOVAL_OIDC_ISSUER=https://... (the server does not start without it).
 
 # Expose Koval Server's listening port
 EXPOSE 8731

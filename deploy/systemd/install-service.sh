@@ -16,6 +16,19 @@ R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: sudo $0 <koval-server binary>" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 id -u koval >/dev/null || { echo "user koval missing: run setup-host.sh first" >&2; exit 1; }
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
+say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+# This server program does not start with API tokens or without an identity provider. Settings it would refuse
+# stop the installation here, before the running program is replaced.
+if [ -f "$R/etc/koval/server.env" ]; then
+    setting() { sed -n "s/^$1=//p" "$R/etc/koval/server.env" | tail -n 1 | tr -d "\"' \t\r"; }
+    mode=$(setting KOVAL_AUTH_MODE)
+    if { [ -n "$mode" ] && [ "${mode,,}" != oidc ]; } || [ -z "$(setting KOVAL_OIDC_ISSUER)" ]; then
+        say "koval: nothing was changed. /etc/koval/server.env still lets API tokens in, which this server no longer does: run deploy/setup.sh first (it moves the installation to accounts of an identity provider), then this again." \
+            "koval: nic nie zmieniłem. /etc/koval/server.env wpuszcza jeszcze tokeny API, a ten serwer już tego nie robi: najpierw uruchom deploy/setup.sh (przeniesie instalację na konta u dostawcy tożsamości), potem to jeszcze raz." >&2
+        exit 1
+    fi
+fi
 
 install -d -o root -g root -m 0755 "$R/usr/local/lib/koval"
 install -o root -g root -m 0755 "$1" "$R/usr/local/lib/koval/koval-server"
@@ -73,8 +86,6 @@ systemctl enable koval.service
 systemctl restart koval.service
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
-case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
-say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 TODO=0
 for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines included
     value=$(sed -n "s/^$key=//p" "$R/etc/koval/server.env" | tail -n 1 |
@@ -93,5 +104,4 @@ for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines 
 done
 [ "$TODO" = 0 ] || say "To change: edit /etc/koval/server.env, then: sudo systemctl restart koval.service" \
     "Aby to zmienić: popraw /etc/koval/server.env, potem: sudo systemctl restart koval.service"
-echo "Admin token file (read once, then delete): $D/db/admin_token"
 echo "Accounts and your koval: deploy/setup.sh --account"
