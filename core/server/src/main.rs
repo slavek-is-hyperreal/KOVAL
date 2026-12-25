@@ -120,10 +120,10 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-#[tokio::main]
-async fn main() {
-    // Local administration (no HTTP): `server admin break-glass ...`
+fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Before the runtime: under the child's memory limit its threads may not
+    // start, and the child would hang instead of ending.
     // Child of the ISA scan (no configuration, no database, no network).
     if args.get(1).map(|s| s.as_str()) == Some(isaguard::SUBCOMMAND) {
         std::process::exit(isaguard::child_main(&args[2..]));
@@ -132,6 +132,12 @@ async fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
         std::process::exit(isaguard::judge_main(&args[2..]));
     }
+    serve(args)
+}
+
+#[tokio::main]
+async fn serve(args: Vec<String>) {
+    // Local administration (no HTTP): `server admin break-glass ...`
     if args.get(1).map(|s| s.as_str()) == Some("admin") {
         std::process::exit(admin::run(&args[2..]));
     }
