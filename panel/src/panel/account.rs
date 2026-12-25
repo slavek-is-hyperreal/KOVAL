@@ -11,12 +11,20 @@ use std::sync::Arc;
 const NOT_ADMIN: &str = "Only an administrator can manage accounts.";
 const NONE: [&str; 0] = [];
 
+mod pairing;
+
+/// A table row of plain cells.
+fn plain_row(id: i64, cells: &[String]) -> serde_json::Value {
+    serde_json::json!({ "id": id.to_string(), "cells": cells })
+}
+
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Screen {
     #[default]
     Builds,
     Webhooks,
     Tokens,
+    Install,
 }
 
 /// What the panel remembers of these screens for one session.
@@ -26,6 +34,7 @@ pub(super) struct State {
     admin: bool,
     hooks: Vec<WebhookRecord>,
     tokens: Vec<TokenRecord>,
+    grants: Vec<koval_core::InstallGrant>,
     /// The row that is open, and whether its removal was asked for.
     picked: Option<i64>,
     sure: bool,
@@ -50,15 +59,19 @@ impl State {
 
 /// These screens of a session without a login.
 pub(super) fn empty() -> Patch {
-    patch! {
+    let mut p = pairing::empty();
+    p.extend(patch! {
         "is_admin" => false, "webhooks" => NONE, "wh_view" => "", "wh_note" => "",
         "tokens" => NONE, "tk_view" => "", "tk_note" => "",
-    }
+    });
+    p
 }
 
 pub(super) fn is_action(a: &str) -> bool {
     matches!(a, "webhooks" | "wh_new" | "wh_add" | "wh_back" | "wh_delete" | "wh_delete_yes"
-        | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore")
+        | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore"
+        | "install" | "ic_here" | "ic_make" | "ic_back" | "ic_withdraw" | "ic_withdraw_yes")
+        || a.starts_with("ic_pick:")
         || a.starts_with("wh_pick:")
         || a.starts_with("tk_pick:")
 }
@@ -66,7 +79,7 @@ pub(super) fn is_action(a: &str) -> bool {
 /// Actions that change something in KOVAL: one at a time, so that a second press neither repeats one nor
 /// hides the answer to the first.
 pub(super) fn changes(a: &str) -> bool {
-    matches!(a, "wh_add" | "wh_delete_yes" | "tk_revoke_yes" | "tk_restore")
+    matches!(a, "wh_add" | "wh_delete_yes" | "tk_revoke_yes" | "tk_restore" | "ic_here" | "ic_make" | "ic_withdraw_yes")
 }
 
 /// Marks a change in progress until dropped, also when the request is given up.
@@ -117,6 +130,7 @@ impl Panel {
         match action {
             "webhooks" => Ok(self.open_webhooks(s, "").await),
             "tokens" => Ok(self.open_tokens(s, "").await),
+            a if a == "install" || a.starts_with("ic_") => self.pairing(s, a, typed("ic_project"), typed("ic_ref")).await,
             a if a.starts_with("wh_") && screen != Screen::Webhooks => Ok(Patch::new()),
             a if a.starts_with("tk_") && screen != Screen::Tokens => Ok(Patch::new()),
             a if a.starts_with("tk_") && !admin => Ok(Self::denied(s)),
