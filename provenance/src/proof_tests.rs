@@ -1,0 +1,352 @@
+use super::*;
+
+const SERVER: &str = "https://koval.example";
+const NOW: i64 = 1_766_620_800;
+
+fn key(n: u8) -> FactorKey {
+    FactorKey::from_seed(&[n; SEED_LEN])
+}
+
+fn request() -> Request<'static> {
+    Request { method: "POST", path: "/admin/x?a=1&b=2", body: sha384(b"{}"), token: sha384(b"token"), server: SERVER }
+}
+
+/// A memory of a server that has run for long.
+struct Old(Memory);
+impl OneTime for Old {
+    fn take(&self, key: &KeyId, nonce: &[u8; 24], time: i64, now: i64) -> Result<(), Refusal> {
+        self.0.take_at(Duration::from_secs(9999), key, nonce, time, now)
+    }
+}
+fn memory() -> Old {
+    Old(Memory::new(NOW - 9999))
+}
+
+fn check(k: &FactorKey, text: &str, r: &Request, now: i64) -> Result<Proven, Refusal> {
+    RequestProof::read(text)?.verify(k.public_key(), r, now, &memory())
+}
+
+#[test]
+fn a_request_proof_holds_once_for_its_request() {
+    let (k, used) = (key(1), memory());
+    for level in [Level::Full, Level::ReadOnly] {
+        let text = k.sign_request(&request(), level, NOW).unwrap();
+        assert!((6200..=6350).contains(&text.len()), "{}", text.len());
+        assert!(text.bytes().all(|b| b.is_ascii_graphic()));
+        let p = RequestProof::read(&text).unwrap();
+        assert_eq!(p.key_id(), k.id());
+        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Ok(Proven { key: k.id(), level }));
+        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Err(Refusal::Used));
+    }
+    // The same request again needs a new proof, and gets one.
+    let (a, b) = (k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_request(&request(), Level::Full, NOW).unwrap());
+    assert_ne!(a, b);
+}
+
+#[test]
+fn a_proof_for_another_request_is_refused() {
+    let k = key(1);
+    let text = k.into_request_signer().sign(&request(), Level::Full, NOW).unwrap();
+    let k = key(1);
+    assert!(check(&k, &text, &request(), NOW).is_ok());
+    let r = request();
+    for other in [
+        Request { method: "PUT", ..r },
+        Request { path: "/admin/x?a=1&b=3", ..r },
+        Request { path: "/admin/x", ..r },
+        Request { path: "/admin/x?b=2&a=1", ..r },
+        Request { path: "/admin/x?a=1&b=2&", ..r },
+        Request { path: "/admin/%78?a=1&b=2", ..r },
+        Request { body: sha384(b""), ..r },
+        Request { token: sha384(b"other"), ..r },
+        Request { body: r.token, token: r.body, ..r },
+        Request { server: "https://koval.example/", ..r },
+        Request { server: "https://other.example", ..r },
+    ] {
+        assert_eq!(check(&k, &text, &other, NOW), Err(Refusal::Signature), "{other:?}");
+    }
+    assert_eq!(check(&key(2), &text, &request(), NOW), Err(Refusal::OtherKey));
+}
+
+/// Fields cannot flow into each other: a border that moves changes the bytes.
+#[test]
+fn moved_borders_give_other_bytes() {
+    let k = key(1).id();
+    let m = |method, path| Request { method, path, ..request() }.message(&k, Level::Full, NOW, &[0; NONCE_LEN]);
+    assert_ne!(m("GET", "/ab"), m("GETT", "/ab"));
+    assert_ne!(fields(&[b"ab", b"c"]), fields(&[b"a", b"bc"]));
+    assert_ne!(fields(&[b"ab", b""]), fields(&[b"", b"ab"]));
+    assert_eq!(fields(&[b"ab", b""]), b"\0\0\0\x02ab\0\0\0\0");
+}
+
+#[test]
+fn nothing_is_signed_or_accepted_for_a_request_that_is_no_request() {
+    let (k, r) = (key(1), request());
+    let good = k.sign_request(&r, Level::Full, NOW).unwrap();
+    let long = "x".repeat(MAX_SERVER + 1);
+    for bad in [
+        Request { method: "", ..r },
+        Request { method: "post", ..r },
+        Request { method: "GET /", ..r },
+        Request { path: "", ..r },
+        Request { path: "admin", ..r },
+        Request { path: "/a b", ..r },
+        Request { path: "/a#b", ..r },
+        Request { path: "/a\r\nb", ..r },
+        Request { path: "/ł", ..r },
+        Request { server: "", ..r },
+        Request { server: "https://koval.example ", ..r },
+        Request { server: &long, ..r },
+    ] {
+        assert!(k.sign_request(&bad, Level::Full, NOW).is_err(), "{bad:?}");
+        assert_eq!(check(&k, &good, &bad, NOW), Err(Refusal::Malformed), "{bad:?}");
+    }
+    assert!(k.sign_request(&r, Level::Full, -1).is_err());
+    assert!(k.sign_act(&[0; 48], "", NOW).is_err());
+}
+
+/// Every single changed character is refused, by the reader or by the check.
+#[test]
+fn every_changed_character_is_refused() {
+    let k = key(1);
+    let act = sha384(b"record");
+    let texts = [k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_act(&act, SERVER, NOW).unwrap()];
+    let holds = |t: &str| check(&k, t, &request(), NOW).is_ok() || ActProof::read(t).and_then(|p| p.verify(k.public_key(), &act, SERVER, NOW)).is_ok();
+    for text in texts {
+        assert!(holds(&text));
+        for i in 0..text.len() {
+            let mut b = text.clone().into_bytes();
+            // Another character that is allowed at most places.
+            b[i] = match b[i] {
+                b'A' => b'B',
+                b'.' => b'A',
+                b'0'..=b'8' => b[i] + 1,
+                _ => b'A',
+            };
+            assert!(!holds(std::str::from_utf8(&b).unwrap()), "character {i}");
+        }
+        // Cut anywhere, or with something behind it.
+        for i in 0..text.len() {
+            assert!(!holds(&text[..i]), "cut at {i}");
+        }
+        for tail in ["=", ".", "A", " ", "\n", ".A"] {
+            assert!(!holds(&format!("{text}{tail}")), "{tail:?}");
+            assert!(!holds(&format!("{tail}{text}")), "{tail:?}");
+        }
+    }
+}
+
+#[test]
+fn there_is_one_spelling() {
+    let k = key(1);
+    let text = k.sign_request(&request(), Level::Full, NOW).unwrap();
+    assert_eq!(RequestProof::read(&text).unwrap().text(), text);
+    let f: Vec<&str> = text.split('.').collect();
+    let with = |i: usize, v: &str| {
+        let mut f = f.clone();
+        f[i] = v;
+        f.join(".")
+    };
+    let bad = |t: String| assert_eq!(RequestProof::read(&t).err(), Some(Refusal::Malformed), "{t}");
+    for t in ["+1766620800", "01766620800", "-1", "-0", "", " 1766620800", "1766620800 ", "1e9", "9223372036854775807", "99999999999999999999", "1000000000000", "١"] {
+        bad(with(3, t));
+    }
+    for l in ["Full", "FULL", "", "readonly", "act"] {
+        bad(with(2, l));
+    }
+    // 4627 bytes leave four unused bits in the last digit; they must be zero.
+    let last = f[5].chars().last().unwrap();
+    assert!("AQgw".contains(last), "{last}");
+    let next = char::from(last as u8 + 1);
+    bad(with(5, &format!("{}{next}", &f[5][..f[5].len() - 1])));
+    bad(with(5, &format!("{}==", f[5])));
+    bad(with(1, &format!("+{}", &f[1][1..])));
+    bad(with(0, "koval2-request"));
+    bad(with(0, "Koval1-request"));
+}
+
+#[test]
+fn hostile_sizes_are_refused_unread() {
+    for n in [0, 1, 6169, 6171, MAX_TEXT, MAX_TEXT + 1, 1 << 24] {
+        for t in ["A".repeat(n), ".".repeat(n), format!("koval1-request.{}", ".".repeat(n)), format!("koval1-act.{}", "A".repeat(n))] {
+            assert_eq!(RequestProof::read(&t).err(), Some(Refusal::Malformed));
+            assert_eq!(ActProof::read(&t).err(), Some(Refusal::Malformed));
+        }
+    }
+}
+
+/// The contexts: a signature of one kind, put into the text of the other kind
+/// over the very bytes of the other kind, does not hold.
+#[test]
+fn the_kinds_never_mix() {
+    let k = key(1);
+    let record = sha384(b"record");
+    let request_text = k.sign_request(&request(), Level::Full, NOW).unwrap();
+    let act_text = k.sign_act(&record, SERVER, NOW).unwrap();
+    assert_eq!(ActProof::read(&request_text).err(), Some(Refusal::Malformed));
+    assert_eq!(RequestProof::read(&act_text).err(), Some(Refusal::Malformed));
+
+    let bytes = act_message(&k.id(), &record, NOW, SERVER);
+    let verify = |context: &[u8]| {
+        let sig = k.signer.raw(&bytes, context).unwrap();
+        ActProof { key: k.id(), time: NOW, sig }.verify(k.public_key(), &record, SERVER, NOW)
+    };
+    assert!(verify(ACT_CONTEXT).is_ok());
+    for other in [REQUEST_CONTEXT, crate::keys::CONTEXT, b""] {
+        assert_eq!(verify(other), Err(Refusal::Signature));
+    }
+    let nonce = [7; NONCE_LEN];
+    let bytes = request().message(&k.id(), Level::Full, NOW, &nonce);
+    let verify = |context: &[u8]| {
+        let sig = k.signer.raw(&bytes, context).unwrap();
+        RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), &request(), NOW, &memory())
+    };
+    assert!(verify(REQUEST_CONTEXT).is_ok());
+    for other in [ACT_CONTEXT, crate::keys::CONTEXT, b""] {
+        assert_eq!(verify(other), Err(Refusal::Signature));
+    }
+    // And no proof is a signature of a build statement.
+    let sig = k.signer.raw(b"statement", ACT_CONTEXT).unwrap();
+    assert!(!crate::keys::verify(Algorithm::MlDsa87, k.public_key(), b"statement", &sig[..]));
+}
+
+#[test]
+fn an_act_proof_is_for_one_record_and_server() {
+    let k = key(1);
+    let record = sha384(b"record");
+    let p = ActProof::read(&k.sign_act(&record, SERVER, NOW).unwrap()).unwrap();
+    assert_eq!(p.key_id(), k.id());
+    assert_eq!(p.verify(k.public_key(), &record, SERVER, NOW), Ok(k.id()));
+    assert_eq!(p.verify(k.public_key(), &sha384(b"other"), SERVER, NOW), Err(Refusal::Signature));
+    assert_eq!(p.verify(k.public_key(), &record, "https://other.example", NOW), Err(Refusal::Signature));
+    assert_eq!(p.verify(key(2).public_key(), &record, SERVER, NOW), Err(Refusal::OtherKey));
+    // Too late to be accepted, still evidence.
+    let late = NOW + 1_000_000;
+    assert_eq!(p.verify(k.public_key(), &record, SERVER, late), Err(Refusal::Clock { ahead: -1_000_000 }));
+    assert_eq!(p.signed_at(k.public_key(), &record, SERVER), Ok(NOW));
+    assert_eq!(p.signed_at(k.public_key(), &sha384(b"other"), SERVER), Err(Refusal::Signature));
+}
+
+#[test]
+fn the_clock_at_its_edges() {
+    let k = key(1);
+    let record = sha384(b"r");
+    let r = k.sign_request(&request(), Level::Full, NOW).unwrap();
+    let a = ActProof::read(&k.sign_act(&record, SERVER, NOW).unwrap()).unwrap();
+    for (server_clock, fine) in [(NOW, true), (NOW + 60, true), (NOW + 61, false), (NOW - 10, true), (NOW - 11, false), (0, false), (i64::MAX, false), (i64::MIN, false)] {
+        assert_eq!(check(&k, &r, &request(), server_clock).is_ok(), fine, "{server_clock}");
+        assert_eq!(a.verify(k.public_key(), &record, SERVER, server_clock).is_ok(), fine, "{server_clock}");
+    }
+    assert_eq!(check(&k, &r, &request(), NOW + 61), Err(Refusal::Clock { ahead: -61 }));
+}
+
+const LONG: Duration = Duration::from_secs(9999);
+
+#[test]
+fn a_value_is_remembered_as_long_as_its_proof_is_fresh() {
+    let id = KeyId([1; 48]);
+    let m = memory().0;
+    // Dated ahead: it stays fresh for 70 seconds after it arrived.
+    let time = NOW + MAX_AHEAD_S;
+    let take = |time, now| m.take_at(LONG, &id, &[1; NONCE_LEN], time, now);
+    assert_eq!(take(time, NOW), Ok(()));
+    for now in [NOW, NOW + 60, NOW + 70, NOW + 71, NOW + 5000] {
+        assert_eq!(take(time, now), Err(Refusal::Used), "{now}");
+    }
+    assert!(m.inner.lock().unwrap().values.is_empty() && m.inner.lock().unwrap().of_key.is_empty());
+    // The clock is set back: what was forgotten is still refused.
+    assert_eq!(take(time, NOW), Err(Refusal::Used));
+    assert_eq!(m.take_at(LONG, &id, &[2; NONCE_LEN], time - 5, NOW), Err(Refusal::Used));
+    assert_eq!(take(time + 1, NOW + 1), Ok(()));
+}
+
+/// The server's clock jumps a year ahead and is put right: nobody is locked out.
+#[test]
+fn a_clock_that_was_ahead_locks_nobody_out() {
+    let id = KeyId([1; 48]);
+    let m = memory().0;
+    m.take_at(LONG, &id, &[1; NONCE_LEN], NOW, NOW).unwrap();
+    m.take_at(LONG, &id, &[2; NONCE_LEN], NOW + 31_536_000, NOW + 31_536_000).unwrap();
+    // That proof came from a computer with the same wrong clock; it is still remembered, not forgotten.
+    assert_eq!(m.take_at(LONG, &id, &[3; NONCE_LEN], NOW + 1, NOW + 1), Ok(()));
+    let started_wrong = Memory::new(NOW + 31_536_000);
+    assert_eq!(started_wrong.take_at(LONG, &id, &[1; NONCE_LEN], NOW, NOW), Ok(()));
+}
+
+#[test]
+fn a_restart_opens_no_gap() {
+    let id = KeyId([1; 48]);
+    let m = Memory::new(NOW);
+    let s = Duration::from_secs;
+    // Anything the process before could have accepted.
+    assert_eq!(m.take_at(s(0), &id, &[1; NONCE_LEN], NOW + MAX_AHEAD_S, NOW), Err(Refusal::JustStarted { wait: 11 }));
+    assert_eq!(m.take_at(s(70), &id, &[1; NONCE_LEN], NOW + MAX_AHEAD_S, NOW + 70), Err(Refusal::JustStarted { wait: 1 }));
+    // A computer whose clock is right waits eleven seconds.
+    assert_eq!(m.take_at(s(11), &id, &[1; NONCE_LEN], NOW + 11, NOW + 11), Ok(()));
+    // The real clock of the process is used.
+    assert!(matches!(m.take(&id, &[2; NONCE_LEN], NOW, NOW), Err(Refusal::JustStarted { .. })));
+}
+
+#[test]
+fn a_full_memory_refuses_and_forgets_nothing() {
+    let (a, b) = (KeyId([1; 48]), KeyId([2; 48]));
+    let m = Memory::with_room(NOW - 9999, 5, 3);
+    let n = |i: u8| [i; NONCE_LEN];
+    for i in 0..3 {
+        m.take_at(LONG, &a, &n(i), NOW, NOW).unwrap();
+    }
+    assert_eq!(m.take_at(LONG, &a, &n(9), NOW, NOW), Err(Refusal::Busy));
+    m.take_at(LONG, &b, &n(0), NOW, NOW).unwrap();
+    m.take_at(LONG, &b, &n(1), NOW, NOW).unwrap();
+    assert_eq!(m.take_at(LONG, &b, &n(2), NOW, NOW), Err(Refusal::Busy));
+    assert_eq!(m.take_at(LONG, &a, &n(0), NOW, NOW), Err(Refusal::Used));
+    assert_eq!(m.take_at(LONG, &a, &n(9), NOW + 61, NOW + 61), Ok(()));
+}
+
+#[test]
+fn of_many_at_once_one_gets_through() {
+    let k = key(1);
+    let p = RequestProof::read(&k.sign_request(&request(), Level::Full, NOW).unwrap()).unwrap();
+    let used = memory();
+    let start = std::sync::Barrier::new(8);
+    let accepted: usize = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    start.wait();
+                    usize::from(p.verify(k.public_key(), &request(), NOW, &used).is_ok())
+                })
+            })
+            .collect();
+        all.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert_eq!(accepted, 1);
+}
+
+/// A refused proof uses nothing up: a changed copy cannot spoil the real one.
+#[test]
+fn only_a_right_proof_uses_its_value() {
+    let (k, used) = (key(1), memory());
+    let p = RequestProof::read(&k.sign_request(&request(), Level::Full, NOW).unwrap()).unwrap();
+    assert!(p.verify(k.public_key(), &Request { method: "GET", ..request() }, NOW, &used).is_err());
+    assert!(p.verify(k.public_key(), &request(), NOW + 100, &used).is_err());
+    assert!(p.verify(k.public_key(), &request(), NOW, &used).is_ok());
+}
+
+/// Proofs made by OpenSSL, bytes put together by a separate program.
+#[test]
+fn proofs_of_another_implementation_hold() {
+    let v: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/proof.json")).unwrap();
+    let s = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+    let k = FactorKey::from_seed(&crate::unhex(&s(&v["seed"])).unwrap().try_into().unwrap());
+    assert_eq!(crate::b64().encode(k.public_key()), s(&v["public_key"]));
+    assert_eq!(k.id().to_string(), crate::keys::key_id(Algorithm::MlDsa87, k.public_key()));
+    let r = &v["request"];
+    let (method, path, server) = (s(&r["method"]), s(&r["path"]), s(&r["server"]));
+    let request = Request { method: &method, path: &path, body: sha384(s(&r["body"]).as_bytes()), token: sha384(s(&r["token"]).as_bytes()), server: &server };
+    let now = r["time"].as_i64().unwrap();
+    assert_eq!(check(&k, &s(&r["proof"]), &request, now), Ok(Proven { key: k.id(), level: Level::ReadOnly }));
+    let a = &v["act"];
+    let p = ActProof::read(&s(&a["proof"])).unwrap();
+    assert_eq!(p.verify(k.public_key(), &sha384(s(&a["record"]).as_bytes()), &server, now), Ok(k.id()));
+}
