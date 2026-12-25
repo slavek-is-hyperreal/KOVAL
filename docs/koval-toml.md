@@ -416,7 +416,8 @@ that this was a 32-bit build), `-m64`, a compiler named by a full path outside
 the toolchain (every returned ELF file must be 32-bit), and instructions the
 CPU lacks that cannot be proven guarded: the CPUID proofs exist for x86-64
 code only. With `[swarog] enable = "auto"` (the default) SWARog lowers
-intrinsics, also those chosen at run time; hand-written AVX assembly needs the
+intrinsics, also those chosen at run time, and general-purpose instructions in
+assembly files (`plugins/swarog/docs/assembly.md`); hand-written AVX assembly needs the
 project's own switch to leave it out.
 
 **`__builtin_cpu_supports`.** GCC's CPU test (and `__builtin_cpu_init`) links

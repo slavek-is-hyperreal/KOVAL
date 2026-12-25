@@ -360,7 +360,7 @@ mod tests {
     fn swarog_applied_is_unknown_only_for_an_auto_rebuild_that_can_happen() {
         let plugin = PluginIdentity {
             swarog_version: "t".into(), commit: "t".into(), llvm_version: "19".into(), plugin_path: "/p".into(),
-            plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
+            plugin_sha256: "00".into(), wrapper_sha256: String::new(), assembler_sha256: String::new(), smoke_test: String::new(),
         };
         let base = Plan {
             target_cpu: "x86-64",

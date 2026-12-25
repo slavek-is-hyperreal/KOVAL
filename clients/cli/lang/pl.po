@@ -1411,6 +1411,14 @@ msgid "{count} returned file(s) not read"
 msgstr "zwróconych plików nieprzeczytanych: {count}"
 
 #: clients/cli/src/render.rs
+msgid "Assembly:"
+msgstr "Asembler:"
+
+#: clients/cli/src/render.rs
+msgid "the build reports {replaced} instruction(s) replaced, {left} left as they were (places: --json)"
+msgstr "według budowania zastąpiono instrukcji: {replaced}, zostawiono bez zmian: {left} (miejsca: --json)"
+
+#: clients/cli/src/render.rs
 msgid "Exception:"
 msgstr "Wyjątek:"
 

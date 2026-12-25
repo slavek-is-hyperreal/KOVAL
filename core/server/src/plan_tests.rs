@@ -1628,7 +1628,7 @@ fn pinned_cases(root: &Path) -> Vec<(String, String)> {
     let mut cases: Vec<(String, Files, Variant)> = Vec::new();
     let mut add = |name: &str, files: Vec<(String, Vec<u8>)>, variant: Variant| cases.push((name.to_string(), files, variant));
 
-    for f in ["cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
+    for f in ["asm-cmake", "asm-make", "asm-refused", "cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
         add(&format!("{f}-64"), fixture(&format!("c/{f}")), v());
         add(&format!("{f}-32"), fixture(&format!("c/{f}")), p32());
     }

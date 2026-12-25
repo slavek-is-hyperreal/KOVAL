@@ -517,8 +517,8 @@ fn status_human(job: &str, named: &str, s: &JobStatusView, p: Painter) -> String
 }
 
 /// The server's `build_metadata` in a few lines. Every member is optional;
-/// the reports written inside the build (`guest_report`) are not shown, as
-/// the server marks them untrusted. `--json` carries the whole document.
+/// of the reports written inside the build (`guest_report`), which the server
+/// marks untrusted, only the numbers of assembly are shown, and as a report. `--json` carries the whole document.
 fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     let mut out = String::new();
     let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<10} {}\n", one_line(&text)));
@@ -550,6 +550,13 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
         line(word!("Scan:"), text);
     } else if unread > 0 {
         line(word!("Scan:"), tr!("{count} returned file(s) not read", count = unread));
+    }
+    let asm = &sw["guest_report"]["assembly"];
+    if let (Some(replaced), Some(left)) = (asm["replaced"].as_u64(), asm["refused"].as_u64()) {
+        line(
+            word!("Assembly:"),
+            tr!("the build reports {replaced} instruction(s) replaced, {left} left as they were (places: --json)", replaced, left),
+        );
     }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
@@ -837,6 +844,8 @@ mod tests {
         assert!(metadata_human(&cut, "j1", Painter(false)).contains("1 file(s) not fully checked"));
         let table = json!({"swarog": {"scan": [{"outside": 0, "undecodable": 5, "undecodable_reached": 0}]}});
         assert!(!metadata_human(&table, "j1", Painter(false)).contains("not fully checked"));
+        let asm = serde_json::json!({ "swarog": { "applied": true, "guest_report": { "assembly": { "replaced": 72, "refused": 3 } } } });
+        assert!(metadata_human(&asm, "j1", Painter(false)).contains("reports 72 instruction(s) replaced, 3 left"));
     }
 
     #[test]
