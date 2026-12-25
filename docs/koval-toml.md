@@ -763,7 +763,9 @@ What step 3 cannot see is named in the record and in a warning:
   (`replacement_code` is `not_compared`). Calls of X from the C library are
   still found.
 - **Static libraries and object files** are not linked, so no calls are looked
-  for in them (`not_examined`).
+  for in them; nor in 32-bit programs (`not_examined`).
+- A symbol table that **does not name Y** (`not_named`) does not show that Y is
+  absent: a name can be removed.
 - A program that **cannot be read in full** (no section headers, sections that
   contradict what is loaded): calls may be missing from the list. That fails
   the job (`KV-B0010`) unless `on_unredirected = "warn"`.
@@ -785,7 +787,7 @@ unless `on_unredirected = "warn"`; the second by library, as a warning
   oracle check (`pass`, the number of cases and the hash of the inputs),
   and per returned program the redirected and not redirected call sites
   (address, function, `direct`/`plt`/`got`) and what is known of the code of Y
-  (`replacement_code`: `same_as_driver`, `not_in_file` or `not_compared`).
+  (`replacement_code`: `same_as_driver`, `not_named` or `not_compared`).
 - `basis` in the record says whose word each part is. The oracle's output, its
   driver and the library list come from the VM that also runs the project's
   build, so they are claims, like the time-travel results. Only the call sites

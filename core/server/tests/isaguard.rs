@@ -80,8 +80,19 @@ fn a_question_about_returned_files_is_answered_by_a_child() {
     let dir = std::env::temp_dir().join(format!("koval_isaguard_ask_{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".koval-swarog")).unwrap();
     std::fs::copy("/proc/self/exe", dir.join("p")).unwrap();
+    // As `room::core_limit`: no more than what is allowed here.
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+    let core = limits.lines().find(|l| l.starts_with("Max core")).unwrap().split_whitespace().nth(5).unwrap().to_string();
+    let core = if core == "0" { "--core=0" } else { "--core=1:1" };
+    // `timeout`: a child that never ends fails the test (124).
     let ask = |limit: &str, question: &str| {
-        Command::new("/usr/bin/prlimit").args([limit, "--core=1:1", "--", env!("CARGO_BIN_EXE_server"), "__isa-guard", "--outputs"]).arg(&dir).arg(question).output().unwrap()
+        Command::new("timeout")
+            .args(["60", "/usr/bin/prlimit", limit, core, "--", env!("CARGO_BIN_EXE_server"), "__isa-guard", "--outputs"])
+            .env("TOKIO_WORKER_THREADS", "1")
+            .arg(&dir)
+            .arg(question)
+            .output()
+            .unwrap()
     };
     let plenty = "--data=4294967296";
     for (question, want) in [
@@ -95,8 +106,13 @@ fn a_question_about_returned_files_is_answered_by_a_child() {
         let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON only on stdout");
         assert!(v.pointer(want).is_some(), "{question}: {want} in {v}");
     }
-    let o = ask("--data=8388608", r#"{"scan":{"flags":["sse4_2"]}}"#);
-    assert!(!o.status.success() && o.stdout.is_empty(), "{:?}", o.status);
+    // A small file that takes much memory once it is read.
+    let many = format!(r#"{{"schema":1,"swarog":"","commit":"","llvm":"","source":"","target_cpu":"","target_features":"","allow":[{}""],"functions":[]}}"#, "\"\",".repeat(1_300_000));
+    std::fs::write(dir.join(".koval-swarog/1.json"), many).unwrap();
+    assert!(ask(plenty, r#""reports""#).status.success());
+    let o = ask("--data=33554432", r#""reports""#);
+    assert!(!o.status.success() && o.status.code() != Some(124) && o.stdout.is_empty(), "{:?}", o.status);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("memory allocation"), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(ask(plenty, "nonsense").status.code(), Some(1));
     std::fs::remove_dir_all(&dir).ok();
 }

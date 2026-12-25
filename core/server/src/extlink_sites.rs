@@ -39,8 +39,8 @@ pub enum ReplacementCode {
     /// Byte for byte the code in the oracle's driver, as the build VM
     /// returned that driver.
     SameAsDriver,
-    /// The symbol table names no replacement.
-    NotInFile,
+    /// The symbol table names no replacement (its name may have been removed).
+    NotNamed,
     /// No symbol table, or the file cannot be read in full: nobody knows
     /// whether the replacement is there.
     NotCompared,

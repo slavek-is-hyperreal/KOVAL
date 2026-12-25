@@ -1379,9 +1379,20 @@ pub struct Metadata {
     pub warnings: Vec<String>,
     /// Returned files the scan did not read.
     pub unread: crate::unread::Unread,
+    /// The scan did not finish, which says nothing about the files.
+    #[serde(skip)]
+    pub scan_broken: bool,
     /// Why the scan looked at no instruction; goes to `build_metadata.isa_scan`.
     #[serde(skip)]
     pub not_checked: Option<String>,
+}
+
+impl Metadata {
+    /// Whether a part of the work did not finish for a reason that is not the
+    /// project's: the next attempt may do better, so this one is not cached.
+    pub fn unfinished(&self) -> bool {
+        self.rebuild_failed.is_some() || self.scan_broken || self.guest_report.as_ref().is_some_and(|r| r.not_read.is_some())
+    }
 }
 
 #[cfg(test)]

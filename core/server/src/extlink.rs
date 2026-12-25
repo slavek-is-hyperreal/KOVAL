@@ -757,8 +757,10 @@ fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, String> {
     if b.starts_with(b"!<arch>\n") || b.starts_with(b"!<thin>\n") {
         return Ok(Examined::Not("static library, not linked"));
     }
-    if elf::ident(&b).is_none_or(|(machine, _)| machine != elf::EM_X86_64) {
-        return Ok(Examined::NoCode);
+    match elf::ident(&b) {
+        Some((elf::EM_X86_64, _)) => {}
+        Some((elf::EM_386, _)) => return Ok(Examined::Not("32-bit program or library")),
+        _ => return Ok(Examined::NoCode),
     }
     let unread = |why: &str| Examined::Sites(FileSites {
         problems: vec![why.to_string()],
@@ -773,7 +775,11 @@ fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, String> {
     if e.etype == elf::ET_REL {
         return Ok(Examined::Not("object file, not linked"));
     }
-    if crate::ctarget::only_debug_information(&e) {
+    // The section headers alone may say so of a program that runs: that needs
+    // its entry point or its dynamic segment, loaded from the file.
+    let loaded = |a: u64| a != 0 && e.load_offset(a).is_some();
+    let runs = loaded(e.entry) || e.segments.iter().any(|s| s.typ == elf::PT_DYNAMIC && loaded(s.vaddr));
+    if !runs && crate::ctarget::only_debug_information(&e) {
         return Ok(Examined::Not("debug information without code"));
     }
     Ok(Examined::Sites(extlink_sites::analyze_elf(&e, &b, symbols)))
@@ -954,7 +960,7 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
                     (Some(bin), Some(tested)) if bin.len() == 1 && bin.contains(tested) => ReplacementCode::SameAsDriver,
                     (Some(_), _) => return Err(fail(CODE_ORACLE, format!("rule {}: {}: __wrap_{} is not the code the oracle tested", r.id, file, s.symbol))),
                     (None, _) if fs.stripped || !fs.problems.is_empty() => ReplacementCode::NotCompared,
-                    (None, _) => ReplacementCode::NotInFile,
+                    (None, _) => ReplacementCode::NotNamed,
                 });
                 rr.sites += s.redirected;
                 let n = s.original + usize::from(s.original == 0 && s.imported && fs.stripped);
@@ -1419,6 +1425,39 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// Separate debug information is no program; a program whose section
+    /// headers claim that it has no contents is one.
+    #[test]
+    fn debug_information_is_told_from_a_program_that_runs() {
+        let Some(d) = returned("debug") else { return };
+        let objcopy = |args: &[&str]| std::process::Command::new("objcopy").current_dir(&d).args(args).status().is_ok_and(|s| s.success());
+        for link in [&["-Wl,-z,separate-code"][..], &["-Wl,-z,noseparate-code"], &["-Wl,-z,noseparate-code", "-no-pie"], &["-Wl,-z,noseparate-code", "-shared", "-fPIC"]] {
+            cc(&d, &[("m.c", CALLS)], &[&["-g", "-o", "prog"], link].concat()).unwrap();
+            if !objcopy(&["--only-keep-debug", "prog", "prog"]) {
+                eprintln!("skipped: no objcopy");
+                return;
+            }
+            let r = record(&d, "error").unwrap_or_else(|e| panic!("{link:?}: {e}"));
+            assert_eq!(r["not_examined"][0]["reason"], "debug information without code", "{link:?} {r}");
+        }
+        cc(&d, &[("m.c", CALLS)], &["-o", "prog"]).unwrap();
+        let mut b = std::fs::read(d.join("prog")).unwrap();
+        let at = u64::from_le_bytes(b[0x28..0x30].try_into().unwrap()) as usize;
+        for i in 0..usize::from(b[0x3c]) {
+            let h = at + 64 * i;
+            // Every loaded section but the notes: SHT_NOBITS.
+            if b[h + 8] & 2 != 0 && b[h + 4] != 7 {
+                b[h + 4..h + 8].copy_from_slice(&8u32.to_le_bytes());
+            }
+        }
+        std::fs::write(d.join("prog"), &b).unwrap();
+        let ran = std::process::Command::new(d.join("prog")).status().unwrap();
+        assert!(ran.code().is_some(), "the changed program still runs: {ran}");
+        let e = record(&d, "error").unwrap_err();
+        assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("prog"), "{e}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     /// Files without linked code have no call sites to list: they are named.
     #[test]
     fn libraries_and_objects_are_named_as_not_examined() {
@@ -1427,9 +1466,14 @@ mod tests {
         cc(&d, &[("m.c", CALLS)], &["-c", "-o", "part.o"]).unwrap();
         std::fs::create_dir_all(d.join("lib")).unwrap();
         assert!(std::process::Command::new("ar").current_dir(&d).args(["crs", "lib/liba.a", "part.o"]).status().unwrap().success());
+        // A 32-bit program: only its header is looked at.
+        let mut old = b"\x7fELF\x01\x01\x01".to_vec();
+        old.resize(64, 0);
+        (old[16], old[18]) = (2, 3);
+        std::fs::write(d.join("old"), &old).unwrap();
         let r = record(&d, "error").unwrap();
         let named: Vec<&str> = r["not_examined"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|f| f["file"].as_str().unwrap()).collect();
-        assert_eq!(named, ["lib/liba.a", "part.o"], "{r}");
+        assert_eq!(named, ["lib/liba.a", "old", "part.o"], "{r}");
         std::fs::remove_dir_all(&d).ok();
     }
 

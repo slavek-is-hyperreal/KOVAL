@@ -252,6 +252,10 @@ fn answer(dir: &Path, question: Question) -> Result<String, String> {
 /// Asks the child process about the files in `dir`. (Unit tests have no server
 /// binary to start: there the answer takes the same way through JSON.)
 pub fn ask<T: DeserializeOwned>(dir: &Path, question: &Question) -> Result<T, Failure> {
+    #[cfg(test)]
+    if fixtures::NO_ANSWER.get() {
+        return Err(Failure::broken("the analysis failed".to_string()));
+    }
     let text = serde_json::to_string(question).map_err(|e| Failure::broken(e.to_string()))?;
     let answered: Result<Result<T, String>, String> = if cfg!(test) {
         let asked = serde_json::from_str(&text).map_err(|e| e.to_string());
@@ -335,6 +339,8 @@ fn run_child<T: DeserializeOwned>(command: &[String], timeout: Duration, max: u6
     let mut child = Command::new(program)
         .args(args)
         .env_clear()
+        // The child works in one thread.
+        .env("TOKIO_WORKER_THREADS", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -484,6 +490,7 @@ fn not_proven(r: &ScanResult, code: &str, why: &str) -> (ScanResult, UnprovenFil
 pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover) -> Judged {
     let mut j = Judged::default();
     let start = Instant::now();
+    let mut room = MAX_ANSWER as usize;
     for r in scans {
         if r.outside == 0 {
             j.remaining.push(r.clone());
@@ -494,10 +501,14 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
             Err("the time limit for all files was reached".to_string())
         } else {
             prover(&dir.join(&r.file), flags, left).and_then(|p| {
-                if consistent(r, &p) {
-                    Ok(p)
-                } else {
+                let size = serde_json::to_vec(&p).map_or(usize::MAX, |v| v.len());
+                if !consistent(r, &p) {
                     Err("the analysis and the scan disagree".to_string())
+                } else if size > room {
+                    Err("the findings of all files together are too long".to_string())
+                } else {
+                    room -= size;
+                    Ok(p)
                 }
             })
         };
@@ -554,6 +565,18 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
 #[cfg(test)]
 pub(crate) mod fixtures {
     use std::path::{Path, PathBuf};
+
+    thread_local! {
+        /// Every question of this thread stays without an answer.
+        pub(crate) static NO_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(crate) fn without_answers<T>(f: impl FnOnce() -> T) -> T {
+        NO_ANSWER.set(true);
+        let r = f();
+        NO_ANSWER.set(false);
+        r
+    }
 
     const AVX2: &str = r#"#include <immintrin.h>
 __attribute__((noinline, target("avx2"))) static void add_avx2(int *a) {
@@ -770,6 +793,18 @@ mod tests {
             assert!(violations_text(&j.remaining).contains("guard UNKNOWN (analysis_failed"));
         }
         std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn the_findings_of_all_files_have_one_limit() {
+        let scan = |i: usize| ScanResult { file: format!("f{i}"), outside: 1, by_needs: [("avx2".to_string(), 1)].into(), ..Default::default() };
+        let scans: Vec<ScanResult> = (0..40).map(scan).collect();
+        let long = |_: &Path, _: &[String], _: Duration| {
+            Ok(Proof { outside: 1, unknown: [("avx2".to_string(), 1)].into(), findings: vec!["x".repeat(1 << 20)], ..Default::default() })
+        };
+        let j = judge(&scans, Path::new("/nonexistent"), &[], &long);
+        let failed = j.unproven.iter().filter(|u| u.reasons.contains_key("analysis_failed")).count();
+        assert_eq!((j.remaining.len(), j.unproven.len(), failed), (40, 40, 9));
     }
 
     #[test]

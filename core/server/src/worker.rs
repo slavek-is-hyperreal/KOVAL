@@ -355,7 +355,7 @@ fn run_job(
     let archive_name = format!("{}.tar.gz", job.id);
     let build_metadata: Option<String>;
     // A SWARog rebuild that did not finish: the result is not the one to keep.
-    let mut rebuild_failed = false;
+    let mut unfinished = false;
     let archive_path = if in_vm {
         let vm = VmJob {
             job: &job,
@@ -379,7 +379,7 @@ fn run_job(
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta, tt, ext, needs)) => {
-                rebuild_failed = meta.as_ref().is_some_and(|m| m.rebuild_failed.is_some());
+                unfinished = meta.as_ref().is_some_and(|m| m.unfinished());
                 let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
                 let not_checked = match &meta {
                     Some(m) => m.not_checked.as_deref(),
@@ -439,7 +439,7 @@ fn run_job(
 
     // 9. Store artifact record (and cache entry), transition to done
     cleanup_job_dirs(&build_dir, &meta_dir);
-    let cache_entry = if cacheable && !rebuild_failed { Some(cache_key.as_str()) } else { None };
+    let cache_entry = if cacheable && !unfinished { Some(cache_key.as_str()) } else { None };
     finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry, build_metadata.as_deref())
 }
 
@@ -770,11 +770,13 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         warnings: Vec::new(),
         unread: Default::default(),
         not_checked: None,
+        scan_broken: false,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
     let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
         Ok(s) => s,
         Err(e) if plan.policy.enable == Enable::Scan => {
+            meta.scan_broken = e.broken;
             meta.warnings.push(format!("ISA scan failed: {}", e));
             Default::default()
         }
@@ -2931,6 +2933,7 @@ fn main() {
             warnings: vec![],
             unread: Default::default(),
             not_checked: None,
+        scan_broken: false,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
@@ -3758,6 +3761,18 @@ fn main() {
         assert_eq!(doc["swarog"]["decision"], CLEAN_DECISION);
         assert_eq!(doc["swarog"]["warnings"], serde_json::json!([]));
         assert!(log.is_empty(), "{log}");
+    }
+
+    /// A reader that did not finish is said in the record and not cached.
+    #[test]
+    fn a_result_whose_scan_did_not_finish_is_not_cached() {
+        let build = || checked_with(&crate::isaguard::fixtures::ivy(), "[swarog]\nenable = \"scan\"\n", Some(CLEAN), Err("no rebuild"), &|_| Vec::new()).0.unwrap();
+        assert!(!build().unfinished());
+        let m = crate::isaguard::fixtures::without_answers(build);
+        assert!(m.unfinished());
+        let doc = job_document(&m);
+        assert_eq!(doc["isa_scan"]["status"], "not_run", "{doc}");
+        assert!(doc["swarog"]["warnings"].to_string().contains("could not be checked"), "{doc}");
     }
 
     /// The server writes a file of this name into a result built with SWARog;
