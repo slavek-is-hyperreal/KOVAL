@@ -287,6 +287,12 @@ enum JobSubcommands {
     /// Inspect the detailed status of a specific job
     Status {
         job_id: String,
+        /// Write the options KOVAL suggests for the job as a recipe into this new file, for `koval build --recipe`. An existing file is never replaced
+        #[arg(long, value_name = "FILE")]
+        write_recipe: Option<String>,
+        /// The recipe the job was built with, if it had one: its other tables are kept
+        #[arg(long, value_name = "FILE", requires = "write_recipe")]
+        recipe: Option<String>,
         /// Look among the jobs of every user, not only your own (administrators)
         #[arg(long)]
         all: bool,
@@ -536,6 +542,32 @@ fn read_recipe(path: &str) -> Result<String, KovalError> {
     Ok(text)
 }
 
+/// `koval job status --write-recipe`.
+fn write_recipe(job: &str, status: &koval_client::JobStatusView, earlier: Option<&str>, path: &str) -> Result<Output, KovalError> {
+    let usage = |m: Text| KovalError::new(ErrorCode::UsageGeneric, m);
+    let suggested = status.build_metadata.as_ref().map(|m| &m["suggestions"]).filter(|s| s.is_object());
+    let Some(suggested) = suggested else {
+        return Err(usage(text!("nothing is suggested for job {job}: no recipe was written", job)));
+    };
+    match (&status.recipe, earlier) {
+        (Some(_), None) => return Err(usage(text!("job {job} was built with a recipe: name that file too, with --recipe FILE", job))),
+        (used, Some(_)) if used.is_none() || !recipe_taken(earlier, used.as_ref()) => {
+            return Err(usage(text!("job {job} was not built with the recipe that --recipe names (its SHA-384 is another)", job)));
+        }
+        _ => {}
+    }
+    let (text, command) = suggest::recipe(suggested, earlier, path)
+        .ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server's suggestions for job {job} cannot be written as a recipe", job)))?;
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot write the recipe '{path}': {e}", path, e = lang::io(&e))))?;
+    Ok(Output::RecipeWritten { job: job.to_string(), path: path.to_string(), command })
+}
+
 /// Whether the server took the recipe that was sent. An older one ignores it
 /// and would build something else.
 fn recipe_taken(sent: Option<&str>, taken: Option<&schema::RecipeUsed>) -> bool {
@@ -582,7 +614,7 @@ fn with_suggestions(named: Named, error_msg: Option<&str>, metadata: Option<&ser
     let none = serde_json::Value::Null;
     let suggested = metadata.map_or(&none, |m| &m["suggestions"]);
     let mut failed = job_failed(named, error_msg.map(|e| suggest::without_server_text(e, suggested)));
-    if let Some(lines) = suggest::block(suggested) {
+    if let Some(lines) = suggest::block(suggested, &named.typed()) {
         let lines: String = lines.into_iter().map(|(indent, line)| format!("\n{:indent$}{line}", "")).collect();
         failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job = named.typed(), lines));
         failed.details = Some(serde_json::json!({ "suggestions": suggested }));
@@ -1217,6 +1249,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             let api = connect()?;
             match j.command {
                 JobSubcommands::List { .. } => Output::Jobs(api.list_jobs()?),
+                JobSubcommands::Status { job_id, write_recipe: Some(path), recipe, .. } => {
+                    let earlier = recipe.as_deref().map(read_recipe).transpose()?;
+                    let status = api.job_status(&job_id)?;
+                    write_recipe(&job_id, &status, earlier.as_deref(), &path)?
+                }
                 JobSubcommands::Status { job_id, .. } => {
                     let status = api.job_status(&job_id)?;
                     Output::JobStatus { job: job_id, status }

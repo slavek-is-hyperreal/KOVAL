@@ -279,6 +279,23 @@ project can show (its build system, a missing directory) fails the job as it doe
 for `koval.toml`. Unknown keys are treated as in `koval.toml` (section 2). A
 project whose own `koval.toml` cannot be parsed is not repaired by a recipe.
 
+### A recipe from KOVAL's suggestions
+
+When a C or C++ build fails, or leaves something out, KOVAL may suggest options
+([api.md](api.md)). `koval` can write them as a recipe:
+
+```bash
+koval job status JOB --write-recipe my-recipe.toml
+koval build https://example.org/project --recipe my-recipe.toml --wait
+```
+
+The second line is printed for you, with the options that no table can say
+(`--ref`, `--target`, `--binary`, `--bin`). The file holds a whole `[c]`: what the
+project's `[c]` says now and the suggested options, because a recipe takes that
+table's place. If the job already had a recipe, name it with `--recipe OLD`: its
+other tables are kept (its comments are not). The file must be new; `koval` never
+replaces one. A suggestion is not proven until a build with it passes.
+
 ### What is recorded
 
 - **Cache**: what the recipe changes is part of the key, not its text. A recipe
@@ -286,7 +303,8 @@ project whose own `koval.toml` cannot be parsed is not repaired by a recipe.
   result.
 - **Signed statement, answer to the build, job status, panel**: the SHA-384 of the
   recipe, as `sha384sum my-recipe.toml` prints it. The text itself is in none of
-  them: keep the file. The statement also names the arguments and the directory
+  them: keep the file. KOVAL's suggestions for such a job do repeat the `[c]` that
+  a next recipe needs. The statement also names the arguments and the directory
   that the build had.
 - The optimized build of [PGO](api.md) takes over the recipe of its instrumented
   build, and a queued job keeps it over a restart of the server.

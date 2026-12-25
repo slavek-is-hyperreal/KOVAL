@@ -397,6 +397,26 @@ msgid "the recipe '{path}' is larger than 64 KiB"
 msgstr "przepis „{path}” ma ponad 64 KiB"
 
 #: clients/cli/src/main.rs
+msgid "nothing is suggested for job {job}: no recipe was written"
+msgstr ""
+
+#: clients/cli/src/main.rs
+msgid "job {job} was built with a recipe: name that file too, with --recipe FILE"
+msgstr ""
+
+#: clients/cli/src/main.rs
+msgid "job {job} was not built with the recipe that --recipe names (its SHA-384 is another)"
+msgstr ""
+
+#: clients/cli/src/main.rs
+msgid "the server's suggestions for job {job} cannot be written as a recipe"
+msgstr ""
+
+#: clients/cli/src/main.rs
+msgid "cannot write the recipe '{path}': {e}"
+msgstr ""
+
+#: clients/cli/src/main.rs
 msgid "directory '{dir}' does not exist or is not a directory"
 msgstr "„{dir}” nie istnieje albo nie jest katalogiem"
 
@@ -1082,6 +1102,12 @@ msgstr "Zlecenie {job}: {title}.\n"
 
 #: clients/cli/src/render.rs
 msgid ""
+"Recipe written to {path}. Look at it, then build with it (add --profile FILE if you gave one):\n"
+"  {command}\n"
+msgstr ""
+
+#: clients/cli/src/render.rs
+msgid ""
 "Build queued: job {job}\n"
 "  Project: {project} @ {git_ref}\n"
 "  Follow:  koval job log {job} --follow\n"
@@ -1507,6 +1533,10 @@ msgid "Retry after:"
 msgstr "Spróbuj za:"
 
 #: clients/cli/src/suggest.rs
+msgid "Suggested by KOVAL for {project} ({git_ref}). Not proven until a build with it passes."
+msgstr ""
+
+#: clients/cli/src/suggest.rs
 msgid "{file} needs {library}, which is not in the result: it runs only where that library is installed"
 msgstr "{file} potrzebuje {library}, a tej biblioteki nie ma w wyniku: zadziała tylko tam, gdzie jest zainstalowana"
 
@@ -1547,12 +1577,20 @@ msgid "puts the library into the program, which did not come with it"
 msgstr "wbudowuje w program bibliotekę, której zabrakło w wyniku"
 
 #: clients/cli/src/suggest.rs
+msgid "The command (RECIPE is the recipe you built with; add --profile FILE if you gave one):"
+msgstr ""
+
+#: clients/cli/src/suggest.rs
 msgid "The command (add --profile FILE if you gave one):"
 msgstr "Polecenie (dodaj --profile PLIK, jeśli był podany):"
 
 #: clients/cli/src/suggest.rs
 msgid "Or in the project's koval.toml:"
 msgstr "Albo w pliku koval.toml projektu:"
+
+#: clients/cli/src/suggest.rs
+msgid "Or in a recipe of your own, for `koval build --recipe FILE`. To write it:"
+msgstr ""
 
 #: clients/cli/src/suggest.rs
 msgid "The project is large and was not searched in full."

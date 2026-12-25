@@ -262,3 +262,32 @@ async fn the_job_says_that_a_recipe_was_used() {
         assert_eq!((status["status"].as_str(), &status["recipe"]["sha384"]), (Some("queued"), &want), "{status}");
     }
 }
+
+/// The tables KOVAL gives for a recipe ask for the same build as the options
+/// they come from, also beside the project's own file and an earlier recipe.
+#[tokio::test]
+async fn the_tables_for_a_recipe_make_the_same_build() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let project = "[c]\nmake_args = [\"OWN=1\"]\nsource_dir = \"a\"\n[swarog]\nallow = [\"rtm-abort\"]\n[source]\nsubmodules = true\nsubmodule_depth = 2\n";
+    let files = [MAKE, ("a/Makefile", "all:\n"), ("b/Makefile", "all:\n")];
+    for (own, earlier, asked) in [
+        ("", None, json!({ "make_args": ["V=1"], "source_dir": "b" })),
+        (project, None, json!({ "make_args": ["V=1"] })),
+        (project, None, json!({ "make_args": ["V=1"], "source_dir": "b", "submodules": false, "swarog": { "allow": ["fma-unfused"] } })),
+        (project, None, json!({ "submodules": true, "swarog": { "enable": "auto" } })),
+        (project, Some("[c]\nmake_args = [\"R=1\"]\n[swarog]\nenable = \"auto\"\non_violation = \"error\"\n"), json!({ "make_args": ["V=1"], "swarog": { "enable": "auto", "allow": ["fma-unfused"] } })),
+    ] {
+        let (url, _) = remote(&d.0, &[&files[..], &[("koval.toml", own)]].concat());
+        let mut body = with_fields(&url, asked.clone());
+        if let Some(text) = earlier {
+            body["recipe"] = json!(text);
+        }
+        let by_options = plan_json(&s, &body).await;
+        let options: schema::BuildOptions = serde_json::from_value(body.clone()).unwrap();
+        let tables = crate::recipe::tables_for(&crate::recipe::Files::new(own.into(), earlier).unwrap(), &[], &options);
+        let text = toml::to_string(&tables).unwrap();
+        let by_recipe = plan_json(&s, &cooked(&url, &text)).await;
+        assert_eq!(by_recipe["cache"]["key"], by_options["cache"]["key"], "{asked} {earlier:?}:\n{text}");
+    }
+}

@@ -26,6 +26,8 @@ pub enum Output {
     JobEvent { job: String, status: String, position: Option<usize> },
     JobResult { job: String, status: JobStatusView },
     JobCancel { job: String, status: String },
+    /// `job status --write-recipe`: the file, and the command that builds with it.
+    RecipeWritten { job: String, path: String, command: String },
     BuildSubmitted { job: String, project: String, git_ref: String, recipe: Option<schema::RecipeUsed> },
     Downloaded(crate::download::Downloaded),
     JobLog { job: String, text: String },
@@ -249,6 +251,7 @@ impl Output {
             Output::JobEvent { .. } => "status",
             Output::JobResult { .. } => "result",
             Output::JobCancel { .. } => "job_cancel",
+            Output::RecipeWritten { .. } => "recipe_written",
             Output::BuildSubmitted { .. } => "build_submitted",
             Output::Downloaded(_) => "downloaded",
             Output::JobLog { .. } => "job_log",
@@ -288,6 +291,7 @@ impl Output {
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
             Output::JobCancel { job, status } => json!({ "job": job, "status": status }),
+            Output::RecipeWritten { job, path, command } => json!({ "job": job, "path": path, "command": command }),
             Output::BuildSubmitted { job, project, git_ref, recipe } => json!({ "job": job, "project": project, "git_ref": git_ref, "recipe": recipe }),
             Output::Downloaded(d) => serde_json::to_value(d).unwrap_or_else(|_| json!({})),
             Output::JobLog { job, text } => json!({ "job": job, "lines": text.lines().collect::<Vec<_>>() }),
@@ -367,7 +371,7 @@ impl Output {
             Output::JobStatus { job, status } => status_human(job, status, p),
             // Short: the build was just watched; `job status` has the rest.
             Output::JobResult { job, status } => {
-                let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, p));
+                let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, job, p));
                 tr!("{job_word} {job}: {state}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&status.status.status))) + &about
             }
             Output::JobEvent { job, status, position } => match position {
@@ -376,6 +380,7 @@ impl Output {
             },
             Output::JobCancel { job, status } if status == "cancelling" => tr!("Job {job}: cancel requested; it is being stopped and will end {title}.\n", job = one_line(job), title = p.status("cancelled")),
             Output::JobCancel { job, .. } => tr!("Job {job}: {title}.\n", job = one_line(job), title = p.status("cancelled")),
+            Output::RecipeWritten { path, command, .. } => tr!("Recipe written to {path}. Look at it, then build with it (add --profile FILE if you gave one):\n  {command}\n", path = one_line(path), command = one_line(command)),
             Output::BuildSubmitted { job, project, git_ref, .. } => {
                 let job = one_line(job);
                 tr!("Build queued: job {job}\n  Project: {project} @ {git_ref}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n", job, project = one_line(project), git_ref = one_line(git_ref))
@@ -505,7 +510,7 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
         out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
     }
     if let Some(m) = &s.build_metadata {
-        out += &metadata_human(m, p);
+        out += &metadata_human(m, job, p);
     }
     out
 }
@@ -513,7 +518,7 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
 /// The server's `build_metadata` in a few lines. Every member is optional;
 /// the reports written inside the build (`guest_report`) are not shown, as
 /// the server marks them untrusted. `--json` carries the whole document.
-fn metadata_human(m: &Value, p: Painter) -> String {
+fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     let mut out = String::new();
     let mut line = |label: &str, text: String| out.push_str(&format!("  {label:<10} {}\n", one_line(&text)));
     let count = |v: &Value| v.as_array().map_or(0, Vec::len);
@@ -572,7 +577,7 @@ fn metadata_human(m: &Value, p: Painter) -> String {
         out.push_str(&format!("  {} {}\n", p.yellow(word!("warning:")), one_line(&w)));
     }
     // One line each, so that the lines of koval.toml can be copied as they are.
-    for (indent, text) in hint.into_iter().chain(crate::suggest::block(&m["suggestions"])).flatten() {
+    for (indent, text) in hint.into_iter().chain(crate::suggest::block(&m["suggestions"], job)).flatten() {
         out.push_str(&format!("{:indent$}{}\n", "", one_line(&text)));
     }
     out
@@ -825,12 +830,12 @@ mod tests {
     #[test]
     fn the_scan_line_names_files_that_were_not_fully_checked() {
         let m = json!({"swarog": {"scan": [{"outside": 0, "undecodable_reached": 2}, {"outside": 0, "undecodable": 5}]}});
-        let text = metadata_human(&m, Painter(false));
+        let text = metadata_human(&m, "j1", Painter(false));
         assert!(text.contains("2 file(s), 0 instruction(s) outside the target CPU, 1 file(s) not fully checked"), "{text}");
         let cut = json!({"swarog": {"scan": [{"outside": 0, "walk_cut": true}]}});
-        assert!(metadata_human(&cut, Painter(false)).contains("1 file(s) not fully checked"));
+        assert!(metadata_human(&cut, "j1", Painter(false)).contains("1 file(s) not fully checked"));
         let table = json!({"swarog": {"scan": [{"outside": 0, "undecodable": 5, "undecodable_reached": 0}]}});
-        assert!(!metadata_human(&table, Painter(false)).contains("not fully checked"));
+        assert!(!metadata_human(&table, "j1", Painter(false)).contains("not fully checked"));
     }
 
     #[test]
@@ -839,21 +844,21 @@ mod tests {
         let m = |verdict: &str| json!({"swarog": {"warnings": ["x cannot execute", server], "hint": {
             "verdict": verdict, "reasons": ["opt_in"], "features_without_replacement": [], "opt_ins": ["rtm-abort"],
             "koval_toml": "[swarog]\nenable = \"auto\"\nallow = [\"rtm-abort\"]", "build_option": "--swarog auto --swarog-allow rtm-abort"}}});
-        let text = metadata_human(&m("can_help"), Painter(false));
+        let text = metadata_human(&m("can_help"), "j1", Painter(false));
         assert!(text.contains("x cannot execute") && !text.contains("SWARog hint:"), "{text}");
         assert!(text.contains("can be switched on") && text.contains("changes what the program does: rtm-abort"), "{text}");
         assert!(text.contains("\n      [swarog]\n      enable = \"auto\"\n      allow = [\"rtm-abort\"]\n"), "{text}");
         assert!(text.contains("koval build <project> --swarog auto --swarog-allow rtm-abort") && text.contains("KV-B0002"), "{text}");
         let mut warn = m("may_help");
         warn["swarog"]["hint"]["koval_toml"] = json!("[swarog]\nenable = true\non_violation = \"warn\"");
-        assert!(metadata_human(&warn, Painter(false)).contains("KV-B0003"));
+        assert!(metadata_human(&warn, "j1", Painter(false)).contains("KV-B0003"));
         // A verdict from a newer server: its own words.
-        assert!(metadata_human(&m("new"), Painter(false)).contains("SWARog hint:"));
+        assert!(metadata_human(&m("new"), "j1", Painter(false)).contains("SWARog hint:"));
     }
 
     #[test]
     fn the_scan_line_counts_files_that_were_not_read() {
-        let shown = |m: Value| metadata_human(&m, Painter(false));
+        let shown = |m: Value| metadata_human(&m, "j1", Painter(false));
         let m = json!({"swarog": {"scan": [{"outside": 0}], "unread": {"total": 9, "notable": 2}}});
         assert!(shown(m).contains("1 file(s), 0 instruction(s) outside the target CPU, 2 other file(s) not read"));
         let only = json!({"swarog": {"scan": [], "unread": {"total": 2, "notable": 2}}});

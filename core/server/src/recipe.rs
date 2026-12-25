@@ -257,6 +257,51 @@ pub fn used(options: &BuildOptions) -> Option<RecipeUsed> {
     options.recipe.as_ref().map(|text| RecipeUsed { sha384: format!("{:x}", Sha384::digest(text)) })
 }
 
+/// The tables of a recipe that asks for what `files` and these options ask for
+/// together. `[c]` is whole, because a recipe takes the place of the project's;
+/// `[source]` and `[swarog]` are there when the options are about them. The
+/// recipe the job had is not repeated but for these tables.
+pub fn tables_for(files: &Files, cmake_args: &[String], options: &BuildOptions) -> serde_json::Value {
+    let mut all = serde_json::json!({});
+    let of_file = crate::options::c_table(files.text("c")).unwrap_or_default();
+    let mut c = serde_json::json!({});
+    if let Some(dir) = options.source_dir.as_ref().or(of_file.source_dir.as_ref()) {
+        c["source_dir"] = dir.as_str().into();
+    }
+    for (key, file, request) in [
+        ("cmake_args", &of_file.cmake_args[..], cmake_args),
+        ("configure_args", &of_file.configure_args, &options.configure_args),
+        ("make_args", &of_file.make_args, &options.make_args),
+    ] {
+        if !file.is_empty() || !request.is_empty() {
+            c[key] = serde_json::json!([file, request].concat());
+        }
+    }
+    all["c"] = c;
+    if let Some(on) = options.submodules {
+        let depth = crate::submodules::parse_source_cfg(files.text("source"), crate::submodules::max_depth()).unwrap_or_default().depth;
+        all["source"] = serde_json::json!({ "submodules": on });
+        if on && depth > 1 {
+            all["source"]["submodule_depth"] = depth.into();
+        }
+    }
+    if let Some(request) = &options.swarog {
+        let own = policy(&files.recipe).ok().flatten();
+        let (own, error) = own.unwrap_or_default();
+        // As `apply_request` has it: "auto" does not take a `true` back.
+        let enable = if own.enable == Some(SwarogEnable::Bool(true)) { own.enable } else { request.enable.clone().or(own.enable) };
+        let mut table = serde_json::json!({ "enable": enable.unwrap_or(SwarogEnable::Mode("auto".to_string())) });
+        if let Some(allow) = request.allow.as_ref().or(own.allow.as_ref()) {
+            table["allow"] = serde_json::json!(allow);
+        }
+        if error {
+            table["on_violation"] = "error".into();
+        }
+        all["swarog"] = table;
+    }
+    all
+}
+
 /// `options` of the signed statement: the request's, with the arguments and
 /// the directory the build really had, whichever file they come from, and the
 /// recipe by its digest.

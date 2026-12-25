@@ -394,3 +394,33 @@ fn probe_real_sources() {
         println!("{dir}: {:?}", start.elapsed());
     }
 }
+
+/// A job with a recipe: its `[c]` counts as said, its text is not repeated, and the tables hold both.
+#[test]
+fn a_job_with_a_recipe_is_advised_on_top_of_it() {
+    let root = tree(&[("CMakeLists.txt", "option(X_AVX2 \"use AVX2\" ON)\noption(X_AVX512 \"use AVX-512\" ON)\n"), ("koval.toml", "[c]\ncmake_args = [\"-DOWN=1\"]\n")]);
+    let mut j = job(IVY);
+    j.options.recipe = Some("# secret remark\n[c]\ncmake_args = [\"-DX_AVX512=OFF\"]\n".into());
+    let s = ask(&root, &j, &["avx2", "avx512f"], REFUSED, "").unwrap();
+    let doc = serde_json::to_value(&s).unwrap();
+    assert_eq!(doc["request"]["cmake_args"], serde_json::json!(["-DX_AVX2=OFF"]), "{doc}");
+    assert_eq!(doc["tables"], serde_json::json!({ "c": { "cmake_args": ["-DX_AVX512=OFF", "-DX_AVX2=OFF"] } }), "{doc}");
+    assert_eq!(doc["recipe"]["sha384"].as_str().unwrap().len(), 96);
+    assert!(!doc.to_string().contains("secret remark"), "{doc}");
+    // Without the recipe the project's own table counts.
+    j.options.recipe = None;
+    let doc = serde_json::to_value(ask(&root, &j, &["avx2", "avx512f"], REFUSED, "").unwrap()).unwrap();
+    assert_eq!(doc["tables"]["c"]["cmake_args"][0], "-DOWN=1", "{doc}");
+    assert!(doc.get("recipe").is_none(), "{doc}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// A cached result whose advice adds to a recipe is no advice for a job without it.
+#[test]
+fn cached_advice_is_only_for_a_job_with_the_same_recipe() {
+    let mut other = job(IVY);
+    let doc = r#"{"suggestions":{"project":"p","git_ref":"v1","items":[],"recipe":{"sha384":"ab"}},"schema":1}"#;
+    assert!(!for_job(Some(doc.into()), &other).unwrap().contains("suggestions"));
+    other.options.recipe = Some("[c]\n".into());
+    assert!(!for_job(Some(r#"{"suggestions":{"project":"p","git_ref":"v1","items":[]}}"#.into()), &other).unwrap().contains("suggestions"));
+}

@@ -89,6 +89,12 @@ pub struct Suggestions {
     pub git_ref: String,
     pub items: Vec<Item>,
     pub request: Request,
+    /// The recipe the job had, which `request` only adds to. Its text is not
+    /// repeated here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<schema::RecipeUsed>,
+    /// The tables of a recipe that asks for the same (`recipe::tables_for`).
+    pub tables: serde_json::Value,
     /// Some of the code the scan refused in the plain build.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Refused>,
@@ -743,10 +749,11 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
 /// builds for came from the build machine or does not fit the target, also
 /// when nothing can be suggested against it.
 fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
-    let raw = read_toml(f.root);
-    let c = crate::options::c_table(&raw).unwrap_or_default();
+    let config = crate::recipe::Files::new(read_toml(f.root), f.job.options.recipe.as_deref()).unwrap_or_default();
+    let raw = config.text("c");
+    let c = crate::options::c_table(raw).unwrap_or_default();
     let have: BTreeSet<String> = f.job.hardware.cpu.flags.iter().map(|x| norm(x)).collect();
-    let source_dir = crate::options::source_dir(&raw, &f.job.options).ok().flatten();
+    let source_dir = crate::options::source_dir(raw, &f.job.options).ok().flatten();
     let root = match &source_dir {
         Some(d) => d.in_checkout(f.root).ok()?,
         None => f.root.to_path_buf(),
@@ -882,6 +889,8 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         project: f.job.project.clone(),
         git_ref: f.job.git_ref.clone(),
         items,
+        recipe: crate::recipe::used(&f.job.options),
+        tables: crate::recipe::tables_for(&config, &request.cmake_args, &request.options),
         request,
         refused: f.note.refused.clone(),
         incomplete,
@@ -900,7 +909,7 @@ fn name_of(arg: &str) -> &str {
 /// The job's request with the items that pass the checks of a request; an item
 /// about a name the person or `koval.toml` already gave is dropped.
 fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Option<(Vec<Item>, Request)> {
-    let mut request = Request { cmake_args: job.cmake_args.clone().unwrap_or_default(), options: job.options.clone(), binary: job.binary.clone(), target: job.target.clone() };
+    let mut request = Request { cmake_args: job.cmake_args.clone().unwrap_or_default(), options: BuildOptions { recipe: None, ..job.options.clone() }, binary: job.binary.clone(), target: job.target.clone() };
     let mut kept = Vec::new();
     for i in items {
         if kept.len() >= MAX_ITEMS {
@@ -1027,6 +1036,13 @@ pub fn for_job(metadata: Option<String>, job: &Job) -> Option<String> {
     let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&metadata) else { return Some(metadata) };
     if !doc["suggestions"].is_object() {
         return Some(metadata);
+    }
+    // The other job said with a recipe what this one says with options, or the
+    // other way round: its request is no advice for this one.
+    let recipe = crate::recipe::used(&job.options).map_or(serde_json::Value::Null, |r| serde_json::json!(r));
+    if doc["suggestions"]["recipe"] != recipe {
+        doc.as_object_mut()?.remove("suggestions");
+        return Some(doc.to_string());
     }
     doc["suggestions"]["project"] = job.project.as_str().into();
     doc["suggestions"]["git_ref"] = job.git_ref.as_str().into();
