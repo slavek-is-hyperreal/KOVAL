@@ -314,4 +314,34 @@ mod tests {
         assert!(tree(&["meson.build", "Makefile"]).unwrap_err().contains("meson is not available"));
         assert!(tree(&["meson.build"]).unwrap_err().contains("meson is not available"));
     }
+
+    /// Whether this is the C/C++ language is asked in `backend/` only.
+    #[test]
+    fn the_core_does_not_ask_whether_it_is_c() {
+        fn read(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() && !path.ends_with("backend") {
+                    read(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    out.push((path, text));
+                }
+            }
+        }
+        let asks = |text: &str, what: &str| {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            text.match_indices(what).any(|(at, _)| !text[at + what.len()..].starts_with(word))
+        };
+        let mut files = Vec::new();
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        for name in ["worker.rs", "planning.rs", "sandbox/mod.rs"] {
+            assert!(files.iter().any(|(p, _)| p.ends_with(name)), "{name} was not read");
+        }
+        for (path, text) in &files {
+            for what in ["is_c", "Detection::C", "backend_id == \"c\""] {
+                assert!(!asks(text, what), "{}: {what}", path.display());
+            }
+        }
+    }
 }
