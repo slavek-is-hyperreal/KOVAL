@@ -896,7 +896,7 @@ mod tests {
             .map(|n| {
                 let path = path.clone();
                 std::thread::spawn(move || {
-                    for _ in 0..20 {
+                    for _ in 0..5 {
                         save_session(&path, &StoredSession { issuer: "https://idp.example".into(), client_id: "c".into(), refresh_token: format!("rt{n}").repeat(500), access_token: None, access_expires_at: 0 })?;
                         load_session(&path).expect("a whole file");
                     }

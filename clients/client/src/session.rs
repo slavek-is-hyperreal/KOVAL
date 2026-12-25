@@ -123,7 +123,10 @@ impl SessionLock {
     /// is held, so they are left from a command that was killed. Earlier
     /// versions used one fixed name.
     fn sweep(&self) {
-        let _ = std::fs::remove_file(self.path.with_extension("tmp"));
+        let earlier = self.path.with_extension("tmp");
+        if earlier != self.path {
+            let _ = std::fs::remove_file(earlier);
+        }
         let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name().and_then(|n| n.to_str())) else { return };
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -169,6 +172,16 @@ mod tests {
         assert!(left.iter().all(|n| !d.join(n).exists()));
         assert!(others.iter().all(|n| d.join(n).exists()));
         assert_eq!(load_session(&path), Some(session()));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_session_file_may_be_called_tmp() {
+        let d = dir("name");
+        let path = d.join("login.tmp");
+        save_session(&path, &session()).unwrap();
+        SessionLock::take(&path).unwrap().delete().unwrap();
+        assert!(!path.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
