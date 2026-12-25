@@ -319,13 +319,20 @@ pub async fn forge_install_handler(
     };
 
     // 4. Save job state in database. A pass makes one job: looked at and bound
-    // under one lock, so two requests at once make one.
+    // under one lock, so two requests at once make one. In one transaction with
+    // the job, so that a pass is never spent on a job that does not exist.
     let mut bound = None;
     {
         let conn = state.conn.lock().unwrap();
         if let Err(r) = crate::routes::still_active(&conn, job.token_id) {
             return r;
         }
+        let failed = |e: rusqlite::Error| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        // Whatever returns below without the commit leaves nothing behind.
+        let conn = match conn.unchecked_transaction() {
+            Ok(tx) => tx,
+            Err(e) => return failed(e),
+        };
         if with_pass {
             let pass = match crate::passes::find(&conn, token_str, crate::clock::unix_now()) {
                 Ok(p) => p,
@@ -340,7 +347,6 @@ pub async fn forge_install_handler(
             if let Err(e) = crate::passes::bind(&conn, pass.id, Some(&job.id), Some(&request_hash)) {
                 return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
             }
-            eprintln!("install pass {}: build {} begun", pass.id, job.id);
             bound = Some(pass.id);
         }
         if let Err(e) = db::insert_job(
@@ -354,10 +360,13 @@ pub async fn forge_install_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+            return failed(e);
         }
-        if let Err(e) = db::set_job_request(&conn, &job) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        if let Err(e) = db::set_job_request(&conn, &job).and_then(|()| conn.commit()) {
+            return failed(e);
+        }
+        if let Some(id) = bound {
+            eprintln!("install pass {id}: build {} begun", job.id);
         }
     }
 
@@ -370,27 +379,20 @@ pub async fn forge_install_handler(
             });
             (StatusCode::OK, Json(response_body)).into_response()
         }
-        Err(QueueError::QueueFull) => {
-            {
-                let conn = state.conn.lock().unwrap();
-                let finished_now = crate::clock::now_stored();
-                db::update_job_status(
-                    &conn,
-                    &job_id,
-                    "failed",
-                    None,
-                    Some(&finished_now),
-                    Some("Build queue is full. Service temporarily unavailable."),
-                ).ok();
-                // the pass may try again
-                if let Some(id) = bound {
-                    crate::passes::bind(&conn, id, None, None).ok();
-                }
+        Err(e) => {
+            let (status, why) = match e {
+                QueueError::QueueFull => (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.".to_string()),
+                QueueError::SendError(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)),
+            };
+            let conn = state.conn.lock().unwrap();
+            let finished_now = crate::clock::now_stored();
+            let note = "The build could not be queued. Service temporarily unavailable.";
+            db::update_job_status(&conn, &job_id, "failed", None, Some(&finished_now), Some(note)).ok();
+            // the pass may try again
+            if let Some(id) = bound {
+                crate::passes::bind(&conn, id, None, None).ok();
             }
-            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
-        }
-        Err(QueueError::SendError(e)) => {
-            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
+            crate::apierr::err(status, why)
         }
     }
 }

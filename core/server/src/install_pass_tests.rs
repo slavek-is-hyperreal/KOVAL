@@ -855,3 +855,20 @@ async fn a_code_and_a_profile_have_bodies_of_their_size() {
     assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(1024 * 1024))).await.status, 413);
     assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(512 * 1024))).await.status, 200);
 }
+
+/// A job that could not be stored does not use the pass up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_not_spent_on_a_job_that_was_not_stored() {
+    let r = rig().await;
+    let pass = r.pass(&r.builder()).await;
+    for event in ["INSERT", "UPDATE"] {
+        r.sql(&format!("CREATE TRIGGER broken BEFORE {event} ON jobs BEGIN SELECT RAISE(ABORT, 'disk'); END"));
+        assert_eq!(r.build(&pass, HARDWARE).await.status, 500, "{event}");
+        r.sql("DROP TRIGGER broken");
+        assert_eq!(r.count("SELECT COUNT(*) FROM jobs"), 0, "{event}: half a job was left");
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE job_id IS NOT NULL"), 0, "{event}");
+    }
+    let a = r.build(&pass, HARDWARE).await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    r.done(a.json()["job_id"].as_str().unwrap()).await;
+}
