@@ -113,6 +113,8 @@ pub struct Caller {
     pub id: i64,
     pub name: String,
     pub kind: Kind,
+    /// The program's name in the role file; empty for break-glass and a pass.
+    pub client: String,
     pub rights: Rights,
     /// This route shows or changes things of others to this request: the
     /// route's row in the table says so and the request has the scope `all`.

@@ -12,8 +12,6 @@
 pub mod accounts;
 pub mod act;
 pub mod factor;
-#[cfg(test)]
-mod tests;
 
 use crate::logbook::Logbook;
 use act::{Approval, Asked, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
@@ -263,6 +261,8 @@ pub struct Engine {
     polls: Mutex<HashMap<i64, i64>>,
     /// Begun, and then neither committed nor marked: never tried again.
     broken: Mutex<HashSet<i64>>,
+    /// One at a time does what approved acts left to do.
+    working: Mutex<()>,
     #[cfg(test)]
     pub cut: Mutex<Option<Cut>>,
 }
@@ -378,6 +378,7 @@ impl Engine {
             clock: Clock::default(),
             polls: Default::default(),
             broken: Default::default(),
+            working: Default::default(),
             #[cfg(test)]
             cut: Default::default(),
         }
@@ -426,6 +427,7 @@ impl Engine {
 
     /// Does what approved acts left to do, oldest first. What fails stays.
     fn finish_work(&self, conn: &Mutex<Connection>) -> Result<(), rusqlite::Error> {
+        let _one = locked(&self.working);
         let all: Vec<(i64, String, String)> = {
             let conn = locked(conn);
             let mut s = conn.prepare("SELECT id, act, work FROM act_work ORDER BY id")?;
@@ -925,3 +927,8 @@ impl Logbook {
         self.begun_with(entry, LogAct::of_word(act)?, factor, s.named.target, s.named.count, Digest::parse(digest)?)
     }
 }
+
+#[cfg(test)]
+mod http_tests;
+#[cfg(test)]
+mod tests;

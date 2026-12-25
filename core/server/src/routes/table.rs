@@ -234,8 +234,13 @@ pub fn check(route: &Route) -> Result<(), String> {
 
 /// The routes of the table, each behind its gate.
 pub fn router(state: &AppState) -> Router<AppState> {
+    router_of(state, ROUTES)
+}
+
+/// The same for any rows (the tests of rows that are not in the table yet).
+pub fn router_of(state: &AppState, rows: &'static [Route]) -> Router<AppState> {
     let mut router = Router::new();
-    for row in ROUTES {
+    for row in rows {
         if let Err(e) = check(row) {
             panic!("route table: {e}");
         }
@@ -319,7 +324,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let mut caller = if row.pass && raw.starts_with(PASS_PREFIX) {
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
-        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
+        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, client: String::new(), rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
         let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll).map_err(|e| {
             let mut response = auth::error_response(&e);
@@ -328,7 +333,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
             }
             response
         })?;
-        Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, until: who.until, pass: None }
+        Caller { id: who.token.id, name: who.token.name, kind: who.kind, client: who.client, rights: who.rights, others: false, until: who.until, pass: None }
     };
     for &(name, scope) in needs {
         if !caller.rights.allows(name, scope) {

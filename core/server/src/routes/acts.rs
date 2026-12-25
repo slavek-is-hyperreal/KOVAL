@@ -234,14 +234,14 @@ pub async fn list_handler(State(state): State<AppState>, Extension(engine): Exte
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum SentProof {
-    Phone(Zeroizing<String>),
+    Phone(String),
     Computer(String),
 }
 
 impl From<SentProof> for Proof {
     fn from(p: SentProof) -> Proof {
         match p {
-            SentProof::Phone(code) => Proof::Phone(code),
+            SentProof::Phone(code) => Proof::Phone(Zeroizing::new(code)),
             SentProof::Computer(text) => Proof::Computer(text),
         }
     }
@@ -292,7 +292,7 @@ struct Yes {
     word: String,
     proof: SentProof,
     #[serde(default)]
-    secrets: BTreeMap<String, Zeroizing<String>>,
+    secrets: BTreeMap<String, String>,
 }
 
 /// `POST /acts/:number/approve`: does the act, once.
@@ -308,7 +308,7 @@ pub async fn approve_handler(
         Ok(y) => y,
         Err(r) => return r,
     };
-    let sent = Sent { digest: yes.snapshot, word: yes.word, proof: yes.proof.into(), secrets: yes.secrets };
+    let sent = Sent { digest: yes.snapshot, word: yes.word, proof: yes.proof.into(), secrets: yes.secrets.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect() };
     let n = number.clone();
     // Its last step may move many files.
     let done = tokio::task::spawn_blocking(move || engine.approve(&state.conn, &who(&caller, &standing), &n, &sent, &state.auth.signin.log, &may(&caller))).await;

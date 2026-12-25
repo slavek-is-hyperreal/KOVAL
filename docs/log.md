@@ -25,7 +25,7 @@ cannot be written and is not lost. A crash at the wrong moment writes such a lin
 is whose it is; who asked stands on the `access` line. `access` is written for requests that change something or give
 contents (programs, job logs), and for every refusal; lists and states that are only read are not, and status polls are a
 number per minute. The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
-factor (they do not exist yet), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
+factor (written, not switched on yet: [frontends.md](frontends.md)), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
 
 While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more
 than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
@@ -82,7 +82,7 @@ After a power cut the server can use a `seq` again that the other computer alrea
 - Lines of `lasting` (also `act.begun`, forced to disk before the database commits) are synced at once, others at least
   once a second. A failed `fsync` closes the class until the log is opened again; it is never retried and called a success.
 - At start: half a line is saved in `torn/` and `recovered` says so; a missing end record of a file is written; a recorded
-  deletion is completed; every `act.begun` without `act.done` or `act.not_done` goes back to the server, which looks it up.
+  deletion is completed; every `act.begun` without `act.done` or `act.not_done` goes back to the server, which looks it up: a dangerous act by the digest of its snapshot (`sha384`), others by their object.
 - Full disk. `gate` lines (new jobs, what gives rights) are refused, and with them the thing itself. `reserve` lines (purge,
   block a plugin) may use the 64 MiB kept back. `always` lines (sign in, cancel, disable, block an account, download) use it
   too, and when nothing is left the thing goes on and `lines.lost` later says how many lines are missing. `after` lines are
