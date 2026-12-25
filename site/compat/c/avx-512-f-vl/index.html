@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AVX-512 F, VL in C and C++ - KOVAL</title>
+<meta name="description" content="2,647 functions and what happens to each on five processors when KOVAL builds with SWARog.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/c/avx-512-f-vl/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/c/avx-512-f-vl/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/blog/">Blog</a><a href="/compat/" aria-current="true">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/compat/c/avx-512-f-vl/" hreflang="pl" lang="pl">Polski</a></nav>
+</header>
+<main>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
+<p class="crumbs"><a href="/compat/">Compatibility</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
+<h1>AVX-512 F, VL in C and C++</h1>
+<p class="lead">2,647 functions and what happens to each on five processors when KOVAL builds with SWARog.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 22 December 2026. There is no release yet.</p>
+<ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 4%, Almost 4%, Builds, not surely compared 92%, Does not work 0%"><g><title>Sure: 4%</title><rect class="bar-sure" x="0%" y="0" width="4%" height="12"/></g><g><title>Almost: 4%</title><rect class="bar-almost" x="4%" y="0" width="4%" height="5"/><rect class="bar-almost" x="4%" y="7" width="4%" height="5"/></g><g><title>Builds, not surely compared: 92%</title><rect class="bar-builds" x="8%" y="0" width="92%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>4%</b> sure</span></li><li><b>any x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 54%, Almost 6%, Builds, not surely compared 40%, Does not work 0%"><g><title>Sure: 54%</title><rect class="bar-sure" x="0%" y="0" width="54%" height="12"/></g><g><title>Almost: 6%</title><rect class="bar-almost" x="54%" y="0" width="6%" height="5"/><rect class="bar-almost" x="54%" y="7" width="6%" height="5"/></g><g><title>Builds, not surely compared: 40%</title><rect class="bar-builds" x="60%" y="0" width="40%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>54%</b> sure</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 4%, Almost 4%, Builds, not surely compared 92%, Does not work 0%"><g><title>Sure: 4%</title><rect class="bar-sure" x="0%" y="0" width="4%" height="12"/></g><g><title>Almost: 4%</title><rect class="bar-almost" x="4%" y="0" width="4%" height="5"/><rect class="bar-almost" x="4%" y="7" width="4%" height="5"/></g><g><title>Builds, not surely compared: 92%</title><rect class="bar-builds" x="8%" y="0" width="92%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>4%</b> sure</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li></ul>
+<h2>The functions by kind</h2><ul><li><a href="/compat/c/avx-512-f-vl/arithmetic/">Arithmetic</a> <small>579 functions</small></li><li><a href="/compat/c/avx-512-f-vl/cast/">Cast</a> <small>24 functions</small></li><li><a href="/compat/c/avx-512-f-vl/compare/">Compare</a> <small>250 functions</small></li><li><a href="/compat/c/avx-512-f-vl/convert/">Convert</a> <small>445 functions</small></li><li><a href="/compat/c/avx-512-f-vl/elementary-math-functions/">Elementary Math Functions</a> <small>78 functions</small></li><li><a href="/compat/c/avx-512-f-vl/load/">Load</a> <small>131 functions</small></li><li><a href="/compat/c/avx-512-f-vl/logical/">Logical</a> <small>102 functions</small></li><li><a href="/compat/c/avx-512-f-vl/mask/">Mask</a> <small>27 functions</small></li><li><a href="/compat/c/avx-512-f-vl/move/">Move</a> <small>49 functions</small></li><li><a href="/compat/c/avx-512-f-vl/set/">Set</a> <small>45 functions</small></li><li><a href="/compat/c/avx-512-f-vl/shift/">Shift</a> <small>204 functions</small></li><li><a href="/compat/c/avx-512-f-vl/special-math-functions/">Special Math Functions</a> <small>188 functions</small></li><li><a href="/compat/c/avx-512-f-vl/store/">Store</a> <small>156 functions</small></li><li><a href="/compat/c/avx-512-f-vl/swizzle/">Swizzle</a> <small>369 functions</small></li></ul>
+</main>
+<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>
