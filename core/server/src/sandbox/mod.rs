@@ -505,7 +505,12 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let guest_exit = std::fs::read_to_string(meta_out.join("exit_code"))
         .ok()
         .and_then(|s| s.trim().parse::<i32>().ok());
-    let guest_log = std::fs::read(meta_out.join("log"))
+    let guest_log = std::fs::File::open(meta_out.join("log"))
+        .and_then(|f| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, 4 << 20), &mut b)?;
+            Ok(b)
+        })
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
     Ok(VmResult { out_dir: out, guest_exit, guest_log })
