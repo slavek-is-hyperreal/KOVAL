@@ -9,6 +9,7 @@
 //   ... read the operands, compute, patch the saved flags, write the result ...
 //   popf
 //   mov   slot, scratch
+//   mov   $0, every word used            it may have held a key; the instruction left none
 //   lea   (128 + slots)(%rsp), %rsp
 //
 // so nothing changes but the destination and the flags the SDM defines. Flags it calls
@@ -39,6 +40,7 @@ inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool Extra
     if (!is_contained(Dst, R))
       Saved.push_back({R, Slot++});
   Depth = 0;
+  Captured = false;
   Frame = (C.Is64 ? 128 : 0) + int64_t(W) * Slot;
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(-Frame)}));
   moved(Frame);
@@ -50,10 +52,15 @@ inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool Extra
 
 inline void Rewriter::end() {
   unsigned W = ptr() / 8;
+  if (Captured)
+    wipe(-int64_t(W));
   put(C.Is64 ? "POPF64" : "POPF32", {});
   moved(-int64_t(W));
-  for (auto [R, K] : Saved)
+  wipe(-int64_t(W)); // the flags; still inside the 128 bytes no signal handler touches
+  for (auto [R, K] : Saved) {
     put(sized("MOV", ptr(), "rm"), cat({{r(R, ptr())}, stack(K * W)}));
+    wipe(K * W);
+  }
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(Frame)}));
   moved(-Frame);
 }

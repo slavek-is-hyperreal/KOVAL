@@ -54,7 +54,7 @@ mov   scratch registers, slots
 pushf
 ...   read the operands, compute, put the new flags into the saved ones, write the result
 popf
-mov   slots, scratch registers
+mov   slots, scratch registers; every word used is then set to 0
 lea   (128 + slots)(%rsp), %rsp
 ```
 
@@ -100,10 +100,10 @@ constant-time checker's of the pass ([guarantees.md](guarantees.md#crypto)): the
 some old processors it does. No timing was measured. `test/asm/check_code.py` checks the machine
 code of every form.
 
-**Secrets on the stack.** The replaced instruction wrote nothing to memory. The replacement saves
-registers below the red zone and does not clear them afterwards. Code that wipes its registers
-because they held a key can leave copies there, until something else uses that part of the stack.
-The host's scan does not show this; the list of places in the report does.
+**Keys on the stack.** The replaced instruction wrote nothing to memory, and a register that is
+saved for a moment may hold a key. So every replacement overwrites each word it used before it
+ends; the test looks for anything left. There is no option to turn it off. If a signal arrives in
+the middle, the kernel saves all registers on the stack anyway, with or without a replacement.
 
 ## Report
 
@@ -132,4 +132,4 @@ hand: it is replaced, and one that could not be is a warning.
   without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
-- Mutations 220 to 259.
+- Mutations 220 to 261.

@@ -384,7 +384,10 @@ private:
     moved(ptr() / 8);
     put(C.Is64 ? "POP64r" : "POP32r", {r(To, ptr())});
     moved(-int64_t(ptr() / 8));
+    Captured = true;
   }
+  /// Overwrites one word of the frame: a register in it may have held a key.
+  void wipe(int64_t Disp) { put(C.Is64 ? "MOV64mi32" : "MOV32mi", cat({stack(Disp), {imm(0)}})); }
   /// The saved flags get the bits of New in the places of Defined.
   void patchFlags(int New, unsigned Defined) {
     put("AND32mi", cat({stack(0), {imm(int32_t(~Defined))}}));
@@ -426,6 +429,7 @@ private:
   SMLoc At;
   int64_t Depth = 0;
   int64_t Frame = 0;
+  bool Captured = false; // captureFlags left a word below the stack pointer
   SmallVector<std::pair<int, int>, 8> Saved;
 };
 

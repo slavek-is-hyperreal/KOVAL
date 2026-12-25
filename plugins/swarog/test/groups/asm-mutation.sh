@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 220-259 (without 256) of group asm: swarog-as built from a changed copy of asm/. Those of the
+# Mutations 220-261 of group asm: swarog-as built from a changed copy of asm/. Those of the
 # sequences must change the checksum of the results (which the control shows to be the known one,
 # compared with the real instructions by the test group); the others must fail test_asm.py, the
 # check of the machine code or the unwinder. Sourced by run-mutation.sh.
-echo "== mutations 220-259: assembly"
+echo "== mutations 220-261: assembly"
 asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
 eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
 asm_sums() { # <swarog-as> <directory>: both checksums, or why there are none
   local b
   for b in 64 32; do
     asm_build "$1" "$2-$b" $b > "$2.log" 2>&1 || { echo "build failed"; continue; }
-    timeout 300 "$2-$b/run" x | sed 's/.*checksum //'
+    timeout 300 "$2-$b/run" x > "$2-$b/out" || echo "exit status $?"   # something left on the stack
+    sed 's/.*checksum //' "$2-$b/out"
   done
 }
 asm_want=$(sed 's/.* //' "$HERE/asm/checksum.txt")
@@ -91,6 +92,10 @@ asm_mutant 248 code $Q 'read(W, T, A);
     read(W, T, A);
     ri("ROR"'
 asm_mutant 249 unwinds Rewrite.h 'MCELFStreamer::emitCFIAdjustCfaOffset(Bytes, At);' ';'
+asm_mutant 256 sums $Q 'wipe(K * W);' ';'
+asm_mutant 260 sums $Q 'wipe(-int64_t(W)); // the flags' '// the flags'
+asm_mutant 261 sums $Q 'if (Captured)
+    wipe(-int64_t(W));' ''
 # the decisions
 asm_mutant 250 behaves $Q 'Dst == SP || Dst2 == SP' 'Dst2 == SP'
 asm_mutant 251 behaves Rewrite.h 'H.Pred == PrefixInst || H.Pred == Data' 'H.Pred == PrefixInst'
