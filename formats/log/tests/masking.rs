@@ -127,3 +127,20 @@ fn the_whole_line_is_guarded() {
     assert!(!line.contains("secret") && line.contains(MASK), "{line}");
     let _: serde_json::Value = serde_json::from_str(&line).unwrap();
 }
+
+/// Eight times the text takes about eight times as long, not sixty-four.
+#[test]
+fn a_hostile_text_takes_time_by_its_length() {
+    let m = known();
+    let took = |piece: &str, bytes: usize| {
+        let text = piece.repeat(bytes / piece.len());
+        let start = std::time::Instant::now();
+        m.text(&text);
+        m.foreign(&text);
+        start.elapsed()
+    };
+    for piece in ["eyJ", "koval_", "kip_", "key=", "authorization:", "-----BEGIN", "://a:", "s3cr3t-Valu", "%41"] {
+        let (small, large) = (took(piece, 1 << 13), took(piece, 1 << 16));
+        assert!(large < small * 24 + std::time::Duration::from_millis(300), "{piece}: {small:?} -> {large:?}");
+    }
+}

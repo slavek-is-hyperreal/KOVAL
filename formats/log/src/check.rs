@@ -107,10 +107,8 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
     let mut anchors = Anchors { at: Default::default(), deleted: Vec::new() };
     let mut unreadable = 0;
     for path in &files {
-        let mut n = 0;
-        for line in Lines::open(path)? {
+        for (line, n) in Lines::open(path)?.zip(1u64..) {
             let line = line?;
-            n += 1;
             if !line.ended && !line.too_long {
                 report.unfinished.push(path.clone());
                 continue;
@@ -136,10 +134,8 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
         let mut broken = None;
         let mut next: Option<(u64, String)> = None;
         'files: for path in &files {
-            let mut n = 0;
-            for line in Lines::open(path)? {
+            for (line, n) in Lines::open(path)?.zip(1u64..) {
                 let line = line?;
-                n += 1;
                 if !line.ended {
                     continue;
                 }

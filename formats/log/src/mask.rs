@@ -113,7 +113,9 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
             if tail.len() >= 8 && tail.iter().any(u8::is_ascii_digit) {
                 out.push(i..end);
             }
-            at = i + 1;
+            // A later start inside this word ends at the same place: looking
+            // again would take quadratic time on a hostile text.
+            at = end;
         }
     }
     // JSON web tokens.
@@ -129,7 +131,7 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
                 continue;
             }
         }
-        at = i + 1;
+        at = a;
     }
     // Private keys in PEM form; without an end, everything after the start.
     let mut at = 0;
@@ -166,6 +168,7 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
             }
             let end = run(t, p, |b| !b.is_ascii_whitespace() && b != b'"' && b != b',');
             let v = &t[p..end];
+            at = end.max(at);
             if !v.is_empty() && (header || v.len() >= 12 && v.iter().any(|b| !b.is_ascii_lowercase())) {
                 out.push(p..end);
             }
@@ -199,6 +202,7 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
             }
             p = run(t, p + 1, |b| b == b' ' || b == b'"' || b == b'\'');
             let end = run(t, p, |b| !b.is_ascii_whitespace() && !matches!(b, b'&' | b'"' | b'\'' | b',' | b';'));
+            at = end.max(at);
             if end - p >= 4 && !t[p..end].starts_with(b"[masked") {
                 out.push(p..end);
             }
@@ -386,7 +390,9 @@ impl Masker {
     }
 
     fn finish(&self, block: &str) -> String {
-        let cleaned = clean_line(block, usize::MAX);
+        // Only the start is kept, so only the start is looked at again; the
+        // slack keeps a secret at the edge whole.
+        let cleaned = clean_line(block, MAX_FOREIGN + SLACK);
         // Cleaning may join what was apart (runs of spaces).
         let again = self.masked(&cleaned, true);
         again.chars().take(MAX_FOREIGN).collect()

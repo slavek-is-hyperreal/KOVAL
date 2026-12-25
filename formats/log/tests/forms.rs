@@ -51,7 +51,10 @@ fn a_name_is_not_a_place_for_secrets_or_sentences() {
 
 #[test]
 fn the_published_schema_is_the_types() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/koval-log.v1.schema.json");
+    // `formats/schema/` after the folders moved, `schema/` before.
+    let moved = concat!(env!("CARGO_MANIFEST_DIR"), "/../schema/koval-log.v1.schema.json");
+    let today = concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/koval-log.v1.schema.json");
+    let path = if std::path::Path::new(moved).exists() { moved } else { today };
     let want = serde_json::to_string_pretty(&schema::schema()).unwrap() + "\n";
     if std::env::var_os("KOVAL_WRITE_SCHEMA").is_some() {
         std::fs::write(path, &want).unwrap();
