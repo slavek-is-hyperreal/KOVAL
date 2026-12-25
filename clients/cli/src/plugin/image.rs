@@ -63,23 +63,25 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
     }
     let (Some(bwrap), Some(unsquashfs)) = (tool("bwrap"), tool("unsquashfs")) else { return Err(Unread::NoTools) };
     let mut sandbox = Command::new(&bwrap);
-    sandbox.args(["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"]);
+    // User 0 of an own user namespace, without capabilities: only then does
+    // `unsquashfs` keep set-user-id bits, which `check` counts.
+    sandbox.args(["--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"]);
     for dir in ["/usr", "/bin", "/lib", "/lib64"] {
         sandbox.args(["--ro-bind-try", dir, dir]);
     }
     sandbox.args(["--proc", "/proc", "--dev", "/dev"]);
-    // A sandbox that cannot start is told apart from an image that cannot be read.
-    let works = |mut c: Command| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    // A sandbox that cannot start is told apart from an image that cannot be
+    // read. `unsquashfs -version` ends with 0 or 1, by version.
     let mut probe = Command::new(&bwrap);
     probe.args(sandbox.get_args()).arg("--").arg(&unsquashfs).arg("-version");
-    // `unsquashfs -version` ends with 0 or 1, by version.
-    let started = probe.stdin(Stdio::null()).stderr(Stdio::null()).output().is_ok_and(|o| !o.stdout.is_empty());
-    if !started && !works(Command::new("/nonexistent-koval")) {
+    if !probe.stdin(Stdio::null()).stderr(Stdio::null()).output().is_ok_and(|o| !o.stdout.is_empty()) {
         return Err(Unread::NoSandbox);
     }
     sandbox.arg("--ro-bind").arg(image).arg("/image").arg("--bind").arg(work).arg("/out");
     sandbox.arg("--").arg(&unsquashfs).args(["-no-progress", "-no-xattrs", "-processors", "2", "-d", "/out/root", "/image"]);
-    sandbox.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let said = work.join("errors");
+    let errors = std::fs::File::create(&said).map_err(|_| Unread::Failed)?;
+    sandbox.stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors);
     // SAFETY: setrlimit only, between fork and exec.
     unsafe {
         sandbox.pre_exec(|| {
@@ -109,7 +111,28 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
     let there = work.join("root").is_dir();
     match status.code() {
         Some(0) if there => Ok(None),
-        Some(2) if there => Ok(Some(Unread::Partly)),
+        // 2: not everything could be made as it was.
+        Some(2) if there => Ok((!only_owners_and_devices(&said)).then_some(Unread::Partly)),
         _ => Err(Unread::Failed),
     }
+}
+
+/// Whether all that `unsquashfs` complained of is what no content depends on:
+/// owners that do not exist here and device nodes. A file name with a line end
+/// cannot hide a real complaint: its first line stays one.
+fn only_owners_and_devices(said: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(said) else { return false };
+    let mut text = String::new();
+    if std::io::Read::read_to_string(&mut std::io::Read::take(file, 16 << 20), &mut text).is_err() || text.len() >= 16 << 20 {
+        return false;
+    }
+    let harmless = |l: &str| {
+        l.is_empty()
+            || l.starts_with("set_attributes: failed to change uid and gids on ")
+            || l.starts_with("create_inode: failed to create character device ")
+            || l.starts_with("create_inode: failed to create block device ")
+            || l.starts_with("create_inode: could not create character device ")
+            || l.starts_with("create_inode: could not create block device ")
+    };
+    text.lines().all(harmless)
 }

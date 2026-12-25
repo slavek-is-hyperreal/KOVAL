@@ -213,27 +213,27 @@ impl Report {
             }
             let count = self.totals.get(kind).copied().unwrap_or(0).max(of.len());
             let mut said = match *kind {
-                "network_imports" => tr!("{count} programs import network functions", count),
-                "dlopen" => tr!("{count} programs load code while running (dlopen)", count),
-                "ptrace" => tr!("{count} programs can trace other programs (ptrace)", count),
-                "mount" => tr!("{count} programs can mount file systems", count),
-                "unknown_syscall" => tr!("{count} programs make system calls whose number cannot be read", count),
-                "other_machine" => tr!("{count} files are code for another processor, not examined", count),
-                "setid" => tr!("{count} files are set-user-id or set-group-id", count),
-                "fetcher" => tr!("{count} programs in the image fetch from the network (curl, git ...)", count),
-                "unpackaged" => tr!("{count} programs and scripts are in no distribution package", count),
-                "changed_file" => tr!("{count} files of the package are new or changed", count),
+                "network_imports" => tr!("programs that import network functions: {count}", count),
+                "dlopen" => tr!("programs that load code while running (dlopen): {count}", count),
+                "ptrace" => tr!("programs that can trace other programs (ptrace): {count}", count),
+                "mount" => tr!("programs that can mount file systems: {count}", count),
+                "unknown_syscall" => tr!("programs with system calls whose number cannot be read: {count}", count),
+                "other_machine" => tr!("files with code for another processor, not examined: {count}", count),
+                "setid" => tr!("set-user-id or set-group-id files: {count}", count),
+                "fetcher" => tr!("programs in the image that fetch from the network (curl, git ...): {count}", count),
+                "unpackaged" => tr!("programs and scripts in no distribution package: {count}", count),
+                "changed_file" => tr!("new or changed files of the package: {count}", count),
                 _ => {
                     let mut hosts: Vec<&str> = of.iter().map(|f| f.value.as_str()).collect();
                     hosts.sort_unstable();
                     hosts.dedup();
-                    tr!("addresses of {count} servers not in sends_to stand in programs and files", count = hosts.len())
+                    tr!("servers not in sends_to whose addresses stand in programs and files: {count}", count = hosts.len())
                 }
             };
             let listed = of.iter().filter(|f| f.package == Some(true)).count();
             if listed > 0 && *kind != "address" {
                 said.push(' ');
-                said += &tr!("({count} of them from distribution packages, says the image)", count = listed);
+                said += &tr!("(from distribution packages, says the image: {count})", count = listed);
             }
             line(out, "  ", &said);
             if self.all {

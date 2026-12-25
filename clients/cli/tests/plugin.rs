@@ -304,7 +304,7 @@ fn no_kind_of_finding_pushes_another_off_the_screen() {
     let r = check(&package("1.0.0", &image), &[]);
     assert!(on_screen(&r.out, &["past the C library", "usr/bin/tool"]).is_some(), "{}", r.out);
     assert!(on_screen(&r.out, &["more of the kind packed"]).is_some(), "{}", r.out);
-    assert!(r.out.contains("60 programs import network functions"), "{}", r.out);
+    assert!(r.out.contains("import network functions: 60"), "{}", r.out);
     assert!(r.out.lines().count() < 45, "{}", r.out);
 }
 
@@ -337,11 +337,32 @@ fn counts_are_counted_and_listed_with_all() {
         .with("var/lib/dpkg/info/x.list", b"/usr/bin/a\n");
     let file = package("1.0.0", &image);
     let r = check(&file, &[]);
-    for words in ["2 programs import network functions", "1 of them from distribution packages, says the image", "1 files are set-user-id"] {
+    for words in ["network functions: 2", "says the image: 1", "set-group-id files: 1"] {
         assert!(on_screen(&r.out, &[words]).is_some(), "{words}:\n{}", r.out);
     }
     assert!(!r.out.contains("image/usr/bin/a"), "{}", r.out);
     assert!(check(&file, &["--all"]).out.contains("image/usr/bin/a"));
+}
+
+/// Device nodes and owners that cannot be made here leave nothing unread.
+#[test]
+fn a_device_and_a_foreign_owner_do_not_make_an_image_partly_read() {
+    let dir = source("1.0.0", &Image::honest());
+    let tree = folder();
+    put(&tree, "koval/plugin", &elf(HONEST, &[], &[], true));
+    std::fs::set_permissions(tree.join("koval/plugin"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_file(dir.join("rootfs.squashfs")).unwrap();
+    let done = Command::new("mksquashfs")
+        .args([s(&tree), s(&dir.join("rootfs.squashfs")), "-noappend", "-no-progress"])
+        .args(["-p", "console c 600 0 0 5 1", "-p", "owned f 4755 1234 1234 echo x"])
+        .output()
+        .expect("mksquashfs");
+    assert!(done.status.success());
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = check(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert!(!r.out.contains("LOOKED AT"), "{}", r.out);
+    assert!(on_screen(&r.out, &["set-group-id files: 1"]).is_some(), "{}", r.out);
 }
 
 #[test]
