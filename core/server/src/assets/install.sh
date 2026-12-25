@@ -822,7 +822,7 @@ fi
 
 # What is installed: programs into bin/, and libraries, headers, pkg-config and other files into lib/, include/ and
 # share/ beside it. ITEMS holds one path below PREFIX_DIR on a line.
-PREFIX_DIR=${INSTALL_DIR%/*}
+PREFIX_DIR=$(dirname "$INSTALL_DIR")
 ITEMS="${TMP_DIR}/items"
 # pkg-config files name the build prefix /usr: point them at this one.
 repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
