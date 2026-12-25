@@ -44,7 +44,7 @@ const READABLE_S: i64 = 3600;
 const DAY_S: i64 = 24 * 3600;
 /// How long "I did not ask for this" stops a program.
 pub const STOP_S: i64 = DAY_S;
-/// Wishes that were not done are forgotten after this.
+/// Refused and expired wishes are forgotten after this.
 const KEEP_S: i64 = 2 * DAY_S;
 /// The same as for the addresses in the event log.
 const KEEP_ADDRESS_S: i64 = 30 * DAY_S;
@@ -92,18 +92,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
         CREATE TABLE IF NOT EXISTS act_proofs (proof TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS act_work (id INTEGER PRIMARY KEY AUTOINCREMENT, act TEXT NOT NULL, work TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS act_admins (person INTEGER PRIMARY KEY);",
+        CREATE TABLE IF NOT EXISTS act_people (person INTEGER PRIMARY KEY, admin INTEGER NOT NULL CHECK (admin IN (0, 1)), rights TEXT NOT NULL);",
     )
 }
 
 /// How an act ended whose `begun` line has no ending, by its snapshot. What
-/// was begun and not committed is `failed` and never tried again.
-pub fn ended(conn: &Connection, digest: &str) -> Result<bool, rusqlite::Error> {
-    let done: bool = conn.query_row("SELECT COUNT(*) > 0 FROM acts WHERE digest = ?1 AND status = 'approved'", [digest], |r| r.get(0))?;
-    if !done {
-        conn.execute("UPDATE acts SET status = 'failed', ended_at = ?2 WHERE digest = ?1 AND status = 'waiting'", params![digest, crate::clock::unix_now()])?;
-    }
-    Ok(done)
+/// was begun and not committed is `failed` and never tried again. `None`: no
+/// wish has this snapshot, so the act did not come this way.
+pub fn ended(conn: &Connection, digest: &str) -> Result<Option<bool>, rusqlite::Error> {
+    let status: Option<String> = conn.query_row("SELECT status FROM acts WHERE digest = ?1", [digest], |r| r.get(0)).optional()?;
+    let Some(status) = status.map(|s| Status::of(&s)) else { return Ok(None) };
+    conn.execute("UPDATE acts SET status = 'failed', ended_at = ?2 WHERE digest = ?1 AND status = 'waiting'", params![digest, crate::clock::unix_now()])?;
+    Ok(Some(status == Status::Approved))
 }
 
 /// `KOVAL_PANEL_URL`: where people reach the panel. Without it answers have no
@@ -120,15 +120,21 @@ pub fn panel_address(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Stri
     ))
 }
 
-/// Remembers whether the newest sign-in of a person came with `koval-admin`.
-/// Who counts as an administrator: with this *and* a factor that works.
-pub fn note_admin(conn: &Connection, person: i64, admin: bool) -> Result<(), rusqlite::Error> {
-    let known: bool = conn.query_row("SELECT COUNT(*) > 0 FROM act_admins WHERE person = ?1", [person], |r| r.get(0))?;
-    match (known, admin) {
-        (false, true) => conn.execute("INSERT INTO act_admins (person) VALUES (?1)", [person]).map(drop),
-        (true, false) => conn.execute("DELETE FROM act_admins WHERE person = ?1", [person]).map(drop),
-        _ => Ok(()),
+/// Remembers of the newest sign-in of a person whether it came with
+/// `koval-admin`, and all rights of their roles before the ceiling of any
+/// program ([`crate::rolemap::Decision::gives`]). Who counts as an
+/// administrator: with this role *and* a factor that works.
+pub fn note_person(conn: &Connection, person: i64, admin: bool, rights: &str) -> Result<(), rusqlite::Error> {
+    // Asked first: this runs at every request, and a write costs a commit.
+    let same: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = ?2 AND rights = ?3",
+        params![person, admin, rights],
+        |r| r.get(0),
+    )?;
+    if !same {
+        conn.execute("INSERT OR REPLACE INTO act_people (person, admin, rights) VALUES (?1, ?2, ?3)", params![person, admin, rights])?;
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -474,7 +480,7 @@ impl Engine {
         let conn = locked(conn);
         self.end_overdue(&conn)?;
         let now = self.wall();
-        conn.execute("DELETE FROM acts WHERE status NOT IN ('waiting', 'approved') AND asked_at < ?1", [now - KEEP_S])?;
+        conn.execute("DELETE FROM acts WHERE status IN ('refused', 'expired') AND asked_at < ?1", [now - KEEP_S])?;
         conn.execute("UPDATE acts SET address = '' WHERE address <> '' AND asked_at < ?1", [now - KEEP_ADDRESS_S])?;
         conn.execute("DELETE FROM act_proofs WHERE used_at < ?1", [now - KEEP_S])?;
         conn.execute("DELETE FROM act_stops WHERE until <= ?1", [now]).map(drop)

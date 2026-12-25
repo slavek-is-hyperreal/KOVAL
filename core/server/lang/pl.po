@@ -307,12 +307,20 @@ msgid "Its last sign-in came with the role of an ADMINISTRATOR."
 msgstr "Jego ostatnie logowanie przyszło z rolą ADMINISTRATORA."
 
 #: core/server/src/acts/accounts.rs
-msgid "Its last sign-in brought no rights that are known here; the next one decides."
-msgstr "Jego ostatnie logowanie nie przyniosło żadnych znanych tu praw; zdecyduje następne."
+msgid "Which rights it will have is NOT KNOWN here: it has not signed in since the server keeps them."
+msgstr "NIE WIADOMO tu, jakie prawa będzie miało: nie logowało się, odkąd serwer je zapisuje."
 
 #: core/server/src/acts/accounts.rs
-msgid "Rights its last sign-in brought: {rights}. The next one decides."
-msgstr "Prawa z jego ostatniego logowania: {rights}. Zdecyduje następne."
+msgid "Its roles gave it no rights at its last sign-in."
+msgstr "Przy ostatnim logowaniu jego role nie dawały żadnych praw."
+
+#: core/server/src/acts/accounts.rs
+msgid "Rights its roles gave it at its last sign-in: {rights}."
+msgstr "Prawa, które jego role dawały przy ostatnim logowaniu: {rights}."
+
+#: core/server/src/acts/accounts.rs
+msgid "If its roles were changed since then, at the identity provider or in the role file, the new ones count."
+msgstr "Jeśli od tego czasu jego role zmieniono, u dostawcy tożsamości albo w pliku ról, liczą się nowe."
 
 #: core/server/src/acts/accounts.rs
 msgid "Its earlier jobs, webhooks, codes and invitations stay ended."

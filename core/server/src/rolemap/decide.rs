@@ -127,6 +127,15 @@ impl Decision {
     pub fn brought(&self) -> String {
         self.from_token.iter().map(|(name, scope)| format!("{name}:{}", scope.word())).collect::<Vec<_>>().join(" ")
     }
+    /// What all roles give together, as one line, before any ceiling.
+    pub fn gives(&self) -> String {
+        let mut all = self.from_token.clone();
+        for (name, scope) in &self.from_file {
+            let held = all.entry(name.clone()).or_insert(*scope);
+            *held = (*held).max(*scope);
+        }
+        all.iter().map(|(name, scope)| format!("{name}:{}", scope.word())).collect::<Vec<_>>().join(" ")
+    }
     /// What this request may do when a newer token of the same person brought
     /// only `newest` ([`Self::brought`]): no more than that and what the file
     /// gives, and in any case one's own things to read. `None`: nothing.

@@ -213,7 +213,7 @@ impl World {
     fn admin(&self, sub: &str) -> i64 {
         let id = self.person(sub);
         let conn = locked(&self.conn);
-        note_admin(&conn, id, true).unwrap();
+        note_person(&conn, id, true, "").unwrap();
         conn.execute("INSERT INTO t_factors (person) VALUES (?1)", [id]).unwrap();
         id
     }
@@ -431,9 +431,10 @@ fn any_difference_shows_the_new_text_and_does_nothing() {
     let n = w.wish(admin, "rights.grant", &user.to_string());
     let mut shown = w.text(admin, &n);
     for change in [
-        "UPDATE tokens SET newest_rights = 'job.read:all' WHERE id = ?1",
+        "INSERT INTO act_people VALUES (?1, 0, 'job.read:own')",
+        "UPDATE act_people SET rights = 'job.read:all' WHERE person = ?1",
         "UPDATE tokens SET name = 'oidc:somebody else' WHERE id = ?1",
-        "INSERT INTO act_admins (person) VALUES (?1)",
+        "UPDATE act_people SET admin = 1 WHERE person = ?1",
         "UPDATE tokens SET subject = 'other' WHERE id = ?1",
     ] {
         locked(&w.conn).execute(change, [user]).unwrap();
@@ -768,7 +769,7 @@ fn who_counts_as_an_administrator() {
     // No role, no factor, blocked, or of another provider: does not count, so
     // the other one is the last.
     for (off, on) in [
-        ("DELETE FROM act_admins WHERE person = ?1", "INSERT INTO act_admins VALUES (?1)"),
+        ("UPDATE act_people SET admin = 0 WHERE person = ?1", "UPDATE act_people SET admin = 1 WHERE person = ?1"),
         ("DELETE FROM t_factors WHERE person = ?1", "INSERT INTO t_factors (person) VALUES (?1)"),
         ("UPDATE tokens SET is_active = 0 WHERE id = ?1", "UPDATE tokens SET is_active = 1 WHERE id = ?1"),
         ("UPDATE tokens SET issuer = 'https://other' WHERE id = ?1", "UPDATE tokens SET issuer = 'https://id.example' WHERE id = ?1"),
@@ -894,7 +895,8 @@ fn an_act_that_fails_changes_nothing_and_is_not_tried_again() {
 fn text_word_and_digest_are_the_same_on_both_surfaces_and_in_both_languages() {
     let w = World::new();
     let (admin, user) = (w.admin("anna"), w.person("bob"));
-    locked(&w.conn).execute("UPDATE tokens SET name = ?1, newest_rights = 'job.read:own' WHERE id = ?2", rusqlite::params!["oidc:Bob\u{202e} \"approved\"\n", user]).unwrap();
+    note_person(&locked(&w.conn), user, false, "job.read:own").unwrap();
+    locked(&w.conn).execute("UPDATE tokens SET name = ?1 WHERE id = ?2", rusqlite::params!["oidc:Bob\u{202e} \"approved\"\n", user]).unwrap();
     for act in ["rights.grant", "admin.lock"] {
         let object = if act == "rights.grant" { user } else { w.admin("eva") };
         if act == "rights.grant" {
@@ -942,5 +944,19 @@ fn old_wishes_go_and_approved_ones_stay() {
     assert_eq!(w.stored(&n), Status::Approved);
     let left: i64 = locked(&w.conn).query_row("SELECT COUNT(*) FROM acts WHERE number = ?1", [&m], |r| r.get(0)).unwrap();
     assert_eq!(left, 0);
+    clean(w);
+}
+
+/// Root's commands (task 6b) will write such lines without a wish.
+#[test]
+fn a_begun_line_without_a_wish_is_looked_up_by_its_object() {
+    let w = World::new();
+    let (blocked, active) = (w.blocked("bob"), w.person("eva"));
+    for (i, id) in [blocked, active].into_iter().enumerate() {
+        let begun = w.log.begun_with(&by(1), LogAct::RightsGrant, Factor::Root, Some(id as u64), None, Digest::of(&[i as u8]));
+        assert!(begun.is_some());
+    }
+    let w = w.restart();
+    assert_eq!((w.lines("act.done").len(), w.lines("act.not_done").len()), (1, 1));
     clean(w);
 }

@@ -56,7 +56,7 @@ No reasons are given. An hour after its end a wish cannot be read any more. What
 
 ## Refusals
 
-Every refusal has `code`, `message` (English) and `reason`, a word for programs.
+Every refusal has `code` and `message` (English); those named in the table also have `reason`, a word for programs.
 
 | Status | `reason` | When |
 |---|---|---|

@@ -177,7 +177,7 @@ async fn who_may_ask() {
     assert_eq!(ask(older.clone()).await.0, 202);
     assert_eq!(n.send("GET", "/whoami", &at(now - 30, &["koval-read"]), "", "").await.0, 200);
     assert_eq!(ask(older).await.0, 403);
-    let noted: i64 = locked(&n.conn).query_row("SELECT COUNT(*) FROM act_admins a JOIN tokens t ON t.id = a.person WHERE t.subject = 'late'", [], |r| r.get(0)).unwrap();
+    let noted: i64 = locked(&n.conn).query_row("SELECT COUNT(*) FROM act_people a JOIN tokens t ON t.id = a.person WHERE t.subject = 'late' AND a.admin = 1", [], |r| r.get(0)).unwrap();
     assert_eq!(noted, 0, "nor does it count as an administrator");
     // Nothing unknown is taken.
     let admin = n.admin("gui");

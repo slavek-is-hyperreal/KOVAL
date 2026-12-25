@@ -35,16 +35,17 @@ struct Account {
     issuer: String,
     subject: String,
     active: bool,
-    /// What the newest sign-in brought, as it is stored.
-    rights: String,
+    /// What the roles gave at the newest sign-in, from the token and from the
+    /// role file. `None`: not known since this server keeps it.
+    rights: Option<String>,
     /// The newest sign-in came with `koval-admin`.
     admin: bool,
 }
 
 fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error> {
     tx.query_row(
-        "SELECT id, name, issuer, subject, is_active, newest_rights, id IN (SELECT person FROM act_admins)
-         FROM tokens WHERE id = ?1 AND issuer IS NOT NULL AND subject IS NOT NULL",
+        "SELECT id, name, issuer, subject, is_active, rights, IFNULL(admin, 0)
+         FROM tokens LEFT JOIN act_people ON person = id WHERE id = ?1 AND issuer IS NOT NULL AND subject IS NOT NULL",
         [id],
         |r| {
             Ok(Account {
@@ -53,7 +54,7 @@ fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error>
                 issuer: r.get(2)?,
                 subject: r.get(3)?,
                 active: r.get(4)?,
-                rights: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                rights: r.get(5)?,
                 admin: r.get(6)?,
             })
         },
@@ -111,10 +112,12 @@ impl DangerousAct for RightsGrant {
         if a.admin {
             lines.push(text!("Its last sign-in came with the role of an ADMINISTRATOR.").into());
         }
-        lines.push(match a.rights.as_str() {
-            "" => text!("Its last sign-in brought no rights that are known here; the next one decides.").into(),
-            rights => text!("Rights its last sign-in brought: {rights}. The next one decides.", rights = rights.replace(' ', ", ")).into(),
+        lines.push(match a.rights.as_deref() {
+            None => text!("Which rights it will have is NOT KNOWN here: it has not signed in since the server keeps them.").into(),
+            Some("") => text!("Its roles gave it no rights at its last sign-in.").into(),
+            Some(rights) => text!("Rights its roles gave it at its last sign-in: {rights}.", rights = rights.replace(' ', ", ")).into(),
         });
+        lines.push(text!("If its roles were changed since then, at the identity provider or in the role file, the new ones count.").into());
         lines.push(text!("Its earlier jobs, webhooks, codes and invitations stay ended.").into());
         lines.push(text!("Way back: block the account again.").into());
         Ok(Snapshot { facts: a.facts(), name: a.word(), lines, moment: Vec::new(), named: a.named() })
@@ -139,7 +142,7 @@ pub struct AdminLock {
 /// Whether the account is an administrator for the core: the newest sign-in
 /// came with `koval-admin`, and there is a factor that works.
 pub fn is_administrator(tx: &Connection, factors: &dyn Factors, id: i64) -> Result<bool, rusqlite::Error> {
-    let noted: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_admins WHERE person = ?1", [id], |r| r.get(0))?;
+    let noted: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [id], |r| r.get(0))?;
     Ok(noted && factors.works(tx, id)?)
 }
 
@@ -166,7 +169,7 @@ impl DangerousAct for AdminLock {
         }
         // Only of the same provider: people of another one cannot sign in.
         let others: Vec<i64> = tx
-            .prepare("SELECT id FROM tokens WHERE is_active = 1 AND kind = 'person' AND issuer = ?1 AND id <> ?2 AND id IN (SELECT person FROM act_admins) ORDER BY id")?
+            .prepare("SELECT id FROM tokens WHERE is_active = 1 AND kind = 'person' AND issuer = ?1 AND id <> ?2 AND id IN (SELECT person FROM act_people WHERE admin = 1) ORDER BY id")?
             .query_map(rusqlite::params![a.issuer, a.id], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         let mut remain = Vec::new();

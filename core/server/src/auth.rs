@@ -314,7 +314,8 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
         return Ok(true);
     }
     // Before the ceiling: whoever is an administrator is one in every program.
-    crate::acts::note_admin(conn, row, d.kind() == rolemap::Kind::Person && d.koval_roles().iter().any(|r| r == Bundle::Admin.role()))?;
+    let admin = d.kind() == rolemap::Kind::Person && d.koval_roles().iter().any(|r| r == Bundle::Admin.role());
+    crate::acts::note_person(conn, row, admin, &d.gives())?;
     // Written once per token, not at each request.
     let brought = d.brought();
     if newest.iat != Some(iat) || newest.rights.as_deref() != Some(brought.as_str()) {

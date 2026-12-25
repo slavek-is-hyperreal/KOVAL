@@ -208,19 +208,24 @@ impl Logbook {
         let active = begun.target.and_then(|t| {
             conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", [t as i64], |r| r.get::<_, bool>(0)).optional().ok().flatten()
         });
+        let by_object = |act: Act| match act {
+            Act::AccountBlock | Act::AdminLock => active == Some(false),
+            Act::RightsGrant => active == Some(true),
+            _ => false,
+        };
         let done = match (&begun.sha384, begun.act) {
             // A dangerous act that was approved: its wish says it.
             (Some(snapshot), _) => match crate::acts::ended(conn, snapshot) {
-                Ok(done) => done,
+                Ok(Some(done)) => done,
+                // Not through a wish: looked up as any other.
+                Ok(None) => by_object(begun.act),
                 Err(e) => {
                     // Left without an ending: the next start asks again.
                     eprintln!("event log: {}: {e}\ndziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
                     return;
                 }
             },
-            (None, Act::AccountBlock) => active == Some(false),
-            (None, Act::RightsGrant) => active == Some(true),
-            _ => false,
+            (None, act) => by_object(act),
         };
         if let Some(log) = self.log() {
             log.finish(&Entry::default(), begun, done);
