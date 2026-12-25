@@ -46,7 +46,7 @@ host() {
     sudo apt-get update -q
     sudo apt-get install -y -q --no-install-recommends squashfs-tools bubblewrap uidmap mmdebstrap zstd xz-utils gpg \
         flex bison bc libelf-dev libssl-dev busybox-static gcc-multilib g++-multilib
-    # documented way of Firecracker (docs/getting-started.md, v1.18.0); the runner has root:kvm 0660
+    # documented way of Firecracker (docs/getting-started.md, v1.19.0); the runner has root:kvm 0660
     sudo setfacl -m "u:$USER:rw" /dev/kvm
     [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "no access to /dev/kvm"
     sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
