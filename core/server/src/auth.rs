@@ -354,6 +354,7 @@ pub fn vouched_person(settings: &AuthSettings, conn: &Connection, raw_token: &st
     if let Some((row, newest)) = db::principal_row(conn, known.decision.issuer(), known.decision.subject())? {
         note_roles(conn, row, &known, &newest)?;
         if !db::principal_is_active(conn, row, now)? {
+            settings.signin.log.sign_refused(row);
             return Err(AuthError::InactiveToken);
         }
     }

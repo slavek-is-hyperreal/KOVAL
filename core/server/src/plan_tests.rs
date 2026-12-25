@@ -1192,6 +1192,8 @@ enum Launch {
     Script,
     /// A script and a static library with AVX2 code, which is left out.
     ScriptAndLibrary,
+    /// The build returns something the server's extractor refuses.
+    Refused,
 }
 
 /// Runs the same C job `jobs` times against one database, so that the cache
@@ -1203,6 +1205,11 @@ fn rebuilds(koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, 
 
 /// [`rebuilds`] for a profile with these CPU flags.
 fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize)> {
+    runs_of(&[("Makefile", "all:\n"), ("koval.toml", koval_toml)], flags, job_type, launches, jobs).into_iter().map(|j| (j.0, j.1, j.2, j.3)).collect()
+}
+
+/// [`runs_on`] for a project with these files; also returns each job's log.
+fn runs_of(files: &[(&str, &str)], flags: &[&str], job_type: &str, launches: &[Launch], jobs: usize) -> Vec<(String, String, serde_json::Value, usize, String)> {
     use std::os::unix::fs::PermissionsExt;
     let root = Dir::new();
     let dir = root.0.clone();
@@ -1218,6 +1225,7 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
         let (program, exit) = match launch {
             Launch::Dirty => ("dirty", "0"),
             Launch::Clean => ("clean", "0"),
+            Launch::Refused => ("clean", "0"),
             Launch::Fails => ("clean", "2"),
             Launch::Script | Launch::ScriptAndLibrary => ("run.sh", "0"),
             Launch::NoVm => continue,
@@ -1232,6 +1240,9 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
         if matches!(launch, Launch::ScriptAndLibrary) {
             run("gcc", &["-c", "-o", "dirty.o", "dirty.c"]);
             run("ar", &["rcs", &format!("guest{i}/koval-out/libx.a"), "dirty.o"]);
+        }
+        if matches!(launch, Launch::Refused) {
+            std::os::unix::fs::symlink("/etc/passwd", guest.join("koval-out/link")).unwrap();
         }
         std::fs::write(guest.join("exit_code"), exit).unwrap();
         std::fs::write(guest.join("log"), "log\n").unwrap();
@@ -1261,7 +1272,7 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
     })
     .unwrap();
 
-    let (url, _) = remote(&dir, &[("Makefile", "all:\n"), ("koval.toml", koval_toml)]);
+    let (url, _) = remote(&dir, files);
     let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
     db::insert_token(&conn.lock().unwrap(), "h", "t", "t").unwrap();
     let artifacts = dir.join("artifacts");
@@ -1280,12 +1291,36 @@ fn runs_on(flags: &[&str], job_type: &str, koval_toml: &str, launches: &[Launch]
             let meta = db::get_job_build_metadata(&c, &id).unwrap();
             let meta = meta.map(|m| serde_json::from_str(&m).unwrap()).unwrap_or_default();
             let launched = std::fs::read_to_string(dir.join("launches")).unwrap_or_default().lines().count();
-            (status.status, status.error_msg.unwrap_or_default(), meta, launched)
+            let log = std::fs::read_to_string(crate::worker::job_log_path(&artifacts, &id)).unwrap_or_default();
+            (status.status, status.error_msg.unwrap_or_default(), meta, launched, log)
         })
         .collect()
 }
 
 const WARN: &str = "[swarog]\non_violation = \"warn\"\n";
+
+/// The whole way of a refused build: the log names the options before the
+/// rebuild, the answer has them as data, and a rebuild whose result the
+/// server refuses is not said to be worth another try.
+#[test]
+fn a_refused_build_ends_with_options_to_build_again_with() {
+    use Launch::{Dirty, Refused};
+    let files = [
+        ("Makefile", "CFLAGS += $(MOREFLAGS)\nall:\n"),
+        ("a.c", "#ifndef DYNAMIC_AVX2\n#define DYNAMIC_AVX2 1\n#endif\n#if DYNAMIC_AVX2\n#endif\n"),
+    ];
+    let jobs = runs_of(&files, HW_FLAGS, "standard", &[Dirty, Refused], 1);
+    let (status, error, meta, launches, log) = &jobs[0];
+    assert_eq!((status.as_str(), *launches), ("failed", 2), "{error}");
+    assert!(error.contains("would again for the same request") && error.contains("REJECTED") && !error.contains("build again)"), "{error}");
+    assert!(error.contains("\nKoval suggests ") && error.contains("make_args MOREFLAGS=-DDYNAMIC_AVX2=0"), "{error}");
+    let s = &meta["suggestions"];
+    assert_eq!((&s["proven"], &s["request"]["make_args"][0]), (&serde_json::json!(false), &serde_json::json!("MOREFLAGS=-DDYNAMIC_AVX2=0")), "{meta}");
+    assert_eq!((s["items"][0]["file"].as_str(), s["items"][0]["line"].as_u64()), (Some("a.c"), Some(1)), "{meta}");
+    assert_eq!(s["refused"][0]["file"], "prog", "{meta}");
+    let at = |text: &str| log.find(text).unwrap_or_else(|| panic!("no {text:?} in {log}"));
+    assert!(at("MOREFLAGS=-DDYNAMIC_AVX2=0") < at(crate::worker::BUILD_2_HEADER), "{log}");
+}
 
 #[test]
 fn a_rebuild_lost_to_the_server_is_not_cached() {

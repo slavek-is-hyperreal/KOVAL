@@ -39,6 +39,7 @@ pub mod swarog;
 pub mod swarog_hint;
 pub mod isaguard;
 pub mod submodules;
+mod suggest;
 pub mod source;
 pub mod timetravel;
 pub mod extlink;
@@ -113,19 +114,12 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
 fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
     std::thread::spawn(move || {
         for turn in 0u64..=u64::MAX {
-            {
-                let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
-                for (job, ok, bytes) in webhook::sent() {
-                    let kind = if ok { "webhook.ok" } else { "webhook.failed" };
-                    let _ = conn.execute("INSERT INTO log_notes (kind, job, num) VALUES (?1, ?2, ?3)", rusqlite::params![kind, job, bytes]);
-                }
-            }
             // About every 10 seconds and every 5 minutes.
             if turn % 50 == 0 {
                 log.keys(&conn, &provenance::keys_dir());
             }
             if turn % 1500 == 0 {
-                log.learn_secrets(&conn.lock().unwrap_or_else(|e| e.into_inner()));
+                log.learn_secrets();
                 if turn > 0 {
                     log.still_here();
                 }
@@ -315,7 +309,7 @@ async fn serve(args: Vec<String>) {
         signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
     };
     if role_file.is_some() {
-        logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384 });
+        logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384, gives: false });
     }
     // SIGHUP: read the role file again. Taken also without one, because the
     // signal would end the program, and systemd takes that for a wanted end.
@@ -379,7 +373,7 @@ async fn serve(args: Vec<String>) {
     }
 
     // 7. Spawn background compilation worker loop
-    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
+    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone()).logged(logbook.clone());
     worker.start(recovered.backlog);
     println!("Background build worker pipeline started successfully.");
 
