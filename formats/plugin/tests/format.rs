@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use koval_plugin_format::manifest::{Manifest, PluginKind, CORE_ACTIONS, RESERVED_IDS};
-use koval_plugin_format::package::{self, Package};
+use koval_plugin_format::package;
 use koval_plugin_format::publisher::Purpose;
 use koval_plugin_format::{text, Kind};
 use serde_json::{json, Value};
@@ -61,7 +61,7 @@ fn the_four_examples_as_packages_pass_and_extract_under_numbers() {
         let publisher = keys().publisher(m["publisher"].as_str().unwrap());
         let folder = Folder::new();
         let path = folder.file("x.kovalplugin", &data);
-        let mut p = Package::open(&path, &[publisher], Purpose::Import).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut p = open(&path, &[publisher], Purpose::Import).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(p.digest(), Manifest::digest(&canonical(&m)));
         assert_eq!(p.unpacked_bytes(), files.values().map(|f| f.len() as u64).sum::<u64>());
         let dest = folder.0.join("out");
@@ -352,17 +352,17 @@ fn only_a_plain_file_of_the_import_folder_is_opened() {
     let publishers = [keys().publisher("koval-project")];
     let folder = Folder::new();
     folder.file("doctor-0.1.0.kovalplugin", &data);
-    Package::open_in(&folder.0, "doctor-0.1.0.kovalplugin", &publishers, Purpose::Import).unwrap();
+    open_in(&folder.0, "doctor-0.1.0.kovalplugin", &publishers, Purpose::Import).unwrap();
     for name in ["../doctor-0.1.0.kovalplugin", "a/b.kovalplugin", ".x.kovalplugin", "doctor-0.1.0.zip", ""] {
-        assert!(Package::open_in(&folder.0, name, &publishers, Purpose::Import).is_err(), "{name}");
+        assert!(open_in(&folder.0, name, &publishers, Purpose::Import).is_err(), "{name}");
     }
     std::os::unix::fs::symlink(folder.0.join("doctor-0.1.0.kovalplugin"), folder.0.join("link.kovalplugin")).unwrap();
-    assert_eq!(Package::open_in(&folder.0, "link.kovalplugin", &publishers, Purpose::Import).unwrap_err().kind, Kind::Io);
+    assert_eq!(open_in(&folder.0, "link.kovalplugin", &publishers, Purpose::Import).unwrap_err().kind, Kind::Io);
     std::fs::create_dir(folder.0.join("dir.kovalplugin")).unwrap();
-    assert!(Package::open_in(&folder.0, "dir.kovalplugin", &publishers, Purpose::Import).is_err());
+    assert!(open_in(&folder.0, "dir.kovalplugin", &publishers, Purpose::Import).is_err());
     let fifo = std::ffi::CString::new(folder.0.join("pipe.kovalplugin").to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    assert!(Package::open_in(&folder.0, "pipe.kovalplugin", &publishers, Purpose::Import).is_err(), "and does not wait");
+    assert!(open_in(&folder.0, "pipe.kovalplugin", &publishers, Purpose::Import).is_err(), "and does not wait");
 }
 
 #[test]

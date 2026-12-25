@@ -5,7 +5,7 @@ on:
     branches: [dev, test]
   pull_request:
     branches: [main]
-    paths: ['action/doctor/**', 'doctor/**', 'swarog/rules/**', '.github/workflows/doctor-action.yml']
+    paths: ['action/doctor/**', 'plugins/doctor/**', 'plugins/swarog/rules/**', '.github/workflows/doctor-action.yml']
 permissions:
   contents: read
 concurrency:

@@ -30,7 +30,7 @@ IMG_SHA=3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
 IMG=ubuntu-26.04-server-cloudimg-amd64.img
 PROJECT=${KOVAL_VM_PROJECT:-https://github.com/lz4/lz4} REF=${KOVAL_VM_REF:-v1.10.0}
 SERVER_IP=10.77.0.1 CLIENT_IP=10.77.0.2 PORT1=22801 PORT2=22802 PORT_WEB=22803 GUEST_HOME=/home/developer
-RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' "$REPO/deploy/images/build-rust-image.sh")
+RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' "$REPO/plugins/rust/build-rust-image.sh")
 
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
 say() { if [ "$PL" = 1 ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }

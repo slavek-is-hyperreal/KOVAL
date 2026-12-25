@@ -139,7 +139,7 @@ has no CPU feature test at all.
 
 ## Classification with the rule files
 
-The rules (`swarog/rules/*.automagicon`, compiled into the tool) are written
+The rules (`plugins/swarog/rules/*.automagicon`, compiled into the tool) are written
 per LLVM intrinsic; a binary shows instructions. The doctor therefore maps on
 the feature level: for each instruction it takes the set of features the
 target lacks (LLVM spelling) and looks at every rule with a `requires`
@@ -226,7 +226,7 @@ no CPU feature test at all).
 1. **Facts.** A fact is "this CPU has feature F" or "the operating system
    saves this register state". `cpuid` with a known leaf (and subleaf) and
    `xgetbv` with ecx = 0 are the only sources; the table of bits is
-   `doctor/src/cpu.rs` (Intel SDM vol. 2A, AMD APM vol. 3). Facts never become
+   `plugins/doctor/src/cpu.rs` (Intel SDM vol. 2A, AMD APM vol. 3). Facts never become
    false while a program runs. A feature implies those it extends by
    definition (`avx2` implies `avx`); bits that only happen to come together
    (`avx2` and `fma`, `bmi2`, `lzcnt`) imply nothing.
@@ -371,11 +371,11 @@ What the analysis does not see, or assumes:
   is used by "code outside every known function" and not followed.
 
 Known misses of the fixtures (`unknown` where a guard exists; listed in
-`doctor/tests/guards.rs`): a tristate flag at clang -O0, a feature level and a
+`plugins/doctor/tests/guards.rs`): a tristate flag at clang -O0, a feature level and a
 function pointer chosen by `cmov` at gcc -O2, and RustCrypto-style atomics at -O0 and in stripped -O3 builds
 (at -O0 they are read through calls that get the atomic's address).
 
-`doctor/tests/mutations.sh` breaks these rules one at a time and checks that
+`plugins/doctor/tests/mutations.sh` breaks these rules one at a time and checks that
 the tests notice.
 
 ### The server's host scan

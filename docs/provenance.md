@@ -13,7 +13,7 @@ post-quantum signature schemes. The receiver verifies it with
 
 ## What is attested
 
-The statement (`provenance/src/statement.rs`) records:
+The statement (`formats/provenance/src/statement.rs`) records:
 
 | Where | What |
 |---|---|
@@ -44,7 +44,7 @@ job is built anew.
 ## Canonical serialisation
 
 The signed payload is the statement in **canonical JSON**: the subset of
-RFC 8785 (JSON Canonicalization Scheme) that `provenance/src/jcs.rs`
+RFC 8785 (JSON Canonicalization Scheme) that `formats/provenance/src/jcs.rs`
 implements:
 
 - object members sorted by name, compared as UTF-16 code units;
@@ -370,7 +370,7 @@ Why these:
   statistical timing tests.
 - **Known-answer tests**: both crates test against the NIST ACVP vectors;
   Koval's own tests re-run the ACVP key-generation vectors for the two
-  parameter sets it uses (`provenance/tests/vectors/acvp-keygen.json`).
+  parameter sets it uses (`formats/provenance/tests/vectors/acvp-keygen.json`).
 - They use `sha2` 0.10, which the workspace already has, and add `sha3` 0.10
   and `rand_core` 0.6. RustCrypto `ml-dsa` 0.1 / `slh-dsa` 0.2 (also pure
   Rust, MIT/Apache-2.0) would add a second generation of `sha2`, `digest`,
@@ -387,7 +387,7 @@ Why these:
   ML-DSA slot.
 
 Both signature slots sit behind the `Signer` trait
-(`provenance/src/keys.rs`), so a validated module or an HSM can replace a
+(`formats/provenance/src/keys.rs`), so a validated module or an HSM can replace a
 software key without changing the format. Executive Order 14412 asks covered
 contractors to use FIPS-validated modules, including the PQC standards, by
 2030-12-31; until then the choice of library is an owner decision
@@ -396,7 +396,7 @@ contractors to use FIPS-validated modules, including the PQC standards, by
 ## Measurements
 
 Measured on the development machine (Core i5-3450, release build, one thread; test
-`measure_signing_time_and_bundle_size` in `provenance/tests/provenance.rs`):
+`measure_signing_time_and_bundle_size` in `formats/provenance/tests/provenance.rs`):
 
 | What | ML-DSA-87 | SLH-DSA-SHA2-256s (used) | SLH-DSA-SHA2-256f (comparison) |
 |---|---|---|---|

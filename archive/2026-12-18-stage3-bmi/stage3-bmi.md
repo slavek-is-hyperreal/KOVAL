@@ -3,7 +3,7 @@
 Source: [SDM] Vol. 2A 3-77 "BEXTR", "BZHI" ([IIG] `_bzhi_u32`); [APM] "BEXTR (register form)" and "BEXTR (immediate form)" (TBM). References: `references.md`; verdicts: `doccheck-report.md`.
 
 Written at the end of stage 3 (2026-12-18). The numbers in "Test numbers" are the stage-3 snapshot;
-the current counts per group are in the [README](../../swarog/README.md#verification). Later changes that touch this
+the current counts per group are in the [README](../../plugins/swarog/README.md#verification). Later changes that touch this
 stage: none to the BMI/TBM lowerings themselves (the bmi mutation checks 8 to 12 are unchanged). The
 fixes of 2026-12 ([fixes-2026-12.md](../2026-12-18-fixes-2026-12/fixes-2026-12.md)) changed the feature rules by name (the `bmi.*`
 and `tbm.*` keys were already exact: `doccheck.py --check` lists no mismatch for them) and added the

@@ -1,0 +1,349 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: core/server/src/assets/install.sh
+msgid " Starting Koval Smart Installer for %s (%s)"
+msgstr " KOVAL instaluje %s (%s)"
+
+#: core/server/src/assets/install.sh
+msgid "Error: Only Linux is supported at the moment."
+msgstr "Błąd: na razie działa to tylko na Linuksie."
+
+#: core/server/src/assets/install.sh
+msgid "Error: Unsupported architecture: %s"
+msgstr "Błąd: nieobsługiwana architektura: %s"
+
+#: core/server/src/assets/install.sh
+msgid "Error: no program here can compute SHA-256 (tried sha256sum, shasum, openssl and busybox). Install one, or accept an unchecked download with KOVAL_ALLOW_NO_CHECKSUM=1."
+msgstr "Błąd: żaden program w tym systemie nie liczy SHA-256 (sprawdzone: sha256sum, shasum, openssl i busybox). Zainstaluj któryś albo przyjmij niesprawdzone pobranie: KOVAL_ALLOW_NO_CHECKSUM=1."
+
+#: core/server/src/assets/install.sh
+msgid "--> Downloading static hardware probe for %s..."
+msgstr "--> Pobieram sondę sprzętu dla %s..."
+
+#: core/server/src/assets/install.sh
+msgid "Error: Neither curl nor wget was found. Please install one of them."
+msgstr "Błąd: nie ma ani curl, ani wget. Zainstaluj jeden z nich."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the server answered with a redirect (to %s). The installer does not follow redirects, so nothing was installed. If http is sent on to https there, set KOVAL_PUBLIC_URL on the server to the https address and start the installer from that address."
+msgstr "Błąd: serwer odpowiedział przekierowaniem (na %s). Instalator nie wykonuje przekierowań, więc nic nie zainstalowano. Jeśli http jest tam przekierowywane na https, ustaw na serwerze KOVAL_PUBLIC_URL na adres https i uruchom instalator z tego adresu."
+
+#: core/server/src/assets/install.sh
+msgid "Error: KOVAL_TOKEN holds characters that no token has."
+msgstr "Błąd: KOVAL_TOKEN zawiera znaki, których nie ma w żadnym tokenie."
+
+#: core/server/src/assets/install.sh
+msgid "Warning: with this wget other users of this computer can see the pass in the list of processes while the installer runs. With curl they cannot."
+msgstr "Uwaga: przy tym wget inni użytkownicy tego komputera mogą zobaczyć przepustkę na liście procesów, dopóki instalator działa. Przy curl nie mogą."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the install pass is over (it lasts 60 minutes at most, and can be withdrawn). A build that has started goes on. Make a new code and run the installer again."
+msgstr "Błąd: przepustka instalacyjna już nie działa (trwa najwyżej 60 minut i można ją wycofać). Rozpoczęte budowanie trwa dalej. Utwórz nowy kod i uruchom instalator jeszcze raz."
+
+#: core/server/src/assets/install.sh
+msgid "Error: Unexpected answer from the server."
+msgstr "Błąd: nieoczekiwana odpowiedź serwera."
+
+#: core/server/src/assets/install.sh
+msgid "The code is not valid."
+msgstr "Kod jest nieważny."
+
+#: core/server/src/assets/install.sh
+msgid "Too many tries; wait a minute."
+msgstr "Za dużo prób; poczekaj minutę."
+
+#: core/server/src/assets/install.sh
+msgid "To install, a one-time code is needed."
+msgstr "Do instalacji potrzebny jest jednorazowy kod."
+
+#: core/server/src/assets/install.sh
+msgid "Server:  %s"
+msgstr "Serwer:  %s"
+
+#: core/server/src/assets/install.sh
+msgid "Project: %s (%s)"
+msgstr "Projekt: %s (%s)"
+
+#: core/server/src/assets/install.sh
+msgid "Make the code on a device where you are signed in, in the KOVAL panel or with:"
+msgstr "Utwórz kod na urządzeniu, na którym jesteś zalogowany, w panelu KOVAL-a albo poleceniem:"
+
+#: core/server/src/assets/install.sh
+msgid "Type this code only into an installer that you started yourself. Do not tell it to anybody, KOVAL never asks for it by phone or mail."
+msgstr "Wpisz ten kod tylko do instalatora, który sam uruchomiłeś. Nie podawaj go nikomu, KOVAL nigdy o niego nie prosi przez telefon ani pocztą."
+
+#: core/server/src/assets/install.sh
+msgid "Warning: %s is plain http: others on the network can read what is sent."
+msgstr "Uwaga: %s to zwykłe http: inni w sieci mogą przeczytać to, co jest wysyłane."
+
+#: core/server/src/assets/install.sh
+msgid "Error: there is no terminal to type the code at. Give it in KOVAL_INSTALL_CODE, or a token in KOVAL_TOKEN."
+msgstr "Błąd: nie ma terminala, w którym można wpisać kod. Podaj go w KOVAL_INSTALL_CODE albo token w KOVAL_TOKEN."
+
+#: core/server/src/assets/install.sh
+msgid "Code: "
+msgstr "Kod: "
+
+#: core/server/src/assets/install.sh
+msgid "Make a new code: koval install-code %s --ref %s"
+msgstr "Utwórz nowy kod: koval install-code %s --ref %s"
+
+#: core/server/src/assets/install.sh
+msgid "The code was made by %s. The description of this computer (processor, memory, disks, graphics) goes to that account, and what you install is their build."
+msgstr "Kod utworzył(a): %s. Opis tego komputera (procesor, pamięć, dyski, grafika) trafi na to konto, a instalujesz to, co ta osoba zbudowała."
+
+#: core/server/src/assets/install.sh
+msgid "Enter to go on, Ctrl+C to stop: "
+msgstr "Enter, żeby iść dalej, Ctrl+C, żeby przerwać: "
+
+#: core/server/src/assets/install.sh
+msgid "How long may this machine be measured for a better build?"
+msgstr "Jak długo można mierzyć ten komputer, żeby lepiej dopasować program?"
+
+#: core/server/src/assets/install.sh
+msgid "  1) quick     a few seconds (default)"
+msgstr "  1) quick     kilka sekund (domyślnie)"
+
+#: core/server/src/assets/install.sh
+msgid "  2) standard  about 30 seconds"
+msgstr "  2) standard  około 30 sekund"
+
+#: core/server/src/assets/install.sh
+msgid "  3) full      at most 5 minutes"
+msgstr "  3) full      najwyżej 5 minut"
+
+#: core/server/src/assets/install.sh
+msgid "Choice [1]: "
+msgstr "Wybór [1]: "
+
+#: core/server/src/assets/install.sh
+msgid "Error: KOVAL_PROBE_LEVEL must be quick, standard or full."
+msgstr "Błąd: KOVAL_PROBE_LEVEL musi być równe quick, standard albo full."
+
+#: core/server/src/assets/install.sh
+msgid "--> Profiling host hardware (%s)..."
+msgstr "--> Mierzę ten komputer (%s)..."
+
+#: core/server/src/assets/install.sh
+msgid "    Ctrl+C ends the longer measurements and continues with the quick ones."
+msgstr "    Ctrl+C kończy dłuższe pomiary i zostawia szybkie."
+
+#: core/server/src/assets/install.sh
+msgid "--> Requesting optimal build from Koval Server..."
+msgstr "--> Proszę serwer Koval o program dla tego komputera..."
+
+#: core/server/src/assets/install.sh
+msgid "--> Found optimized cached build!"
+msgstr "--> Taki program jest już gotowy!"
+
+#: core/server/src/assets/install.sh
+msgid "--> Build not cached. Enqueued build job: %s"
+msgstr "--> Trzeba go zbudować. Numer zlecenia: %s"
+
+#: core/server/src/assets/install.sh
+msgid "--> Waiting for compilation to finish..."
+msgstr "--> Czekam na koniec budowania..."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later."
+msgstr "Błąd: zapytania o stan wciąż się nie udają. Zadanie budowania %s zostaje na serwerze; uruchom instalator później jeszcze raz."
+
+#: core/server/src/assets/install.sh
+msgid "The status request failed; trying again, up to 60 times..."
+msgstr "Zapytanie o stan się nie udało; kolejne próby, najwyżej 60..."
+
+#: core/server/src/assets/install.sh
+msgid "--> Build completed successfully!"
+msgstr "--> Zbudowano!"
+
+#: core/server/src/assets/install.sh
+msgid "Error: Compilation job failed:"
+msgstr "Błąd: budowanie się nie udało:"
+
+#: core/server/src/assets/install.sh
+msgid "Error: The build job %s was cancelled."
+msgstr "Błąd: zlecenie %s anulowano."
+
+#: core/server/src/assets/install.sh
+msgid "Error: Unexpected status response from server: %s"
+msgstr "Błąd: nie rozumiem odpowiedzi serwera o stanie: %s"
+
+#: core/server/src/assets/install.sh
+msgid "--> Build in progress"
+msgstr "--> Buduje się"
+
+#: core/server/src/assets/install.sh
+msgid "Error: Unexpected response from server: %s"
+msgstr "Błąd: nie rozumiem odpowiedzi serwera: %s"
+
+#: core/server/src/assets/install.sh
+msgid "Error: these programs need glibc %s or newer, and this system has no glibc."
+msgstr "Błąd: te programy wymagają glibc %s albo nowszego, a ten system nie ma glibc."
+
+#: core/server/src/assets/install.sh
+msgid "Error: these programs need glibc %s or newer; this system has %s."
+msgstr "Błąd: te programy wymagają glibc %s albo nowszego; ten system ma %s."
+
+#: core/server/src/assets/install.sh
+msgid "Nothing was installed. 32-bit builds are made for Debian 12 (glibc 2.36) and newer."
+msgstr "Nic nie zainstalowano. Programy 32-bitowe powstają dla Debiana 12 (glibc 2.36) i nowszych."
+
+#: core/server/src/assets/install.sh
+msgid "--> Downloading optimized binary archive..."
+msgstr "--> Pobieram gotowy program..."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the server stated no SHA-256 for this archive, so it cannot be compared. Nothing was installed. To accept that, set KOVAL_ALLOW_NO_CHECKSUM=1."
+msgstr "Błąd: serwer nie podał SHA-256 tego archiwum, więc nie ma z czym porównać. Nic nie zostało zainstalowane. Aby to przyjąć, ustaw KOVAL_ALLOW_NO_CHECKSUM=1."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the SHA-256 of the downloaded file could not be computed. Nothing was installed. To accept that, set KOVAL_ALLOW_NO_CHECKSUM=1."
+msgstr "Błąd: nie udało się policzyć SHA-256 pobranego pliku. Nic nie zostało zainstalowane. Aby to przyjąć, ustaw KOVAL_ALLOW_NO_CHECKSUM=1."
+
+#: core/server/src/assets/install.sh
+msgid "Warning: the checksum was NOT compared (KOVAL_ALLOW_NO_CHECKSUM=1)."
+msgstr "Uwaga: suma kontrolna NIE została porównana (KOVAL_ALLOW_NO_CHECKSUM=1)."
+
+#: core/server/src/assets/install.sh
+msgid "Error: the downloaded file does not have the SHA-256 the server states. Nothing was installed."
+msgstr "Błąd: pobrany plik nie ma takiego SHA-256, jakie podaje serwer. Nic nie zostało zainstalowane."
+
+#: core/server/src/assets/install.sh
+msgid "Expected: %s"
+msgstr "Oczekiwana: %s"
+
+#: core/server/src/assets/install.sh
+msgid "Actual:   %s"
+msgstr "Pobrana:    %s"
+
+#: core/server/src/assets/install.sh
+msgid "--> The SHA-256 of the downloaded file equals the one the server states. This finds transfer damage, not who made the file."
+msgstr "--> SHA-256 pobranego pliku jest taki sam, jak podaje serwer. To wykrywa uszkodzenie w drodze, nie mówi, kto zrobił plik."
+
+#: core/server/src/assets/install.sh
+msgid "--> Checking the signatures of the archive with koval and the keys in %s..."
+msgstr "--> Sprawdzanie podpisów archiwum programem koval z kluczami z %s..."
+
+#: core/server/src/assets/install.sh
+msgid "Error: keys are pinned in %s, but the server gave no signed provenance for this build. Nothing was installed."
+msgstr "Błąd: w %s są przypięte klucze, a serwer nie dał podpisanego pochodzenia tego wyniku. Nic nie zostało zainstalowane."
+
+#: core/server/src/assets/install.sh
+msgid "To download it without that check: koval job download %s --allow-unsigned"
+msgstr "Aby pobrać bez tego sprawdzenia: koval job download %s --allow-unsigned"
+
+#: core/server/src/assets/install.sh
+msgid "Error: the signature check with koval did not succeed. Nothing was installed."
+msgstr "Błąd: sprawdzenie podpisu programem koval nie powiodło się. Nic nie zostało zainstalowane."
+
+#: core/server/src/assets/install.sh
+msgid "--> Signature verified: the archive matches the statement signed with the pinned keys. The project and commit named in it were not compared."
+msgstr "--> Podpis sprawdzony: archiwum zgadza się z oświadczeniem podpisanym przypiętymi kluczami. Projektu i commita wpisanych w oświadczeniu nie porównano."
+
+#: core/server/src/assets/install.sh
+msgid "a name in it has characters the installer does not accept"
+msgstr "nazwa w nim ma znaki, których instalator nie przyjmuje"
+
+#: core/server/src/assets/install.sh
+msgid "a name in it is an absolute path or contains .."
+msgstr "nazwa w nim jest ścieżką bezwzględną albo zawiera .."
+
+#: core/server/src/assets/install.sh
+msgid "it has an entry that is not a file, a directory or a link"
+msgstr "ma wpis, który nie jest plikiem, katalogiem ani dowiązaniem"
+
+#: core/server/src/assets/install.sh
+msgid "it has a hard link"
+msgstr "ma dowiązanie twarde"
+
+#: core/server/src/assets/install.sh
+msgid "it has a set-uid or set-gid file"
+msgstr "ma plik z bitem set-uid albo set-gid"
+
+#: core/server/src/assets/install.sh
+msgid "a name is in it twice"
+msgstr "jedna nazwa występuje w nim dwa razy"
+
+#: core/server/src/assets/install.sh
+msgid "the path of an entry passes through a link"
+msgstr "ścieżka wpisu przechodzi przez dowiązanie"
+
+#: core/server/src/assets/install.sh
+msgid "a link does not end at a file in its own directory"
+msgstr "dowiązanie nie kończy się na pliku w swoim katalogu"
+
+#: core/server/src/assets/install.sh
+msgid "it has a directory that its owner cannot read, write and enter"
+msgstr "ma katalog, którego właściciel nie może czytać, zapisywać i do niego wejść"
+
+#: core/server/src/assets/install.sh
+msgid "tar could not unpack it"
+msgstr "tar nie zdołał go rozpakować"
+
+#: core/server/src/assets/install.sh
+msgid "tar cannot list it exactly"
+msgstr "tar nie potrafi go dokładnie wypisać"
+
+#: core/server/src/assets/install.sh
+msgid "Error: the archive was not unpacked: %s. Nothing was installed."
+msgstr "Błąd: archiwum nie zostało rozpakowane: %s. Nic nie zostało zainstalowane."
+
+#: core/server/src/assets/install.sh
+msgid "--> Extracting archive..."
+msgstr "--> Rozpakowuję..."
+
+#: core/server/src/assets/install.sh
+msgid "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
+msgstr "Zainstalować dla wszystkich użytkowników w /usr/local/bin (wymaga sudo)? [t/N]: "
+
+#: core/server/src/assets/install.sh
+msgid "--> Installing %s to %s (using sudo)..."
+msgstr "--> Instaluję %s w %s (przez sudo)..."
+
+#: core/server/src/assets/install.sh
+msgid "--> Installing %s to %s..."
+msgstr "--> Instaluję %s w %s..."
+
+#: core/server/src/assets/install.sh
+msgid "--> Installing %s/ to %s/%s..."
+msgstr "--> Instaluję %s/ w %s/%s..."
+
+#: core/server/src/assets/install.sh
+msgid "--> Libraries are in %s/lib. A program that does not find them needs:"
+msgstr "--> Biblioteki są w %s/lib. Program, który ich nie znajdzie, potrzebuje:"
+
+#: core/server/src/assets/install.sh
+msgid "The shell does not look for programs in %s yet. To run them by name, add this to ~/.bashrc or ~/.zshrc:"
+msgstr "Terminal nie szuka jeszcze programów w %s. Żeby uruchamiać je samą nazwą, dopisz do ~/.bashrc albo ~/.zshrc:"
+
+#: core/server/src/assets/install.sh
+msgid "Ready, run it: %s"
+msgstr "Gotowe, uruchom tak: %s"
+
+#: core/server/src/assets/install.sh
+msgid "Program: %s"
+msgstr "Zainstalowany program: %s"
+
+#: core/server/src/assets/install.sh
+msgid "Installation complete!"
+msgstr "Instalacja skończona!"
+
+#: core/server/src/assets/install.sh
+msgid "Signature NOT checked: the command koval is not installed here."
+msgstr "Podpis NIE został sprawdzony: w tym systemie nie ma polecenia koval."
+
+#: core/server/src/assets/install.sh
+msgid "Signature NOT checked: no keys are pinned in %s."
+msgstr "Podpis NIE został sprawdzony: w %s nie ma przypiętych kluczy."
+
+#: core/server/src/assets/install.sh
+msgid "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then sign in (koval login) and run:"
+msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera (%s/keys) jako %s, potem zaloguj się (koval login) i uruchom:"
+
+#: core/server/src/assets/install.sh
+msgid "The SHA-256 of the archive installed here: %s"
+msgstr "SHA-256 zainstalowanego tu archiwum: %s"

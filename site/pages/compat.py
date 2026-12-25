@@ -5,7 +5,7 @@
 
   python3 site/pages/compat.py
 
-The instruction maps come from swarog/matrix/x86/ (x86map.py); X86_MATRIX names another directory.
+The instruction maps come from plugins/swarog/matrix/x86/ (x86map.py); X86_MATRIX names another directory.
 The other two tables are kept here by hand: update DATE with them.
 Head, navigation and footer are taken from site/index.html and site/pl/index.html.
 """
@@ -19,7 +19,7 @@ import x86desc  # noqa: E402
 import x86map  # noqa: E402
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "swarog", "matrix", "x86")
+DATA = os.environ.get("X86_MATRIX") or os.path.join(SITE, "..", "plugins", "swarog", "matrix", "x86")
 DATE = ("24 December 2026", "24 grudnia 2026")
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 
@@ -125,8 +125,8 @@ def main():
                             "Budowane bez zmian w źródłach, między 21 a 23 grudnia 2026, częściowo na wcześniejszej wersji serwera."),
             table([t("Project", "Projekt"), t("Language", "Język"), t("Result", "Wynik")], projects),
             "<p>%s</p>" % t(
-                'What comes next is on the <a href="/roadmap/">roadmap</a>. Every single operation is in the <a href="%s/blob/dev/swarog/docs/support-matrix.md">full support matrix</a>.' % REPO,
-                'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="%s/blob/dev/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO)]))
+                'What comes next is on the <a href="/roadmap/">roadmap</a>. Every single operation is in the <a href="%s/blob/dev/plugins/swarog/docs/support-matrix.md">full support matrix</a>.' % REPO,
+                'Co będzie dalej, pokazuje <a href="/pl/roadmap/">roadmapa</a>. Każda pojedyncza operacja jest w <a href="%s/blob/dev/plugins/swarog/docs/support-matrix.md">pełnej tabeli wsparcia</a>, po angielsku.' % REPO)]))
         for lang, functions in loaded:
             name = lang["title"]
             title = t("x86 instructions in %s" % name, "Instrukcje x86 w języku %s" % name)

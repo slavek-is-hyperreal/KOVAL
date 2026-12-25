@@ -50,7 +50,7 @@ description = "LLVM intrinsic names in SWARog rule files"
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^llvm\.x86\.[a-z0-9.]+$''']
-paths = ['''^swarog/rules/[a-z0-9]+\.automagicon$''']
+paths = ['''^(plugins/)?swarog/rules/[a-z0-9]+\.automagicon$''']
 condition = "AND"
 
 # The example token in docs/api.md and docs/cli.md: the shape of a real one,
