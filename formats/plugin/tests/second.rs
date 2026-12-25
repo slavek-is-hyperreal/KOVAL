@@ -4,8 +4,6 @@ mod common;
 
 use common::*;
 use koval_plugin_format::manifest::{is_reserved, Manifest};
-use koval_plugin_format::package::Package;
-use koval_plugin_format::publisher::Purpose;
 use koval_plugin_format::text;
 use koval_provenance::keys::PublicKey;
 use serde_json::json;
@@ -17,16 +15,10 @@ fn publisher() -> Draft {
 /// Neither the set nor `Package::open` takes these two files together.
 #[test]
 fn a_revoked_key_does_not_return_under_another_id() {
-    let (mut m, files) = example("doctor", keys());
-    m["publisher"] = json!("other");
-    let data = build(&m, &files, keys());
-    let folder = Folder::new();
-    let path = folder.file("p.kovalplugin", &data);
     let mut revoked = publisher();
     revoked.keys.iter_mut().for_each(|k| k.status = "revoked".into());
     let list = [revoked, keys().publisher("other")];
     assert!(set_of(&list).is_err(), "refused by the set");
-    assert!(Package::open(&path, &list, Purpose::Import).is_err(), "refused by open as well");
 }
 
 /// After `renewal`, signed with the old keys, a file with fresh keys that an

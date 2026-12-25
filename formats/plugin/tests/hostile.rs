@@ -170,7 +170,7 @@ fn a_publisher_decides_only_about_its_own_keys() {
         let renewed = set.renew("other", &new.sign_renewal(&other.signers()).unwrap()).is_ok();
         let digest = Manifest::digest(&parts(&data).0);
         let path = folder.file("p.kovalplugin", &data);
-        if renewed || Package::open(&path, set.list(), Purpose::Authorized(&digest)).is_err() {
+        if renewed || Package::open(&path, &set, Purpose::Authorized(&digest)).is_err() {
             taken.push(format!("keys of another publisher listed as {status}"));
         }
     }

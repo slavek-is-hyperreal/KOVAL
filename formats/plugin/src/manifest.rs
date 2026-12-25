@@ -23,21 +23,20 @@ pub const MAX_ZIP: u64 = 2 << 30;
 /// The largest documentation or translation file; they are read into memory.
 pub const MAX_TEXT_FILE: u64 = 1 << 20;
 
-/// Every action of the core. The first word of each is no plugin's id, so no
-/// plugin can declare an action of the core. The core compares its table of
-/// routes with this list: a new action of the core is added here.
+/// Every action of the core, the 33 of its table. The first word of each is no
+/// plugin's id, so no plugin can declare an action of the core. The core
+/// compares its table with this list exactly.
 pub const CORE_ACTIONS: &[&str] = &[
-    "account.block", "account.read", "admin.lock", "admin.open", "artifact.read", "audit.read", "cache.purge", "computer.add", "computer.read",
-    "computer.remove", "data.purge", "factor.enrol", "factor.read", "factor.remove", "invite.write", "job.cancel", "job.create", "job.plan",
-    "job.read", "key.revoke", "notice.lower", "notice.write", "pair.create", "pair.revoke", "pgo.read", "pgo.write", "plugin.authorize",
-    "plugin.import", "plugin.read", "plugin.remove", "plugin.stop", "policy.write", "rights.grant", "self.read", "webhook.create", "webhook.delete",
-    "webhook.read",
+    "account.block", "account.read", "admin.lock", "artifact.read", "audit.read", "cache.purge", "data.purge", "factor.enrol", "factor.read",
+    "factor.remove", "invite.write", "job.cancel", "job.create", "job.plan", "job.read", "key.revoke", "notice.lower", "notice.write", "pair.create",
+    "pair.revoke", "pgo.read", "pgo.write", "plugin.authorize", "plugin.import", "plugin.read", "plugin.remove", "plugin.stop", "policy.write",
+    "rights.grant", "self.read", "webhook.create", "webhook.delete", "webhook.read",
 ];
 
 /// Further ids that no plugin may have: built-in commands of `koval` (today's
 /// and planned ones) and parts of KOVAL.
 pub const RESERVED_IDS: &[&str] = &[
-    "admin", "api", "auth", "build", "completions", "config", "core", "events", "explain", "guard", "help", "keycloak", "keys", "koval", "koval-cli",
+    "admin", "api", "auth", "build", "completions", "computer", "config", "core", "events", "explain", "guard", "help", "keycloak", "keys", "koval", "koval-cli",
     "koval-panel", "lock", "login", "logout", "people", "plan", "plugins", "probe", "schema", "server", "token", "tokens", "unlock", "user", "users",
     "verify", "version", "whoami",
 ];
@@ -674,12 +673,16 @@ impl ManifestData {
         require(self.sends_to.len() <= 32, || text!("a list is longer than {max} entries", max = 32))?;
         let setting = |key: &str, kind| self.settings.as_ref().and_then(|s| s.get(key)).is_some_and(|s| s.kind == kind);
         let server = |d: &Destination| (d.host.clone(), d.host_from_setting.clone(), d.port);
-        let mut described = HashSet::new();
+        let mut described: Vec<(_, &str, String)> = Vec::new();
         let mut secrets = BTreeMap::new();
         for d in &self.sends_to {
+            // A prefix ends at a `/`: `/a` holds `/a/b`, not `/ab`.
+            let prefix = format!("{}/", d.path_prefix.trim_end_matches('/'));
             for m in &d.methods {
-                let place = (server(d), m.clone(), d.path_prefix.trim_end_matches('/').to_string());
-                require(described.insert(place), || text!("a server, method and path are described twice"))?;
+                let at = server(d);
+                let twice = described.iter().any(|(s, n, p)| *s == at && *n == m && (p.starts_with(&prefix) || prefix.starts_with(p.as_str())));
+                require(!twice, || text!("a server, method and path are described twice"))?;
+                described.push((at, m, prefix.clone()));
             }
             if let Some(h) = &d.secret_header {
                 let first = secrets.entry(h.setting.as_str()).or_insert_with(|| server(d));

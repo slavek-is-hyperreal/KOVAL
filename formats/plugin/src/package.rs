@@ -17,7 +17,7 @@
 //! gone through once by [`Package::verify_files`] or [`Package::extract`].
 
 use crate::manifest::{FileEntry, Manifest, Role, FORMAT, MAX_MANIFEST, MAX_TEXT_FILE, MAX_ZIP};
-use crate::publisher::{decode, find, Publisher, Purpose};
+use crate::publisher::{decode, find, Publishers, Purpose};
 use crate::{text, zip, Error, Kind, Result, Text};
 use koval_lang::text;
 use koval_provenance::dsse::pae;
@@ -116,18 +116,43 @@ fn read_signatures(bytes: &[u8]) -> Result<Vec<(Algorithm, String, Vec<u8>)>> {
         .collect()
 }
 
-/// Checks both signatures over the manifest bytes against the publishers, and
-/// gives the ids of those who hold the keys.
-fn check_signatures<'a>(manifest: &[u8], signatures: &[(Algorithm, String, Vec<u8>)], publishers: &'a [Publisher], purpose: Purpose) -> Result<Vec<&'a str>> {
+/// The checks of a manifest and its signature part, in this order: both
+/// signatures over the raw bytes by one publisher's keys, the authorized
+/// digest, and only then the manifest.
+fn check_signed(manifest_bytes: &[u8], signature_bytes: &[u8], publishers: &Publishers, purpose: Purpose) -> Result<(Manifest, String)> {
+    let signatures = read_signatures(signature_bytes)?;
     let wanted: Vec<(Algorithm, &str)> = signatures.iter().map(|(a, k, _)| (*a, k.as_str())).collect();
-    let (holders, public) = find(publishers, &wanted, purpose)?;
-    let message = pae(PAYLOAD_TYPE, manifest);
+    let (publisher, public) = find(publishers, &wanted, purpose)?;
+    let message = pae(PAYLOAD_TYPE, manifest_bytes);
     for ((alg, _, sig), key) in signatures.iter().zip(&public) {
         if !keys::verify(*alg, key, &message, sig) {
             return Err(signature_error(text!("the {alg} signature does not verify", alg)));
         }
     }
-    Ok(holders.iter().map(|p| p.id.as_str()).collect())
+    let digest = Manifest::digest(manifest_bytes);
+    if matches!(purpose, Purpose::Authorized(authorized) if authorized != digest) {
+        return Err(Error::new(Kind::NotAuthorized, text!("this is not the package that was authorized")));
+    }
+    let manifest = Manifest::parse(manifest_bytes)?;
+    if manifest.publisher != publisher.id {
+        return Err(Error::new(Kind::Publisher, text!("the manifest names another publisher than the keys belong to")));
+    }
+    let listed = manifest.signers.iter().map(|s| (s.alg.as_str(), s.keyid.as_str()));
+    if !listed.eq(wanted.iter().map(|(a, k)| (a.id(), *k))) {
+        return Err(signature_error(text!("the signatures are not those of the signer list in the manifest")));
+    }
+    Ok((manifest, digest))
+}
+
+/// Checks the manifest and signature bytes kept beside an authorized plugin
+/// ([`VerifiedPackage::manifest_bytes`], [`VerifiedPackage::signatures`])
+/// against today's publishers: at every start, so that a revoked key stops
+/// it. The files are not read here.
+pub fn check_stored(manifest: &[u8], signatures: &[u8], publishers: &Publishers, authorized_digest: &str) -> Result<Manifest> {
+    if manifest.len() > MAX_MANIFEST || signatures.len() > MAX_SIGNATURES {
+        return Err(format_error(text!("a part of the package is empty or larger than allowed")));
+    }
+    check_signed(manifest, signatures, publishers, Purpose::Authorized(authorized_digest)).map(|(m, _)| m)
 }
 
 /// A package whose header, signatures and manifest passed. Its files are not
@@ -198,7 +223,7 @@ impl Package {
     /// Opens the file `name` of the import folder. A name with a folder, a
     /// link, a device or a pipe is refused, and a name that is not
     /// `<id>-<version>.kovalplugin` of what is inside.
-    pub fn open_in(folder: &Path, name: &str, publishers: &[Publisher], purpose: Purpose) -> Result<Package> {
+    pub fn open_in(folder: &Path, name: &str, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
         let plain = name.len() <= 200
             && name.ends_with(SUFFIX)
             && name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -215,7 +240,7 @@ impl Package {
 
     /// Opens one plain file and checks everything but the zip. All later
     /// reading is from this open file.
-    pub fn open(path: &Path, publishers: &[Publisher], purpose: Purpose) -> Result<Package> {
+    pub fn open(path: &Path, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = std::fs::OpenOptions::new()
             .read(true)
@@ -239,21 +264,7 @@ impl Package {
         }
         let manifest_bytes = read_part(&mut file, header.manifest)?;
         let signature_bytes = read_part(&mut file, header.signatures)?;
-        let signatures = read_signatures(&signature_bytes)?;
-        let holders = check_signatures(&manifest_bytes, &signatures, publishers, purpose)?;
-        let digest = Manifest::digest(&manifest_bytes);
-        if matches!(purpose, Purpose::Authorized(authorized) if authorized != digest) {
-            return Err(Error::new(Kind::NotAuthorized, text!("this is not the package that was authorized")));
-        }
-
-        let manifest = Manifest::parse(&manifest_bytes)?;
-        if !holders.contains(&manifest.publisher.as_str()) {
-            return Err(Error::new(Kind::Publisher, text!("the manifest names another publisher than the keys belong to")));
-        }
-        let listed = manifest.signers.iter().map(|s| (s.alg.as_str(), s.keyid.as_str()));
-        if !listed.eq(signatures.iter().map(|(a, k, _)| (a.id(), k.as_str()))) {
-            return Err(signature_error(text!("the signatures are not those of the signer list in the manifest")));
-        }
+        let (manifest, digest) = check_signed(&manifest_bytes, &signature_bytes, publishers, purpose)?;
         if header.zip != manifest.zip_length() {
             return Err(zip_error(text!("the zip does not have the length that the file list gives")));
         }

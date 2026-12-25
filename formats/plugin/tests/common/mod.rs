@@ -3,7 +3,7 @@
 
 use koval_plugin_format::manifest::Manifest;
 use koval_plugin_format::package::{self, Package};
-use koval_plugin_format::publisher::{Publisher, Publishers, Purpose};
+use koval_plugin_format::publisher::{Publisher, PublisherData, Publishers, Purpose};
 use koval_provenance::keys::{Algorithm, SecretKey, Signer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha384};
@@ -15,11 +15,10 @@ use std::sync::OnceLock;
 pub type Files = BTreeMap<String, Vec<u8>>;
 
 /// The content of a publisher file that a test may change.
-pub type Draft = Publisher;
+pub type Draft = PublisherData;
 
 pub fn checked(draft: &Draft) -> koval_plugin_format::Result<Publisher> {
-    draft.check()?;
-    Ok(draft.clone())
+    draft.to_checked()
 }
 
 /// The set that an administrator gets who adds these files one by one.
@@ -182,12 +181,12 @@ impl Drop for Folder {
 
 /// `Package::open` with the set of these publishers.
 pub fn open(path: &std::path::Path, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
-    Package::open(path, set_of(publishers)?.list(), purpose)
+    Package::open(path, &set_of(publishers)?, purpose)
 }
 
 /// `Package::open_in` with the set of these publishers.
 pub fn open_in(folder: &std::path::Path, name: &str, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
-    Package::open_in(folder, name, set_of(publishers)?.list(), purpose)
+    Package::open_in(folder, name, &set_of(publishers)?, purpose)
 }
 
 /// A purpose, or `Purpose::Authorized` alone: the package at hand is then the
