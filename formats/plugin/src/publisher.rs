@@ -6,8 +6,10 @@
 //! active old keys did not sign, and one that would lift a revocation.
 //!
 //! A publisher file speaks only about its own keys. One key belongs to one
-//! publisher: [`Publishers`] refuses a file that brings a key of another, and
-//! what a file says about a foreign key counts for nothing.
+//! publisher, for good: [`Publishers`] refuses a file that brings a key of
+//! another, also one that the other no longer lists. A key that leaves its
+//! publisher's file is revoked, and no later file lifts a retirement or a
+//! revocation. The set remembers this; keep it with [`Publishers::to_bytes`].
 
 use crate::{text, Error, Kind, Result, Text};
 use koval_lang::text;
@@ -16,6 +18,7 @@ use koval_provenance::jcs;
 use koval_provenance::keys::{self, Algorithm, KeyList, KeyState, PublicKey, Signer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Payload type of a signed renewal.
 pub const RENEWAL_TYPE: &str = "application/vnd.koval.publisher.v1+json";
@@ -23,15 +26,30 @@ pub const RENEWAL_TYPE: &str = "application/vnd.koval.publisher.v1+json";
 pub const MAX_FILE: usize = 256 * 1024;
 const MAX_KEYS: usize = 32;
 
-/// The content of a publisher file. Its fields can be changed, so every use
-/// checks it again ([`Publisher::check`]); it is read only by
-/// [`Publisher::parse`].
+/// The content of a publisher file. Its fields can be changed, and nothing
+/// trusts it: [`PublisherData::to_checked`] gives a [`Publisher`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Publisher {
+pub struct PublisherData {
     pub id: String,
     pub name: String,
     pub counter: u64,
     pub keys: Vec<PublicKey>,
+}
+
+/// A publisher file that passed every rule. It comes only from
+/// [`Publisher::parse`] and [`PublisherData::to_checked`], and reads like its
+/// data; nothing can change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publisher {
+    data: PublisherData,
+}
+
+impl std::ops::Deref for Publisher {
+    type Target = PublisherData;
+
+    fn deref(&self) -> &PublisherData {
+        &self.data
+    }
 }
 
 /// The form of a publisher file, before any rule.
@@ -72,19 +90,34 @@ fn bad(what: Text) -> Error {
 }
 
 
+/// The most a signed renewal raises the counter, so that no renewal can put it
+/// out of reach of [`Publishers::replace`].
+const MAX_STEP: u64 = 1000;
+
 impl Publisher {
     pub fn parse(bytes: &[u8]) -> Result<Publisher> {
         if bytes.len() > MAX_FILE {
             return Err(bad(text!("the publisher file is too large")));
         }
-        let of = |f: &File| Publisher { id: f.id.clone(), name: f.name.clone(), counter: f.counter, keys: f.keys.clone() };
-        let file = strict::<File>(bytes, |f| serde_json::to_value(of(f)).ok()).map_err(|e| bad(text!("not a publisher file: {why}", why = text::clean_line(&e, 200))))?;
-        let p = of(&file);
-        p.check()?;
-        Ok(p)
+        let file = strict::<File>(bytes, |f| serde_json::to_value(f.data()).ok()).map_err(|e| bad(text!("not a publisher file: {why}", why = text::clean_line(&e, 200))))?;
+        file.data().to_checked()
+    }
+}
+
+impl File {
+    fn data(&self) -> PublisherData {
+        PublisherData { id: self.id.clone(), name: self.name.clone(), counter: self.counter, keys: self.keys.clone() }
+    }
+}
+
+impl PublisherData {
+    /// This data as a checked publisher file.
+    pub fn to_checked(&self) -> Result<Publisher> {
+        self.check()?;
+        Ok(Publisher { data: self.clone() })
     }
 
-    /// The rules of a publisher file, also for one built in memory.
+    /// The rules of a publisher file.
     pub fn check(&self) -> Result<()> {
         if !crate::manifest::is_id(&self.id) {
             return Err(bad(text!("the publisher id is not a plain name")));
@@ -117,21 +150,31 @@ impl Publisher {
         KeyList { keys: self.keys.clone() }.state(keyid)
     }
 
+    /// The signed form of `self`, for [`Publishers::renew`].
+    pub fn sign_renewal(&self, signers: &[&dyn Signer]) -> Result<Vec<u8>> {
+        self.check()?;
+        let cannot = || Error::new(Kind::Signature, text!("signing failed"));
+        let payload = jcs::to_canonical(self).map_err(|_| cannot())?;
+        let e = Envelope::sign(RENEWAL_TYPE, &payload, signers).map_err(|_| cannot())?;
+        serde_json::to_vec(&e).map_err(|_| cannot())
+    }
+
     /// The bytes of the key `keyid`, if an entry holds them.
     fn key(&self, keyid: &str, alg: Algorithm) -> Option<Vec<u8>> {
         self.keys.iter().filter(|k| k.keyid == keyid && k.algorithm() == Some(alg) && k.id_matches()).find_map(|k| k.bytes().ok())
     }
 
+}
+
+impl Publisher {
     /// A renewal: an envelope with a publisher file of a higher counter,
     /// signed by both algorithms with active keys of `self`. Retired keys
-    /// verify only what was signed before. The caller keeps the result through
-    /// [`Publishers::renew`], which also knows the keys of the others.
-    /// After a theft the old keys prove nothing: see [`Publishers::replace`].
-    pub fn renewal(&self, signed: &[u8]) -> Result<Publisher> {
+    /// verify only what was signed before. Only [`Publishers::renew`] uses
+    /// this, which also knows the keys of the others.
+    pub(crate) fn renewal(&self, signed: &[u8]) -> Result<Publisher> {
         if signed.len() > MAX_FILE {
             return Err(bad(text!("the publisher file is too large")));
         }
-        self.check()?;
         let e = strict::<Envelope>(signed, |e| serde_json::to_value(e).ok()).map_err(|_| bad(text!("not a signed publisher file")))?;
         if e.payload_type != RENEWAL_TYPE || e.signatures.len() != 2 {
             return Err(bad(text!("not a signed publisher file")));
@@ -153,11 +196,11 @@ impl Publisher {
         Ok(new)
     }
 
-    /// What every later file of a publisher keeps: the id, a higher counter,
-    /// and every retirement and revocation.
-    fn succeeded_by(&self, new: &Publisher) -> Result<()> {
-        if new.id != self.id || new.counter <= self.counter {
-            return Err(bad(text!("a renewal keeps the id and has a higher counter")));
+    /// What a renewal keeps: the id, a counter a little higher, and every
+    /// retirement and revocation.
+    fn succeeded_by(&self, new: &PublisherData) -> Result<()> {
+        if new.id != self.id || new.counter <= self.counter || new.counter - self.counter > MAX_STEP {
+            return Err(bad(text!("a renewal keeps the id and raises the counter by 1 to {max}", max = MAX_STEP)));
         }
         for k in &self.keys {
             let old = self.state(&k.keyid);
@@ -170,15 +213,6 @@ impl Publisher {
         }
         Ok(())
     }
-
-    /// The signed form of `self`, for [`Publisher::renewal`].
-    pub fn sign_renewal(&self, signers: &[&dyn Signer]) -> Result<Vec<u8>> {
-        self.check()?;
-        let cannot = || Error::new(Kind::Signature, text!("signing failed"));
-        let payload = jcs::to_canonical(self).map_err(|_| cannot())?;
-        let e = Envelope::sign(RENEWAL_TYPE, &payload, signers).map_err(|_| cannot())?;
-        serde_json::to_vec(&e).map_err(|_| cannot())
-    }
 }
 
 /// Base64 of exactly `len` bytes; the length is checked before decoding.
@@ -190,11 +224,59 @@ pub(crate) fn decode(b64: &str, len: usize) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(b64).ok().filter(|v| v.len() == len)
 }
 
+/// The largest stored set.
+pub const MAX_SET: usize = 16 << 20;
+/// The most key ids a set remembers.
+const MAX_REMEMBERED: usize = 1 << 16;
+
+/// What the set knows about one key id of one publisher.
+#[derive(Debug, Clone, Copy)]
+struct Memory {
+    /// The publisher had the key's bytes: the key is theirs for good.
+    held: bool,
+    /// The strictest state the key ever had.
+    state: KeyState,
+}
+
 /// The publishers an administrator has added: each id once, each key with one
-/// publisher.
+/// publisher, and what every key ever was.
 #[derive(Debug, Clone, Default)]
 pub struct Publishers {
     list: Vec<Publisher>,
+    /// By key id, then publisher id. Never forgotten, also not by
+    /// [`Publishers::remove`].
+    keys: BTreeMap<String, BTreeMap<String, Memory>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredKey {
+    keyid: String,
+    publisher: String,
+    held: bool,
+    state: String,
+}
+
+#[derive(Serialize)]
+struct StoredSet<'a> {
+    publishers: Vec<&'a PublisherData>,
+    keys: Vec<StoredKey>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadSet {
+    publishers: Vec<File>,
+    keys: Vec<StoredKey>,
+}
+
+fn state_name(s: KeyState) -> &'static str {
+    match s {
+        KeyState::Active => "active",
+        KeyState::Retired => "retired",
+        KeyState::Unknown => "unknown",
+        KeyState::Revoked => "revoked",
+    }
 }
 
 impl Publishers {
@@ -206,65 +288,147 @@ impl Publishers {
         &self.list
     }
 
-    /// Whether `p` names a key that another id than its own holds.
-    fn foreign_key(&self, p: &Publisher) -> bool {
-        self.list.iter().filter(|o| o.id != p.id).any(|o| o.keys.iter().any(|k| p.keys.iter().any(|mine| mine.keyid == k.keyid)))
+    fn position(&self, id: &str) -> Result<usize> {
+        self.list.iter().position(|p| p.id == id).ok_or_else(|| bad(text!("there is no such publisher")))
     }
 
-    /// Takes a new publisher.
+    /// Whether the set lets `p` be the file of its publisher.
+    fn admits(&self, p: &PublisherData) -> Result<()> {
+        for k in &p.keys {
+            let Some(owners) = self.keys.get(&k.keyid) else { continue };
+            let own = owners.get(&p.id);
+            // An entry without the bytes occupies nothing; who only ever
+            // forbade an id may go on doing so.
+            let others = owners.iter().any(|(id, m)| *id != p.id && m.held);
+            if others && (!k.public_key.is_empty() || own.is_none()) {
+                return Err(bad(text!("the file brings a key of another publisher")));
+            }
+            if own.is_some_and(|m| p.state(&k.keyid) < Some(m.state)) {
+                return Err(bad(text!("the file lifts the revocation or retirement of a key")));
+            }
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, p: &PublisherData) {
+        for k in &p.keys {
+            let state = p.state(&k.keyid).unwrap_or(KeyState::Unknown);
+            let m = self.keys.entry(k.keyid.clone()).or_default().entry(p.id.clone()).or_insert(Memory { held: false, state });
+            m.held |= !k.public_key.is_empty();
+            m.state = m.state.max(state);
+        }
+    }
+
+    /// The keys of the file at `at` that `new` leaves out are revoked for
+    /// good.
+    fn revoke_left_out(&mut self, at: usize, new: Option<&PublisherData>) {
+        let old = &self.list[at];
+        for k in &old.keys {
+            if new.is_some_and(|n| n.state(&k.keyid).is_some()) {
+                continue;
+            }
+            if let Some(m) = self.keys.get_mut(&k.keyid).and_then(|o| o.get_mut(&old.id)) {
+                m.state = KeyState::Revoked;
+            }
+        }
+    }
+
+    fn put(&mut self, at: usize, new: Publisher) {
+        self.revoke_left_out(at, Some(&new));
+        self.remember(&new);
+        self.list[at] = new;
+    }
+
+    /// Takes a new publisher. **Only after the administrator compared the key
+    /// ids over a second way.**
     pub fn add(&mut self, p: Publisher) -> Result<()> {
-        p.check()?;
         if self.list.iter().any(|o| o.id == p.id) {
             return Err(bad(text!("two publisher files have the same id")));
         }
-        if self.foreign_key(&p) {
-            return Err(bad(text!("the file brings a key of another publisher")));
-        }
+        self.admits(&p)?;
+        self.remember(&p);
         self.list.push(p);
         Ok(())
     }
 
     /// Replaces a publisher's file by one that no old key signed, after a
     /// theft. **Only after the administrator compared the new key ids over a
-    /// second way**, as for [`Publishers::add`]. Revocations and retirements
-    /// of the old file stay.
+    /// second way**, as for [`Publishers::add`]. The file may leave out old
+    /// keys: they are revoked. It cannot lift a retirement or revocation.
     pub fn replace(&mut self, new: Publisher) -> Result<()> {
-        new.check()?;
-        let at = self.list.iter().position(|p| p.id == new.id).ok_or_else(|| bad(text!("there is no such publisher")))?;
-        self.list[at].succeeded_by(&new)?;
-        if self.foreign_key(&new) {
-            return Err(bad(text!("the file brings a key of another publisher")));
+        let at = self.position(&new.id)?;
+        if new.counter <= self.list[at].counter {
+            return Err(bad(text!("the new file needs a higher counter")));
         }
-        self.list[at] = new;
+        self.admits(&new)?;
+        self.put(at, new);
         Ok(())
     }
 
-    /// Replaces the file of `id` by its signed renewal.
+    /// Replaces the file of `id` by its signed renewal. A key the renewal
+    /// leaves out is revoked.
     pub fn renew(&mut self, id: &str, signed: &[u8]) -> Result<&Publisher> {
-        let at = self.list.iter().position(|p| p.id == id).ok_or_else(|| bad(text!("there is no such publisher")))?;
+        let at = self.position(id)?;
         let new = self.list[at].renewal(signed)?;
-        if self.foreign_key(&new) {
-            return Err(bad(text!("the file brings a key of another publisher")));
-        }
-        self.list[at] = new;
+        self.admits(&new)?;
+        self.put(at, new);
         Ok(&self.list[at])
     }
-}
 
-/// Every file is in order and no id stands twice.
-fn check_all(publishers: &[Publisher]) -> Result<()> {
-    let mut ids = std::collections::HashSet::new();
-    for p in publishers {
-        p.check()?;
-        if !ids.insert(p.id.as_str()) {
-            return Err(bad(text!("two publisher files have the same id")));
-        }
+    /// Takes a publisher away. Its keys are revoked and stay its own.
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        let at = self.position(id)?;
+        self.revoke_left_out(at, None);
+        self.list.remove(at);
+        Ok(())
     }
-    Ok(())
+
+    /// The set with its memory, to store.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let keys = self.keys.iter().flat_map(|(keyid, owners)| {
+            owners.iter().map(move |(publisher, m)| StoredKey { keyid: keyid.clone(), publisher: publisher.clone(), held: m.held, state: state_name(m.state).into() })
+        });
+        let set = StoredSet { publishers: self.list.iter().map(|p| &p.data).collect(), keys: keys.collect() };
+        let bytes = serde_json::to_vec(&set).map_err(|_| bad(text!("not a stored set of publishers")))?;
+        if bytes.len() > MAX_SET || self.keys.len() > MAX_REMEMBERED {
+            return Err(bad(text!("the set of publishers is too large")));
+        }
+        Ok(bytes)
+    }
+
+    /// The set from [`Publishers::to_bytes`], with every rule checked again.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Publishers> {
+        let broken = || bad(text!("not a stored set of publishers"));
+        if bytes.len() > MAX_SET {
+            return Err(bad(text!("the set of publishers is too large")));
+        }
+        let read: ReadSet = serde_json::from_slice(bytes).map_err(|_| broken())?;
+        if read.keys.len() > MAX_REMEMBERED {
+            return Err(bad(text!("the set of publishers is too large")));
+        }
+        let mut set = Publishers::new();
+        for k in read.keys {
+            let state = KeyState::of(&k.state);
+            if state_name(state) != k.state || set.keys.entry(k.keyid).or_default().insert(k.publisher, Memory { held: k.held, state }).is_some() {
+                return Err(broken());
+            }
+        }
+        for file in read.publishers {
+            set.add(file.data().to_checked()?)?;
+        }
+        Ok(set)
+    }
 }
 
-/// Whether the file of `p` itself lets these keys sign for `purpose`.
-fn usable(p: &Publisher, wanted: &[(Algorithm, &str)], purpose: Purpose) -> Result<()> {
+/// The publisher whose file holds both keys and lets them sign for `purpose`,
+/// and the public keys in the order of `wanted`.
+pub(crate) fn find<'a>(publishers: &'a Publishers, wanted: &[(Algorithm, &str)], purpose: Purpose) -> Result<(&'a Publisher, Vec<Vec<u8>>)> {
+    let list = publishers.list();
+    // At most one: the set gives each key to one publisher.
+    let Some(p) = list.iter().find(|p| wanted.iter().all(|(alg, keyid)| p.key(keyid, *alg).is_some())) else {
+        let revoked = wanted.iter().any(|(_, keyid)| publishers.keys.get(*keyid).is_some_and(|o| o.values().any(|m| m.held && m.state >= KeyState::Unknown)));
+        return Err(if revoked { bad(text!("signed with a revoked key")) } else { bad(text!("the two keys do not belong to a known publisher")) });
+    };
     for (_, keyid) in wanted {
         match p.state(keyid) {
             None => return Err(bad(text!("signed with a key of no known publisher"))),
@@ -273,34 +437,6 @@ fn usable(p: &Publisher, wanted: &[(Algorithm, &str)], purpose: Purpose) -> Resu
             Some(KeyState::Active | KeyState::Retired) => {}
         }
     }
-    Ok(())
-}
-
-/// The publishers whose own file holds both keys and lets them sign, and the
-/// public keys in the order of `wanted`. A key id is the digest of the key, so
-/// all holders have the same bytes. Which holder it is, the signed manifest
-/// says.
-pub(crate) fn find<'a>(publishers: &'a [Publisher], wanted: &[(Algorithm, &str)], purpose: Purpose) -> Result<(Vec<&'a Publisher>, Vec<Vec<u8>>)> {
-    check_all(publishers)?;
-    let mut found = Vec::new();
-    let mut refusal = None;
-    let mut known = false;
-    for p in publishers {
-        known |= wanted.iter().all(|(_, keyid)| p.state(keyid).is_some());
-        if wanted.iter().all(|(alg, keyid)| p.key(keyid, *alg).is_some()) {
-            match usable(p, wanted, purpose) {
-                Ok(()) => found.push(p),
-                Err(e) => refusal = Some(e),
-            }
-        }
-    }
-    let Some(first) = found.first() else {
-        return Err(match refusal {
-            Some(e) => e,
-            None if known => bad(text!("signed with a revoked key")),
-            None => bad(text!("the two keys do not belong to a known publisher")),
-        });
-    };
-    let keys = wanted.iter().filter_map(|(alg, keyid)| first.key(keyid, *alg)).collect();
-    Ok((found, keys))
+    let keys = wanted.iter().filter_map(|(alg, keyid)| p.key(keyid, *alg)).collect();
+    Ok((p, keys))
 }
