@@ -55,6 +55,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # first, so that it is there however the job ends: what GitHub gave decides which checks can be made
+      - name: The processor of this machine
+        run: |
+          model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-)
+          have=$(for f in avx avx2 bmi1 abm avx512f avx512bw avx512vl avx512dq avx512_vbmi2 avx512_bf16 avx512_fp16; do
+            grep -m1 '^flags' /proc/cpuinfo | grep -qw "$f" && printf '%s ' "$f"; done; true)
+          printf '### Processor\n\n%s, %s threads\n\nFlags that change what is checked: %s\n\n' "$model" "$(nproc)" "$have" |
+            tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build tools
         run: |
           sudo apt-get update
@@ -108,7 +116,6 @@ jobs:
           sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: The processor decides how the 32-bit programs run
         run: |
-          grep -m1 'model name' /proc/cpuinfo
           grep -q GenuineIntel /proc/cpuinfo || echo "SDE32=$PWD/swarog/test/sde32-native.sh" >> "$GITHUB_ENV"
           grep -qw avx512f /proc/cpuinfo && echo "this machine has AVX-512: the oracles also run on it" || true
       - name: Test groups with SDE, side by side
@@ -122,8 +129,19 @@ jobs:
           # shellcheck disable=SC2016
           printf '%s\n' $TEST_GROUPS | xargs -P "$(nproc)" -I{} bash -c '
             mkdir -p "$T/{}"; TMPDIR=$T/{} WORK=$T/{}/work GROUPS_RUN={} swarog/test/run-tests.sh > "$T/{}.out" 2>&1; rc=$?
-            echo "{} rc=$rc $(grep ^checks: "$T/{}.out")"; [ $rc = 0 ]' || failed=1
+            echo "{} rc=$rc $(grep ^checks: "$T/{}.out")" | tee "$T/{}.res"; [ $rc = 0 ]' || failed=1
+          {
+            echo "### Test groups"; echo
+            for g in $TEST_GROUPS; do echo "- $(cat "$T/$g.res" 2> /dev/null || echo "$g: no result")"; done
+            echo; echo "### Skipped, and why"; echo '```'
+            grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
+            echo '```'; echo "### Failed (first 50)"; echo '```'
+            grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+            grep -h '^  diagnostic: ' "$T"/*.out | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "== skipped, and why"; grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
           echo "== failed"; grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+          grep -h '^  diagnostic: ' "$T"/*.out | head -40 || true
           if grep -qE 'SKIP \((SDE unset|no 32-bit C library)' "$T"/*.out; then echo "tests were skipped for want of SDE or 32-bit libraries"; failed=1; fi
           [ -z "${failed:-}" ]
