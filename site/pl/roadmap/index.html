@@ -67,7 +67,7 @@
   <li><b>Podpowiadanie opcji budowania</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych plików, które opcje mogą pomóc, a <code>koval</code> podaje gotowe polecenie. Panel jeszcze tego nie pokazuje.</span></li>
   <li><b>SWARog w plikach asemblera</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>W plikach <code>.S</code> projektów w C i C++ zamieniane są zwykłe instrukcje, których procesor nie ma. Potrzebny jest nowo zbudowany obraz. Instrukcje wektorowe, Rust i wstawki w innym kodzie przyjdą później.</span></li>
   <li><b>Plik z przepisem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>To, czego potrzebuje projekt, w formacie <code>koval.toml</code>, ale podane z zewnątrz: <code>koval build --recipe</code>. KOVAL umie zapisać w nim swoje podpowiedzi: <code>--write-recipe</code>.</span></li>
-  <li><b>Dziennik zdarzeń się zapisuje</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Serwer zapisuje, kto co zrobił, a polecenie sprawdza, czy łańcuch plików jest cały.</span></li>
+  <li><b>Dziennik zdarzeń</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Serwer zapisuje, kto co zrobił. Każdy czyta to, co jego, a administratorzy wszystko, w panelu i przez <code>koval log</code>. <code>koval log check</code> mówi, czy kopia dziennika jest cała.</span></li>
   <li><b>Grunt pod wtyczki</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Foldery, które pokazują budowę, języki, które opisują się same, i format paczki z narzędziami dla autorów. Serwer jeszcze paczek nie przyjmuje.</span></li>
 </ul>
 </section>
@@ -78,7 +78,6 @@
   <li><b>Magazyn wtyczek</b> <span class="pill pill-now">w toku</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
   <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-now">w toku</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVAL‑a albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
   <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
-  <li><b>Oglądanie dziennika zdarzeń</b> <span class="pill pill-now">w toku</span><br><span>W <code>koval</code> i w panelu. Zapisywanie już działa.</span></li>
 </ul>
 </section>
 
