@@ -1,0 +1,15 @@
+[package]
+name = "koval-plugin-format"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The .kovalplugin file: header, manifest, post-quantum signatures, strict zip and publisher files. Reads, checks, writes and signs; no server, no network."
+
+[dependencies]
+koval-provenance = { path = "../../provenance" }
+koval-lang = { path = "../../lang" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+base64 = "0.22"
+libc = "0.2"

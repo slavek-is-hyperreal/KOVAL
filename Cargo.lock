@@ -966,6 +966,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "koval-plugin-format"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "koval-lang",
+ "koval-provenance",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "koval-provenance"
 version = "0.1.0"
 dependencies = [
