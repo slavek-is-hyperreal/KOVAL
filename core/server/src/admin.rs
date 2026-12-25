@@ -48,6 +48,46 @@ pub fn break_glass(conn: &rusqlite::Connection, secret_dir: &Path, ttl: Duration
     Ok((path, plaintext, expires))
 }
 
+/// Reads the settings a server refuses to start with. Nothing is touched. The
+/// start itself reads them here too, so the two cannot differ. Returns the
+/// provider's settings and what is only worth a warning.
+pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oidc::OidcConfig, Vec<String>), String> {
+    let oidc = crate::oidc::config_from_lookup(get)?;
+    crate::routes::passes::trusted_proxy(get("KOVAL_TRUSTED_PROXY").as_deref())?;
+    if let Some(ip) = get("KOVAL_BIND").filter(|s| !s.is_empty()) {
+        ip.parse::<std::net::IpAddr>().map_err(|_| {
+            format!("koval-server: KOVAL_BIND is not an IP address: {ip}\nkoval-server: KOVAL_BIND nie jest adresem IP: {ip}")
+        })?;
+    }
+    if get("KOVAL_ARTIFACTS_DIR").is_some_and(|d| d.is_empty()) {
+        return Err("koval-server: KOVAL_ARTIFACTS_DIR must not be empty\nkoval-server: KOVAL_ARTIFACTS_DIR nie może być puste".into());
+    }
+    let mut warnings = Vec::new();
+    if let Err(e) = crate::routes::install::resolve_server_url(None, get("KOVAL_PUBLIC_URL").as_deref()) {
+        warnings.push(format!(
+            "KOVAL_PUBLIC_URL: {e}. It is http(s)://host[:port]; until then the installer answers 400.\n\
+             KOVAL_PUBLIC_URL to http(s)://host[:port]; do tego czasu instalator odpowiada 400."
+        ));
+    }
+    Ok((oidc, warnings))
+}
+
+/// `koval-server --check-config`: would this program start with these settings?
+/// 0 yes, 1 no. It opens no database, no port and asks no provider.
+pub fn check_config() -> i32 {
+    match read_settings(&|k| std::env::var(k).ok()) {
+        Ok((_, warnings)) => {
+            warnings.iter().for_each(|w| eprintln!("{w}"));
+            println!("The settings are good.\nUstawienia są dobre.");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 /// Opens the server's own database, never a new one: a token in a database
 /// that no server reads would look like help and be none.
 fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
