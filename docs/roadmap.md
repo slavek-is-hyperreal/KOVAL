@@ -202,7 +202,9 @@ Works and is tested there; comes with `v0.1.0`.
 - **Requests for access,** the server's part: a signed-in person without a role enters an invitation password, and the administrators are told. The field for it in the panel and in `koval` is missing.
 - **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes on another device (`install.md`).
 - **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
-- **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). There is no way to look at it in the panel or in `koval` yet.
+- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel has no screen for it yet.
+- **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel does not show it yet.
+- **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts. There is no way to look at it in the panel or in `koval` yet.
 - **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.
 - **Package format for plugins,** with `koval plugin keygen`, `pack`, `sign` and `check` for authors. The server does not take such packages yet.
 - **More tests before a release:** GitHub builds the kernel and the images, runs the build machines and compares SWARog with Intel's emulator.
@@ -217,19 +219,19 @@ Works and is tested there; comes with `v0.1.0`.
 
 | What | State |
 |---|---|
-| `/admin`: administrators act on other people's things only there, the ordinary routes show only one's own | in progress |
 | Store for plugins in the server: take, authorize, switch off, remove | in progress |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
-| Guard G1 | the comparison is written and **being connected**; it fetches the public lists by itself |
-| Suggestions of build options for a failed C or C++ build, worked out from the project's own options | **being connected** |
-| Event log, second round | in progress; viewing it is planned with the panel and `koval` |
+| Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
+| Assembly A1 and A2: missing instructions in `.S` files and simple inline blocks | in progress |
+| A recipe file: `koval build --recipe FILE`, the format of `koval.toml` given from outside | in progress |
+| Looking at the event log, in `koval` and the panel | in progress |
 
 **Then, before `v0.1.0`, in this order**
 
 1. The emergency command on the server itself, clearly marked, with its page.
 2. KOVAL's own second factor (the parts for a computer's key and a phone code are written, **being connected**).
 3. The panel as part of the installation.
-4. In the panel and in `koval`: plugins, confirming, access requests, the event log.
+4. In the panel and in `koval`: plugins, confirming, access requests; in the panel also other people's builds for administrators and the suggested options.
 5. C and C++ as a package of their own.
 6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form.
 7. The doctor in a machine of its own, then SWARog as a file of its own.
@@ -239,11 +241,11 @@ Works and is tested there; comes with `v0.1.0`.
 10. Documents and pictures after the code, and a last complete test. Then the release. There is no date.
 
 **Beside it, holding nothing up:** 16-bit floats (FP16) and AMX in SWARog (written on branches of their own, not merged), [Runtime](#swarog-runtime) R3,
-[assembly](#assembly-automatic-replacement) A1, [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP2 and CP3, random test programs every night. More
+[CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP2 and CP3, random test programs every night. More
 instructions can wait; plugins cannot (owner, 2026-12-24).
 
 **After `v0.1.0`:** several identity providers at once and sending the event log to another computer; screens drawn from what a plugin
-describes; Guard G3 and G4; programs on an Eee PC, first a BitNet model; Runtime R1, assembly A2, Runtime R7 (Key Locker, opt-in) and R4; plugins P2
+describes; Guard G3 and G4; programs on an Eee PC, first a BitNet model; Runtime R1, R7 (Key Locker, opt-in) and R4; plugins P2
 and P3; the catalogue of blocks; more of the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 Runtime R5 (virtual `CPUID`) only after a separate decision. [SWARog Emu64](../ideas/swarog-emu64.md), 64-bit code on a 32-bit CPU, stays an
 experiment on its own branch.
@@ -261,19 +263,20 @@ Rules for the SWARog work above:
 ### Popular projects build as they are
 
 Goal: a widely used C, C++ or Rust project builds without changes to its source, and where that is impossible the error says why
-and what to do. KOVAL is not made to fit particular projects (owner, 2026-12-25): there are no recipes and no rules by project name. A project
-that starts to build is the result of a general repair, which helps others too.
+and what to do. KOVAL is not made to fit particular projects (owner, 2026-12-25): KOVAL ships no rules by project name. A project
+that starts to build is the result of a general repair, which helps others too. A person who knows what a project needs can give it in a file of the
+same format as `koval.toml`, from outside the project (`koval build --recipe`, in progress, before `v0.1.0`).
 
 The general causes that are left, from the runs of 25 December 2026:
 
 | Cause | What removes it | State |
 |---|---|---|
-| Code in `.S` files and inline assembly uses instructions that the processor lacks | [assembly](#assembly-automatic-replacement) A1 and A2 | planned |
+| Code in `.S` files and inline assembly uses instructions that the processor lacks | [assembly](#assembly-automatic-replacement) A1 and A2, before `v0.1.0` (owner, 2026-12-25) | in progress |
 | The program chooses its code while it runs, and the scan cannot prove the choice | more proofs in the doctor; the scan is not relaxed to make a project pass | some proofs work, more planned |
 | A build tool is missing (Meson) | tools as [blocks](#build-images-from-blocks) | planned |
 | Development packages are missing (OpenSSL) | packages as blocks | planned |
 | The project lies in a subfolder | `[c] source_dir` and the same field in a request | in the development branch |
-| A project needs options that nobody told the user about | suggestions worked out from the project's own options, printed with the failed build | being connected |
+| A project needs options that nobody told the user about | suggestions worked out from the project's own options, printed with the failed build | in the development branch; not shown in the panel |
 | git lacks files that the authors generate for a release | source from a release archive | open, not decided |
 
 **Compatibility suite:** 20 popular projects, built before every release; the result is published with the reason for each, failures included. The list
@@ -287,7 +290,7 @@ Builds that need the network while compiling stay out of scope.
 
 ### KOVAL Guard: known vulnerabilities
 
-Priority of the owner (2026-12-22); G1 and G2 come before `v0.1.0`. State: the comparison of G1 is written and being connected, the rest is planned. KOVAL compares the exact versions that go into a program with
+Priority of the owner (2026-12-22); G1 and G2 come before `v0.1.0`. State: G1 and G2 are being connected on a branch of their own; the comparison of what the server itself runs on is planned. KOVAL compares the exact versions that go into a program with
 public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../ideas/koval-guard.md).
 
 - **G1:** the check before a build (`off`, `warn`, `deny`), with the findings in the panel, the CLI and
@@ -699,7 +702,7 @@ stages. In every stage the replacement is one that SWARog already tests
 against the real instruction, and the scan of the finished binary checks that
 nothing was left.
 
-- **Stage A1, inline assembly in C, C++ and Rust** (after Runtime R3; starts as
+- **Stage A1, inline assembly in C, C++ and Rust** (before `v0.1.0`, owner, 2026-12-25; starts as
   a trial): blocks made only of instructions from an allow-list (for example
   `lzcnt`, `shlx`, `pdep`) become the matching intrinsic or plain IR, and
   SWARog lowers that. The block itself names its operands and the registers it
@@ -708,7 +711,7 @@ nothing was left.
   replaced (by what, and which test proves it), refused (why), or in need of a
   proposal. A person or an AI agent may write the proposal; the comparison with
   the real instruction decides, never the author of the proposal.
-- **Stage A2, `.S` files** (after Runtime R1): LLVM's assembler parser reads
+- **Stage A2, `.S` files** (before `v0.1.0`, owner, 2026-12-25; what needs the state of Runtime R1 comes later): LLVM's assembler parser reads
   the file; each instruction the target lacks is replaced by code that saves
   the registers and flags in use, calls a function with the lowered
   instruction, and restores them. The rest of the file is not interpreted.

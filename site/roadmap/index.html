@@ -32,12 +32,12 @@
 <section class="stage stage-now">
 <h2>In progress now</h2>
 <ul class="steps">
-  <li><b>A separate place for administrators</b> <span class="pill pill-now">in progress</span><br><span>The ordinary addresses show only your own builds. What belongs to others is reached only under <code>/admin</code>.</span></li>
   <li><b>Store for plugins</b> <span class="pill pill-now">in progress</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
   <li><b>Confirming dangerous acts</b> <span class="pill pill-now">in progress</span><br><span>Any program may ask for one, but only a person confirms it, in KOVAL's own panel or in <code>koval</code>, after reading exactly what will happen.</span></li>
-  <li><b>KOVAL Guard, before a build</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions that go into your program with public lists of known vulnerabilities, which it fetches by itself. The comparison is written and is being connected.</span></li>
-  <li><b>Suggested build options</b> <span class="pill pill-now">in progress</span><br><span>When a C or C++ project does not build, KOVAL works out from the project's own options which of them would help, and prints the command.</span></li>
-  <li><b>Event log, second round</b> <span class="pill pill-now">in progress</span><br><span>Writing works in the development branch. Looking at it in the panel and in <code>koval</code> comes later in this list.</span></li>
+  <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. It finds published problems, and is not a promise that a program is safe.</span></li>
+  <li><b>SWARog in assembly</b> <span class="pill pill-now">in progress</span><br><span>Missing instructions in <code>.S</code> files and in simple assembly blocks inside C, C++ and Rust are replaced too.</span></li>
+  <li><b>A recipe file</b> <span class="pill pill-now">in progress</span><br><span>What a project needs, in the format of <code>koval.toml</code> but given from outside: <code>koval build --recipe</code>.</span></li>
+  <li><b>Looking at the event log</b> <span class="pill pill-now">in progress</span><br><span>In <code>koval</code> and in the panel. Writing it works already.</span></li>
 </ul>
 </section>
 
@@ -48,7 +48,7 @@
   <li><b>1. Emergency command on the server</b> <span class="pill pill-next">planned</span><br><span>For the administrator of the machine, with a red box and a page of its own.</span></li>
   <li><b>2. A second factor of KOVAL's own</b> <span class="pill pill-now">in progress</span><br><span>A key on your computer or a code from your phone, the same with every identity provider. Written in parts, not connected.</span></li>
   <li><b>3. The panel comes with the installation</b> <span class="pill pill-next">planned</span><br><span>Today it is set up by hand.</span></li>
-  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access and the event log, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator.</span></li>
+  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator.</span></li>
   <li><b>5. Languages, doctor and SWARog become real plugins</b> <span class="pill pill-next">planned</span><br><span>First C and C++, then Rust and a small example language, then the doctor and SWARog, and the API of plugins.</span></li>
   <li><b>6. A last complete test, documents and pictures</b> <span class="pill pill-next">planned</span><br><span>An outsider must be able to build a plugin from the guide alone.</span></li>
 </ul>
@@ -56,11 +56,11 @@
 
 <section class="stage stage-next">
 <h2>Beside these, also before v0.1.0</h2>
-<p>KOVAL is not made to fit particular projects, and there are no rules by project name. The 20 projects only measure the general work.</p>
+<p>KOVAL is not made to fit particular projects, and it ships no rules by project name. The 20 projects only measure the general work.</p>
 <ul class="steps">
   <li><b>Build tools as blocks</b> <span class="pill pill-next">planned</span><br><span>Missing tools and development packages are added as ready parts. The first block is Meson.</span></li>
   <li><b>More proofs by the doctor</b> <span class="pill pill-next">planned</span><br><span>Programs that choose their code while they run pass the scan when each choice is proven. The scan is not relaxed.</span></li>
-  <li><b>KOVAL Guard, after a build</b> <span class="pill pill-next">planned</span><br><span>A new vulnerability is compared with everything built earlier and with the parts of the server. It finds published problems, and is not a promise that a program is safe.</span></li>
+  <li><b>The server watches itself</b> <span class="pill pill-next">planned</span><br><span>Guard compares also what KOVAL itself runs on, and shows who has access and has not used it for a long time.</span></li>
   <li><b>The 20 projects again</b> <span class="pill pill-next">planned</span><br><span>Built before the release and published with the reason for each. Today's result is on the <a href="/compat/#projects">compatibility page</a>.</span></li>
 </ul>
 </section>
@@ -73,6 +73,8 @@
   <li><b>Requests for access, on the server</b> <span class="pill pill-branch">in the development branch</span><br><span>Somebody without a role enters an invitation password, and the administrators are told. The field for it in the panel and in <code>koval</code> is still missing.</span></li>
   <li><b>Installer with a one-time code</b> <span class="pill pill-branch">in the development branch</span><br><span>The new computer asks for a code that you make on another device. Then it builds and installs.</span></li>
   <li><b>More projects build as they are</b> <span class="pill pill-branch">in the development branch</span><br><span>Projects in a subfolder, and programs that find their own libraries after installing.</span></li>
+  <li><b>Administrators apart</b> <span class="pill pill-branch">in the development branch</span><br><span>Your own builds are all you see, also as an administrator. Things of others are reached only on purpose, with <code>koval --all</code>. The panel has no screen for it yet.</span></li>
+  <li><b>Suggested build options</b> <span class="pill pill-branch">in the development branch</span><br><span>When a C or C++ project does not build, KOVAL works out from the project's own files which options may help, and <code>koval</code> prints the command. The panel does not show it yet.</span></li>
   <li><b>The event log is written</b> <span class="pill pill-branch">in the development branch</span><br><span>The server writes down who did what, and a command checks that the chain of its files is whole.</span></li>
   <li><b>Ground for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>Folders that show the design, languages that describe themselves, and a package format with tools for authors. The server does not take packages yet.</span></li>
 </ul>
@@ -95,7 +97,7 @@
 <p>SWARog can grow for years; the release does not wait for it.</p>
 <ul class="steps">
   <li><b>16-bit floats (FP16) and AMX</b> <span class="pill pill-now">in progress</span><br><span>Written on branches of their own, not part of SWARog yet. FP16 operations are checked for every pair of numbers, twice.</span></li>
-  <li><b>Inline assembly, memory ordering</b> <span class="pill pill-next">planned</span><br><span>Simple assembly blocks inside C, C++ and Rust replaced automatically, and newer cache instructions replaced by older, stricter ones.</span></li>
+  <li><b>Memory ordering and cache control</b> <span class="pill pill-next">planned</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
   <li><b>Random programs every night</b> <span class="pill pill-next">planned</span><br><span>They catch errors that show only after the optimizer has worked on a whole program.</span></li>
   <li><b>CACHEPARAMS: ready loops</b> <span class="pill pill-next">planned</span><br><span>You say what to do with one piece of the data, the library cuts the work and finds the best size while the program runs. The <a href="/cacheparams/">specification</a> is ready.</span></li>
 </ul>
@@ -108,7 +110,7 @@
   <li><b>Screens for plugins</b> <span class="pill pill-next">planned</span><br><span>The panel and <code>koval</code> draw them from what a plugin says it can do.</span></li>
   <li><b>Guard for finished programs</b> <span class="pill pill-next">planned</span><br><span>And help with updating a vulnerable dependency, after you have seen the difference.</span></li>
   <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-next">planned</span><br><span>First a BitNet language model, with real times and proof that the results are right.</span></li>
-  <li><b>More for SWARog</b> <span class="pill pill-next">planned</span><br><span>Rounding modes, assembly files, and on request only: atomic operations and Key Locker without its protection.</span></li>
+  <li><b>More for SWARog</b> <span class="pill pill-next">planned</span><br><span>Rounding modes, and on request only: atomic operations and Key Locker without its protection.</span></li>
   <li><b>CACHEPARAMS from the disk to the processor</b> <span class="pill pill-next">planned</span><br><span>A start from the measurement of your machine, matrices and images, data larger than RAM.</span></li>
   <li><b>Installer creator, catalogue of blocks</b> <span class="pill pill-next">planned</span><br><span>Put together in the panel.</span></li>
   <li><b>Zig and the Linux kernel</b> <span class="pill pill-next">planned</span><br><span>As plugins.</span></li>

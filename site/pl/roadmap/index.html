@@ -32,12 +32,12 @@
 <section class="stage stage-now">
 <h2>Teraz w toku</h2>
 <ul class="steps">
-  <li><b>Osobne miejsce dla administratorów</b> <span class="pill pill-now">w toku</span><br><span>Zwykłe adresy pokazują tylko Twoje buildy. Do cudzych rzeczy prowadzi tylko <code>/admin</code>.</span></li>
   <li><b>Magazyn wtyczek</b> <span class="pill pill-now">w toku</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
   <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-now">w toku</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVALa albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
-  <li><b>KOVAL Guard, przed budowaniem</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje, które trafiają do programu, z publicznymi listami znanych podatności, które sam pobiera. Porównywanie jest napisane, trwa podłączanie.</span></li>
-  <li><b>Podpowiadanie opcji budowania</b> <span class="pill pill-now">w toku</span><br><span>Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych opcji, które mogą pomóc, i podaje gotowe polecenie.</span></li>
-  <li><b>Dziennik zdarzeń, druga runda</b> <span class="pill pill-now">w toku</span><br><span>Zapisywanie działa w gałęzi roboczej. Oglądanie w panelu i w <code>koval</code> jest dalej na tej liście.</span></li>
+  <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
+  <li><b>SWARog w asemblerze</b> <span class="pill pill-now">w toku</span><br><span>Brakujące instrukcje są zamieniane także w plikach <code>.S</code> i w prostych wstawkach asemblera w C, C++ i Ruście.</span></li>
+  <li><b>Plik z przepisem</b> <span class="pill pill-now">w toku</span><br><span>To, czego potrzebuje projekt, w formacie <code>koval.toml</code>, ale podane z zewnątrz: <code>koval build --recipe</code>.</span></li>
+  <li><b>Oglądanie dziennika zdarzeń</b> <span class="pill pill-now">w toku</span><br><span>W <code>koval</code> i w panelu. Zapisywanie już działa.</span></li>
 </ul>
 </section>
 
@@ -48,7 +48,7 @@
   <li><b>1. Polecenie awaryjne na serwerze</b> <span class="pill pill-next">zaplanowane</span><br><span>Dla administratora maszyny, z czerwoną ramką i własną stroną.</span></li>
   <li><b>2. Własny drugi składnik KOVALa</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Części są napisane, niepodłączone.</span></li>
   <li><b>3. Panel razem z instalacją</b> <span class="pill pill-next">zaplanowane</span><br><span>Dziś stawia się go ręcznie.</span></li>
-  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-next">zaplanowane</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp i dziennik zdarzeń, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator.</span></li>
+  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-next">zaplanowane</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator.</span></li>
   <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-next">zaplanowane</span><br><span>Najpierw C i C++, potem Rust i mały język na przykład, potem doctor i SWARog, i API wtyczek.</span></li>
   <li><b>6. Ostatni pełny test, dokumentacja i obrazki</b> <span class="pill pill-next">zaplanowane</span><br><span>Ktoś z zewnątrz musi umieć zrobić wtyczkę z samego przewodnika.</span></li>
 </ul>
@@ -60,7 +60,7 @@
 <ul class="steps">
   <li><b>Narzędzia do budowania jako klocki</b> <span class="pill pill-next">zaplanowane</span><br><span>Brakujące narzędzia i pakiety deweloperskie dokłada się jako gotowe części. Pierwszy klocek to Meson.</span></li>
   <li><b>Więcej dowodów doctora</b> <span class="pill pill-next">zaplanowane</span><br><span>Programy, które wybierają kod w czasie działania, przechodzą skan, gdy każdy wybór jest udowodniony. Skanu nie łagodzimy.</span></li>
-  <li><b>KOVAL Guard, po budowaniu</b> <span class="pill pill-next">zaplanowane</span><br><span>Nowa podatność jest porównywana ze wszystkim, co zbudowano wcześniej, i z częściami serwera. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
+  <li><b>Serwer pilnuje samego siebie</b> <span class="pill pill-next">zaplanowane</span><br><span>Guard porównuje też to, na czym działa sam KOVAL, i pokazuje, kto ma dostęp, choć dawno go nie używał.</span></li>
   <li><b>Jeszcze raz 20 projektów</b> <span class="pill pill-next">zaplanowane</span><br><span>Zbudowane przed wydaniem i opublikowane z powodem przy każdym. Dzisiejszy wynik jest na stronie <a href="/pl/compat/#projects">Zgodność</a>.</span></li>
 </ul>
 </section>
@@ -73,6 +73,8 @@
   <li><b>Prośby o dostęp, po stronie serwera</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Ktoś bez roli podaje hasło zaproszenia, a administratorzy dostają wiadomość. Pola na to w panelu i w <code>koval</code> jeszcze nie ma.</span></li>
   <li><b>Instalator z jednorazowym kodem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Nowy komputer prosi o kod, który tworzysz na innym urządzeniu. Potem buduje i instaluje.</span></li>
   <li><b>Więcej projektów buduje się bez niczego</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Projekty w podfolderze i programy, które po instalacji znajdują własne biblioteki.</span></li>
+  <li><b>Administratorzy osobno</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Widzisz tylko własne buildy, także jako administrator. Do cudzych sięga się tylko świadomie, przez <code>koval --all</code>. Panel nie ma jeszcze na to ekranu.</span></li>
+  <li><b>Podpowiadanie opcji budowania</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych plików, które opcje mogą pomóc, a <code>koval</code> podaje gotowe polecenie. Panel jeszcze tego nie pokazuje.</span></li>
   <li><b>Dziennik zdarzeń się zapisuje</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Serwer zapisuje, kto co zrobił, a polecenie sprawdza, czy łańcuch plików jest cały.</span></li>
   <li><b>Grunt pod wtyczki</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Foldery, które pokazują budowę, języki, które opisują się same, i format paczki z narzędziami dla autorów. Serwer jeszcze paczek nie przyjmuje.</span></li>
 </ul>
@@ -95,7 +97,7 @@
 <p>SWARog może rosnąć latami; wydanie na to nie czeka.</p>
 <ul class="steps">
   <li><b>Liczby 16-bitowe (FP16) i AMX</b> <span class="pill pill-now">w toku</span><br><span>Napisane na osobnych gałęziach, jeszcze nie są częścią SWARoga. Działania FP16 sprawdzamy dla każdej pary liczb, dwa razy.</span></li>
-  <li><b>Wstawki asemblera, porządek w pamięci</b> <span class="pill pill-next">zaplanowane</span><br><span>Proste wstawki asemblera w C, C++ i Ruście zamieniane automatycznie, a nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.</span></li>
+  <li><b>Porządek w pamięci i czyszczenie cache</b> <span class="pill pill-next">zaplanowane</span><br><span>Nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.</span></li>
   <li><b>Losowe programy co noc</b> <span class="pill pill-next">zaplanowane</span><br><span>Łapią błędy, które widać dopiero po optymalizacji całego programu.</span></li>
   <li><b>CACHEPARAMS: gotowe pętle</b> <span class="pill pill-next">zaplanowane</span><br><span>Mówisz, co zrobić z jedną porcją danych, a biblioteka dzieli pracę i szuka najlepszego rozmiaru w czasie działania. <a href="/pl/cacheparams/">Specyfikacja</a> jest gotowa.</span></li>
 </ul>
@@ -108,7 +110,7 @@
   <li><b>Ekrany wtyczek</b> <span class="pill pill-next">zaplanowane</span><br><span>Panel i <code>koval</code> rysują je z tego, co wtyczka mówi, że potrafi.</span></li>
   <li><b>Guard dla gotowych programów</b> <span class="pill pill-next">zaplanowane</span><br><span>A także pomoc w aktualizacji podatnej zależności, gdy obejrzysz różnicę.</span></li>
   <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-next">zaplanowane</span><br><span>Najpierw model językowy BitNet, z prawdziwymi czasami i dowodem, że wyniki są poprawne.</span></li>
-  <li><b>Więcej dla SWARoga</b> <span class="pill pill-next">zaplanowane</span><br><span>Tryby zaokrąglania, pliki asemblera, a tylko na życzenie: operacje atomowe i Key Locker bez jego ochrony.</span></li>
+  <li><b>Więcej dla SWARoga</b> <span class="pill pill-next">zaplanowane</span><br><span>Tryby zaokrąglania, a tylko na życzenie: operacje atomowe i Key Locker bez jego ochrony.</span></li>
   <li><b>CACHEPARAMS od dysku do procesora</b> <span class="pill pill-next">zaplanowane</span><br><span>Start z pomiaru Twojej maszyny, macierze i obrazy, dane większe niż RAM.</span></li>
   <li><b>Kreator instalatorów, katalog klocków</b> <span class="pill pill-next">zaplanowane</span><br><span>Składane w panelu.</span></li>
   <li><b>Zig i jądro Linuksa</b> <span class="pill pill-next">zaplanowane</span><br><span>Jako wtyczki.</span></li>
