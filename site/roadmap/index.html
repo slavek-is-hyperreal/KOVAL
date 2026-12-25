@@ -101,6 +101,7 @@
 <ul class="steps">
   <li><b>Build tools as blocks</b> <span class="pill pill-next">planned</span><br><span>Missing tools and development packages are added as ready parts. The first block is Meson.</span></li>
   <li><b>Dependencies fetched before the build</b> <span class="pill pill-next">planned</span><br><span>Some projects download parts while they build, and the build machine has no network. These parts will be named in <code>koval.toml</code> or in a recipe file, and KOVAL will suggest them.</span></li>
+  <li><b>16-bit floats (FP16) and AMX</b> <span class="pill pill-now">in progress</span><br><span>Written on branches of their own, not part of SWARog yet. FP16 operations are checked for every pair of numbers, twice.</span></li>
   <li><b>Assembly inside other code</b> <span class="pill pill-next">planned</span><br><span>Simple blocks of assembly in C, C++ and Rust.</span></li>
   <li><b>More proofs by the doctor</b> <span class="pill pill-next">planned</span><br><span>Programs that choose their code while they run pass the scan when each choice is proven. The scan is not relaxed.</span></li>
   <li><b>The server watches itself</b> <span class="pill pill-next">planned</span><br><span>Guard compares also what KOVAL itself runs on, and shows who has access and has not used it for a long time.</span></li>
@@ -112,7 +113,6 @@
 <h2>Beside the release, holding nothing up</h2>
 <p>SWARog can grow for years; the release does not wait for it.</p>
 <ul class="steps">
-  <li><b>16-bit floats (FP16) and AMX</b> <span class="pill pill-now">in progress</span><br><span>Written on branches of their own, not part of SWARog yet. FP16 operations are checked for every pair of numbers, twice.</span></li>
   <li><b>Memory ordering and cache control</b> <span class="pill pill-next">planned</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
   <li><b>Random programs every night</b> <span class="pill pill-next">planned</span><br><span>They catch errors that show only after the optimizer has worked on a whole program.</span></li>
   <li><b>CACHEPARAMS: ready loops</b> <span class="pill pill-next">planned</span><br><span>You say what to do with one piece of the data, the library cuts the work and finds the best size while the program runs. The <a href="/cacheparams/">specification</a> is ready.</span></li>
