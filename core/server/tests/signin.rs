@@ -176,7 +176,7 @@ fn old_tokens_are_switched_off_at_start_and_their_work_stays_readable() {
     let id = dir.old_token_with_work();
     for start in 1..=2 {
         let server = Server::start(&dir);
-        for path in ["/whoami".into(), "/jobs".into(), "/jobs?all=true".into(), "/tokens".into(), "/webhooks".into(), format!("/build/{JOB}/status"), format!("/build/{JOB}/log")] {
+        for path in ["/whoami".into(), "/jobs".into(), "/admin/jobs".into(), "/admin/tokens".into(), format!("/admin/build/{JOB}/status"), "/webhooks".into(), format!("/build/{JOB}/status"), format!("/build/{JOB}/log")] {
             let (code, answer) = get(server.port, &path, OLD);
             assert_eq!(code, 401, "{path} at start {start}: {answer}");
         }
@@ -188,9 +188,9 @@ fn old_tokens_are_switched_off_at_start_and_their_work_stays_readable() {
     }
     let token = dir.break_glass();
     let server = Server::start(&dir);
-    let (code, answer) = get(server.port, &format!("/build/{JOB}/status"), &token);
+    let (code, answer) = get(server.port, &format!("/admin/build/{JOB}/status"), &token);
     assert_eq!(code, 200, "{answer}");
-    let (code, answer) = get(server.port, "/jobs?all=true", &token);
+    let (code, answer) = get(server.port, "/admin/jobs", &token);
     assert_eq!(code, 200, "{answer}");
     assert!(answer.contains(JOB), "{answer}");
 }

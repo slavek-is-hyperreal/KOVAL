@@ -287,7 +287,69 @@ fn job_list_all_requests_all_jobs() {
     assert_eq!(koval(&["job", "list", "--all", "--json"], &env).status.code(), Some(0));
     let reqs = seen.lock().unwrap().clone();
     assert!(reqs[0].starts_with("GET /jobs HTTP"), "{reqs:?}");
-    assert!(reqs[1].starts_with("GET /jobs?all=true HTTP"), "{reqs:?}");
+    assert!(reqs[1].starts_with("GET /admin/jobs HTTP"), "{reqs:?}");
+}
+
+/// Things of others only with `--all`, on every command about a job; the
+/// commands that are named for the next step say it too.
+#[test]
+fn a_job_of_somebody_else_is_asked_for_only_with_all() {
+    let log = ("200 OK", "", "line\n");
+    let gone = ("200 OK", "", r#"{"id":"j1","status":"cancelled"}"#);
+    let missing = ("404 Not Found", "", r#"{"schema":1,"code":"KV-N0001","message":"Job not found"}"#);
+    for (args, reply, path) in [
+        (vec!["job", "status", "j1"], JOB_DONE, "GET {}/build/j1/status HTTP"),
+        (vec!["job", "wait", "j1"], JOB_DONE, "GET {}/build/j1/status HTTP"),
+        (vec!["job", "log", "j1"], log, "GET {}/build/j1/log HTTP"),
+        (vec!["job", "log", "j1", "--follow"], missing, "GET {}/build/j1/log/stream HTTP"),
+        (vec!["job", "cancel", "j1"], gone, "POST {}/build/j1/cancel HTTP"),
+        (vec!["job", "download", "j1"], missing, "GET {}/build/j1/status HTTP"),
+        (vec!["verify", "Cargo.toml", "--fetch-keys", "--job", "j1"], missing, "GET {}/build/j1/provenance HTTP"),
+    ] {
+        for (all, under) in [(false, ""), (true, "/admin")] {
+            // `verify` asks for the keys first.
+            let script = if args[0] == "verify" { vec![("200 OK", "", r#"{"schema":1,"keys":[]}"#), reply] } else { vec![reply] };
+            let (srv, seen) = scripted_server(script);
+            let mut args = args.clone();
+            args.extend(all.then_some("--all"));
+            args.push("--json");
+            let o = koval(&args, &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+            let seen = seen.lock().unwrap().clone();
+            assert!(seen.last().is_some_and(|r| r.starts_with(&path.replace("{}", under))), "{args:?}: {seen:?} {}", String::from_utf8_lossy(&o.stdout));
+        }
+    }
+    // The hint can be typed as it stands.
+    for (args, hint) in [(vec!["job", "wait", "j1", "--timeout", "1"], "koval job wait j1"), (vec!["job", "download", "j1"], "koval job wait j1")] {
+        let (srv, _) = scripted_server(vec![("200 OK", "", r#"{"status":"building","queued_at":"t0","started_at":"t1","finished_at":null,"error_msg":null,"position":null,"job_type":"standard"}"#)]);
+        let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+        let said = |all: &[&str]| {
+            let o = koval(&[&args[..], all, &["--json"]].concat(), &env);
+            let last = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string();
+            serde_json::from_str::<serde_json::Value>(&last).unwrap()["hint"].as_str().unwrap().to_string()
+        };
+        assert!(said(&["--all"]).ends_with(&format!("{hint} --all")), "{}", said(&["--all"]));
+        assert!(said(&[]).ends_with(hint), "{}", said(&[]));
+    }
+}
+
+/// The URL parser would resolve the dots: an id must not lead anywhere else.
+#[test]
+fn a_job_id_that_is_a_path_is_not_sent() {
+    let (srv, seen) = scripted_server(vec![JOB_DONE]);
+    for command in ["status", "cancel", "log", "wait", "download"] {
+        let o = koval(&["job", command, "../admin/build/j1", "--json"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+        assert_eq!((o.status.code(), json(&o)["code"].as_str()), (Some(2), Some("KV-U0001")), "{command}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// What an older `koval` sees of a server that moved a route.
+#[test]
+fn the_sentence_of_a_moved_route_is_shown() {
+    let (srv, _) = scripted_server(vec![("404 Not Found", "", r#"{"schema":1,"code":"KV-N0001","message":"/tokens is now /admin/tokens; this client is older than the server: update koval"}"#)]);
+    let o = koval(&["token", "list"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")]);
+    assert_eq!(o.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("update koval"), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
 #[test]

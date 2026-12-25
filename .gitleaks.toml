@@ -94,3 +94,20 @@ commits = [
   "9bc8d7cc80b49a1e6f0ad22e46bf2b7e5e3d3ba3",
   "d88e61df926bdbbcea869604209931cb030e764d",
 ]
+
+# A counted-digits webhook secret, and a JWT that says "signature-value", in the server's tests. Read on 2026-12-25.
+[[allowlists]]
+description = "counted digits as a webhook secret in the test of the role file"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef$''']
+paths = ['''^core/server/src/role_tests\.rs$''']
+
+[[allowlists]]
+description = "made-up JWT in the test that the event log hides one"
+targetRules = ["jwt"]
+condition = "AND"
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiIxMjM0In0\.c2lnbmF0dXJlLXZhbHVl$''']
+paths = ['''^core/server/src/logbook_tests\.rs$''', '''^\.gitleaks\.toml$''']

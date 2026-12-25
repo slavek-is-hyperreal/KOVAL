@@ -68,6 +68,19 @@ pub struct ApiClient {
     /// for the whole build (silence is watched by [`LogStream`] instead).
     stream_client: Client,
     server_url: String,
+    /// Before the address of a job or of the list: "", or "/admin" for the
+    /// jobs of everybody.
+    jobs: &'static str,
+}
+
+/// A job id as a path and URL segment. In an address `../admin/...` would
+/// lead to another route.
+pub fn check_job_id(id: &str) -> Result<(), KovalError> {
+    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        Ok(())
+    } else {
+        Err(KovalError::new(ErrorCode::UsageGeneric, text!("'{id}' is not a job id", id)))
+    }
 }
 
 /// `POST /build/{id}/cancel` answer: `cancelled` (queued job, or already
@@ -273,11 +286,24 @@ impl ApiClient {
             .timeout(None)
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string() })
+        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "" })
+    }
+
+    /// With `all` the job calls reach the jobs of everybody (`/admin/...`):
+    /// only when the person asked for it. The server checks the right.
+    pub fn of_everybody(mut self, all: bool) -> Self {
+        self.jobs = if all { "/admin" } else { "" };
+        self
     }
 
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.server_url, path)
+    }
+
+    /// `/build/{id}/{what}`, or the same under `/admin`.
+    fn job_path(&self, job_id: &str, what: &str) -> Result<String, KovalError> {
+        check_job_id(job_id)?;
+        Ok(format!("{}/build/{job_id}/{what}", self.jobs))
     }
 
     fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
@@ -295,42 +321,42 @@ impl ApiClient {
     /// Principals of the identity provider (blocked ones too) and the live
     /// break-glass token (administrators only).
     pub fn list_tokens(&self) -> Result<Vec<TokenRecord>, KovalError> {
-        self.get("/tokens")
+        self.get("/admin/tokens")
     }
 
     /// Unblocks a blocked principal (admin). Anything else is refused (400).
     pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
-        check(self.client.post(self.url(&format!("/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
+        check(self.client.post(self.url(&format!("/admin/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
     }
 
     pub fn delete_token(&self, id: i64) -> Result<(), KovalError> {
-        self.delete(&format!("/tokens/{id}"))
+        self.delete(&format!("/admin/tokens/{id}"))
     }
 
-    /// `all` lists the jobs of every token (administrators only).
-    pub fn list_jobs(&self, all: bool) -> Result<Vec<JobSummary>, KovalError> {
-        self.get(if all { "/jobs?all=true" } else { "/jobs" })
+    /// The last 50 jobs: one's own, or everybody's ([`Self::of_everybody`]).
+    pub fn list_jobs(&self) -> Result<Vec<JobSummary>, KovalError> {
+        self.get(&format!("{}/jobs", self.jobs))
     }
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
-        self.get(&format!("/build/{job_id}/status"))
+        self.get(&self.job_path(job_id, "status")?)
     }
 
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
-        parse(check(self.client.post(self.url(&format!("/build/{job_id}/cancel"))).send().map_err(net_err)?)?)
+        parse(check(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?)
     }
 
     /// `GET /build/{id}/log`: the stored log of a job (text).
     pub fn job_log(&self, job_id: &str) -> Result<String, KovalError> {
-        let resp = self.stream_client.get(self.url(&format!("/build/{job_id}/log"))).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
+        let resp = self.stream_client.get(self.url(&self.job_path(job_id, "log")?)).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
         check(resp)?.text().map_err(net_err)
     }
 
     /// `GET /build/{id}/log/stream`, resuming after the event
     /// with the id `last_event_id` (ids are opaque to the client).
     pub fn log_stream(&self, job_id: &str, last_event_id: Option<&str>) -> Result<LogStream, KovalError> {
-        let mut req = self.stream_client.get(self.url(&format!("/build/{job_id}/log/stream"))).header("accept", "text/event-stream");
+        let mut req = self.stream_client.get(self.url(&self.job_path(job_id, "log/stream")?)).header("accept", "text/event-stream");
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);
         }
@@ -343,7 +369,7 @@ impl ApiClient {
     /// `GET /build/{id}/binary`: the result of a finished job. There is no
     /// limit on the whole transfer; the answer must start within 120 s.
     pub fn artifact(&self, job_id: &str) -> Result<ArtifactStream, KovalError> {
-        let req = self.stream_client.get(self.url(&format!("/build/{job_id}/binary")));
+        let req = self.stream_client.get(self.url(&self.job_path(job_id, "binary")?));
         let resp = send_within(req, Duration::from_secs(120), || {
             KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s"))
         })?;
@@ -355,7 +381,7 @@ impl ApiClient {
 
     /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
     pub fn provenance_bundle(&self, job_id: &str) -> Result<koval_provenance::bundle::Bundle, KovalError> {
-        self.get(&format!("/build/{job_id}/provenance"))
+        self.get(&self.job_path(job_id, "provenance")?)
     }
 
     /// Whatever the server answers, an error does not repeat `secret`.
@@ -398,6 +424,7 @@ impl ApiClient {
     }
 
     pub fn upload_pgo_profiles(&self, instrument_job_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<PgoUploadResponse, KovalError> {
+        check_job_id(instrument_job_id)?;
         let mut form = reqwest::blocking::multipart::Form::new();
         for (filename, content) in files {
             form = form.part("profile", reqwest::blocking::multipart::Part::bytes(content).file_name(filename));
@@ -449,6 +476,16 @@ mod tests {
         assert_eq!(e.code, ErrorCode::Timeout);
         drop(tx);
         assert!(s.next(Duration::from_millis(50)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_job_id_does_not_lead_to_another_address() {
+        let own = ApiClient::new(Some("http://x/".into()), &StaticToken(Some("t".into()))).unwrap();
+        assert_eq!(own.job_path("a-1", "log").unwrap(), "/build/a-1/log");
+        for bad in ["", "..", "../admin/build/a-1", "a/b", "a%2fb", "a?b", "a#b", "a b", "ą", &"a".repeat(65)] {
+            assert_eq!(own.job_path(bad, "status").unwrap_err().code, ErrorCode::UsageGeneric, "{bad}");
+        }
+        assert_eq!(own.of_everybody(true).job_path("a-1", "log/stream").unwrap(), "/admin/build/a-1/log/stream");
     }
 
     #[test]

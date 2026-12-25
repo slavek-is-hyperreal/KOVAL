@@ -17,7 +17,7 @@ fn json(bytes: Vec<u8>) -> Response {
 
 /// `GET /build/:id/provenance`: the bundle (statement signed with ML-DSA-87
 /// and SLH-DSA, log inclusion proof, signed checkpoint). Same access rule as
-/// status and binary: owner or admin, else 404.
+/// status and binary (`authorize_job`).
 pub async fn bundle_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(job_id): Path<String>) -> Response {
     const NOT_FOUND: &str = "Provenance not found for this build job";
     if let Err(r) = crate::routes::passes::may_read_job(&state, &caller, &job_id, NOT_FOUND) {

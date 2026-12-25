@@ -11,7 +11,7 @@ use crate::event_log::Begun;
 use crate::logbook::Logbook;
 use koval_log::event::Act;
 
-/// `GET /tokens`: the principals of the identity provider (blocked ones too,
+/// `GET /admin/tokens`: the principals of the identity provider (blocked ones too,
 /// so that an administrator finds the id to restore) and the break-glass
 /// token that is still good. `?include_oidc` of older clients changes nothing.
 pub async fn list_tokens_handler(State(state): State<AppState>) -> Response {
@@ -96,7 +96,7 @@ async fn end(log: &Logbook, by: i64, begun: Option<Begun>, done: bool) -> bool {
     tokio::task::spawn_blocking(move || log.finish(by, begun, done)).await.unwrap_or(false)
 }
 
-/// `POST /tokens/:id/restore`: unblocks a principal that an
+/// `POST /admin/tokens/:id/restore`: unblocks a principal that an
 /// administrator revoked. Anything else stays revoked (400): a secret that was
 /// revoked may be compromised.
 pub async fn restore_token_handler(
