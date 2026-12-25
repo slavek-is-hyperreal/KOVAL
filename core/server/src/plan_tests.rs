@@ -1371,7 +1371,14 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
             c.rootfs_c = None;
             c
         }
-        _ => vm_sandbox(root),
+        "no-plugin" => vm_sandbox(root),
+        _ => {
+            let c = vm_sandbox(root);
+            let plugin = swarog::PluginIdentity { swarog_version: "t".into(), commit: "t".into(), ..Default::default() };
+            swarog::test_images::serve(&c.rootfs, plugin.clone());
+            swarog::test_images::serve(c.rootfs_c.as_deref().unwrap(), plugin);
+            c
+        }
     };
     let mut j = job(&url);
     j.id = "00000000-0000-4000-8000-000000000001".to_string();
@@ -1469,7 +1476,8 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
         }
     }
     text = mask_digests(&text);
-    text.replace(&root.to_string_lossy().into_owned(), "<root>")
+    text = text.replace(&root.to_string_lossy().into_owned(), "<root>");
+    text.replace(std::env::temp_dir().to_string_lossy().trim_end_matches('/'), "<tmp>")
 }
 
 /// The digests inside a `swarog_ext` key text depend on SWARog's rule files.
@@ -1511,8 +1519,8 @@ fn pinned_cases(root: &Path) -> Vec<(String, String)> {
         for (m, value) in [("on", "true"), ("off", "false"), ("scan", "\"scan\""), ("auto", "\"auto\""), ("bad", "3")] {
             add(&format!("{name}-swarog-{m}"), with_file(files.clone(), "koval.toml", &swarog(value)), v());
         }
-        add(&format!("{name}-time-travel"), with_file(files.clone(), "koval.toml", "[time_travel]\ndates = [\"2040-01-01\"]\nrun = [\"prog\"]\n"), v());
-        add(&format!("{name}-time-travel-host"), with_file(files.clone(), "koval.toml", "[time_travel]\ndates = [\"2040-01-01\"]\nrun = [\"prog\"]\n"), Variant { sandbox: "host", ..v() });
+        add(&format!("{name}-time-travel"), with_file(files.clone(), "koval.toml", "[time_travel]\nat = [\"2040-01-01T00:00:00Z\"]\nrun = [\"prog\"]\n"), v());
+        add(&format!("{name}-time-travel-host"), with_file(files.clone(), "koval.toml", "[time_travel]\nat = [\"2040-01-01T00:00:00Z\"]\nrun = [\"prog\"]\n"), Variant { sandbox: "host", ..v() });
         add(&format!("{name}-ext-link"), with_file(files.clone(), "koval.toml", "[swarog_ext]\nlink = [\"ct-memcmp\"]\n"), v());
     }
     let rules = "[[rules]]\ncpu_flags = [\"avx\"]\ncflags = [\"-O3\"]\ncxxflags = [\"-fno-plt\"]\nldflags = [\"-s\"]\nrustflags = [\"-C\", \"opt-level=3\"]\nfeatures = [\"x\"]\nenv = { FOO = \"1\", CC = \"tcc\", PATH = \"/x\" }\n";
@@ -1531,6 +1539,9 @@ fn pinned_cases(root: &Path) -> Vec<(String, String)> {
     add("rust-binaries", rust(), Variant { options: r#"{"binaries":["avx2-demo"]}"#, ..v() });
     add("rust-package", rust(), Variant { package: Some("avx2-demo"), ..v() });
     add("rust-options-c", rust(), Variant { options: r#"{"make_args":["V=1"]}"#, ..v() });
+    for (name, files) in [("make", make()), ("rust", rust())] {
+        add(&format!("{name}-no-plugin"), files, Variant { sandbox: "no-plugin", ..v() });
+    }
     add("make-host", make(), Variant { sandbox: "host", ..v() });
     add("make-no-image", make(), Variant { sandbox: "no-rootfs-c", ..v() });
     add("rust-no-image-c", rust(), Variant { sandbox: "no-rootfs-c", ..v() });
