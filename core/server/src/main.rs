@@ -31,9 +31,10 @@ pub mod pgo;
 pub mod leftout;
 pub mod unread;
 pub mod options;
+pub mod recipe;
 pub mod outputs;
 pub mod planning;
-// `acts` waits for the approval of acts (6a), `run::Ready` for the worker (8).
+// `run::Ready` waits for the worker (8).
 #[allow(dead_code)]
 pub mod plugins;
 pub mod plan_report;
@@ -67,6 +68,7 @@ mod rolemap;
 pub mod event_log;
 pub mod logbook;
 pub mod rights;
+pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
@@ -113,8 +115,9 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
     f.sync_all()
 }
 
-/// The event log's own thread: the noted lines at once, the rest when due.
-fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
+/// The event log's own thread: the noted lines at once, the rest when due. Once
+/// a second it ends the wishes for acts whose time is over.
+fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>, acts: Arc<acts::Engine>) {
     std::thread::spawn(move || {
         for turn in 0u64..=u64::MAX {
             // About every 10 seconds and every 5 minutes.
@@ -128,6 +131,11 @@ fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) 
                 }
             }
             log.tick(&conn);
+            if turn % 5 == 0 {
+                if let Err(e) = acts.tick(&conn) {
+                    eprintln!("acts: {e}");
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     });
@@ -314,6 +322,17 @@ async fn serve(args: Vec<String>) {
         eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
     }
 
+    // Dangerous acts. KOVAL's own factor does not exist yet, so people can be
+    // asked and nothing can be approved.
+    let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let engine = acts::Engine::without_factor(oidc_cfg.public_url.as_deref().unwrap_or("(KOVAL_PUBLIC_URL?)")).with_panel(panel);
+    let engine = Arc::new(engine.with_acts(acts::plugins::all(&plugin_store)));
+    // After the event log was opened: it knows which acts were begun.
+    engine.start(&shared_conn).expect("Failed to end the acts that waited");
+
     // 4. Initialize Job Dispatcher Queue
     let (queue, receiver) = JobQueue::new(queue_capacity);
     let shared_queue = Arc::new(queue);
@@ -330,7 +349,7 @@ async fn serve(args: Vec<String>) {
     let sha384 = oidc_cfg.role_digest.clone();
     let auth = auth::AuthSettings {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
-        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
+        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone()).with_acts(engine.clone())),
     };
     if role_file.is_some() {
         logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384, gives: false });
@@ -405,7 +424,7 @@ async fn serve(args: Vec<String>) {
         tokio::spawn(m.clone().run(shared_conn.clone()));
     }
 
-    write_the_log(logbook.clone(), shared_conn.clone());
+    write_the_log(logbook.clone(), shared_conn.clone(), engine);
     stop_on_signal(logbook, shared_conn.clone());
 
     // 8. Build App State and Axum Router

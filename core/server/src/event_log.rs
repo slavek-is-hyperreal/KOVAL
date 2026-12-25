@@ -109,6 +109,8 @@ pub struct Begun {
     pub id: Option<LineId>,
     pub object: Option<String>,
     pub target: Option<u64>,
+    /// The snapshot or list it is about; finds the wish of a dangerous act.
+    pub sha384: Option<String>,
 }
 
 struct Finished {
@@ -348,7 +350,7 @@ impl Recorded {
             }
             "act.begun" => {
                 if let (Some(act), Some(id)) = (r.act.as_deref().and_then(Act::of_word), LineId::parse(&r.id)) {
-                    self.begun.push(Begun { act, id: Some(id), object: r.what.clone(), target: r.target });
+                    self.begun.push(Begun { act, id: Some(id), object: r.what.clone(), target: r.target, sha384: r.sha384.clone() });
                 }
             }
             "act.done" | "act.not_done" => self.begun.retain(|b| b.id.as_ref().map(LineId::as_str) != r.of.as_deref()),
@@ -482,11 +484,12 @@ impl EventLog {
 
     /// Before the database commits: on disk when this returns, or an error and
     /// no change.
-    pub fn begun(&self, entry: &Entry, act: Act, factor: Factor, object: Option<Ident>, target: Option<u64>, listed: Option<(u64, Digest)>) -> Result<Begun, LogError> {
+    pub fn begun(&self, entry: &Entry, act: Act, factor: Factor, object: Option<Ident>, target: Option<u64>, listed: Option<(Option<u64>, Digest)>) -> Result<Begun, LogError> {
         let name = object.as_ref().map(|o| o.as_str().to_string());
-        let (count, sha384) = listed.map_or((None, None), |(n, d)| (Some(n), Some(d)));
+        let (count, sha384) = listed.map_or((None, None), |(n, d)| (n, Some(d)));
+        let snapshot = sha384.as_ref().map(|d| d.as_str().to_string());
         let written = self.record(entry, Event::ActBegun { act, factor, object, target, count, sha384 })?;
-        Ok(Begun { act, id: written.id, object: name, target })
+        Ok(Begun { act, id: written.id, object: name, target, sha384: snapshot })
     }
 
     /// The ending. A lost ending is found again at the next start, so it is no
@@ -1015,7 +1018,7 @@ impl Inner {
     fn too_many_refusals(&mut self, entry: &Entry, event: &Event) -> bool {
         use Event::*;
         let By::Person(person) = entry.by else { return false };
-        if !matches!(event, Refused { .. } | SendRefused { .. } | SignRefused { .. } | Access { allowed: false, .. }) {
+        if !matches!(event, Refused { .. } | SendRefused { .. } | SignRefused { .. } | ActDenied { .. } | Access { allowed: false, .. }) {
             return false;
         }
         let now = (self.config.wall)();

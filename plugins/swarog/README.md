@@ -128,7 +128,7 @@ Limitations:
 - x86 only. The AVX-512 ladder is partial: most of it is lowered since stage 5B, but FP16 arithmetic and AVX512ER are refused; so are AMX and most of AVX10.2 (per feature: [stage5-matrix.md](docs/stage5-matrix.md)).
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
-- The IR pass cannot see inline assembly; use `scan-asm src`.
+- The IR pass cannot see assembly. In `.s` and `.S` files of C and C++ projects `swarog-as` replaces general-purpose instructions ([docs/assembly.md](docs/assembly.md)); vector instructions there and all inline assembly stay; `scan-asm src` finds them.
 - Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md) (dated); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
@@ -168,7 +168,7 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 badactor matrix` (`badactor`: findings of the [adversarial reviews](../../docs/development.md)), plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (the mutation checks, numbered up to 210). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm badactor matrix` (`badactor`: findings of the [adversarial reviews](../../docs/development.md)), plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (the mutation checks, numbered up to 210). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh

@@ -75,6 +75,21 @@ fn package(name: &str, version: &str) -> (Vec<u8>, String) {
     package_with(name, version, &pairs()[0], |_| {})
 }
 
+/// For the tests of other modules: a store that reads in this process, a real
+/// package `<name>-<version>.kovalplugin` with its digest, and the file of its
+/// publisher `koval-project`.
+pub(crate) fn store_in(folder: &Path) -> Store {
+    Store::open_here(folder, 0).unwrap()
+}
+
+pub(crate) fn real_package(name: &str, version: &str) -> (Vec<u8>, String) {
+    package(name, version)
+}
+
+pub(crate) fn publisher_file(counter: u64, status: &str) -> String {
+    pairs()[0].file("koval-project", counter, status)
+}
+
 /// A plugin with a real manifest in this state, without files.
 pub(crate) fn sample(conn: &Connection, state: State) -> String {
     static MANIFEST: OnceLock<Vec<u8>> = OnceLock::new();

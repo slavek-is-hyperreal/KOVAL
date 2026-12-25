@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Makes everything in docs/brand that follows from tokens.json, the original marks (logo/) and the texts (src/):
-the CSS variables here and in the login theme, the derived marks, and the brand book in two languages.
+the CSS variables here and in the login theme, the derived marks, the mascot (mascot.py), the parts for designers (cut.py),
+and the brand book in two languages.
 
   build.py          write the files
   build.py --version 0.1.0 DIRECTORY   write only the marks with this version number on the anvil, into DIRECTORY
+  build.py --export-mascot  draw only the PNG files of the mascot (needs Inkscape and Pillow); the logo files are not touched
   build.py --export also draw the PDF, PNG and ICO files from the SVG files (needs Inkscape, Poppler and Pillow)
   build.py --check  write nothing; fail when a file is not up to date, a contrast is below its floor, or a mark is
                     not a pure vector file (every run checks the last two)
@@ -12,6 +14,7 @@ The SVG files in logo/ are the masters. PDF, PNG and ICO are only ever made from
 
 Python standard library only (except --export)."""
 import html
+import importlib.util
 import json
 import os
 import re
@@ -44,6 +47,10 @@ def write(path, text):
         f.write(text)
 
 
+spec = importlib.util.spec_from_file_location("mascot", os.path.join(HERE, "mascot.py"))    # CI runs python -I: no import path
+M = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(M)
+K = M.cut
 T = json.loads(read("tokens.json"))
 COLOUR, MARK = T["colour"], T["mark"]
 
@@ -88,6 +95,11 @@ for fg, ground, floor in T["contrast"]:
             problems.append("contrast %s on %s (%s): %.2f, floor %s" % (fg, ground, mode, got, floor))
 
 
+for fg, ground, floor in T["paper-contrast"]:
+    if contrast(T["paper"][fg], T["paper"][ground]) < floor:
+        problems.append("contrast %s on %s paper is below %s" % (fg, ground, floor))
+
+
 # ---- CSS variables
 
 def variables(mode, indent):
@@ -101,7 +113,9 @@ HEAD = "/* Made by docs/brand/build.py from docs/brand/tokens.json; change it th
 AUTO = (":root {\n  color-scheme: light dark;\n" + FIXED + variables("light", "  ") + "}\n@media (prefers-color-scheme: dark) {\n  :root {\n"
         + variables("dark", "    ") + "  }\n}\n")
 FORCED = (".koval-light {\n  color-scheme: light;\n" + variables("light", "  ") + "}\n.koval-dark {\n  color-scheme: dark;\n" + variables("dark", "  ") + "}\n")
-write("tokens.css", HEAD + "/* Follows the system; class koval-dark or koval-light on an element fixes one appearance. */\n" + AUTO + FORCED)
+PAPERS = ("/* Cut paper: the same in light and dark. frame: one drawing, twelve a second. */\n:root {\n" + "".join("  --koval-paper-%s: %s;\n" % p for p in T["paper"].items())
+          + "".join("  --koval-%s: %s;\n" % m for m in T["motion"].items()) + "}\n")
+write("tokens.css", HEAD + "/* Follows the system; class koval-dark or koval-light on an element fixes one appearance. */\n" + AUTO + FORCED + PAPERS)
 write(os.path.join(THEME, "css", "koval-tokens.css"), HEAD + AUTO)
 
 
@@ -219,10 +233,170 @@ write("logo/proposal/swarog-favicon-16.svg", svg("0 0 16 16", tile(16) + box(5, 
       + "".join(box(x, 12, 2, 2, AMBER) for x in (1, 5, 9, 13)), "SWARog"))
 
 
+# ---- the mascot and the parts for designers
+
+recoloured = lambda shapes, colour: [(rings, colour, holes) for rings, _, holes in shapes]
+STATE_WORDS = {lang: json.loads(read("src", "states.%s.json" % lang)) for lang in ("en", "pl")}
+
+
+def pure_one(shapes, title):
+    return K.svg(recoloured(shapes, "currentColor"), title, margin=8).replace(" role=", ' color="#141414" role=')
+
+
+def mascot_files():
+    for name, draw in M.STATES.items():
+        title = "KOVAL mascot: " + STATE_WORDS["en"][name]["name"].lower()
+        write("mascot/%s.svg" % name, K.svg(draw(), title, margin=8))
+        write("mascot/%s-sheet.svg" % name, K.svg(M.on_sheet(draw(), T["state-paper"][name]), title, margin=8))
+        write("mascot/%s-one.svg" % name, pure_one(M.one_colour(name), title))
+        write("mascot/%s-reversed.svg" % name, K.svg(recoloured(M.knocked_out(name), "light"), title, margin=8))
+    head = M.head()
+    write("mascot/head.svg", K.svg(head, "KOVAL mascot", margin=8))
+    write("mascot/head-one.svg", pure_one(M.one_colour(head), "KOVAL mascot"))
+    write("mascot/head-sheet.svg", K.svg(M.on_sheet(head, "yellow", 70), "KOVAL mascot", margin=8))
+    for px in (32, 16):
+        write("mascot/head-%d.svg" % px, K.svg(M.tiny(px), "KOVAL mascot", (0, 0, px, px), digits=0))
+        write("mascot/head-%d-sheet.svg" % px, K.svg(K.shape([K.rect(0, 0, px, px)], "yellow") + M.tiny(px), "KOVAL mascot", (0, 0, px, px), digits=0))
+    write("mascot/bull.svg", K.svg(K.bull(4), "SWARog's anvil-bull", margin=8))
+    write("mascot/bull-asleep.svg", K.svg(K.bull(4, lid=.86), "SWARog's anvil-bull, resting", margin=8))
+    write("mascot/terminal.txt", "\n\n".join(M.terminal(n, STATE_WORDS["en"][n]["name"].lower()) for n in M.TERMINAL) + "\n")
+
+
+def part_files():
+    for name, draw in K.PARTS.items():
+        write("parts/%s.svg" % name, K.svg(draw(), name, margin=4))
+    write("parts/grain.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640" role="img"><title>Paper grain, one tile</title>%s</svg>\n' % K.grain())
+    for name in ("yellow", "orange", "red", "steel", "ink", "light", "cream"):
+        write("parts/sheet-%s.svg" % name, K.svg(K.sheet(1200, 800, name), "Sheet of %s paper" % name, (0, 0, 1200, 800)))
+    write("parts/sheet-torn.svg", K.svg(K.sheet(1200, 800, "cream", tear="bottom"), "Sheet with a torn edge", (0, 0, 1200, 800)))
+    write("parts/alphabet.svg", K.svg(K.lines(ALPHABET, 90), "The cut alphabet", margin=8))
+
+
+ALPHABET = "ABCDEFGHIJKLMNOPQ|RSTUVWXYZ|ĄĆĘŁŃÓŚŹŻ|abcdefghijklmnopqr|stuvwxyz ąćęłńóśźż|0123456789 +-–=/%&|.,:;!?()'\"„”“"
+mascot_files()
+part_files()
+
+
 # ---- the brand book
+
+def inline(text, title=None, extra=""):
+    """An SVG file inside a page: without its size, with a title in the language of the page, or hidden when there is none."""
+    text = re.sub(r' (width|height)="[^"]*"', "", text.strip(), count=2)
+    if title is None:
+        return re.sub(r"<title>.*?</title>", "", text, count=1).replace(' role="img"', ' aria-hidden="true"' + extra, 1)
+    return re.sub(r"<title>.*?</title>", lambda _: "<title>%s</title>" % html.escape(title, quote=False), text, count=1).replace(' role="img"', ' role="img"' + extra, 1)
+
+
+def headline(text):
+    """A cut headline: every word is a picture of its own, so that a line breaks on a phone; the real words stay for reading aloud and searching."""
+    out = []
+    for i, one in enumerate(text.split(" ")):
+        letters = K.word(one, 74, "currentColor", "naglowek%d" % i)
+        _, _, right, _ = K.bounds(letters)
+        out.append('<svg viewBox="-4 -108 %d 136" aria-hidden="true">%s</svg>' % (right + 8, K.paths(letters)))
+    return '<span class="cut">%s</span><span class="sr">%s</span>' % (" ".join(out), html.escape(text, quote=False))
+
+
+def sheet_behind(colour, with_grain=False):
+    picture = K.paths(K.sheet(1000, 600, colour, "strona-" + colour, .8))
+    if with_grain:
+        picture = ('<svg class="sheet" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">%s</svg><svg class="sheet grain" aria-hidden="true"><defs>'
+                   '<pattern id="grain-%s" width="640" height="640" patternUnits="userSpaceOnUse">%s</pattern></defs><rect width="100%%" height="100%%" fill="url(#grain-%s)"/></svg>') % (picture, colour, K.grain(), colour)
+        return picture
+    return '<svg class="sheet" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">%s</svg>' % picture
+
+
+def state_cards(lang):
+    out = []
+    for name in M.STATES:
+        w, paper = STATE_WORDS[lang][name], T["state-paper"][name]
+        out.append('<figure><div class="paper">%s%s</div><figcaption><b>%s</b> %s <q>%s</q> <code>%s</code></figcaption></figure>'
+                   % (sheet_behind(paper), inline(read("mascot", name + ".svg"), w["name"]), w["name"], w["use"], w["say"], name))
+    return "\n".join(out)
+
+
+def state_rows(lang):
+    """All states in one colour, on light and on dark."""
+    row = lambda kind: "".join("<li>%s<small>%s</small></li>" % (inline(read("mascot", "%s-%s.svg" % (n, kind))), STATE_WORDS[lang][n]["name"]) for n in M.STATES)
+    return '<ul class="row p-light">%s</ul>\n<ul class="row p-night">%s</ul>' % (row("one"), row("reversed"))
+
+
+def every_paper(lang):
+    """The same figure on all nine papers; on the two dark ones it brings its own sheet."""
+    use = json.loads(read("src", "uses.%s.json" % lang))
+    return '<ul class="row every">%s</ul>' % "".join('<li><div class="paper">%s%s</div><small>%s</small></li>' % (
+        sheet_behind(p), inline(read("mascot", "missing%s.svg" % ("-sheet" if p in ("steel", "ink") else ""))), use["paper-name-" + p]) for p in T["paper"])
+
+
+def paper_cards(lang):
+    use = json.loads(read("src", "uses.%s.json" % lang))
+    out = []
+    for name, value in T["paper"].items():
+        best = []
+        for fg in ("ink", "light"):
+            c = contrast(T["paper"][fg], value)
+            word_ = label(lang, *(("yes", "tak") if c >= 4.5 else ("large only", "tylko duże") if c >= 3 else ("no", "nie")))
+            if fg != name:
+                best.append("<li><b>%s</b> %s: %s</li>" % (label(lang, *{"ink": ("ink", "tusz"), "light": ("light", "jasny")}[fg]), ratio(lang, c), word_))
+        out.append('<figure><div class="chip">%s</div><figcaption><b>%s</b> <code>%s</code> %s<ul class="plain">%s</ul></figcaption></figure>'
+                   % (sheet_behind(name), use["paper-name-" + name], value, use["paper-" + name], "".join(best)))
+    return "\n".join(out)
+
+
+LOGO_ON = {"light": "koval-light", "white": "koval-light", "cream": "koval-light", "pale": "koval-light", "yellow": "koval-black", "orange": "koval-black",
+           "red": "koval-white", "steel": "koval-white", "ink": "koval-dark"}
+
+
+def logo_cards(lang):
+    use = json.loads(read("src", "uses.%s.json" % lang))
+    return "\n".join('<figure><div class="paper logo-on p-%s">%s</div><figcaption>%s: <code>%s</code></figcaption></figure>'
+                     % (paper, inline(read("logo", mark + ".svg"), "KOVAL"), use["paper-name-" + paper], mark) for paper, mark in LOGO_ON.items())
+
+
+def scissor_cards(lang):
+    square = K.P(20, 30, 330, 14, 344, 210, 30, 226)
+    straight = '<rect x="24" y="24" width="312" height="196" rx="18" fill="%s"/>' % T["paper"]["ink"]
+    ragged = K.shape([K.torn(square + square[:1], "zle", 14, 34)[:-1]], "ink")
+    right = K.cut(square, "ink", "dobrze", 1.4)
+    texts = label(lang, ("No: a ruler and round corners.", "Yes: one run of scissors. A corner misses by 1 %, a long edge bows a little.", "No: chewed. The hand is tired, not careless."),
+                  ("Nie: linijka i zaokrąglone rogi.", "Tak: jedno cięcie nożyczek. Róg chybia o 1%, długi brzeg lekko się wygina.", "Nie: pogryzione. Ręka jest zmęczona, a nie niedbała."))
+    return "\n".join('<figure class="%s"><div class="paper p-yellow"><svg viewBox="0 0 364 244" aria-hidden="true">%s</svg></div><figcaption>%s</figcaption></figure>' % (c, s, w)
+                     for c, s, w in zip(("no", "yes", "no"), (straight, K.paths(right), K.paths(ragged)), texts))
+
+
+def poster(lang, crowded=False):
+    """A sample: one idea, two things in one shape, a lot of nothing."""
+    w, h = 700, 1000
+    if crowded:
+        shapes = K.sheet(w, h, "yellow", "zly") + K.move(M.done(), 180, 640, 0, .3) + K.move(K.bull(1.2), 430, 560) + K.move(K.padlock(), 560, 250, 0, .25) + K.move(M.waiting(), 520, 860, 0, .22)
+        shapes += K.move(K.scissors(), 90, 380, 20, .4) + K.move(K.seal(), 330, 420, 0, .7) + K.move(K.hammer(1), 250, 830)
+        shapes += K.lines(label(lang, "Fast! Safe!|Modern! Yours!", "Szybko! Pewnie!|Nowocześnie!"), 58, "red", x=40, y=110)
+        return '<svg viewBox="0 0 %d %d" aria-hidden="true">%s</svg>' % (w, h, K.paths(shapes))
+    shapes = K.move(M.replaced(), 486, 158, -3, .56)
+    words = K.lines(label(lang, "Consider|it sorted", "Załatwi|się"), label(lang, 80, 92), "light", x=52, y=label(lang, 720, 706), gap=1.42)
+    mark = read("logo", "koval-white.svg").strip().replace('width="888" height="248"', 'x="490" y="900" width="152" height="42.5"')
+    return ('<svg viewBox="0 0 %d %d" role="img"><title>%s</title><defs><clipPath id="sheet"><path d="M0 0H%dV%dH0Z"/></clipPath></defs><path fill="%s" d="M0 0H%dV%dH0Z"/><g clip-path="url(#sheet)">%s</g>%s</svg>'
+            % (w, h, label(lang, "Sample poster: Consider it sorted", "Przykładowy plakat: Załatwi się"), w, h, T["paper"]["red"], w, h, K.paths(shapes + words), mark))
+
+
+def motion():
+    """Three drawings of the smile: before, a little too much, at rest."""
+    return "".join('<div class="paper p-red"><svg viewBox="-560 40 1120 420" aria-hidden="true">%s</svg></div>' % K.paths(M.BODY() + M.mouth(q, new)) for q, new in ((0, True), (1.15, True), (1, True)))
+
 
 def label(lang, en, pl):
     return pl if lang == "pl" else en
+
+
+BOOK = {
+    "cut": lambda lang, a: headline(a), "sheet": lambda lang, a: sheet_behind(a), "grain": lambda lang, a: sheet_behind(a, True),
+    "states": lambda lang, a: state_cards(lang), "state-rows": lambda lang, a: state_rows(lang), "every-paper": lambda lang, a: every_paper(lang), "papers": lambda lang, a: paper_cards(lang),
+    "logo-on": lambda lang, a: logo_cards(lang), "scissors": lambda lang, a: scissor_cards(lang), "poster": lambda lang, a: poster(lang),
+    "crowded": lambda lang, a: poster(lang, True), "motion": lambda lang, a: motion(), "alphabet": lambda lang, a: inline(read("parts", "alphabet.svg")),
+    "pic": lambda lang, a: inline(read("mascot", a + ".svg")), "part": lambda lang, a: inline(read("parts", a + ".svg")),
+    "real": lambda lang, a: re.sub(r"<title>.*?</title>", "", re.sub(r' width="[^"]*" height="[^"]*"', ' style="height:%spx;width:auto"' % a.split(",")[1],
+                                   read("mascot", a.split(",")[0] + ".svg").strip(), count=1)).replace(' role="img"', ' aria-hidden="true"'),
+    "terminal": lambda lang, a: html.escape(M.terminal(a, STATE_WORDS[lang][a]["name"].lower()), quote=False)}
 
 
 def ratio(lang, value):
@@ -280,7 +454,7 @@ def page(lang):
     def fill(m):
         kind, _, arg = m.group(1).partition(":")
         if kind == "css":
-            return AUTO + FORCED + read("src", "book.css")
+            return AUTO + FORCED + PAPERS + read("src", "book.css")
         if kind == "svg":        # a mark, inline; the title inside is its name for screen readers
             return re.sub(r' (width|height)="[^"]*"', "", read("logo", arg + ".svg").strip(), count=2)
         if kind == "version":    # a mark with a version number, inline
@@ -300,6 +474,8 @@ def page(lang):
             return contrast_rows(lang)
         if kind == "marks":
             return mark_rows(lang)
+        if kind in BOOK:
+            return BOOK[kind](lang, arg)
         if kind == "xterm":
             return str(xterm(COLOUR[arg]["dark"]))
         if kind == "type":
@@ -324,6 +500,9 @@ p, ul, ol { margin: 1em 0; }
 .toc a { display: block; margin: 0; padding: .35rem 0; color: var(--link); }
 .brand svg { display: block; width: 158px; height: 44px; }
 .demo, .tile { min-width: 0; }
+h2 { margin: 5.5rem 0 1.5rem; font-size: clamp(2.4rem, 7.5vw, 3.1rem); color: var(--koval-text); }
+pre.term { margin: 0; font-size: .8rem; }
+@media (max-width: 34rem) { .toc ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 """
 
 
@@ -333,7 +512,7 @@ def site_page(lang, book):
     here, there = label(lang, ("/brand/", "/pl/brand/"), ("/pl/brand/", "/brand/"))
     frame = read(ROOT, "site", *label(lang, (), ("pl",)), "roadmap", "index.html")
     style = (":root { color-scheme: dark; %s }\n" % " ".join((FIXED + variables("dark", "")).split("\n"))
-             + FORCED + read("src", "book.css") + read(ROOT, "site", "style.css") + SITE_CSS)
+             + FORCED + PAPERS + read("src", "book.css") + read(ROOT, "site", "style.css") + SITE_CSS)
     name = label(lang, "Brand book", "Księga znaku")
     lead = label(lang, "How KOVAL and SWARog look and speak: the marks, colours, type, and what not to do with them.",
                  "Jak wyglądają i jak mówią KOVAL i SWARog: logo, kolory, pismo i to, czego z nimi nie robić.")
@@ -342,7 +521,8 @@ def site_page(lang, book):
     main = re.search(r"<main>(.*?)<h2 id=\"open\">", book, re.S)
     menu = re.search(r"<body>\n(.*?<main>)", frame, re.S)
     foot = re.search(r"</main>.*", frame, re.S)
-    if not (about and toc and main and menu and foot):
+    cover = re.search(r'<div class="cover">.*?</div>\n(?=<p class="lead">)', book, re.S)
+    if not (about and toc and main and menu and foot and cover):
         problems.append("site page %s: the book or the roadmap page changed its shape" % lang)
         return
     logo = re.sub(r' (width|height)="[^"]*"', "", read("logo", "koval-dark.svg").strip(), count=2)
@@ -373,8 +553,8 @@ def site_page(lang, book):
 """ % (lang, name, label(lang, "The marks, colours, type and tone of voice of KOVAL and SWARog.", "Znaki, kolory, pismo i sposób mówienia KOVALa i SWARoga."),
        here, label(lang, "pl", "en"), there, style)
     write(os.path.join(ROOT, "site", *here.strip("/").split("/"), "index.html"),
-          head + top + '\n\n<h1>%s</h1>\n<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
-              name, lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
+          head + top + '\n\n<h1>%s</h1>\n%s<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
+              name, re.sub(r'<(/?)h1>', lambda m: '</p>' if m.group(1) else '<p class="slogan">', cover.group(0)), lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
 
 
 if os.path.exists(os.path.join(HERE, "src", "book.en.html")):
@@ -392,7 +572,7 @@ ALLOWED = {SVG + n for n in ("svg", "title", "desc", "style", "g", "path", "rect
 
 
 def mark_files():
-    folders = (os.path.join(HERE, "logo"), os.path.join(HERE, "logo", "proposal"), os.path.join(THEME, "img"), os.path.join(ROOT, "site", "logo"))
+    folders = (os.path.join(HERE, "logo"), os.path.join(HERE, "logo", "proposal"), os.path.join(HERE, "mascot"), os.path.join(HERE, "parts"), os.path.join(THEME, "img"), os.path.join(ROOT, "site", "logo"))
     files = [os.path.join(d, f) for d in folders if os.path.isdir(d) for f in sorted(os.listdir(d)) if f.endswith(".svg")]
     img = os.path.join(ROOT, "docs", "img")
     return files + [os.path.join(img, f) for f in sorted(os.listdir(img)) if re.match(r"(logo|swarog).*[.]svg$", f)]
@@ -430,7 +610,7 @@ def export():
     def inkscape(source, *more):
         return subprocess.run(["inkscape", source, *more], check=True, capture_output=True, text=True).stdout
 
-    for path in MARKS:      # nothing may be cut off by the viewBox
+    for path in (p for p in MARKS if os.sep + "logo" in p or "docs/img" in p):      # nothing may be cut off by the viewBox
         x, y, w, h = [float(v) for v in inkscape(path, "--query-all").splitlines()[0].split(",")[1:]]
         root = ElementTree.parse(path).getroot()
         if (x < -.1 or y < -.1 or x + w > float(root.get("width")) + .1 or y + h > float(root.get("height")) + .1):
@@ -477,6 +657,19 @@ def export():
         large.convert("RGBA").save(path, sizes=[(16, 16), (32, 32)], append_images=[small.convert("RGBA")])
 
 
+def export_mascot():
+    from PIL import Image
+    folder = os.path.join(HERE, "mascot", "png")
+    os.makedirs(folder, exist_ok=True)
+    jobs = [(n + "-sheet", 480) for n in M.STATES] + [("head-sheet", 180), ("head-32-sheet", 32), ("head-16-sheet", 16)]
+    for name, width in jobs:
+        target = os.path.join(folder, "%s-%d.png" % (name, width))
+        subprocess.run(["inkscape", os.path.join(HERE, "mascot", name + ".svg"), "--export-type=png", "--export-filename=" + target, "-w", str(width)], check=True, capture_output=True)
+        Image.open(target).convert("RGBA").quantize(64).save(target, optimize=True)
+
+
+if "--export-mascot" in sys.argv:
+    export_mascot()
 if "--export" in sys.argv:
     export()
 if problems:
