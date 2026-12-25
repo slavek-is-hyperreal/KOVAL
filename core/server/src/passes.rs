@@ -319,7 +319,7 @@ pub fn end_all_of(conn: &Connection, owner: i64, now: i64) -> Result<(), rusqlit
 
 /// A stored `iat` is at most this far ahead: a provider whose clock was wrong
 /// once must not keep a person from making codes for ever.
-const IAT_AHEAD_S: i64 = 24 * 3600;
+pub const IAT_AHEAD_S: i64 = 24 * 3600;
 
 /// True when the newest token seen of a principal had no role to build. Both
 /// times are the provider's `iat`, so no clock is compared with another; in the
@@ -347,6 +347,13 @@ pub fn note_build_role(conn: &Connection, owner: i64, build: bool, iat: Option<u
         params![owner, now],
     )?;
     tx.commit()
+}
+
+/// The role file gives the role by itself: no token shows whether it is lost,
+/// so what tokens showed before does not count. The first sign-in after the
+/// line is gone ends what is open, however old its token is.
+pub fn build_role_from_file(conn: &Connection, owner: i64) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE tokens SET build_iat = NULL, no_build_iat = NULL WHERE id = ?1 AND (build_iat IS NOT NULL OR no_build_iat IS NOT NULL)", [owner]).map(drop)
 }
 
 /// After a restart no open code can be matched: their key is gone.
@@ -542,7 +549,7 @@ mod tests {
         let now = 1_000_000;
         let open = || db::init_db(&file).unwrap();
         let conn = open();
-        let id = db::upsert_principal(&conn, "i", "s", db::KIND_PERSON, "oidc:s", "t").unwrap().id;
+        let id = db::upsert_principal(&conn, "i", "s", db::KIND_PERSON, "oidc:s", "t").unwrap().0.id;
         let living = |conn: &Connection| -> i64 { conn.query_row("SELECT COUNT(*) FROM install_grants WHERE ended_at IS NULL", [], |r| r.get(0)).unwrap() };
         let make = |conn: &Connection| make(conn, id, P, "main", "x", now).map(|m| m.id);
 

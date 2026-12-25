@@ -372,7 +372,7 @@ fn while_the_log_is_down_a_role_file_may_only_take_away() {
     let ada = serde_json::json!([{"subject": "ada", "koval_roles": ["koval-admin"]}]);
     write(serde_json::json!([]));
     let owner = std::fs::metadata(&dir).unwrap().uid();
-    let map = crate::rolefile::load(&file, owner, None).unwrap();
+    let map = crate::rolefile::load(&file, owner, None).unwrap().0;
     let oidc = crate::oidc::OidcVerifier::new(crate::oidc::with_role_file(file.clone(), map, None, &|_| None));
     let conn = Mutex::new(crate::db::init_db(":memory:").unwrap());
     let not_a_folder = dir.join("file");

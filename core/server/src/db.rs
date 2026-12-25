@@ -88,16 +88,31 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
     // When the newest token with, and the newest one without the role to build
     // was issued (`iat`): an older token does not bring a lost role back.
-    for column in ["build_iat", "no_build_iat"] {
-        if !column_exists(conn, "tokens", column)? {
-            conn.execute(&format!("ALTER TABLE tokens ADD COLUMN {column} INTEGER;"), [])?;
-        }
+    if !column_exists(conn, "tokens", "build_iat")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN build_iat INTEGER;", [])?;
+    }
+    if !column_exists(conn, "tokens", "no_build_iat")? {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("ALTER TABLE tokens ADD COLUMN no_build_iat INTEGER;", [])?;
+        // What an earlier version knew: only a token issued from now on shows
+        // that the role was given back.
+        tx.execute("UPDATE tokens SET no_build_iat = CAST(strftime('%s','now') AS INTEGER) WHERE can_build = 0 AND subject IS NOT NULL", [])?;
+        tx.commit()?;
     }
     // The same for the right to invite people (`access_request`).
     for column in ["invite_iat", "no_invite_iat"] {
         if !column_exists(conn, "tokens", column)? {
             conn.execute(&format!("ALTER TABLE tokens ADD COLUMN {column} INTEGER;"), [])?;
         }
+    }
+    // When the newest token seen of a person was issued, and what it brought
+    // (`Decision::brought`): an older one gets no more than that.
+    if !column_exists(conn, "tokens", "newest_iat")? {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("ALTER TABLE tokens ADD COLUMN newest_iat INTEGER;", [])?;
+        tx.execute("ALTER TABLE tokens ADD COLUMN newest_rights TEXT;", [])?;
+        tx.execute("UPDATE tokens SET newest_iat = no_build_iat, newest_rights = '' WHERE no_build_iat >= IFNULL(build_iat, 0)", [])?;
+        tx.commit()?;
     }
     // One row per issuer and subject: the same `sub` of another provider is another person.
     conn.execute("DROP INDEX IF EXISTS idx_tokens_subject;", [])?;
@@ -520,6 +535,8 @@ pub const OIDC_ROW_PREFIX: &str = "oidc";
 /// Finds or creates the row of `subject` at `issuer` and refreshes its display
 /// name and written kind. Returns the row as a `Token` (`is_active` reflects an
 /// administrator having revoked the principal). The row gives no rights.
+///
+/// A blocked account keeps the name it had.
 pub fn upsert_principal(
     conn: &Connection,
     issuer: &str,
@@ -527,32 +544,49 @@ pub fn upsert_principal(
     kind: &str,
     name: &str,
     created_at: &str,
-) -> Result<Token, rusqlite::Error> {
+) -> Result<(Token, Newest), rusqlite::Error> {
     conn.execute(
         "INSERT OR IGNORE INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, issuer, subject, kind)
          VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6, ?7)",
         params![person_hash(issuer, subject), name, created_at, OIDC_ROW_PREFIX, issuer, subject, kind],
     )?;
     conn.execute(
-        "UPDATE tokens SET name = ?3, kind = ?4 WHERE issuer = ?1 AND subject = ?2",
+        "UPDATE tokens SET name = ?3, kind = ?4 WHERE issuer = ?1 AND subject = ?2 AND is_active = 1",
         params![issuer, subject, name, kind],
     )?;
     conn.query_row(
-        "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE issuer = ?1 AND subject = ?2",
+        "SELECT id, token_hash, name, created_at, is_active, newest_iat, newest_rights FROM tokens WHERE issuer = ?1 AND subject = ?2",
         params![issuer, subject],
-        |r| Ok(Token { id: r.get(0)?, token_hash: r.get(1)?, name: r.get(2)?, created_at: r.get(3)?, is_active: r.get(4)? }),
+        |r| {
+            let token = Token { id: r.get(0)?, token_hash: r.get(1)?, name: r.get(2)?, created_at: r.get(3)?, is_active: r.get(4)? };
+            Ok((token, Newest { iat: r.get(5)?, rights: r.get(6)? }))
+        },
     )
 }
 
+/// The newest token seen of a person: when it was issued and what it brought.
+#[derive(Debug, Default)]
+pub struct Newest {
+    pub iat: Option<i64>,
+    pub rights: Option<String>,
+}
+
+pub fn set_newest(conn: &Connection, id: i64, iat: i64, rights: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE tokens SET newest_iat = ?2, newest_rights = ?3 WHERE id = ?1", params![id, iat, rights]).map(drop)
+}
+
 /// The row of `subject` at `issuer`, if they ever signed in with a role.
-pub fn principal_row(conn: &Connection, issuer: &str, subject: &str) -> Result<Option<i64>, rusqlite::Error> {
-    conn.query_row("SELECT id FROM tokens WHERE issuer = ?1 AND subject = ?2", params![issuer, subject], |r| r.get(0)).optional()
+pub fn principal_row(conn: &Connection, issuer: &str, subject: &str) -> Result<Option<(i64, Newest)>, rusqlite::Error> {
+    conn.query_row("SELECT id, newest_iat, newest_rights FROM tokens WHERE issuer = ?1 AND subject = ?2", params![issuer, subject], |r| {
+        Ok((r.get(0)?, Newest { iat: r.get(1)?, rights: r.get(2)? }))
+    })
+    .optional()
 }
 
 /// Tests only: a person's row without a sign-in.
 #[cfg(test)]
 pub fn upsert_oidc_principal(conn: &Connection, sub: &str, _hash: &str, name: &str, created_at: &str, _admin: bool) -> Result<Token, rusqlite::Error> {
-    upsert_principal(conn, "", sub, KIND_PERSON, name, created_at)
+    upsert_principal(conn, "", sub, KIND_PERSON, name, created_at).map(|p| p.0)
 }
 
 /// The written kind of a row.
@@ -1138,7 +1172,12 @@ pub fn get_principal_records(conn: &Connection, now: crate::clock::Timestamp) ->
         .query_map([], |row| {
             let oidc: i64 = row.get(3)?;
             let active: i64 = row.get(4)?;
-            Ok(schema::TokenRecord { id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?, oidc: oidc == 1, active: active == 1 })
+            let mut name: String = row.get(1)?;
+            if oidc == 1 {
+                // Rows of earlier versions hold what the provider sent.
+                name = format!("oidc:{}", crate::passes::clean_name(&name));
+            }
+            Ok(schema::TokenRecord { id: row.get(0)?, name, created_at: row.get(2)?, oidc: oidc == 1, active: active == 1 })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut list = Vec::new();

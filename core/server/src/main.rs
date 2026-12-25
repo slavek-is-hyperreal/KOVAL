@@ -283,10 +283,8 @@ async fn serve(args: Vec<String>) {
         println!("{bound} account(s) of an earlier version belong to {} now.", oidc_cfg.issuer);
         println!("Konta z poprzedniej wersji ({bound}) należą teraz do {}.", oidc_cfg.issuer);
     }
-    if oidc_cfg.role_file.is_some() {
-        // People of another provider cannot sign in any more.
-        auth::end_grants_of_others(&conn, Some(&oidc_cfg.issuer)).expect("Failed to end what people of another provider had open");
-    }
+    // People of another provider cannot sign in any more.
+    auth::end_grants_of_others(&conn, Some(&oidc_cfg.issuer)).expect("Failed to end what people of another provider had open");
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
@@ -311,12 +309,12 @@ async fn serve(args: Vec<String>) {
     // 5. Authentication settings. The provider is not asked yet: break-glass
     // works while it is down.
     let role_file = oidc_cfg.role_file.as_ref().map(|f| f.0.clone());
+    let sha384 = oidc_cfg.role_digest.clone();
     let auth = auth::AuthSettings {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
         signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
     };
-    if let Some(path) = &role_file {
-        let sha384 = std::fs::read(path).ok().map(|b| koval_log::event::Digest::of(&b));
+    if role_file.is_some() {
         logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384 });
     }
     // SIGHUP: read the role file again. Taken also without one, because the

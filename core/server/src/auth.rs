@@ -255,8 +255,8 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
     let decision = &known.decision;
     if !decision.has_any() {
         // Nobody gets a row for this. A person KOVAL knows may have lost every role.
-        if let Some(row) = db::principal_row(conn, decision.issuer(), decision.subject())? {
-            note_roles(conn, row, &known)?;
+        if let Some((row, newest)) = db::principal_row(conn, decision.issuer(), decision.subject())? {
+            note_roles(conn, row, &known, &newest)?;
         }
         return Err(AuthError::Forbidden(if decision.koval_roles().is_empty() {
             "token carries no KOVAL role"
@@ -269,8 +269,8 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         rolemap::Kind::Service => (Kind::Service, db::KIND_SERVICE),
     };
     let name = format!("oidc:{}", known.shown_name);
-    let token = db::upsert_principal(conn, decision.issuer(), decision.subject(), written, &name, &crate::clock::stored(now))?;
-    note_roles(conn, token.id, &known)?;
+    let (token, newest) = db::upsert_principal(conn, decision.issuer(), decision.subject(), written, &name, &crate::clock::stored(now))?;
+    let older = note_roles(conn, token.id, &known, &newest)?;
     // Whoever has a role does not wait for one any more.
     if crate::access_request::waiting_since(conn, decision.issuer(), decision.subject())?.is_some() {
         crate::access_request::settled(conn, decision.issuer(), decision.subject(), crate::clock::unix_now())?;
@@ -280,7 +280,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         return Err(AuthError::InactiveToken);
     }
     rate_limit_check(conn, token.id, now, limit, poll)?;
-    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision), until: known.exp })
+    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
 fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
@@ -289,11 +289,34 @@ fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthEr
 
 /// What a person loses with a role ends at once. Looked at before the ceiling
 /// of the program: a program that may only read takes nothing away.
-fn note_roles(conn: &Connection, row: i64, known: &Verified) -> Result<(), rusqlite::Error> {
+///
+/// True when this token was issued before the `newest` one seen of the person,
+/// or does not say when: then it has at most what that one brought. Both times
+/// are the provider's.
+fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest) -> Result<bool, rusqlite::Error> {
     let (d, now) = (&known.decision, crate::clock::unix_now());
-    let build = d.roles_give("pair.create", Scope::Own) && d.roles_give("job.create", Scope::Own);
-    crate::passes::note_build_role(conn, row, build, known.iat, now)?;
-    crate::access_request::note_invite_role(conn, row, d.roles_give("invite.write", Scope::All), known.iat, now)
+    let build = |gives: &dyn Fn(&str, Scope) -> bool| gives("pair.create", Scope::Own) && gives("job.create", Scope::Own);
+    if build(&|a, s| d.file_gives(a, s)) {
+        crate::passes::build_role_from_file(conn, row)?;
+    } else {
+        crate::passes::note_build_role(conn, row, build(&|a, s| d.roles_give(a, s)), known.iat, now)?;
+    }
+    if d.file_gives("invite.write", Scope::All) {
+        crate::access_request::invite_role_from_file(conn, row)?;
+    } else {
+        crate::access_request::note_invite_role(conn, row, d.roles_give("invite.write", Scope::All), known.iat, now)?;
+    }
+    let iat = known.iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + crate::passes::IAT_AHEAD_S));
+    let Some(iat) = iat else { return Ok(newest.iat.is_some()) };
+    if newest.iat.is_some_and(|n| iat < n) {
+        return Ok(true);
+    }
+    // Written once per token, not at each request.
+    let brought = d.brought();
+    if newest.iat != Some(iat) || newest.rights.as_deref() != Some(brought.as_str()) {
+        db::set_newest(conn, row, iat, &brought)?;
+    }
+    Ok(false)
 }
 
 /// Ends the open codes, passes and invitations of everybody of the identity
@@ -328,8 +351,8 @@ pub fn vouched_person(settings: &AuthSettings, conn: &Connection, raw_token: &st
     if known.decision.kind() != rolemap::Kind::Person {
         return Err(PEOPLE);
     }
-    if let Some(row) = db::principal_row(conn, known.decision.issuer(), known.decision.subject())? {
-        note_roles(conn, row, &known)?;
+    if let Some((row, newest)) = db::principal_row(conn, known.decision.issuer(), known.decision.subject())? {
+        note_roles(conn, row, &known, &newest)?;
         if !db::principal_is_active(conn, row, now)? {
             return Err(AuthError::InactiveToken);
         }

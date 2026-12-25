@@ -14,7 +14,7 @@ use axum::Router;
 use super::*;
 use crate::auth;
 use crate::passes::PASS_PREFIX;
-use crate::rights::{refused, Caller, Kind, Rights, AS_TODAY};
+use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
 use koval_log::event::{Entry, Event, Scope as LogScope, Uid};
 
@@ -334,7 +334,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
         if !caller.rights.allows(name, scope) {
             let scope_word = if scope == ALL { LogScope::All } else { LogScope::Own };
             state.auth.signin.log.access(caller.id, name, scope_word, false, None);
-            return Err(refused(name, scope));
+            return Err(caller.rights.refused(name, scope));
         }
     }
     if row.people_only && caller.kind != Kind::Person {

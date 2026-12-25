@@ -35,6 +35,7 @@ name that stands twice or an unknown role is an error with its line, never a gue
 | `sign_in_algs` | what this provider signs with: `["ES384"]` or `["RS256"]`, never both | `["ES384"]` |
 | `token` | `access`, or `id` for a provider whose access tokens cannot be read (Google) | `access` |
 | `roles_at`, `client_at`, `subject_at` | the way to the list of roles, to the program and to the person's number in the token, one name per step | Keycloak's places; `["azp"]`; `["sub"]` |
+| `subject_never_reused` | `true`: you know that your provider never gives this number to another person; needed beside any `subject_at` but the provider's own (`sub`, at Microsoft `oid`) | only the provider's own number |
 | `map` | `provider_role` → `koval_roles` | nobody gets a role from the token |
 | `people` | `subject` → `koval_roles`, with a `note` for you | |
 | `clients` | the programs people use, each with a `ceiling`; `koval-cli` and `koval-panel` may have another `id` at the provider and be a `protected_place` | required |
@@ -42,12 +43,19 @@ name that stands twice or an unknown role is an error with its line, never a gue
 
 - **One person may have several roles,** in `people`, through `map`, or both. Their rights add up. There are no roles that
   take something away: to give less, take a role out.
+- **People are known by a number, not by a name.** OpenID Connect promises only for `sub` that it is one person for ever.
+  E-mail addresses, user names and telephone numbers are refused as `subject_at` whatever else the file says: they change
+  and get other owners. For another claim, such as an employee's number, write `"subject_never_reused": true`; the server
+  repeats at each start that this is your promise.
 - **A role of your own** is a list of actions, `"allow": ["self.read", "job.read:all", "audit.read"]`. `:own` is one's own
   things, `:all` everybody's. `GET /whoami` shows the actions a request really has.
 - **The ceiling** of a program cuts every role: without one it is `koval-build`. More than that is only for `koval-cli` and
   `koval-panel`, and for a service where root writes it. A service named without a `ceiling` can only build, whatever role
   the provider gives it. A service never does a dangerous act, such as unblocking somebody, and never makes codes or
-  invitations.
+  invitations. With the ceiling `koval-admin` it does an administrator's ordinary work, and that includes seeing and
+  closing requests for access and withdrawing invitations.
+- **A program that signs in for itself** (client credentials) is never a person: it must stand in `services`. Leave
+  service accounts switched off at the provider for `koval-cli` and `koval-panel`.
 - **RS256 is a weaker signature** than ES384; the server says so at each start. The key must be RSA of 2048 to 8192 bits.
   Google and Microsoft offer nothing else. It counts for signing in only: programs and plugins are signed otherwise.
 
@@ -87,6 +95,17 @@ The log says what changed, or why the file was not taken; then **the roles of be
 another service manager send SIGHUP to the server's own process only: `git` and `cargo` that it has started would end. A server that was started without a role file says so and
 needs a restart. A dedicated command that also shows the answer is planned.
 
+**A role taken away at the provider** is seen when the person comes with a token issued after that. From then on every token
+issued earlier has at most the rights of the newest one, and in any case its own things to read; the answer says "a newer
+sign-in of yours came without this right". Before that an old token goes on until it ends (5 minutes at our Keycloak, 60
+to 90 minutes at Microsoft; at Google the roles stand in this file, and a change of it counts at once). To end everything at once, block the account.
+
+*Two programs signed in at once* do not disturb each other as long as both tokens bring the same roles; the ceiling of a
+program does not count. If your provider puts fewer roles into the tokens of one program (Keycloak: "Full scope allowed" switched
+off), each new sign-in of that program limits the older ones of the same person until these are renewed. Give such a program a lower
+`ceiling` here instead. Roles from `people` and `services` have no age: only the file counts for them. A provider that sends no
+time of issue (`iat`) gives no such protection.
+
 What a new file changes counts from the next request:
 
 - A request that is being answered, and a build that waits or runs, goes on. An administrator's open live log of somebody
@@ -108,7 +127,8 @@ line of `map` or `people` gives `koval-admin`**: nobody could administer the ser
 ```
 
 You see your number when you sign in without a role ([`GET /access/request`](api.md#requests-for-access)), and in the provider's
-own administration. `koval-server --check-config` tells before a restart whether the server would start. KOVAL cannot see whether
+own administration. In the same way at least one of `koval-cli` and `koval-panel` must have the ceiling `koval-admin`.
+`koval-server --check-config` tells before a restart whether the server would start. KOVAL cannot see whether
 anybody *holds* a role that `map` names; if nobody does, `server admin break-glass` lets you in for at most 24 hours
 ([auth-keycloak.md](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken)).
 

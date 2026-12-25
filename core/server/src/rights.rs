@@ -7,7 +7,7 @@
 //! is the table of [`crate::routes::table`].
 
 use crate::rolemap::{action, Bundle, Decision, Scope, ACTIONS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The one dangerous action that has a route today. Until KOVAL's own factor
 /// and the approval of acts exist, it behaves as before; no other dangerous
@@ -16,34 +16,58 @@ pub const AS_TODAY: &str = "rights.grant";
 
 /// Core actions with the scope each reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Rights(BTreeMap<&'static str, Scope>);
+pub struct Rights {
+    held: BTreeMap<&'static str, Scope>,
+    /// What the token names, but a newer one of the same person did not.
+    outdated: BTreeSet<&'static str>,
+}
 
 impl Rights {
     /// A built-in bundle: what a break-glass token has.
     pub fn of_bundle(bundle: Bundle) -> Rights {
         let held = ACTIONS.iter().filter(|a| !a.dangerous || a.name == AS_TODAY);
-        Rights(held.filter_map(|a| a.in_bundle(bundle).map(|s| (a.name, s))).collect())
+        Rights { held: held.filter_map(|a| a.in_bundle(bundle).map(|s| (a.name, s))).collect(), ..Default::default() }
     }
 
     /// What the mapping decided for a person or a service. `needs_factor` is
-    /// not looked at yet: KOVAL's own factor does not exist.
-    pub fn of_decision(decision: &Decision) -> Rights {
-        Rights(decision.rights().iter().filter_map(|r| action(r.action()).map(|a| (a.name, r.scope()))).collect())
+    /// not looked at yet: KOVAL's own factor does not exist. `newest`: a newer
+    /// token of the same person brought only this ([`Decision::capped`]).
+    pub fn of_decision(decision: &Decision, newest: Option<&str>) -> Rights {
+        let mut out = Rights::default();
+        for (name, r) in decision.rights().iter().filter_map(|r| action(r.action()).map(|a| (a.name, r))) {
+            let scope = newest.map_or(Some(r.scope()), |n| decision.capped(r, n));
+            if scope != Some(r.scope()) {
+                out.outdated.insert(name);
+            }
+            if let Some(s) = scope {
+                out.held.insert(name, s);
+            }
+        }
+        out
     }
 
     /// An install pass: its one build and what comes out of it.
     pub fn of_pass() -> Rights {
-        Rights(["job.create", "job.read", "artifact.read"].into_iter().map(|a| (a, Scope::Own)).collect())
+        Rights { held: ["job.create", "job.read", "artifact.read"].into_iter().map(|a| (a, Scope::Own)).collect(), ..Default::default() }
     }
 
     /// True if the action is held in this scope or a wider one.
     pub fn allows(&self, action: &str, scope: Scope) -> bool {
-        self.0.get(action).is_some_and(|held| *held >= scope)
+        self.held.get(action).is_some_and(|held| *held >= scope)
+    }
+
+    /// The 403 for a right that is not held.
+    pub fn refused(&self, name: &str, scope: Scope) -> axum::response::Response {
+        if self.outdated.contains(name) {
+            let why = "a newer sign-in of yours came without this right; sign in again if you still have it";
+            return crate::auth::error_response(&crate::auth::AuthError::Refused(why.into()));
+        }
+        refused(name, scope)
     }
 
     /// Every action with the word of its scope, for `GET /whoami`.
     pub fn words(&self) -> BTreeMap<&'static str, &'static str> {
-        self.0.iter().map(|(name, scope)| (*name, scope.word())).collect()
+        self.held.iter().map(|(name, scope)| (*name, scope.word())).collect()
     }
 
     /// Everything of a bundle that is not dangerous.
@@ -97,7 +121,7 @@ impl Caller {
         if self.rights.allows(action, Scope::Own) {
             return Ok(());
         }
-        Err(refused(action, Scope::Own))
+        Err(self.rights.refused(action, Scope::Own))
     }
 }
 
@@ -108,7 +132,7 @@ pub fn others_until(others: bool, until: Option<u64>, now: i64) -> bool {
 }
 
 /// The 403 for a missing right, naming the built-in role that has it.
-pub fn refused(name: &str, scope: Scope) -> axum::response::Response {
+fn refused(name: &str, scope: Scope) -> axum::response::Response {
     let role = Bundle::ALL.into_iter().find(|b| action(name).and_then(|a| a.in_bundle(*b)).is_some_and(|s| s >= scope));
     let why = match role {
         Some(Bundle::Admin) | None => "Access denied: Admin privileges required".to_string(),

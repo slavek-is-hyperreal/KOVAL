@@ -80,6 +80,30 @@ msgstr "Jeśli nie znasz tej osoby, nic nie rób albo zamknij prośbę w panelu.
 msgid "KOVAL: request for access no. {id}"
 msgstr "KOVAL: prośba o dostęp nr {id}"
 
+#: core/server/src/admin.rs
+msgid "{at} cannot be read: {why}"
+msgstr "Nie można odczytać {at}: {why}"
+
+#: core/server/src/admin.rs
+msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
+msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
+
+#: core/server/src/admin.rs
+msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
+msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
+
+#: core/server/src/admin.rs
+msgid "The log in {at} is NOT whole."
+msgstr "Dziennik w {at} NIE jest cały."
+
+#: core/server/src/admin.rs
+msgid "{at} holds no line of the event log: nothing was checked."
+msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
+
+#: core/server/src/admin.rs
+msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
+msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
+
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
 msgstr "{name} ma złą wartość"
@@ -169,6 +193,10 @@ msgid "The server stopped while it was sending."
 msgstr "Serwer zatrzymał się w trakcie wysyłania."
 
 #: core/server/src/oidc.rs
+msgid "KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address"
+msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może się zalogować, bo jej token musi zawierać ten adres"
+
+#: core/server/src/oidc.rs
 msgid "{name} is ignored: the role file says it now"
 msgstr "{name} jest pomijane: teraz mówi o tym plik ról"
 
@@ -199,6 +227,14 @@ msgstr "to nie jest zwykły plik"
 #: core/server/src/rolefile.rs
 msgid "the role file was NOT taken, the roles of before stay in force: {why}"
 msgstr "plik ról NIE został przyjęty, obowiązują dotychczasowe role: {why}"
+
+#: core/server/src/rolefile.rs
+msgid "the role file was NOT taken: it gives more than the one in force, and the event log cannot be written."
+msgstr "plik ról NIE został przyjęty: daje więcej niż obowiązujący, a dziennika zdarzeń nie można pisać."
+
+#: core/server/src/rolefile.rs
+msgid "The event log could not be written: this change stands in no line of it."
+msgstr "Nie udało się zapisać dziennika zdarzeń: tej zmiany nie ma w żadnym jego wierszu."
 
 #: core/server/src/rolefile.rs
 msgid "the role file was read again and is in force."
@@ -659,6 +695,10 @@ msgid "not an access token"
 msgstr "to nie jest token dostępu"
 
 #: core/server/src/rolemap/decide.rs
+msgid "not an ID token"
+msgstr "to nie jest token ID"
+
+#: core/server/src/rolemap/decide.rs
 msgid "the header says the token is of another type"
 msgstr "według nagłówka to token innego typu"
 
@@ -685,6 +725,10 @@ msgstr "„azp” wskazuje inny program niż odbiorca tokenu"
 #: core/server/src/rolemap/decide.rs
 msgid "the marks \"idtyp\" and \"scp\" do not fit a person or a service"
 msgstr "znaczniki „idtyp” i „scp” nie pasują ani do człowieka, ani do usługi"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the program signed in for itself, without a person, and is not listed in \"services\""
+msgstr "program zalogował się sam, bez osoby, a nie ma go w „services”"
 
 #: core/server/src/rolemap/decide.rs
 msgid "the program named at {place} is not in the mapping"
@@ -799,6 +843,10 @@ msgid "a text is needed here"
 msgstr "tu musi być tekst"
 
 #: core/server/src/rolemap/file.rs
+msgid "a blank at the beginning or the end"
+msgstr "spacja na początku albo na końcu"
+
+#: core/server/src/rolemap/file.rs
 msgid "the text is empty"
 msgstr "tekst jest pusty"
 
@@ -871,12 +919,28 @@ msgid "Microsoft's issuer is only https://login.microsoftonline.com/TENANT-GUID/
 msgstr "wystawca Microsoftu to tylko https://login.microsoftonline.com/GUID-DZIERŻAWY/v2.0 twojej własnej dzierżawy"
 
 #: core/server/src/rolemap/file.rs
+msgid "this field stands only beside a \"subject_at\" other than the provider's own number"
+msgstr "to pole może stać tylko obok „subject_at” innego niż własny numer dostawcy"
+
+#: core/server/src/rolemap/file.rs
+msgid "{name} can change or get another owner, and whoever has it then would be this person here; leave \"subject_at\" out and use \"sub\""
+msgstr "{name} może się zmienić albo trafić do kogoś innego, a wtedy ten ktoś byłby tu tą osobą; usuń „subject_at” i używaj „sub”"
+
+#: core/server/src/rolemap/file.rs
+msgid "only \"sub\" is sure to be one person for ever. If your provider promises the same for {name}, write \"subject_never_reused\": true"
+msgstr "tylko „sub” na pewno zawsze oznacza jedną osobę. Jeśli twój dostawca obiecuje to samo dla {name}, wpisz \"subject_never_reused\": true"
+
+#: core/server/src/rolemap/file.rs
 msgid "the issuer must be https (plain http only for loopback)"
 msgstr "adres wystawcy musi być https (zwykłe http tylko na tym komputerze)"
 
 #: core/server/src/rolemap/file.rs
 msgid "KOVAL_OIDC_ISSUER names another issuer; remove the setting or make them equal"
 msgstr "KOVAL_OIDC_ISSUER wskazuje innego wystawcę; usuń to ustawienie albo zrównaj adresy"
+
+#: core/server/src/rolemap/file.rs
+msgid "Microsoft's API tokens are access tokens: leave \"token\" out"
+msgstr "tokeny Microsoftu dla API to tokeny dostępu: usuń „token”"
 
 #: core/server/src/rolemap/file.rs
 msgid "the token is \"access\" or \"id\""
@@ -951,6 +1015,22 @@ msgid "nobody could administer the server: no line of \"map\" or \"people\" give
 msgstr "nikt nie mógłby zarządzać serwerem: żaden wiersz „map” ani „people” nie daje koval-admin. Dopisz do „people” swój numer z \"koval_roles\": [\"koval-admin\"] albo do „map” rolę swoich administratorów (docs/roles.md)"
 
 #: core/server/src/rolemap/file.rs
+msgid "nobody could administer the server: in \"clients\" neither koval-cli nor koval-panel has \"ceiling\": [\"koval-admin\"], and without a ceiling a program may only build"
+msgstr "nikt nie mógłby zarządzać serwerem: w „clients” ani koval-cli, ani koval-panel nie ma \"ceiling\": [\"koval-admin\"], a program bez pułapu może tylko budować"
+
+#: core/server/src/rolemap/file.rs
+msgid "no program in \"clients\" has \"protected_place\": true: nobody can do a dangerous act, such as unblocking an account"
+msgstr "żaden program w „clients” nie ma \"protected_place\": true: nikt nie wykona niebezpiecznej czynności, na przykład odblokowania konta"
+
+#: core/server/src/rolemap/file.rs
+msgid "people are known by {place} instead of \"sub\", because the file says it is never given to another person; if it is, that person gets the roles and the jobs"
+msgstr "osoby są rozpoznawane po {place} zamiast po „sub”, bo plik mówi, że ta wartość nigdy nie trafia do kogoś innego; jeśli trafi, ten ktoś dostanie role i zadania"
+
+#: core/server/src/rolemap/file.rs
+msgid "the service {name} has no \"koval_roles\" and its token brings none: it may do nothing"
+msgstr "usługa {name} nie ma „koval_roles”, a jej token nie przynosi żadnych ról: nic jej nie wolno"
+
+#: core/server/src/rolemap/file.rs
 msgid "sign-in tokens are signed with RS256: a weaker signature than ES384"
 msgstr "tokeny logowania są podpisywane RS256: to słabszy podpis niż ES384"
 
@@ -973,27 +1053,3 @@ msgstr "za głębokie zagnieżdżenie"
 #: core/server/src/rolemap/json.rs
 msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
-
-msgid "{at} cannot be read: {why}"
-msgstr "Nie można odczytać {at}: {why}"
-
-msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
-msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
-
-msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
-msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
-
-msgid "The log in {at} is NOT whole."
-msgstr "Dziennik w {at} NIE jest cały."
-
-msgid "{at} holds no line of the event log: nothing was checked."
-msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
-
-msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
-msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
-
-msgid "the role file was NOT taken: it gives more than the one in force, and the event log cannot be written."
-msgstr "plik ról NIE został przyjęty: daje więcej niż obowiązujący, a dziennika zdarzeń nie można pisać."
-
-msgid "The event log could not be written: this change stands in no line of it."
-msgstr "Nie udało się zapisać dziennika zdarzeń: tej zmiany nie ma w żadnym jego wierszu."

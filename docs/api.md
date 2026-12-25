@@ -16,7 +16,7 @@ Authorization: Bearer <token>
 ```
 
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
-- A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
+- A valid access token without enough role gets `403` with the code `KV-A0003` in the body. So does a token that has the role while a newer one of the same person came without it (see [roles.md](roles.md#check-then-load)). A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
 - Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
@@ -893,7 +893,7 @@ Somebody who can sign in at the provider but has no role here asks for one with 
 
 **For administrators:**
 
-- `POST /access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and with `reason` `role_lost` when a newer sign-in of the administrator came without the role; `409` `too_many_open` with twenty open ones.
+- `POST /access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and when a newer sign-in of the administrator came without the role (`message` says so; `reason` `role_lost` only when both tokens were issued in the same second); `409` `too_many_open` with twenty open ones.
 - `GET /access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
 - `DELETE /access/invitations/{id}`: `204`; `404` if there is no open one with this number.
 - `GET /access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
