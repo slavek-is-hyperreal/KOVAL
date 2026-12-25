@@ -1108,3 +1108,36 @@ fn installer_for_all_users_asks_and_runs_nothing_of_the_archive() {
         assert!(!m.installed("bin") && !m.installed("state"), "{shell:?}");
     }
 }
+
+/// Nobody who gave no password is asked for it again, and the folder does not wait for an answer.
+#[test]
+fn installer_asks_for_the_password_once_when_it_is_refused() {
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let root = m.root.display().to_string();
+        // The stand-in of `Machine` writes down the call and fails.
+        let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
+        let r = m.run_in_a_terminal(Served::of(&[file("prog")]), "y\n", here);
+        assert!(!r.ok, "{shell:?}: {}", r.out);
+        let calls = std::fs::read_to_string(m.root.join("sudo-called")).unwrap();
+        let calls: Vec<&str> = calls.lines().collect();
+        assert!(!calls[0].starts_with("-n") && calls[1..].iter().all(|c| c.starts_with("-n ")), "{shell:?}: {calls:?}");
+        assert_eq!(std::fs::read_dir(m.root.join("tmp")).unwrap().count(), 0, "{shell:?}");
+    }
+}
+
+/// A small BusyBox has an `od` without the options that are needed; the words of the server are shown all the same.
+#[test]
+fn installer_shows_messages_without_a_full_od() {
+    if program("dash").is_none() {
+        eprintln!("not run without dash");
+        return;
+    }
+    let m = Machine::new(Shell::Dash);
+    m.script("od", "echo 'od: invalid option' >&2; exit 1");
+    let mut served = Served::of(&good());
+    served.status = Some(serde_json::json!({"status": "failed", "error_msg": "error: x\r\u{1b}[2J\u{9b}2J\nsecond line"}).to_string());
+    let r = m.run(served, &[]);
+    assert!(!r.ok && r.out.contains("error: x") && r.out.contains("second line"), "{}", r.out);
+    assert!(!r.out.chars().any(|c| c.is_control() && c != '\n'), "{:?}", r.out);
+}

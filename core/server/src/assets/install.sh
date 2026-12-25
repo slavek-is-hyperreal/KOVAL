@@ -42,8 +42,13 @@ LIVE=""
 # What a server, a build or an archive says is printed only through this: the escapes of JSON are resolved, and of
 # the characters only ASCII and the letters U+00C0 to U+017F are let through, the others become "?". So the text
 # can neither move the cursor nor look like a line of this script. At most 2000 bytes, on one line, or with $1
-# (which begins with \n) in place of every line end.
+# (which begins with \n) in place of every line end. An "od" without these options (some builds of BusyBox): ASCII
+# only, on one line, with the escapes as they are.
 plain() {
+    if [ "$(printf 'A' | od -An -v -tu1 -N 2000 2>/dev/null | tr -d ' ')" != "65" ]; then
+        LC_ALL=C tr -c ' -~' '?' | cut -c1-2000
+        return 0
+    fi
     od -An -v -tu1 -N 2000 | LC_ALL=C awk -v newline="${1:- }" '
         function put(b) {
             if (digits > 0) { digits--; return }
@@ -169,8 +174,14 @@ fi
 TMP_DIR=""
 HALF=""
 cleanup() {
-    [ -z "$HALF" ] || as_owner rm -f "$HALF" || true
     [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR" || true
+    [ -n "$HALF" ] || return 0
+    # -n: a person who stopped at the question for the password is not asked again.
+    if [ "$USE_SUDO" = "true" ]; then
+        sudo -n /usr/bin/env "PATH=$SYSTEM_DIRS" rm -f "$HALF" </dev/null 2>/dev/null || true
+    else
+        rm -f "$HALF" || true
+    fi
 }
 # Not every shell runs the EXIT action when a signal ends it. After the cleaning the signal is sent again, so that
 # whoever started this script sees what ended it (128 + the number of the signal, in a shell).
@@ -893,7 +904,7 @@ done
 place() {
     HALF="$2.koval-new"
     # shellcheck disable=SC2016
-    as_owner /bin/sh -c 'mkdir -p "${2%/*}" && rm -f "$2.koval-new" && cp $3 "$1" "$2.koval-new" && rm -f "$2" && mv -f "$2.koval-new" "$2"' sh "$1" "$2" "${3:-}"
+    as_owner /bin/sh -c 'mkdir -p "${2%/*}" && rm -f "$2.koval-new" && cp $3 "$1" "$2.koval-new" && { [ ! -L "$2" ] || rm -f "$2"; } && mv -f "$2.koval-new" "$2"' sh "$1" "$2" "${3:-}"
     HALF=""
 }
 
