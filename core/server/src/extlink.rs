@@ -775,10 +775,13 @@ fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, String> {
     if e.etype == elf::ET_REL {
         return Ok(Examined::Not("object file, not linked"));
     }
-    // The section headers alone may say so of a program that runs: that needs
-    // its entry point or its dynamic segment, loaded from the file.
+    // The section headers alone may say so of a program that runs. The kernel
+    // starts one at its entry point, and refuses it when the interpreter it
+    // asks for has no name in the file; the dynamic loader needs the dynamic
+    // segment. Some versions of objcopy leave the entry point loaded.
     let loaded = |a: u64| a != 0 && e.load_offset(a).is_some();
-    let runs = loaded(e.entry) || e.segments.iter().any(|s| s.typ == elf::PT_DYNAMIC && loaded(s.vaddr));
+    let refused = e.segments.iter().find(|s| s.typ == elf::PT_INTERP).is_some_and(|s| s.filesz < 2);
+    let runs = (loaded(e.entry) && !refused) || e.segments.iter().any(|s| s.typ == elf::PT_DYNAMIC && loaded(s.vaddr));
     if !runs && crate::ctarget::only_debug_information(&e) {
         return Ok(Examined::Not("debug information without code"));
     }
