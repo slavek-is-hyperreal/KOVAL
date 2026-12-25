@@ -141,7 +141,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 ### Downloading a result
 
 ```bash
-koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force] [--allow-unsigned]
+koval job download <job_id> [--output DIR] [--extract [--max-size MIB] [--max-entries N]] [--force] [--allow-unsigned] [--all]
 ```
 
 Writes `DIR/<job_id>.tar.gz` (`DIR` is the current directory by default). The data goes into a temporary file in `DIR` and gets its name only when it is complete, its SHA-256 matches what the server states and, with pinned keys, its signatures were verified. An existing file is not replaced without `--force`.
@@ -193,13 +193,15 @@ Ctrl+C during `build --wait`, `job wait` or `job log --follow` ends `koval`, **n
 
 ## 4. Job History & Status Monitoring
 
-Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). `job list` shows only your own jobs, administrators included (administrators can add `--all` to list the jobs of every user); `job status` can read any job by id when you are an administrator.
+Track, monitor, and query compilation jobs of the signed-in user (a Keycloak user or service account, or a legacy token). Every command shows and touches only your own jobs, also when you are an administrator: somebody else's job is "not found" (`KV-N0001`, exit 7).
+
+**`--all`** looks among the jobs of every user. `job list`, `status`, `wait`, `log`, `cancel` and `download` take it, and `verify --job`. It needs the right to things of others, which administrators have (reading alone: a role with `job.read:all`, see [roles.md](roles.md)); others get `KV-A0003`, exit 6. The answers have the same form with and without it.
 
 ### A. List Recent Compilation Jobs
 ```bash
 koval job list [--all]
 ```
-`--all` (administrators only; others get `KV-A0003`, exit 6) lists the last 50 jobs of every user instead of your own.
+`--all` lists the last 50 jobs of every user instead of your own.
 *Expected Output:*
 ```text
 +--------------------------------------+---------------------------------+---------+--------+----------------------+
@@ -367,7 +369,7 @@ Errors that waiting does not mend end the command at once: 401 (after one new to
 
 ```bash
 koval job cancel 00000000-0000-0000-0000-000000000000
-koval job log 00000000-0000-0000-0000-000000000000 [--follow] [--raw]
+koval job log 00000000-0000-0000-0000-000000000000 [--follow] [--raw] [--all]
 ```
 
 `job cancel` asks the server to cancel a job (`POST /build/{id}/cancel`, see [api.md](api.md) 3e). A queued job never starts (`cancelled`); a running job is stopped and ends `cancelled` (`cancelling`). Cancelling a cancelled job again is fine. A job that already finished gives `KV-C0002` (exit 2). With `--json`: `{"type": "job_cancel", "job", "status"}`.
@@ -423,7 +425,8 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
   from the cache has its own statement under its own job id.
 
 - **Bundle**: `--bundle <file>`; `--job <id>` downloads it from the server
-  (`GET /build/{id}/provenance`, needs a token); by default
+  (`GET /build/{id}/provenance`, needs a token; with `--all` also the bundle
+  of somebody else's job); by default
   `<name>.provenance.json` next to `<name>.tar.gz`, else
   `<artifact>.provenance.json`.
 - **Keys**: `--keys <file>` pins a saved `GET /keys` document; without it the
@@ -533,17 +536,17 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `build` | the options of `plan`, `[--wait] [--output <dir>] [--log]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
-| `job status` | `<job_id>` | Shows the full status of a job. |
-| `job wait` | `<job_id> [--timeout <s>] [--interval <s>]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
-| `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
-| `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
-| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
+| `job status` | `<job_id> [--all]` | Shows the full status of a job. |
+| `job wait` | `<job_id> [--timeout <s>] [--interval <s>] [--all]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
+| `job cancel` | `<job_id> [--all]` | Cancels a queued or running job; `KV-C0002` when it already finished. |
+| `job log` | `<job_id> [--follow] [--raw] [--all]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned] [--all]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret-file <file>` | Registers a webhook with a signing secret (one line, at least 32 bytes; `-`: standard input). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
-| `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
+| `verify` | `<artifact> [--bundle <file> \| --job <id> [--all]] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `plugin keygen` | `--publisher <id> --name <name> --keys <dir>` | Makes the two signing keys of a publisher and `publisher.json`. |
 | `plugin pack` | `<dir> --publisher <file> [--output <dir>]` | One unsigned file from a folder; the same files give the same bytes. |
 | `plugin sign` | `<file> --keys <dir> [--output <dir>]` | Signs a packed file with both post-quantum keys. |

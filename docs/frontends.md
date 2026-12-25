@@ -1,7 +1,8 @@
 # Dangerous acts: for whoever writes a frontend
 
-**State: the server's part is written and tested, and not switched on.** Its routes do not answer yet, and without KOVAL's own
-factor (key of a computer, phone code) every act is refused. Today's `restore` route still works as [api.md](api.md) says.
+**State: programs can ask; nobody can approve yet.** Approving needs KOVAL's own factor (the key of a computer, or a phone
+code), which this version does not have. Until then the text is not shown, every act is refused and every wish ends as
+`expired`. `POST /admin/tokens/{id}/restore` still works as [api.md](api.md) says, until the factor is there.
 
 An act is dangerous when it gives rights, takes a protection away, opens a way out for the data of others, or destroys
 something of others. **Any program may ask for it. Only the person approves it, in the panel or with `koval approve`, and the
@@ -32,8 +33,8 @@ The answer is `202`: accepted, **not done**.
  "koval": "koval approve 482913", "until": "2026-12-25T12:10:00+00:00", "interval": 2}
 ```
 
-- Show `text` in the person's language, the number, and `link` or `koval`. `link` is `null` when root has not set the panel's
-  address. The wish also stands at the start of the panel, so nobody needs the link.
+- Show `text` in the person's language, the number, and `link` or `koval`. `link` is `null` when the server
+  has no `KOVAL_PANEL_URL`. The wish also stands at the start of the panel, so nobody needs the link.
 - **The answer says nothing about the server.** It is the same whether account 17 exists, is blocked, or not. If the act is not
   possible, the person reads why; you see `waiting` until the time is over.
 - Never put a secret into `object` or `values`. Never ask for a factor: only the panel and `koval` do that.

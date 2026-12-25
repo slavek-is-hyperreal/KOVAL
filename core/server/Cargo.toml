@@ -36,7 +36,7 @@ iced-x86 = { version = "1.21", default-features = false, features = ["std", "dec
 swarog-doctor = { path = "../../plugins/doctor" }
 base64 = "0.22"
 # SMTP. Never with `tracing` (it would log the login) nor `builder` (more crates, one under 0BSD).
-lettre = { version = "0.11.23", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
 # Makes the tokens of the tests, so that src/jwt.rs is not measured by itself.

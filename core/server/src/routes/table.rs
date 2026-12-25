@@ -3,13 +3,13 @@
 //! The router is built from the table and the gate of each row is what lets a
 //! request through, so a route cannot be served without its row.
 
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{DefaultBodyLimit, RawPathParams, Request, State};
 use axum::handler::Handler;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter, MethodRouter};
-use axum::Router;
+use axum::{RequestExt, Router};
 
 use super::*;
 use crate::auth;
@@ -25,8 +25,7 @@ pub enum Access {
     /// A person the provider vouches for, also without any role: the handler
     /// checks the token itself (`auth::vouched_person`). The text says why.
     Vouched(&'static str),
-    /// Every one of these, each in at least this scope. The first one decides
-    /// what the route shows of others.
+    /// Every one of these, each in at least this scope.
     Needs(&'static [(&'static str, Scope)]),
 }
 
@@ -37,9 +36,8 @@ pub enum Foreign {
     NoObject,
     /// The answer for a missing object, also with the scope `all`.
     NotFound,
-    /// Shown or changed with the scope `all`, else the answer for a missing object.
-    WithScopeAll,
-    /// Objects of others are what the route is about: it needs the scope `all`.
+    /// Objects of others are what the route is about: it needs the scope
+    /// `all` and stands under [`ADMIN`].
     NeedsScopeAll,
 }
 
@@ -122,7 +120,10 @@ const DELETE: MethodFilter = MethodFilter::DELETE;
 const OWN: Scope = Scope::Own;
 const ALL: Scope = Scope::All;
 use Access::{Needs, Public, Vouched};
-use Foreign::{NeedsScopeAll, NoObject, NotFound, WithScopeAll};
+use Foreign::{NeedsScopeAll, NoObject, NotFound};
+
+/// Before every route that reaches things of others, and before no other one.
+const ADMIN: &str = "/admin/";
 
 async fn root() -> &'static str {
     "KOVAL server. The panel is the program koval-panel, the command line is koval.\n"
@@ -153,7 +154,32 @@ fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
-/// Task 3 adds the `/admin` routes here, with [`Foreign::NeedsScopeAll`].
+/// A wish for a dangerous act; a publisher's file is the longest.
+fn act_ask(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::ask_handler.layer(DefaultBodyLimit::max(crate::acts::MAX_VALUES + 4096)))
+}
+
+/// A proof.
+fn act_show(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::show_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+/// A proof, a word and a plugin's secrets.
+fn act_approve(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::approve_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+fn act_refuse(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::refuse_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+fn act_disown(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::disown_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+/// An ordinary route gives only the caller's own things, also to an
+/// administrator; things of others have their own row under `/admin`, with
+/// the scope `all` ([`check`]).
 #[rustfmt::skip]
 pub static ROUTES: &[Route] = &[
     route(GET, "/", Public("a greeting"), NoObject, h!(root)),
@@ -164,27 +190,23 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/probe/static/:arch", Public("the probe program"), NoObject, h!(install::static_probe_handler)),
     route(POST, "/install-pass", Public("the code in the body is the credential"), NoObject, exchange),
     route(GET, "/whoami", Needs(&[("self.read", OWN)]), NoObject, h!(whoami::whoami_handler)),
-    route(GET, "/jobs", Needs(&[("job.read", OWN)]), WithScopeAll, h!(jobs::list_jobs_handler)),
-    route(GET, "/build/:id/status", Needs(&[("job.read", OWN)]), WithScopeAll, h!(status::status_handler)).with_pass().polled(),
-    route(GET, "/build/:id/provenance", Needs(&[("job.read", OWN)]), WithScopeAll, h!(provenance::bundle_handler)).with_pass(),
-    route(GET, "/build/:id/log", Needs(&[("job.read", OWN)]), WithScopeAll, h!(log::log_handler)).contents(),
-    route(GET, "/build/:id/log/stream", Needs(&[("job.read", OWN)]), WithScopeAll, h!(log::log_stream_handler)).contents().again(Again::WhileItStreams),
-    route(GET, "/build/:id/binary", Needs(&[("artifact.read", OWN)]), WithScopeAll, h!(binary::binary_handler)).contents().with_pass(),
+    route(GET, "/jobs", Needs(&[("job.read", OWN)]), NoObject, h!(jobs::list_jobs_handler)),
+    route(GET, "/build/:id/status", Needs(&[("job.read", OWN)]), NotFound, h!(status::status_handler)).with_pass().polled(),
+    route(GET, "/build/:id/provenance", Needs(&[("job.read", OWN)]), NotFound, h!(provenance::bundle_handler)).with_pass(),
+    route(GET, "/build/:id/log", Needs(&[("job.read", OWN)]), NotFound, h!(log::log_handler)).contents(),
+    route(GET, "/build/:id/log/stream", Needs(&[("job.read", OWN)]), NotFound, h!(log::log_stream_handler)).contents().again(Again::WhileItStreams),
+    route(GET, "/build/:id/binary", Needs(&[("artifact.read", OWN)]), NotFound, h!(binary::binary_handler)).contents().with_pass(),
     // With `pgo_phase` the handler asks for pgo.write as well.
     route(POST, "/build", Needs(&[("job.create", OWN)]), NoObject, h!(build::build_handler)).again(Again::WhenTheJobStarts),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
     route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, profile).with_pass().again(Again::WhenTheJobStarts),
-    route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), WithScopeAll, h!(cancel::cancel_handler)),
+    route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), NotFound, h!(cancel::cancel_handler)),
     // Uploading profiles starts the optimized build.
     route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
     route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)),
     route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, h!(webhooks::register_webhook_handler)),
     route(GET, "/webhooks", Needs(&[("webhook.read", OWN)]), NoObject, h!(webhooks::list_webhooks_handler)),
     route(DELETE, "/webhooks/:id", Needs(&[("webhook.delete", OWN)]), NotFound, h!(webhooks::delete_webhook_handler)),
-    route(GET, "/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
-    route(DELETE, "/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
-    // Dangerous: as today until acts are approved (task 6a).
-    route(POST, "/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
     // A code starts a build later, so both actions.
     route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, small_make).people_only(),
     // Seeing and withdrawing one's own codes needs no more than signing in, as
@@ -194,16 +216,53 @@ pub static ROUTES: &[Route] = &[
     // Somebody without a role tells their number and uses an invitation password up.
     route(GET, "/access/request", Vouched("one's own number"), NoObject, h!(access::mine_handler)),
     route(POST, "/access/request", Vouched("asks for a role and gives none"), NoObject, small_ask),
-    route(POST, "/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, small_invite).people_only(),
-    route(GET, "/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invitations_handler)),
-    route(DELETE, "/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
-    route(GET, "/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
-    route(DELETE, "/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
+    // Dangerous acts: one's own wishes. The action itself stands in the body or
+    // in the wish, so the handlers look at it, and at the proofs.
+    route(POST, "/acts", Needs(&[("self.read", OWN)]), NoObject, act_ask).people_only(),
+    route(GET, "/acts", Needs(&[("self.read", OWN)]), NoObject, h!(acts::list_handler)).people_only(),
+    route(GET, "/acts/:number", Needs(&[("self.read", OWN)]), NotFound, h!(acts::status_handler)).people_only().polled(),
+    route(POST, "/acts/:number/show", Needs(&[("self.read", OWN)]), NotFound, act_show).people_only(),
+    route(POST, "/acts/:number/approve", Needs(&[("self.read", OWN)]), NotFound, act_approve).people_only(),
+    route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, act_refuse).people_only(),
+    route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, act_disown).people_only(),
+    // Things of others.
+    route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
+    route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),
+    route(GET, "/admin/build/:id/provenance", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(provenance::bundle_handler)),
+    route(GET, "/admin/build/:id/log", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(log::log_handler)).contents(),
+    route(GET, "/admin/build/:id/log/stream", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(log::log_stream_handler)).contents().again(Again::WhileItStreams),
+    route(GET, "/admin/build/:id/binary", Needs(&[("artifact.read", ALL)]), NeedsScopeAll, h!(binary::binary_handler)).contents(),
+    route(POST, "/admin/build/:id/cancel", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(cancel::cancel_handler)),
+    route(GET, "/admin/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
+    route(DELETE, "/admin/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
+    // Dangerous: as before until KOVAL's own factor is there; then only `POST /acts`.
+    route(POST, "/admin/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
+    route(POST, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, small_invite).people_only(),
+    route(GET, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invitations_handler)),
+    route(DELETE, "/admin/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
+    route(GET, "/admin/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
+    route(DELETE, "/admin/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.
 pub fn check(route: &Route) -> Result<(), String> {
     let at = route.path;
+    let needs = match route.access {
+        Needs(needs) => needs,
+        _ => &[],
+    };
+    // Every action, not only one of them: beside `all` an `own` would say
+    // that the route is about the caller's own things too.
+    if at.starts_with(ADMIN) {
+        if needs.is_empty() || needs.iter().any(|n| n.1 != ALL) {
+            return Err(format!("{at}: under {ADMIN} without the scope all"));
+        }
+        if route.foreign != NeedsScopeAll {
+            return Err(format!("{at}: under {ADMIN} and says nothing of others"));
+        }
+    } else if route.foreign == NeedsScopeAll || needs.iter().any(|n| n.1 == ALL) {
+        return Err(format!("{at}: things of others outside {ADMIN}"));
+    }
     let Needs(needs) = route.access else {
         return if route.pass || route.people_only { Err(format!("{at}: a public route with conditions")) } else { Ok(()) };
     };
@@ -222,25 +281,27 @@ pub fn check(route: &Route) -> Result<(), String> {
             return Err(format!("{at}: a pass has no {name}"));
         }
     }
-    let wide = needs[0].1 == ALL;
-    let has_all = action(needs[0].0).is_some_and(|a| a.scopes.contains(&ALL));
-    match route.foreign {
-        NeedsScopeAll if !wide => Err(format!("{at}: things of others without the scope all")),
-        WithScopeAll if wide || !has_all => Err(format!("{at}: {} cannot widen to all", needs[0].0)),
-        NoObject | NotFound if wide => Err(format!("{at}: the scope all and nothing of others")),
-        _ => Ok(()),
-    }
+    Ok(())
+}
+
+/// Addresses of before `/admin`, with what stands below them.
+const MOVED: [&str; 3] = ["/tokens", "/access/invitations", "/access/requests"];
+
+/// What an address that is no route any more tells an older client.
+pub fn moved(path: &str) -> Option<String> {
+    let old = MOVED.into_iter().find(|old| path.strip_prefix(old).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))?;
+    Some(moved_text(old, old))
+}
+
+/// The sentence of [`moved`]; an older `koval` shows it as it is.
+pub fn moved_text(old: &str, now: &str) -> String {
+    format!("{old} is now /admin{now}; this client is older than the server: update koval")
 }
 
 /// The routes of the table, each behind its gate.
 pub fn router(state: &AppState) -> Router<AppState> {
-    router_of(state, ROUTES)
-}
-
-/// The same for any rows (the tests of rows that are not in the table yet).
-pub fn router_of(state: &AppState, rows: &'static [Route]) -> Router<AppState> {
     let mut router = Router::new();
-    for row in rows {
+    for row in ROUTES {
         if let Err(e) = check(row) {
             panic!("route table: {e}");
         }
@@ -267,7 +328,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             return refusal;
         }
     };
-    let job = request.uri().path().strip_prefix("/build/").and_then(|p| p.split('/').next()).map(str::to_string);
+    let job = job_of(row, &mut request).await;
     if caller.kind != Kind::Pass {
         log.signed_in(caller.id, caller.until, from);
     }
@@ -279,7 +340,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     if changes || row.contents {
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
-                let scope = if caller.others || scope == ALL { LogScope::All } else { LogScope::Own };
+                let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
                 log.access(caller.id, name, scope, true, job.as_deref());
             }
         }
@@ -295,6 +356,16 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         log.record(&entry, Event::Download { bytes, sha384: None });
     }
     response
+}
+
+/// The job in the address, as the handler will read it: `%35` is `5`.
+async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
+    if !row.path.trim_start_matches("/admin").starts_with("/build/:id/") {
+        return None;
+    }
+    let params = request.extract_parts::<RawPathParams>().await.ok()?;
+    let id = params.iter().find(|(name, _)| *name == "id").map(|(_, id)| id.to_string());
+    id
 }
 
 /// Routes whose POST gives a right or starts a job.
@@ -345,6 +416,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
     if row.people_only && caller.kind != Kind::Person {
         return Err(crate::apierr::err(StatusCode::FORBIDDEN, "This is only for a person signed in with their own account"));
     }
-    caller.others = matches!(row.foreign, WithScopeAll | NeedsScopeAll) && caller.rights.allows(needs[0].0, ALL);
+    // Every action of such a row was just found with the scope all.
+    caller.others = row.foreign == NeedsScopeAll;
     Ok(caller)
 }

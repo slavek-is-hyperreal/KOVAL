@@ -9,7 +9,7 @@ use crate::db;
 use crate::routes::AppState;
 use koval_log::event::Act;
 
-/// `GET /tokens`: the principals of the identity provider (blocked ones too,
+/// `GET /admin/tokens`: the principals of the identity provider (blocked ones too,
 /// so that an administrator finds the id to restore) and the break-glass
 /// token that is still good. `?include_oidc` of older clients changes nothing.
 pub async fn list_tokens_handler(State(state): State<AppState>) -> Response {
@@ -65,7 +65,7 @@ pub async fn delete_token_handler(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// `POST /tokens/:id/restore`: unblocks a principal that an
+/// `POST /admin/tokens/:id/restore`: unblocks a principal that an
 /// administrator revoked. Anything else stays revoked (400): a secret that was
 /// revoked may be compromised.
 pub async fn restore_token_handler(

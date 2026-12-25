@@ -1,61 +1,24 @@
 //! Dangerous acts over HTTP (`crate::acts`, `docs/frontends.md`): any program
 //! asks and reads the status of its own wishes; the text and the approval are
 //! only for the panel and `koval`, proven with their key.
-//!
-//! The rows are here until they stand in the table: they need the engine as an
-//! `Extension`, and a [`Standing`] that the gate puts into the request.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, State};
-use axum::handler::Handler;
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{on, MethodFilter, MethodRouter};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-use super::table::{Access, Again, Foreign, Route};
 use crate::acts::act::{DangerousAct, Line};
 use crate::acts::factor::{NoProof, Proof, Standing};
-use crate::acts::{Engine, No, Sent, Shown, Status, Who, MAX_VALUES, POLL_MS};
+use crate::acts::{No, Sent, Shown, Status, Who, POLL_MS};
 use crate::rights::Caller;
-use crate::rolemap::Scope;
 use crate::routes::AppState;
-
-const GET: MethodFilter = MethodFilter::GET;
-const POST: MethodFilter = MethodFilter::POST;
-
-const fn row(method: MethodFilter, path: &'static str, foreign: Foreign, poll: bool, handler: fn(MethodFilter) -> MethodRouter<AppState>) -> Route {
-    // The dangerous action itself is looked at by the handlers: only the body,
-    // or the wish, names it.
-    let access = Access::Needs(&[("self.read", Scope::Own)]);
-    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: true, poll, handler }
-}
-
-pub static ROWS: &[Route] = &[
-    row(POST, "/acts", Foreign::NoObject, false, |m| on(m, ask_handler.layer(DefaultBodyLimit::max(MAX_VALUES + 4096)))),
-    row(GET, "/acts", Foreign::NoObject, false, |m| on(m, list_handler)),
-    row(GET, "/acts/:number", Foreign::NotFound, true, |m| on(m, status_handler)),
-    row(POST, "/acts/:number/show", Foreign::NotFound, false, |m| small(on(m, show_handler))),
-    row(POST, "/acts/:number/approve", Foreign::NotFound, false, |m| small(on(m, approve_handler))),
-    row(POST, "/acts/:number/refuse", Foreign::NotFound, false, |m| small(on(m, refuse_handler))),
-    row(POST, "/acts/:number/disown", Foreign::NotFound, false, |m| small(on(m, disown_handler))),
-];
-
-/// A proof, a word and a plugin's secrets.
-fn small(m: MethodRouter<AppState>) -> MethodRouter<AppState> {
-    m.layer(DefaultBodyLimit::max(64 * 1024))
-}
-
-/// The panel's address as root set it. Without it answers have no link.
-#[derive(Clone, Default)]
-pub struct Panel(pub Option<String>);
 
 fn private(status: StatusCode, body: Value) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
@@ -151,10 +114,8 @@ fn nothing() -> Value {
 /// `POST /acts`: 202, and nothing has happened.
 pub async fn ask_handler(
     State(state): State<AppState>,
-    Extension(engine): Extension<Arc<Engine>>,
     Extension(caller): Extension<Caller>,
     standing: Option<Extension<Standing>>,
-    panel: Option<Extension<Panel>>,
     peer: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     body: Bytes,
@@ -163,7 +124,7 @@ pub async fn ask_handler(
         Ok(a) => a,
         Err(r) => return r,
     };
-    let Some(act) = engine.find(&ask.act) else { return no(No::UnknownAct) };
+    let Some(act) = state.auth.signin.acts.find(&ask.act) else { return no(No::UnknownAct) };
     let log = &state.auth.signin.log;
     if !caller.rights.may_ask(act.action(), act.scope()) {
         log.access(caller.id, act.action(), koval_log::event::Scope::All, false, None);
@@ -174,10 +135,10 @@ pub async fn ask_handler(
     if let Err(r) = super::still_active(&conn, caller.id) {
         return r;
     }
-    match engine.ask(&conn, &who(&caller, &standing), act.action(), &ask.object, &ask.values, &from, log) {
+    match state.auth.signin.acts.ask(&conn, &who(&caller, &standing), act.action(), &ask.object, &ask.values, &from, log) {
         Err(why) => no(why),
         Ok(a) => {
-            let link = panel.and_then(|p| p.0 .0).map(|p| format!("{}/?act={}", p.trim_end_matches('/'), a.number));
+            let link = state.auth.signin.acts.panel().map(|p| format!("{p}/?act={}", a.number));
             private(
                 StatusCode::ACCEPTED,
                 json!({
@@ -203,12 +164,11 @@ fn message(status: Status) -> &'static str {
 /// `GET /acts/:number`, for the program that asked.
 pub async fn status_handler(
     State(state): State<AppState>,
-    Extension(engine): Extension<Arc<Engine>>,
     Extension(caller): Extension<Caller>,
     standing: Option<Extension<Standing>>,
     Path(number): Path<String>,
 ) -> Response {
-    let answer = engine.status(&lock(&state), &who(&caller, &standing), &number);
+    let answer = state.auth.signin.acts.status(&lock(&state), &who(&caller, &standing), &number);
     match answer {
         Ok((act, status)) => private(StatusCode::OK, json!({"schema": 1, "act": act, "number": number, "status": status.word(), "message": message(status)})),
         Err(why) => no(why),
@@ -216,8 +176,8 @@ pub async fn status_handler(
 }
 
 /// `GET /acts`: what waits for this person.
-pub async fn list_handler(State(state): State<AppState>, Extension(engine): Extension<Arc<Engine>>, Extension(caller): Extension<Caller>, standing: Option<Extension<Standing>>) -> Response {
-    let answer = engine.list(&lock(&state), &who(&caller, &standing));
+pub async fn list_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, standing: Option<Extension<Standing>>) -> Response {
+    let answer = state.auth.signin.acts.list(&lock(&state), &who(&caller, &standing));
     match answer {
         Err(why) => no(why),
         Ok(all) => {
@@ -264,7 +224,6 @@ fn read<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Response> {
 /// with a proof that opens this text and nothing else.
 pub async fn show_handler(
     State(state): State<AppState>,
-    Extension(engine): Extension<Arc<Engine>>,
     Extension(caller): Extension<Caller>,
     standing: Option<Extension<Standing>>,
     Path(number): Path<String>,
@@ -274,7 +233,7 @@ pub async fn show_handler(
         Ok(o) => o,
         Err(r) => return r,
     };
-    let answer = engine.show(&lock(&state), &who(&caller, &standing), &number, open.proof.map(Proof::from).as_ref(), &may(&caller));
+    let answer = state.auth.signin.acts.show(&lock(&state), &who(&caller, &standing), &number, open.proof.map(Proof::from).as_ref(), &may(&caller));
     match answer {
         Err(why) => no(why),
         Ok(s) => {
@@ -298,7 +257,6 @@ struct Yes {
 /// `POST /acts/:number/approve`: does the act, once.
 pub async fn approve_handler(
     State(state): State<AppState>,
-    Extension(engine): Extension<Arc<Engine>>,
     Extension(caller): Extension<Caller>,
     standing: Option<Extension<Standing>>,
     Path(number): Path<String>,
@@ -311,7 +269,7 @@ pub async fn approve_handler(
     let sent = Sent { digest: yes.snapshot, word: yes.word, proof: yes.proof.into(), secrets: yes.secrets.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect() };
     let n = number.clone();
     // Its last step may move many files.
-    let done = tokio::task::spawn_blocking(move || engine.approve(&state.conn, &who(&caller, &standing), &n, &sent, &state.auth.signin.log, &may(&caller))).await;
+    let done = tokio::task::spawn_blocking(move || state.auth.signin.acts.approve(&state.conn, &who(&caller, &standing), &n, &sent, &state.auth.signin.log, &may(&caller))).await;
     match done {
         Ok(Ok(())) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Approved.word()})),
         Ok(Err(why)) => no(why),
@@ -322,34 +280,32 @@ pub async fn approve_handler(
 /// `POST /acts/:number/refuse`: this one wish ends.
 pub async fn refuse_handler(
     state: State<AppState>,
-    engine: Extension<Arc<Engine>>,
     caller: Extension<Caller>,
     standing: Option<Extension<Standing>>,
     number: Path<String>,
     body: Bytes,
 ) -> Response {
-    end(state.0, engine.0, caller.0, standing, number.0, body, false)
+    end(state.0, caller.0, standing, number.0, body, false)
 }
 
 /// `POST /acts/:number/disown`: "I did not ask for this".
 pub async fn disown_handler(
     state: State<AppState>,
-    engine: Extension<Arc<Engine>>,
     caller: Extension<Caller>,
     standing: Option<Extension<Standing>>,
     number: Path<String>,
     body: Bytes,
 ) -> Response {
-    end(state.0, engine.0, caller.0, standing, number.0, body, true)
+    end(state.0, caller.0, standing, number.0, body, true)
 }
 
-fn end(state: AppState, engine: Arc<Engine>, caller: Caller, standing: Option<Extension<Standing>>, number: String, body: Bytes, disown: bool) -> Response {
+fn end(state: AppState, caller: Caller, standing: Option<Extension<Standing>>, number: String, body: Bytes, disown: bool) -> Response {
     let open: Open = match read(&body) {
         Ok(o) => o,
         Err(r) => return r,
     };
     let proof = open.proof.map(Proof::from);
-    let answer = engine.refuse(&lock(&state), &who(&caller, &standing), &number, proof.as_ref(), disown, &state.auth.signin.log);
+    let answer = state.auth.signin.acts.refuse(&lock(&state), &who(&caller, &standing), &number, proof.as_ref(), disown, &state.auth.signin.log);
     match answer {
         Ok(ended) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Refused.word(), "ended": ended})),
         Err(why) => no(why),

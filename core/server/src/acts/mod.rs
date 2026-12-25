@@ -106,6 +106,20 @@ pub fn ended(conn: &Connection, digest: &str) -> Result<bool, rusqlite::Error> {
     Ok(done)
 }
 
+/// `KOVAL_PANEL_URL`: where people reach the panel. Without it answers have no
+/// link. The one spelling that proofs use for the server's address, too.
+pub fn panel_address(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<String>, String> {
+    let Some(given) = get("KOVAL_PANEL_URL").filter(|v| !v.trim().is_empty()) else { return Ok(None) };
+    let address = given.trim().strip_suffix('/').unwrap_or(given.trim());
+    if koval_provenance::proof::server_is_sound(address) {
+        return Ok(Some(address.to_string()));
+    }
+    Err(format!(
+        "koval-server: KOVAL_PANEL_URL must be https://host[:port] in lower case (http only for this computer): {given}\n\
+         koval-server: KOVAL_PANEL_URL musi mieć postać https://host[:port], małymi literami (http tylko dla tego komputera): {given}"
+    ))
+}
+
 /// Remembers whether the newest sign-in of a person came with `koval-admin`.
 /// Who counts as an administrator: with this *and* a factor that works.
 pub fn note_admin(conn: &Connection, person: i64, admin: bool) -> Result<(), rusqlite::Error> {
@@ -257,6 +271,8 @@ pub struct Engine {
     factors: Arc<dyn Factors>,
     /// The server's address as root set it: it stands in every text.
     server: String,
+    /// The panel's address, for the link in an answer.
+    panel: Option<String>,
     clock: Clock,
     polls: Mutex<HashMap<i64, i64>>,
     /// Begun, and then neither committed nor marked: never tried again.
@@ -375,6 +391,7 @@ impl Engine {
             acts,
             factors,
             server: server.to_string(),
+            panel: None,
             clock: Clock::default(),
             polls: Default::default(),
             broken: Default::default(),
@@ -388,6 +405,15 @@ impl Engine {
     pub fn without_factor(server: &str) -> Engine {
         let factors: Arc<dyn Factors> = Arc::new(NoFactors);
         Engine::new(server, factors.clone(), accounts::all(factors))
+    }
+
+    pub fn with_panel(mut self, address: Option<String>) -> Engine {
+        self.panel = address;
+        self
+    }
+
+    pub fn panel(&self) -> Option<&str> {
+        self.panel.as_deref()
     }
 
     #[cfg(test)]

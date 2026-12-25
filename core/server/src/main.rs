@@ -63,8 +63,6 @@ mod rolemap;
 pub mod event_log;
 pub mod logbook;
 pub mod rights;
-// Not wired in yet: the routes, the start and the factor (tasks 6a, 6e).
-#[allow(dead_code)]
 pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
@@ -112,8 +110,9 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
     f.sync_all()
 }
 
-/// The event log's own thread: the noted lines at once, the rest when due.
-fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
+/// The event log's own thread: the noted lines at once, the rest when due. Once
+/// a second it ends the wishes for acts whose time is over.
+fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>, acts: Arc<acts::Engine>) {
     std::thread::spawn(move || {
         for turn in 0u64..=u64::MAX {
             {
@@ -134,6 +133,11 @@ fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) 
                 }
             }
             log.tick(&conn);
+            if turn % 5 == 0 {
+                if let Err(e) = acts.tick(&conn) {
+                    eprintln!("acts: {e}");
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     });
@@ -299,6 +303,16 @@ async fn serve(args: Vec<String>) {
 
     let shared_conn = Arc::new(Mutex::new(conn));
 
+    // Dangerous acts. KOVAL's own factor does not exist yet, so people can be
+    // asked and nothing can be approved.
+    let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let engine = Arc::new(acts::Engine::without_factor(oidc_cfg.public_url.as_deref().unwrap_or("(KOVAL_PUBLIC_URL?)")).with_panel(panel));
+    // After the event log was opened: it knows which acts were begun.
+    engine.start(&shared_conn).expect("Failed to end the acts that waited");
+
     // 4. Initialize Job Dispatcher Queue
     let (queue, receiver) = JobQueue::new(queue_capacity);
     let shared_queue = Arc::new(queue);
@@ -315,7 +329,7 @@ async fn serve(args: Vec<String>) {
     let sha384 = oidc_cfg.role_digest.clone();
     let auth = auth::AuthSettings {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
-        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
+        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone()).with_acts(engine.clone())),
     };
     if role_file.is_some() {
         logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384 });
@@ -390,7 +404,7 @@ async fn serve(args: Vec<String>) {
         tokio::spawn(m.clone().run(shared_conn.clone()));
     }
 
-    write_the_log(logbook.clone(), shared_conn.clone());
+    write_the_log(logbook.clone(), shared_conn.clone(), engine);
     stop_on_signal(logbook, shared_conn.clone());
 
     // 8. Build App State and Axum Router
@@ -1608,8 +1622,8 @@ mod tests {
         let app = tokens_test_app(conn);
         let bearer = format!("Bearer {}", user_token);
         for (method, uri, body) in [
-            ("GET", "/tokens", ""),
-            ("DELETE", "/tokens/1", ""),
+            ("GET", "/admin/tokens", ""),
+            ("DELETE", "/admin/tokens/1", ""),
         ] {
             let req = Request::builder()
                 .method(method)
@@ -1659,10 +1673,10 @@ mod tests {
             ("POST", "/webhooks".to_string(), json),
             ("GET", "/webhooks".to_string(), json),
             ("DELETE", "/webhooks/1".to_string(), json),
-            ("GET", "/tokens".to_string(), json),
-            ("DELETE", "/tokens/1".to_string(), json),
-            ("POST", "/tokens/1/restore".to_string(), json),
-            ("GET", "/jobs?all=true".to_string(), json),
+            ("GET", "/admin/tokens".to_string(), json),
+            ("DELETE", "/admin/tokens/1".to_string(), json),
+            ("POST", "/admin/tokens/1/restore".to_string(), json),
+            ("GET", "/admin/jobs".to_string(), json),
             ("GET", "/whoami".to_string(), json),
             // (its body is read before the sign-in, so it has to be a profile)
             ("POST", "/forge/install?project=https://example.com/r&ref=main".to_string(), profile),
@@ -1681,7 +1695,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
         }
         // Making one is gone.
-        let req = Request::builder().method("POST").uri("/tokens").header(header::AUTHORIZATION, format!("Bearer {OLD}")).body(Body::empty()).unwrap();
+        let req = Request::builder().method("POST").uri("/admin/tokens").header(header::AUTHORIZATION, format!("Bearer {OLD}")).body(Body::empty()).unwrap();
         assert_eq!(router(state).oneshot(req).await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
@@ -1722,15 +1736,17 @@ mod tests {
         // Foreign token: indistinguishable from a missing job.
         assert_eq!(get_status(&app, "/build/job-own-1/status", "other_bearer").await, StatusCode::NOT_FOUND);
         assert_eq!(get_status(&app, "/build/job-own-1/binary", "other_bearer").await, StatusCode::NOT_FOUND);
-        // Owner and admin keep access.
+        // The owner has access, an administrator under /admin.
         assert_eq!(get_status(&app, "/build/job-own-1/status", "owner_bearer").await, StatusCode::OK);
         assert_eq!(get_status(&app, "/build/job-own-1/binary", "owner_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, "/build/job-own-1/status", "admin_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, "/build/job-own-1/binary", "admin_bearer").await, StatusCode::OK);
+        for what in ["status", "binary"] {
+            assert_eq!(get_status(&app, &format!("/build/job-own-1/{what}"), "admin_bearer").await, StatusCode::NOT_FOUND);
+            assert_eq!(get_status(&app, &format!("/admin/build/job-own-1/{what}"), "admin_bearer").await, StatusCode::OK);
+        }
     }
 
-    /// The bundle follows the rule of status and binary: owner or admin, and
-    /// for anyone else the job looks missing.
+    /// The bundle follows the rule of status and binary: the owner, an
+    /// administrator under /admin, and for anyone else the job looks missing.
     #[tokio::test]
     async fn provenance_bundle_denied_for_other_token() {
         const JOB: &str = "5361e122-9288-48fb-882c-a99b9aff6e5b";
@@ -1750,7 +1766,8 @@ mod tests {
         assert_eq!(get_status(&app, &uri, "other_bearer").await, StatusCode::NOT_FOUND);
         assert_eq!(get_status(&app, &uri, "unknown").await, StatusCode::UNAUTHORIZED);
         assert_eq!(get_status(&app, &uri, "owner_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::NOT_FOUND);
+        assert_eq!(get_status(&app, &format!("/admin{uri}"), "admin_bearer").await, StatusCode::OK);
     }
 
     const PROFILE: &str = r#"{"cpu":{"flags":["avx2"],"cache_topology":"L1:32KB","core_count":4},

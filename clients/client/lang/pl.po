@@ -5,6 +5,10 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: clients/client/src/client.rs
+msgid "'{id}' is not a job id"
+msgstr "„{id}” nie jest numerem zlecenia"
+
+#: clients/client/src/client.rs
 msgid "download interrupted: {e}"
 msgstr "pobieranie przerwane: {e}"
 
@@ -225,8 +229,8 @@ msgid "The job, artifact or profile does not exist (HTTP 404)."
 msgstr "Nie ma takiego zlecenia, wyniku ani profilu (HTTP 404)."
 
 #: clients/client/src/error.rs
-msgid "List jobs with: koval job list."
-msgstr "Lista zleceń: koval job list"
+msgid "List your jobs with: koval job list. A job of somebody else is found only with --all, by an administrator."
+msgstr "Lista własnych zleceń: koval job list. Cudze zlecenie znajdzie tylko administrator, z opcją --all."
 
 #: clients/client/src/error.rs
 msgid "The job has not finished, so it has no result yet."
@@ -325,20 +329,20 @@ msgid "The message names the limit and the setting. Make the source smaller (few
 msgstr "Komunikat podaje limit i nazwę ustawienia. Zmniejsz źródło (mniej podmodułów albo pakietów) lub poproś administratora o większy limit."
 
 #: clients/client/src/error.rs
-msgid "The server's event log cannot be written, so the server starts no job and gives no right (HTTP 503)."
-msgstr "Serwer nie może pisać dziennika zdarzeń, więc nie zaczyna zadań i nie nadaje praw (HTTP 503)."
-
-#: clients/client/src/error.rs
-msgid "An administrator of the server finds the reason in the server's own log (docs/log.md)."
-msgstr "Administrator serwera znajdzie przyczynę w jego własnym logu (docs/log.md)."
-
-#: clients/client/src/error.rs
 msgid "The server reported an infrastructure error (HTTP 5xx or queue full)."
 msgstr "Serwer ma problem u siebie (HTTP 5xx albo pełna kolejka)."
 
 #: clients/client/src/error.rs
 msgid "Retry with backoff."
 msgstr "Spróbuj ponownie za chwilę."
+
+#: clients/client/src/error.rs
+msgid "The server's event log cannot be written, so the server starts no job and gives no right (HTTP 503)."
+msgstr "Serwer nie może pisać dziennika zdarzeń, więc nie zaczyna zadań i nie nadaje praw (HTTP 503)."
+
+#: clients/client/src/error.rs
+msgid "An administrator of the server finds the reason in the server's own log (docs/log.md)."
+msgstr "Administrator serwera znajdzie przyczynę w jego własnym logu (docs/log.md)."
 
 #: clients/client/src/error.rs
 msgid "The server could not be reached."

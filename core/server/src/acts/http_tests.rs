@@ -1,15 +1,14 @@
-//! The rows of `routes::acts` behind the real gate, with tokens of a real
+//! `routes::acts` behind the real gate, with tokens of a real
 //! (test) provider. What the gate will add with KOVAL's own factor
 //! ([`Standing`]) comes from a header here.
 
 use super::*;
 use crate::oidc_tests::{with, Idp, TestKey};
-use crate::routes::acts::{Panel, ROWS};
-use crate::routes::{table, AppState};
+use crate::routes::AppState;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::HeaderMap;
-use axum::{Extension, Router};
+use axum::Router;
 use tower::ServiceExt as _;
 
 struct Net {
@@ -52,34 +51,29 @@ async fn net(factors: bool) -> Net {
     let log = Logbook::open(c, &conn).unwrap();
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = crate::queue::JobQueue::new(4);
-    let state = AppState {
-        conn: conn.clone(),
-        queue: Arc::new(queue),
-        artifacts_dir: dir.clone(),
-        rate_limit_limit: 1000,
-        auth: crate::auth::AuthSettings { oidc: Arc::new(crate::oidc::OidcVerifier::new(cfg)), signin: Arc::new(crate::signin::SignIn::default().logged(log)) },
-        streams: Default::default(),
-        plans: Default::default(),
-    };
     let engine = if factors {
         let easy: Arc<dyn Factors> = Arc::new(Easy);
         Engine::new("https://koval.example", easy.clone(), accounts::all(easy))
     } else {
         Engine::without_factor("https://koval.example")
+    }
+    .with_panel(Some("https://panel.example".into()));
+    let state = AppState {
+        conn: conn.clone(),
+        queue: Arc::new(queue),
+        artifacts_dir: dir.clone(),
+        rate_limit_limit: 1000,
+        auth: crate::auth::AuthSettings { oidc: Arc::new(crate::oidc::OidcVerifier::new(cfg)), signin: Arc::new(crate::signin::SignIn::default().logged(log).with_acts(Arc::new(engine))) },
+        streams: Default::default(),
+        plans: Default::default(),
     };
-    let app = table::router_of(&state, ROWS)
-        .merge(table::router(&state))
-        .layer(axum::middleware::from_fn(|mut r: Request, next: axum::middleware::Next| async move {
-            if let Some(v) = r.headers().get("test-standing").and_then(|v| v.to_str().ok()) {
-                let standing = Standing { place: v.contains("place"), part_open: v.contains("open") };
-                r.extensions_mut().insert(standing);
-            }
-            next.run(r).await
-        }))
-        .layer(Extension(Arc::new(engine)))
-        .layer(Extension(Panel(Some("https://panel.example/".into()))))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
-        .with_state(state);
+    let app = crate::router(state).layer(axum::middleware::from_fn(|mut r: Request, next: axum::middleware::Next| async move {
+        if let Some(v) = r.headers().get("test-standing").and_then(|v| v.to_str().ok()) {
+            let standing = Standing { place: v.contains("place"), part_open: v.contains("open") };
+            r.extensions_mut().insert(standing);
+        }
+        next.run(r).await
+    }));
     Net { idp, key, app, conn, dir, _jobs }
 }
 
@@ -128,10 +122,15 @@ fn restore(object: impl std::fmt::Display) -> String {
 }
 
 #[test]
-fn the_rows_fit_the_table() {
-    for row in ROWS {
-        table::check(row).unwrap();
-        assert!(table::ROUTES.iter().all(|r| r.path != row.path), "{}", row.path);
+fn the_address_of_the_panel() {
+    let of = |v: &str| panel_address(&|k| (k == "KOVAL_PANEL_URL").then(|| v.to_string()));
+    assert_eq!(panel_address(&|_| None), Ok(None));
+    assert_eq!(of(" "), Ok(None));
+    for good in ["https://panel.example/", "https://panel.example"] {
+        assert_eq!(of(good), Ok(Some("https://panel.example".into())));
+    }
+    for bad in ["panel.example", "http://panel.example", "https://panel.example/x", "https://panel.example/?a=b", "https://a@panel.example", "javascript:alert(1)"] {
+        assert!(of(bad).is_err(), "{bad}");
     }
 }
 
