@@ -188,6 +188,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **binaries** (Array of Strings, Optional): the programs to return, instead of the single `binary` (not both). Names use `A-Z a-z 0-9 _ . + -`, at most 64 characters and 64 names. C/C++ projects are built as a whole and these programs returned, with the shared libraries they load; Rust projects build these `--bin` targets (of `package` if given, else of the workspace).
 - **submodules** (Boolean, Optional): fetch git submodules or not, whatever `koval.toml` says.
 - **swarog** (Object, Optional): `enable` (`true` or `"auto"`) and `allow` (opt-ins), over the `[swarog]` table of `koval.toml`. A request cannot turn the check off.
+- **recipe** (String, Optional): the text of a recipe, a `koval.toml` of the person who builds, at most 65536 bytes. Its tables stand for the project's, the fields above win over it, and it cannot weaken the check of the result: [koval-toml.md](koval-toml.md#recipes-a-kovaltoml-from-the-person-who-builds). An invalid recipe is rejected with **400**.
 - **pgo_phase** (String, Optional): `"instrument"` builds an instrumented binary. Any other value is rejected with **400**. The optimization build is not requested here: it is created by uploading profiles (see section 9). If omitted or `null`, a standard build is performed.
 
 #### Source addresses
@@ -211,7 +212,8 @@ The server resolves the name, checks every address and tells `git` to use those,
       "id": "00000000-0000-0000-0000-000000000000"
     }
     ```
-- **400 Bad Request**: Invalid `target`, `binary`, `package`, `pgo_phase` or `cmake_args`. `binary` and `package` must be 1 to 64 characters of `A-Z a-z 0-9 - _` and must not start with `-`.
+    With a `recipe` the body also has `"recipe": {"sha384": "<96 hex digits>"}`, the digest of its text. A server that does not know recipes answers without it, and builds without the recipe.
+- **400 Bad Request**: Invalid `target`, `binary`, `package`, `pgo_phase`, `cmake_args`, other option or `recipe`. `binary` and `package` must be 1 to 64 characters of `A-Z a-z 0-9 - _` and must not start with `-`.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role (`KV-A0003`).
 - **422 Unprocessable Entity**: The body is not valid JSON for this schema.
@@ -274,6 +276,8 @@ Says what `POST /build` with the same body would do, without building. It is wha
     {"kind": "rustflags", "value": "-C target-feature=+sse3,+avx", "source": "default hardware rules (...)"},
     {"kind": "rustflags", "value": "-C opt-level=3", "source": "koval.toml [[rules]] #1 (cpu_flags=[\"avx\"])"}
   ],
+  "settings": [{"table": "rules", "sources": ["koval.toml"]}, {"table": "c", "sources": ["request", "recipe"]}, ...],
+  "recipe": {"sha384": "<96 hex digits>"},
   "cache_defines": false,
   "swarog": {"mode": "auto", "applied": "unknown", "reason": "...", "isa_scan": "after_build",
              "target_features": ["avx", "sse3"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
@@ -284,6 +288,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 ```
 
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
+- `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. `recipe`: the SHA-384 of the request's recipe, `null` without one.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
@@ -323,6 +328,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **error_msg** (String or Null): Compilation errors or runtime failure diagnostic details. It starts with `KV-I0001:` when the server, not the project, is the reason: the server restarted while the build was running, or could not bring a waiting job back. Start such a job again (for a PGO optimization: upload the profiles again). Waiting jobs otherwise survive a restart ([architecture.md](architecture.md#what-a-restart-does)).
   - **position** (Integer or Null): Queue position index if state is `"queued"` (1-indexed).
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
+  - **recipe** (Object, only for a job asked with a recipe): `{"sha384": "<96 hex digits>"}`.
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
   - **build_metadata** (Object, only for `"done"` jobs that have metadata): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. When nothing was checked against the target CPU, the document has `isa_scan: {"status": "not_run", "reason": "..."}` (for any target; `swarog` is then absent, or its `scan` holds no instructions). `isa_scan: {"status": "incomplete", "reason": "..."}` means that something was scanned but not everything: see `scan[].undecodable_reached` and `unread`. No `isa_scan` member means that x86 code was scanned, no path was found into code that cannot be decoded, and every file that was not read is a header, text or data; artifacts cached by an older server may lack it too. Fields of `swarog`:
     - `policy`: the `[swarog]` table in effect.

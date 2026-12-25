@@ -19,6 +19,9 @@ my_computation_engine/
     └── main.rs
 ```
 
+The project does not have to ship the file: whoever builds may bring one as a
+[recipe](#recipes-a-kovaltoml-from-the-person-who-builds).
+
 ---
 
 ## 2. Configuration Schema
@@ -212,6 +215,78 @@ MY_APP_VECTORIZED=true \
 MY_APP_CACHE_SIZE=4194304 \
 cargo check --features "avx2-acceleration direct-io-driver"
 ```
+
+---
+
+## Recipes: a `koval.toml` from the person who builds
+
+Most projects have no `koval.toml`. A **recipe** is one that you bring: the same
+format, in a file on your computer.
+
+```bash
+koval plan https://example.org/project --recipe my-recipe.toml    # shows what would come from it
+koval build https://example.org/project --recipe my-recipe.toml --wait
+```
+
+`koval` reads the file and sends its text (the field `recipe` of `POST /build`
+and `POST /plan`, at most 64 KiB). The server is never given a path or an
+address, and nothing is written into the project: a program of the build does
+not see the recipe.
+
+### Who wins
+
+| | Source | |
+|---|---|---|
+| 1 | options of the request (`--make-arg`, `--source-dir`, ...) | [how each is combined with the file](#what-a-build-request-can-set-and-who-wins) |
+| 2 | the recipe | every table it has, whole |
+| 3 | the project's `koval.toml` | the tables the recipe does not have |
+| 4 | defaults | |
+
+**A table in the recipe stands for the project's whole table of that name.** With
+`[c]` in the recipe, nothing of the project's `[c]` is used, also not the keys
+your recipe leaves out; with one `[[rules]]`, none of the project's rules; an
+empty `[c]` clears the project's. Tables you do not write stay as the project has
+them. The one exception is `[swarog]`: it is laid over the project's, because it
+may only make the check stricter.
+
+`koval plan` lists every table with the files it comes from, and every flag and
+argument with its own source (`recipe [c] make_args`).
+
+### What a recipe may do
+
+You may have the recipe from a stranger. It can do what a build request or a
+`koval.toml` can do, and that happens in the build VM. Read `[[rules]]` and `[c]`
+before you use it: they decide what program you get.
+
+| Table | From outside | Why |
+|---|---|---|
+| `[[rules]]` | yes | Flags, features and environment of the build. The [blocked variables](#environment-variable-security--blocklist) stay blocked. |
+| `[defaults]` | yes | Turns off flags for your CPU, never the check of the result. |
+| `[c]` | yes | The same as the request's `cmake_args`, `configure_args`, `make_args` and `source_dir`, with the same limits; `source_dir` is a directory of the project. |
+| `[source]` | yes | The request can ask for submodules too. The project says which; `submodule_depth` stays within the server's limit. |
+| `[cache]` | yes | Constants with the cache sizes of your profile. |
+| `[swarog]` | only stricter | `enable = true` or `"auto"`, `allow`, `on_violation = "error"`. Refused: `enable = false`, `enable = "scan"`, `on_violation = "warn"` and `[[swarog.exception]]`, which would let instructions through that your CPU does not have. Only the project's own file can do that. |
+| `[swarog_ext]` | yes | Names of rules that are part of the server. No table names a file today; if one ever does, it means a file of the project, never one beside the recipe. |
+| `[time_travel]` | yes | An additional test in the build VM; `run` is a program the build returns. |
+| any other | no | Refused with its name, so that a new table is not open to recipes before somebody has decided it. |
+
+A recipe is checked before the job is stored: an invalid one is refused with
+**400**, and the message starts with `recipe` and names the table. What only the
+project can show (its build system, a missing directory) fails the job as it does
+for `koval.toml`. Unknown keys are treated as in `koval.toml` (section 2). A
+project whose own `koval.toml` cannot be parsed is not repaired by a recipe.
+
+### What is recorded
+
+- **Cache**: what the recipe changes is part of the key, not its text. A recipe
+  that differs only in a comment, or options that say the same, find the same
+  result.
+- **Signed statement, answer to the build, job status, panel**: the SHA-384 of the
+  recipe, as `sha384sum my-recipe.toml` prints it. The text itself is in none of
+  them: keep the file. The statement also names the arguments and the directory
+  that the build had.
+- The optimized build of [PGO](api.md) takes over the recipe of its instrumented
+  build, and a queued job keeps it over a restart of the server.
 
 ---
 
@@ -414,8 +489,8 @@ source_dir = "source"
 - `koval.toml` itself, submodules and everything else stay relative to the root,
   and the build sees the whole repository.
 - Only C/C++ projects take it. A Rust project in a directory is not built so.
-- It is part of the build cache key. In the signed statement the request's
-  value is among the options; the file's value belongs to the commit it names.
+- It is part of the build cache key, and the signed statement names it,
+  whether it comes from the request, a recipe or `koval.toml`.
 
 `git` works in the build (a project may ask it for its commit), but the checkout
 has one commit and no tags, so `git describe --tags` finds nothing.
@@ -423,9 +498,11 @@ has one commit and no tags, so `git describe --tags` finds nothing.
 ### What a build request can set, and who wins
 
 A project without a `koval.toml` (most upstream projects) gets the same
-settings from the request body of `POST /build` (`api.md`):
+settings from the request body of `POST /build` (`api.md`), or all of them from a
+[recipe](#recipes-a-kovaltoml-from-the-person-who-builds). "The file" is the recipe
+when it has that table, else `koval.toml`:
 
-| Request field | `koval.toml` | When both are given |
+| Request field | The file | When both are given |
 |---|---|---|
 | `cmake_args` | `[c] cmake_args` | joined, the file's first; a variable given twice is refused |
 | `configure_args` | `[c] configure_args` | joined, the file's first; a name given twice is refused |
@@ -473,7 +550,7 @@ and the count. It is accepted only for a target with SSSE3 (Core 2 or newer) or
 AMD's `3dnow`/`3dnowprefetch`; for a plain x86-64 target and in 32-bit code it is
 a violation like any other.
 
-Only `koval.toml` can turn the ISA check off, set `on_violation = "warn"` or add
+Only the project's own `koval.toml` (no request and no recipe) can turn the ISA check off, set `on_violation = "warn"` or add
 exceptions. `swarog.allow` of a request is not about checking: it selects
 weaker lowerings, and some of them change results (`fma-unfused` rounds twice). Everything the request sets is part of the cache key and of the
 signed provenance, and `koval plan` shows it with its source.

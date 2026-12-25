@@ -34,6 +34,13 @@ pub struct BuildPlan {
     pub source_date_epoch: String,
     /// Flags, features, environment and CMake arguments, each with its origin.
     pub flags: Vec<PlanFlag>,
+    /// For every table of `koval.toml`, where its settings come from (absent
+    /// from an older server).
+    #[serde(default)]
+    pub settings: Vec<PlanSetting>,
+    /// The recipe of the request, when it has one.
+    #[serde(default)]
+    pub recipe: Option<crate::RecipeUsed>,
     pub cache_defines: bool,
     pub swarog: PlanSwarog,
     /// `[swarog_ext] link` rule ids.
@@ -54,6 +61,16 @@ pub struct PlanSubmodule {
 pub struct PlanImage {
     pub kernel: String,
     pub rootfs: String,
+}
+
+/// Who had a say in one table of `koval.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanSetting {
+    /// Without brackets: `rules`, `c`, `swarog`, ...
+    pub table: String,
+    /// `request`, `recipe` and `koval.toml`, the first one wins; `default`
+    /// when none of them says anything.
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

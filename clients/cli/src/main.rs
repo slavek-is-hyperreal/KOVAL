@@ -192,6 +192,9 @@ struct RequestArgs {
     /// The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)
     #[arg(long, value_name = "DIR")]
     source_dir: Option<String>,
+    /// A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. The other options win over it
+    #[arg(long, value_name = "FILE")]
+    recipe: Option<String>,
     /// Fetch git submodules, or not (default: what koval.toml says)
     #[arg(long)]
     submodules: Option<bool>,
@@ -227,6 +230,8 @@ impl RequestArgs {
                 submodules: self.submodules,
                 binaries: self.binaries,
                 swarog: swarog_request(self.swarog, self.swarog_allow),
+                // The text of the file: see `read_recipe`.
+                recipe: None,
             },
         }
     }
@@ -513,6 +518,28 @@ fn read_profile(path: &str) -> Result<schema::HardwareProfile, KovalError> {
     }
     serde_json::from_str(&text)
         .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("'{path}' is not a hardware profile: {e}", path, e)))
+}
+
+const MAX_RECIPE_BYTES: u64 = 64 * 1024;
+
+/// The text of a recipe, as it is: the server checks it, and its digest is
+/// that of the file.
+fn read_recipe(path: &str) -> Result<String, KovalError> {
+    use std::io::Read;
+    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, text!("cannot read the recipe '{path}': {e}", path, e = lang::io(&e)));
+    let mut text = String::new();
+    std::fs::File::open(path).map_err(io)?.take(MAX_RECIPE_BYTES + 1).read_to_string(&mut text).map_err(io)?;
+    if text.len() as u64 > MAX_RECIPE_BYTES {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the recipe '{path}' is larger than 64 KiB", path)));
+    }
+    Ok(text)
+}
+
+/// Whether the server took the recipe that was sent. An older one ignores it
+/// and would build something else.
+fn recipe_taken(sent: Option<&str>, taken: Option<&schema::RecipeUsed>) -> bool {
+    use sha2::Digest;
+    sent.is_none_or(|text| taken.is_some_and(|t| t.sha384 == format!("{:x}", sha2::Sha384::digest(text))))
 }
 
 fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
@@ -879,6 +906,7 @@ fn project_name(url: &str) -> String {
 /// follow the job to its end.
 fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, after: After) -> Result<Output, KovalError> {
     let saved = args.profile.as_deref().map(read_profile).transpose()?;
+    let recipe = args.recipe.as_deref().map(read_recipe).transpose()?;
     let api = client(config, tokens)?;
     // A directory that cannot be made must not cost a build.
     if let Some(dir) = &after.output {
@@ -888,16 +916,21 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         Some(p) => p,
         None => probecmd::this_machine(r.mode)?,
     };
-    let req = args.into_request(hardware);
-    let job = api
+    let mut req = args.into_request(hardware);
+    req.options.recipe = recipe;
+    let queued = api
         .submit_job(&req)
         .map_err(|e| match e.code {
             ErrorCode::RateLimited => e,
             _ if e.exit().retryable() => e.with_hint(text!("The build may have been queued: look at `koval job list` before you send it again.")),
             _ => e,
-        })?
-        .id;
+        })?;
+    let job = queued.id;
     check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
+    if !recipe_taken(req.options.recipe.as_deref(), queued.recipe.as_ref()) {
+        return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: job {job} is built without it", job))
+            .with_hint(text!("The server is older than this program. Stop the build: koval job cancel {job}. The same can be said with options (--make-arg, --cmake-arg ...).", job)));
+    }
     // What the signed statement of the result has to name.
     let asked = Expected {
         job: None,
@@ -905,7 +938,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         git_ref: Some(req.git_ref.clone()),
         commit: Some(req.git_ref.clone()).filter(|r| is_full_commit(r)),
     };
-    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
+    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref, recipe: queued.recipe };
     if !after.wait && after.output.is_none() {
         return Ok(submitted);
     }
@@ -1267,7 +1300,9 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
             };
-            let req = args.into_request(hardware);
+            let recipe = args.recipe.as_deref().map(read_recipe).transpose()?;
+            let mut req = args.into_request(hardware);
+            req.options.recipe = recipe;
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
                 if e.http_status == Some(404) {
@@ -1276,6 +1311,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     e
                 }
             })?;
+            if !recipe_taken(req.options.recipe.as_deref(), plan.recipe.as_ref()) {
+                return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: its plan is made without it"))
+                    .with_hint(text!("The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...).")));
+            }
             if profile.is_none() {
                 plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
             }

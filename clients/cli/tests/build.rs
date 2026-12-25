@@ -1150,3 +1150,38 @@ fn pgo_instrument_refuses_cpu() {
     assert!(text(&o).contains("opcja --cpu") && text(&o).contains("--profile"), "{}", text(&o));
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// The text goes as it is, and the options beside it; the job names its digest.
+#[test]
+fn build_and_plan_send_the_text_of_the_recipe() {
+    let d = temp("recipe");
+    let text_of_file = "# mine\r\n[c]\nmake_args = [\"V=1\"]";
+    let file = d.join("my.toml");
+    std::fs::write(&file, text_of_file).unwrap();
+    let file = file.to_str().unwrap();
+    use sha2::Digest;
+    let digest = format!("{:x}", sha2::Sha384::digest(text_of_file));
+    let answer = format!(r#"{{"id":"j1","recipe":{{"sha384":"{digest}"}}}}"#);
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", answer))]);
+    let p = profile(&d);
+    let build = |srv: &str, more: &[&str]| koval(srv, &[&["build", "https://example.invalid/p", "--profile", &p, "--json"], more].concat());
+    let o = build(&srv, &["--recipe", file, "--make-arg", "libs"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(docs(&o)[0]["recipe"]["sha384"], digest.as_str());
+    let sent = submitted(&seen).options;
+    assert_eq!((sent.recipe.as_deref(), sent.make_args), (Some(text_of_file), vec!["libs".to_string()]));
+
+    // A server that knows no recipes builds without it: that is an error, and how to stop it is said.
+    let (old, _) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let o = build(&old, &["--recipe", file]);
+    assert_eq!(failure(&o).1, "KV-I0003");
+    assert!(text(&o).contains("koval job cancel j1"), "{}", text(&o));
+
+    // Nothing is sent for a file that cannot be used.
+    let huge = d.join("huge.toml");
+    std::fs::write(&huge, "#".repeat(64 * 1024 + 1)).unwrap();
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    assert_eq!(failure(&build(&srv, &["--recipe", huge.to_str().unwrap()])), (Some(2), "KV-U0001".to_string()));
+    assert_eq!(failure(&build(&srv, &["--recipe", "/no/such/recipe"])).1, "KV-U0005");
+    assert!(seen.lock().unwrap().is_empty());
+}

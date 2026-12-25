@@ -391,7 +391,7 @@ mod tests {
         let conn = crate::db::init_db(":memory:").unwrap();
         let t = crate::db::insert_token(&conn, "h", "n", "2026-05-17T16:53:00Z").unwrap();
         crate::db::insert_job(&conn, "i", t, "p", "r", &Default::default(), "2026-05-17T16:53:00Z", "pgo_instrument", None).unwrap();
-        let options = schema::BuildOptions { make_args: vec!["A=1".into()], binaries: vec!["a".into()], ..Default::default() };
+        let options = schema::BuildOptions { make_args: vec!["A=1".into()], binaries: vec!["a".into()], recipe: Some("[cache]\n".into()), ..Default::default() };
         crate::db::set_job_cmake_args(&conn, "i", &["-DA=1".to_string()]).unwrap();
         crate::db::set_job_options(&conn, "i", &options).unwrap();
         assert_eq!(super::inherited_settings(&conn, "i").unwrap(), (Some(vec!["-DA=1".to_string()]), options));

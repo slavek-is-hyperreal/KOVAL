@@ -608,7 +608,7 @@ impl Plan {
             return Err("the build image has no SWARog plugin (rebuild it with plugins/c/build-c-image.sh or build-rust-image.sh)".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
-            return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
+            return Err(format!("[[rules]] env sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
         if let Some(why) = &self.unscannable {
             return Err(why.clone());

@@ -50,6 +50,17 @@ pub struct BuildOptions {
     pub binaries: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarog: Option<SwarogRequest>,
+    /// The text of a recipe: a `koval.toml` of the person who builds, between
+    /// the other options and the project's own file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+}
+
+/// The recipe a job was asked with, as answers and the statement name it.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct RecipeUsed {
+    /// Of the bytes of the file, in lower-case hex.
+    pub sha384: String,
 }
 
 impl BuildOptions {

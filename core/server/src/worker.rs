@@ -272,7 +272,7 @@ fn run_job(
         binary: job.binary.clone(),
         package: job.package.clone(),
         cmake_args: cmake_args.clone(),
-        options: (!job.options.is_empty()).then(|| serde_json::json!(job.options)),
+        options: crate::recipe::options_for_statement(&job.options, &arguments),
         builder_id: crate::provenance::builder_id(),
         builder_version: env!("CARGO_PKG_VERSION").to_string(),
         tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
@@ -543,6 +543,7 @@ pub(crate) fn swarog_plan(
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;
+    crate::recipe::tighten(&mut policy, &job.options)?;
     if let Some(request) = &job.options.swarog {
         swarog::apply_request(&mut policy, request)?;
     }
@@ -1759,9 +1760,8 @@ pub(crate) fn fetch_timeout_secs() -> u64 {
 /// Effective CMake arguments of a job (koval.toml, then the request's), or the
 /// reason they are refused: Rust projects and non-CMake C projects take none,
 /// from either source. An empty list asks for nothing.
-pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
-    let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
-    detection.backend().cmake_args(detection, &raw, request_args)
+pub(crate) fn resolve_cmake_args(detection: &Detection, raw_toml: &str, request_args: &[String]) -> Result<Vec<String>, String> {
+    detection.backend().cmake_args(detection, raw_toml, request_args)
 }
 
 /// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
@@ -4290,32 +4290,29 @@ fn main() {
     #[test]
     fn test_resolve_cmake_args_per_build_system() {
         use crate::backend::c::{CBuildSystem, CDetection};
-        let dir = std::env::temp_dir().join(format!("koval_cmake_args_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
         let req = vec!["-DB=1".to_string()];
         let det = |system| Detection::from(CDetection { system, binary: None });
 
         // No koval.toml: the request's arguments pass through for CMake.
-        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), req);
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), "", &req).unwrap(), req);
         // koval.toml first, then the request.
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
-        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), ["-DA=1", "-DB=1"]);
+        let file = "[c]\ncmake_args = [\"-DA=1\"]\n";
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), file, &req).unwrap(), ["-DA=1", "-DB=1"]);
         // Autotools and make refuse them, whichever source they come from.
         for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
-            assert!(resolve_cmake_args(&det(sys), &dir, &req).unwrap_err().contains("only supported for CMake"));
-            assert!(resolve_cmake_args(&det(sys), &dir, &[]).is_err()); // from koval.toml
+            assert!(resolve_cmake_args(&det(sys), file, &req).unwrap_err().contains("only supported for CMake"));
+            assert!(resolve_cmake_args(&det(sys), file, &[]).is_err()); // from koval.toml
         }
         // A Rust job with request arguments is refused; without them it is fine.
         let rust = Detection::Rust(crate::backend::rust::BuildMode::Workspace);
-        std::fs::remove_file(dir.join("koval.toml")).unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &req).unwrap_err().contains("only supported for C/C++"));
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        let none = "";
+        assert!(resolve_cmake_args(&rust, none, &req).unwrap_err().contains("only supported for C/C++"));
+        assert!(resolve_cmake_args(&rust, none, &[]).unwrap().is_empty());
         // The same for its koval.toml; an empty list asks for nothing.
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = []\n").unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap_err().contains("only supported for C/C++"));
-        std::fs::remove_dir_all(&dir).ok();
+        let file = "[c]\ncmake_args = []\n";
+        assert!(resolve_cmake_args(&rust, file, &[]).unwrap().is_empty());
+        let file = "[c]\ncmake_args = [\"-DA=1\"]\n";
+        assert!(resolve_cmake_args(&rust, file, &[]).unwrap_err().contains("only supported for C/C++"));
     }
 
     #[test]

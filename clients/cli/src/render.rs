@@ -26,7 +26,7 @@ pub enum Output {
     JobEvent { job: String, status: String, position: Option<usize> },
     JobResult { job: String, status: JobStatusView },
     JobCancel { job: String, status: String },
-    BuildSubmitted { job: String, project: String, git_ref: String },
+    BuildSubmitted { job: String, project: String, git_ref: String, recipe: Option<schema::RecipeUsed> },
     Downloaded(crate::download::Downloaded),
     JobLog { job: String, text: String },
     LogLines { job: String, seq: u64, first: u64, lines: Vec<String> },
@@ -172,6 +172,14 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
         (Some(i), _) => line(word!("Image:"), format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
         (None, t) => line(word!("Sandbox:"), format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
     }
+    if let Some(r) = &plan.recipe {
+        line(word!("Recipe:"), format!("sha384 {}", r.sha384));
+    }
+    // Tables nobody wrote are only the defaults.
+    for s in plan.settings.iter().filter(|s| s.sources.iter().any(|x| x != "default")) {
+        let from: Vec<&str> = s.sources.iter().map(|x| if x == "request" { word!("options") } else if x == "recipe" { word!("recipe") } else { x.as_str() }).collect();
+        line(word!("Settings:"), tr!("[{table}] from: {files}", table = s.table, files = from.join(", ")));
+    }
     line(word!("Epoch:"), format!("SOURCE_DATE_EPOCH={}", plan.source_date_epoch));
     let sw = &plan.swarog;
     line("SWARog:", tr!("mode {mode}, applied: {applied} - {reason}", mode = sw.mode, applied = yes_no(&sw.applied.to_string()), reason = sw.reason));
@@ -265,7 +273,7 @@ impl Output {
             Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
             Output::JobCancel { job, status } => json!({ "job": job, "status": status }),
-            Output::BuildSubmitted { job, project, git_ref } => json!({ "job": job, "project": project, "git_ref": git_ref }),
+            Output::BuildSubmitted { job, project, git_ref, recipe } => json!({ "job": job, "project": project, "git_ref": git_ref, "recipe": recipe }),
             Output::Downloaded(d) => serde_json::to_value(d).unwrap_or_else(|_| json!({})),
             Output::JobLog { job, text } => json!({ "job": job, "lines": text.lines().collect::<Vec<_>>() }),
             Output::LogLines { job, seq, first, lines } => json!({ "job": job, "seq": seq, "first": first, "lines": lines }),
@@ -353,7 +361,7 @@ impl Output {
             },
             Output::JobCancel { job, status } if status == "cancelling" => tr!("Job {job}: cancel requested; it is being stopped and will end {title}.\n", job = one_line(job), title = p.status("cancelled")),
             Output::JobCancel { job, .. } => tr!("Job {job}: {title}.\n", job = one_line(job), title = p.status("cancelled")),
-            Output::BuildSubmitted { job, project, git_ref } => {
+            Output::BuildSubmitted { job, project, git_ref, .. } => {
                 let job = one_line(job);
                 tr!("Build queued: job {job}\n  Project: {project} @ {git_ref}\n  Follow:  koval job log {job} --follow\n  Result:  koval job download {job}\n", job, project = one_line(project), git_ref = one_line(git_ref))
             }
@@ -473,6 +481,9 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
     }
     if let Some(x) = &st.error_msg {
         out += &tr!("  Error:     {title}\n", title = p.red(&plain(x)));
+    }
+    if let Some(x) = &s.recipe {
+        out += &tr!("  Recipe:    sha384 {x}\n", x = one_line(&x.sha384));
     }
     if let Some(x) = &s.artifact_sha256 {
         out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
