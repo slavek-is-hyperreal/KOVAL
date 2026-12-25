@@ -98,8 +98,26 @@ pub struct Store {
     here: bool,
 }
 
-/// The held lock of the store.
-pub(super) struct Lock(File);
+/// The held lock of the store. A program that another thread is starting has a
+/// copy of every open file for a moment, and a lock lasts as long as a copy:
+/// so it is given back in words, not only by closing the file.
+pub(super) struct Lock(Option<File>);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if let Some(file) = &self.0 {
+            let _ = file.unlock();
+        }
+    }
+}
+
+impl Lock {
+    /// As when the server is killed: the file is only closed.
+    #[cfg(test)]
+    pub(super) fn killed(mut self) {
+        self.0 = None;
+    }
+}
 
 fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -165,7 +183,7 @@ impl Store {
     pub(super) fn lock(&self) -> Result<Lock, Refused> {
         let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(self.store.join(".lock"))?;
         match file.try_lock() {
-            Ok(()) => Ok(Lock(file)),
+            Ok(()) => Ok(Lock(Some(file))),
             Err(std::fs::TryLockError::WouldBlock) => Err(Refused::Busy),
             Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
         }
@@ -393,7 +411,7 @@ pub(super) fn read_package(ask: &Ask) -> Result<Found, Refused> {
 /// Lets the program that `command` starts hold the lock too, until it ends.
 pub(super) fn hold_in(command: &mut Command, lock: &Lock) {
     use std::os::unix::process::CommandExt;
-    let fd = lock.0.as_raw_fd();
+    let Some(fd) = lock.0.as_ref().map(File::as_raw_fd) else { return };
     // SAFETY: fcntl may be called between fork and exec; the descriptor is
     // open in the child, a copy of the one that `lock` keeps open here.
     unsafe {

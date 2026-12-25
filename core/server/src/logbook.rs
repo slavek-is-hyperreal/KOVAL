@@ -190,6 +190,8 @@ pub fn note(conn: &Connection, kind: &str, job: Option<&str>, what: Option<&str>
 struct Book {
     /// `None`: it could not be opened; nothing that needs a line starts.
     log: Option<EventLog>,
+    /// Its files, for reading; also when it cannot be written.
+    dir: PathBuf,
     /// (principal, end of its token) already written as signed in.
     seen: Mutex<HashSet<(i64, Option<u64>)>>,
     healthy: AtomicBool,
@@ -235,7 +237,7 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
+        let book = Logbook(Some(Arc::new(Book { log, dir, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
         let mut all = true;
         for act in begun {
             all &= book.resolve(conn, act);
@@ -276,6 +278,11 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
 
     fn log(&self) -> Option<&EventLog> {
         self.book()?.log.as_ref()
+    }
+
+    /// The folder of the log. Reading it takes no lock ([`koval_log::pages`]).
+    pub fn folder(&self) -> Option<&Path> {
+        self.book().map(|b| b.dir.as_path())
     }
 
     /// Whether something that gives rights, or starts a job, may happen now.

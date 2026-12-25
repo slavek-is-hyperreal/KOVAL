@@ -261,6 +261,11 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
     route(DELETE, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
     route(POST, "/admin/plugins/:digest/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
+    // The event log.
+    route(GET, "/events", Needs(&[("self.read", OWN)]), NoObject, h!(events::own_handler)).contents(),
+    route(GET, "/build/:id/events", Needs(&[("job.read", OWN)]), NotFound, h!(events::build_handler)).contents(),
+    route(GET, "/admin/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::everybody_handler)).contents(),
+    route(GET, "/admin/build/:id/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::build_handler)).contents(),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.

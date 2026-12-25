@@ -16,6 +16,7 @@ The server writes into `KOVAL_LOG_DIR`, by default `log` beside its database. Th
 
 `server admin log check` checks the chains of the folder of the settings, `server admin log check FOLDER` those of a copy.
 It writes nothing, needs no database and may run while the server writes. 0: whole; 1: broken, or nothing to check.
+`koval log check FOLDER` does the same for a copy, on any computer (exit 20 instead of 1).
 For each class it prints the last line as `--head CLASS:SEQ:DIGEST`. Note these somewhere the server cannot write, and give
 them to a later check (`server admin log check FOLDER --head …`): that is what shows a cut or rewritten end.
 
@@ -29,7 +30,7 @@ contents (programs, job logs), and for every refusal; lists and states that are 
 number per minute. Its `scope` follows the address: `all` under `/admin/`, also when an administrator looks at a job of their
 own there, else `own`. `allowed: true` with `own` says that the caller may do this with their own things; when the job was
 somebody else's or none, the answer was still "not found". The first request with a token is its `sign.in`. Not written yet: what a plugin does while it runs,
-settings, how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
+settings, how long a fetch took and what it fetched.
 
 A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`. A step the server refused (no factor, a wrong
 proof, a program that may not) leaves `act.denied` with `why`. "Refuse" leaves `act.refused`, and
@@ -134,9 +135,24 @@ Never in the log: source code, file contents, request or answer bodies, names of
 
 ## Reading
 
-`koval_log::read::query` filters by job, plugin, person, event, result and time (`since`, `until` compare as text with
-`time`), oldest first, in small memory. `read::shown` gives a line for `--json` and the API: without `foreign`, with
-`foreign_left_out`, unless asked. New fields and event names may come at any time and readers skip unknown ones; a changed
+| Who | How |
+|---|---|
+| Everybody, what they did and what is theirs | `koval log`; `GET /events` |
+| The owner of a build | `koval log --job ID`; `Events` on the page of the build in the panel; `GET /build/{id}/events` |
+| Administrators and auditors (`audit.read:all`) | `koval log --all` with filters; `Event log` in the panel; `GET /admin/events`, `GET /admin/build/{id}/events` |
+| Whoever has a copy | `koval log check FOLDER`, without a server ([cli.md](cli.md#8e-the-event-log)) |
+
+Each reading writes an `access` line. The API and its parameters: [api.md](api.md#3f-the-event-log).
+
+The server reads its files a page at a time (`koval_log::pages`), without the log's lock and without holding the database, so
+writing goes on; a file that is finished or deleted meanwhile is no error. A page takes about a second or 256 MiB at most.
+Measured on 2026-12-25 with 1 GiB in one class (2.5 million lines, files already in memory): the newest 100 lines 1 ms, one job in
+all of it 1.1 s, a filter that finds nothing 0.6 s. `since` and `until` leave out whole days by the names of the files. After
+the clock was put back over midnight, lines that stand in the file of the later day are not found with `until`.
+
+`koval_log::read::query` reads a folder however it was cut into files, oldest first, in small memory. `read::shown` gives a
+line for `--json` and the API: without `foreign`, with `foreign_left_out`, unless asked. The sentences for people, in Polish
+and English, are `koval_log::tell`; `koval` and the panel show the same ones. New fields and event names may come at any time and readers skip unknown ones; a changed
 meaning is `v: 2`.
 The closed lists of values in the schema (`action`, `why`, `act` and the like) may also grow within version 1, so check a line
 against the current schema.

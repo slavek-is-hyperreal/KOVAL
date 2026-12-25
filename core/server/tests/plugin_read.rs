@@ -196,6 +196,9 @@ fn the_running_server_imports_a_package_and_throws_it_away() {
         assert!(Instant::now() < until, "{}", written());
         std::thread::sleep(Duration::from_millis(100));
     }
+    // And an administrator finds them where the log is read.
+    let (code, answer) = http(&server, "GET", "/admin/events?plugin=doctor", &token, "");
+    assert!(code == 200 && answer.contains("plugin.import") && answer.contains("plugin.remove"), "{answer}");
     drop(server);
     std::fs::remove_dir_all(dir).unwrap();
 }

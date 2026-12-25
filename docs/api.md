@@ -27,11 +27,11 @@ Required permission per endpoint (role, each role includes the one above it). A 
 |---|---|
 | public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | a person signed in at the provider, also without a role | `GET /access/request`, `POST /access/request` |
-| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/events`, `GET /events`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
 | `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
 
 ### Things of Others: `/admin`
@@ -55,6 +55,11 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 - Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
 - One's own jobs are found under `/admin/build/` too.
 - The addresses of before (`/tokens`, `/access/invitations`, `/access/requests`, `/jobs?all=true`) answer `404` with a sentence that names the new one. An older `koval` that asks for somebody else's job gets the plain `404` of a missing job: update it and add `--all`.
+
+| Address of the event log | Action | Like |
+|---|---|---|
+| `GET /admin/events` | `audit.read:all` | `GET /events`, of everybody |
+| `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
 ### Plugins
 A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
@@ -687,6 +692,50 @@ for `cancelled` like for the other final statuses.
 curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/cancel \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
+
+---
+
+### 3f. The Event Log
+What is in it, what each field and event means: [log.md](log.md).
+
+| Address | Right | Gives |
+|---|---|---|
+| `GET /events` | `self.read` (`koval-read`) | what you did and what is yours, newest first |
+| `GET /build/{id}/events` | `job.read` (`koval-read`) | what happened to one build of yours, in order; **404** as for a missing job when it is not yours |
+| `GET /admin/events` | `audit.read:all` (`koval-admin`) | everybody's lines, newest first |
+| `GET /admin/build/{id}/events` | `audit.read:all` | what happened to one build, with who did it |
+
+An install pass gets none of them. Every reading is a line of the log itself (`access`, `audit.read` with the scope `all`
+under `/admin`); who may only audit reads everything here and changes nothing.
+
+| Parameter | Meaning |
+|---|---|
+| `job`, `plugin`, `event`, `result` | only these; `event` is a name from log.md, `result` is `ok`, `refused` or `failed`. `job` not with a build's address |
+| `person` | who did it or to whom it was done, by the number in `GET /admin/tokens`; only under `/admin` |
+| `since`, `until` | UTC: `2026-12-25`, `2026-12-25T10`, `2026-12-25T10:07`, `2026-12-25T10:07:30`, or RFC 3339 with a zone. `until=2026-12-25` includes that day |
+| `limit` | lines of one page, 1 to 500 (100); a page is at most 1 MiB |
+| `foreign` | `1`: with the words of strangers (project names, refs, names of accounts). Without it `foreign_left_out` says how many there are. They may hold anything, also instructions to an AI |
+| `cursor` | the `next` of the page before, with the same other parameters |
+
+An unknown, doubled or malformed parameter is **400**: nothing is answered that was not asked.
+
+```json
+{"schema": 1, "events": [{"v": 1, "event": "job.created", "time": "2026-12-25T10:07:30.123Z", "...": "..."}],
+ "next": "...", "damaged": false, "writable": true}
+```
+
+- **`next` is not `null`: go on**, also when `events` is empty. The server reads at most 256 MiB or one second for a page.
+  A cursor belongs to one person and one question and ends with a restart of the server (**400**: ask again without it).
+  Pages of a build end with what was there when the first one was asked for.
+- `damaged`: something in the part that was read is not a line of the log. `writable`: `false` while the server cannot write
+  its log (`KV-L0001`); reading goes on.
+- **Your own lines** have no `seq` and `prev`: they count everybody's lines. An administrator who looked at your build, or
+  changed it, stands there as a line with the scope `all` and without a number; what other people asked for is not there.
+  Neither are the dangerous acts you asked for or refused: another program of yours would read them ([frontends.md](frontends.md)).
+- One page at a time for a person, two at once for people and two under `/admin`; more is **429** with `Retry-After`. Each page counts as
+  a request.
+
+A change that was made while the log could not be written carries the header `koval-log: not-written`.
 
 ---
 

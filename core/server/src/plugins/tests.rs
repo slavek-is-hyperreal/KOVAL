@@ -549,13 +549,29 @@ fn a_child_that_outlives_the_server_keeps_the_store_locked() {
     let mut command = std::process::Command::new("sleep");
     store::hold_in(&mut command, &lock);
     let mut child = command.arg("60").spawn().unwrap();
-    drop(lock);
+    lock.killed();
     w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
     assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Busy));
     assert_eq!(w.store.clean(&w.conn), Err(Refused::Busy));
     child.kill().unwrap();
     child.wait().unwrap();
     w.import("doctor-0.1.0.kovalplugin").unwrap();
+}
+
+/// Another thread starts a program while an import ends: its copy of the
+/// lock's file blocks nobody.
+#[test]
+fn a_program_started_meanwhile_does_not_keep_the_lock() {
+    let w = world();
+    let lock = w.store.lock().unwrap();
+    let mut command = std::process::Command::new("sleep");
+    store::hold_in(&mut command, &lock);
+    let mut child = command.arg("60").spawn().unwrap();
+    drop(lock);
+    let next = w.store.lock().map(drop);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(next, Ok(()));
 }
 
 // ---------------------------------------------------------------- attacks
