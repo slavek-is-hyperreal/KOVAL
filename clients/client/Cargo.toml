@@ -10,6 +10,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "multipart"] }
 koval-lang = { path = "../../formats/lang" }
+koval-log = { path = "../../formats/log" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
 sha2 = "0.10"

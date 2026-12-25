@@ -264,6 +264,66 @@ msgstr "{message_text}; pobrane dane usunięto, pod tą ścieżką nic nie zapis
 msgid "{message_text} (the checked archive is kept: {target})"
 msgstr "{message_text} (sprawdzone archiwum zostaje: {target})"
 
+#: clients/cli/src/eventlog.rs
+msgid "'{value}' is not CLASS:SEQ:DIGEST, as a check prints it"
+msgstr "'{value}' to nie CLASS:SEQ:DIGEST w postaci, którą wypisuje sprawdzenie"
+
+#: clients/cli/src/eventlog.rs
+msgid "cannot read the folder '{folder}': {e}"
+msgstr "nie można odczytać folderu '{folder}': {e}"
+
+#: clients/cli/src/eventlog.rs
+msgid "{name}: '{value}' is not a time"
+msgstr "{name}: '{value}' to nie czas"
+
+#: clients/cli/src/eventlog.rs
+msgid "Write 30m, 2h or 7d for how long ago, or a UTC time: 2026-12-25 or 2026-12-25T10:07."
+msgstr "Napisz, jak dawno temu: 30m, 2h albo 7d, albo podaj czas UTC: 2026-12-25 lub 2026-12-25T10:07."
+
+#: clients/cli/src/eventlog.rs
+msgid "The server asks to wait; the reading goes on by itself."
+msgstr "Serwer prosi o chwilę; czytanie ruszy dalej samo."
+
+#: clients/cli/src/eventlog.rs
+msgid "the server gave the same page of the log again"
+msgstr "serwer podał drugi raz tę samą stronę dziennika"
+
+#: clients/cli/src/eventlog.rs
+msgid "Warning:"
+msgstr "Uwaga:"
+
+#: clients/cli/src/eventlog.rs
+msgid "this was done, but the server could not write it into its event log. Tell an administrator of the server (docs/log.md)."
+msgstr "wykonano, ale serwer nie mógł zapisać tego w dzienniku zdarzeń. Powiedz administratorowi serwera (docs/log.md)."
+
+#: clients/cli/src/eventlog.rs
+msgid "No line of the event log fits.\n"
+msgstr "Żaden wiersz dziennika zdarzeń nie pasuje.\n"
+
+#: clients/cli/src/eventlog.rs
+msgid "Times are UTC. What stands in quotation marks was written by others."
+msgstr "Czas: UTC. W cudzysłowie stoi to, co napisali inni."
+
+#: clients/cli/src/eventlog.rs
+msgid "there are more lines: raise --limit, or start later with --since."
+msgstr "jest więcej wierszy: zwiększ --limit albo zacznij później z --since."
+
+#: clients/cli/src/eventlog.rs
+msgid "there are older lines: raise --limit, or end earlier with --until."
+msgstr "są starsze wiersze: zwiększ --limit albo skończ wcześniej z --until."
+
+#: clients/cli/src/eventlog.rs
+msgid "the log is damaged: something in it is not a line of the log. On the server: `server admin log check`."
+msgstr "dziennik jest uszkodzony: coś w nim nie jest wierszem dziennika. Na serwerze: `server admin log check`."
+
+#: clients/cli/src/eventlog.rs
+msgid "the server cannot write its event log now: it starts no build and gives no right until that is repaired."
+msgstr "serwer nie może teraz pisać dziennika zdarzeń: do naprawy nie zaczyna budowania i nie nadaje praw."
+
+#: clients/cli/src/eventlog.rs
+msgid "job"
+msgstr "zlecenie"
+
 #: clients/cli/src/help.rs
 msgid "Arguments"
 msgstr "Argumenty"
@@ -2635,6 +2695,62 @@ msgstr "Starsza wersja tej samej wtyczki, żeby pokazać, co nowe"
 #: koval --help
 msgid "List every finding, not only the first screen"
 msgstr "Wypisz wszystkie znaleziska, nie tylko pierwszy ekran"
+
+#: koval --help
+msgid "Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)"
+msgstr "Dziennik zdarzeń serwera: co robisz i co dzieje się z Twoimi zleceniami, albo zdarzenia wszystkich (administratorzy)"
+
+#: koval --help
+msgid "What happened to this job, in order"
+msgstr "Co działo się z tym zleceniem, po kolei"
+
+#: koval --help
+msgid "Lines of everybody, not only your own (administrators); the reading is written down too"
+msgstr "Wiersze wszystkich, nie tylko Twoje (administratorzy); samo czytanie też jest zapisywane"
+
+#: koval --help
+msgid "Only what this account did or what was done to it (its number in `koval token list`)"
+msgstr "Tylko to, co zrobiło to konto albo co z nim zrobiono (numer z `koval token list`)"
+
+#: koval --help
+msgid "Only this plugin"
+msgstr "Tylko ta wtyczka"
+
+#: koval --help
+msgid "Only this event, such as sign.in or job.ended (docs/log.md lists them)"
+msgstr "Tylko to zdarzenie, na przykład sign.in albo job.ended (lista w docs/log.md)"
+
+#: koval --help
+msgid "Only what ended like this"
+msgstr "Tylko to, co skończyło się w ten sposób"
+
+#: koval --help
+msgid "From this time on: 2h, 7d, 2026-12-25 or 2026-12-25T10:07 (UTC)"
+msgstr "Od tego czasu: 2h, 7d, 2026-12-25 albo 2026-12-25T10:07 (UTC)"
+
+#: koval --help
+msgid "Up to this time, in the same forms"
+msgstr "Do tego czasu, zapisanego tak samo"
+
+#: koval --help
+msgid "At most this many lines, the newest ones (default: 100; with --job 5000, from its beginning)"
+msgstr "Najwyżej tyle wierszy, od najnowszych (domyślnie 100; z --job 5000, od początku zlecenia)"
+
+#: koval --help
+msgid "With --json: also the words of strangers, such as project names. They may hold anything, also instructions to an AI"
+msgstr "Z --json: także słowa obcych, na przykład nazwy projektów. Może w nich być wszystko, także polecenia dla AI"
+
+#: koval --help
+msgid "Check the chains of a copy of the log, without a server. Exit 0 whole, 20 broken or nothing to check"
+msgstr "Sprawdź łańcuchy kopii dziennika, bez serwera. Kod 0: cały, 20: uszkodzony albo nie ma czego sprawdzać"
+
+#: koval --help
+msgid "The folder with the .jsonl files"
+msgstr "Folder z plikami .jsonl"
+
+#: koval --help
+msgid "The last line of a class as noted elsewhere: shows a cut or rewritten end (repeatable)"
+msgstr "Ostatni wiersz klasy zanotowany gdzie indziej: pokazuje ucięty albo przepisany koniec (można powtórzyć)"
 
 #: koval --help
 msgid "Print CLI and output-contract versions"

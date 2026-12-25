@@ -48,8 +48,9 @@ impl Koval {
         check(r.send().await.map_err(net)?).await?.json().await.map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {}", e.without_url())))
     }
 
-    pub async fn cancel(&self, job: &str, token: &str) -> Result<(), KovalError> {
-        check(self.http.post(format!("{}/build/{job}/cancel", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|_| ())
+    /// Whether it stands in KOVAL's event log.
+    pub async fn cancel(&self, job: &str, token: &str) -> Result<bool, KovalError> {
+        check(self.http.post(format!("{}/build/{job}/cancel", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|r| !koval_client::events::not_written(r.headers()))
     }
 
     /// The log so far, as text. No log yet is an empty one.
