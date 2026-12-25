@@ -45,14 +45,14 @@ def brand(name):
 
 def picture(m):
     """A picture of docs/brand as a file of the site. It is decoration: the words beside it say the same."""
-    w, h = re.search(r'viewBox="\S+ \S+ (\S+) (\S+)"', brand(m.group(2))).groups()
-    return '<img src="/img/%s.svg" alt="" width="%d" height="%d"%s>' % (m.group(2), float(w) / 2, float(h) / 2, ' loading="lazy"' if m.group(1) == "part" else "")
+    w, h = re.search(r'viewBox="\S+ \S+ (\S+) (\S+)"', brand(m.group(1))).groups()
+    return '<img src="/img/%s.svg" alt="" width="%d" height="%d">' % (m.group(1), float(w) / 2, float(h) / 2)
 
 
 def source(name, l):
     with open(os.path.join(F.HERE, "src", "%s.%s.html" % (name, F.LANG[l])), encoding="utf-8") as f:
         text = f.read().rstrip()
-    text = re.sub(r"\{\{(pic|part):([^}]+)\}\}", picture, text)
+    text = re.sub(r"\{\{(?:pic|part):([^}]+)\}\}", picture, text)
     for key, rows in (("as_is", projects.AS_IS), ("asked", projects.WITH_OPTIONS), ("no", projects.NOT_YET)):
         text = text.replace("{{%s}}" % key, str(projects.many(rows)))
     return F.fill(text, l)

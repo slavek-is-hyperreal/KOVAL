@@ -63,6 +63,7 @@ pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oid
         return Err("koval-server: KOVAL_ARTIFACTS_DIR must not be empty\nkoval-server: KOVAL_ARTIFACTS_DIR nie może być puste".into());
     }
     crate::logbook::Settings::from_lookup(get)?;
+    crate::acts::panel_address(get)?;
     crate::mail::Settings::from_lookup(get).map_err(|e| {
         let english = koval_lang::Lang::ENGLISH;
         format!("koval-server: {}\nkoval-server: {}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english)))

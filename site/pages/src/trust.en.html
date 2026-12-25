@@ -1,6 +1,7 @@
 <section class="k-title">
 <h1>{{cut:What we check, and what we do not}}</h1>
 <p class="lead">A program from somebody else’s computer asks for trust. Here is what KOVAL gives you in return, and where it stops.</p>
+<p class="k-jump"><a href="#signature">What a signature tells you</a> <a href="#not">And what not</a></p>
 </section>
 
 <section>
@@ -20,7 +21,7 @@
 <p>If the server signs, and you already have its true public key, <code>koval verify</code> shows</p>
 <ul><li>that this server built the file,</li><li>that nobody has changed the file since,</li><li>which project and version the server names as its source.</li></ul>
 <p>Name the project you expect. Then it is compared.</p>
-<h2>What it does not tell you</h2>
+<h2 id="not">What it does not tell you</h2>
 <p>That the program is good, or harmless. You still have to trust its authors, and the server. A signature says where something comes from. It says nothing about manners.</p>
 <p>Without the server’s key nothing is verified, and <code>koval</code> says so.</p>
 </section>

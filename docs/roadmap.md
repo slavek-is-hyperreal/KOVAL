@@ -244,7 +244,7 @@ Works and is tested there; comes with `v0.1.0`.
 [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP2 and CP3, random test programs every night. More
 instructions can wait; plugins cannot (owner, 2026-12-24).
 
-**After `v0.1.0`:** several identity providers at once and sending the event log to another computer; screens drawn from what a plugin
+**After `v0.1.0`:** [proofs of the replacements](#swarog-integration) (a trial with 20 rules runs before); several identity providers at once and sending the event log to another computer; screens drawn from what a plugin
 describes; Guard G3 and G4; programs on an Eee PC, first a BitNet model; Runtime R1, R7 (Key Locker, opt-in) and R4; plugins P2
 and P3; the catalogue of blocks; more of the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
 Runtime R5 (virtual `CPUID`) only after a separate decision. [SWARog Emu64](../ideas/swarog-emu64.md), 64-bit code on a 32-bit CPU, stays an
@@ -258,7 +258,7 @@ Rules for the SWARog work above:
   with the native result. Tests of single instructions cannot see an error that appears only when the optimizer works on the code around them. Each
   failure prints its seed and becomes a permanent test.
 - **After Guard:** a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a) with a second emulator; it starts with a trial of half a
-  day. And one replacement proved equal for every input ([building blocks](../ideas/swarog-building-blocks.md)).
+  day.
 
 ### Popular projects build as they are
 
@@ -500,11 +500,13 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 
 Verification additions (2026-12-18):
 
-- **Formal proofs with Alive2** (translation validation, MIT/Apache-2.0
-  WITH LLVM-exception): for lowering rules whose source intrinsic Alive2
-  models (58 of the 190 table entries on LLVM 18), prove the lowering
-  equivalent for all inputs, in addition to the SDE equivalence tests on
-  sampled inputs. A column in the support matrix.
+- **Proofs of the replacements** (owner, 2026-12-25; after `v0.1.0`): every path a rule can take gets a proof for all
+  inputs, or a run over all inputs, where the kind of instruction allows it. The path is chosen by the set of CPU features,
+  not by the name of a processor, so a result holds for every processor with that set. The comparison with the real
+  instruction stays. The compatibility page tells the four levels of certainty apart. A trial with 20 rules runs beside the
+  release work and holds nothing up. There is no date, and 100% is not promised. One tool is Alive2 (translation validation,
+  MIT/Apache-2.0 WITH LLVM-exception), which models the source intrinsic of 58 of the 190 table entries on LLVM 18; small
+  proved parts that rules are put together from are another way ([building blocks](../ideas/swarog-building-blocks.md)).
 - **Debug-info preservation**: run LLVM's `debugify` checks after
   `swarog-lower`, so lowered code keeps correct source locations (needed by
   `swarog doctor` and the unified graph).

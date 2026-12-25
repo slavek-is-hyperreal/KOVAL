@@ -107,7 +107,7 @@ words! {
         NotSignedIn => "not_signed_in", WrongRole => "wrong_role", NoPermission => "no_permission",
         NotListed => "not_listed", BadRequest => "bad_request", Expired => "expired", Size => "size",
         Rate => "rate", Blocked => "blocked", Disabled => "disabled", Timeout => "timeout",
-        Crash => "crash", ByOwner => "by_owner", ByAdmin => "by_admin", FullLog => "full_log", Other => "other"
+        Crash => "crash", NoFactor => "no_factor", WrongProof => "wrong_proof", ByOwner => "by_owner", ByAdmin => "by_admin", FullLog => "full_log", Other => "other"
     }
     Limit { Time => "time", Memory => "memory", Size => "size", Count => "count", Rate => "rate" }
     Scope { Own => "own", All => "all", Global => "global" }
@@ -302,6 +302,14 @@ events! {
     ActBegun { act: Act, factor: Factor, object: Option<Ident>, target: Option<u64>, count: Option<u64>, sha384: Option<Digest> } => "act.begun", Lasting, Gate;
     ActDone { act: Act, of: LineId } => "act.done", Lasting, Reserve;
     ActNotDone { act: Act, of: LineId } => "act.not_done", Lasting, Reserve;
+    /// A program asked for a dangerous act; nothing has happened.
+    ActAsked { act: Act } => "act.asked", Ordinary, Always;
+    /// The server refused somebody a step of an act: no proof, a wrong one, a
+    /// program that may not. `act`: `None` when no wish of theirs was named.
+    ActDenied { act: Option<Act>, why: Why } => "act.denied", Refused, After;
+    ActRefused { act: Act } => "act.refused", Lasting, Always;
+    /// "I did not ask for this", and how many wishes of the program ended.
+    ActDisowned { act: Act, count: u64 } => "act.disowned", Lasting, Always;
     ServerStart { version: Ident } => "server.start", Ordinary, Always;
     ServerStop { version: Ident } => "server.stop", Ordinary, Always;
     StillHere { heads: BTreeMap<String, Head> } => "still.here", Ordinary, After;
@@ -378,7 +386,7 @@ impl Event {
     pub fn severity(&self) -> Severity {
         use Event::*;
         match self {
-            Refused { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
+            Refused { .. } | ActDenied { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
                 Severity::Warn
             }
             Access { allowed: false, .. } | PluginBlock {} => Severity::Warn,
@@ -432,6 +440,10 @@ impl Event {
             ActBegun { act, .. } => return format!("{} begins", act.word()),
             ActDone { act, .. } => return format!("{} was done", act.word()),
             ActNotDone { act, .. } => return format!("{} was not done", act.word()),
+            ActAsked { act } => return format!("{} was asked for", act.word()),
+            ActDenied { why, .. } => return format!("a step of a dangerous act was refused: {}", why.word()),
+            ActRefused { act } => return format!("{} was refused by the person", act.word()),
+            ActDisowned { act, .. } => return format!("{} was not asked for by the person", act.word()),
             ServerStart { .. } => "the server started",
             ServerStop { .. } => "the server stopped",
             StillHere { .. } => "the log is still here",
@@ -517,6 +529,9 @@ impl Event {
                 (r.what, r.sha384) = (object.as_ref().and_then(text), sha384.as_ref().and_then(dig));
             }
             ActDone { act, of } | ActNotDone { act, of } => (r.act, r.of) = (word(act.word()), word(of.as_str())),
+            ActDenied { act, why } => (r.act, r.why, r.result) = (act.and_then(|a| word(a.word())), word(why.word()), word("refused")),
+            ActAsked { act } | ActRefused { act } => r.act = word(act.word()),
+            ActDisowned { act, count } => (r.act, r.count) = (word(act.word()), Some(*count)),
             ServerStart { version } | ServerStop { version } => r.version = text(version),
             StillHere { heads } => r.heads = Some(heads.clone()),
             StatusPolls { count, minute } => (r.count, r.minute) = (Some(*count), Some(minute.word())),

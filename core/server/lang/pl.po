@@ -282,6 +282,126 @@ msgstr ""
 msgid "The file is good. To use it, name it in {setting} in the settings of the server and restart it."
 msgstr "Plik jest dobry. Aby go użyć, wpisz go jako {setting} w ustawieniach serwera i uruchom serwer ponownie."
 
+#: core/server/src/acts/accounts.rs
+msgid "The object must be the number of an account."
+msgstr "Przedmiotem musi być numer konta."
+
+#: core/server/src/acts/accounts.rs
+msgid "This act takes no values."
+msgstr "Ta czynność nie przyjmuje wartości."
+
+#: core/server/src/acts/accounts.rs
+msgid "There is no account {id} of a person or a program of the identity provider."
+msgstr "Nie ma konta {id} osoby ani programu od dostawcy tożsamości."
+
+#: core/server/src/acts/accounts.rs
+msgid "Account {id}: {name}, number {subject} at {issuer}."
+msgstr "Konto {id}: {name}, numer {subject} u {issuer}."
+
+#: core/server/src/acts/accounts.rs
+msgid "Giving a blocked account its rights back must be approved by you in KOVAL."
+msgstr "Przywrócenie praw zablokowanemu kontu musisz zatwierdzić w KOVALu."
+
+#: core/server/src/acts/accounts.rs
+msgid "This account is not blocked."
+msgstr "To konto nie jest zablokowane."
+
+#: core/server/src/acts/accounts.rs
+msgid "This blocked account can sign in and work again."
+msgstr "To zablokowane konto znów będzie mogło się logować i pracować."
+
+#: core/server/src/acts/accounts.rs
+msgid "Its last sign-in came with the role of an ADMINISTRATOR."
+msgstr "Jego ostatnie logowanie przyszło z rolą ADMINISTRATORA."
+
+#: core/server/src/acts/accounts.rs
+msgid "Which rights it will have is NOT KNOWN here: it has not signed in since the server keeps them."
+msgstr "NIE WIADOMO tu, jakie prawa będzie miało: nie logowało się, odkąd serwer je zapisuje."
+
+#: core/server/src/acts/accounts.rs
+msgid "Its roles gave it no rights at its last sign-in."
+msgstr "Przy ostatnim logowaniu jego role nie dawały żadnych praw."
+
+#: core/server/src/acts/accounts.rs
+msgid "Rights its roles gave it at its last sign-in: {rights}."
+msgstr "Prawa, które jego role dawały przy ostatnim logowaniu: {rights}."
+
+#: core/server/src/acts/accounts.rs
+msgid "If its roles were changed since then, at the identity provider or in the role file, the new ones count."
+msgstr "Jeśli od tego czasu jego role zmieniono, u dostawcy tożsamości albo w pliku ról, liczą się nowe."
+
+#: core/server/src/acts/accounts.rs
+msgid "Its earlier jobs, webhooks, codes and invitations stay ended."
+msgstr "Jego dawne zadania, webhooki, kody i zaproszenia pozostają zakończone."
+
+#: core/server/src/acts/accounts.rs
+msgid "Way back: block the account again."
+msgstr "Cofnięcie: zablokuj konto ponownie."
+
+#: core/server/src/acts/accounts.rs
+msgid "Blocking an administrator must be approved by you in KOVAL."
+msgstr "Zablokowanie administratora musisz zatwierdzić w KOVALu."
+
+#: core/server/src/acts/accounts.rs
+msgid "This account is blocked already."
+msgstr "To konto jest już zablokowane."
+
+#: core/server/src/acts/accounts.rs
+msgid "This account is no administrator with a working factor: block it in the ordinary way."
+msgstr "To konto nie jest kontem administratora z działającym własnym składnikiem: zablokuj je w zwykły sposób."
+
+#: core/server/src/acts/accounts.rs
+msgid "This is the last administrator: only root on the server can block them."
+msgstr "To ostatni administrator: zablokować to konto może tylko root na serwerze."
+
+#: core/server/src/acts/accounts.rs
+msgid "This ADMINISTRATOR is blocked and can do nothing any more."
+msgstr "To konto ADMINISTRATORA zostanie zablokowane i nic już nie będzie mogło zrobić."
+
+#: core/server/src/acts/accounts.rs
+msgid "Account {id}: number {subject} at {issuer}."
+msgstr "Konto {id}: numer {subject} u {issuer}."
+
+#: core/server/src/acts/accounts.rs
+msgid "This is YOUR OWN account."
+msgstr "To jest TWOJE WŁASNE konto."
+
+#: core/server/src/acts/accounts.rs
+msgid "Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back."
+msgstr "Czekające i trwające zadania tego konta skończą się, tak samo jego webhooki, kody, przepustki i zaproszenia. Tego nie da się przywrócić."
+
+#: core/server/src/acts/accounts.rs
+msgid "Administrators that remain: accounts {ids}."
+msgstr "Pozostają administratorzy: konta {ids}."
+
+#: core/server/src/acts/accounts.rs
+msgid "Way back: one of them gives the account its rights back."
+msgstr "Cofnięcie: ktoś z nich przywraca temu kontu prawa."
+
+#: core/server/src/acts/accounts.rs
+msgid "Names of these accounts now: {names}."
+msgstr "Nazwy tych kont teraz: {names}."
+
+#: core/server/src/acts/accounts.rs
+msgid "Jobs that end now: {running}."
+msgstr "Zadania, które teraz się skończą: {running}."
+
+#: core/server/src/acts/mod.rs
+msgid "The object or the values are too long, or the values are no JSON object."
+msgstr "Przedmiot albo wartości są za długie, albo wartości nie są obiektem JSON."
+
+#: core/server/src/acts/mod.rs
+msgid "KOVAL server {server}: dangerous act {act}."
+msgstr "Serwer KOVAL {server}: niebezpieczna czynność {act}."
+
+#: core/server/src/acts/mod.rs
+msgid "Asked for by the program {client}, proven by its key, {when}."
+msgstr "Prosi o nią program {client}, potwierdzony swoim kluczem, {when}."
+
+#: core/server/src/acts/mod.rs
+msgid "Asked for by a program that calls itself {client} (not proven), {when}."
+msgstr "Prosi o nią program, który podaje się za {client} (niepotwierdzony), {when}."
+
 #: core/server/src/assets/install.sh
 msgid " Starting Koval Smart Installer for %s (%s)"
 msgstr " KOVAL instaluje %s (%s)"
