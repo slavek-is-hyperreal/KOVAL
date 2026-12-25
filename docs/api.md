@@ -679,7 +679,7 @@ Registers a new webhook endpoint with a shared HMAC secret.
 
 ##### Request Schema (JSON)
 - **url** (String, Required): Fully qualified webhook destination URL. Must be `https://` (plain `http://` only if the server sets `KOVAL_WEBHOOK_ALLOW_HTTP=1`), must have no embedded credentials, and must not point at loopback, private, link-local, CGNAT, multicast or other non-public addresses. Hostnames are resolved at delivery time and rejected if any resolved address is non-public; the connection is pinned to the validated address and redirects are not followed. (`KOVAL_WEBHOOK_ALLOW_PRIVATE=1` disables the address check; for development only.)
-- **secret** (String, Required): Secret used for signing deliveries, at least 32 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
+- **secret** (String, Required): Secret used for signing deliveries, 32 to 256 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
 
 At most 10 active webhooks per token.
 
@@ -692,7 +692,7 @@ Needs the `koval-build` role.
     "id": 1
   }
   ```
-- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 bytes, or the per-token webhook limit was reached.
+- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 or longer than 256 bytes, or the per-token webhook limit was reached.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role.
 
