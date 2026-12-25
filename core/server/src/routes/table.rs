@@ -21,6 +21,9 @@ use crate::rolemap::{action, Scope};
 pub enum Access {
     /// Anybody, also without a bearer; the text says why that is right.
     Public(&'static str),
+    /// A person the provider vouches for, also without any role: the handler
+    /// checks the token itself (`auth::vouched_person`). The text says why.
+    Vouched(&'static str),
     /// Every one of these, each in at least this scope. The first one decides
     /// what the route shows of others.
     Needs(&'static [(&'static str, Scope)]),
@@ -117,7 +120,7 @@ const POST: MethodFilter = MethodFilter::POST;
 const DELETE: MethodFilter = MethodFilter::DELETE;
 const OWN: Scope = Scope::Own;
 const ALL: Scope = Scope::All;
-use Access::{Needs, Public};
+use Access::{Needs, Public, Vouched};
 use Foreign::{NeedsScopeAll, NoObject, NotFound, WithScopeAll};
 
 async fn root() -> &'static str {
@@ -137,6 +140,16 @@ fn small_make(m: MethodFilter) -> MethodRouter<AppState> {
 /// A hardware profile.
 fn profile(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, install::forge_install_handler.layer(DefaultBodyLimit::max(1024 * 1024)))
+}
+
+/// A password.
+fn small_ask(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, access::ask_handler.layer(DefaultBodyLimit::max(4096)))
+}
+
+/// A label.
+fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
 /// Task 3 adds the `/admin` routes here, with [`Foreign::NeedsScopeAll`].
@@ -177,6 +190,14 @@ pub static ROUTES: &[Route] = &[
     // before; the design's `pair.revoke` would take it from readers.
     route(GET, "/install-codes", Needs(&[("self.read", OWN)]), NoObject, h!(passes::list_handler)).people_only(),
     route(DELETE, "/install-codes/:id", Needs(&[("self.read", OWN)]), NotFound, h!(passes::withdraw_handler)).people_only(),
+    // Somebody without a role tells their number and uses an invitation password up.
+    route(GET, "/access/request", Vouched("one's own number"), NoObject, h!(access::mine_handler)),
+    route(POST, "/access/request", Vouched("asks for a role and gives none"), NoObject, small_ask),
+    route(POST, "/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, small_invite).people_only(),
+    route(GET, "/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invitations_handler)),
+    route(DELETE, "/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
+    route(GET, "/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
+    route(DELETE, "/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.
@@ -260,7 +281,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
         }
     }
     if row.people_only && caller.kind != Kind::Person {
-        return Err(crate::apierr::err(StatusCode::FORBIDDEN, "Codes are made by a person signed in with their own account"));
+        return Err(crate::apierr::err(StatusCode::FORBIDDEN, "This is only for a person signed in with their own account"));
     }
     caller.others = matches!(row.foreign, WithScopeAll | NeedsScopeAll) && caller.rights.allows(needs[0].0, ALL);
     Ok(caller)

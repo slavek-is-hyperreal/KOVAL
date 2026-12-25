@@ -48,7 +48,7 @@ pub struct Unchecked {
 pub struct Checks<'a> {
     /// `KOVAL_OIDC_ISSUER`, where it is still set.
     pub env_issuer: Option<&'a str>,
-    /// `--allow-no-admin`.
+    /// Takes a mapping that names no administrator. No server does.
     pub allow_no_admin: bool,
     pub plugins: &'a PluginActions,
 }
@@ -133,6 +133,14 @@ impl RoleMap {
     /// What the provider calls `koval`, for `GET /auth/config`.
     pub fn cli_client(&self) -> Option<&str> {
         self.provider.clients.iter().find(|c| c.name == "koval-cli").map(|c| c.id.as_str())
+    }
+    /// Whether anybody can get a role from the token itself.
+    pub fn reads_roles(&self) -> bool {
+        !self.provider.map.is_empty()
+    }
+    /// Where a person's number stands in the token. Another place, other persons.
+    pub fn subject_at(&self) -> &[String] {
+        &self.provider.subject_at
     }
     pub fn warnings(&self) -> &[Text] {
         &self.warnings
@@ -577,10 +585,13 @@ impl Unchecked {
         let admin = Bundle::Admin.role();
         let leads = provider.map.values().chain(provider.people.values()).any(|r| r.iter().any(|x| x == admin));
         if !leads && !checks.allow_no_admin {
-            return providers_at.no(text!("no line of \"map\" or \"people\" leads to koval-admin; give --allow-no-admin if this is meant"));
+            return providers_at.no(text!("nobody could administer the server: no line of \"map\" or \"people\" gives koval-admin. Add your own number to \"people\" with \"koval_roles\": [\"koval-admin\"], or the role of your administrators to \"map\" (docs/roles.md)"));
         }
         if provider.algorithm == Algorithm::Rs256 {
             warnings.push(text!("sign-in tokens are signed with RS256: a weaker signature than ES384"));
+        }
+        if !provider.clients.iter().any(|c| c.name == "koval-cli") {
+            warnings.push(text!("koval-cli is not in \"clients\": nobody can sign in with koval login"));
         }
         Ok(RoleMap { roles, provider, warnings })
     }

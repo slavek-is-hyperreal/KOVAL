@@ -116,3 +116,16 @@ fn a_question_about_returned_files_is_answered_by_a_child() {
     assert_eq!(ask(plenty, "nonsense").status.code(), Some(1));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The analysis starts no runtime: under its memory limit the threads of one
+/// may not come up. With this setting a runtime ends the program with a panic.
+#[test]
+fn the_analysis_runs_without_the_servers_runtime() {
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_server")).args(args).env("TOKIO_WORKER_THREADS", "0").output().unwrap();
+    for command in ["__isa-guard", "__isa-judge"] {
+        let o = run(&[command]);
+        assert_eq!(o.status.code(), Some(2), "{command}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(String::from_utf8_lossy(&o.stderr).contains("usage"));
+    }
+    assert_eq!(run(&["admin"]).status.code(), Some(101), "the setting still tells the two apart");
+}

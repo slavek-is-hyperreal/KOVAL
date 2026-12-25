@@ -9,7 +9,7 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 ## Global API Rules
 
 ### Authentication
-Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is an access token of the server's identity provider (see [auth-keycloak.md](auth-keycloak.md)), or a short-lived break-glass token made on the server host. There are no API tokens.
+Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is an access token of the server's identity provider (see [auth-keycloak.md](auth-keycloak.md); its ID token where `GET /auth/config` says `"token": "id"`), or a short-lived break-glass token made on the server host. There are no API tokens.
 
 ```http
 Authorization: Bearer <token>
@@ -18,19 +18,21 @@ Authorization: Bearer <token>
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
-- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes` and `POST /install-pass` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read.
+- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
-Required permission per endpoint (role, each role includes the one above it):
+Required permission per endpoint (role, each role includes the one above it). A server with a [role file](roles.md) can have other roles as well; `GET /whoami` lists what a request may do:
 
 | Permission | Endpoints |
 |---|---|
 | public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
+| a person signed in at the provider, also without a role | `GET /access/request`, `POST /access/request` |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
+| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore`, `GET /access/invitations`, `DELETE /access/invitations/{id}`, `GET /access/requests`, `DELETE /access/requests/{id}` |
+| `koval-admin`, signed in as a person | `POST /access/invitations` |
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -74,6 +76,7 @@ Public facts a client needs to find the identity provider; no secrets.
 ```
 
 - `mode` is always `oidc` and `issuer` is never `null` (fields kept for older clients).
+- **token**: only there, and then `"id"`, when the server takes the provider's ID token instead of its access token (Google). `audience` is then the client id of the CLI, because an ID token is made for one program.
 - The CLI uses it when no issuer is configured (see [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login) and [auth-keycloak.md](auth-keycloak.md#issuer-discovery)).
 
 #### `GET /whoami`
@@ -81,15 +84,17 @@ Public facts a client needs to find the identity provider; no secrets.
 Returns the identity of the calling token.
 
 ```json
-{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000" }
+{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000", "kind": "person", "rights": { "self.read": "own", "job.read": "own", "job.create": "own" } }
 ```
 
 - **name**: the token name; for a principal of the identity provider `oidc:` plus the preferred user name.
 - **is_admin**: whether the caller has administrator rights.
-- **sub**: the subject at the identity provider, or `legacy:<id>` for break-glass.
+- **sub**: the person's number at the identity provider (`sub`, or what the role file names), or `legacy:<id>` for break-glass.
+- **kind**: `person`, `service` or `break_glass`.
+- **rights**: every action this request may do, with its scope: `own` (one's own things), `all` (everybody's) or `global`. Shortened above.
 - **200 OK**: token valid. **401**: missing, invalid or revoked token.
 
-The panel uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
+The panel uses this only to decide what to display. Every admin operation is authorised again by the server.
 
 ---
 
@@ -864,6 +869,34 @@ A restored principal can use Koval again. Cancelled jobs stay cancelled and deac
 ```bash
 curl -X POST http://localhost:8080/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
+
+#### Requests for access
+
+Somebody who can sign in at the provider but has no role here asks for one with an *invitation password* that an administrator gave them. Asking gives no right: roles come only from the provider or from root's [role file](roles.md). Every answer has `Cache-Control: no-store`. Times are seconds since 1970.
+
+**For the person** (an install pass, a service account and break-glass get `403`, a blocked account `401`):
+
+- `GET /access/request`: `{"schema": 1, "issuer", "number", "has_role", "waiting_since"}`. `number` is what an administrator needs to know; `waiting_since` is `null` when no request waits.
+- `POST /access/request` with `{"password": "…"}` (capitals, dashes and blanks do not matter): `201` `{"schema": 1, "id", "number"}`. The password is then used up and the administrators see the request. A refusal is the usual error body with one field more, `reason`:
+
+| Status | `reason` | Meaning |
+|---|---|---|
+| `403` | `wrong_password` | wrong, used, withdrawn or older than 7 days: always the same answer |
+| `403` | `unusual_number` | the provider's number for this person cannot be shown as it is |
+| `409` | `waiting` | a request of this person waits already; the password was not used |
+| `409` | `has_role` | they have a role and need no request |
+| `429` | `too_many_wrong` | five wrong ones from this account within 24 hours; not even a good one is looked at (`Retry-After: 86400`, the longest it can take) |
+| `429` | `address` | five refused tries from this address within a minute (`Retry-After: 60`; behind a proxy see `KOVAL_TRUSTED_PROXY`) |
+
+**For administrators:**
+
+- `POST /access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and with `reason` `role_lost` when a newer sign-in of the administrator came without the role; `409` `too_many_open` with twenty open ones.
+- `GET /access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
+- `DELETE /access/invitations/{id}`: `204`; `404` if there is no open one with this number.
+- `GET /access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
+- `DELETE /access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
+
+Open invitations of an administrator end when the account is blocked, and when the server sees a newer token of theirs without the role.
 
 ---
 
