@@ -587,8 +587,29 @@ fn plan_prints_for_people_and_as_json() {
     for want in ["0123456789012345678901234567890123456789", "-C opt-level=3", "#1 (no conditions)", "applied: unknown", "result is unknown", "Cache:      hit", "abc", "warning: w1"] {
         assert!(text.contains(want), "missing {want:?} in\n{text}");
     }
+    assert!(!text.contains("Recipe:") && !text.contains("Settings:"), "{text}");
     // text of the project cannot drive the terminal
     assert!(!o.stdout.contains(&0x1b));
+}
+
+#[test]
+fn plan_shows_the_recipe_and_what_it_decides() {
+    let recipe = temp_config("plan-recipe", Some("[c]\n"));
+    use sha2::Digest;
+    let digest = format!("{:x}", sha2::Sha384::digest("[c]\n"));
+    let more = format!(r#"{{"recipe":{{"sha384":"{digest}"}},"settings":[{{"table":"rules","sources":["koval.toml"]}},{{"table":"c","sources":["request","recipe"]}},{{"table":"cache","sources":["default"]}},{{"table":"swarog","sources":["recipe","koval.toml"],"keys":[{{"key":"on_violation","value":"error","source":"recipe"}}]}}],"#);
+    let body: &'static str = Box::leak(PLAN.2.replacen('{', &more, 1).into_boxed_str());
+    let (srv, _) = scripted_server(vec![("200 OK", "", body)]);
+    let o = koval(&["plan", "https://example.invalid/p", "--recipe", &recipe, "--color", "never"], &env_for(&srv));
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    for want in [&format!("sha384 {digest}"), "[rules] from: koval.toml", "[c] from: options, recipe", "[swarog] on_violation = error from: recipe"] {
+        assert!(text.contains(want), "missing {want:?} in\n{text}{}", String::from_utf8_lossy(&o.stderr));
+    }
+    assert!(!text.contains("[cache] from"), "{text}");
+    // A plan of a server that ignored the recipe is no answer.
+    let (srv, _) = scripted_server(vec![PLAN]);
+    let o = koval(&["plan", "https://example.invalid/p", "--recipe", &recipe, "--json"], &env_for(&srv));
+    assert_eq!(json(&o)["code"], "KV-I0003");
 }
 
 #[test]

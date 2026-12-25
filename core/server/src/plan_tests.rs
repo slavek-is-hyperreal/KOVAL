@@ -1566,7 +1566,11 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
             let cache = schema::plan::PlanCache { status: "miss".to_string(), key: p.cache_key.clone(), reason: String::new() };
             let described = crate::plan_report::describe(&j, &p, &build, cache);
             out.push(match described {
-                Ok(d) => serde_json::to_string_pretty(&d).unwrap(),
+                // Where the settings come from decides nothing; `recipe_tests` looks at it.
+                Ok(d) => serde_json::to_string_pretty(&BuildPlan { settings: Vec::new(), ..d })
+                    .unwrap()
+                    .replace("  \"settings\": [],\n", "")
+                    .replace("  \"recipe\": null,\n", ""),
                 Err(e) => format!("describe failed: {e}"),
             });
         }
@@ -1624,7 +1628,7 @@ fn pinned_cases(root: &Path) -> Vec<(String, String)> {
     let mut cases: Vec<(String, Files, Variant)> = Vec::new();
     let mut add = |name: &str, files: Vec<(String, Vec<u8>)>, variant: Variant| cases.push((name.to_string(), files, variant));
 
-    for f in ["cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
+    for f in ["asm-cmake", "asm-make", "asm-refused", "cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
         add(&format!("{f}-64"), fixture(&format!("c/{f}")), v());
         add(&format!("{f}-32"), fixture(&format!("c/{f}")), p32());
     }
@@ -1716,3 +1720,6 @@ fn every_fixture_plans_keys_and_guest_inputs_as_pinned() {
     let lines: String = got.iter().map(|(name, text)| format!("{name} {}\n", sha(text))).collect();
     assert_eq!(lines, include_str!("plan_pinned.txt"));
 }
+
+#[path = "recipe_tests.rs"]
+mod recipe;

@@ -389,6 +389,34 @@ msgid "'{path}' is not a hardware profile: {e}"
 msgstr "„{path}” nie jest profilem sprzętu: {e}"
 
 #: clients/cli/src/main.rs
+msgid "cannot read the recipe '{path}': {e}"
+msgstr "nie można odczytać przepisu „{path}”: {e}"
+
+#: clients/cli/src/main.rs
+msgid "the recipe '{path}' is larger than 64 KiB"
+msgstr "przepis „{path}” ma ponad 64 KiB"
+
+#: clients/cli/src/main.rs
+msgid "nothing is suggested for job {job}: no recipe was written"
+msgstr "dla zlecenia {job} nie ma podpowiedzi: nie zapisano przepisu"
+
+#: clients/cli/src/main.rs
+msgid "job {job} was built with a recipe: name that file too, with --recipe FILE"
+msgstr "zlecenie {job} było budowane z przepisem: podaj też ten plik, opcją --recipe PLIK"
+
+#: clients/cli/src/main.rs
+msgid "job {job} was not built with the recipe that --recipe names (its SHA-384 is another)"
+msgstr "zlecenie {job} nie było budowane z przepisem podanym w --recipe (ma on inny skrót SHA-384)"
+
+#: clients/cli/src/main.rs
+msgid "the server's suggestions for job {job} cannot be written as a recipe"
+msgstr "podpowiedzi serwera dla zlecenia {job} nie dają się zapisać jako przepis"
+
+#: clients/cli/src/main.rs
+msgid "cannot write the recipe '{path}': {e}"
+msgstr "nie można zapisać przepisu „{path}”: {e}"
+
+#: clients/cli/src/main.rs
 msgid "directory '{dir}' does not exist or is not a directory"
 msgstr "„{dir}” nie istnieje albo nie jest katalogiem"
 
@@ -487,6 +515,14 @@ msgstr "Zlecenie mogło już trafić do kolejki: zanim wyślesz je drugi raz, sp
 #: clients/cli/src/main.rs
 msgid "the server answered with a bad job id: {message}"
 msgstr "serwer podał zły numer zlecenia: {message}"
+
+#: clients/cli/src/main.rs
+msgid "the server did not take the recipe: job {job} is built without it"
+msgstr "serwer nie przyjął przepisu: zlecenie {job} buduje się bez niego"
+
+#: clients/cli/src/main.rs
+msgid "The server is older than this program. Stop the build: koval job cancel {job}. The same can be said with options (--make-arg, --cmake-arg ...)."
+msgstr "Serwer jest starszy niż ten program. Zatrzymaj budowanie: koval job cancel {job}. To samo można podać opcjami (--make-arg, --cmake-arg ...)."
 
 #: clients/cli/src/main.rs
 msgid "Build queued: job {job}"
@@ -607,6 +643,14 @@ msgstr "Wysyłam pliki .profraw: {count}..."
 #: clients/cli/src/main.rs
 msgid "The server has no plan endpoint; it is older than this CLI."
 msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
+
+#: clients/cli/src/main.rs
+msgid "the server did not take the recipe: its plan is made without it"
+msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
+
+#: clients/cli/src/main.rs
+msgid "The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...)."
+msgstr "Serwer jest starszy niż ten program. To samo można podać opcjami (--make-arg, --cmake-arg ...)."
 
 #: clients/cli/src/meta.rs
 msgid "unknown output type '{t}'"
@@ -773,6 +817,18 @@ msgid "Uncertain:"
 msgstr "Niepewne:"
 
 #: clients/cli/src/render.rs
+msgid "options"
+msgstr "opcje"
+
+#: clients/cli/src/render.rs
+msgid "recipe"
+msgstr "przepis"
+
+#: clients/cli/src/render.rs
+msgid "default"
+msgstr "domyślne"
+
+#: clients/cli/src/render.rs
 msgid "hit"
 msgstr "jest"
 
@@ -851,6 +907,22 @@ msgstr "Obraz:"
 #: clients/cli/src/render.rs
 msgid "Sandbox:"
 msgstr "Piaskownica:"
+
+#: clients/cli/src/render.rs
+msgid "Recipe:"
+msgstr "Przepis:"
+
+#: clients/cli/src/render.rs
+msgid "Settings:"
+msgstr "Ustawienia:"
+
+#: clients/cli/src/render.rs
+msgid "[{table}] {key} = {value} from: {files}"
+msgstr "[{table}] {key} = {value} skąd: {files}"
+
+#: clients/cli/src/render.rs
+msgid "[{table}] from: {files}"
+msgstr "[{table}] skąd: {files}"
 
 #: clients/cli/src/render.rs
 msgid "Epoch:"
@@ -1027,6 +1099,14 @@ msgstr "Zlecenie {job}: trwa zatrzymywanie, skończy jako {title}.\n"
 #: clients/cli/src/render.rs
 msgid "Job {job}: {title}.\n"
 msgstr "Zlecenie {job}: {title}.\n"
+
+#: clients/cli/src/render.rs
+msgid ""
+"Recipe written to {path}. Look at it, then build with it (add --profile FILE if you gave one):\n"
+"  {command}\n"
+msgstr ""
+"Przepis zapisany: {path}. Przejrzyj go, a potem zbuduj z nim (dodaj --profile PLIK, jeśli był podany):\n"
+"  {command}\n"
 
 #: clients/cli/src/render.rs
 msgid ""
@@ -1291,6 +1371,10 @@ msgid "  Error:     {title}\n"
 msgstr "  Błąd:      {title}\n"
 
 #: clients/cli/src/render.rs
+msgid "  Recipe:    sha384 {x}\n"
+msgstr "  Przepis:   sha384 {x}\n"
+
+#: clients/cli/src/render.rs
 msgid "  SHA-256:   {x}\n"
 msgstr "  SHA-256:   {x}\n"
 
@@ -1325,6 +1409,14 @@ msgstr "Kontrola:"
 #: clients/cli/src/render.rs
 msgid "{count} returned file(s) not read"
 msgstr "zwróconych plików nieprzeczytanych: {count}"
+
+#: clients/cli/src/render.rs
+msgid "Assembly:"
+msgstr "Asembler:"
+
+#: clients/cli/src/render.rs
+msgid "the build reports {replaced} instruction(s) replaced, {left} left as they were (places: --json)"
+msgstr "według budowania zastąpiono instrukcji: {replaced}, zostawiono bez zmian: {left} (miejsca: --json)"
 
 #: clients/cli/src/render.rs
 msgid "Exception:"
@@ -1451,6 +1543,10 @@ msgid "Retry after:"
 msgstr "Spróbuj za:"
 
 #: clients/cli/src/suggest.rs
+msgid "Suggested by KOVAL for {project} ({git_ref}). Not proven until a build with it passes."
+msgstr "Podpowiedź KOVALa dla {project} ({git_ref}). Niesprawdzona, dopóki budowanie z nią się nie uda."
+
+#: clients/cli/src/suggest.rs
 msgid "{file} needs {library}, which is not in the result: it runs only where that library is installed"
 msgstr "{file} potrzebuje {library}, a tej biblioteki nie ma w wyniku: zadziała tylko tam, gdzie jest zainstalowana"
 
@@ -1491,12 +1587,20 @@ msgid "puts the library into the program, which did not come with it"
 msgstr "wbudowuje w program bibliotekę, której zabrakło w wyniku"
 
 #: clients/cli/src/suggest.rs
+msgid "The command (RECIPE is the recipe you built with; add --profile FILE if you gave one):"
+msgstr "Polecenie (RECIPE to przepis, z którym budowano; dodaj --profile PLIK, jeśli był podany):"
+
+#: clients/cli/src/suggest.rs
 msgid "The command (add --profile FILE if you gave one):"
 msgstr "Polecenie (dodaj --profile PLIK, jeśli był podany):"
 
 #: clients/cli/src/suggest.rs
 msgid "Or in the project's koval.toml:"
 msgstr "Albo w pliku koval.toml projektu:"
+
+#: clients/cli/src/suggest.rs
+msgid "Or in a recipe of your own, for `koval build --recipe FILE`. To write it:"
+msgstr "Albo we własnym przepisie, dla `koval build --recipe PLIK`. Żeby go zapisać:"
 
 #: clients/cli/src/suggest.rs
 msgid "The project is large and was not searched in full."
@@ -2173,6 +2277,14 @@ msgid "Inspect the detailed status of a specific job"
 msgstr "Pokaż dokładny stan zlecenia"
 
 #: koval --help
+msgid "Write the options KOVAL suggests for the job as a recipe into this new file, for `koval build --recipe`. An existing file is never replaced"
+msgstr "Zapisz opcje, które KOVAL podpowiada dla tego zlecenia, jako przepis w tym nowym pliku, dla `koval build --recipe`. Istniejący plik nigdy nie jest zastępowany"
+
+#: koval --help
+msgid "The recipe the job was built with, if it had one: its other tables are kept"
+msgstr "Przepis, z którym budowano to zlecenie, jeśli jakiś był: jego pozostałe tabele zostają"
+
+#: koval --help
 msgid "Look among the jobs of every user, not only your own (administrators)"
 msgstr "Szukaj wśród zleceń wszystkich użytkowników, nie tylko własnych (administratorzy)"
 
@@ -2323,6 +2435,10 @@ msgstr "Zmienna albo cel make, np. TARGET=SANDYBRIDGE (można powtarzać)"
 #: koval --help
 msgid "The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)"
 msgstr "Katalog projektu C/C++ w repozytorium (domyślnie: jak w koval.toml, a bez tego katalog główny)"
+
+#: koval --help
+msgid "A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. Arguments given as options are added to its own; --source-dir, --submodules and --swarog go before it"
+msgstr "Przepis, czyli własny koval.toml: dla projektu, który go nie ma, albo zamiast wybranych tabel z pliku projektu. Argumenty podane opcjami są dodawane do jego własnych; --source-dir, --submodules i --swarog mają przed nim pierwszeństwo"
 
 #: koval --help
 msgid "Fetch git submodules, or not (default: what koval.toml says)"

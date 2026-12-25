@@ -193,6 +193,9 @@ struct RequestArgs {
     /// The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)
     #[arg(long, value_name = "DIR")]
     source_dir: Option<String>,
+    /// A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. Arguments given as options are added to its own; --source-dir, --submodules and --swarog go before it
+    #[arg(long, value_name = "FILE")]
+    recipe: Option<String>,
     /// Fetch git submodules, or not (default: what koval.toml says)
     #[arg(long)]
     submodules: Option<bool>,
@@ -228,6 +231,8 @@ impl RequestArgs {
                 submodules: self.submodules,
                 binaries: self.binaries,
                 swarog: swarog_request(self.swarog, self.swarog_allow),
+                // The text of the file: see `read_recipe`.
+                recipe: None,
             },
         }
     }
@@ -282,6 +287,12 @@ enum JobSubcommands {
     /// Inspect the detailed status of a specific job
     Status {
         job_id: String,
+        /// Write the options KOVAL suggests for the job as a recipe into this new file, for `koval build --recipe`. An existing file is never replaced
+        #[arg(long, value_name = "FILE")]
+        write_recipe: Option<String>,
+        /// The recipe the job was built with, if it had one: its other tables are kept
+        #[arg(long, value_name = "FILE", requires = "write_recipe")]
+        recipe: Option<String>,
         /// Look among the jobs of every user, not only your own (administrators)
         #[arg(long)]
         all: bool,
@@ -516,6 +527,54 @@ fn read_profile(path: &str) -> Result<schema::HardwareProfile, KovalError> {
         .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("'{path}' is not a hardware profile: {e}", path, e)))
 }
 
+const MAX_RECIPE_BYTES: u64 = 64 * 1024;
+
+/// The text of a recipe, as it is: the server checks it, and its digest is
+/// that of the file.
+fn read_recipe(path: &str) -> Result<String, KovalError> {
+    use std::io::Read;
+    let io = |e: std::io::Error| KovalError::new(ErrorCode::LocalIo, text!("cannot read the recipe '{path}': {e}", path, e = lang::io(&e)));
+    let mut text = String::new();
+    std::fs::File::open(path).map_err(io)?.take(MAX_RECIPE_BYTES + 1).read_to_string(&mut text).map_err(io)?;
+    if text.len() as u64 > MAX_RECIPE_BYTES {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the recipe '{path}' is larger than 64 KiB", path)));
+    }
+    Ok(text)
+}
+
+/// `koval job status --write-recipe`.
+fn write_recipe(job: &str, status: &koval_client::JobStatusView, earlier: Option<&str>, path: &str) -> Result<Output, KovalError> {
+    let usage = |m: Text| KovalError::new(ErrorCode::UsageGeneric, m);
+    let suggested = status.build_metadata.as_ref().map(|m| &m["suggestions"]).filter(|s| s.is_object());
+    let Some(suggested) = suggested else {
+        return Err(usage(text!("nothing is suggested for job {job}: no recipe was written", job)));
+    };
+    match (&status.recipe, earlier) {
+        (Some(_), None) => return Err(usage(text!("job {job} was built with a recipe: name that file too, with --recipe FILE", job))),
+        (used, Some(_)) if used.is_none() || !recipe_taken(earlier, used.as_ref()) => {
+            return Err(usage(text!("job {job} was not built with the recipe that --recipe names (its SHA-384 is another)", job)));
+        }
+        _ => {}
+    }
+    let (text, command) = suggest::recipe(suggested, earlier, path)
+        .ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server's suggestions for job {job} cannot be written as a recipe", job)))?;
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot write the recipe '{path}': {e}", path, e = lang::io(&e))))?;
+    Ok(Output::RecipeWritten { job: job.to_string(), path: path.to_string(), command })
+}
+
+/// Whether the server took the recipe that was sent. An older one ignores it
+/// and would build something else.
+fn recipe_taken(sent: Option<&str>, taken: Option<&schema::RecipeUsed>) -> bool {
+    use sha2::Digest;
+    sent.is_none_or(|text| taken.is_some_and(|t| t.sha384 == format!("{:x}", sha2::Sha384::digest(text))))
+}
+
 fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
     let io = |m: Text| KovalError::new(ErrorCode::LocalIo, m);
     let path = std::path::Path::new(dir);
@@ -555,7 +614,7 @@ fn with_suggestions(named: Named, error_msg: Option<&str>, metadata: Option<&ser
     let none = serde_json::Value::Null;
     let suggested = metadata.map_or(&none, |m| &m["suggestions"]);
     let mut failed = job_failed(named, error_msg.map(|e| suggest::without_server_text(e, suggested)));
-    if let Some(lines) = suggest::block(suggested) {
+    if let Some(lines) = suggest::block(suggested, &named.typed()) {
         let lines: String = lines.into_iter().map(|(indent, line)| format!("\n{:indent$}{line}", "")).collect();
         failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job = named.typed(), lines));
         failed.details = Some(serde_json::json!({ "suggestions": suggested }));
@@ -893,6 +952,7 @@ fn project_name(url: &str) -> String {
 /// follow the job to its end.
 fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestArgs, after: After) -> Result<Output, KovalError> {
     let saved = args.profile.as_deref().map(read_profile).transpose()?;
+    let recipe = args.recipe.as_deref().map(read_recipe).transpose()?;
     let api = client(config, tokens)?;
     // A directory that cannot be made must not cost a build.
     if let Some(dir) = &after.output {
@@ -902,16 +962,21 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         Some(p) => p,
         None => probecmd::this_machine(r.mode)?,
     };
-    let req = args.into_request(hardware);
-    let job = api
+    let mut req = args.into_request(hardware);
+    req.options.recipe = recipe;
+    let queued = api
         .submit_job(&req)
         .map_err(|e| match e.code {
             ErrorCode::RateLimited => e,
             _ if e.exit().retryable() => e.with_hint(text!("The build may have been queued: look at `koval job list` before you send it again.")),
             _ => e,
-        })?
-        .id;
+        })?;
+    let job = queued.id;
     check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
+    if !recipe_taken(req.options.recipe.as_deref(), queued.recipe.as_ref()) {
+        return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: job {job} is built without it", job))
+            .with_hint(text!("The server is older than this program. Stop the build: koval job cancel {job}. The same can be said with options (--make-arg, --cmake-arg ...).", job)));
+    }
     // What the signed statement of the result has to name.
     let asked = Expected {
         job: None,
@@ -919,7 +984,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         git_ref: Some(req.git_ref.clone()),
         commit: Some(req.git_ref.clone()).filter(|r| is_full_commit(r)),
     };
-    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref };
+    let submitted = Output::BuildSubmitted { job: job.clone(), project: req.project, git_ref: req.git_ref, recipe: queued.recipe };
     if !after.wait && after.output.is_none() {
         return Ok(submitted);
     }
@@ -1184,9 +1249,14 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             let api = connect()?;
             match j.command {
                 JobSubcommands::List { .. } => Output::Jobs(api.list_jobs()?),
+                JobSubcommands::Status { job_id, write_recipe: Some(path), recipe, .. } => {
+                    let earlier = recipe.as_deref().map(read_recipe).transpose()?;
+                    let status = api.job_status(&job_id)?;
+                    write_recipe(&job_id, &status, earlier.as_deref(), &path)?
+                }
                 JobSubcommands::Status { job_id, .. } => {
                     let status = api.job_status(&job_id)?;
-                    Output::JobStatus { job: job_id, status }
+                    Output::JobStatus { named: Named { id: &job_id, all }.typed(), job: job_id, status }
                 }
                 JobSubcommands::Wait { job_id, timeout, interval, .. } => {
                     let named = Named { id: &job_id, all };
@@ -1281,7 +1351,9 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 Some(path) => read_profile(path)?,
                 None => Default::default(),
             };
-            let req = args.into_request(hardware);
+            let recipe = args.recipe.as_deref().map(read_recipe).transpose()?;
+            let mut req = args.into_request(hardware);
+            req.options.recipe = recipe;
             let api = client(&config, &tokens)?;
             let mut plan = api.plan(&req).map_err(ref_hint).map_err(|e| {
                 if e.http_status == Some(404) {
@@ -1290,6 +1362,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     e
                 }
             })?;
+            if !recipe_taken(req.options.recipe.as_deref(), plan.recipe.as_ref()) {
+                return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: its plan is made without it"))
+                    .with_hint(text!("The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...).")));
+            }
             if profile.is_none() {
                 plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
             }
