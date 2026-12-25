@@ -123,7 +123,10 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
         }
         Err(e) => {
             if !matches!(e, Refused::Failed(_) | Refused::Waiting) {
-                state.auth.signin.log.password_wrong(known.name.as_deref(), from);
+                // Past the limit nothing is tried, and nothing more is written.
+                if !matches!(e, Refused::TooManyWrong) {
+                    state.auth.signin.log.password_wrong(known.name.as_deref(), from);
+                }
                 throttle.wrong(from, now);
             }
             refusal(e)
@@ -145,6 +148,9 @@ pub async fn invite_handler(State(state): State<AppState>, Extension(caller): Ex
     };
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(r) = crate::routes::still_active(&conn, caller.id) {
+        return r;
+    }
+    if let Err(r) = crate::routes::still_written(&state) {
         return r;
     }
     match access::invite(&conn, caller.id, &asked.label, crate::clock::unix_now()) {

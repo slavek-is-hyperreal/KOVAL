@@ -96,7 +96,7 @@ pub fn samples() -> Vec<Event> {
         RequestMade { grant: 3 },
         RequestClosed { grant: 3 },
         BreakGlass {},
-        RolesLoaded { sha384: Some(dg("roles")) },
+        RolesLoaded { sha384: Some(dg("roles")), gives: true },
         RolesRefused {},
         KeyMade { key: id("key-2") },
         KeyRevoked { key: id("key-2") },

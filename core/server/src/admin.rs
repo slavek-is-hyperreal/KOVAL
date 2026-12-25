@@ -96,7 +96,7 @@ pub fn check_config() -> i32 {
 
 /// Opens the server's own database, never a new one: a token in a database
 /// that no server reads would look like help and be none.
-fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
+pub(crate) fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
     let no = |why: String| format!("KOVAL_DB={path}: {why}. Name the database of the running server (KOVAL_DB in its settings).\nKOVAL_DB={path}: to nie jest baza działającego serwera. Podaj tę z jego ustawień (KOVAL_DB).");
     let is_ours = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('tokens', 'jobs')", [], |r| r.get::<_, i64>(0)))
@@ -104,31 +104,52 @@ fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error:
     if is_ours != 2 {
         return Err(no("not a database of KOVAL".into()).into());
     }
-    Ok(db::init_db(path)?)
+    let conn = db::init_db(path)?;
+    // So that what is done here has its line, also before the first start of
+    // this version.
+    crate::logbook::prepare(&conn)?;
+    Ok(conn)
 }
 
-/// `server admin log check [FOLDER]`: are the chains of the event log whole?
-/// Reads the folder of the settings or a copy, writes nothing, takes no lock
-/// and needs no database. 0 whole, 1 broken or nothing to check, 2 usage.
+/// `server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...`: are the
+/// chains of the event log whole? Reads the folder of the settings or a copy,
+/// writes nothing, takes no lock and needs no database. A head noted elsewhere
+/// is what shows a cut or rewritten end. 0 whole, 1 broken or nothing to
+/// check, 2 usage.
 pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write) -> i32 {
     use koval_lang::text;
     let lang = koval_lang::current();
-    let folder = match args {
-        [word] if word == "check" => match crate::logbook::Settings::from_lookup(get) {
+    let usage = || {
+        eprintln!("usage: server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
+        2
+    };
+    let mut args = args.iter();
+    if args.next().map(String::as_str) != Some("check") {
+        return usage();
+    }
+    let (mut folder, mut known) = (None, Vec::new());
+    while let Some(a) = args.next() {
+        if a == "--head" {
+            let Some(head) = args.next().and_then(|v| parse_head(v)) else { return usage() };
+            known.push(head);
+        } else if folder.replace(PathBuf::from(a)).is_some() {
+            return usage();
+        }
+    }
+    let folder = match folder {
+        Some(f) => f,
+        None => match crate::logbook::Settings::from_lookup(get) {
             Ok(s) => s.dir,
             Err(e) => {
                 eprintln!("{e}");
                 return 1;
             }
         },
-        [word, folder] if word == "check" => PathBuf::from(folder),
-        _ => {
-            eprintln!("usage: server admin log check [FOLDER]");
-            return 2;
-        }
     };
-    let at = folder.display().to_string();
-    let report = match koval_log::check::check(&folder, &[]) {
+    // A name in a folder somebody else wrote may hold anything.
+    let shown = |p: &Path| p.display().to_string().escape_debug().to_string();
+    let at = shown(&folder);
+    let report = match koval_log::check::check(&folder, &known) {
         Ok(r) => r,
         Err(e) => {
             let why = koval_lang::io(&e);
@@ -143,9 +164,19 @@ pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &
         let (name, count, anchored) = (class.name(), chain.lines, chain.anchored);
         let last = chain.head.as_ref().map_or(0, |h| h.seq);
         said.push(text!("{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}", name = name, count = count, last = last, anchored = anchored).show(lang));
+        if let Some(head) = &chain.head {
+            said.push(format!("  --head {name}:{}:{}", head.seq, head.digest));
+        }
+        if let Some(by) = chain.start_recorded_by {
+            said.push(text!("{name}: older lines were deleted, says line {by} of lasting", name = name, by = by).show(lang));
+        }
+    }
+    for path in &report.unfinished {
+        let file = shown(path);
+        said.push(text!("{file} ends in half a line (normal while the server writes)", file = file).show(lang));
     }
     for b in &report.broken {
-        let file = b.file.as_ref().map_or_else(String::new, |f| f.display().to_string());
+        let file = b.file.as_ref().map_or_else(String::new, |f| shown(f));
         let (class, problem, seq, line) = (b.class.map_or("?", |c| c.name()), format!("{:?}", b.problem), b.seq, b.line);
         said.push(text!("BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}", class = class, problem = problem, seq = seq, file = file, line = line).show(lang));
     }
@@ -163,6 +194,14 @@ pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &
         }
     }
     code
+}
+
+/// `lasting:12:sha384:…`
+fn parse_head(s: &str) -> Option<(koval_log::Class, koval_log::record::Head)> {
+    let (class, rest) = s.split_once(':')?;
+    let (seq, digest) = rest.split_once(':')?;
+    koval_log::event::Digest::parse(digest)?;
+    Some((koval_log::Class::of_name(class)?, koval_log::record::Head { seq: seq.parse().ok()?, digest: digest.to_string() }))
 }
 
 /// Entry point for `server admin <args>`; returns the process exit code.
@@ -222,7 +261,7 @@ pub fn run(args: &[String]) -> i32 {
         _ => {
             eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
             eprintln!("       server admin roles check FILE");
-            eprintln!("       server admin log check [FOLDER]");
+            eprintln!("       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
             eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
             2
         }

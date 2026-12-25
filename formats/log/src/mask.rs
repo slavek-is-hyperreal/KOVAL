@@ -25,6 +25,8 @@ const SLACK: usize = 8 * 1024;
 #[derive(Default, Clone)]
 pub struct Masker {
     needles: Vec<Vec<u8>>,
+    /// Hex forms: found in any mix of cases.
+    hexes: Vec<Vec<u8>>,
     /// For the pass over a whole finished line: forms without normalisation.
     exact: Vec<String>,
 }
@@ -60,7 +62,10 @@ fn view(s: &str, skip_space: bool, decode: bool) -> View {
         }
         let c = s[i..].chars().next().expect("on a boundary");
         let n = c.len_utf8();
-        if !(forbidden(c) || skip_space && c.is_whitespace()) {
+        if c == '\t' && !skip_space {
+            v.text.push(b' ');
+            v.from.push((i, i + 1));
+        } else if !(forbidden(c) || skip_space && c.is_whitespace()) {
             for k in 0..n {
                 v.text.push(b[i + k]);
                 v.from.push((i, i + n));
@@ -155,6 +160,9 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
         while let Some(i) = find_nocase(t, name, at) {
             at = i + 1;
             let mut p = i + name.len();
+            if !header {
+                p = run(t, p, |b| b == b' ');
+            }
             if header {
                 p = run(t, p, |b| b == b' ' || b == b'"');
                 if !matches!(t.get(p), Some(b':' | b'=')) {
@@ -195,14 +203,25 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
         while let Some(i) = find_nocase(t, name.as_bytes(), at) {
             at = i + 1;
             let mut p = i + name.len();
-            if t.get(p) == Some(&b'"') {
+            if matches!(t.get(p), Some(b'"' | b'\'')) {
                 p += 1;
             }
+            p = run(t, p, |b| b == b' ');
             if !matches!(t.get(p), Some(b'=' | b':')) {
                 continue;
             }
-            p = run(t, p + 1, |b| b == b' ' || b == b'"' || b == b'\'');
-            let end = run(t, p, |b| !b.is_ascii_whitespace() && !matches!(b, b'&' | b'"' | b'\'' | b',' | b';'));
+            p = run(t, p + 1, |b| b == b' ');
+            // A quoted value ends at its quote, a bare one at a space.
+            let quote = t.get(p).copied().filter(|b| matches!(b, b'"' | b'\''));
+            if quote.is_some() {
+                p += 1;
+            }
+            let near = &t[p..t.len().min(p + 256)];
+            let closed = quote.and_then(|q| near.iter().position(|&b| b == q));
+            let end = match closed {
+                Some(n) => p + n,
+                None => run(t, p, |b| !b.is_ascii_whitespace() && !matches!(b, b'&' | b'"' | b'\'' | b',' | b';')),
+            };
             at = end.max(at);
             if end - p >= 4 && !t[p..end].starts_with(b"[masked") {
                 out.push(p..end);
@@ -211,9 +230,30 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
     }
 }
 
-/// Invitation passwords: four groups of five of the same alphabet.
+/// A letter of the alphabet of codes, in either case.
+fn code_letter(b: u8) -> bool {
+    b.is_ascii_alphabetic() && !matches!(b.to_ascii_uppercase(), b'I' | b'O') || matches!(b, b'2'..=b'9')
+}
+
+/// `groups` of `size` such letters with `between` from `i`, not inside a longer
+/// word. Anything but capitals with dashes must hold a digit, or ordinary
+/// names would go.
+fn grouped(t: &[u8], i: usize, groups: usize, size: usize, between: Option<u8>) -> Option<usize> {
+    let step = size + usize::from(between.is_some());
+    let end = i + groups * step - usize::from(between.is_some());
+    let s = t.get(i..end)?;
+    let fits = s.iter().enumerate().all(|(n, &b)| match between {
+        Some(mark) if n % step == size => b == mark,
+        _ => code_letter(b),
+    });
+    let alone = (i == 0 || !b64url(t[i - 1])) && t.get(end).is_none_or(|&b| !b64url(b));
+    let plain = between == Some(b'-') && !s.iter().any(u8::is_ascii_lowercase);
+    (fits && alone && (plain || s.iter().any(u8::is_ascii_digit))).then_some(end)
+}
+
+/// Invitation passwords in capitals with dashes: wherever they stand.
 fn passwords(t: &[u8], out: &mut Vec<Range<usize>>) {
-    let letter = |b: u8| b.is_ascii_uppercase() && !matches!(b, b'I' | b'O') || matches!(b, b'2'..=b'9');
+    let letter = |b: u8| code_letter(b) && !b.is_ascii_lowercase();
     for i in 0..t.len().saturating_sub(22) {
         if t[i..i + 23].iter().enumerate().all(|(n, &b)| if n % 6 == 5 { b == b'-' } else { letter(b) }) {
             out.push(i..i + 23);
@@ -221,16 +261,14 @@ fn passwords(t: &[u8], out: &mut Vec<Range<usize>>) {
     }
 }
 
-/// Pairing codes: `XXXX-XXXX` of the alphabet without look-alikes.
+/// Pairing codes and invitation passwords as a person may type them. A code of
+/// eight without any mark between is left: too many names look like it.
 fn codes(t: &[u8], out: &mut Vec<Range<usize>>) {
-    let letter = |b: u8| b.is_ascii_uppercase() && !matches!(b, b'I' | b'O') || matches!(b, b'2'..=b'9');
-    for i in 0..t.len().saturating_sub(8) {
-        if t[i + 4] == b'-'
-            && t[i..i + 4].iter().chain(&t[i + 5..i + 9]).all(|&b| letter(b))
-            && (i == 0 || !b64url(t[i - 1]))
-            && t.get(i + 9).is_none_or(|&b| !b64url(b))
-        {
-            out.push(i..i + 9);
+    for i in 0..t.len() {
+        for (groups, size, between) in [(4, 5, Some(b'-')), (4, 5, Some(b' ')), (1, 20, None), (2, 4, Some(b'-')), (2, 4, Some(b' '))] {
+            if let Some(end) = grouped(t, i, groups, size, between) {
+                out.push(i..end);
+            }
         }
     }
 }
@@ -323,8 +361,9 @@ impl Masker {
             return;
         }
         let mut forms = base64_forms(secret.as_bytes());
-        forms.push(crate::hex(secret.as_bytes()).into_bytes());
-        forms.push(crate::hex(secret.as_bytes()).to_ascii_uppercase().into_bytes());
+        self.hexes.push(crate::hex(secret.as_bytes()).into_bytes());
+        self.exact.push(crate::hex(secret.as_bytes()));
+        self.exact.push(crate::hex(secret.as_bytes()).to_ascii_uppercase());
         for f in &forms {
             self.exact.push(String::from_utf8_lossy(f).into_owned());
         }
@@ -339,6 +378,13 @@ impl Masker {
             let v = view(s, skip_space, decode);
             let mut found: Vec<Range<usize>> = Vec::new();
             if skip_space {
+                for n in &self.hexes {
+                    let mut at = 0;
+                    while let Some(i) = find_nocase(&v.text, n, at) {
+                        found.push(i..i + n.len());
+                        at = i + n.len();
+                    }
+                }
                 for n in &self.needles {
                     let mut at = 0;
                     while let Some(i) = find(&v.text, n, at) {

@@ -947,16 +947,39 @@ fn old_wishes_go_and_approved_ones_stay() {
     clean(w);
 }
 
-/// Root's commands (task 6b) will write such lines without a wish.
+/// Root's commands (task 6b) will write such lines without a wish: the mark
+/// alone decides, not how the account looks.
 #[test]
-fn a_begun_line_without_a_wish_is_looked_up_by_its_object() {
+fn a_begun_line_without_a_wish_ends_by_its_mark() {
     let w = World::new();
-    let (blocked, active) = (w.blocked("bob"), w.person("eva"));
-    for (i, id) in [blocked, active].into_iter().enumerate() {
-        let begun = w.log.begun_with(&by(1), LogAct::RightsGrant, Factor::Root, Some(id as u64), None, Digest::of(&[i as u8]));
+    let active = w.person("eva");
+    for mark in [true, false] {
+        let begun = w.log.begun_with(&by(1), LogAct::RightsGrant, Factor::Root, Some(active as u64), None, Digest::of(&[u8::from(mark)]));
         assert!(begun.is_some());
+        if mark {
+            crate::logbook::committed(&locked(&w.conn), &begun).unwrap();
+        }
     }
     let w = w.restart();
     assert_eq!((w.lines("act.done").len(), w.lines("act.not_done").len()), (1, 1));
     clean(w);
+}
+
+/// Killed after `begun`, then a start at which the log cannot be opened, then
+/// a good one: still `failed` or `approved`, with its ending.
+#[test]
+fn a_start_without_a_log_in_between_loses_no_ending() {
+    for (cut, end) in [(Cut::AfterBegun, Status::Failed), (Cut::AfterCommit, Status::Approved)] {
+        let w = World::new();
+        let admin = w.admin("anna");
+        let n = w.wish(admin, "policy.write", "new");
+        let shown = w.text(admin, &n);
+        *locked(&w.engine.cut) = Some(cut);
+        no!(w.yes(admin, &n, &shown), No::Failed(_));
+        let w = w.restart_with(true).restart();
+        assert_eq!(w.stored(&n), end, "{cut:?}");
+        let lines = (w.lines("act.done").len(), w.lines("act.not_done").len());
+        assert_eq!(lines, if end == Status::Approved { (1, 0) } else { (0, 1) }, "{cut:?}");
+        clean(w);
+    }
 }

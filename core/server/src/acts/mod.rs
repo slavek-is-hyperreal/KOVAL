@@ -13,6 +13,7 @@ pub mod accounts;
 pub mod act;
 pub mod factor;
 
+use crate::event_log::Begun;
 use crate::logbook::Logbook;
 use act::{Approval, Asked, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
 use factor::{Confirm, Factors, NoFactors, NoProof, Proof, Purpose, Standing, Used};
@@ -96,14 +97,15 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     )
 }
 
-/// How an act ended whose `begun` line has no ending, by its snapshot. What
-/// was begun and not committed is `failed` and never tried again. `None`: no
-/// wish has this snapshot, so the act did not come this way.
-pub fn ended(conn: &Connection, digest: &str) -> Result<Option<bool>, rusqlite::Error> {
-    let status: Option<String> = conn.query_row("SELECT status FROM acts WHERE digest = ?1", [digest], |r| r.get(0)).optional()?;
-    let Some(status) = status.map(|s| Status::of(&s)) else { return Ok(None) };
-    conn.execute("UPDATE acts SET status = 'failed', ended_at = ?2 WHERE digest = ?1 AND status = 'waiting'", params![digest, crate::clock::unix_now()])?;
-    Ok(Some(status == Status::Approved))
+/// An act of this snapshot was begun and its change was not made: the wish is
+/// `failed` and never tried again. `expired`: a start without a log ended it
+/// before anybody knew. No wish has the snapshot when root's command began it.
+pub fn not_done(conn: &Connection, digest: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE acts SET status = 'failed', ended_at = ?2, values_json = '{}' WHERE digest = ?1 AND status IN ('waiting', 'expired')",
+        params![digest, crate::clock::unix_now()],
+    )
+    .map(drop)
 }
 
 /// `KOVAL_PANEL_URL`: where people reach the panel. Without it answers have no
@@ -752,8 +754,17 @@ impl Engine {
         if !who.standing.place {
             return Err(No::Place);
         }
-        let more = self.approve_locked(&locked(conn), who, number, sent, log, may)?;
-        if more {
+        let mut ending = None;
+        let done = self.approve_locked(&locked(conn), who, number, sent, log, may, &mut ending);
+        // Forcing this line to disk holds up nobody who needs the database.
+        if let Some((begun, done)) = ending {
+            if !log.finish(who.id, Some(begun), done) {
+                eprintln!("wish {number}: the event log has no ending for this act; the next start writes it\nżyczenie {number}: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start");
+            }
+        }
+        #[cfg(test)]
+        self.cut_at(Cut::AfterDone)?;
+        if done? {
             // It is done; what is left is repeated at the next start.
             if let Err(e) = self.finish_work(conn) {
                 eprintln!("acts: {e}");
@@ -762,7 +773,18 @@ impl Engine {
         Ok(())
     }
 
-    fn approve_locked(&self, conn: &Connection, who: &Who, number: &str, sent: &Sent, log: &Logbook, may: &dyn Fn(&dyn DangerousAct) -> bool) -> Result<bool, No> {
+    /// `ending`: the line that was begun, and whether the act was done.
+    #[allow(clippy::too_many_arguments)]
+    fn approve_locked(
+        &self,
+        conn: &Connection,
+        who: &Who,
+        number: &str,
+        sent: &Sent,
+        log: &Logbook,
+        may: &dyn Fn(&dyn DangerousAct) -> bool,
+        ending: &mut Option<(Begun, bool)>,
+    ) -> Result<bool, No> {
         let now = self.wall();
         let tx = begin(conn)?;
         let wish = match self.waiting(&tx, who, number)? {
@@ -817,9 +839,10 @@ impl Engine {
             return Err(No::Word);
         }
         // Forced to disk before anything is changed; no line, no change. The
-        // wish goes on waiting.
+        // wish goes on waiting. Under the lock of the database, unlike the
+        // ending: between the look and the change nothing may come in between.
         let begun = match log.act_begun(&entry(who.id, &snapshot, log), act.action(), used.factor, &snapshot, &digest) {
-            Some(b) => b,
+            Some(b) => Some(b),
             None => {
                 tx.commit()?;
                 return Err(No::Log);
@@ -839,6 +862,7 @@ impl Engine {
                 }
                 tx.execute("UPDATE acts SET factor = ?2 WHERE id = ?1", params![wish.id, used.factor.word()])?;
                 end(&tx, wish.id, Status::Approved, now)?;
+                crate::logbook::committed(&tx, &begun)?;
                 tx.execute_batch("RELEASE act")
             };
             kept().map_err(|e| e.to_string()).map(|()| after)
@@ -848,29 +872,24 @@ impl Engine {
             Err(why) => {
                 // A full disk may have ended the transaction already.
                 let taken_back = take_back(tx, wish.id, now);
-                return Err(self.undone(conn, who, &wish, begun, log, &why, taken_back.is_ok()));
+                return Err(self.undone(conn, &wish, begun, &why, taken_back.is_ok(), ending));
             }
         };
         if let Err(e) = tx.commit() {
-            return Err(self.undone(conn, who, &wish, begun, log, &e.to_string(), false));
+            return Err(self.undone(conn, &wish, begun, &e.to_string(), false, ending));
         }
         #[cfg(test)]
         self.cut_at(Cut::AfterCommit)?;
         if let Some(at_once) = after.at_once {
             run(at_once, conn, &wish.act);
         }
-        if !log.finish(who.id, Some(begun), true) {
-            eprintln!("{}: done, but the event log has no ending for it; the next start writes it\n{}: wykonane, ale dziennik zdarzeń nie ma zakończenia; zapisze je następny start", wish.act, wish.act);
-        }
-        #[cfg(test)]
-        self.cut_at(Cut::AfterDone)?;
+        *ending = begun.map(|b| (b, true));
         Ok(after.later.is_some())
     }
 
     /// The change was taken back: the wish is `failed`, also when the
     /// transaction that should have said so is gone.
-    #[allow(clippy::too_many_arguments)]
-    fn undone(&self, conn: &Connection, who: &Who, wish: &Wish, begun: crate::event_log::Begun, log: &Logbook, why: &str, marked: bool) -> No {
+    fn undone(&self, conn: &Connection, wish: &Wish, begun: Option<Begun>, why: &str, marked: bool, ending: &mut Option<(Begun, bool)>) -> No {
         eprintln!("{} (wish {}): not done: {why}\n{} (życzenie {}): nie wykonano: {why}", wish.act, wish.id, wish.act, wish.id);
         if !marked {
             if !conn.is_autocommit() {
@@ -879,14 +898,14 @@ impl Engine {
             // An error of COMMIT does not always mean that nothing was kept.
             let kept: Result<String, _> = conn.query_row("SELECT status FROM acts WHERE id = ?1", [wish.id], |r| r.get(0));
             if matches!(kept.as_deref(), Ok("approved")) {
-                log.finish(who.id, Some(begun), true);
+                *ending = begun.map(|b| (b, true));
                 return No::Failed(format!("{}: committed with an error: {why}", wish.act));
             }
             if end(conn, wish.id, Status::Failed, self.wall()).is_err() {
                 locked(&self.broken).insert(wish.id);
             }
         }
-        log.finish(who.id, Some(begun), false);
+        *ending = begun.map(|b| (b, false));
         No::Undone
     }
 
@@ -945,7 +964,7 @@ fn entry(person: i64, s: &Snapshot, log: &Logbook) -> Entry {
 impl Logbook {
     /// The line before a dangerous act, on disk when this returns. `None`: it
     /// could not be written, or there is no log, so the act must not happen.
-    fn act_begun(&self, entry: &Entry, act: &str, factor: Factor, s: &Snapshot, digest: &str) -> Option<crate::event_log::Begun> {
+    fn act_begun(&self, entry: &Entry, act: &str, factor: Factor, s: &Snapshot, digest: &str) -> Option<Begun> {
         self.begun_with(entry, LogAct::of_word(act)?, factor, s.named.target, s.named.count, Digest::parse(digest)?)
     }
 }
