@@ -184,10 +184,11 @@ IMAGES=$(dirname "$OLD"); echo "data: $DATA  kernel: $OLD  image: $ROOTFS"      
 KERNEL=/path/to/vmlinux-6.18.71-koval                                            # a name of its own, not the old one
 
 sudo systemctl stop koval.service
-sudo cp -a /usr/local/lib/koval/firecracker /usr/local/lib/koval/firecracker.before     # the way back
-sudo cp -a /usr/local/libexec/koval/koval-jail /usr/local/lib/koval/koval-jail.before
+BEFORE=/usr/local/lib/koval/before-$(date +%Y%m%d%H%M%S)                          # the way back
+sudo mkdir "$BEFORE" && sudo cp -a /usr/local/lib/koval/firecracker/{firecracker,jailer} /usr/local/libexec/koval/koval-jail "$BEFORE/"
 sudo KOVAL_DATA_DIR="$DATA" core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64
 sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL"
+sudo cmp "$KERNEL" "$IMAGES/$(basename "$KERNEL")"      # must say nothing: a file of that name is never replaced
 sudo core/sandbox/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$ROOTFS"                # go on only when it says no FAIL
 sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")"
 sudo systemctl start koval.service
@@ -195,9 +196,19 @@ sudo systemctl start koval.service
 
 Without `KOVAL_DATA_DIR` `setup-host.sh` would point the helper to `/srv/koval`. It installs the helper of the
 checkout too. Then build one project of each language. The kernel and the helper are part of the cache key, so the
-first build of each project is slower. The way back: copy the files of the two `.before` names to their places and
-set `KOVAL_FC_KERNEL` to the old file, which stays where it was. The kernels 6.18.68 and 6.18.71 start with
-Firecracker 1.18.0 and 1.19.0 in every combination.
+first build of each project is slower. The kernels 6.18.68 and 6.18.71 start with Firecracker 1.18.0 and 1.19.0 in
+every combination.
+
+The way back, also when the self-test fails (then `server.env` still names the old kernel and `env-set` changes
+nothing). The old kernel file stays where it was:
+
+```bash
+sudo systemctl stop koval.service
+sudo install -m 0755 "$BEFORE/firecracker" "$BEFORE/jailer" /usr/local/lib/koval/firecracker/
+sudo install -m 0755 "$BEFORE/koval-jail" /usr/local/libexec/koval/koval-jail
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$OLD"
+sudo systemctl start koval.service
+```
 
 ## Undo
 
