@@ -63,7 +63,7 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 | `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
 | `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
 | `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use and the newest 200 `jobs` it took part in |
-| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugins/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
+| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
 | `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
 | `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
 

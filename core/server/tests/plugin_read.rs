@@ -156,7 +156,7 @@ fn the_running_server_imports_a_package_and_throws_it_away() {
     let sample = sample();
     let digest = Manifest::digest(&sample.manifest);
     drop(start(&dir)); // makes the database and the folders
-    let plugins = dir.join("db/plugins");
+    let plugins = dir.join("db/plugin-store");
     // What a stopped import left goes at the start.
     std::fs::create_dir(plugins.join("store/.new-left")).unwrap();
     // Adding a publisher is an act that cannot be approved over HTTP yet.

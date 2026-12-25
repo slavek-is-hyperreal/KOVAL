@@ -31,8 +31,9 @@ use std::time::{Duration, Instant};
 
 /// First argument of the server binary that reads one package.
 pub const SUBCOMMAND: &str = "__plugin-read";
-/// The folder with `import/` and `store/`; by default `plugins` beside the
-/// database.
+/// The folder with `import/` and `store/`; by default `plugin-store` beside
+/// the database (not `plugins`: that is the folder of the sources, where a
+/// server for development has its database).
 pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 
 /// Limits of the child that reads a package.
@@ -138,12 +139,12 @@ impl Store {
         Ok(store)
     }
 
-    /// The folder of [`SETTING`], or `plugins` beside the database.
+    /// The folder of [`SETTING`], or `plugin-store` beside the database.
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Store, Refused> {
         let set = |name: &str| get(name).filter(|v| !v.trim().is_empty());
         let folder = set(SETTING).map(PathBuf::from).unwrap_or_else(|| {
             let db = set("KOVAL_DB").unwrap_or_else(|| "koval.db".to_string());
-            Path::new(&db).parent().unwrap_or(Path::new("")).join("plugins")
+            Path::new(&db).parent().unwrap_or(Path::new("")).join("plugin-store")
         });
         Store::open(&std::path::absolute(folder)?)
     }
@@ -287,7 +288,7 @@ impl Store {
             )?;
             tx.commit()?;
             step("recorded");
-            return Ok(imported(State::Disabled));
+            return Ok(imported(known.map_or(State::Disabled, |r| r.state)));
         }
         if let Some(row) = known.as_ref().filter(|r| r.state != State::Removed) {
             return Err(Refused::Known(row.state));
