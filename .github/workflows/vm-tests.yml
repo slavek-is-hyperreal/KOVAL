@@ -1,6 +1,6 @@
 # Everything that needs a virtual machine or a real processor, on GitHub, before `main` moves: the guest kernel and
-# a first boot of it in Firecracker.
-# See docs/ci.md.
+# both images built from this tree, the server's VM tests and the jailer.
+# See docs/ci.md. A skipped VM test is a failure.
 name: vm-tests
 on:
   push:
@@ -22,14 +22,17 @@ jobs:
     timeout-minutes: 5
     outputs:
       kernel: ${{ steps.k.outputs.kernel }}
+      c: ${{ steps.k.outputs.c }}
+      rust: ${{ steps.k.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: python3 -I scripts/ci-vm-tests.py check
       - id: k
         run: |
           set -euo pipefail
-          for x in kernel; do k=$(scripts/ci-vm-images.sh key $x); echo "$x=$k" >> "$GITHUB_OUTPUT"; done
+          for x in kernel c rust; do k=$(scripts/ci-vm-images.sh key $x); echo "$x=$k" >> "$GITHUB_OUTPUT"; done
 
   kernel:
     needs: keys
@@ -83,9 +86,150 @@ jobs:
           . <(grep ^KOVAL_FC_BIN= "$GITHUB_ENV"); export KOVAL_FC_BIN
           scripts/ci-vm-images.sh boot "$HOME/koval-vm/kernel/vmlinux"
 
+  image-c:
+    needs: keys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/koval-vm/c
+          key: ${{ needs.keys.outputs.c }}
+      - name: Build (only when nothing is cached for this content)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-vm-images.sh host
+          scripts/ci-vm-images.sh image c ~/koval-vm/c
+      - name: Files match their checksum; the digest for the jobs that follow
+        id: digest
+        run: |
+          (cd ~/koval-vm/c && for f in *.sha256; do h=$(cut -d' ' -f1 "$f"); n=$(basename "$(awk '{print $2}' "$f")"); echo "$h  $n" | sha256sum -c -; done)
+          echo "digest=$(scripts/ci-vm-images.sh digest "$HOME/koval-vm/c")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/koval-vm/c
+          key: ${{ needs.keys.outputs.c }}
+
+  image-rust:
+    needs: keys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/koval-vm/rust
+          key: ${{ needs.keys.outputs.rust }}
+      - name: Build (only when nothing is cached for this content)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-vm-images.sh host
+          scripts/ci-vm-images.sh image rust ~/koval-vm/rust
+      - name: Files match their checksum; the digest for the jobs that follow
+        id: digest
+        run: |
+          (cd ~/koval-vm/rust && for f in *.sha256; do h=$(cut -d' ' -f1 "$f"); n=$(basename "$(awk '{print $2}' "$f")"); echo "$h  $n" | sha256sum -c -; done)
+          echo "digest=$(scripts/ci-vm-images.sh digest "$HOME/koval-vm/rust")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/koval-vm/rust
+          key: ${{ needs.keys.outputs.rust }}
+
+  vm:
+    needs: [keys, kernel, image-c, image-rust, boot]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [sandbox, rust, c, c-more]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/c
+          key: ${{ needs.keys.outputs.c }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/rust
+          key: ${{ needs.keys.outputs.rust }}
+          fail-on-cache-miss: true
+      - name: The kernel files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/kernel)" = "${{ needs.kernel.outputs.digest }}"
+      - name: The c files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/c)" = "${{ needs.image-c.outputs.digest }}"
+      - name: The rust files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/rust)" = "${{ needs.image-rust.outputs.digest }}"
+      - name: Where the kernel and the images are (exactly one of each)
+        run: |
+          set -euo pipefail
+          one() { local f=($HOME/koval-vm/$1); [ ${#f[@]} = 1 ] && [ -f "${f[0]}" ] || { echo "not exactly one file for $1" >&2; exit 1; }; echo "${f[0]}"; }
+          k=$(one kernel/vmlinux); r=$(one 'rust/koval-rust-*.squashfs'); c=$(one 'c/koval-c-*.squashfs')
+          {
+            echo "KOVAL_FC_KERNEL=$k"
+            echo "KOVAL_FC_ROOTFS=$r"
+            echo "KOVAL_FC_ROOTFS_C=$c"
+          } >> "$GITHUB_ENV"
+      - name: Run the group
+        run: |
+          scripts/ci-vm-images.sh host
+          . <(grep ^KOVAL_FC_BIN= "$GITHUB_ENV"); export KOVAL_FC_BIN
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c llvm-tools
+          python3 -I scripts/ci-vm-tests.py run "${{ matrix.group }}"
+
+  jailer:
+    needs: [keys, kernel, image-c, image-rust, boot]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/c
+          key: ${{ needs.keys.outputs.c }}
+          fail-on-cache-miss: true
+      - name: The kernel files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/kernel)" = "${{ needs.kernel.outputs.digest }}"
+      - name: The c files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/c)" = "${{ needs.image-c.outputs.digest }}"
+      - name: setup-host.sh and selftest.sh, as on a real server
+        run: |
+          scripts/ci-vm-images.sh host
+          . <(grep ^FC_RELEASE_DIR= "$GITHUB_ENV")
+          sudo core/sandbox/setup-host.sh "$FC_RELEASE_DIR"
+          sudo core/sandbox/selftest.sh "$HOME/koval-vm/kernel/vmlinux" "$HOME"/koval-vm/c/koval-c-*.squashfs
+
   # the one job whose result says it all: a job that was skipped because another failed is not a pass
   verdict:
-    needs: [keys, kernel, boot]
+    needs: [keys, kernel, boot, image-c, image-rust, vm, jailer]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
