@@ -1,7 +1,8 @@
 //! Token acquisition behind one small trait.
 //!
-//! Environment variable, config file, stored OIDC session (device flow) and
-//! OIDC service account (client credentials). The API client only sees
+//! Environment variable (a break-glass token, or an access token obtained
+//! elsewhere), stored OIDC session (device flow) and OIDC service account
+//! (client credentials). The API client only sees
 //! `TokenSource`.
 
 use crate::error::{ErrorCode, KovalError};
@@ -53,17 +54,17 @@ impl TokenSource for EnvToken {
     }
 }
 
-/// Token stored in the config file.
-pub struct ConfigToken(pub Option<String>);
+/// A bearer token the caller already holds (the panel's session token).
+pub struct StaticToken(pub Option<String>);
 
-impl TokenSource for ConfigToken {
+impl TokenSource for StaticToken {
     fn name(&self) -> &'static str {
-        "config file"
+        "given token"
     }
     fn token(&self) -> Result<String, KovalError> {
         match &self.0 {
             Some(t) if !t.trim().is_empty() => Ok(t.trim().to_string()),
-            _ => Err(no_token("the config file")),
+            _ => Err(no_token("the caller")),
         }
     }
 }
@@ -179,9 +180,9 @@ mod tests {
 
     #[test]
     fn config_token_present_and_absent() {
-        assert_eq!(ConfigToken(Some(" abc ".into())).token().unwrap(), "abc");
-        assert_eq!(ConfigToken(None).token().unwrap_err().code, ErrorCode::NoToken);
-        assert_eq!(ConfigToken(Some("  ".into())).token().unwrap_err().code, ErrorCode::NoToken);
+        assert_eq!(StaticToken(Some(" abc ".into())).token().unwrap(), "abc");
+        assert_eq!(StaticToken(None).token().unwrap_err().code, ErrorCode::NoToken);
+        assert_eq!(StaticToken(Some("  ".into())).token().unwrap_err().code, ErrorCode::NoToken);
     }
 
     #[test]
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn chain_falls_through_absent_sources() {
-        let chain = ChainTokenSource(vec![Box::new(EnvToken::with_var("KOVAL_TEST_TOKEN_UNSET2")), Box::new(ConfigToken(Some("cfg".into())))]);
+        let chain = ChainTokenSource(vec![Box::new(EnvToken::with_var("KOVAL_TEST_TOKEN_UNSET2")), Box::new(StaticToken(Some("cfg".into())))]);
         assert_eq!(chain.token().unwrap(), "cfg");
     }
 
@@ -203,7 +204,7 @@ mod tests {
         let chain = ChainTokenSource(vec![
             Box::new(ServiceAccount::new(None, None, None)),
             Box::new(DeviceFlow::new(None, PathBuf::from("/nonexistent/session.json"))),
-            Box::new(ConfigToken(Some("cfg".into()))),
+            Box::new(StaticToken(Some("cfg".into()))),
         ]);
         assert_eq!(chain.token().unwrap(), "cfg");
         assert_eq!(ServiceAccount::new(None, None, None).token().unwrap_err().code, ErrorCode::NoToken);
@@ -213,7 +214,7 @@ mod tests {
     fn half_configured_service_account_is_a_real_error() {
         let sa = ServiceAccount::new(None, Some("ci".into()), None);
         assert_eq!(sa.token().unwrap_err().code, ErrorCode::TokenSourceUnavailable);
-        let chain = ChainTokenSource(vec![Box::new(sa), Box::new(ConfigToken(Some("cfg".into())))]);
+        let chain = ChainTokenSource(vec![Box::new(sa), Box::new(StaticToken(Some("cfg".into())))]);
         assert_eq!(chain.token().unwrap_err().code, ErrorCode::TokenSourceUnavailable);
     }
 }

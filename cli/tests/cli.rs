@@ -215,10 +215,14 @@ fn cached_discovered_issuer_mismatch_is_refused_unless_accepted() {
 }
 
 #[test]
-fn token_restore_and_include_oidc_flags_exist() {
+fn there_is_no_command_that_makes_or_stores_a_token() {
     let o = koval(&["schema", "--commands"], &[]);
     let s = String::from_utf8_lossy(&o.stdout).to_string();
-    assert!(s.contains("restore") && s.contains("include-oidc") && s.contains("set-issuer") && s.contains("accept-new-issuer"), "{s}");
+    assert!(s.contains("restore") && s.contains("set-issuer") && s.contains("accept-new-issuer"), "{s}");
+    assert!(!s.contains("token create") && !s.contains("set-token"), "{s}");
+    for gone in [&["token", "create", "--name", "x", "--json"][..], &["config", "set-token", "t", "--json"]] {
+        assert_eq!(koval(gone, &[]).status.code(), Some(2), "{gone:?}");
+    }
 }
 
 // ---- job wait rate-limit handling, job list --all, error bodies ----
@@ -639,7 +643,7 @@ fn the_language_changes_the_text_for_people_only() {
 
 #[test]
 fn a_damaged_config_file_stops_the_command_and_stays_as_it_is() {
-    for (name, content) in [("cut", "{\"token\":\"SECRET\""), ("text", "\"SECRET\""), ("number", "{\"token\":123456789}"), ("empty", "")] {
+    for (name, content) in [("cut", "{\"token\":\"SECRET\""), ("text", "\"SECRET\""), ("number", "{\"server_url\":123456789}"), ("empty", "")] {
         let cfg = temp_config(&format!("damaged-{name}"), Some(content));
         for args in [&["config", "set-server", "http://127.0.0.1:1", "--json"][..], &["config", "set-server", "http://127.0.0.1:1"], &["config", "show", "--json"]] {
             let o = koval(args, &[("KOVAL_CONFIG", cfg.as_str())]);
@@ -664,7 +668,7 @@ fn a_new_config_file_is_owner_only_under_umask_022() {
     use std::os::unix::fs::PermissionsExt;
     let cfg = temp_config("umask", None);
     let status = Command::new("sh")
-        .args(["-c", "umask 022; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_koval"), "config", "set-token", "t", "--json"])
+        .args(["-c", "umask 022; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_koval"), "config", "set-server", "http://127.0.0.1:1", "--json"])
         .env("KOVAL_CONFIG", &cfg)
         .env_remove("KOVAL_OIDC_SESSION")
         .output()

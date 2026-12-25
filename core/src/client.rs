@@ -4,7 +4,7 @@ use crate::text;
 use crate::token::TokenSource;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
-use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenRequest, TokenResponse, WebhookRecord, WebhookRequest};
+use schema::{JobSummary, PgoUploadResponse, TokenRecord, WebhookRecord, WebhookRequest};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -259,16 +259,13 @@ impl ApiClient {
         check(self.client.delete(self.url(path)).send().map_err(net_err)?).map(|_| ())
     }
 
-    pub fn create_token(&self, name: &str) -> Result<TokenResponse, KovalError> {
-        self.post("/tokens", &TokenRequest { name: name.to_string() })
+    /// Principals of the identity provider (blocked ones too) and the live
+    /// break-glass token (administrators only).
+    pub fn list_tokens(&self) -> Result<Vec<TokenRecord>, KovalError> {
+        self.get("/tokens")
     }
 
-    /// `include_oidc` also lists Keycloak principals, including blocked ones.
-    pub fn list_tokens(&self, include_oidc: bool) -> Result<Vec<TokenRecord>, KovalError> {
-        self.get(if include_oidc { "/tokens?include_oidc=true" } else { "/tokens" })
-    }
-
-    /// Unblocks a Keycloak principal (admin). Legacy tokens are refused (400).
+    /// Unblocks a blocked principal (admin). Anything else is refused (400).
     pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
         check(self.client.post(self.url(&format!("/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
     }
@@ -370,7 +367,7 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::token::ConfigToken;
+    use crate::token::StaticToken;
 
     #[test]
     fn status_view_parses_server_shape() {
@@ -408,9 +405,9 @@ mod tests {
 
     #[test]
     fn new_requires_server_and_token() {
-        let e = ApiClient::new(None, &ConfigToken(Some("t".into()))).err().unwrap();
+        let e = ApiClient::new(None, &StaticToken(Some("t".into()))).err().unwrap();
         assert_eq!(e.code, ErrorCode::ServerNotConfigured);
-        let e = ApiClient::new(Some("http://x".into()), &ConfigToken(None)).err().unwrap();
+        let e = ApiClient::new(Some("http://x".into()), &StaticToken(None)).err().unwrap();
         assert_eq!(e.code, ErrorCode::NoToken);
     }
 }
