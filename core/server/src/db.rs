@@ -54,7 +54,7 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !column_exists(conn, "tokens", "expires_at")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN expires_at TEXT;", [])?;
     }
-    // Audit of `POST /tokens/:id/restore` (who unblocked a principal, and when).
+    // Audit of `POST /admin/tokens/:id/restore` (who unblocked a principal, and when).
     if !column_exists(conn, "tokens", "restored_by")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN restored_by TEXT;", [])?;
     }
@@ -1161,7 +1161,7 @@ pub fn get_webhooks_delivery_info(
 
 // ADDITIONAL TOKEN ADMIN QUERIES
 
-/// Rows for `GET /tokens`: every principal of the identity provider, blocked
+/// Rows for `GET /admin/tokens`: every principal of the identity provider, blocked
 /// ones included, and break-glass rows that still work at `now`.
 pub fn get_principal_records(conn: &Connection, now: crate::clock::Timestamp) -> Result<Vec<schema::TokenRecord>, rusqlite::Error> {
     let mut stmt = conn.prepare(

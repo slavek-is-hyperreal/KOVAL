@@ -189,7 +189,8 @@ fn shell_word(s: &str) -> String {
 
 /// Only a finished, successful job has a result; the server's answer for the
 /// download alone cannot tell the other states apart.
-fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError> {
+fn require_done(api: &ApiClient, named: crate::Named) -> Result<Option<String>, KovalError> {
+    let job = named.id;
     let view = api.job_status(job)?;
     match view.status.status.as_str() {
         "done" => Ok(view.artifact_sha256),
@@ -199,7 +200,7 @@ fn require_done(api: &ApiClient, job: &str) -> Result<Option<String>, KovalError
         }
         "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled, there is nothing to download", job))),
         other => Err(KovalError::new(ErrorCode::NotFinished, text!("job {job} is still '{other}'", job, other))
-            .with_hint(text!("Wait for it: koval job wait {job}", job))),
+            .with_hint(text!("Wait for it: koval job wait {job}", job = named.typed()))),
     }
 }
 
@@ -266,11 +267,12 @@ fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
 /// `asked` is what this client itself requested of the build, if it did; the
 /// job is always the one downloaded.
 #[allow(clippy::too_many_arguments)]
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
-    crate::check_job_id(job)?;
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: crate::Named, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
+    let job = named.id;
+    koval_client::client::check_job_id(job)?;
     let api = connect()?;
     let server = koval_client::config::Config::load()?.effective_server_url().unwrap_or_default();
-    let status_sha = require_done(&api, job)?;
+    let status_sha = require_done(&api, named)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(|e| local("make the directory", &dir, e))?;
     let target = dir.join(format!("{job}.tar.gz"));
@@ -299,7 +301,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     if keys.is_some() && bundle.is_none() && !allow_unsigned {
         let m = text!("job {job} is not signed: the server has no provenance bundle for it, and keys are pinned in {path}; nothing was downloaded", job, path = pin_path.display());
         return Err(KovalError::new(ErrorCode::SignatureMissing, m)
-            .with_hint(text!("If you expect this server not to sign, accept it without a check: koval job download {job} --allow-unsigned", job)));
+            .with_hint(text!("If you expect this server not to sign, accept it without a check: koval job download {job} --allow-unsigned", job = named.typed())));
     }
     // The server may only take trust away from the pinned keys.
     let revocations = match (&mut keys, &bundle) {
@@ -318,7 +320,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
     // The check of the signatures: before the file gets its name.
     let check = |part: &Path| -> Result<(), KovalError> {
         let (Some(keys), Some(bundle)) = (&keys, &bundle) else { return Ok(()) };
-        let from = PathBuf::from(format!("server:/build/{job}/provenance"));
+        let from = PathBuf::from(format!("server:{}/build/{job}/provenance", if named.all { "/admin" } else { "" }));
         let source = verify::KeySource::Pinned(pin_path.display().to_string());
         verify::verify_artifact_as(part, &target, &from, bundle, keys, source).and_then(|v| v.expect(&asked)).map(drop).map_err(|mut e| {
             if let (Some(r), Some(d)) = (&revocations, e.details.as_mut()) {
@@ -328,7 +330,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
             e.with_message(m)
         })
     };
-    interrupt::watch(r.mode, interrupt::downloading(job));
+    interrupt::watch(r.mode, interrupt::downloading(named));
     let part = dir.join(format!(".{job}.tar.gz.{}.partial", std::process::id()));
     let fetched = fetch(&api, job, &part, status_sha).and_then(|f| check(&part).and_then(|()| publish(&part, &target, force)).map(|()| f));
     interrupt::remove(&part);
@@ -371,7 +373,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, jo
         programs: extracted.as_ref().map(|d| programs(Path::new(d))).unwrap_or_default(),
         here,
         extracted,
-        verify_command: bundle.is_some().then(|| format!("koval verify {} --job {job}{}", shell_word(&target.to_string_lossy()), if keys.is_some() { "" } else { FETCH_KEYS })),
+        verify_command: bundle.is_some().then(|| format!("koval verify {} --job {}{}", shell_word(&target.to_string_lossy()), named.typed(), if keys.is_some() { "" } else { FETCH_KEYS })),
         signature,
         pin: (format!("{}/keys", server.trim_end_matches('/')), pin_path.display().to_string()),
     }))

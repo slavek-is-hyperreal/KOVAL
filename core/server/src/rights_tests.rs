@@ -437,19 +437,17 @@ fn every_row_names_actions_the_table_of_actions_has() {
 #[test]
 fn a_row_without_an_action_or_with_a_wrong_one_is_refused() {
     let base = ROUTES.iter().find(|r| r.path == "/whoami").unwrap();
-    let row = |access, foreign| Route { access, foreign, ..base.clone() };
-    for (access, foreign, why) in [
-        (Access::Needs(&[]), Foreign::NoObject, "no action"),
-        (Access::Needs(&[("job.reed", Scope::Own)]), Foreign::NoObject, "is not an action"),
-        (Access::Needs(&[("job.create", Scope::All)]), Foreign::NeedsScopeAll, "has no scope"),
-        (Access::Needs(&[("key.revoke", Scope::All)]), Foreign::NeedsScopeAll, "dangerous"),
-        (Access::Needs(&[("account.read", Scope::All)]), Foreign::NeedsScopeAll, "outside /admin/"),
-        // Also when another action comes first.
-        (Access::Needs(&[("job.read", Scope::Own), ("job.cancel", Scope::All)]), Foreign::NotFound, "outside /admin/"),
+    for (path, access, foreign, why) in [
+        ("/x", Access::Needs(&[]), Foreign::NoObject, "no action"),
+        ("/x", Access::Needs(&[("job.reed", Scope::Own)]), Foreign::NoObject, "is not an action"),
+        ("/admin/x", Access::Needs(&[("job.create", Scope::All)]), Foreign::NeedsScopeAll, "has no scope"),
+        ("/admin/x", Access::Needs(&[("key.revoke", Scope::All)]), Foreign::NeedsScopeAll, "dangerous"),
     ] {
-        let e = check(&row(access, foreign)).unwrap_err();
+        let e = check(&Route { path, access, foreign, ..base.clone() }).unwrap_err();
         assert!(e.contains(why), "{e}");
     }
+    let pass = Route { pass: true, ..ROUTES.iter().find(|r| r.path == "/admin/build/:id/status").unwrap().clone() };
+    assert!(check(&pass).unwrap_err().contains("a pass has no"));
 }
 
 /// Things of others stand under /admin/ and nothing else does.
@@ -462,6 +460,11 @@ fn the_scope_all_and_the_admin_address_go_together() {
     check(&row("/x", own, Foreign::NotFound)).unwrap();
     for (path, access, foreign, why) in [
         ("/x", all, Foreign::NeedsScopeAll, "outside /admin/"),
+        ("/x", all, Foreign::NotFound, "outside /admin/"),
+        ("/x", all, Foreign::NoObject, "outside /admin/"),
+        // Also when another action comes first.
+        ("/x", Access::Needs(&[("job.read", Scope::Own), ("job.cancel", Scope::All)]), Foreign::NotFound, "outside /admin/"),
+        ("/admin", all, Foreign::NeedsScopeAll, "outside /admin/"),
         ("/administrator/x", all, Foreign::NeedsScopeAll, "outside /admin/"),
         ("/admin/x", own, Foreign::NotFound, "without the scope all"),
         ("/admin/x", own, Foreign::NeedsScopeAll, "without the scope all"),
