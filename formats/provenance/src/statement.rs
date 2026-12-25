@@ -194,6 +194,15 @@ mod tests {
     }
 
     #[test]
+    fn the_guard_verdict_is_a_byproduct_of_its_own() {
+        let f = BuildFacts { guard: Some(json!({ "verdict": "found" })), ..Default::default() };
+        let v = build(&f);
+        let all = v.pointer("/predicate/runDetails/byproducts").unwrap().as_array().unwrap();
+        assert_eq!(all.last().unwrap(), &json!({ "name": "koval:guard", "annotations": { "verdict": "found" } }));
+        assert!(!build(&BuildFacts::default()).to_string().contains("koval:guard"));
+    }
+
+    #[test]
     fn credentials_never_reach_the_statement() {
         let f = BuildFacts { repository: "https://bob:hunter@example.org/p.git".into(), ..Default::default() };
         let text = build(&f).to_string();

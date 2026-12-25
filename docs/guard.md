@@ -1,0 +1,96 @@
+# KOVAL Guard: known vulnerabilities
+
+Guard compares the parts of every program with public lists of known vulnerabilities, before it is built, and again
+whenever the lists change. It knows only what was published, and only parts it can identify. It never says that a
+program is safe.
+
+```bash
+koval guard check https://github.com/you/project   # compare, build nothing; exit 5 when a build would be refused
+koval guard status                                 # how old the lists are, and what the policy is
+koval guard alerts                                 # known vulnerabilities in what you built earlier
+```
+
+Every build is compared, also one that the cache answers. The verdict stands in `koval build --wait`, `koval job status`,
+`koval job list`, `koval plan`, in the panel (the column **Guard**, the facts of a build, the screen **Guard**) and in the
+signed statement ([provenance.md](provenance.md)). It is not part of the cache key.
+
+## Policy
+
+| Policy | A part with a known vulnerability | A package listed as malicious | Lists missing, damaged or old |
+|---|---|---|---|
+| `off` | not compared | not compared | nothing is said |
+| `warn` (default) | the build goes on, with a warning | refused | the build goes on, and it is said |
+| `deny` | refused, `KV-G0001` | refused, `KV-G0001` | refused, `KV-G0002` |
+
+The administrator sets the lowest policy (`KOVAL_GUARD_POLICY` in `/etc/koval/server.env`). A build (`koval build --guard deny`)
+and a project (`koval.toml`) can only be stricter:
+
+```toml
+[guard]
+policy = "deny"
+```
+
+Notices such as "unmaintained" are shown and never refuse. A dependency from git that has the name and version of an affected
+crate is shown as "possibly vulnerable" and does not refuse either: it may have been repaired without a new version.
+
+## Accepting an advisory for a time
+
+```bash
+koval guard allow https://github.com/you/project --advisory RUSTSEC-2026-0707 --part fips204@0.5.1 \
+    --until 2027-01-21 --reason "x86_64 only; the advisory says not affected"
+koval guard allowed          # what is accepted now
+koval guard disallow 7       # end it
+```
+
+- One advisory (by any of its names), one version of one part, one program (project, and `--package` or `--binary` when you build
+  with them), at most 90 days. The reason is kept in the signed statement of every build it covers.
+- It holds for your own builds. When the server's own policy is `deny`, only an administrator can accept something; with
+  `--all` it holds for everybody who builds the program.
+- A project cannot accept anything for itself, and a malicious package cannot be accepted by anybody.
+
+## What was built earlier
+
+The server keeps the list of parts of every build and compares all lists again after each change of the data (it notices a new
+copy within 20 seconds, without a restart), after each finished build and after each change of an exception. An **alert** is one
+advisory in one program. It closes when the newest build for every machine and target no longer has the part, when the advisory
+is accepted, or when it is withdrawn. A new build does not change copies that are already installed.
+
+Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
+no list; `koval guard status` counts them.
+
+## What is compared
+
+| Part | How | |
+|---|---|---|
+| Rust crates of crates.io | `Cargo.lock`, name and version | exact. The lock file also names crates that this build leaves out; they are compared too |
+| Rust crates from git, submodules, the project itself | the commit | only where an advisory names that very commit |
+| Rust crates from another registry or a directory | | listed as not compared |
+| C and C++ code copied into a repository | | listed as not identified |
+| libc, the compiler runtime and the compilers of the build images | | **not looked at yet** |
+
+## Where the data come from
+
+[OSV](https://osv.dev) collects the advisories of RustSec, GitHub and others; the server fetches the
+[public export](https://google.github.io/osv.dev/data/) of `crates.io` and of `Debian`. The Debian entries are kept up to date but
+not compared with anything yet. Entries of RustSec are CC0-1.0, those of GitHub CC-BY-4.0 (credit: GitHub Advisory Database).
+
+`koval-advisories.timer` runs every hour and a minute after the computer starts. It starts `koval-server advisories-update` as the
+user `koval-advisories`, who can read neither the settings nor the database nor any build. A request names an ecosystem or a
+public entry, never a user, a project or what is built. Only what changed is fetched: the list of changes first, then up to 500
+entries one by one, or the whole archive.
+
+A new copy is read completely before it replaces the old one. The old copy stays, with its date, when anything goes wrong, and also
+when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more, or an entry is older
+than the one here. `koval guard status` and the panel show a failed update and old data. Data count as old after
+`KOVAL_GUARD_MAX_AGE_DAYS` (3), and when the source has published nothing new for 14 days.
+
+```bash
+systemctl status koval-advisories.service      # why the last update failed
+sudo systemctl start koval-advisories.service  # try now
+sudo -u koval-advisories /usr/local/lib/koval/koval-server advisories-update /srv/koval/advisories --accept-smaller
+```
+
+The last line is for an administrator who has looked and knows why the list became much shorter.
+
+Without systemd, run `koval-server advisories-update <directory>` every hour by other means and set
+`KOVAL_ADVISORIES_DIR=<directory>/current`. The copy needs about 100 MB to download once and 1.5 GB of disk.

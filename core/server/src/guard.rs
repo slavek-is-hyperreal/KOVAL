@@ -208,14 +208,14 @@ pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Res
 }
 
 /// The same for `POST /plan`: nothing is stored, and a refusal is an answer.
-pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts, by_admin: bool) -> Result<GuardReport, String> {
+pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<GuardReport, String> {
     let guard = of(conn);
     let mut allowed = {
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
         exceptions::for_program(&conn, job.token_id, &store::program_of(job)).map_err(|e| format!("internal error: {e}"))?
     };
     for a in job.options.guard.iter().flat_map(|g| &g.allow) {
-        allowed.push(exceptions::checked(a, by_admin)?);
+        allowed.push(exceptions::checked(a, false)?);
     }
     judge(&guard, job, parts, &allowed).map(|(report, _)| report)
 }

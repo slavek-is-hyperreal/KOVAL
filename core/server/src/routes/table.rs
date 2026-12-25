@@ -176,11 +176,11 @@ pub static ROUTES: &[Route] = &[
     // With `pgo_phase` the handler asks for pgo.write as well.
     route(POST, "/build", Needs(&[("job.create", OWN)]), NoObject, h!(build::build_handler)).again(Again::WhenTheJobStarts),
     route(GET, "/guard/status", Needs(&[("job.read", OWN)]), NoObject, h!(guard::status_handler)),
-    route(GET, "/guard/alerts", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::alerts_handler)),
-    route(GET, "/guard/exceptions", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::exceptions_handler)),
+    route(GET, "/guard/alerts", Needs(&[("job.read", OWN)]), NoObject, h!(guard::alerts_handler)),
+    route(GET, "/guard/exceptions", Needs(&[("job.read", OWN)]), NoObject, h!(guard::exceptions_handler)),
     route(POST, "/guard/exceptions", Needs(&[("job.create", OWN)]), NoObject, h!(guard::allow_handler)),
     route(DELETE, "/guard/exceptions/:id", Needs(&[("job.create", OWN)]), NotFound, h!(guard::end_handler)),
-    route(GET, "/build/:id/guard", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::build_handler)),
+    route(GET, "/build/:id/guard", Needs(&[("job.read", OWN)]), NotFound, h!(guard::build_handler)),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
     route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, profile).with_pass().again(Again::WhenTheJobStarts),
     route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), NotFound, h!(cancel::cancel_handler)),
@@ -207,6 +207,12 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/admin/build/:id/log/stream", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(log::log_stream_handler)).contents().again(Again::WhileItStreams),
     route(GET, "/admin/build/:id/binary", Needs(&[("artifact.read", ALL)]), NeedsScopeAll, h!(binary::binary_handler)).contents(),
     route(POST, "/admin/build/:id/cancel", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(cancel::cancel_handler)),
+    route(GET, "/admin/build/:id/guard", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(guard::build_handler)),
+    route(GET, "/admin/guard/alerts", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(guard::alerts_handler)),
+    route(GET, "/admin/guard/exceptions", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(guard::exceptions_handler)),
+    // An exception for everybody changes how the builds of others end.
+    route(POST, "/admin/guard/exceptions", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(guard::allow_handler)),
+    route(DELETE, "/admin/guard/exceptions/:id", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(guard::end_handler)),
     route(GET, "/admin/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
     route(DELETE, "/admin/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
     // Dangerous: as today until acts are approved (task 6a).

@@ -158,7 +158,7 @@ FAKES["bwrap"] = USERNS
 ROOTBIN = {
     "id": "echo 0",
     "install": 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec REAL_INSTALL "${a[@]}"',
-    "systemctl": "exit 0",
+    "systemctl": 'echo "systemctl $*" >> "${0%/rootbin/*}/systemctl.log"',
     "sleep": "exit 0",
     "runuser": 'echo "$2" >> "$FAKE/runuser.log"; shift 3; exec "$@"',
 }
@@ -688,6 +688,14 @@ rc, out = by_hand(s)
 v = settings(s)
 check("by hand, no images: nothing names a missing file, and it is said", rc == 0 and all(v.get(k) == "" for k in IMAGE_KEYS)
       and all(k + " is empty" in out for k in IMAGE_KEYS), (v, out))
+
+unit = s.get("etc/systemd/system/koval-advisories.service", True) or ""
+calls = open(s.fake + "/systemctl.log").read()
+check("by hand: the advisories have a timer, a user of their own and a first run",
+      "User=koval-advisories" in unit and "advisories-update /srv/koval/advisories" in unit and "EnvironmentFile" not in unit
+      and "@DATA@" not in unit and v.get("KOVAL_ADVISORIES_DIR") == "/srv/koval/advisories/current"
+      and "enable --now koval-advisories.timer" in calls and "start --no-block koval-advisories.service" in calls
+      and os.path.isdir(s.root + "/srv/koval/advisories"), (unit, calls, v))
 
 s = System()
 NAMES = ("vmlinux-6.18.71-koval", "koval-rust-1.101.0-swarog-0123456789ab-trixie.squashfs",

@@ -204,12 +204,12 @@ koval job list [--all]
 `--all` lists the last 50 jobs of every user instead of your own.
 *Expected Output:*
 ```text
-+--------------------------------------+---------------------------------+---------+--------+----------------------+
-| JOB ID                               | PROJECT                         | GIT REF | STATUS | QUEUED AT            |
-+--------------------------------------+---------------------------------+---------+--------+----------------------+
-| 00000000-0000-0000-0000-000000000000 | https://github.com/org/proj.git | main    | done   | 2026-05-17T18:04:55Z |
-| 1a8c6b3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d | https://github.com/org/proj.git | staging | failed | 2026-05-17T18:10:00Z |
-+--------------------------------------+---------------------------------+---------+--------+----------------------+
++--------------------------------------+---------------------------------+---------+--------+------------+----------------------+
+| JOB ID                               | PROJECT                         | GIT REF | STATUS | GUARD      | QUEUED AT            |
++--------------------------------------+---------------------------------+---------+--------+------------+----------------------+
+| 00000000-0000-0000-0000-000000000000 | https://github.com/org/proj.git | main    | done   | none known | 2026-05-17T18:04:55Z |
+| 1a8c6b3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d | https://github.com/org/proj.git | staging | failed | refused    | 2026-05-17T18:10:00Z |
++--------------------------------------+---------------------------------+---------+--------+------------+----------------------+
 ```
 
 ### B. Inspect Detailed Job Status
@@ -492,7 +492,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 1 | build_failed | no | The build of the project failed |
 | 2 | usage | no | Bad flags, server not configured, bad request, local I/O, not yet implemented |
 | 3, 4 | - | - | Reserved (used by OxiScript) |
-| 5 | policy | no | Refused by policy; `plugin check`: warnings |
+| 5 | policy | no | Refused by policy, also a build that KOVAL Guard refused (`KV-G0001`, `KV-G0002`) and `guard check` that would be; `plugin check`: warnings |
 | 6 | auth | no | No token, unauthorized (401), forbidden (403), login expired or denied |
 | 7 | not_found | no | Job, artifact or profile does not exist |
 | 10 | infra | yes | Server error, network error, unparsable response |
@@ -504,7 +504,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 21 | not_judged | no | `plugin check`: a part of the package was not looked at or cannot be judged |
 | 130 | interrupted | no | Interrupted by the user |
 
-`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:
+`KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-G....` Guard, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:
 
 | Code | Meaning |
 |---|---|
@@ -552,7 +552,13 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `plugin sign` | `<file> --keys <dir> [--output <dir>]` | Signs a packed file with both post-quantum keys. |
 | `plugin check` | `<file> [--publisher <file>] [--against <file>] [--all]` | Examines a package before it is trusted; exit 0, 5, 20 or 21. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |
-| `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--configure-arg <arg>]... [--make-arg <arg>]... [--submodules <bool>] [--bin <name>]... [--swarog <mode>] [--swarog-allow <key>]... [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
+| `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--configure-arg <arg>]... [--make-arg <arg>]... [--submodules <bool>] [--bin <name>]... [--swarog <mode>] [--swarog-allow <key>]... [--guard warn\|deny] [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
+| `guard status` | *(none)* | The advisories on the server, the last update, the policy ([guard.md](guard.md)). |
+| `guard check` | the options of `plan` | Compares a project with the known advisories; exit 5 when a build would be refused. |
+| `guard alerts` | `[--closed] [--all]` | Known advisories in what was built earlier. |
+| `guard allow` | `<project> --advisory <id> --part <name@version> --until <date> --reason <text> [--package <name>] [--binary <name>] [--all]` | Accepts one advisory for a time, at most 90 days. |
+| `guard allowed` | `[--all]` | What is accepted now. |
+| `guard disallow` | `<id> [--all]` | Ends an exception. |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
 | `explain` | `<code>` | Explains a stable error code. |
 | `version` | *(none)* | Prints the CLI and output-schema versions. |

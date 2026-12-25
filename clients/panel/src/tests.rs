@@ -235,6 +235,16 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             *w.status.lock().unwrap() = "cancelled".into();
             StatusCode::OK.into_response()
         }))
+        .route("/guard/status", get(|h: HeaderMap| async move {
+            user(&h).map(|_| Json(json!({"schema": 1, "policy": "warn", "database": {"state": "ok", "stale": true, "fetched_at": "2026-12-20T10:00:00Z", "age_days": 5, "max_age_days": 3,
+                "entries": {"crates.io": 3366}, "unreadable": 0, "incomplete": []},
+                "last_update": {"tried_at": "2026-12-25T10:00:00Z", "ok": false, "problems": ["network: no route"]}, "builds_compared_at": null, "builds_without_list": 2, "open_alerts": 1})))
+        }))
+        .route("/guard/alerts", get(|h: HeaderMap| async move {
+            user(&h).map(|_| Json(json!([{"id": "GA-0123abcd", "state": "open", "project": "https://example.org/a/widget", "opened_at": "t", "builds": [{"job": ID, "git_ref": "main", "commit": null, "target": null, "machine": "m", "finished_at": "2026-12-19T10:00:00Z"}],
+                "finding": {"component": "lettre", "version": "0.11.23", "id": "RUSTSEC-2026-0560", "aliases": [], "kind": "vulnerability", "severity": "unrated", "summary": "x", "fixed": ["0.11.24"],
+                    "update_to": "0.11.26", "possible": false, "refuses": false, "url": "https://rustsec.org/advisories/RUSTSEC-2026-0560.html"}}])))
+        }))
         .merge(account_routes())
         .with_state(world.clone());
     let oxi = Router::new()
@@ -289,7 +299,7 @@ async fn login_list_build_cancel_logout() {
     let r = rig(true).await;
     let s = r.login(1, "secret-alice").await;
     assert_eq!((&s["authed"], &s["screen"], &s["who"]), (&json!(true), &json!("builds"), &json!("alice")));
-    assert_eq!((&s["builds"][0]["cells"][1], &s["builds"][0]["cells"][0]["t"]), (&json!("a/widget"), &json!("building")));
+    assert_eq!((&s["builds"][0]["cells"][2], &s["builds"][0]["cells"][0]["t"]), (&json!("a/widget"), &json!("building")));
     assert_eq!(s["builds"].as_array().unwrap().len(), 1);
 
     r.click(1, format!("open_build:{ID}"), json!({})).await;
@@ -308,6 +318,24 @@ async fn login_list_build_cancel_logout() {
 
     let sent = r.world.sent.lock().unwrap();
     assert!(!sent.contains("secret-alice"), "a token reached a state patch");
+}
+
+#[tokio::test]
+async fn the_guard_screen_shows_alerts_and_old_data() {
+    let r = rig(true).await;
+    let s = r.login(1, "secret-alice").await;
+    assert_eq!(s["builds"][0]["cells"][1]["t"], "not checked");
+    let s = r.click(1, "guard", json!({})).await;
+    assert_eq!((&s["screen"], &s["gd_view"], &s["gd_alerts"][0]["id"]), (&json!("guard"), &json!("list"), &json!("GA-0123abcd")));
+    let bad = s["gd_state_bad"].as_str().unwrap();
+    assert!(bad.contains("OLD DATA") && bad.contains("FAILED (network: no route)"), "{bad}");
+    let s = r.click(1, "gd_pick:GA-0123abcd", json!({})).await;
+    assert!(s["gd_view"] == "one" && s["gd_facts"].as_str().unwrap().contains("cargo update -p lettre --precise 0.11.26"), "{s:?}");
+    assert_eq!(r.click(1, "gd_back", json!({})).await["gd_view"], "list");
+    assert_eq!(r.click(1, "builds", json!({})).await["screen"], "builds");
+    let s = r.click(1, "logout", json!({})).await;
+    assert_eq!((&s["gd_alerts"], &s["gd_facts"]), (&json!([]), &json!("")));
+    assert_eq!(r.click(2, "guard", json!({})).await["authed"], false);
 }
 
 #[tokio::test]

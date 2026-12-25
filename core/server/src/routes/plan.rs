@@ -74,10 +74,9 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
         Ok(v) => v,
         Err(r) => return r,
     };
-    if let Err(r) = super::guard::check_request(&state, &caller, &payload.options) {
+    if let Err(r) = super::guard::check_request(&state, &payload.options) {
         return r;
     }
-    let by_admin = super::guard::is_admin(&caller);
     let Some(slot) = state.plans.slots.acquire(caller.id) else {
         return crate::apierr::err_retry(
             StatusCode::TOO_MANY_REQUESTS,
@@ -109,7 +108,7 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
         // `run_with_timeout` on this thread watches the cancel flag of `live`.
         let _registration = crate::live::enter(&job.id, live);
         let dir = PlanDir(state.plans.dir.join(format!("koval_plan_{}", job.id)));
-        run(&state, &job, &dir.0, by_admin)
+        run(&state, &job, &dir.0)
     });
     match tokio::time::timeout(timeout, task).await {
         Ok(Ok(Ok(plan))) => Json(plan).into_response(),
@@ -123,7 +122,7 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
     }
 }
 
-fn run(state: &AppState, job: &Job, dir: &std::path::Path, by_admin: bool) -> Result<schema::plan::BuildPlan, PlanError> {
+fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::plan::BuildPlan, PlanError> {
     let checkout = planning::checkout(job, dir)?;
     let context = planning::Context {
         conn: &state.conn,
@@ -148,7 +147,7 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path, by_admin: bool) -> Re
     let cache = crate::plan_report::cache_answer(&job.job_type, plan.cache_key.as_deref(), stored);
     let job = &crate::queue::Job { target: plan.target.clone(), ..job.clone() };
     let parts = crate::guard::Parts { root: dir, backend: plan.backend, submodules: &plan.submodules, commit: &plan.resolved_sha };
-    let guard = crate::guard::judge_plan(&state.conn, job, &parts, by_admin).map_err(PlanError::Project)?;
+    let guard = crate::guard::judge_plan(&state.conn, job, &parts).map_err(PlanError::Project)?;
     let mut said = crate::plan_report::describe(job, &plan, dir, cache).map_err(PlanError::Project)?;
     said.guard = Some(guard);
     Ok(said)

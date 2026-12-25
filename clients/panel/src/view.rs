@@ -97,7 +97,8 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
                 "id": clean(&j.id, 36),
                 "cells": [
                     {"t": st, "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
-                    clean(&short_project(&j.project), 36),
+                    crate::panel::guard::cell(j.guard.as_ref()),
+                    clean(&short_project(&j.project), 28),
                     {"t": clean(short_ref(&j.git_ref), 14), "c": "c-dim"},
                     {"t": ago(&j.queued_at, now), "c": "c-dim"},
                 ],
@@ -114,13 +115,15 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
 /// What was typed or shown on the webhook and token screens, and their messages: emptied on every way off
 /// them, so that no secret and no token stays in the page.
 pub fn cleared() -> Patch {
-    patch! {
+    let mut p = crate::panel::guard::cleared();
+    p.extend(patch! {
         "wh_url" => "", "wh_secret" => "", "wh_sel" => "", "wh_info" => "",
         "ic_project" => "", "ic_ref" => "", "ic_what" => "", "ic_code" => "", "ic_left" => "", "ic_command" => "", "ic_server" => "",
         "ic_warn" => "", "ic_warn_pl" => "", "ic_sel" => "", "ic_can" => "", "ic_info" => "",
         "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
         "error" => "",
-    }
+    });
+    p
 }
 
 /// A patch is at most 64 KiB; the command line lists the rest.
@@ -294,7 +297,7 @@ mod tests {
         j.project = "https://x/a/b.git".into();
         let p = builds(&[j], 1_797_699_600);
         assert_eq!(p["builds"][0]["cells"][0], json!({"t": "failed", "c": "s-failed"}));
-        assert_eq!(p["builds"][0]["cells"][1], "a/b");
+        assert_eq!(p["builds"][0]["cells"][2], "a/b");
         assert_eq!(p["builds"][0]["id"], "00000001-0000-0000-0000-000000000000");
         assert_eq!(builds(&[], 0)["builds"], json!([]));
     }

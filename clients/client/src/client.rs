@@ -21,6 +21,18 @@ pub struct JobStatusView {
     /// SWARog decision and scan, time test, needed glibc. Kept as sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_metadata: Option<serde_json::Value>,
+    /// What KOVAL Guard said when the job was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<schema::guard::GuardReport>,
+    /// What it says with today's advisories, when that is something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard_now: Option<GuardNow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardNow {
+    pub compared_at: String,
+    pub report: schema::guard::GuardReport,
 }
 
 /// `POST /install-codes`: a one-time code for the installer on another computer.
@@ -340,6 +352,30 @@ impl ApiClient {
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
         self.get(&self.job_path(job_id, "status")?)
+    }
+
+    /// `GET /guard/status`: the advisories on the server.
+    pub fn guard_status(&self) -> Result<schema::guard::GuardStatus, KovalError> {
+        self.get("/guard/status")
+    }
+
+    /// Alerts about programs that were built; `closed`: also those that are over.
+    pub fn guard_alerts(&self, closed: bool) -> Result<Vec<schema::guard::GuardAlert>, KovalError> {
+        self.get(&format!("{}/guard/alerts?closed={closed}", self.jobs))
+    }
+
+    pub fn guard_exceptions(&self) -> Result<Vec<schema::guard::GuardException>, KovalError> {
+        self.get(&format!("{}/guard/exceptions", self.jobs))
+    }
+
+    /// For one's own builds; of everybody ([`Self::of_everybody`]) for all who
+    /// build the program.
+    pub fn guard_allow(&self, asked: &schema::guard::GuardExceptionRequest) -> Result<schema::guard::GuardException, KovalError> {
+        self.post(&format!("{}/guard/exceptions", self.jobs), asked)
+    }
+
+    pub fn guard_disallow(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("{}/guard/exceptions/{id}", self.jobs))
     }
 
     /// `POST /build/{id}/cancel`.

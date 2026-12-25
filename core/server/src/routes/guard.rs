@@ -11,21 +11,15 @@ use std::collections::HashMap;
 use crate::apierr::err;
 use crate::guard::{self, alerts, exceptions, store};
 use crate::rights::Caller;
-use crate::rolemap::Bundle;
 use crate::routes::AppState;
 
 fn database(e: rusqlite::Error) -> Response {
     err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"))
 }
 
-/// The owner to look for: the caller, or everybody with `?all=true`.
-#[allow(clippy::result_large_err)]
-fn whose(caller: &Caller, q: &HashMap<String, String>) -> Result<Option<i64>, Response> {
-    match q.get("all").map(String::as_str) == Some("true") {
-        true if !caller.others => Err(err(StatusCode::FORBIDDEN, "Access denied: Admin privileges required for all=true")),
-        true => Ok(None),
-        false => Ok(Some(caller.id)),
-    }
+/// The caller's own; under `/admin` everybody's.
+fn whose(caller: &Caller) -> Option<i64> {
+    (!caller.others).then_some(caller.id)
 }
 
 pub async fn status_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
@@ -72,31 +66,19 @@ pub async fn build_handler(State(state): State<AppState>, Extension(caller): Ext
 }
 
 pub async fn alerts_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Query(q): Query<HashMap<String, String>>) -> Response {
-    let owner = match whose(&caller, &q) {
-        Ok(o) => o,
-        Err(r) => return r,
-    };
     let open_only = q.get("closed").map(String::as_str) != Some("true");
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    alerts::list(&conn, owner, open_only, 500).map_or_else(database, |l| Json(l).into_response())
+    alerts::list(&conn, whose(&caller), open_only, 500).map_or_else(database, |l| Json(l).into_response())
 }
 
-pub async fn exceptions_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Query(q): Query<HashMap<String, String>>) -> Response {
-    let owner = match whose(&caller, &q) {
-        Ok(o) => o,
-        Err(r) => return r,
-    };
+pub async fn exceptions_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    exceptions::list(&conn, owner).map_or_else(database, |l| Json(l).into_response())
-}
-
-pub fn is_admin(caller: &Caller) -> bool {
-    caller.rights.holds_bundle(Bundle::Admin)
+    exceptions::list(&conn, whose(&caller)).map_or_else(database, |l| Json(l).into_response())
 }
 
 /// Checks the `guard` member of a request before anything is stored.
 #[allow(clippy::result_large_err)]
-pub fn check_request(state: &AppState, caller: &Caller, options: &schema::BuildOptions) -> Result<(), Response> {
+pub fn check_request(state: &AppState, options: &schema::BuildOptions) -> Result<(), Response> {
     let Some(g) = &options.guard else { return Ok(()) };
     let bad = |m: String| err(StatusCode::BAD_REQUEST, m);
     if let Some(p) = &g.policy {
@@ -106,32 +88,34 @@ pub fn check_request(state: &AppState, caller: &Caller, options: &schema::BuildO
         return Err(bad("guard: at most 100 exceptions in a request".to_string()));
     }
     for a in &g.allow {
-        exceptions::checked(a, is_admin(caller)).map_err(bad)?;
+        exceptions::checked(a, false).map_err(bad)?;
     }
     if !g.allow.is_empty() {
-        may_allow(state, caller)?;
+        may_allow(state, false)?;
     }
     Ok(())
 }
 
 /// When the server's own policy is `deny`, only an administrator accepts.
 #[allow(clippy::result_large_err)]
-fn may_allow(state: &AppState, caller: &Caller) -> Result<(), Response> {
+fn may_allow(state: &AppState, by_admin: bool) -> Result<(), Response> {
     let deny = guard::of(&state.conn).settings.floor == crate::advisories::check::Policy::Deny;
-    if deny && !is_admin(caller) {
-        return Err(err(StatusCode::FORBIDDEN, "The policy of this server is deny: only an administrator can allow an advisory"));
+    if deny && !by_admin {
+        return Err(err(StatusCode::FORBIDDEN, "The policy of this server is deny: only an administrator can allow an advisory (koval guard allow --all)"));
     }
     Ok(())
 }
 
 /// Keeps the exceptions of a build request; call it when the job is stored.
-pub fn keep_request(conn: &rusqlite::Connection, caller: &Caller, job: &crate::queue::Job) -> Result<(), String> {
+pub fn keep_request(conn: &rusqlite::Connection, job: &crate::queue::Job) -> Result<(), String> {
     for a in job.options.guard.iter().flat_map(|g| &g.allow) {
-        exceptions::add(conn, job.token_id, &store::program_of(job), &exceptions::checked(a, is_admin(caller))?)?;
+        exceptions::add(conn, job.token_id, &store::program_of(job), &exceptions::checked(a, false)?)?;
     }
     Ok(())
 }
 
+/// `POST /guard/exceptions`: for the caller's own builds. Under `/admin`: for
+/// everybody who builds the program.
 pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: axum::body::Bytes) -> Response {
     let q: GuardExceptionRequest = match crate::routes::parse_json(&body) {
         Ok(q) => q,
@@ -145,11 +129,11 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
         return err(StatusCode::BAD_REQUEST, "Invalid package or binary name");
     }
     let asked = GuardAllow { advisory: q.advisory, component: q.component, version: q.version, reason: q.reason, until: q.until };
-    let exception = match exceptions::checked(&asked, is_admin(&caller)) {
+    let exception = match exceptions::checked(&asked, caller.others) {
         Ok(e) => e,
         Err(e) => return err(StatusCode::BAD_REQUEST, e),
     };
-    if let Err(r) = may_allow(&state, &caller) {
+    if let Err(r) = may_allow(&state, caller.others) {
         return r;
     }
     let program = store::program(&q.program.project, q.program.package.as_deref(), q.program.binary.as_deref());
@@ -167,7 +151,7 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
 
 pub async fn end_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    match exceptions::end(&conn, id, caller.id, is_admin(&caller)) {
+    match exceptions::end(&conn, id, caller.id, caller.others) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => err(StatusCode::NOT_FOUND, "Exception not found"),
         Err(e) => database(e),

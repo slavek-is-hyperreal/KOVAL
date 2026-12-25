@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 mod archive;
 mod download;
+mod guard;
 mod help;
 mod interrupt;
 mod link;
@@ -88,6 +89,8 @@ enum Commands {
     },
     /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
     Plan(RequestArgs),
+    /// Known vulnerabilities in what is built: the advisories, a check, alerts, exceptions
+    Guard(guard::GuardArgs),
     /// Hardware profile of this machine (measured now), or of a saved profile file
     Probe {
         /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
@@ -161,7 +164,7 @@ enum Commands {
 
 /// The options that make a build request: the same for `build` and `plan`.
 #[derive(Args, Debug)]
-struct RequestArgs {
+pub struct RequestArgs {
     /// Project git URL
     project: String,
     /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
@@ -1285,6 +1288,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Plan(Box::new(plan))
         }
+        Commands::Guard(g) => guard::run(client(&config, &tokens)?, g.command)?.into(),
         Commands::Build { request, wait, output, log } => {
             let after = After { wait, output, log, here: request.profile.is_none(), name: project_name(&request.project) };
             build(&config, &tokens, r, request, after)?
@@ -1350,6 +1354,10 @@ fn main() {
             // `plugin check` ends with what it found.
             if let Output::Plugin(done) = &out {
                 std::process::exit(done.exit_code());
+            }
+            // `guard check`: 5 when the policy would refuse.
+            if let Output::Guard(said) = &out {
+                std::process::exit(said.exit_code());
             }
         }
         Ok(None) => {}

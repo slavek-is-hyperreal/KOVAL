@@ -182,6 +182,11 @@ against the current schema.
 | `request.made` | ordinary | after |
 | `request.closed` | ordinary | always |
 | `break_glass.made` | lasting | reserve |
+| `guard.verdict` | ordinary | after |
+| `guard.alert` | ordinary | after |
+| `guard.alert_closed` | ordinary | after |
+| `guard.allowed` | lasting | after |
+| `guard.allow_ended` | lasting | after |
 | `roles.loaded` | lasting | gate |
 | `roles.refused` | lasting | always |
 | `key.made` | lasting | gate |

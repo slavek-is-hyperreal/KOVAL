@@ -5,6 +5,7 @@
 //! out; there is no fallback to another session.
 
 mod account;
+pub mod guard;
 
 use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
@@ -80,6 +81,8 @@ struct Inner {
     /// Counts the user's actions: a late answer must not change a screen they have left.
     nav: u64,
     account: account::State,
+    /// The alerts on the Guard screen.
+    alerts: Vec<schema::guard::GuardAlert>,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
 }
@@ -135,7 +138,8 @@ fn logged_out(error: &str) -> Patch {
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
         "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_st" => "", "d_title" => "", "d_error" => "",
-        "cancel" => "", "error" => error,
+        "cancel" => "", "error" => error, "d_guard" => "", "d_guard_bad" => "",
+        "gd_alerts" => Vec::<String>::new(), "gd_head" => "", "gd_note" => "", "gd_state" => "", "gd_state_bad" => "",
     });
     p
 }
@@ -159,7 +163,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), alerts: vec![], task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -178,6 +182,7 @@ impl Panel {
         }
         let known = matches!(ev.action.as_str(), "open_login" | "login_stop" | "logout" | "builds" | "refresh" | "cancel" | "cancel_yes" | "cancel_no")
             || ev.action.starts_with("open_build:")
+            || guard::is_action(&ev.action)
             || account::is_action(&ev.action);
         if !known {
             return None;
@@ -210,6 +215,7 @@ impl Panel {
             "cancel" => Ok(patch! { "cancel" => "sure" }),
             "cancel_no" => Ok(patch! { "cancel" => "ask" }),
             "cancel_yes" => self.cancel(&s).await,
+            a if guard::is_action(a) => self.guard(&s, a).await,
             a if account::is_action(a) => self.account(&s, a, &ev.state).await,
             a => self.open_build(&s, a).await,
         };
@@ -447,6 +453,7 @@ impl Panel {
     async fn status_patch(&self, s: &Session, job: &JobSummary) -> Res<(Patch, bool)> {
         let st: JobStatusView = self.koval.get(&format!("/build/{}/status", job.id), Some(&self.token(s).await?)).await?;
         let mut p = view::build(job, &st, now());
+        p.extend(guard::facts(&st));
         let done = view::is_final(&st.status.status);
         if done {
             p.extend(patch! { "cancel" => "" });

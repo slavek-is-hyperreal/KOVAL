@@ -58,7 +58,7 @@ impl ExitCode {
     }
 }
 
-/// Stable error codes. Families: U usage, A auth, P policy, N not-found,
+/// Stable error codes. Families: U usage, A auth, P policy, G Guard, N not-found,
 /// B build, I infra, R rate-limit, V verification, C cancellation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -92,6 +92,8 @@ pub enum ErrorCode {
     SourceLimit,
     Infra,
     LogDown,
+    GuardRefused,
+    GuardUnchecked,
     Network,
     BadResponse,
     Timeout,
@@ -191,6 +193,12 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
     (ErrorCode::LogDown, CodeInfo { code: "KV-L0001", name: "log_unwritable", exit: ExitCode::Infra,
         summary: "The server's event log cannot be written, so the server starts no job and gives no right (HTTP 503).",
         hint: "An administrator of the server finds the reason in the server's own log (docs/log.md)." }),
+    (ErrorCode::GuardRefused, CodeInfo { code: "KV-G0001", name: "guard_refused", exit: ExitCode::Policy,
+        summary: "KOVAL Guard refused the build: a part of the program has a known vulnerability and the policy is \"deny\", or a public database lists it as malicious. Nothing was built.",
+        hint: "Update the part to the version the message names and commit the lock file. A vulnerability can be allowed for a time: koval guard allow --help. A malicious package cannot." }),
+    (ErrorCode::GuardUnchecked, CodeInfo { code: "KV-G0002", name: "guard_unchecked", exit: ExitCode::Policy,
+        summary: "KOVAL Guard could not check the program and the policy is \"deny\": the advisories on the server are missing, damaged or too old, or the list of parts cannot be read. Nothing was built.",
+        hint: "Look at: koval guard status. An administrator of the server finds the reason with: systemctl status koval-advisories." }),
     (ErrorCode::Network, CodeInfo { code: "KV-I0002", name: "network", exit: ExitCode::Infra,
         summary: "The server could not be reached.", hint: "Check the server URL and network." }),
     (ErrorCode::BadResponse, CodeInfo { code: "KV-I0003", name: "bad_response", exit: ExitCode::Infra,
@@ -247,6 +255,10 @@ impl ErrorCode {
     pub fn of_failed_job(error_msg: &str) -> ErrorCode {
         if error_msg.starts_with("KV-I0001:") {
             ErrorCode::Infra
+        } else if error_msg.starts_with("KV-G0001:") {
+            ErrorCode::GuardRefused
+        } else if error_msg.starts_with("KV-G0002:") {
+            ErrorCode::GuardUnchecked
         } else {
             ErrorCode::BuildFailed
         }

@@ -29,7 +29,7 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
-    if let Err(r) = super::guard::check_request(&state, &caller, &payload.options) {
+    if let Err(r) = super::guard::check_request(&state, &payload.options) {
         return r;
     }
 
@@ -90,7 +90,7 @@ pub async fn build_handler(
         if let Err(e) = db::set_job_options(&conn, &job.id, &job.options) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         }
-        if let Err(e) = super::guard::keep_request(&conn, &caller, &job) {
+        if let Err(e) = super::guard::keep_request(&conn, &job) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
         if let Err(e) = db::set_job_request(&conn, &job) {

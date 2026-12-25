@@ -22,7 +22,7 @@ pub use koval_lang::{self as lang, text, tr, word};
 
 koval_lang::languages!("pl");
 
-pub use client::{ApiClient, ArtifactStream, CancelAnswer, InstallCode, InstallGrant, JobStatusView, LogStream, SseEvent};
+pub use client::{ApiClient, ArtifactStream, CancelAnswer, GuardNow, InstallCode, InstallGrant, JobStatusView, LogStream, SseEvent};
 pub use config::Config;
 pub use error::{ErrorCode, ExitCode, KovalError};
 pub use token::{ChainTokenSource, StaticToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
