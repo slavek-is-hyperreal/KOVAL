@@ -65,4 +65,4 @@ First releases (planned; see [roadmap.md](roadmap.md#popular-projects-build-as-t
 
 ## After `main` moves
 
-Check the website (`site/`: home page, compatibility, roadmap) and the README status against what changed, and run `site/pages/compat.py` and `site/pages/roadmap.py` (`docs.yml` fails when a page is older than its data; after new measurements `compat.py` asks for their day, `--date`). Blog posts keep their date and are not rewritten; a correction is added as a dated note.
+Check the website (`site/`: home page, compatibility, roadmap) and the README status against what changed, and run `site/pages/build.py` (`docs.yml` fails when a page is older than its data; after new measurements `site/pages/compat.py` asks for their day, `--date`). For a release write its number into `RELEASE` in `site/pages/frame.py` first: every text of the site that depends on it changes. Blog posts keep their date and are not rewritten; a correction is added as a dated note.

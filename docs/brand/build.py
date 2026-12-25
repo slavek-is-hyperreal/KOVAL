@@ -486,80 +486,89 @@ def page(lang):
 
     text = re.sub(r"\{\{([^}]+)\}\}", fill, text)
     write("koval-brand.%s.html" % lang, text)
-    site_page(lang, text)
+    return site_page(lang, text)
 
 
-# Loaded after the site's own style: what the brand book needs beside it. The site is dark only.
-SITE_CSS = """.only-dark { display: inline; } .only-light { display: none; }
-h2::before, h3::before { content: none; }
-.projects a, header nav a { display: inline; padding: 0; }
-p, ul, ol { margin: 1em 0; }
-.say p, .say b { margin-top: 0; }
-.say p { margin: 0; }
-.toc ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 1.5rem 0 0; list-style: none; border-block: 1px solid var(--line); }
-.toc a { display: block; margin: 0; padding: .35rem 0; color: var(--link); }
-.brand svg { display: block; width: 158px; height: 44px; }
+# Loaded after the site's own style: what the brand book needs beside it.
+SITE_CSS = """body { max-width: none; padding: 0; }
+header .logo svg { display: block; width: 143px; height: auto; }
+main nav ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 1.5rem 0 0; list-style: none; border-block: 1px solid var(--line); }
+main nav a { display: block; padding: .35rem 0; }
+.k-flow h2 { margin: 5.5rem 0 1.5rem; }
+.k-flow > h1 { margin-bottom: 1.5rem; }
+.cover { margin: 0 0 2rem; }
 .demo, .tile { min-width: 0; }
-h2 { margin: 5.5rem 0 1.5rem; font-size: clamp(2.4rem, 7.5vw, 3.1rem); color: var(--koval-text); }
-pre.term { margin: 0; font-size: .8rem; }
-@media (max-width: 34rem) { .toc ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.say p, .blank p, .cover p { margin: 0; }
+pre.term { max-width: none; margin: 0; font-size: .8rem; }
+@media (prefers-color-scheme: dark) { .logo .only-light { display: none; } .logo .only-dark { display: inline; } }
+@media (max-width: 34rem) { main nav ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 """
 
 
+def drawings():
+    """Every drawing of this folder that brings its own colours: shapes -> (file name, text)."""
+    out = {}
+    for folder in ("mascot", "parts", "logo", os.path.join("logo", "proposal")):
+        for name in sorted(os.listdir(os.path.join(HERE, folder))):
+            if name.endswith(".svg"):
+                text = read(folder, name)
+                if "currentColor" not in text or folder == "mascot":
+                    out.setdefault(re.sub(r"^.*?</title>", "", text.strip(), flags=re.S), ("%s-%s" % (folder.replace(os.sep, "-"), name), text))
+    return out
+
+
+def as_files(page_):
+    """The page with its drawings as files of the site instead of shapes in the text: it weighs half as much."""
+    known, used = drawings(), {}
+
+    def one(m):
+        found = known.get(m.group(3))
+        if not found:
+            return m.group(0)
+        used[found[0]] = found[1]
+        w, h = re.search(r'viewBox="\S+ \S+ (\S+) (\S+)"', m.group(1)).groups()
+        style = re.search(r' style="[^"]*"', m.group(1))
+        title = m.group(2) if m.group(2) is not None and 'aria-hidden="true"' not in m.group(1) else ""
+        return '<img src="/img/brand/%s" alt="%s" width="%s" height="%s"%s loading="lazy">' % (found[0], title.replace('"', "&quot;"), round(float(w)), round(float(h)), style.group(0) if style else "")
+
+    return re.sub(r"(<svg xmlns[^>]*>)(?:<title>(.*?)</title>)?(.*?</svg>)", one, page_, flags=re.S), used
+
+
 def site_page(lang, book):
-    """The brand book as an ordinary page of the site: its header, menu, colours and footer, taken from the roadmap page,
-    without the open decisions. One file: the styles and marks are inside (site/_headers allows that here)."""
-    here, there = label(lang, ("/brand/", "/pl/brand/"), ("/pl/brand/", "/brand/"))
-    frame = read(ROOT, "site", *label(lang, (), ("pl",)), "roadmap", "index.html")
-    style = (":root { color-scheme: dark; %s }\n" % " ".join((FIXED + variables("dark", "")).split("\n"))
-             + FORCED + PAPERS + read("src", "book.css") + read(ROOT, "site", "style.css") + SITE_CSS)
+    """The brand book as an ordinary page of the site, in the frame of site/pages/frame.py, without the open decisions.
+    The styles are inside (site/_headers allows that here); the grain of the paper stays out, it is too heavy for old computers."""
+    sys.path.insert(0, os.path.join(ROOT, "site", "pages"))
+    import frame as F
+    own = read(ROOT, "site", "style.css")
+    style = "<style>\n%s</style>" % (AUTO + FORCED + PAPERS + read("src", "book.css") + own[own.index(":root {\n  --line"):] + SITE_CSS)
     name = label(lang, "Brand book", "Księga znaku")
     lead = label(lang, "How KOVAL and SWARog look and speak: the marks, colours, type, and what not to do with them.",
                  "Jak wyglądają i jak mówią KOVAL i SWARog: logo, kolory, pismo i to, czego z nimi nie robić.")
     about = re.search(r'<p class="lead">.*?</p>\n<p>(.*?)</p>', book, re.S)
     toc = re.search(r'<nav aria-label="([^"]*)">(<ol>.*?</ol>)</nav>', book, re.S)
     main = re.search(r"<main>(.*?)<h2 id=\"open\">", book, re.S)
-    menu = re.search(r"<body>\n(.*?<main>)", frame, re.S)
-    foot = re.search(r"</main>.*", frame, re.S)
     cover = re.search(r'<div class="cover">.*?</div>\n(?=<p class="lead">)', book, re.S)
-    if not (about and toc and main and menu and foot and cover):
-        problems.append("site page %s: the book or the roadmap page changed its shape" % lang)
+    if not (about and toc and main and cover):
+        problems.append("site page %s: the book changed its shape" % lang)
         return
-    logo = re.sub(r' (width|height)="[^"]*"', "", read("logo", "koval-dark.svg").strip(), count=2)
-    top, swaps = re.subn(r'<img src="/logo/koval-dark.svg"[^>]*>', lambda _: logo, menu.group(1))
-    top = top.replace(' aria-current="page"', "").replace('href="%s"' % label(lang, "/pl/roadmap/", "/roadmap/"), 'href="%s"' % there)
-    # The link to the other language is the second one to a roadmap; the menu entry of this language stays.
-    if swaps != 1 or there not in top:
-        problems.append("site page %s: the menu of the roadmap page changed its shape" % lang)
     items = re.sub(r'<li><a href="#open">[^<]*</a>', "", toc.group(2))
-    head = """<!doctype html>
-<html lang="%s">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s - KOVAL</title>
-<meta name="description" content="%s">
-<link rel="canonical" href="https://koval.slavekm.pl%s">
-<link rel="alternate" hreflang="%s" href="https://koval.slavekm.pl%s">
-<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
-<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
-<link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
-<meta name="twitter:card" content="summary_large_image">
-<style>
-%s</style>
-</head>
-<body>
-""" % (lang, name, label(lang, "The marks, colours, type and tone of voice of KOVAL and SWARog.", "Znaki, kolory, pismo i sposób mówienia KOVALa i SWARoga."),
-       here, label(lang, "pl", "en"), there, style)
-    write(os.path.join(ROOT, "site", *here.strip("/").split("/"), "index.html"),
-          head + top + '\n\n<h1>%s</h1>\n%s<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
-              name, re.sub(r'<(/?)h1>', lambda m: '</p>' if m.group(1) else '<p class="slogan">', cover.group(0)), lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
+    body = '<div class="k-flow">\n<h1>%s</h1>\n%s<p class="lead">%s</p>\n<p>%s</p>\n<nav aria-label="%s">%s</nav>\n%s</div>' % (
+        headline(name), re.sub(r"<(/?)h1>", lambda m: "</p>" if m.group(1) else '<p class="slogan">', cover.group(0)), lead, about.group(1), toc.group(1), items, main.group(1))
+    body = re.sub(r'<svg class="sheet grain".*?</svg>', "", body, flags=re.S)
+    body, used = as_files(body)
+    l = ("en", "pl").index(lang)
+    text = F.page(l, "/brand/", "%s - KOVAL" % name, label(lang, "The marks, colours, type and tone of voice of KOVAL and SWARog.", "Znaki, kolory, pismo i sposób mówienia KOVAL‑a i SWARoga."), body, style=style)
+    write(os.path.join(ROOT, "site", *(F.PREFIX[l] + "/brand/index.html").strip("/").split("/")), text)
+    for file, drawing in used.items():
+        write(os.path.join(ROOT, "site", "img", "brand", file), drawing)
+    return set(used)
 
 
 if os.path.exists(os.path.join(HERE, "src", "book.en.html")):
-    page("en")
-    page("pl")
+    wanted = (page("en") or set()) | (page("pl") or set())
+    folder = os.path.join(ROOT, "site", "img", "brand")
+    for file in sorted(set(os.listdir(folder) if os.path.isdir(folder) else ()) - wanted):
+        problems.append("no page uses it, remove it: site/img/brand/" + file)
 
 for name in ("koval-dark", "koval-light", "favicon"):
     write(os.path.join(THEME, "img", name + ".svg"), read("logo", name + ".svg"))

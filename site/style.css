@@ -11,8 +11,8 @@
   --koval-size-h1: 2.1rem;
   --koval-line-body: 1.6;
   --koval-line-head: 1.2;
-  --koval-radius: .5rem;
-  --koval-radius-card: .6rem;
+  --koval-radius: 0;
+  --koval-radius-card: 0;
   --koval-border: 1px;
   --koval-focus-width: 2px;
   --koval-focus-gap: 2px;
@@ -153,11 +153,16 @@ th { font-weight: 600; }
 .draft { padding: .6rem .9rem; background: var(--koval-warn-bg); border-left: 5px solid var(--accent); }
 section { margin: 0; }
 main > section:not(.k-band) { padding: 3.5rem 0 0; }
+.k-flow { padding-top: 2rem; }
+.k-flow > h1:first-child, .k-flow > .defs + h1 { margin-top: .5rem; }
+h4 { margin: 1.25rem 0 .3rem; font-size: 1rem; }
+.k-jump a { display: inline-block; min-height: 44px; margin-right: 1.4rem; padding: .5rem 0; }
+.k-names { max-width: 60rem; }
 main > section > h2:first-child { margin-top: 0; }
 
 /* cut letters: a word is as wide as it is, the lines break between words */
 .cut { display: block; line-height: 1; }
-.cut svg { display: inline-block; width: auto; height: 1.36em; max-width: none; margin: 0; vertical-align: baseline; }
+.cut svg { display: inline-block; width: auto; height: 1.36em; max-width: none; margin: -.06em 0 -.1em -.04em; vertical-align: bottom; }
 h1 .cut { font-size: 3.5rem; font-size: clamp(2.6rem, 11.5vw, 6rem); }
 h2 .cut { font-size: 2.7rem; font-size: clamp(2.5rem, 9.5vw, 3.6rem); }
 h1:has(.cut), h2:has(.cut) { max-width: none; }
@@ -184,8 +189,8 @@ h1:has(.cut), h2:has(.cut) { max-width: none; }
 .k-band .k-go .k-main { background: var(--koval-paper-ink); border-color: var(--koval-paper-ink); color: var(--koval-paper-light); }
 
 /* home */
-.k-hero h1 .cut { font-size: 5rem; font-size: clamp(2.3rem, 14.6vw, 10.6rem); }
-html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 13.6vw, 9rem); }
+.k-hero h1 .cut { font-size: 5rem; font-size: clamp(2.3rem, 13.8vw, 10.6rem); }
+html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 11.1vw, 8.4rem); }
 .k-hero h1 { margin-bottom: 1.5rem; }
 .k-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 3.5rem; }
 .k-split p { margin-top: 0; }
@@ -239,7 +244,8 @@ html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 13.6vw, 9rem); }
 footer { margin-top: 5rem; padding-top: 1.5rem; padding-bottom: 3rem; border-top: 0; font-size: .95rem; color: var(--dim); }
 footer::before { content: ""; display: block; height: 1px; margin-bottom: 1.5rem; background: var(--line); }
 footer ul { display: flex; flex-wrap: wrap; gap: .1rem 1.6rem; max-width: none; margin: 0 0 1rem; padding: 0; list-style: none; }
-footer a { display: inline-block; padding: .55rem 0; }
+footer a { display: inline-block; padding: .4rem 0; }
+footer li { margin: 0; }
 footer p { margin: 0; }
 footer .others { margin-bottom: 1rem; }
 
