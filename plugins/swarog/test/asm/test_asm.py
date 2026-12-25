@@ -198,7 +198,7 @@ class Asm(unittest.TestCase):
         # what is chosen need not be an instruction we replace
         for x, y in (("mov $1, %eax", "mov $0, %eax"), (".byte 0x90", ".byte 0xcc"), ("nop", ""), ("jmp a", "jmp c"), (".p2align 4", ""),
                      (".globl c", ""), (".comm c2,8,8", ".comm c2,16,8"), (".fill 2,1,0x90", ".fill 2,1,0xcc"), (".section .rodata", ""), (".set k, 1", ".set k, 2"),
-                     (".uleb128 1", ".uleb128 2"), ("mov $x, %eax", "mov $y, %eax"), ("jmp 7f\n7:", "nop\n7:")):
+                     (".data\n.uleb128 1\n.text", ".data\n.uleb128 2\n.text"), ("mov $x, %eax", "mov $y, %eax"), ("jmp 7f\n7:", "nop\n7:")):
             self.refused("a: " + site + "b:\n.if b - a > 16\n" + x + "\n.else\n" + y + "\n.endif\nc: ret\n.quad 0\n", "does not fit the file")
 
     def test_same_file_in_both_passes(self):
