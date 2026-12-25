@@ -9,15 +9,18 @@
 //! ```
 //!
 //! The manifest is written by the mirror after a complete download; its
-//! `fetched_at` is the date of the data. The copy is read whole or not at all:
-//! one missing, extra, oversized or unreadable file makes it damaged, since a
-//! skipped entry would look like "no known advisory". Everything in it is
-//! untrusted input.
+//! `fetched_at` is the date of the data. A copy that is not the one the
+//! manifest describes (a missing or extra file, a link, a wrong count) is
+//! damaged as a whole. Others write the entries, so one that cannot be read
+//! does not end Guard: it is counted and named, and what it speaks of (its
+//! package or repository, else its whole ecosystem) is not fully checked.
+//! Above a small number the copy is damaged. Everything in it is untrusted.
 
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
+use std::sync::Arc;
 
 pub const MANIFEST: &str = "koval-advisories.json";
 /// Data directories a manifest may name (the OSV ecosystem names).
@@ -26,6 +29,10 @@ pub const ECOSYSTEMS: &[&str] = &["crates.io", "Debian", "GIT"];
 const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 const MAX_ID_BYTES: usize = 128;
 const MAX_SUMMARY_CHARS: usize = 300;
+/// Unreadable entries that a report names.
+const MAX_NAMED: usize = 20;
+/// The Debian releases of the guest images; others are not kept in memory.
+pub const DEBIAN_RELEASES: &[&str] = &["12", "13"];
 
 /// Bounds of one load.
 #[derive(Debug, Clone)]
@@ -33,11 +40,15 @@ pub struct Limits {
     pub file_bytes: u64,
     pub total_bytes: u64,
     pub files: usize,
+    /// Unreadable entries of one ecosystem that are tolerated (or one in a
+    /// thousand, whichever is more; never half of them).
+    pub bad_files: usize,
+    pub debian_releases: Vec<String>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000 }
+        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect() }
     }
 }
 
@@ -91,7 +102,8 @@ pub struct Affected {
     pub ecosystem: String,
     pub name: String,
     pub ranges: Vec<Range>,
-    pub versions: Vec<String>,
+    /// Shared between entries: the Debian data repeat them.
+    pub versions: Vec<Arc<str>>,
     /// A notice such as "unmaintained" (RustSec `informational`).
     pub notice: bool,
 }
@@ -103,6 +115,8 @@ pub struct Advisory {
     pub summary: String,
     pub severity: Severity,
     pub withdrawn: bool,
+    /// The CVEs that a Debian security notice (`DSA`, `DLA`) repairs.
+    pub bundle: Vec<String>,
     pub affected: Vec<Affected>,
 }
 
@@ -162,8 +176,11 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
     let mut aliases = raw.aliases;
     // Debian's per-CVE entries name their CVE as `upstream`. Other entries
     // may bundle many upstream problems, which are not other names of them.
+    let mut bundle = Vec::new();
     if raw.id.starts_with("DEBIAN-CVE-") {
         aliases.extend(raw.upstream);
+    } else if raw.id.starts_with("DSA-") || raw.id.starts_with("DLA-") {
+        bundle = raw.upstream.into_iter().filter(|u| u.starts_with("CVE-") && id_ok(u)).collect();
     }
     aliases.sort();
     aliases.dedup();
@@ -216,11 +233,33 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
                     Range { kind, repo: r.repo.map(|u| super::components::repository(&u)), events }
                 })
                 .collect();
-            Affected { ecosystem, name, ranges, versions: a.versions, notice }
+            Affected { ecosystem, name, ranges, versions: a.versions.into_iter().map(Arc::from).collect(), notice }
         })
         .collect();
     let summary = clean(raw.summary.as_deref().or(raw.details.as_deref()).unwrap_or(""), MAX_SUMMARY_CHARS);
-    Ok(Advisory { id: raw.id, aliases, summary, severity, withdrawn: raw.withdrawn.is_some(), affected })
+    Ok(Advisory { id: raw.id, aliases, summary, severity, withdrawn: raw.withdrawn.is_some(), bundle, affected })
+}
+
+/// Packages (ecosystem, name) and repositories.
+type Named = (Vec<(String, String)>, Vec<String>);
+
+/// What an entry that cannot be read speaks of: packages and repositories.
+/// `None` when any part of it names neither.
+fn salvage(bytes: &[u8]) -> Option<Named> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let (mut packages, mut repos) = (Vec::new(), Vec::new());
+    for a in value.get("affected")?.as_array().filter(|a| !a.is_empty())? {
+        let text = |key: &str| a.get("package")?.get(key)?.as_str().map(str::to_string);
+        let package = text("ecosystem").zip(text("name"));
+        let named: Vec<String> =
+            a.get("ranges").and_then(|r| r.as_array()).into_iter().flatten().filter_map(|r| r.get("repo")?.as_str()).map(super::components::repository).collect();
+        if package.is_none() && named.is_empty() {
+            return None;
+        }
+        packages.extend(package);
+        repos.extend(named);
+    }
+    Some((packages, repos))
 }
 
 #[derive(Deserialize)]
@@ -235,8 +274,9 @@ struct ManifestEntry {
     files: usize,
 }
 
-/// A regular file of at most `max` bytes; links, pipes and devices are refused.
-fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+/// A regular file, `None` when it is larger than `max` bytes; links, pipes and
+/// devices are refused.
+fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     let shown = path.display();
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{shown}: {e}"))?;
     if !meta.is_file() {
@@ -245,10 +285,7 @@ fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let file = std::fs::File::open(path).map_err(|e| format!("{shown}: {e}"))?;
     file.take(max.saturating_add(1)).read_to_end(&mut out).map_err(|e| format!("{shown}: {e}"))?;
-    if out.len() as u64 > max {
-        return Err(format!("{shown}: larger than {max} bytes"));
-    }
-    Ok(out)
+    Ok((out.len() as u64 <= max).then_some(out))
 }
 
 /// The loaded data.
@@ -261,6 +298,13 @@ pub struct Database {
     pub ecosystems: BTreeMap<String, usize>,
     /// Debian releases that any entry names (`13`).
     pub debian_releases: BTreeSet<String>,
+    /// Entries that could not be read, and the first of them by name.
+    pub unreadable: usize,
+    pub unreadable_entries: Vec<String>,
+    /// Ecosystems with an unreadable entry that names nothing.
+    pub incomplete: BTreeSet<String>,
+    suspect_packages: HashSet<(String, String)>,
+    suspect_repos: HashSet<String>,
     advisories: Vec<Advisory>,
     by_package: HashMap<(String, String), Vec<usize>>,
     by_repo: HashMap<String, Vec<usize>>,
@@ -282,7 +326,8 @@ impl Database {
     }
 
     fn read(root: &Path, limits: &Limits) -> Result<Database, String> {
-        let m: Manifest = serde_json::from_slice(&read_bounded(&root.join(MANIFEST), MAX_MANIFEST_BYTES)?).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let manifest = read_bounded(&root.join(MANIFEST), MAX_MANIFEST_BYTES)?.ok_or_else(|| format!("{MANIFEST}: too large"))?;
+        let m: Manifest = serde_json::from_slice(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
         if m.schema != 1 {
             return Err(format!("{MANIFEST}: schema {} is not read by this server", m.schema));
         }
@@ -300,11 +345,17 @@ impl Database {
             fetched_unix,
             ecosystems: BTreeMap::new(),
             debian_releases: BTreeSet::new(),
+            unreadable: 0,
+            unreadable_entries: Vec::new(),
+            incomplete: BTreeSet::new(),
+            suspect_packages: HashSet::new(),
+            suspect_repos: HashSet::new(),
             advisories: Vec::new(),
             by_package: HashMap::new(),
             by_repo: HashMap::new(),
         };
         let (mut files, mut bytes) = (0usize, 0u64);
+        let mut versions = HashSet::new();
         for (name, entry) in &m.ecosystems {
             if !ECOSYSTEMS.contains(&name.as_str()) || entry.files == 0 {
                 return Err(format!("{MANIFEST}: unknown or empty ecosystem"));
@@ -313,7 +364,7 @@ impl Database {
             if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 return Err(format!("{}: not a directory", dir.display()));
             }
-            let mut found = 0;
+            let (mut found, mut bad) = (0usize, 0usize);
             for f in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
                 let path = f.map_err(|e| format!("{}: {e}", dir.display()))?.path();
                 files += 1;
@@ -325,21 +376,56 @@ impl Database {
                     return Err(format!("{}: not a .json file", path.display()));
                 }
                 let data = read_bounded(&path, limits.file_bytes)?;
-                bytes += data.len() as u64;
+                bytes += data.as_ref().map_or(limits.file_bytes, |d| d.len() as u64);
                 if bytes > limits.total_bytes {
                     return Err(format!("more than {} bytes", limits.total_bytes));
                 }
-                db.add(parse_advisory(&data).map_err(|e| format!("{}: {e}", path.display()))?);
+                match data.as_deref().map(parse_advisory) {
+                    Some(Ok(a)) => db.add(a, &limits.debian_releases, &mut versions),
+                    _ => {
+                        bad += 1;
+                        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                        db.unreadable_entries.push(clean(&format!("{name}/{file}"), 2 * MAX_ID_BYTES));
+                        match data.as_deref().and_then(salvage) {
+                            Some((packages, repos)) => {
+                                db.suspect_packages.extend(packages);
+                                db.suspect_repos.extend(repos);
+                            }
+                            None => {
+                                db.incomplete.insert(name.clone());
+                            }
+                        }
+                    }
+                }
             }
             if found != entry.files {
                 return Err(format!("{}: {found} files, the manifest says {}", dir.display(), entry.files));
             }
+            if bad > limits.bad_files.max(found / 1000) || (bad > 0 && bad * 2 >= found) {
+                return Err(format!("{}: {bad} of {found} entries cannot be read", dir.display()));
+            }
+            db.unreadable += bad;
             db.ecosystems.insert(name.clone(), found);
         }
+        // The same report for the same data, whatever the directory order.
+        db.unreadable_entries.sort();
+        db.unreadable_entries.truncate(MAX_NAMED);
         Ok(db)
     }
 
-    fn add(&mut self, a: Advisory) {
+    fn add(&mut self, mut a: Advisory, releases: &[String], versions: &mut HashSet<Arc<str>>) {
+        a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| releases.iter().any(|x| x == r)));
+        if a.affected.is_empty() {
+            return;
+        }
+        for v in a.affected.iter_mut().flat_map(|f| f.versions.iter_mut()) {
+            match versions.get(v) {
+                Some(shared) => *v = shared.clone(),
+                None => {
+                    versions.insert(v.clone());
+                }
+            }
+        }
         let i = self.advisories.len();
         let mut packages = BTreeSet::new();
         let mut repos = BTreeSet::new();
@@ -363,6 +449,15 @@ impl Database {
 
     pub fn of_package<'a>(&'a self, ecosystem: &str, name: &str) -> impl Iterator<Item = &'a Advisory> {
         self.by_package.get(&(ecosystem.to_string(), name.to_string())).into_iter().flatten().map(|&i| &self.advisories[i])
+    }
+
+    /// Whether an unreadable entry names this package.
+    pub fn suspect_package(&self, ecosystem: &str, name: &str) -> bool {
+        self.suspect_packages.contains(&(ecosystem.to_string(), name.to_string()))
+    }
+
+    pub fn suspect_repository(&self, repo: &str) -> bool {
+        self.suspect_repos.contains(repo)
     }
 
     /// Advisories with commit ranges of this (normalised) repository.

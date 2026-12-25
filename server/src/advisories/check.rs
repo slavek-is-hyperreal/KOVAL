@@ -13,6 +13,7 @@ pub const DEFAULT_MAX_AGE_DAYS: u32 = 3;
 pub const CODE_REFUSED: &str = "KV-G0001";
 /// Refused because the check could not be made (`deny`).
 pub const CODE_UNCHECKED: &str = "KV-G0002";
+const MAX_GIT_EVENTS: usize = 2000;
 /// A clock of the mirror may run this far ahead.
 const MAX_SKEW_SECS: i64 = 86_400;
 
@@ -121,6 +122,12 @@ pub struct DatabaseInfo {
     pub max_age_days: u32,
     /// Ecosystem to number of entries.
     pub ecosystems: BTreeMap<String, usize>,
+    /// Entries of the data that could not be read; the first of them by name.
+    pub unreadable: usize,
+    pub unreadable_entries: Vec<String>,
+    /// Ecosystems that are not fully checked: nobody can say what one of
+    /// their unreadable entries speaks of.
+    pub incomplete: Vec<String>,
 }
 
 /// In the order of the panel.
@@ -190,6 +197,8 @@ pub enum Why {
     CommitHistoryNeeded,
     UnreadableVersion,
     UnreadableRange,
+    /// An entry of the data that names it could not be read.
+    UnreadableEntry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,10 +255,13 @@ impl Report {
             let possible = if f.basis == Basis::Exact { "" } else { "possibly " };
             out.push(format!("Guard: {possible}{} {}: {} ({:?}), {fixed}", c.name, c.version.as_deref().unwrap_or(""), f.id, f.kind));
         }
+        if self.database.unreadable > 0 {
+            out.push(format!("Guard: {} advisory entries could not be read: {}", self.database.unreadable, self.database.unreadable_entries.join(", ")));
+        }
         for f in &self.failed {
             out.push(format!("Guard: {}: {}", f.list, f.why));
         }
-        if self.findings.is_empty() && self.database.state == DbState::Ok {
+        if self.findings.is_empty() && self.database.state == DbState::Ok && self.database.incomplete.is_empty() {
             out.push(match self.compared {
                 0 => "Guard: nothing was identified, so nothing was compared".to_string(),
                 n => format!("Guard: no known advisory for the {n} components that were identified"),
@@ -342,6 +354,10 @@ fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
 /// The same for commits. Without history only the commits that the data names
 /// are decided.
 fn in_git_range(range: &Range, commit: &str, history: &dyn History) -> Answer {
+    // Every start is paired with every end: a bound on what others write.
+    if range.events.len() > MAX_GIT_EVENTS {
+        return None;
+    }
     let repo = range.repo.as_deref().unwrap_or("");
     let mut introduced = Vec::new();
     let mut ends = Vec::new();
@@ -386,7 +402,7 @@ fn match_version(a: &Advisory, ecosystem: &str, name: &str, scheme: Scheme, v: &
     let answers: Vec<(Answer, bool)> = entries
         .iter()
         .map(|f| {
-            let listed = f.versions.iter().any(|x| x == v || version::compare(scheme, x, v) == Some(Ordering::Equal));
+            let listed = f.versions.iter().any(|x| x.as_ref() == v || version::compare(scheme, x, v) == Some(Ordering::Equal));
             let ranges: Vec<&Range> = f.ranges.iter().filter(|r| r.kind != RangeKind::Git).collect();
             let answer = if listed {
                 Some(true)
@@ -469,6 +485,15 @@ fn group(hits: Vec<Hit>) -> Vec<(BTreeSet<String>, Vec<Hit>)> {
         rest.push((names, members));
         groups = rest;
     }
+    groups
+}
+
+/// A Debian security notice that repairs several CVEs is left out when each of
+/// them is a finding of its own.
+fn without_repeated_bundles(mut groups: Vec<(BTreeSet<String>, Vec<Hit>)>) -> Vec<(BTreeSet<String>, Vec<Hit>)> {
+    let bundle = |hits: &[Hit]| hits.iter().all(|h| !h.advisory.bundle.is_empty());
+    let covered: BTreeSet<String> = groups.iter().filter(|g| !bundle(&g.1)).flat_map(|g| g.0.iter().cloned()).collect();
+    groups.retain(|g| !bundle(&g.1) || !g.1.iter().flat_map(|h| &h.advisory.bundle).all(|cve| covered.contains(cve)));
     groups
 }
 
@@ -572,7 +597,11 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
         Source::SharedLibrary => Err(Some(Why::UnknownLibrary)),
         Source::CopiedSource => Err(Some(Why::CopiedSource)),
     };
-    let done = done.and_then(|()| undecided.map_or(Ok(()), |w| Err(Some(w))));
+    let mut done = done.and_then(|()| undecided.map_or(Ok(()), |w| Err(Some(w))));
+    let suspect = package(c).is_some_and(|(eco, ..)| db.suspect_package(&eco, &c.name)) || commit_of(c).is_some_and(|(repo, _)| db.suspect_repository(repo));
+    if suspect {
+        done = Err(Some(Why::UnreadableEntry));
+    }
     (hits, done)
 }
 
@@ -584,7 +613,7 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
         verdict: Verdict::NotChecked,
         refused: false,
         reasons: Vec::new(),
-        database: DatabaseInfo { state: DbState::Missing, stale: false, fetched_at: None, age_days: None, max_age_days, ecosystems: BTreeMap::new() },
+        database: DatabaseInfo { state: DbState::Missing, stale: false, fetched_at: None, age_days: None, max_age_days, ecosystems: BTreeMap::new(), unreadable: 0, unreadable_entries: Vec::new(), incomplete: Vec::new() },
         compared: 0,
         own: 0,
         not_compared: Vec::new(),
@@ -598,6 +627,9 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
             let age = now_unix.saturating_sub(db.fetched_unix);
             r.database.fetched_at = Some(db.fetched_at.clone());
             r.database.ecosystems = db.ecosystems.clone();
+            r.database.unreadable = db.unreadable;
+            r.database.unreadable_entries = db.unreadable_entries.clone();
+            r.database.incomplete = db.incomplete.iter().cloned().collect();
             // Data from the future: a wrong clock or a forged date.
             if age < -MAX_SKEW_SECS {
                 r.database.state = DbState::Damaged;
@@ -629,7 +661,7 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
                 Err(None) => r.own += 1,
                 Err(Some(why)) => r.not_compared.push(NotCompared { component: c.clone(), why }),
             }
-            let mut found: Vec<Finding> = group(hits).into_iter().map(|(names, hits)| finding(c, names, hits, policy)).collect();
+            let mut found: Vec<Finding> = without_repeated_bundles(group(hits)).into_iter().map(|(names, hits)| finding(c, names, hits, policy)).collect();
             found.sort_by(|a, b| a.id.cmp(&b.id));
             r.findings.extend(found);
         }
@@ -654,6 +686,10 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
         if r.not_compared.iter().any(uncovered) {
             r.reasons.push(Reason::DatabaseMissing);
         }
+        // It may be the entry that calls the package malicious.
+        if r.not_compared.iter().any(|n| n.why == Why::UnreadableEntry) {
+            r.reasons.push(Reason::DatabaseDamaged);
+        }
         if !r.failed.is_empty() {
             r.reasons.push(Reason::ComponentListUnreadable);
         }
@@ -661,7 +697,7 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
     r.reasons.sort();
     r.reasons.dedup();
     r.refused = !r.reasons.is_empty();
-    let unknown = !r.not_compared.is_empty() || !r.failed.is_empty();
+    let unknown = !r.not_compared.is_empty() || !r.failed.is_empty() || !r.database.incomplete.is_empty();
     r.verdict = if r.refused {
         Verdict::Refused
     } else if db.is_none() {

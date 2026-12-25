@@ -1,0 +1,56 @@
+{
+ "id": "RUSTSEC-2024-0003",
+ "summary": "Resource exhaustion vulnerability in h2 may lead to Denial of Service (DoS)",
+ "aliases": [
+  "GHSA-8r5v-vm4m-4g25"
+ ],
+ "modified": "2026-02-04T03:15:37.377206Z",
+ "database_specific": {
+  "license": "CC0-1.0"
+ },
+ "affected": [
+  {
+   "package": {
+    "name": "h2",
+    "ecosystem": "crates.io",
+    "purl": "pkg:cargo/h2"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0.0.0-0"
+      },
+      {
+       "fixed": "0.3.24"
+      },
+      {
+       "introduced": "0.4.0-0"
+      },
+      {
+       "fixed": "0.4.2"
+      }
+     ]
+    }
+   ],
+   "ecosystem_specific": {
+    "affects": {
+     "arch": [],
+     "functions": [],
+     "os": []
+    },
+    "affected_functions": null
+   },
+   "database_specific": {
+    "informational": null,
+    "source": "https://github.com/rustsec/advisory-db/blob/osv/crates/RUSTSEC-2024-0003.json",
+    "categories": [
+     "denial-of-service"
+    ],
+    "cvss": null
+   }
+  }
+ ],
+ "schema_version": "1.7.3"
+}

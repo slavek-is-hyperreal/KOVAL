@@ -462,13 +462,9 @@ fn damaged(tag: &str, spoil: impl FnOnce(&Path)) {
 }
 
 #[test]
-fn damaged_data_is_refused_whole() {
+fn a_damaged_copy_is_refused_whole() {
     let one = "crates.io/RUSTSEC-2099-0001.json";
     let write = |rel: &'static str, text: String| move |d: &Path| std::fs::write(d.join(rel), text).unwrap();
-    damaged("truncated", write(one, "{\"id\":\"RUSTSEC-2099-0001\",\"affec".into()));
-    damaged("no id", write(one, "{}".into()));
-    damaged("bad id", write(one, "{\"id\":\"a b\\u001b\"}".into()));
-    damaged("deep", write(one, format!("{{\"id\":\"X-1\",\"database_specific\":{}{}}}", "[".repeat(100_000), "]".repeat(100_000))));
     damaged("file gone", |d| std::fs::remove_file(d.join(one)).unwrap());
     damaged("extra file", |d| std::fs::write(d.join("crates.io/X-2.json"), "{\"id\":\"X-2\"}").unwrap());
     damaged("link", |d| {
@@ -485,6 +481,50 @@ fn damaged_data_is_refused_whole() {
     damaged("empty", write("koval-advisories.json", format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{}}}}"#)));
     damaged("zero", write("koval-advisories.json", format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{"crates.io":{{"files":0}}}}}}"#)));
     damaged("path", write("koval-advisories.json", format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{"../..":{{"files":1}}}}}}"#)));
+    // Too many unreadable entries: half of an ecosystem, or more than the bound.
+    damaged("half", |d| {
+        for f in ["DEBIAN-CVE-2099-1000.json", "DEBIAN-CVE-2099-1001.json"] {
+            std::fs::write(d.join("Debian").join(f), "{").unwrap();
+        }
+    });
+    let d = copy("bound");
+    std::fs::write(d.join(one), "{").unwrap();
+    let strict = Limits { bad_files: 0, ..Limits::default() };
+    assert!(matches!(Database::load_with(&d, &strict), Err(DbError::Damaged(_))));
+}
+
+/// One malformed upstream entry must not switch Guard off, nor look like
+/// "nothing known".
+#[test]
+fn one_unreadable_entry_is_counted_and_named() {
+    let one = "crates.io/RUSTSEC-2099-0001.json";
+    let load = |tag: &str, text: String| {
+        let d = copy(tag);
+        std::fs::write(d.join(one), text).unwrap();
+        Database::load(&d).unwrap()
+    };
+    let on = |db: &Database, c: Component, p| check(&inv(vec![c]), Ok(db), p, 3, now(), &NoHistory);
+
+    // It names its package: only that package is not fully checked, and
+    // `deny` refuses the programs that use it (it could say "malicious").
+    let db = load("named", r#"{"id":"a b","affected":[{"package":{"ecosystem":"crates.io","name":"leftpad"}}]}"#.into());
+    let r = on(&db, krate("leftpad", "1.5.0"), Policy::Warn);
+    assert_eq!((r.verdict, r.refused, r.database.unreadable), (Verdict::NothingIdentified, false, 1));
+    assert_eq!(r.not_compared[0].why, Why::UnreadableEntry);
+    assert_eq!(r.database.unreadable_entries, [one]);
+    let r = on(&db, krate("leftpad", "1.5.0"), Policy::Deny);
+    assert_eq!((r.refused, r.reasons.clone()), (true, vec![Reason::DatabaseDamaged]));
+    let r = on(&db, krate("itoa", "1.0.11"), Policy::Deny);
+    assert_eq!((r.refused, r.verdict), (false, Verdict::NoneKnown));
+    assert!(r.log_lines().iter().any(|l| l.contains(one)), "{:?}", r.log_lines());
+
+    // It names nothing: the whole ecosystem is not fully checked, never "fine",
+    // and nobody's build stops.
+    for (tag, text) in [("cut", r#"{"id":"X-1","affec"#.to_string()), ("deep", format!(r#"{{"id":"X-1","database_specific":{}{}}}"#, "[".repeat(100_000), "]".repeat(100_000))), ("nameless", "{}".to_string())] {
+        let r = on(&load(tag, text), krate("itoa", "1.0.11"), Policy::Deny);
+        assert_eq!((r.refused, r.verdict), (false, Verdict::NoneKnownPartial), "{tag}");
+        assert_eq!(r.database.incomplete, ["crates.io"], "{tag}");
+    }
 }
 
 #[test]
@@ -493,6 +533,107 @@ fn oversized_data_is_refused() {
     for l in [Limits { file_bytes: 100, ..Limits::default() }, Limits { total_bytes: 1000, ..Limits::default() }, Limits { files: 5, ..Limits::default() }] {
         assert!(matches!(Database::load_with(&d, &l), Err(DbError::Damaged(_))));
     }
+}
+
+// ---- real entries -----------------------------------------------------------
+
+fn real(releases: &[&str]) -> Database {
+    let l = Limits { debian_releases: releases.iter().map(|r| r.to_string()).collect(), ..Limits::default() };
+    Database::load_with(&testdata().join("real"), &l).unwrap()
+}
+
+fn on(db: &Database, c: Component, h: &dyn History) -> Report {
+    check(&inv(vec![c]), Ok(db), Policy::Warn, 3, now(), h)
+}
+
+fn deb(name: &str, v: &str, release: &str) -> Component {
+    Component { name: name.into(), version: Some(v.into()), source: Source::Debian { release: release.into() } }
+}
+
+#[test]
+fn real_rustsec_entry_with_two_intervals() {
+    let db = real(&["12", "13"]);
+    for (v, hit) in [("0.3.23", true), ("0.3.24", false), ("0.4.0", true), ("0.4.1", true), ("0.4.2", false)] {
+        assert_eq!(!on(&db, krate("h2", v), &NoHistory).findings.is_empty(), hit, "{v}");
+    }
+    let r = on(&db, krate("h2", "0.3.23"), &NoHistory);
+    assert_eq!(r.findings[0].fixed, ["0.3.24", "0.4.2"]);
+    assert_eq!((r.findings[0].kind, r.findings[0].severity), (Kind::Vulnerability, Severity::Unrated));
+}
+
+#[test]
+fn real_debian_entries_and_releases_in_use() {
+    let db = real(&["12", "13"]);
+    let r = on(&db, deb("git", "1:2.39.5-0+deb12u2", "12"), &NoHistory);
+    assert_eq!((ids(&r), r.findings[0].fixed.clone()), (vec!["CVE-2025-48384"], vec!["1:2.39.5-0+deb12u3".to_string()]));
+    assert_eq!(on(&db, deb("git", "1:2.47.3-0+deb13u1", "13"), &NoHistory).verdict, Verdict::NoneKnown);
+    // Releases that no image uses are not kept, and are said to be missing.
+    for release in ["11", "14"] {
+        let r = on(&db, deb("openssl", "1.1.1n-0+deb11u4", release), &NoHistory);
+        assert_eq!(r.not_compared[0].why, Why::ReleaseNotInData, "{release}");
+    }
+}
+
+/// A `DSA` lists the CVEs it repairs. It is not counted beside all of them,
+/// and stays while one of them has no entry of its own.
+#[test]
+fn a_debian_bundle_is_not_counted_twice() {
+    let openssl = || deb("openssl", "1.1.1n-0+deb11u4", "11");
+    assert_eq!(ids(&on(&real(&["11"]), openssl(), &NoHistory)), ["DSA-5417-1"]);
+    let d = copy("dsa");
+    let from = testdata().join("real/Debian/DSA-5417-1.json");
+    std::fs::copy(from, d.join("Debian/DSA-5417-1.json")).unwrap();
+    let cves = ["CVE-2023-0464", "CVE-2023-0465", "CVE-2023-0466", "CVE-2023-2650"];
+    for (n, cve) in cves.iter().enumerate() {
+        let e = format!(r#"{{"id":"DEBIAN-{cve}","upstream":["{cve}"],"affected":[{{"package":{{"ecosystem":"Debian:11","name":"openssl"}},"ranges":[{{"type":"ECOSYSTEM","events":[{{"introduced":"0"}},{{"fixed":"1.1.1n-0+deb11u5"}}]}}]}}]}}"#);
+        std::fs::write(d.join(format!("Debian/DEBIAN-{cve}.json")), e).unwrap();
+        std::fs::write(d.join("koval-advisories.json"), format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{"Debian":{{"files":{}}}}}}}"#, n + 4)).unwrap();
+        let l = Limits { debian_releases: vec!["11".into()], ..Limits::default() };
+        let r = on(&Database::load_with(&d, &l).unwrap(), openssl(), &NoHistory);
+        let has_bundle = ids(&r).contains(&"DSA-5417-1");
+        assert_eq!((r.findings.len(), has_bundle), if n < 3 { (n + 2, true) } else { (4, false) }, "{:?}", ids(&r));
+    }
+}
+
+/// Every commit the entry names, in one line of history.
+struct Real(Vec<String>);
+
+impl History for Real {
+    fn is_ancestor(&self, _: &str, ancestor: &str, commit: &str) -> Option<bool> {
+        let at = |c: &str| self.0.iter().position(|x| x == c);
+        Some(at(ancestor)? <= at(commit)?)
+    }
+}
+
+#[test]
+fn real_git_entry_with_several_intervals() {
+    let db = real(&["12", "13"]);
+    let text = std::fs::read(testdata().join("real/GIT/CVE-2025-48384.json")).unwrap();
+    let events = parse_advisory(&text).unwrap().affected[0].ranges[0].events.clone();
+    let (mut line, mut open, mut shut) = (Vec::new(), Vec::new(), Vec::new());
+    for e in &events {
+        match e {
+            Event::Introduced(c) if c != "0" => open.push(c.clone()),
+            Event::Fixed(c) => shut.push(c.clone()),
+            _ => continue,
+        }
+        line.push(match e {
+            Event::Introduced(c) | Event::Fixed(c) => c.clone(),
+            _ => unreachable!(),
+        });
+    }
+    assert!(open.len() > 1 && shut.len() > 2, "several intervals: {events:?}");
+    let at = |c: &str| Component { name: "git".into(), version: None, source: Source::Submodule { repository: repository("https://github.com/git/git.git"), commit: c.into() } };
+    assert!(on(&db, at(&shut[0]), &NoHistory).findings.is_empty());
+    assert_eq!(ids(&on(&db, at(&open[0]), &NoHistory)), ["CVE-2025-48384"]);
+    // Between the second start and the second fix, and after it.
+    let second = line.iter().position(|c| *c == open[0]).unwrap();
+    line.insert(second + 1, "a".repeat(40));
+    let fix = line.iter().position(|c| *c == shut[1]).unwrap();
+    line.insert(fix + 1, "b".repeat(40));
+    let history = Real(line);
+    assert_eq!(ids(&on(&db, at(&"a".repeat(40)), &history)), ["CVE-2025-48384"]);
+    assert!(on(&db, at(&"b".repeat(40)), &history).findings.is_empty());
 }
 
 // ---- G2 ---------------------------------------------------------------------
