@@ -8,6 +8,9 @@
 #   root.sh backup <data dir> <stamp>                      settings and database, before a change
 #   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
 #   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
+#   root.sh keys <data dir>                                keys that sign build results, made by the server's own
+#                                                          command as the service user; existing ones stay
+#   root.sh apparmor-bwrap                                 the distribution's AppArmor profile for bwrap, loaded
 set -euo pipefail
 umask 022
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
@@ -106,6 +109,34 @@ copy-images)
         if [ -e "$to" ]; then echo "$(basename "$f") is already there"; continue; fi
         cp -- "$f" "$to.partial"; chmod 0644 "$to.partial"; mv -f -- "$to.partial" "$to"
     done
+    ;;
+keys)
+    data=$2
+    setting() { [ ! -r "$ETC/server.env" ] || sed -n "s/^$1=//p" "$ETC/server.env" | tail -n 1 | tr -d "\"' \t\r"; }
+    under() { case $1 in /*) echo "$R$1" ;; *) echo "$R$data/$1" ;; esac; }   # relative to the service's directory
+    db=$(setting KOVAL_DB); dir=$(setting KOVAL_PROVENANCE_KEYS_DIR)
+    env=("KOVAL_DB=$(under "${db:-$data/db/koval.db}")")
+    [ -z "$dir" ] || env+=("KOVAL_PROVENANCE_KEYS_DIR=$(under "$dir")")
+    # as the service user: the files are then its own, mode 0600 in a directory of mode 0700, and nobody else's
+    as=(); [ "$(id -u)" -ne 0 ] || as=(runuser -u koval --)
+    keys() { "${as[@]}" env "${env[@]}" "$R/usr/local/lib/koval/koval-server" admin provenance-keys "$@"; }
+    cd "$R$data"
+    list=$(keys list)
+    if [ -z "$list" ]; then keys generate; exit; fi
+    echo "keys are there already, left as they are:"
+    printf '%s\n' "$list"
+    grep -q '^active' <<< "$list" || echo "none of them is active: see docs/provenance.md, then: server admin provenance-keys rotate"
+    ;;
+apparmor-bwrap)
+    name=bwrap-userns-restrict; dir=$R/etc/apparmor.d; to=$dir/$name
+    [ ! -e "$dir/disable/$name" ] || { echo "$name was switched off ($dir/disable/$name): left that way" >&2; exit 1; }
+    if [ ! -e "$to" ]; then
+        src=$R/usr/share/apparmor/extra-profiles/$name
+        [ -f "$src" ] || { echo "no $src (package apparmor-profiles)" >&2; exit 1; }
+        install -m 0644 "$src" "$to"
+    fi
+    apparmor_parser -r -W "$to"
+    echo "AppArmor: $name loaded (/etc/apparmor.d/$name)"
     ;;
 *)
     echo "usage: see the head of $0" >&2; exit 2 ;;
