@@ -619,7 +619,10 @@ pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: b
             changes(manifest, before, &mut findings);
         }
     }
-    let manifest = new.manifest.as_ref();
-    let hosts = findings.hosts.len();
-    Ok(Done::Check(Box::new(Report::new(manifest, new.digest, new.signature, older, findings.list, findings.totals, hosts, all))))
+    let mut report = Report::new(new.manifest.as_ref(), new.digest, new.signature, all);
+    report.against = older;
+    report.hosts = findings.hosts.len();
+    report.findings = findings.list;
+    report.totals = findings.totals;
+    Ok(Done::Check(Box::new(report)))
 }

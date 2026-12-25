@@ -66,16 +66,17 @@ pub struct Report {
     sends_to: Vec<String>,
     digest: Option<String>,
     signature: &'static str,
-    against: Option<(String, String, &'static str)>,
-    findings: Vec<Finding>,
-    totals: BTreeMap<&'static str, usize>,
+    pub against: Option<(String, String, &'static str)>,
+    pub findings: Vec<Finding>,
+    pub totals: BTreeMap<&'static str, usize>,
     /// Servers whose addresses were found.
-    hosts: usize,
+    pub hosts: usize,
     all: bool,
 }
 
 impl Report {
-    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, against: Option<(String, String, &'static str)>, findings: Vec<Finding>, totals: BTreeMap<&'static str, usize>, hosts: usize, all: bool) -> Report {
+    /// The head of a report; what was found is put in afterwards.
+    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, all: bool) -> Report {
         let kind = |k| match k {
             PluginKind::Language => "language",
             PluginKind::CompilerPass => "compiler-pass",
@@ -91,10 +92,10 @@ impl Report {
                 .collect(),
             digest,
             signature,
-            against,
-            findings,
-            totals,
-            hosts,
+            against: None,
+            findings: Vec::new(),
+            totals: BTreeMap::new(),
+            hosts: 0,
             all,
         }
     }
