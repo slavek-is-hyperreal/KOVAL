@@ -16,6 +16,9 @@ jobs:
           persist-credentials: false
       - run: python3 -I scripts/check-md-links.py
       - run: python3 -I docs/brand/build.py --check
+      # the pages of the site that are generated say what today's data and texts give
+      - run: python3 -I site/pages/compat.py --check
+      - run: python3 -I site/pages/roadmap.py --check
       - run: python3 -I scripts/check-image-names.py
       - run: python3 -I scripts/test-check-image-names.py
       - run: python3 -I scripts/test-check-layers.py

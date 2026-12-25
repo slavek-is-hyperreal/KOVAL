@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMX w C i C++ - KOVAL</title>
+<meta name="description" content="16 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/c/amx/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/amx/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/" aria-current="true">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/compat/c/amx/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
+<p class="crumbs"><a href="/pl/compat/">Zgodność</a> › <a href="/pl/compat/c/">C</a> › <a href="/pl/compat/cpp/">C++</a></p>
+<h1>AMX w C i C++</h1>
+<p class="lead">16 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 22 grudnia 2026. Wydania jeszcze nie ma.</p>
+<ul class="pick pick-small"><li><b>Pentium M</b><span class="nums">–</span></li><li><b>każdy x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 100%"><g><title>Nie działa: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><span class="nums"><b>0%</b> się buduje, <b>0%</b> pewne</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 100%"><g><title>Nie działa: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><span class="nums"><b>0%</b> się buduje, <b>0%</b> pewne</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 100%"><g><title>Nie działa: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><span class="nums"><b>0%</b> się buduje, <b>0%</b> pewne</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 100%"><g><title>Nie działa: 100%</title><rect class="bar-missing" x="0%" y="9" width="100%" height="3"/></g></svg><span class="nums"><b>0%</b> się buduje, <b>0%</b> pewne</span></li></ul>
+<details class="gap"><summary>Czego brakuje i dlaczego</summary><p><span id="w-all-1"></span><span id="w-all-2"></span><span id="w-all-3"></span><span id="w-all-4"></span><b>każdy x86-64, Core 2, Ivy Bridge, Haswell</b>: można użyć 0 z 16. Na razie odmowa: AMX trzyma dane w dużych rejestrach, które trzeba by przenieść do zwykłej pamięci. Ta część powstaje i nie ma jej jeszcze w SWARogu (16): <code>__tile_cmmimfp16ps</code>, <code>__tile_cmmrlfp16ps</code>, <code>__tile_dpbf16ps</code>, <code>__tile_dpbssd</code>, <code>__tile_dpbsud</code>, <code>__tile_dpbusd</code>, <code>__tile_dpbuud</code>, <code>__tile_dpfp16ps</code> i jeszcze 8, oznaczone na liście niżej.</p></details>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b>✓ Wbudowana</b>: procesor sam zna tę instrukcję.</li><li><b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji.</li><li><b>~ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN).</li><li><b>~ Buduje się</b>: program się buduje, ale na tym procesorze wyniku jeszcze pewnie nie porównano.</li><li><b>~ Na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora.</li><li><b>? Nie sprawdzono</b>: nie zmierzyliśmy tego, więc nic nie twierdzimy.</li></ul></details>
+<div class="x86map"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p>
+<h2>Arytmetyka</h2>
+<p><span><code>__tile_cmmimfp16ps</code><small>Mnożenie macierzy zespolonych fp16 z dodaniem, część urojona</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_cmmrlfp16ps</code><small>Mnożenie macierzy zespolonych fp16 z dodaniem, część rzeczywista</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpbf16ps</code><small>Mnożenie macierzy bf16 z dodaniem do kafla float</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpbssd</code><small>Mnożenie macierzy int8 × int8 z dodaniem do kafla int32</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpbsud</code><small>Mnożenie macierzy int8 × uint8 z dodaniem do kafla int32</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpbusd</code><small>Mnożenie macierzy uint8 × int8 z dodaniem do kafla int32</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpbuud</code><small>Mnożenie macierzy uint8 × uint8 z dodaniem do kafla int32</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>__tile_dpfp16ps</code><small>Mnożenie macierzy fp16 z dodaniem do kafla float</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<h2>Funkcje ogólne</h2>
+<p><span><code>__tile_zero</code><small>Zeruje kafel (rejestr macierzowy AMX)</small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>_tile_loadconfig</code><small>Ustawia kształty kafli <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_loadconfig">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>_tile_release</code><small>Zwalnia rejestry kafli <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_release">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>_tile_storeconfig</code><small>Zapisuje konfigurację kafli w pamięci <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_storeconfig">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>_tile_zero</code><small>Zeruje kafel (rejestr macierzowy AMX) <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_zero">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<h2>Odczyt z pamięci</h2>
+<p><span><code>_tile_loadd</code><small>Czyta wiersze kafla z pamięci <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_loadd">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<p><span><code>_tile_stream_loadd</code><small>Czyta kafel z pamięci ze wskazówką, by go nie trzymać w pamięci podręcznej <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_stream_loadd">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p>
+<h2>Zapis do pamięci</h2>
+<p><span><code>_tile_stored</code><small>Zapisuje wiersze kafla w pamięci <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_tile_stored">Intel</a></small></span><b class="mark-own">–</b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b><b class="mark-no">✗ <i>odmowa</i></b></p></div></div>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+</body>
+</html>

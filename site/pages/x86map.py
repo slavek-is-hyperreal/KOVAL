@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
-"""The expandable instruction maps of the compatibility pages (imported by compat.py).
+"""The data of the compatibility pages and the rows of their function lists (imported by compat.py).
 
-One map per language (LANGUAGES below: a language is added there and nowhere else). Group ->
-feature -> every function, for five processors. Data in plugins/swarog/matrix/x86/ (X86_MATRIX names another
-directory, a file it lacks is read from the repository): states say what happens when the function
-is compiled, tested says whether results were compared with real hardware or Intel SDE. Plain
-<details>: the site has no scripts.
+A language is added in LANGUAGES below and nowhere else. Family -> extension -> every function, for
+five processors. Data in plugins/swarog/matrix/x86/ (X86_MATRIX names another directory, a file it
+lacks is read from the repository): states say what happens when the function is compiled, tested
+says on which processor its result was compared with the real instruction (hardware or Intel SDE).
 """
 import collections
+import csv
 import functools
 import html
 import json
@@ -20,6 +20,7 @@ import x86why
 
 REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugins", "swarog", "matrix", "x86"))
 
+RUST_RUN = os.path.join(REPO_DATA, "..", "..", "rust-matrix", "results.csv")
 RUNGS = [("pentium-m-m32", ("Pentium M",) * 2), ("x86-64", ("any x86-64", "każdy x86-64")), ("core2", ("Core 2",) * 2),
          ("ivybridge", ("Ivy Bridge",) * 2), ("haswell", ("Haswell",) * 2)]
 
@@ -60,14 +61,16 @@ STATES = {
     "own": ("own", "✓ built in", "✓ wbudowana"),
     "ok": ("ok", "✓ works", "✓ działa"),
     "diff": ("part", "~ almost", "~ prawie"),
+    "far": ("part", "~ builds", "~ buduje się"),  # compared, but on another processor only
     "unt": ("part", "~ builds", "~ buduje się"),
+    "bad": ("no", "✗ wrong result", "✗ zły wynik"),
     "opt": ("part", "~ on request", "~ na życzenie"),
     "no": ("no", "✗ not yet", "✗ jeszcze nie"),
     "never": ("no", "✗ refused", "✗ odmowa"),
     "na": ("own", "–", "–"),
     "unk": ("own", "? not checked", "? nie sprawdzono"),
 }
-WORKS = ("own", "ok", "diff", "unt")
+WORKS = ("own", "ok", "diff", "far", "unt")
 
 INTEL = "https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text="
 RUSTDOC = "https://doc.rust-lang.org/core/arch/x86_64/fn.%s.html"
@@ -130,21 +133,39 @@ def feature_of(name, feats, entry):
     return next((g, i) for g, i, f in order if f == "system")
 
 
-def tested_results(data):
-    """{name: set of results} over every processor the tests ran on."""
-    out = collections.defaultdict(set)
-    for t in need(data, "tested-llvm18.json")["rungs"].values():
-        for name, x in t.items():
-            out[name].add(x["r"])
-    return out
+class Tests:
+    """What the generated tests found, per processor: a result counts for the processor it was measured on."""
+
+    def __init__(self, data):
+        self.rungs = need(data, "tested-llvm18.json")["rungs"]
+        self.known = need(data, "known-mismatches-llvm18.json")["mismatches"]
+
+    def explained(self, name, row):
+        """A difference that touches only unusual settings or not-a-number values, or is on the list of known limits."""
+        if row["r"] == "mismatch-mxcsr" or row.get("case", {}).get("nan_only"):
+            return True
+        return any(row["r"] in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name))
+                   and not k.get("nan_only") for k in self.known)
+
+    def verdict(self, name, rung):
+        row = self.rungs.get(rung, {}).get(name)
+        if row is not None:
+            if row["r"] == "ok":
+                return "ok"
+            if row["r"] in ("mismatch", "mismatch-mxcsr"):
+                return "diff" if self.explained(name, row) else "bad"
+            if row["r"] in ("crash", "build-failed"):
+                return "bad"
+            return "unt"
+        others = [t[name] for t in self.rungs.values() if name in t]
+        if any(r["r"] == "mismatch" and not self.explained(name, r) for r in others):
+            return "bad"
+        return "far" if any(r["r"] in ("ok", "mismatch", "mismatch-mxcsr") for r in others) else "unt"
 
 
-def verdict(results):
-    return "diff" if results & {"mismatch", "mismatch-mxcsr"} else "ok" if "ok" in results else "unt"
-
-
-def kinds_of(states, name, built):
-    """The five cells of a function from a states file; "unk" for what the file does not have."""
+def kinds_of(states, name, verdict):
+    """The five cells of a function from a states file; "unk" for what the file does not have.
+    `verdict(rung)` says what is known about the result where a replacement is used."""
     if states is None or name not in states["intrinsics"]:
         return ["unk"] * len(RUNGS)
     rungs = [r["name"] for r in states["rungs"]]
@@ -152,8 +173,9 @@ def kinds_of(states, name, built):
     s = row["s"]
     if reserved_mode_only(states, row):
         s = s.replace("R", "L")
-    kind = {"N": "own", "L": built, "H": built, "G": built, "O": "opt", ".": "na", "R": "never", "?": "unk"}
-    return [kind.get(s[rungs.index(r)], "no") if r in rungs else "unk" for r, _ in RUNGS]
+    kind = {"N": "own", "O": "opt", ".": "na", "R": "never", "?": "unk"}
+    return ["unk" if r not in rungs else verdict(r) if s[rungs.index(r)] in "LHG" else kind.get(s[rungs.index(r)], "no")
+            for r, _ in RUNGS]
 
 
 def reserved_mode_only(states, row):
@@ -189,9 +211,9 @@ def public(names):
 
 def load_c(data):
     """{name: (features, cells, catalogue entry, reasons)}"""
-    states, tested = need(data, "states-llvm19.json"), tested_results(data)
+    states, tests = need(data, "states-llvm19.json"), Tests(data)
     cat = need(data, "intrinsics-llvm19.json")["intrinsics"]
-    return {n: (cat[n]["features"], kinds_of(states, n, verdict(tested.get(n, set()))), cat[n], reasons_of(states, n))
+    return {n: (cat[n]["features"], kinds_of(states, n, functools.partial(tests.verdict, n)), cat[n], reasons_of(states, n))
             for n in public(cat)}
 
 
@@ -217,13 +239,25 @@ def load_rust(data):
         return {}
     cat, states = cat["intrinsics"], read(data, "states-rust-llvm23.json")
     c, c18 = need(data, "intrinsics-llvm19.json")["intrinsics"], need(data, "intrinsics-llvm18.json")["intrinsics"]
-    tested = tested_results(data)
+    tests = Tests(data)
     out = {}
     for n in public(cat):
         # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
         same = cat[n]["llvm"] and n in c18 and sorted(cat[n]["llvm"]) == sorted(c18[n]["llvm"])
         feats = c[n]["features"] if n in c else cat[n]["features"]
-        out[n] = (feats, kinds_of(states, n, verdict(tested.get(n, set()) if same else set())), c.get(n, {}), reasons_of(states, n))
+        out[n] = (feats, kinds_of(states, n, functools.partial(tests.verdict, n) if same else lambda rung: "unt"), c.get(n, {}), reasons_of(states, n))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def rust_direct():
+    """{processor: functions that an older run compared in Rust itself (plugins/swarog/rust-matrix/)}, for the replaced
+    ones. Three sets of inputs, default rounding only, Rust 1.81: too little to call a function sure."""
+    out = collections.defaultdict(set)
+    with open(RUST_RUN, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if row["status"] == "OK":
+                out[{"pentium-m": "pentium-m-m32"}.get(row["target"], row["target"])].add(row["intrinsic"])
     return out
 
 
@@ -256,8 +290,8 @@ LEGEND = [
      "<b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
     ("<b>~ Almost</b>: it works, but the result can differ with unusual rounding settings or with values that are not numbers (NaN).",
      "<b>~ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach zaokrąglania albo dla wartości, które nie są liczbami (NaN)."),
-    ("<b>~ Builds</b>: the program builds, but the result has not been compared reliably yet.",
-     "<b>~ Buduje się</b>: program się buduje, ale wyniku jeszcze pewnie nie porównano."),
+    ("<b>~ Builds</b>: the program builds, but on this processor the result has not been compared reliably yet.",
+     "<b>~ Buduje się</b>: program się buduje, ale na tym procesorze wyniku jeszcze pewnie nie porównano."),
     ("<b>~ On request</b>: only when the project asks for it.", "<b>~ Na życzenie</b>: tylko gdy projekt o to poprosi."),
     ("<b>✗ Not yet</b> and <b>✗ refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
      "<b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
@@ -266,8 +300,10 @@ LEGEND = [
 
 
 def note_c(data, l):
-    return ("Every x86 function a C program can call from the headers of LLVM 19, the compiler for C and C++ on the server. The results were compared with LLVM 18: on Core 2 for all functions that work there, and for SWARog's own replacements also on Pentium M and Ivy Bridge. Inline assembly is not covered.",
-            "Każda funkcja x86, którą program w C może wywołać z nagłówków LLVM 19, czyli kompilatora C i C++ na serwerze. Wyniki porównano w LLVM 18: na Core 2 dla wszystkich działających tam funkcji, a dla zamienników SWARoga także na Pentium M i Ivy Bridge. Wstawki asemblera nie są objęte.")[l]
+    rungs = need(data, "tested-llvm18.json")["rungs"]
+    on = ", ".join(name[l] for r, name in RUNGS if r in rungs)
+    return ("Every x86 function a C program can call from the headers of LLVM 19, the compiler for C and C++ on the server. The results were compared with LLVM 18, on: %s. Inline assembly is not covered.",
+            "Każda funkcja x86, którą program w C może wywołać z nagłówków LLVM 19, czyli kompilatora C i C++ na serwerze. Wyniki porównano w LLVM 18, na: %s. Wstawki asemblera nie są objęte.")[l] % on
 
 
 def note_cpp(data, l):
@@ -290,8 +326,8 @@ def note_rust(data, l):
     if cat is None:
         return ("Rust has not been measured yet.", "Rusta jeszcze nie zmierzono.")[l]
     unstable = sum(bool(e["unstable"]) for n, e in cat["intrinsics"].items() if not n.endswith("_internal"))
-    return ("The functions of <code>core::arch</code> for x86 and x86-64 under Rust %s (LLVM %d), %d of them only in nightly Rust. They were compiled with optimisation, one call each, not inside a real program. The tests of results come from C programs, so <b>works</b> is shown only when the Rust function becomes the same processor-specific calls as the tested C function; otherwise, also when neither has such calls, it says <b>builds</b>. Not checked: functions written in inline assembly, on processors without the instruction, and a few that the compiler does not inline.",
-            "Funkcje <code>core::arch</code> dla x86 i x86-64 w Ruście %s (LLVM %d), w tym %d tylko w wersji nightly. Skompilowano je z optymalizacją, po jednym wywołaniu, a nie w prawdziwym programie. Testy wyników pochodzą z programów w C, więc <b>działa</b> pokazujemy tylko wtedy, gdy funkcja w Ruście zamienia się w te same wywołania zależne od procesora co sprawdzona funkcja w C; w przeciwnym razie, także gdy żadna takich nie ma, piszemy <b>buduje się</b>. Nie sprawdzono funkcji napisanych wstawką asemblera na procesorach bez danej instrukcji ani kilku, których kompilator nie wstawia w miejsce wywołania."
+    return ("The functions of <code>core::arch</code> for x86 and x86-64 under Rust %s (LLVM %d), %d of them only in nightly Rust. They were compiled with optimisation, one call each, not inside a real program. Not checked: functions written in inline assembly, on processors without the instruction, and a few that the compiler does not inline.",
+            "Funkcje <code>core::arch</code> dla x86 i x86-64 w Ruście %s (LLVM %d), w tym %d tylko w wersji nightly. Skompilowano je z optymalizacją, po jednym wywołaniu, a nie w prawdziwym programie. Nie sprawdzono funkcji napisanych wstawką asemblera na procesorach bez danej instrukcji ani kilku, których kompilator nie wstawia w miejsce wywołania."
             )[l] % (cat_release(data), read(data, "rust-llvm23.json")["llvm"], unstable)
 
 
@@ -305,7 +341,7 @@ LANGUAGES = [
      "refused_in": ("kernel code; a <code>#![no_std]</code> program for Linux gets the system call too",
                     "w kodzie jądra; program <code>#![no_std]</code> pod Linuksem też dostaje wywołanie systemowe")},
     {"slug": "c", "title": "C", "load": load_c, "note": note_c, "docs": None, "refused_in": FREESTANDING},
-    {"slug": "cpp", "title": "C++", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
+    {"slug": "cpp", "title": "C++", "lists": "c", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
 ]
 
 
@@ -317,61 +353,30 @@ def tree_of(functions):
     return tree
 
 
-def share(vectors, i, l):
-    """The cell of a group or feature: how many of its functions a program can use there."""
-    n = collections.Counter()
-    for v, names in vectors:
-        n[v[i]] += len(names)
-    total = sum(n.values()) - n["na"] - n["unk"]
-    if not total:
-        return "own", "?" if n["unk"] else "–"
-    if n["own"] == total:
-        return STATES["own"][0], STATES["own"][1 + l]
-    if n["opt"] == total:
-        return STATES["opt"][0], STATES["opt"][1 + l]
-    works = sum(n[s] for s in WORKS)
-    return ("no", STATES["never" if n["never"] == total else "no"][1 + l]) if not works else ("ok" if works == total else "part", "%d%%" % (100 * works // total))
-
-
-def totals(functions, l):
-    """For the summary: per processor (class, text, is something missing)."""
-    vectors = [(tuple(x[1]), [n]) for n, x in functions.items()]
-    return [share(vectors, i, l) + (bool(x86why.missing(functions, functions, i)[1]),) for i in range(len(RUNGS))]
-
-
-def mark(href, l):
-    """The footnote mark that opens the explanation."""
-    return '<a class="why" href="%s" aria-label="%s">*</a>' % (href, ("why not 100%", "dlaczego nie 100%")[l])
-
-
-def cells(values, l, marks=("",) * len(RUNGS)):
-    return "".join('<span class="cell"><i>%s</i> <b class="mark mark-%s">%s</b>%s</span>' % (RUNGS[i][1][l], c, w, marks[i])
-                   for i, (c, w) in enumerate(values))
-
-
 def count(n, l):
     if l == 0:
-        return "%d function%s" % (n, "" if n == 1 else "s")
-    word = "funkcja" if n == 1 else "funkcje" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "funkcji"
-    return "%d %s" % (n, word)
+        return "%s function%s" % (number(n, l), "" if n == 1 else "s")
+    return "%s %s" % (number(n, l), plural(n, "funkcja", "funkcje", "funkcji"))
 
 
-def summary(name, vectors, l, prefix, functions):
-    names = [x for _, got in vectors for x in got]
-    marks = [mark("#w-%s-%d" % (prefix, i), l) if x86why.missing(names, functions, i)[1] else "" for i in range(len(RUNGS))]
-    return '<summary><span class="name">%s <small>%s</small></span>%s</summary>' % (
-        name, count(len(names), l), cells([share(vectors, i, l) for i in range(len(RUNGS))], l, marks))
+def plural(n, one, few, many):
+    return one if n == 1 else few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
 
 
-def function_row(data, lang, name, feats, entry, vector, l):
+def number(n, l):
+    """1234 -> 1,234 in English; Polish groups only numbers of five digits and more."""
+    return "{:,}".format(n) if l == 0 else str(n) if n < 10000 else "{:,}".format(n).replace(",", "\u00a0")
+
+
+def function_row(data, lang, name, feats, entry, vector, l, notes=()):
     text = x86desc.describe(name)
-    links = []
+    links = list(notes)
     intel = intel_link(data, name, feats)
     if intel:
         links.append('<a href="%s">Intel</a>' % intel)
     if lang["docs"]:
         links.append('<a href="%s">Rust</a>' % (lang["docs"] % name))
-    if not lang["docs"] and set(vector) & {"ok", "diff", "unt"} and current_rounding_only(name, entry):
+    if not lang["docs"] and set(vector) & {"ok", "diff", "far", "unt"} and current_rounding_only(name, entry):
         links.insert(0, "<em>%s</em>" % ("Checked only with the current rounding mode.",
                                            "Sprawdzone tylko dla bieżącego trybu zaokrąglania.")[l])
     if re.match(r"_mm_cmp[ei]str", name):
@@ -382,37 +387,3 @@ def function_row(data, lang, name, feats, entry, vector, l):
     about = " ".join(([html.escape(text[l])] if text else []) + links)
     marks = "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l])) for x in vector)
     return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)
-
-
-def render(data, lang, functions, l):
-    tree = tree_of(functions)
-    cpus = [r[1][l] for r in RUNGS]
-    order = list(x86desc.CATEGORIES)
-    families, everything = [], []
-    for g, (title, subs) in enumerate(GROUPS):
-        parts = [(sub if isinstance(sub, str) else sub[l], "%d-%d" % (g, i),
-                  sorted(tree.pop((g, i), {}).items(), key=lambda x: -len(x[1]))) for i, (sub, _) in enumerate(subs)]
-        parts = [p for p in parts if p[2]]
-        if not parts:
-            continue
-        named = [(sub, prefix, [n for _, got in vectors for n in got]) for sub, prefix, vectors in parts]
-        everything.append((title[l], str(g), [n for _, _, got in named for n in got]))
-        families += ["<details>", summary(title[l], [v for _, _, vs in parts for v in vs], l, g, functions),
-                     x86why.parts_note(g, named, functions, cpus, l)]
-        for (sub, prefix, vectors), (_, _, names) in zip(parts, named):
-            families += ['<details class="sub">', summary(sub, vectors, l, prefix, functions),
-                         x86why.functions_note(prefix, names, functions, cpus, l)]
-            # one row per function, one column per processor, under the headings of the categories
-            rows = sorted((order.index(x86desc.category(n)), n, v) for v, got in vectors for n in got)
-            families.append('<div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % c for c in cpus))
-            last = None
-            for c, n, v in rows:
-                if c != last:
-                    families.append("<h4>%s</h4>" % x86desc.CATEGORIES[order[c]][l])
-                    last = c
-                families.append(function_row(data, lang, n, functions[n][0], functions[n][2], v, l))
-            families.append("</div></details>")
-        families.append("</details>")
-    assert not tree, tree.keys()
-    head = '<div class="head"><span></span>%s</div>' % "".join("<span>%s</span>" % c for c in cpus)
-    return "\n".join(['<div class="x86map">', x86why.parts_note("all", everything, functions, cpus, l), head] + families + ["</div>"])
