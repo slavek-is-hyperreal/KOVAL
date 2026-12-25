@@ -196,7 +196,8 @@ async fn callers_without_identity_are_only_counted() {
     w.log.stop(&w.conn);
     let all = w.lines();
     assert!(all.len() < 6, "{}", all.len());
-    assert!(named(&all, "callers.unknown")[0].count.unwrap() >= 20);
+    let counted: u64 = named(&all, "callers.unknown").iter().map(|r| r.count.unwrap()).sum();
+    assert_eq!(counted, 50, "also those answered 429");
 }
 
 /// Each secret that goes through the server today, put where a stranger's
@@ -426,4 +427,43 @@ fn logbook_speed() {
     };
     let (without, with) = (run(false), run(true));
     println!("speed: a job's three changes of state {:?} without the log, {:?} with it; a noted line written later {:?}; a request's line and gate {:?}", without.0, with.0, with.1, with.2);
+}
+
+#[tokio::test]
+async fn a_blocked_account_that_comes_back_is_named() {
+    use crate::oidc_tests::{auth_app, with, Idp, TestKey};
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let dir = folder("blocked");
+    let log = Logbook::open(config(&dir), &crate::db::init_db(":memory:").unwrap()).unwrap();
+    let auth = crate::auth::AuthSettings { oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())), ..with_log(log.clone()) };
+    let (app, conn) = auth_app(auth);
+    let token = k.mint(&with(&idp.claims(&["koval-build"]), "sub", serde_json::json!("sub-u")));
+    let get = || async {
+        let request = Request::builder().uri("/jobs").header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+    assert_eq!(get().await, StatusCode::OK);
+    let person: i64 = conn.lock().unwrap().query_row("SELECT id FROM tokens", [], |r| r.get(0)).unwrap();
+    crate::db::revoke_token(&conn.lock().unwrap(), person).unwrap();
+    assert_eq!(get().await, StatusCode::UNAUTHORIZED);
+    log.stop(&conn);
+    let all = lines(&dir);
+    let line = named(&all, "sign.refused")[0];
+    assert_eq!((line.person, line.why.as_deref(), line.class.as_str()), (Some(person as u64), Some("blocked"), "refused"));
+    assert!(named(&all, "callers.unknown").is_empty(), "somebody KOVAL knows is not counted as unknown");
+}
+
+#[test]
+fn the_fetch_of_a_job_is_noted_with_its_commit() {
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let dir = folder("fetch");
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    let user = crate::auth::store_token(&conn, USER, "Somebody", &crate::clock::now_stored(), false).unwrap();
+    let hardware: schema::HardwareProfile = serde_json::from_str::<schema::JobRequest>(&build("p", "main")).unwrap().hardware;
+    crate::db::insert_job(&conn, "j", user, "p", "main", &hardware, &crate::clock::now_stored(), "standard", None).unwrap();
+    crate::db::set_job_resolved_commit(&conn, "j", "0123456789012345678901234567890123456789").unwrap();
+    let conn = Mutex::new(conn);
+    log.drain(&conn);
+    assert_eq!(named(&lines(&dir), "fetch").len(), 1);
 }

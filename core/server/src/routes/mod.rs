@@ -64,6 +64,10 @@ pub async fn oidc_prefetch(
     next.run(req).await
 }
 
+/// Marks a refusal of somebody whose identity is known.
+#[derive(Clone, Copy)]
+pub(crate) struct KnownCaller;
+
 /// The address of a request, as the limits and the event log count it.
 pub(crate) fn caller_address(headers: &axum::http::HeaderMap, extensions: &axum::http::Extensions) -> std::net::IpAddr {
     passes::address(headers, extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>())
@@ -81,7 +85,7 @@ pub async fn noted(
     let from = caller_address(req.headers(), req.extensions());
     let changes = req.method() != axum::http::Method::GET;
     let mut response = next.run(req).await;
-    if response.status() == axum::http::StatusCode::UNAUTHORIZED {
+    if response.status() == axum::http::StatusCode::UNAUTHORIZED && response.extensions().get::<KnownCaller>().is_none() {
         log.unknown(from);
     }
     if changes && response.status().is_success() && !log.may_give() {

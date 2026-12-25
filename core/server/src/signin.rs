@@ -117,10 +117,13 @@ async fn sign_in(State(state): State<AppState>, req: Request, next: Next) -> Res
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| address_key(c.0.ip()))
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let from = crate::routes::caller_address(req.headers(), req.extensions());
     let response = next.run(req).await;
     // Only a request that failed is limited here: failures of others at an
     // address never turn a successful answer into a refusal.
     if response.status() == StatusCode::UNAUTHORIZED && state.auth.signin.failed(addr, Instant::now()) {
+        // Still counted: the 401 it stands for is not seen outside.
+        state.auth.signin.log.unknown(from);
         return auth::error_response(&AuthError::RateLimitExceeded);
     }
     response

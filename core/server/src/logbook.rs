@@ -129,6 +129,7 @@ fn triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     trigger("log_request_made", "INSERT ON access_requests", "", "'request.made'", "NULL", "NEW.invited_by", "NEW.id")?;
     trigger("log_request_closed", "UPDATE OF closed_at ON access_requests", "WHEN OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL", "'request.closed'", "NULL", "NULL", "NEW.id")?;
     trigger("log_break_glass", "INSERT ON tokens", "WHEN NEW.kind = 'break_glass'", "'break_glass.made'", "NULL", "NEW.id", "NULL")?;
+    trigger("log_fetch", "UPDATE OF resolved_commit ON jobs", "WHEN NEW.resolved_commit IS NOT NULL", "'fetch'", "NEW.id", "NEW.token_id", "NULL")?;
     trigger("log_cache_stored", "INSERT ON user_cache", "", "'cache.stored'", "NEW.job_id", "NEW.token_id", "NULL")
 }
 
@@ -282,6 +283,11 @@ impl Logbook {
         }
         // Signing in is never refused for the log.
         let _ = log.record_from(&person(principal), Event::SignIn { factor: Factor::None }, from);
+    }
+
+    /// A blocked account that came back.
+    pub fn sign_refused(&self, principal: i64) {
+        self.record(&person(principal), Event::SignRefused { why: Why::Blocked });
     }
 
     /// A caller without a valid identity: only a number per address.

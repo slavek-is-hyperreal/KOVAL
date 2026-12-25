@@ -246,7 +246,6 @@ fn run_job(
         Err(e) => return fail_job(e.message()),
     };
     let recorded = db::set_job_resolved_commit(&conn_mutex.lock().unwrap(), &job.id, &resolved_sha);
-    crate::logbook::note(&conn_mutex.lock().unwrap(), "fetch", Some(&job.id), None, None);
     if let Err(e) = recorded {
         return fail_job(&format!("internal error: cannot record the commit: {e}"));
     }

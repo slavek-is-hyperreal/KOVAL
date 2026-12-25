@@ -118,11 +118,11 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
     let (moved, renumbered) = (old.issuer() != new.issuer(), old.subject_at() != new.subject_at());
     let issuer = new.issuer().to_string();
     let warnings: String = new.warnings().iter().map(|w| "\n".to_string() + &both(w)).collect();
-    if changes.gives_more() && !log.may_give() {
+    let written = log.record(&Default::default(), Event::RolesLoaded { sha384 });
+    if changes.gives_more() && !written {
         return Err(both(&text!("the role file was NOT taken: it gives more than the one in force, and the event log cannot be written.")));
     }
     oidc.set_map(new);
-    let written = log.record(&Default::default(), Event::RolesLoaded { sha384 });
     if moved || renumbered {
         if let Err(e) = crate::auth::end_grants_of_others(&conn, (!renumbered).then_some(issuer.as_str())) {
             eprintln!("role file: open codes and invitations of the people of before could not be ended: {e}");

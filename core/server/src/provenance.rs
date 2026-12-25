@@ -236,19 +236,21 @@ pub fn sign_and_store(conn: &Arc<Mutex<Connection>>, artifacts_dir: &Path, keys_
     let now = crate::clock::now_stored();
     let (idx, leaves) = {
         let c = conn.lock().unwrap();
-        let appended = log_append(&c, &leaf, &facts.job_id, &now)?;
-        // The key id shortened: its algorithm's hash, 32 digits of it.
-        let key = env.signatures.first().and_then(|s| s.keyid.rsplit(':').next()).map(|h| format!("sha384:{}", h.get(..32).unwrap_or(h)));
-        let digest = koval_log::event::Digest::of(&payload);
-        crate::logbook::note(&c, "sign", Some(&facts.job_id), key.as_deref(), Some(digest.as_str()));
-        appended
+        log_append(&c, &leaf, &facts.job_id, &now)?
     };
     let cp = bundle::sign_checkpoint(&builder_id(), &leaves, &signers)?;
     {
         let c = conn.lock().unwrap();
         let text = serde_json::to_string(&cp).map_err(|e| e.to_string())?;
-        c.execute("INSERT OR IGNORE INTO log_checkpoints (tree_size, envelope, created_at) VALUES (?1, ?2, ?3)", params![leaves.len() as i64, text, now])
+        // One commit for the checkpoint and the event log's note.
+        let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO log_checkpoints (tree_size, envelope, created_at) VALUES (?1, ?2, ?3)", params![leaves.len() as i64, text, now])
             .map_err(|e| e.to_string())?;
+        // The key id shortened: 32 digits of its hash.
+        let key = env.signatures.first().and_then(|s| s.keyid.rsplit(':').next()).map(|h| format!("sha384:{}", h.get(..32).unwrap_or(h)));
+        let digest = koval_log::event::Digest::of(&payload);
+        crate::logbook::note(&tx, "sign", Some(&facts.job_id), key.as_deref(), Some(digest.as_str()));
+        tx.commit().map_err(|e| e.to_string())?;
     }
     let proof = bundle::log_proof(&leaves, idx, cp).ok_or("log index out of range")?;
     let b = Bundle::new(env, proof);
