@@ -950,7 +950,7 @@ dependencies = [
  "anstyle",
  "clap",
  "indicatif",
- "koval-core",
+ "koval-client",
  "koval-provenance",
  "libc",
  "probe",
@@ -961,7 +961,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "koval-core"
+name = "koval-client"
 version = "0.1.0"
 dependencies = [
  "argon2",
@@ -987,7 +987,7 @@ name = "koval-panel"
 version = "0.1.0"
 dependencies = [
  "axum",
- "koval-core",
+ "koval-client",
  "reqwest",
  "schema",
  "serde",

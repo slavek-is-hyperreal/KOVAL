@@ -10,12 +10,12 @@ Welcome, developer! This guide provides everything you need to set up, test, deb
 
 Koval is structured as a multi-package Cargo workspace. Here are the core development targets:
 
-* **schema** (`schema/src/lib.rs`): Logicless, shared data contract crate.
-* **probe** (`probe/src/main.rs`): Lightweight targets diagnostic agent.
-* **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
-* **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
-* **cli** (`cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
-* **provenance**, **panel**, **doctor**, **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
+* **schema** (`formats/schema/src/lib.rs`): Logicless, shared data contract crate.
+* **probe** (`clients/probe/src/main.rs`): Lightweight targets diagnostic agent.
+* **server** (`core/server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
+* **client** (`clients/client/src/`): `koval-client`, the typed API client, token sources and renderers used by the CLI.
+* **cli** (`clients/cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
+* **provenance**, **panel**, **doctor**, **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
 
 ---
 
@@ -75,7 +75,7 @@ Server settings:
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
-| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (built by `deploy/images/build-c-image.sh`). C jobs fail with a clear message when unset. |
+| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (built by `plugins/c/build-c-image.sh`). C jobs fail with a clear message when unset. |
 | `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
@@ -103,13 +103,13 @@ visible to build scripts.
 
 ## 3. Step-by-Step Tutorial: Adding a Hardware Parameter
 
-The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `schema/src/hardware.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
+The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `formats/schema/src/hardware.rs` and `core/server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
 
 ### Step 1: Add Fields to the Shared Crate
-Open `schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
+Open `formats/schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
 
 ```rust
-// schema/src/hardware.rs
+// formats/schema/src/hardware.rs
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct CpuProfile {
@@ -121,15 +121,15 @@ pub struct CpuProfile {
 }
 ```
 
-Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `schema/src/lib.rs`) to avoid compiler errors.
+Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `formats/schema/src/lib.rs`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
-Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
+Open [clients/probe/src/cpu.rs](../clients/probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
 
 Update the `collect` constructor to parse the hyperthreading property:
 
 ```rust
-// probe/src/cpu.rs
+// clients/probe/src/cpu.rs
 use schema::CpuProfile;
 
 pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {
@@ -151,10 +151,10 @@ pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {
 ### Step 3: Extend Optimization Conditions in Server Forge
 Now that the server receives this new hardware parameter inside the JSON `HardwareProfile` payload, you can add a rules compiler matching condition.
 
-Open `server/src/forge.rs` and add the field to `ForgeRule`:
+Open `core/server/src/forge.rs` and add the field to `ForgeRule`:
 
 ```rust
-// server/src/forge.rs
+// core/server/src/forge.rs
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ForgeRule {
@@ -171,7 +171,7 @@ pub struct ForgeRule {
 Then, add the check inside `rule_matches`:
 
 ```rust
-// Inside rule_matches(...) in server/src/forge.rs
+// Inside rule_matches(...) in core/server/src/forge.rs
 
 // Hyperthreading requirement
 if let Some(req_ht) = rule.hyperthreading_required {
@@ -186,7 +186,7 @@ Save all files, verify compilation, and run tests locally:
 cargo test --workspace
 ```
 
-The server hands out prebuilt probes. After a change of the probe or of `schema/src/hardware.rs` commit it, run
+The server hands out prebuilt probes. After a change of the probe or of `formats/schema/src/hardware.rs` commit it, run
 `scripts/build-probes.sh` and commit the new binaries; the CI (`scripts/check-probes.py`) fails until then.
 
 ---
@@ -235,7 +235,7 @@ The full command list is in [cli.md](cli.md#10-complete-command-reference-table)
 
 ## 6. Adding a New Cross-Compilation Target
 
-Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `deploy/images/build-rust-image.sh`).
+Koval's supported cross-compilation targets are defined in a single file: `core/server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `plugins/rust/build-rust-image.sh`).
 
 Before starting, verify that:
 - A GCC cross-linker package for the target exists in the Debian/Ubuntu apt repositories.
@@ -243,7 +243,7 @@ Before starting, verify that:
 
 ### Step 1: Add the target triple to `targets.rs`
 
-Open `server/src/targets.rs` and add the triple to `SUPPORTED_TARGETS`:
+Open `core/server/src/targets.rs` and add the triple to `SUPPORTED_TARGETS`:
 
 ```rust
 pub const SUPPORTED_TARGETS: &[&str] = &[

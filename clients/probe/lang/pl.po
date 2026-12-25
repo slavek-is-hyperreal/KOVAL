@@ -1,0 +1,113 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: clients/probe/src/lib.rs
+msgid "other programs were using the processor"
+msgstr "inne programy używały wtedy procesora"
+
+#: clients/probe/src/lib.rs
+msgid "the result could not be kept: {e}"
+msgstr "nie udało się zapisać wyniku: {e}"
+
+#: clients/probe/src/lib.rs
+msgid "measuring {what} (about {left} s left)"
+msgstr "mierzę: {what} (zostało ok. {left} s)"
+
+#: clients/probe/src/lib.rs
+msgid "using the result measured earlier on this machine"
+msgstr "używam wyniku zmierzonego wcześniej na tym komputerze"
+
+#: clients/probe/src/lib.rs
+msgid "memory latency and bandwidth"
+msgstr "opóźnienia i szybkość pamięci"
+
+#: clients/probe/src/lib.rs
+msgid "the disk"
+msgstr "dysk"
+
+#: clients/probe/src/lib.rs
+msgid "a virtual disk may be cached by the host"
+msgstr "wirtualny dysk może być buforowany przez komputer, na którym działa ta maszyna"
+
+#: clients/probe/src/lib.rs
+msgid "bandwidth of every level, {count} thread(s)"
+msgstr "szybkość każdego poziomu pamięci, wątków: {count}"
+
+#: clients/probe/src/lib.rs
+msgid "piece sizes, {count} thread(s)"
+msgstr "rozmiary porcji, wątków: {count}"
+
+#: clients/probe/src/lib.rs
+msgid "a best size is the smallest one tried: a smaller one may be better"
+msgstr "najlepszy okazał się najmniejszy sprawdzany rozmiar; jeszcze mniejszy mógłby być lepszy"
+
+#: clients/probe/src/lib.rs
+msgid "memory latency again, with more rounds"
+msgstr "opóźnienia pamięci jeszcze raz, dokładniej"
+
+#: clients/probe/src/lib.rs
+msgid "disk reads of several sizes"
+msgstr "odczyty z dysku porcjami różnej wielkości"
+
+#: clients/probe/src/main.rs
+msgid ""
+"koval-probe: describes this machine as a Koval hardware profile (JSON on standard output).\n"
+"\n"
+"Usage: koval-probe [--level quick|standard|full] [--cache FILE] [--disk-dir DIR]\n"
+"\n"
+"  --level quick     a few seconds (default)\n"
+"  --level standard  about 30 seconds: also bandwidth of every cache level and RAM, best piece sizes\n"
+"  --level full      at most 5 minutes: more rounds and sizes, disk reads of several sizes\n"
+"  --cache FILE      keep the result there and use it again while the machine stays the same\n"
+"  --disk-dir DIR    test the disk under DIR (default: the cache directory of the user)\n"
+"  --help, --version\n"
+"\n"
+"Progress goes to standard error. Ctrl+C ends the longer measurements and still writes the profile."
+msgstr ""
+"koval-probe: opisuje ten komputer jako profil sprzętu Kovala (JSON na standardowym wyjściu).\n"
+"\n"
+"Użycie: koval-probe [--level quick|standard|full] [--cache FILE] [--disk-dir DIR]\n"
+"\n"
+"  --level quick     kilka sekund (domyślnie)\n"
+"  --level standard  ok. 30 sekund: także szybkość każdego poziomu pamięci i najlepsze rozmiary porcji\n"
+"  --level full      najwyżej 5 minut: więcej powtórzeń i rozmiarów, odczyty z dysku różnymi porcjami\n"
+"  --cache FILE      zapisz tam wynik i używaj go, dopóki komputer się nie zmieni\n"
+"  --disk-dir DIR    sprawdzaj dysk w katalogu DIR (domyślnie: katalog podręczny użytkownika)\n"
+"  --help, --version\n"
+"\n"
+"Postęp jest wypisywany na standardowe wyjście błędów. Ctrl+C kończy dłuższe pomiary, a profil i tak powstaje."
+
+#: clients/probe/src/main.rs
+msgid "{name} needs a value"
+msgstr "{name} wymaga wartości"
+
+#: clients/probe/src/main.rs
+msgid "unknown level '{value}' (quick, standard or full)"
+msgstr "nieznany poziom „{value}” (quick, standard albo full)"
+
+#: clients/probe/src/main.rs
+msgid "unknown argument '{argument}'"
+msgstr "nieznany argument „{argument}”"
+
+#: clients/probe/src/main.rs
+msgid "koval-probe {version} (measurement version {measurement})"
+msgstr "koval-probe {version} (wersja pomiarów {measurement})"
+
+#: clients/probe/src/main.rs
+msgid "the profile cannot be written as JSON: {e}"
+msgstr "nie da się zapisać profilu jako JSON: {e}"
+
+#: clients/probe/src/storage.rs
+msgid "no directory on a disk can be written"
+msgstr "nie ma katalogu na dysku, do którego można pisać"
+
+#: clients/probe/src/storage.rs
+msgid "too little free space for a test"
+msgstr "za mało wolnego miejsca na próbę"
+
+#: clients/probe/src/storage.rs
+msgid "the file system refuses O_DIRECT: the page cache may have answered the reads"
+msgstr "system plików nie pozwala na O_DIRECT, więc odczyty mogły pochodzić z pamięci, a nie z dysku"

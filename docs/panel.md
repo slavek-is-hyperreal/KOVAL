@@ -1,7 +1,7 @@
 # Panel (OxiUI)
 
 `koval-panel` is the App Server of KOVAL's panel: OxiTerm (OxiUI) draws the page
-`panel/pages/panel.thtml` in a terminal over SSH or in a browser, and every click
+`clients/panel/pages/panel.thtml` in a terminal over SSH or in a browser, and every click
 that needs data goes to `koval-panel`, which calls KOVAL's API **with the user's
 own token** and answers with a state patch. The page decides nothing.
 
@@ -15,11 +15,11 @@ own token** and answers with a state patch. The page decides nothing.
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
-refreshed by themselves (KOVAL limits requests per minute). The panel calls them through `koval-core`,
+refreshed by themselves (KOVAL limits requests per minute). The panel calls them through `koval-client`,
 with redirects off: the login and a webhook secret go to `KOVAL_URL` only.
 
 Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and where they are tested
-(`panel/src/tests.rs`, against a fake KOVAL and a fake OxiTerm):
+(`clients/panel/src/tests.rs`, against a fake KOVAL and a fake OxiTerm):
 
 - Tokens live only in `koval-panel`, in a map from OxiTerm session id to login. They never enter a
   state patch (the tests check every byte sent to OxiTerm). A webhook secret is never sent back. One exception, by

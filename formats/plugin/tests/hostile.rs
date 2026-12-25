@@ -18,7 +18,7 @@ fn parse(name: &str, f: impl FnOnce(&mut Value)) -> Result<Manifest> {
     Manifest::parse(&canonical(&m))
 }
 
-fn publisher() -> Publisher {
+fn publisher() -> Draft {
     keys().publisher("koval-project")
 }
 
@@ -88,8 +88,9 @@ fn a_renewal_is_not_signed_with_retired_keys() {
     let mut new = old.clone();
     new.counter = 2;
     new.keys.extend(Pair::new().publisher("x").keys);
-    old.renewal(&new.sign_renewal(&now.signers()).unwrap()).unwrap();
-    assert!(old.renewal(&new.sign_renewal(&keys().signers()).unwrap()).is_err(), "both retired");
+    let renew = |by: &Pair| set_of(std::slice::from_ref(&old)).unwrap().renew("koval-project", &new.sign_renewal(&by.signers()).unwrap()).map(drop);
+    renew(&now).unwrap();
+    assert!(renew(keys()).is_err(), "both retired");
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn every_text_of_a_publisher_file_is_clean() {
     }
     let mut p = publisher();
     p.name = "   ".into();
-    if p.check().is_ok() {
+    if checked(&p).is_ok() {
         taken.push("a blank name".into());
     }
     none_taken(taken);
@@ -156,8 +157,6 @@ fn a_publisher_decides_only_about_its_own_keys() {
     let data = valid("doctor");
     let other = Pair::new();
     let before = other.publisher("other");
-    let opens = |p: &Publisher| open_with(&folder, &data, &[publisher(), p.clone()], Purpose::Authorized).is_ok();
-    assert!(opens(&before));
     let mut taken = Vec::new();
     for status in ["revoked", "active"] {
         let mut new = before.clone();
@@ -167,10 +166,12 @@ fn a_publisher_decides_only_about_its_own_keys() {
             new.keys.push(k);
         }
         // Signed properly by `other`, about keys of koval-project.
-        if let Ok(new) = before.renewal(&new.sign_renewal(&other.signers()).unwrap()) {
-            if !opens(&new) {
-                taken.push(format!("keys of another publisher listed as {status}: its plugins stop"));
-            }
+        let mut set = set_of(&[publisher(), before.clone()]).unwrap();
+        let renewed = set.renew("other", &new.sign_renewal(&other.signers()).unwrap()).is_ok();
+        let digest = Manifest::digest(&parts(&data).0);
+        let path = folder.file("p.kovalplugin", &data);
+        if renewed || Package::open(&path, &set, Purpose::Authorized(&digest)).is_err() {
+            taken.push(format!("keys of another publisher listed as {status}"));
         }
     }
     none_taken(taken);
@@ -245,7 +246,7 @@ fn the_file_name_is_that_of_the_plugin() {
     let data = valid("doctor");
     let open = |name: &str| {
         folder.file(name, &data);
-        Package::open_in(&folder.0, name, &[publisher()], Purpose::Import)
+        open_in(&folder.0, name, &[publisher()], Purpose::Import)
     };
     open("doctor-0.1.0.kovalplugin").unwrap();
     none_taken(["c-0.1.0.kovalplugin", "doctor-9.0.0.kovalplugin"].iter().filter(|n| open(n).is_ok()).map(|n| n.to_string()).collect());
