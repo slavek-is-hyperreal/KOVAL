@@ -32,7 +32,7 @@ jobs:
       - name: Sandbox for the fetch tests (as in rust.yml)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap squashfs-tools
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo +stable clippy --workspace --all-targets -- -D warnings
       - run: cargo +stable test --workspace
