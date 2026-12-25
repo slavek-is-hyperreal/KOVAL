@@ -1,0 +1,4 @@
+{"id":"GHSA-test-fips-0001","aliases":["RUSTSEC-2026-0707"],"summary":"Same problem, another database",
+ "database_specific":{"severity":"LOW"},
+ "affected":[{"package":{"ecosystem":"crates.io","name":"fips204"},
+   "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"0.5.2"}]}]}]}

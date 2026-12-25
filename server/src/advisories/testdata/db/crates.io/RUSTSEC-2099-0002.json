@@ -1,0 +1,2 @@
+{"id":"RUSTSEC-2099-0002","withdrawn":"2026-01-01T00:00:00Z","summary":"Withdrawn",
+ "affected":[{"package":{"ecosystem":"crates.io","name":"itoa"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}

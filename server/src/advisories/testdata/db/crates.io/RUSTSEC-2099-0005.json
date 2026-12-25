@@ -1,0 +1,2 @@
+{"id":"RUSTSEC-2099-0005","summary":"Unreadable range",
+ "affected":[{"package":{"ecosystem":"crates.io","name":"oddcrate"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"next week"}]}]}]}

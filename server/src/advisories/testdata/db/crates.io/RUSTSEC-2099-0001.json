@@ -1,0 +1,3 @@
+{"id":"RUSTSEC-2099-0001","summary":"No fix for the second interval \u001b[31m red \u202e reversed",
+ "affected":[{"package":{"ecosystem":"crates.io","name":"leftpad"},
+   "ranges":[{"type":"SEMVER","events":[{"introduced":"2.0.0-rc.1"},{"introduced":"0"},{"fixed":"1.0.0"}]}]}]}
