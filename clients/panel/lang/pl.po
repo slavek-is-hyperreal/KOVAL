@@ -65,8 +65,8 @@ msgid "What happened to the build {id} of {project} (times: UTC)"
 msgstr "Co działo się ze zleceniem {id}, projekt {project} (czas: UTC)"
 
 #: clients/panel/src/panel/account/events.rs
-msgid "What everybody did (times: UTC). Search:"
-msgstr "Co robili wszyscy (czas: UTC). Szukaj:"
+msgid "What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h"
+msgstr "Co robili wszyscy (UTC). Szukaj, np.: person=7 result=refused since=2h"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Nothing that fits in this part of the log; it is not searched to the end. Press Older to go on."
@@ -103,6 +103,10 @@ msgstr "Serwer ma teraz za dużo pracy. Naciśnij Odśwież za chwilę."
 #: clients/panel/src/panel/account/events.rs
 msgid "The server does not know this build, or is too old to show its log."
 msgstr "Serwer nie zna tego zlecenia albo jest za stary, aby pokazać jego dziennik."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The server does not understand this question; change it."
+msgstr "Serwer nie rozumie tego pytania; zmień je."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "The log could not be loaded. Press Refresh."

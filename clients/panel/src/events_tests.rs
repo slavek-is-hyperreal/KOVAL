@@ -89,7 +89,7 @@ async fn an_administrator_reads_searches_and_turns_pages() {
 
     // The other language, without asking KOVAL again.
     let pl = r.click(1, "ev_lang", json!({})).await;
-    assert_eq!((cell(&pl, 0, 2).as_str(), &pl["ev_l_next"], &pl["ev_l_lang"]), ("zapytanie odrzucone: anulowanie budowania", &json!("Starsze"), &json!("English")));
+    assert_eq!((cell(&pl, 0, 2).as_str(), &pl["ev_l_next"], &pl["ev_l_lang"]), ("odmówiono: anulowanie budowania", &json!("Starsze"), &json!("English")));
     r.click(1, "ev_lang", json!({})).await;
 
     // One line, with what a stranger wrote in quotation marks that it cannot close.
@@ -194,6 +194,7 @@ async fn every_trouble_has_its_words_and_a_logout_leaves_nothing() {
         ((200, damaged), "ev_warn", "DAMAGED", "USZKODZONY"),
         ((200, down), "ev_warn", "CANNOT BE WRITTEN", "NIE DA SIĘ PISAĆ"),
         ((429, json!({"code": "KV-R0001", "message": "busy"})), "ev_note", "too much to do", "za dużo pracy"),
+        ((400, json!({"code": "KV-U0004", "message": "there is no such event"})), "ev_note", "does not understand", "nie rozumie"),
         ((500, json!({"code": "KV-I0001", "message": "internal error (ref 1)"})), "ev_note", "could not be loaded", "Nie udało się"),
     ] {
         *r.world.log.lock().unwrap() = vec![answer];

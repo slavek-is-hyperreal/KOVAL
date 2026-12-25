@@ -74,6 +74,13 @@ fn a_hostile_line_stays_one_plain_line() {
 }
 
 #[test]
+fn a_failed_build_stands_out() {
+    let mut log = Log::default();
+    let mut told = |result| tell(&serde_json::from_str(&log.add(&entry(), &Event::JobEnded { result, ms: 1, bytes: None })).unwrap(), View::Own).severity;
+    assert_eq!((told(Outcome::Failed).as_str(), told(Outcome::Ok).as_str()), ("warn", "info"));
+}
+
+#[test]
 fn the_same_question_again_is_told_once() {
     let access = |by: u64, allowed: bool| {
         let e = Entry { by: By::Person(by), ..Entry::default() };

@@ -115,7 +115,7 @@ impl Shown {
             "ev_said" => self.say(text!("Written by others, not by KOVAL, stands in quotation marks.")),
             "ev_head" => match &self.build {
                 Some(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = clean(&short_project(&job.project), 30))),
-                None => self.say(text!("What everybody did (times: UTC). Search:")),
+                None => self.say(text!("What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h")),
             },
         }
     }
@@ -139,7 +139,7 @@ impl Shown {
                     "warn" => "s-queued",
                     _ => "c-txt",
                 };
-                json!({"id": n.to_string(), "cells": [{"t": clean(short(&t.time), 14), "c": "c-dim"}, clean(&self.say(t.who.clone()), 20), {"t": clean(&self.say(counted(t)), 100), "c": color}]})
+                json!({"id": n.to_string(), "cells": [{"t": clean(short(&t.time), 14), "c": "c-dim"}, clean(&self.say(t.who.clone()), 16), {"t": clean(&self.say(counted(t)), 44), "c": color}]})
             })
             .collect()
     }
@@ -350,6 +350,7 @@ impl Panel {
                 let what = match e.code {
                     ErrorCode::RateLimited => text!("The server has too much to do now. Press Refresh in a moment."),
                     ErrorCode::NotFound => text!("The server does not know this build, or is too old to show its log."),
+                    ErrorCode::BadRequest => text!("The server does not understand this question; change it."),
                     _ => text!("The log could not be loaded. Press Refresh."),
                 };
                 if e.code == ErrorCode::RateLimited {

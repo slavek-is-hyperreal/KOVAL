@@ -24,7 +24,7 @@ pub struct Told {
     /// Words of strangers, each in quotation marks that they cannot close.
     pub foreign: Vec<(String, String)>,
     pub job: Option<String>,
-    /// info, warn or error.
+    /// info, warn or error; a failure is at least warn.
     pub severity: String,
     /// The same request again and again is told once.
     pub times: u64,
@@ -271,7 +271,7 @@ pub fn tell(r: &Record, view: View) -> Told {
         what: what(r),
         foreign: r.foreign.iter().flatten().map(|(k, v)| (clean(k, 20), quoted(v))).collect(),
         job: r.job.as_deref().map(|j| clean(j, 36)),
-        severity: clean(&r.severity, 5),
+        severity: if r.severity == "info" && r.result.as_deref() == Some("failed") { "warn".into() } else { clean(&r.severity, 5) },
         times: 1,
         line: 0,
     }

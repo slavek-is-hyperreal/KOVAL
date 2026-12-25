@@ -274,11 +274,11 @@ msgstr "odmowa logowania: {why}"
 
 #: formats/log/src/tell.rs
 msgid "request allowed: {what}"
-msgstr "zapytanie dozwolone: {what}"
+msgstr "dozwolono: {what}"
 
 #: formats/log/src/tell.rs
 msgid "request refused: {what}"
-msgstr "zapytanie odrzucone: {what}"
+msgstr "odmówiono: {what}"
 
 #: formats/log/src/tell.rs
 msgid "build queued"
