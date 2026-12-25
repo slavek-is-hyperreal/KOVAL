@@ -517,8 +517,10 @@ fn cpu_variable(files: &[Source], cmake: bool) -> Option<CpuVariable> {
         .filter(|names| names.len() >= 3)
         .collect();
     for v in found.values_mut() {
-        for names in lists.iter().filter(|names| names.iter().any(|n| v.offered.contains(n))) {
-            v.offered.extend(names.iter().cloned());
+        for names in &lists {
+            if !v.offered.is_disjoint(names) {
+                v.offered.extend(names.iter().cloned());
+            }
         }
     }
     found
