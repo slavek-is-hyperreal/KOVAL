@@ -390,7 +390,8 @@ impl Publishers {
         });
         let set = StoredSet { publishers: self.list.iter().map(|p| &p.data).collect(), keys: keys.collect() };
         let bytes = serde_json::to_vec(&set).map_err(|_| bad(text!("not a stored set of publishers")))?;
-        if bytes.len() > MAX_SET || self.keys.len() > MAX_REMEMBERED {
+        // Counted as `from_bytes` counts them: one for each holder of an id.
+        if bytes.len() > MAX_SET || self.keys.values().map(BTreeMap::len).sum::<usize>() > MAX_REMEMBERED {
             return Err(bad(text!("the set of publishers is too large")));
         }
         Ok(bytes)
@@ -407,7 +408,11 @@ impl Publishers {
             return Err(bad(text!("the set of publishers is too large")));
         }
         let mut set = Publishers::new();
+        let mut held = std::collections::BTreeSet::new();
         for k in read.keys {
+            if k.held && !held.insert(k.keyid.clone()) {
+                return Err(broken());
+            }
             let state = KeyState::of(&k.state);
             if state_name(state) != k.state || set.keys.entry(k.keyid).or_default().insert(k.publisher, Memory { held: k.held, state }).is_some() {
                 return Err(broken());
@@ -415,6 +420,12 @@ impl Publishers {
         }
         for file in read.publishers {
             set.add(file.data().to_checked()?)?;
+        }
+        // One form only: a field that was left out or not understood would
+        // change what is stored next.
+        let written = |b: &[u8]| serde_json::from_slice::<Value>(b).ok();
+        if written(&set.to_bytes()?) != written(bytes) {
+            return Err(broken());
         }
         Ok(set)
     }
