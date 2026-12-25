@@ -18,6 +18,7 @@ mod link;
 mod live;
 mod meta;
 mod mode;
+mod plugin;
 mod probecmd;
 mod render;
 mod words;
@@ -148,6 +149,8 @@ enum Commands {
     },
     /// Revoke the stored login and delete it
     Logout,
+    /// Make, sign and examine plugin packages (local files only)
+    Plugin(plugin::PluginArgs),
     /// Print CLI and output-contract versions
     Version,
 }
@@ -1050,15 +1053,20 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
     let agent = cli.no_input || r.mode.json;
+    // Local files only: no configuration, no token, no server.
+    let command = match cli.command {
+        Commands::Plugin(p) => return Ok(Some(Output::Plugin(Box::new(plugin::run(p)?)))),
+        other => other,
+    };
     // These four need nothing from the file, and `explain` is where its error
     // sends the reader. Saving checks the file again, so it stays as it is.
     let mut config = match Config::load() {
         Ok(c) => c,
-        Err(_) if matches!(cli.command, Commands::Version | Commands::Explain { .. } | Commands::Schema { .. } | Commands::Probe { .. }) => Config::default(),
+        Err(_) if matches!(command, Commands::Version | Commands::Explain { .. } | Commands::Schema { .. } | Commands::Probe { .. }) => Config::default(),
         Err(e) => return Err(e),
     };
     let tokens = token_chain(&mut config);
-    let out = match cli.command {
+    let out = match command {
         Commands::Config(c) => match c.command {
             ConfigSubcommands::SetServer { url } => {
                 config.server_url = Some(url.clone());
@@ -1240,6 +1248,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             Output::LoggedOut { had_session: had }
         }
         Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },
+        Commands::Plugin(_) => return Ok(None),
     };
     Ok(Some(out))
 }
@@ -1273,7 +1282,13 @@ fn main() {
     // If Ctrl+C is being answered, its document is the only one.
     let _last = interrupt::hold();
     match result {
-        Ok(Some(out)) => renderer.emit(&out),
+        Ok(Some(out)) => {
+            renderer.emit(&out);
+            // `plugin check` ends with what it found.
+            if let Output::Plugin(done) = &out {
+                std::process::exit(done.exit_code());
+            }
+        }
         Ok(None) => {}
         Err(e) => {
             renderer.emit_error(&e);
@@ -1298,6 +1313,18 @@ mod tests {
             ("", "build"),
         ] {
             assert_eq!(project_name(url), want, "{url}");
+        }
+    }
+
+    /// A plugin cannot take the name of a command: `koval <plugin> ...` is
+    /// planned.
+    #[test]
+    fn every_command_name_is_reserved_in_the_plugin_format() {
+        let root = Cli::command();
+        for c in root.get_subcommands() {
+            for name in std::iter::once(c.get_name()).chain(c.get_all_aliases()) {
+                assert!(koval_plugin_format::manifest::is_reserved(name), "add {name} to RESERVED_IDS");
+            }
         }
     }
 

@@ -36,9 +36,9 @@ pub const CORE_ACTIONS: &[&str] = &[
 /// Further ids that no plugin may have: built-in commands of `koval` (today's
 /// and planned ones) and parts of KOVAL.
 pub const RESERVED_IDS: &[&str] = &[
-    "admin", "api", "auth", "build", "completions", "computer", "config", "core", "events", "explain", "guard", "help", "keycloak", "keys", "koval", "koval-cli",
-    "koval-panel", "lock", "login", "logout", "people", "plan", "plugins", "probe", "schema", "server", "token", "tokens", "unlock", "user", "users",
-    "verify", "version", "whoami",
+    "act", "admin", "api", "approve", "auth", "build", "completions", "computer", "config", "core", "events", "explain", "guard", "help",
+    "install-code", "keycloak", "keys", "koval", "koval-cli", "koval-panel", "lock", "log", "login", "logout", "people", "plan", "plugins", "probe",
+    "schema", "server", "token", "tokens", "unlock", "user", "users", "verify", "version", "whoami",
 ];
 
 /// Whether `id` is kept from plugins.
