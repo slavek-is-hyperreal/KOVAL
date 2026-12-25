@@ -15,3 +15,8 @@ koval-provenance = { path = "../../formats/provenance" }
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"
+# The locked key file (src/key.rs). Without its feature "alloc", which would
+# bring `password-hash`: the memory comes from us.
+argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"] }
+ring = "0.17"
+zeroize = "1"

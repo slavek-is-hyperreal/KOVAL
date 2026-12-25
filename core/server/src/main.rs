@@ -19,6 +19,9 @@ pub mod queue;
 pub mod recovery;
 pub mod routes;
 mod signin;
+// Used from row 6e on; its tests run already.
+#[cfg_attr(not(test), allow(dead_code))]
+mod phone_code;
 pub mod webhook;
 pub mod worker;
 pub mod cache;
