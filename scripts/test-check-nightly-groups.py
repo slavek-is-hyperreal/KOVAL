@@ -24,19 +24,19 @@ WORKFLOW = """        part: [a, b]
             groups: mem512
 """
 TREE = {
-    "swarog/CMakeLists.txt": CMAKE,
-    "swarog/test/run-tests.sh": 'GROUPS_RUN=${GROUPS_RUN:-"equiv mem512 matrix"}\n',
-    "swarog/test/groups/mem512.sh": "",
-    "swarog/test/groups/mem512-mutation.sh": "",
+    "plugins/swarog/CMakeLists.txt": CMAKE,
+    "plugins/swarog/test/run-tests.sh": 'GROUPS_RUN=${GROUPS_RUN:-"equiv mem512 matrix"}\n',
+    "plugins/swarog/test/groups/mem512.sh": "",
+    "plugins/swarog/test/groups/mem512-mutation.sh": "",
     ".github/workflows/swarog-sde.yml": WORKFLOW,
 }
 
 
 class Check(unittest.TestCase):
     def run_check(self, **changed):
-        files = dict(TREE, **{{"cmake": "swarog/CMakeLists.txt", "run": "swarog/test/run-tests.sh",
+        files = dict(TREE, **{{"cmake": "plugins/swarog/CMakeLists.txt", "run": "plugins/swarog/test/run-tests.sh",
                                "workflow": ".github/workflows/swarog-sde.yml",
-                               "group": "swarog/test/groups/new.sh"}[k]: v for k, v in changed.items()})
+                               "group": "plugins/swarog/test/groups/new.sh"}[k]: v for k, v in changed.items()})
         with tempfile.TemporaryDirectory() as d:
             for path, text in files.items():
                 (Path(d) / path).parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,7 @@ class Check(unittest.TestCase):
         self.expect(1, "FINDING mem512 ", workflow=WORKFLOW.replace("groups: mem512", "groups: equiv"))
 
     def test_new_group_file(self):
-        self.expect(1, "FINDING new (swarog/test/groups)", group="")
+        self.expect(1, "FINDING new (plugins/swarog/test/groups)", group="")
 
     def test_new_group_in_cmake_only(self):
         self.expect(1, "FINDING fresh (CMakeLists.txt)", cmake=CMAKE.replace("matrix)", "matrix fresh)"))

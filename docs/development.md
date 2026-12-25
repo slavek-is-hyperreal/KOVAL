@@ -15,7 +15,7 @@ Koval is structured as a multi-package Cargo workspace. Here are the core develo
 * **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
 * **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
 * **cli** (`cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
-* **provenance**, **panel**, **doctor**, **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
+* **provenance**, **panel**, **doctor**, **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
 
 ---
 
@@ -75,7 +75,7 @@ Server settings:
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
-| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (built by `deploy/images/build-c-image.sh`). C jobs fail with a clear message when unset. |
+| `KOVAL_FC_ROOTFS_C` | unset | Root filesystem of the C/C++ backend (built by `plugins/c/build-c-image.sh`). C jobs fail with a clear message when unset. |
 | `KOVAL_FC_JOBS_DIR` | `/srv/koval/jobs` | Per-job disk images. In `firecracker` mode it must equal `JOBS_BASE` in `/etc/koval/jail.conf`. |
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
@@ -235,7 +235,7 @@ The full command list is in [cli.md](cli.md#10-complete-command-reference-table)
 
 ## 6. Adding a New Cross-Compilation Target
 
-Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `deploy/images/build-rust-image.sh`).
+Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `plugins/rust/build-rust-image.sh`).
 
 Before starting, verify that:
 - A GCC cross-linker package for the target exists in the Debian/Ubuntu apt repositories.

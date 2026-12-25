@@ -214,7 +214,7 @@ version:
 
 ## C/C++ backend (done: x86_64 and i686, microVM only)
 
-Implemented in `server/src/backend/c.rs`, `deploy/firecracker/guest-build-c.sh`
+Implemented in `server/src/backend/c.rs`, `plugins/c/guest-build-c.sh`
 and `server/src/sandbox/mod.rs`.
 
 **Detection** (in the repository root; the first match wins): `Cargo.toml`
@@ -224,7 +224,7 @@ fails with a clear message) > `configure` (autotools) > `Makefile`.
 
 **Image.** The guest root filesystem is the Debian trixie C/C++ image
 (gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19), built by
-`deploy/images/build-c-image.sh` with the SWARog pass plugin compiled inside
+`plugins/c/build-c-image.sh` with the SWARog pass plugin compiled inside
 it against Debian's LLVM 19 (`/usr/lib/koval/swarog/`, manifest
 `/etc/koval/swarog.json`). Set it with
 `KOVAL_FC_ROOTFS_C`; `KOVAL_FC_ROOTFS` stays the Rust image. The cache key
@@ -289,7 +289,7 @@ format and is out of scope for phase 1.
 other `target` fails the job. What a C target is, is written in one place,
 `server/src/ctarget.rs` (the planner, the worker and the SWARog plan ask it).
 The 32-bit toolchain is part of the C image (it adds about 70 MB to the
-squashfs, 342 to 412 MB; `/usr/lib/koval/i686`, from `deploy/images/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
+squashfs, 342 to 412 MB; `/usr/lib/koval/i686`, from `plugins/c/i686/`): `gcc-multilib` and `g++-multilib` of Debian 13, a
 Debian 12 i386 sysroot, wrappers under the usual compiler names, a CMake
 toolchain file and SWARog wrappers. The sysroot exists because plain `gcc -m32`
 of Debian 13 makes programs that need `GLIBC_2.38` and, for C++,
@@ -315,7 +315,7 @@ out-of-target build is rebuilt once with `KOVAL_SWAROG=1`. In that mode:
   of the artifact.
 
 The worker decides and records the result (`build_metadata`). See
-`swarog/docs/koval-integration.md`.
+`plugins/swarog/docs/koval-integration.md`.
 
 **Test fixtures:** `server/tests/fixtures/c/` (next to the server crate's
 tests, found through `CARGO_MANIFEST_DIR`): `cmake-simd`, `make-cpp` and

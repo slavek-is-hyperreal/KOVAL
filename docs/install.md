@@ -60,8 +60,8 @@ them yourself. Without them the server installs and runs, but no build works.
 | File | What | Size | How |
 |---|---|---|---|
 | `vmlinux*` | guest kernel | | Linux 6.18 from kernel.org with Firecracker's microVM configuration, no modules ([details](deployment-firecracker.md#guest-images)). **The script for it is not in the repository yet.** |
-| `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `deploy/images/build-rust-image.sh KEYRING MMDEBSTRAP` |
-| `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `deploy/images/build-c-image.sh KEYRING MMDEBSTRAP` |
+| `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `plugins/rust/build-rust-image.sh KEYRING MMDEBSTRAP` |
+| `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `plugins/c/build-c-image.sh KEYRING MMDEBSTRAP` |
 
 What the two scripts need is written at their top (a Debian keyring, `mmdebstrap`, `uidmap`, network).
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed

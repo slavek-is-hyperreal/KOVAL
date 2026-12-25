@@ -152,7 +152,7 @@ The current version of each decision; the date is when it was last changed.
 - Mechanical lowering only; no AI rewrites code. Intel and AMD documentation
   is cited, never stored in the repository. One plugin build per LLVM major
   from 16 up. Work goes in doc-driven packages; the acceptance test is
-  Microsoft's bitnet.cpp on an Ivy Bridge (`swarog/README.md`).
+  Microsoft's bitnet.cpp on an Ivy Bridge (`plugins/swarog/README.md`).
 
 ---
 
@@ -169,11 +169,11 @@ The current version of each decision; the date is when it was last changed.
 - **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `koval build`, `job wait`, `job download`.
 - **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
 - **Security review** of December 2026: findings fixed with regression tests and mutation checks (`../archive/2026-12-17-security-review-2026-12/security-review-2026-12.md`).
-- **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`swarog/docs/koval-integration.md`).
+- **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`plugins/swarog/docs/koval-integration.md`).
 - **Provenance, first slice:** signed statements, transparency log, `koval verify` (`provenance.md`).
 - **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`).
 - **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`../archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md`).
-- **SWARog stages 1 to 4** (separate tool, `swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
+- **SWARog stages 1 to 4** (separate tool, `plugins/swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
 
 ---
 
@@ -205,7 +205,7 @@ The current version of each decision; the date is when it was last changed.
    must agree, on two different machines where possible, so that a flipped bit in one run cannot pass as a result.
    A small experiment beside it: one replacement proved equal for every input
    ([building blocks](../ideas/swarog-building-blocks.md)).
-   Every crash of a compiler in the test runs is now sorted by itself (`swarog/tools/crash-sort.py`): a bug of SWARog, a
+   Every crash of a compiler in the test runs is now sorted by itself (`plugins/swarog/tools/crash-sort.py`): a bug of SWARog, a
    deliberate negative test, a refusal, or a possible LLVM bug.
    After Guard: a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a), where a second emulator
    can stand in for the AMD processors that Intel's SDE does not know. It starts with a trial of half a day.
@@ -455,15 +455,15 @@ Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring excep
 Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
 
 1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
-2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `swarog/docs/koval-integration.md`.
+2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `plugins/swarog/docs/koval-integration.md`.
 3. **Done (2026-12-19): shared rule core.** SWARog's rules are
-   `.automagicon` files (`swarog/rules/`, format and checks in
-   `swarog/docs/rules.md`), compiled into the plugin; the tables in the C++
+   `.automagicon` files (`plugins/swarog/rules/`, format and checks in
+   `plugins/swarog/docs/rules.md`), compiled into the plugin; the tables in the C++
    code are gone. Only the `ir` layer exists; signing and the per-rule
    provenance record follow on the same format.
 4. **Rust integration** (route decided 2026-12-18). The "now" part is
    **implemented (2026-12-19) and deployed**, with a Rust guest image that
-   carries the plugin. Design, limits and results: `swarog/docs/koval-integration.md`,
+   carries the plugin. Design, limits and results: `plugins/swarog/docs/koval-integration.md`,
    section 8.
    - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
      only to codegen units for `--target` crates (never build scripts or
@@ -485,7 +485,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
      (RustCrypto `cpufeatures`): the scan accepts it when the guard is proven;
      an intrinsic the pass cannot lower still fails a SWARog build.
-5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `swarog/docs/support-matrix.md`, `swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
+5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `plugins/swarog/docs/support-matrix.md`, `plugins/swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
 6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5. Ivy Bridge class targets are already covered by stages 1 to 4.
    **Stage 5 is the full x86 compatibility matrix** (owner, 2026-12-21): every x86 instruction set
    extension from XED's tables (Apache-2.0), grouped by generation and CPU model; a generator that
@@ -496,10 +496,10 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
    core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
    and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
    "runs everywhere, bit for bit".
-   **5A** is the matrix and the test generator (2026-12-22): `swarog/docs/stage5-matrix.md` (generated) and
-   `swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
+   **5A** is the matrix and the test generator (2026-12-22): `plugins/swarog/docs/stage5-matrix.md` (generated) and
+   `plugins/swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
    packages; two more followed (gather, scatter and embedded rounding; BF16 with AVX-NE-CONVERT), see
-   `swarog/docs/stage5b-*.md`. FP16 arithmetic, AMX and a few smaller sets are still refused.
+   `plugins/swarog/docs/stage5b-*.md`. FP16 arithmetic, AMX and a few smaller sets are still refused.
 
 
 Verification additions (2026-12-18):
@@ -559,7 +559,7 @@ Stages:
    per-rule provenance record follow on the same format.
 2. **Link layer** with the differential sandbox test: the first SWARog Ext
    rules. **Done and deployed (merged 2026-12-21):** link
-   rules in the same format and tool (`swarog/docs/rules.md`, "Layer link"),
+   rules in the same format and tool (`plugins/swarog/docs/rules.md`, "Layer link"),
    `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
    replacement built in the VM, the oracle (driver kind `cmp3`) run in the
    build VM before the project's code and judged by the server against its
@@ -586,7 +586,7 @@ Stages:
 Each stage is a separate piece of work with its own tests and merge (owner,
 2026-12-22). The order follows the dependencies, not the numbers:
 
-1. **R2** done and deployed (2026-12-22, `swarog/docs/runtime.md`).
+1. **R2** done and deployed (2026-12-22, `plugins/swarog/docs/runtime.md`).
 2. **R3** after R2: small, and it needs no state.
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
@@ -850,7 +850,7 @@ timing against a build without Koval (median of several runs).
 
 First result (2026-12-20): SWARog's 84 test programs for Pentium M (LLVM 18, 19,
 23) give on the netbook the same output as the native instructions under SDE
-(`swarog/docs/real-hardware.md`). Timing and Koval-built sample projects are
+(`plugins/swarog/docs/real-hardware.md`). Timing and Koval-built sample projects are
 still open.
 
 ### Time-travel test

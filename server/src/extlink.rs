@@ -1,8 +1,8 @@
 //! SWARog Ext, layer link: rules that replace a linked function X by an
 //! implementation Y in C/C++ builds (`koval.toml [swarog_ext] link`).
-//! Design: `swarog/docs/rules.md` (format) and `docs/koval-toml.md` (use).
+//! Design: `plugins/swarog/docs/rules.md` (format) and `docs/koval-toml.md` (use).
 //!
-//! - The rules are `swarog/rules/link/*.automagicon` with their sources,
+//! - The rules are `plugins/swarog/rules/link/*.automagicon` with their sources,
 //!   compiled into the server. `automagicon.py link` compiles the same files
 //!   to the same plan (a test compares the two).
 //! - A `replace` rule: the guest compiles Y (`__wrap_<X>`) before the build,
@@ -45,10 +45,10 @@ pub const ORACLE_EXIT: i32 = 6;
 pub const EXTRA_TIMEOUT_SECS: u64 = 300;
 
 /// The rule files and their sources, compiled in.
-pub const RULE_FILES: &[(&str, &str)] = &[("libc.automagicon", include_str!("../../swarog/rules/link/libc.automagicon"))];
+pub const RULE_FILES: &[(&str, &str)] = &[("libc.automagicon", include_str!("../../plugins/swarog/rules/link/libc.automagicon"))];
 pub const RULE_SOURCES: &[(&str, &str)] = &[
-    ("src/ct_memcmp.c", include_str!("../../swarog/rules/link/src/ct_memcmp.c")),
-    ("oracle/cmp3.c", include_str!("../../swarog/rules/link/oracle/cmp3.c")),
+    ("src/ct_memcmp.c", include_str!("../../plugins/swarog/rules/link/src/ct_memcmp.c")),
+    ("oracle/cmp3.c", include_str!("../../plugins/swarog/rules/link/oracle/cmp3.c")),
 ];
 
 const MAX_RULES: usize = 16;
@@ -812,10 +812,10 @@ mod tests {
         assert!(d.oracle.is_none() && d.source.is_none() && d.ldflags.is_none());
     }
 
-    /// Every file of swarog/rules/link is compiled in.
+    /// Every file of plugins/swarog/rules/link is compiled in.
     #[test]
     fn test_every_rule_file_is_compiled_in() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swarog/rules/link");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/swarog/rules/link");
         let mut on_disk = Vec::new();
         for sub in ["", "src", "oracle"] {
             for e in std::fs::read_dir(dir.join(sub)).unwrap().flatten() {
@@ -835,8 +835,8 @@ mod tests {
     #[test]
     fn test_same_plan_as_automagicon_py() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let files: Vec<String> = RULE_FILES.iter().map(|(n, _)| root.join("swarog/rules/link").join(n).to_string_lossy().to_string()).collect();
-        let out = std::process::Command::new("python3").arg("-I").arg(root.join("swarog/tools/automagicon/automagicon.py")).arg("link").args(&files).output().expect("python3");
+        let files: Vec<String> = RULE_FILES.iter().map(|(n, _)| root.join("plugins/swarog/rules/link").join(n).to_string_lossy().to_string()).collect();
+        let out = std::process::Command::new("python3").arg("-I").arg(root.join("plugins/swarog/tools/automagicon/automagicon.py")).arg("link").args(&files).output().expect("python3");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let py: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         let rs = serde_json::json!({ "format": "automagicon-link", "version": 0, "rules": rules() });

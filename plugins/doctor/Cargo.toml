@@ -1,0 +1,25 @@
+[package]
+name = "swarog-doctor"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Finds instructions a target CPU cannot run in a binary and its shared-library closure, classifies them with SWARog's rules and reports CPUID guards. Shared with the server's host ISA scan."
+
+[lib]
+name = "swarog_doctor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "swarog"
+path = "src/main.rs"
+
+[dependencies]
+schema = { path = "../../schema" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+clap = { version = "4.4", features = ["derive"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "fast_fmt"] }
+gimli = { version = "0.33", default-features = false, features = ["read", "std"] }
+addr2line = { version = "0.26", default-features = false, features = ["std"] }
+rustc-demangle = "0.1"
+cpp_demangle = "0.5"

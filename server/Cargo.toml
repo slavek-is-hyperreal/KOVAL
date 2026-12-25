@@ -27,7 +27,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 hmac = "0.12"
 jsonwebtoken = { version = "9.3", default-features = false }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "fast_fmt"] }
-swarog-doctor = { path = "../doctor" }
+swarog-doctor = { path = "../plugins/doctor" }
 
 [dev-dependencies]
 ring = "0.17"

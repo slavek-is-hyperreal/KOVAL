@@ -147,40 +147,56 @@ mod tests {
         assert!(identity(&cfg, true, true).unwrap_err().contains("jail helper"));
     }
 
-    /// Every file of `deploy/firecracker` is in the key or takes no part in a
-    /// build. A new file fails here until somebody says which.
+    /// Every file of `deploy/firecracker` and of the two language plugins is
+    /// in the key or takes no part in a build. A new file fails here until
+    /// somebody says which.
     #[test]
     fn every_sandbox_file_is_accounted_for() {
+        #[derive(Clone, Copy)]
         enum How {
             /// Compiled into the server, so in the digest of the executable.
             Embedded,
             /// Hashed on the host by `identity`.
             Hashed,
-            /// Used to set the host up or to test it.
+            /// Used to set the host or a guest image up, or to test it.
             NoPartInABuild,
         }
         use How::*;
-        let known = [
-            ("extract-output.py", Embedded),
-            ("guest-build-c.sh", Embedded),
-            ("guest-build-rust.sh", Embedded),
-            ("guest-ext-link.sh", Embedded),
-            ("guest-init.sh", Embedded),
-            ("guest-time-travel.sh", Embedded),
-            ("koval-jail", Hashed),
-            ("selftest.sh", NoPartInABuild),
-            ("setup-host.sh", NoPartInABuild),
-            ("test-extractor.sh", NoPartInABuild),
+        /// The folder, how the server's sources reach it, its files.
+        type Folder = (&'static str, &'static str, &'static [(&'static str, How)]);
+        let known: [Folder; 3] = [
+            ("deploy/firecracker", "../../../deploy/firecracker", &[
+                ("extract-output.py", Embedded),
+                ("guest-ext-link.sh", Embedded),
+                ("guest-init.sh", Embedded),
+                ("guest-time-travel.sh", Embedded),
+                ("koval-jail", Hashed),
+                ("selftest.sh", NoPartInABuild),
+                ("setup-host.sh", NoPartInABuild),
+                ("test-extractor.sh", NoPartInABuild),
+            ]),
+            ("plugins/c", "../../../plugins/c", &[
+                ("build-c-image.sh", NoPartInABuild),
+                ("guest-build-c.sh", Embedded),
+                ("i686", NoPartInABuild),
+            ]),
+            ("plugins/rust", "../../../plugins/rust", &[
+                ("build-rust-image.sh", NoPartInABuild),
+                ("guest-build-rust.sh", Embedded),
+                ("swarog-rust-in-image.sh", NoPartInABuild),
+            ]),
         ];
-        let found: BTreeSet<String> = std::fs::read_dir(repo().join("deploy/firecracker"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(found, known.iter().map(|(n, _)| n.to_string()).collect(), "a new sandbox file: is it in the cache key?");
         let code: String = sources().into_iter().map(|(_, c)| c).collect();
-        for (name, how) in &known {
-            let embedded = code.contains(&format!("include_str!(\"../../../deploy/firecracker/{name}\")"));
-            assert_eq!(embedded, matches!(how, Embedded), "{name}");
+        for (folder, from_sources, files) in known {
+            let found: BTreeSet<String> = std::fs::read_dir(repo().join(folder))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(found, files.iter().map(|(n, _)| n.to_string()).collect(), "{folder}: a new file: is it in the cache key?");
+            for (name, how) in files {
+                let embedded = code.contains(&format!("include_str!(\"{from_sources}/{name}\")"));
+                assert_eq!(embedded, matches!(how, Embedded), "{name}");
+            }
         }
     }
 

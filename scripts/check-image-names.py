@@ -9,7 +9,7 @@ import fnmatch, pathlib, re, sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[1])
 TEMPLATE, WIZARD, GUIDE = "deploy/systemd/server.env.example", "deploy/setup.sh", "docs/install.md"
-BUILDERS = {"KOVAL_FC_ROOTFS": "deploy/images/build-rust-image.sh", "KOVAL_FC_ROOTFS_C": "deploy/images/build-c-image.sh"}
+BUILDERS = {"KOVAL_FC_ROOTFS": "plugins/rust/build-rust-image.sh", "KOVAL_FC_ROOTFS_C": "plugins/c/build-c-image.sh"}
 WIZARD_VAR = {"KOVAL_FC_KERNEL": "KERNEL", "KOVAL_FC_ROOTFS": "ROOTFS", "KOVAL_FC_ROOTFS_C": "ROOTFS_C"}
 COMMIT = "0123456789ab"   # stands for the 12 characters of a commit in a sample name
 problems = []

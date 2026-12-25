@@ -350,7 +350,7 @@ pub fn effective_target(job_target: Option<&str>) -> Option<&str> {
 /// job names none (then it is the guest image's own triple): with `--target`
 /// cargo compiles build scripts and proc-macros separately from the target
 /// crates, and only the latter get `--target` on rustc's command line, which
-/// is what the image's `RUSTC_WRAPPER` (`swarog/rustc-wrapper`) goes by.
+/// is what the image's `RUSTC_WRAPPER` (`plugins/swarog/rustc-wrapper`) goes by.
 pub fn swarog_target(job_target: Option<&str>) -> &str {
     job_target.unwrap_or("x86_64-unknown-linux-gnu")
 }

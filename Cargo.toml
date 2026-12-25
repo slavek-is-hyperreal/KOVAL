@@ -7,12 +7,12 @@ members = ["lang",
     "provenance",
     "server",
     "cli",
-    "doctor",
+    "plugins/doctor",
     "panel",
-    "swarog/helpers",
+    "plugins/swarog/helpers",
     "cacheparams/rust",
     "formats/plugin",
-    "swarog/rustc-wrapper",
+    "plugins/swarog/rustc-wrapper",
 ]
 
 # The post-quantum signature crates and their hash functions are far too slow

@@ -529,7 +529,7 @@ pub(crate) fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalT
 }
 
 /// SWARog policy (`[swarog]`) and plan of a job, for both backends; see
-/// `swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
+/// `plugins/swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
 /// in the guest images.
 pub(crate) fn swarog_plan(
     raw_toml: &str,
@@ -3424,7 +3424,7 @@ fn main() {
         cfg.jobs_dir = root.join("jobs");
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c/cmake-avx2");
         let (_, detection) = crate::backend::select(&src, Some("avx2_demo"), None).unwrap();
-        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swarog/tools/check-isa.sh");
+        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/swarog/tools/check-isa.sh");
 
         // (name, koval.toml, extra env, expect success)
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], bool);
@@ -4215,7 +4215,7 @@ fn main() {
         let root = std::env::temp_dir().join(format!("koval_swarog_rust_{}", Uuid::new_v4()));
         cfg.jobs_dir = root.join("jobs");
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust/avx2-demo");
-        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swarog/tools/check-isa.sh");
+        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/swarog/tools/check-isa.sh");
 
         // The same project with a cargo configuration that replaces the
         // compiler and both wrappers by ones that add `--cfg koval_evil`, and

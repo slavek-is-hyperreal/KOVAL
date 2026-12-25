@@ -3,7 +3,7 @@
 
     python3 -I scripts/check-nightly-groups.py [--root DIR]
 
-The tests: swarog/test/groups/*.sh, the groups of run-tests.sh and of swarog/CMakeLists.txt, and every
+The tests: plugins/swarog/test/groups/*.sh, the groups of run-tests.sh and of plugins/swarog/CMakeLists.txt, and every
 other add_test of CMake. The nightly list: the `groups:` of every part of .github/workflows/swarog-sde.yml.
 Exit status: 0 fine, 1 findings, 2 cannot check (a list is empty or cannot be read: that is never "fine").
 """
@@ -44,10 +44,10 @@ def words(pattern, text, what):
 
 def tests_of(root):
     """{name: where it is defined}"""
-    cmake = read(root, "swarog/CMakeLists.txt")
+    cmake = read(root, "plugins/swarog/CMakeLists.txt")
     sources = {
-        "swarog/test/groups": [p.stem for p in (root / "swarog/test/groups").glob("*.sh") if not p.stem.endswith("-mutation")],
-        "run-tests.sh": words(r'^GROUPS_RUN=\$\{GROUPS_RUN:-"([^"]*)"\}', read(root, "swarog/test/run-tests.sh"),
+        "plugins/swarog/test/groups": [p.stem for p in (root / "plugins/swarog/test/groups").glob("*.sh") if not p.stem.endswith("-mutation")],
+        "run-tests.sh": words(r'^GROUPS_RUN=\$\{GROUPS_RUN:-"([^"]*)"\}', read(root, "plugins/swarog/test/run-tests.sh"),
                               "the default GROUPS_RUN of run-tests.sh"),
         "CMakeLists.txt": words(r"^foreach\(g ([^)]*)\)", cmake, "foreach(g ...) of CMakeLists.txt")
         + re.findall(r"^\s*add_test\(NAME swarog-([A-Za-z0-9_-]+)", cmake, re.M),

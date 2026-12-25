@@ -74,7 +74,7 @@ jobs:
           $DECOMPRESS "$RUNNER_TEMP/llvm.tar" | tar -x -f - -C "$RUNNER_TEMP/llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar"
           echo "LLVM_DIR=$RUNNER_TEMP/llvm/lib/cmake/llvm" >> "$GITHUB_ENV"
-      - name: Rust release on the same LLVM major (bitcode helpers, swarog/docs/helpers.md)
+      - name: Rust release on the same LLVM major (bitcode helpers, plugins/swarog/docs/helpers.md)
         env:
           RUST: ${{ matrix.rust }}
         run: |
@@ -82,9 +82,9 @@ jobs:
           echo "HELPER_RUSTC=$(rustup which --toolchain "$RUST" rustc)" >> "$GITHUB_ENV"
       - name: Configure and build the plugin
         run: |
-          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
-          cmake --build swarog/build -j"$(nproc)"
+          cmake -S plugins/swarog -B plugins/swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
+          cmake --build plugins/swarog/build -j"$(nproc)"
       - name: ctest (no Intel SDE; SDE-dependent checks skip)
         env:
           SDE: ""
-        run: ctest --test-dir swarog/build --output-on-failure -j2
+        run: ctest --test-dir plugins/swarog/build --output-on-failure -j2

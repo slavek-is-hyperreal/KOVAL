@@ -1,7 +1,7 @@
 //! SWARog in C/C++ and Rust builds: policy, target features, guest environment,
 //! the host-side ISA scan of returned binaries, and the build metadata.
 //!
-//! Design: `swarog/docs/koval-integration.md`. In short:
+//! Design: `plugins/swarog/docs/koval-integration.md`. In short:
 //!
 //! - `[swarog] enable = "auto"` (default): build as before (no SWARog); the
 //!   host scans the returned binaries against the target profile; only when
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hwdefaults::{self, CpuFeature, Family};
 
-/// Paths inside the C/C++ guest image (`deploy/images/build-c-image.sh`).
+/// Paths inside the C/C++ guest image (`plugins/c/build-c-image.sh`).
 pub const GUEST_CC: &str = "/usr/lib/koval/swarog/bin/cc";
 pub const GUEST_CXX: &str = "/usr/lib/koval/swarog/bin/c++";
 /// Image manifest of the plugin, read on the host from the trusted image.
@@ -47,7 +47,7 @@ pub const CODE_FAILED: &str = "KV-B0003";
 pub const CODE_EXCEPTION: &str = "KV-B0004";
 
 /// Opt-ins the pass knows (`SWAROG_ALLOW`); anything else is refused. They are the
-/// `opt_in` keys of `swarog/rules/*.automagicon` (checked by a test).
+/// `opt_in` keys of `plugins/swarog/rules/*.automagicon` (checked by a test).
 pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"];
 
 /// Limits on the guest-written reports (untrusted input).
@@ -591,7 +591,7 @@ impl Plan {
     /// True when a SWARog build can run at all in this image.
     pub fn can_apply(&self) -> Result<(), String> {
         if self.plugin.is_none() {
-            return Err("the build image has no SWARog plugin (rebuild it with deploy/images/build-c-image.sh or build-rust-image.sh)".to_string());
+            return Err("the build image has no SWARog plugin (rebuild it with plugins/c/build-c-image.sh or build-rust-image.sh)".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
@@ -718,7 +718,7 @@ pub struct ScanResult {
     pub by_needs: BTreeMap<String, u64>,
     /// `tzcnt` encodings (F3 0F BC) on a target without BMI1: LLVM emits
     /// `rep bsf` this way for a nonzero input, where both agree. Reported,
-    /// not counted as violations (as `swarog/tools/check-isa.sh` does).
+    /// not counted as violations (as `plugins/swarog/tools/check-isa.sh` does).
     pub tzcnt_on_non_bmi: u64,
     /// `prefetchw` instructions of 64-bit code on a target without them:
     /// accepted as a hint (`swarog_doctor::isa::is_prefetchw_hint` cites the
@@ -1327,7 +1327,7 @@ mod tests {
     fn opt_ins_are_those_of_the_rule_files() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut keys = BTreeSet::new();
-        for entry in std::fs::read_dir(repo.join("swarog/rules")).unwrap() {
+        for entry in std::fs::read_dir(repo.join("plugins/swarog/rules")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "automagicon") {
                 let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

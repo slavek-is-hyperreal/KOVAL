@@ -57,8 +57,8 @@ follow the principle yet; P1 removes it.
 | CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
 | Signatures and transparency log | `provenance/` | | server, core, cli |
-| `swarog doctor` (what instructions does this file need?) | `doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
-| SWARog (replaces missing x86 instructions, LLVM plugin) | `swarog/` | LLVM | the guest images |
+| `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
+| SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |
@@ -83,9 +83,9 @@ Koval is a Cargo workspace:
 - **provenance** (library, `koval-provenance`): canonical JSON, the in-toto/SLSA statement, post-quantum signing and verification, Merkle log proofs; used by the server and the CLI (`provenance.md`).
 - **panel** (binary `koval-panel`): the App Server of the OxiUI panel (`panel.md`).
 - **doctor** (`swarog` binary and library, crate `swarog-doctor`): finds instructions a target CPU lacks; its feature table and guard proofs are also used by the server's scan (`swarog-doctor.md`).
-- **cacheparams/rust**, **swarog/helpers**, **swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
+- **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
 
-Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `swarog/` (a separate LLVM tool, see below).
+Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `plugins/swarog/` (a separate LLVM tool, see below).
 
 ---
 
@@ -132,7 +132,7 @@ Backends are in-process today. An out-of-process plugin protocol (a `koval-plugi
 
 Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
 
-The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`deploy/images/build-rust-image.sh` and `deploy/images/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
 
 ---
 
@@ -226,16 +226,16 @@ After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-si
 
 ## Where SWARog Fits
 
-`swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `swarog/README.md`). For **C/C++** builds it is integrated (`server/src/swarog.rs`, design in `swarog/docs/koval-integration.md`):
+`plugins/swarog/` is a separate LLVM pass plugin that lowers SIMD intrinsics to what a weaker CPU supports (see `plugins/swarog/README.md`). For **C/C++** builds it is integrated (`server/src/swarog.rs`, design in `plugins/swarog/docs/koval-integration.md`):
 
-- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`deploy/images/build-c-image.sh`), and wrapper compilers that load it.
+- The C/C++ guest image carries the plugin, built inside the image against the image's own clang 19 (`plugins/c/build-c-image.sh`), and wrapper compilers that load it.
 - After every x86 C/C++ build the worker disassembles the returned binaries **on the host** (iced-x86) and compares them with the profile.
 - Under `[swarog] enable = "auto"` (the default for C/C++), a build with instructions the target lacks is rebuilt once with SWARog. A build that still does not fit fails with `KV-B0002` unless the project accepts it with `on_violation = "warn"`.
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
 - Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
 
-Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`swarog/rustc-wrapper`, built by `deploy/images/build-rust-image.sh`).
+Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`plugins/swarog/rustc-wrapper`, built by `plugins/rust/build-rust-image.sh`).
 
 ### Submodules
 

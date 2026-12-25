@@ -12,7 +12,7 @@ use serde::Serialize;
 pub const X86_64: &str = "x86_64-unknown-linux-gnu";
 pub const I686: &str = "i686-unknown-linux-gnu";
 
-/// The 32-bit toolchain of the C guest image (`deploy/images/i686/`).
+/// The 32-bit toolchain of the C guest image (`plugins/c/i686/`).
 pub const GUEST_I686_DIR: &str = "/usr/lib/koval/i686";
 
 /// `ELF` machine numbers.

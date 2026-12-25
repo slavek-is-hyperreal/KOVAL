@@ -93,7 +93,7 @@ Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 d
 
 ## SWARog
 
-Koval's neighbour project in this repository, in [swarog/](swarog/README.md): a deterministic LLVM pass that lowers x86 SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is part of Koval's build pipeline for C/C++ and Rust on x86: the server scans the returned binaries against the target CPU and, depending on the `[swarog]` table, rebuilds with SWARog, fails the job or only warns. See [docs/koval-toml.md](docs/koval-toml.md) and [swarog/docs/koval-integration.md](swarog/docs/koval-integration.md).
+Koval's neighbour project in this repository, in [plugins/swarog/](plugins/swarog/README.md): a deterministic LLVM pass that lowers x86 SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is part of Koval's build pipeline for C/C++ and Rust on x86: the server scans the returned binaries against the target CPU and, depending on the `[swarog]` table, rebuilds with SWARog, fails the job or only warns. See [docs/koval-toml.md](docs/koval-toml.md) and [plugins/swarog/docs/koval-integration.md](plugins/swarog/docs/koval-integration.md).
 
 ---
 
@@ -244,8 +244,8 @@ koval/
 ├── cli/          the koval command-line tool
 ├── provenance/   statements, post-quantum signatures, transparency log proofs
 ├── panel/        koval-panel, the App Server of the OxiUI panel
-├── doctor/       swarog doctor
-├── swarog/       SIMD laddering LLVM pass, its rules and tests
+├── plugins/doctor/       swarog doctor
+├── plugins/swarog/       SIMD laddering LLVM pass, its rules and tests
 ├── cacheparams/  cache-parameters convention (CPC-1, Draft 2) and reference code
 ├── action/       GitHub Action built on swarog doctor
 ├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
@@ -266,7 +266,7 @@ side by side and use each other:
 |---|---|---|
 | Koval → OxiUI | Koval's main panel is an OxiUI application (an App Server over Koval's JSON API, Keycloak device-flow login). Koval depends on OxiUI here. | [docs/auth-keycloak.md](docs/auth-keycloak.md), [OxiUI App Server guide](https://github.com/slavek-is-hyperreal/oxiterm/blob/main/docs/app-server-guide.md) |
 | OxiScript → Koval | Planned: OxiScript builds run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). Koval will call the `oxi` tool as an external program; OxiScript itself never depends on Koval's code, it only reads the published hardware profile format. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
-| OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [swarog/README.md](swarog/README.md) |
+| OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [plugins/swarog/README.md](plugins/swarog/README.md) |
 
 ## Documentation
 
@@ -290,7 +290,7 @@ side by side and use each other:
 - Security review: [December 2026, dated report](archive/2026-12-17-security-review-2026-12/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
-- SWARog: [swarog/README.md](swarog/README.md)
+- SWARog: [plugins/swarog/README.md](plugins/swarog/README.md)
 
 ---
 

@@ -15,7 +15,7 @@ use crate::swarog::{ScanResult, Violation};
 /// person's language (`cli/src/render.rs`).
 pub const PREFIX: &str = "SWARog hint: ";
 
-/// Features, as the scan names them, that the rules of `swarog/rules` lower, or
+/// Features, as the scan names them, that the rules of `plugins/swarog/rules` lower, or
 /// that LLVM compiles without the instruction once the pass removes the feature.
 const REPLACEABLE: &[&str] = &[
     "aes", "avx", "avx2", "avx512f", "avx512vl", "avx512bw", "avx512cd", "avx512dq", "avx512_ifma",
@@ -39,7 +39,7 @@ const NO_REPLACEMENT: &[&str] = &[
     "xsavec", "xsaveopt", "xsaves", "cet_ss", "monitor",
 ];
 /// Crates of the precompiled standard library that have instructions above the
-/// baseline (`swarog/docs/koval-integration.md` 8.5). Generic and inline code of
+/// baseline (`plugins/swarog/docs/koval-integration.md` 8.5). Generic and inline code of
 /// `core` and `std` is compiled with the project, so the SWARog build reaches it.
 const PRECOMPILED: &[&str] = &["compiler_builtins", "std_detect"];
 /// Above the baseline of 32-bit code only: there the precompiled `core` and
@@ -387,7 +387,7 @@ mod tests {
         let mut lowered = BTreeSet::new();
         let mut refused = BTreeSet::new();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        for entry in std::fs::read_dir(repo.join("swarog/rules")).unwrap() {
+        for entry in std::fs::read_dir(repo.join("plugins/swarog/rules")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "automagicon") {
                 continue;
