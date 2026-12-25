@@ -45,6 +45,21 @@ impl Dir {
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     }
 
+    /// As deploy/setup.sh and the documentation call root's commands: with the
+    /// database and nothing else of the server's settings.
+    fn admin_bare(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_server"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("KOVAL_DB", self.0.join("db/koval.db"))
+            .current_dir(self.0.join("tmp"))
+            .arg("admin")
+            .args(args)
+            .output()
+            .unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+
     fn db(&self) -> Connection {
         let c = Connection::open(self.0.join("db/koval.db")).unwrap();
         c.busy_timeout(Duration::from_secs(30)).unwrap();
@@ -197,7 +212,7 @@ fn root_unblocks_an_account() {
     d.db()
         .execute("INSERT INTO webhooks (token_id, url, secret, created_at, is_active) VALUES (?1, 'https://example.com/h', 'x', 't', 0)", [ada])
         .unwrap();
-    let (good, said) = d.admin(&["account", "unblock", &ada.to_string()], &[]);
+    let (good, said) = d.admin_bare(&["account", "unblock", &ada.to_string()]);
     assert!(good && said.contains("ada-1"), "{said}");
     assert!(d.active(ada));
     let hooks: i64 = d.db().query_row("SELECT COUNT(*) FROM webhooks WHERE is_active = 1", [], |r| r.get(0)).unwrap();
@@ -221,23 +236,74 @@ fn root_unblocks_an_account() {
     assert!(line.contains("\"by\":\"root\"") && line.contains(&format!("\"target\":{ada}")), "{line}");
 }
 
+/// The port in "API listening on http://ADDRESS:PORT...".
+fn port_in(said: &str) -> u16 {
+    let line = said.lines().find(|l| l.contains("API listening")).unwrap();
+    line.trim_end_matches('.').rsplit(':').next().unwrap().parse().unwrap()
+}
+
 /// An upgrade must not lock the only administrator out, whatever address the
 /// installer has written. deploy/setup.sh writes nothing for 0.0.0.0 and
-/// `http://LAN` for one address of the network.
+/// `http://LAN` for one address of the network. The command is told nothing but
+/// the database; what the server knows, it knows from there.
 #[test]
 fn every_installation_starts_and_has_an_address_for_proofs() {
-    for (settings, address) in [
-        (&[][..], "http://127.0.0.1:8080"),
-        (&[("KOVAL_BIND", "0.0.0.0")], "http://127.0.0.1:8080"),
-        (&[("KOVAL_BIND", "0.0.0.0"), ("KOVAL_PUBLIC_URL", "http://192.168.1.5:8080")], "http://127.0.0.1:8080"),
-        (&[("KOVAL_PUBLIC_URL", "https://koval.example.org")], "https://koval.example.org"),
+    for settings in [
+        &[][..],
+        &[("KOVAL_BIND", "0.0.0.0")],
+        &[("KOVAL_BIND", "0.0.0.0"), ("KOVAL_PUBLIC_URL", "http://192.168.1.5:8080")],
+        &[("KOVAL_PUBLIC_URL", "https://koval.example.org")],
     ] {
         let d = Dir::new();
-        drop(Server::start(&d, settings));
-        let more: Vec<_> = settings.iter().chain(&[("KOVAL_PORT", "8080")]).copied().collect();
-        let (good, said) = d.admin(&["factor", "code", "--person", "ada-1"], &more);
-        assert!(good && said.contains(address), "{settings:?}: {said}");
+        let (server, said) = Server::start(&d, settings);
+        let https = settings.iter().any(|s| s.1.starts_with("https"));
+        // The port the server really has (here the system chose it).
+        let address = if https { "https://koval.example.org".to_string() } else { format!("http://127.0.0.1:{}", port_in(&said)) };
+        let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+        assert!(good && said.lines().any(|l| l.ends_with(&address)), "{settings:?}, {address}: {said}");
+        assert!(said.contains(ISSUER), "{said}");
         // From another computer only a tunnel leads to 127.0.0.1.
-        assert_eq!(said.contains("ssh -L"), address.starts_with("http://127"), "{settings:?}: {said}");
+        assert_eq!(said.contains("ssh -L"), !https, "{settings:?}: {said}");
+        drop(server);
+        // One key, the server's: none beside the database, none where it was called.
+        assert!(d.0.join("keys/factor.key").exists());
+        for other in ["db/provenance-keys", "tmp/provenance-keys", "db/factor.key", "tmp/factor.key"] {
+            assert!(!d.0.join(other).exists(), "{other}");
+        }
     }
+}
+
+/// A key that is gone or another one is never replaced in silence: what was
+/// made with it could not be checked any more.
+#[test]
+fn a_lost_key_is_said_and_not_replaced() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    let key = d.0.join("keys/factor.key");
+    let bytes = std::fs::read(&key).unwrap();
+    for bad in [None, Some(vec![7u8; bytes.len()])] {
+        match &bad {
+            None => std::fs::remove_file(&key).unwrap(),
+            Some(b) => std::fs::write(&key, b).unwrap(),
+        }
+        let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+        assert!(!good && said.contains("factor.key"), "{said}");
+        // The server goes on: builds need no factor.
+        let (server, said) = Server::start(&d, &[]);
+        assert!(said.contains("factor.key"), "{said}");
+        drop(server);
+        assert_eq!(std::fs::read(&key).ok(), bad);
+    }
+    std::fs::write(&key, &bytes).unwrap();
+    assert!(d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
+}
+
+/// Before the new server ran once, the database does not know its settings.
+#[test]
+fn a_database_no_new_server_has_opened_is_said() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    d.db().execute_batch("DROP TABLE IF EXISTS server_facts;").unwrap();
+    let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(!good && said.contains("start"), "{said}");
 }

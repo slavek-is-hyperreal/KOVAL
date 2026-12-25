@@ -1062,3 +1062,176 @@ fn a_signed_yes_is_kept() {
     assert!(!whole_row(&w, &m).contains("778899"));
     clean(w);
 }
+
+/// Another process that reads the database for a moment (a backup, a command
+/// of root) is waited for.
+#[test]
+fn a_reader_beside_the_server_does_not_undo_an_act() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    let shown = w.text(admin, &n);
+    let other = Connection::open(w.dir.join("koval.db")).unwrap();
+    other.execute_batch("BEGIN; SELECT COUNT(*) FROM tokens;").unwrap();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT").unwrap();
+        });
+        w.yes(admin, &n, &shown).unwrap();
+    });
+    assert_eq!((w.policy().as_str(), w.lines("act.not_done").len()), ("new", 0));
+    clean(w);
+}
+
+/// When the database cannot say how an act ended, nothing is written about it;
+/// the next start asks again.
+#[test]
+fn an_unreadable_mark_is_not_an_ending() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    let shown = w.text(admin, &n);
+    *locked(&w.engine.cut) = Some(Cut::AfterCommit);
+    no!(w.yes(admin, &n, &shown), No::Failed(_));
+    locked(&w.conn).execute_batch("DROP TRIGGER log_act_mark; ALTER TABLE log_marks RENAME COLUMN id TO other;").unwrap();
+    let w = w.restart();
+    assert_eq!((w.lines("act.done").len(), w.lines("act.not_done").len()), (0, 0));
+    locked(&w.conn).execute_batch("ALTER TABLE log_marks RENAME COLUMN other TO id;").unwrap();
+    let w = w.restart();
+    assert_eq!((w.lines("act.done").len(), w.lines("act.not_done").len()), (1, 0));
+    assert_eq!((w.stored(&n), w.policy().as_str()), (Status::Approved, "new"));
+    clean(w);
+}
+
+/// Begun, and then nothing could be stored about it: it is over for everybody.
+#[test]
+fn a_wish_that_could_not_be_marked_is_over() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    let id: i64 = locked(&w.conn).query_row("SELECT id FROM acts WHERE number = ?1", [&n], |r| r.get(0)).unwrap();
+    locked(&w.engine.broken).insert(id);
+    no!(w.show(&koval(admin), &n, Some(&w.code(admin))), No::Over(Status::Failed));
+    no!(w.engine.refuse(&w.conn, &koval(admin), &n, Some(&w.code(admin)), true, &w.log), No::Over(_));
+    assert!(w.lines("act.disowned").is_empty());
+    clean(w);
+}
+
+/// How long a wish waits says nothing about whether the act is possible.
+#[test]
+fn a_look_at_an_impossible_act_counts_as_one() {
+    let w = World::new();
+    let (admin, blocked, active) = (w.admin("anna"), w.blocked("bob"), w.person("eva"));
+    let gui = who(admin, "gui", BARE);
+    let all: Vec<String> = [blocked, active, 999_999].iter().map(|o| w.ask(&gui, "rights.grant", &o.to_string()).unwrap().number).collect();
+    w.pass(360);
+    w.text(admin, &all[0]);
+    for n in &all[1..] {
+        no!(w.show(&koval(admin), n, Some(&w.code(admin))), No::Impossible(_));
+    }
+    for (seconds, want) in [(245, Status::Waiting), (60, Status::Expired)] {
+        w.pass(seconds);
+        w.engine.tick(&w.conn).unwrap();
+        assert_eq!(all.iter().map(|n| w.stored(n)).collect::<Vec<_>>(), [want; 3]);
+    }
+    clean(w);
+}
+
+/// How a wish ended is told to who asked and to who shows a factor.
+#[test]
+fn the_end_of_a_wish_needs_a_factor() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.ask(&who(admin, "gui", BARE), "policy.write", "new").unwrap().number;
+    let shown = w.text(admin, &n);
+    w.yes(admin, &n, &shown).unwrap();
+    let panel = who(admin, "koval-panel", KOVAL);
+    let wrong = || Proof::Phone(Zeroizing::new("wrong".into()));
+    no!(w.show(&panel, &n, None), No::Proof(NoProof::NoFactor));
+    no!(w.engine.refuse(&w.conn, &panel, &n, None, false, &w.log), No::Proof(NoProof::NoFactor));
+    no!(w.show(&panel, &n, Some(&wrong())), No::Proof(NoProof::Wrong));
+    no!(w.approve(&panel, &n, &shown, wrong()), No::Proof(NoProof::Wrong));
+    no!(w.show(&panel, &n, Some(&w.code(admin))), No::Over(Status::Approved));
+    clean(w);
+}
+
+/// Whoever only uses the name of a proven program neither reads nor slows its wishes.
+#[test]
+fn a_proven_wish_is_read_by_proven_requests() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    no!(w.engine.status(&locked(&w.conn), &who(admin, "koval-cli", BARE), &n), No::NotFound);
+    assert_eq!(w.engine.status(&locked(&w.conn), &koval(admin), &n).unwrap().1, Status::Waiting);
+    clean(w);
+}
+
+#[test]
+fn a_program_without_a_person_is_called_one() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let bot = w.blocked("bot");
+    locked(&w.conn).execute("UPDATE tokens SET kind = 'service' WHERE id = ?1", [bot]).unwrap();
+    note_person(&locked(&w.conn), bot, false, "account.block:all job.read:all").unwrap();
+    let n = w.wish(admin, "rights.grant", &bot.to_string());
+    let shown = w.text(admin, &n);
+    assert!(shown.text.en.contains("PROGRAM") && shown.text.pl.contains("PROGRAM"), "{}", shown.text.en);
+    assert!(shown.text.en.contains("beyond building"), "{}", shown.text.en);
+    // Another kind is another act.
+    locked(&w.conn).execute("UPDATE tokens SET kind = 'person' WHERE id = ?1", [bot]).unwrap();
+    no!(w.yes(admin, &n, &shown), No::Changed(_));
+    clean(w);
+}
+
+#[test]
+fn a_block_ends_the_wishes_of_the_account() {
+    let w = World::new();
+    let (admin, eva) = (w.admin("anna"), w.admin("eva"));
+    let n = w.wish(eva, "policy.write", "new");
+    crate::db::revoke_token(&locked(&w.conn), eva).unwrap();
+    crate::db::restore_principal(&locked(&w.conn), eva, "x", "y").unwrap();
+    assert_eq!(w.stored(&n), Status::Expired);
+    // Also when somebody blocks themselves: that act is done, and says so.
+    let (own, other) = (w.wish(admin, "admin.lock", &admin.to_string()), w.wish(admin, "policy.write", "x"));
+    let shown = w.text(admin, &own);
+    w.yes(admin, &own, &shown).unwrap();
+    assert_eq!((w.active(admin), w.stored(&own), w.stored(&other)), (false, Status::Approved, Status::Expired));
+    clean(w);
+}
+
+#[test]
+fn the_list_holds_what_can_still_be_approved_and_looking_is_cheap() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    w.wish(admin, "policy.write", "new");
+    w.pass(601);
+    assert!(w.engine.list(&locked(&w.conn), &koval(admin)).unwrap().is_empty());
+    let conn = locked(&w.conn);
+    for sql in [
+        "UPDATE acts SET status = 'expired' WHERE status = 'waiting' AND until_ms <= 1",
+        "DELETE FROM acts WHERE status IN ('refused', 'expired') AND asked_at < 1",
+        "UPDATE acts SET address = '' WHERE address <> '' AND asked_at < 1",
+        "DELETE FROM act_proofs WHERE used_at < 1",
+    ] {
+        let plan: String = conn.query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |r| r.get(3)).unwrap();
+        assert!(plan.contains("INDEX"), "{sql}: {plan}");
+    }
+    drop(conn);
+    clean(w);
+}
+
+/// A stranger's words stay inside their quotation marks, on their line.
+#[test]
+fn quoted_words_do_not_reach_beyond_themselves() {
+    let marks = format!("a{}b", "\u{301}".repeat(40));
+    let shown = act::quoted(&marks);
+    assert!(shown.chars().filter(|c| *c == '\u{301}').count() <= 2, "{shown:?}");
+    assert_eq!(act::quoted("e\u{301}x"), "\"e\u{301}x\"", "an accent stays");
+    assert_eq!(act::quoted("a\u{2800}b"), "\"ab\"");
+    // Letters written from the right do not turn what stands around them.
+    assert_eq!(act::quoted("\u{5d0}\u{5d1}"), "\"\u{2068}\u{5d0}\u{5d1}\u{2069}\"");
+    let long = crate::passes::clean_name(&"x".repeat(70));
+    assert!(long.chars().count() == 64 && long.ends_with('…'), "{long}");
+    assert_eq!(crate::passes::clean_name(&"x".repeat(64)), "x".repeat(64));
+}

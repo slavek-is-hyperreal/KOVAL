@@ -39,6 +39,10 @@ impl Factors for Easy {
 const GLASS: &str = "break-glass-of-the-acts";
 
 async fn net(factors: bool) -> Net {
+    net_with(factors, 1000).await
+}
+
+async fn net_with(factors: bool, limit: usize) -> Net {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let mut cfg = idp.cfg();
@@ -64,7 +68,7 @@ async fn net(factors: bool) -> Net {
         conn: conn.clone(),
         queue: Arc::new(queue),
         artifacts_dir: dir.clone(),
-        rate_limit_limit: 1000,
+        rate_limit_limit: limit,
         auth: crate::auth::AuthSettings { oidc: oidc.clone(), signin: Arc::new(crate::signin::SignIn::default().logged(log).with_acts(Arc::new(engine))) },
         streams: Default::default(),
         plans: Default::default(),
@@ -357,4 +361,77 @@ async fn a_refusal_is_one_true_line_in_the_log() {
     let all = lines();
     let r = all.iter().max_by_key(|r| (r.class == "refused", r.seq)).unwrap();
     assert_eq!((all.len(), r.event.as_str(), r.why.as_deref()), (before + 1, "act.denied", Some("blocked")));
+}
+
+/// A program that floods, also one the person has stopped, takes the room of
+/// no other program, and nobody takes the room of a proven one.
+#[tokio::test]
+async fn a_flood_of_one_program_leaves_the_others_their_room() {
+    let n = net_with(true, 5).await;
+    let (gui, koval) = (n.admin("gui"), n.admin("koval-cli"));
+    let flood = |t: String| { let n = &n; async move {
+        let mut last = 0;
+        for _ in 0..12 {
+            last = n.send("GET", "/whoami", &t, "", "").await.0;
+        }
+        last
+    } };
+    assert_eq!(flood(gui).await, 429);
+    assert_eq!(n.send("GET", "/whoami", &koval, "", "").await.0, 200);
+    assert_eq!(flood(koval.clone()).await, 429, "one that only calls itself koval has a limit too");
+    assert_eq!(n.send("GET", "/acts", &koval, "place open", "").await.0, 200);
+    assert_eq!(n.send("GET", "/acts", &n.admin("koval-panel"), "place", "").await.0, 200);
+    // And the proven one is limited as well.
+    for _ in 0..12 {
+        n.send("GET", "/acts", &koval, "place", "").await;
+    }
+    assert_eq!(n.send("GET", "/acts", &koval, "place", "").await.0, 429);
+}
+
+/// Whoever is blocked cannot make the text about them harmless.
+#[tokio::test]
+async fn a_blocked_account_does_not_take_its_warning_away() {
+    let n = net(true).await;
+    let now = crate::clock::unix_now();
+    let at = |iat: i64, roles: &[&str]| n.key.mint(&with(&with(&n.idp.claims(roles), "sub", json!("mallory")), "iat", json!(iat)));
+    assert_eq!(n.send("GET", "/whoami", &at(now - 60, &["koval-admin"]), "", "").await.0, 200);
+    let id = crate::db::principal_id_for_test(&locked(&n.conn), "mallory");
+    crate::db::revoke_token(&locked(&n.conn), id).unwrap();
+    let anna = n.admin("koval-cli");
+    for roles in [&["koval-read"][..], &[]] {
+        for path in ["/whoami", "/access/request"] {
+            n.send("GET", path, &at(now - 10, roles), "", "").await;
+        }
+        let number = json_of(&n.send("POST", "/acts", &anna, "", &restore(id)).await.2)["number"].as_str().unwrap().to_string();
+        let text = json_of(&n.send("POST", &format!("/acts/{number}/show"), &anna, "place open", "{}").await.2)["text"]["en"].as_str().unwrap().to_string();
+        assert!(text.contains("ADMINISTRATOR") && text.contains("account.block:all"), "{roles:?}: {text}");
+    }
+}
+
+/// A provider that does not say when a token was issued.
+#[tokio::test]
+async fn an_administrator_counts_without_a_time_of_issue() {
+    let n = net(true).await;
+    let mut claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("timeless"));
+    claims.as_object_mut().unwrap().remove("iat");
+    assert_eq!(n.send("GET", "/whoami", &n.key.mint(&claims), "", "").await.0, 200);
+    let conn = locked(&n.conn);
+    let id = crate::db::principal_id_for_test(&conn, "timeless");
+    assert!(accounts::is_administrator(&conn, &Easy, id).unwrap());
+}
+
+#[tokio::test]
+async fn every_answer_about_acts_is_private_and_repeats_nothing() {
+    let n = net(true).await;
+    let anna = n.admin("gui");
+    let (status, headers, body) = n.send("POST", "/acts", &anna, "", r#"{"act":123456,"object":"1"}"#).await;
+    assert_eq!((status, json_of(&body)["reason"].as_str()), (422, Some("body")), "{body}");
+    assert_eq!(headers.get("cache-control").map(|v| v.to_str().unwrap()), Some("no-store"));
+    assert!(!body.contains("123456"), "{body}");
+    // "I did not ask for this" says whether the program is stopped now.
+    for (standing, stopped) in [("place", false), ("", true)] {
+        let number = json_of(&n.send("POST", "/acts", &n.admin("koval-cli"), standing, &restore(5)).await.2)["number"].as_str().unwrap().to_string();
+        let (_, _, body) = n.send("POST", &format!("/acts/{number}/disown"), &n.admin("koval-panel"), "place open", "{}").await;
+        assert_eq!(json_of(&body)["stopped"], json!(stopped), "{body}");
+    }
 }

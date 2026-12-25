@@ -1009,3 +1009,41 @@ async fn the_event_log_has_the_file_and_the_refusals() {
     let refused: Vec<_> = named("access").into_iter().filter(|l| l["action"] == json!("account.read") && l["allowed"] == json!(false)).collect();
     assert_eq!(refused.len(), 1, "{lines:#?}");
 }
+
+/// Who counts as an administrator that remains follows the role file at once:
+/// nobody who can never sign in again as themselves keeps the last one from
+/// being the last.
+#[tokio::test]
+async fn administrators_follow_the_role_file() {
+    let mut content = google(json!([person("ada", &["koval-admin"]), person("eva", &["koval-admin"]), person("bob", &["koval-build"])]));
+    let file = File::new(&content);
+    let v = file.verifier();
+    let conn = Mutex::new(db::init_db(":memory:").unwrap());
+    let row = |sub: &str| {
+        let c = conn.lock().unwrap();
+        db::upsert_principal(&c, GOOGLE, sub, db::KIND_PERSON, "oidc:x", "t").unwrap().0.id
+    };
+    let (ada, eva) = (row("ada"), row("eva"));
+    for id in [ada, eva] {
+        crate::acts::note_person(&conn.lock().unwrap(), id, true, "rights.grant:all").unwrap();
+    }
+    let admins = || -> Vec<i64> {
+        let c = conn.lock().unwrap();
+        let mut s = c.prepare("SELECT person FROM act_people WHERE admin = 1 ORDER BY person").unwrap();
+        let rows = s.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    file.reload(&v, &conn).unwrap();
+    assert_eq!(admins(), [ada, eva]);
+    // Taken out of the file: not counted from this moment on.
+    content["providers"][0]["people"] = json!([person("ada", &["koval-admin"]), person("bob", &["koval-build"])]);
+    file.write(&content);
+    file.reload(&v, &conn).unwrap();
+    assert_eq!(admins(), [ada]);
+    // Another number for everybody: nobody of before comes back.
+    content["providers"][0]["subject_at"] = json!(["employee"]);
+    content["providers"][0]["subject_never_reused"] = json!(true);
+    file.write(&content);
+    file.reload(&v, &conn).unwrap();
+    assert_eq!(admins(), Vec::<i64>::new());
+}
