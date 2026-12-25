@@ -1053,3 +1053,9 @@ msgstr "za głębokie zagnieżdżenie"
 #: core/server/src/rolemap/json.rs
 msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
+
+msgid "{name}: older lines were deleted, says line {by} of lasting"
+msgstr "{name}: starsze wiersze usunięto, mówi o tym wiersz {by} klasy lasting"
+
+msgid "{file} ends in half a line (normal while the server writes)"
+msgstr "{file} kończy się połową wiersza (to zwykłe, gdy serwer pisze)"
