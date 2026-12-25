@@ -50,12 +50,12 @@ follow the principle yet; P1 removes it.
 | Part | Directory | Uses | Used by |
 |---|---|---|---|
 | Hardware profile and request types | `formats/schema/` | | probe, core, server, cli, doctor, panel |
-| Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
+| Probe | `clients/probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
 | Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
-| API client | `core/` | schema, provenance | cli, panel |
+| API client | `clients/client/` | schema, provenance | cli, panel |
 | Texts for people in many languages | `formats/lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
-| CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
-| **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
+| CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
+| **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
@@ -66,7 +66,7 @@ follow the principle yet; P1 removes it.
 | Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
 **Where does a new feature go?** The decision is made in `server/`, its data types in `formats/schema/`, one API route in
-`server/src/routes/`, one call in `core/`, and then a screen in `panel/` and a command in `cli/`. The panel and the
+`server/src/routes/`, one call in `clients/client/`, and then a screen in `clients/panel/` and a command in `clients/cli/`. The panel and the
 CLI decide nothing themselves.
 
 ---
@@ -78,7 +78,7 @@ Koval is a Cargo workspace:
 - **schema** (library): shared data types (hardware profile, job requests). Both the probe, which runs on small target devices, and the server use the same compiled contract. The profile format is specified in `hardware-profile.md`.
 - **probe** (library and binary): runs on the target device, inspects the local machine (CPU flags, RAM, disk, memory latency and bandwidth, NUMA, cache topology, graphics cards; three levels of measuring) and prints a JSON hardware profile (`probe.md`).
 - **server** (binary): the Axum HTTP API, authentication, the bounded queue, the worker, the build backends, the Firecracker sandbox driver and SQLite state.
-- **core** (library, `koval-core`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.
+- **client** (library, `koval-client`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.
 - **cli** (binary `koval`): command line for configuration, login, tokens, `build`, jobs (including `job wait`, `job log`, `job download`, `job cancel`), webhooks, PGO, `plan` (dry run), `verify` and the machine-readable `schema` and `explain` commands. See `cli.md`.
 - **provenance** (library, `koval-provenance`): canonical JSON, the in-toto/SLSA statement, post-quantum signing and verification, Merkle log proofs; used by the server and the CLI (`provenance.md`).
 - **panel** (binary `koval-panel`): the App Server of the OxiUI panel (`panel.md`).

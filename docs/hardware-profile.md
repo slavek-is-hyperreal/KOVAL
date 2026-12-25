@@ -7,7 +7,7 @@
 | Status | Normative description of the existing format |
 | Date | 2026-12-03 |
 | Authority | This repository (Koval) is the authoritative source of the format. Other projects that read or write hardware profiles (for example OxiScript) follow this document and do not define their own variant. |
-| Implementation described | `formats/schema/src/hardware.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
+| Implementation described | `formats/schema/src/hardware.rs` (`HardwareProfile` and the types it contains) and the collectors in `clients/probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
 
 ## 1. Scope
 

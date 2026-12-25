@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::swarog::{ScanResult, Violation};
 
 /// Start of the warning; `koval` leaves that warning out and says it in the
-/// person's language (`cli/src/render.rs`).
+/// person's language (`clients/cli/src/render.rs`).
 pub const PREFIX: &str = "SWARog hint: ";
 
 /// Features, as the scan names them, that the rules of `plugins/swarog/rules` lower, or

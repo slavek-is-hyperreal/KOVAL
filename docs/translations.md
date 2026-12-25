@@ -6,7 +6,7 @@ plugin carries its own translations.
 - **English stands in the code**, in `text!`, `tr!` and `word!` of the small
   crate `formats/lang/`. The English text is its own key.
 - **Each part has its own files**: `<part>/lang/<code>.po`, for example
-  `cli/lang/pl.po`. The format is gettext, so Poedit, Weblate or a text editor
+  `clients/cli/lang/pl.po`. The format is gettext, so Poedit, Weblate or a text editor
   will do. Two parts may translate the same word differently, and a part may
   know a language that others lack.
 - **Without a translation the English text is shown.** Polish must be complete:
@@ -19,7 +19,7 @@ plugin carries its own translations.
 ## A new language
 
 ```bash
-scripts/lang.py new de cli        # makes cli/lang/de.po with every text and empty translations
+scripts/lang.py new de clients/cli        # makes clients/cli/lang/de.po with every text and empty translations
 ```
 
 Then add the code in the root of that crate, `languages!("pl", "de");`, and
@@ -40,7 +40,7 @@ The rule for plugins that are not crates of this repository is in
 
 ## State
 
-Done: `koval` (the CLI), the errors of `koval-core`, the probe and the program
+Done: `koval` (the CLI), the errors of `koval-client`, the probe and the program
 installer (`install.sh`, texts in `server/lang/`). The installation wizard
 (`deploy/setup.sh`) is in Polish and English, but not yet with such files. Next:
 the doctor and the panel.

@@ -381,7 +381,7 @@ The GUI in a terminal is still the GUI (screens, buttons, focus), not a CLI. A d
 2. The panel change is merged with the feature, or directly after it as a named step.
 3. A feature that needs no panel change says so, with the reason, in its merge.
 4. The screen is tried with the real server before the merge: by keyboard alone and by mouse alone, in a terminal and in a browser, and by touch on a phone.
-5. The CLI gets the same function in the same merge. For people: a short answer first, then what to do next. For agents: the same facts with `--json`, stable field names, documented exit codes and error codes, never a question that waits for an answer, and the command in `koval schema`. Both come from the same typed data (`koval-core`), and tests cover both.
+5. The CLI gets the same function in the same merge. For people: a short answer first, then what to do next. For agents: the same facts with `--json`, stable field names, documented exit codes and error codes, never a question that waits for an answer, and the command in `koval schema`. Both come from the same typed data (`koval-client`), and tests cover both.
 
 Features that already exist without a panel are caught up in this order: KOVAL Guard, starting a build with its options and the dry run (`koval plan`), libraries and files of a result, provenance (`koval verify`), SWARog's report and the time-travel results of a build.
 

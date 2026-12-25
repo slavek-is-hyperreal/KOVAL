@@ -58,7 +58,7 @@ def from_code(part):
                 code = re.sub(r"^\s*#.*$", "", code, flags=re.M)
             found = [(m.start(), m[1]) for m in (SHELL if name.endswith(".sh") else CALL).finditer(code)]
             found = [f for f in found if not f[1].startswith("$")]
-            if path == "core/src/error.rs":
+            if path == "clients/client/src/error.rs":
                 found += [(m.start(), m[1]) for m in CATALOGUE.finditer(code)]
             for _, text in sorted(found):
                 used = out.setdefault(unescape(text), [])
@@ -152,7 +152,7 @@ def main():
     bad = False
     for part in parts():
         texts = from_code(part)
-        if part == "cli":
+        if part == "clients/cli":
             for t in from_help(koval):
                 files = texts.setdefault(t, [])
                 if "koval --help" not in files:

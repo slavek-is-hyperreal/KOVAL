@@ -195,7 +195,7 @@ therefore comes from the **host**:
   instruction, the missing feature and the enclosing function (from `.symtab`).
 - Instructions proven to run only after a CPUID test of the feature they need are not
   violations (`server/src/isaguard.rs`, `docs/swarog-doctor.md`; since 2026-12-22).
-- Errors start with a stable code (`core/src/error.rs`, `koval explain`):
+- Errors start with a stable code (`clients/client/src/error.rs`, `koval explain`):
   - `KV-B0002 isa_violation`: binaries outside the target.
   - `KV-B0003 swarog_failed`: SWARog cannot be applied (no plugin in the image, or
     the project sets `CC`) or refused an intrinsic. A failed SWARog build whose log

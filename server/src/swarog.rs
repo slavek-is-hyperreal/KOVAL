@@ -40,7 +40,7 @@ pub const IMAGE_MANIFEST: &str = "etc/koval/swarog.json";
 pub const REPORT_SUBDIR: &str = ".koval-swarog";
 
 /// Error codes at the start of a failed job's message (catalogue:
-/// `core/src/error.rs`).
+/// `clients/client/src/error.rs`).
 pub const CODE_ISA: &str = "KV-B0002";
 pub const CODE_FAILED: &str = "KV-B0003";
 /// An invalid or expired `[[swarog.exception]]`.

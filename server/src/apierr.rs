@@ -1,7 +1,7 @@
 //! Uniform error bodies: `{"schema":1,"code":"KV-…","message":"…"}`.
 //!
 //! The HTTP status is chosen by the caller; the KV code follows from it and
-//! matches the catalogue in `koval-core` (`core/src/error.rs`).
+//! matches the catalogue in `koval-client` (`clients/client/src/error.rs`).
 
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};

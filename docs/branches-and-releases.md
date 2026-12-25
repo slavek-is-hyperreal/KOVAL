@@ -32,7 +32,7 @@ Semantic versioning, `v0.MINOR.PATCH` until KOVAL is declared stable (`v1.0.0`):
 
 | Part | Version |
 |---|---|
-| Server, `koval` CLI, `koval-core`, panel, `swarog doctor`, provenance (the Cargo workspace) | one shared version, tag `vX.Y.Z` |
+| Server, `koval` CLI, `koval-client`, panel, `swarog doctor`, provenance (the Cargo workspace) | one shared version, tag `vX.Y.Z` |
 | SWARog (the pass plugin, usable without KOVAL) | its own version (`SWAROG_VERSION` in `plugins/swarog/lib/SWARogLower.cpp`), tag `swarog-vX.Y.Z` |
 | GitHub Action `action/doctor` | the repository tag, plus a moving major tag `v0`; users should pin by commit SHA |
 | Contracts: API JSON (`"schema": N`), hardware profile (KHP vN), rule files (`.automagicon` vN), error codes | their own numbers; a change of a contract is always a new MINOR of the whole, named in the notes |

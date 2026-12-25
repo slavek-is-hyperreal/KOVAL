@@ -11,10 +11,10 @@ Welcome, developer! This guide provides everything you need to set up, test, deb
 Koval is structured as a multi-package Cargo workspace. Here are the core development targets:
 
 * **schema** (`formats/schema/src/lib.rs`): Logicless, shared data contract crate.
-* **probe** (`probe/src/main.rs`): Lightweight targets diagnostic agent.
+* **probe** (`clients/probe/src/main.rs`): Lightweight targets diagnostic agent.
 * **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
-* **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
-* **cli** (`cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
+* **client** (`clients/client/src/`): `koval-client`, the typed API client, token sources and renderers used by the CLI.
+* **cli** (`clients/cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
 * **provenance**, **panel**, **doctor**, **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
 
 ---
@@ -124,12 +124,12 @@ pub struct CpuProfile {
 Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `formats/schema/src/lib.rs`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
-Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
+Open [clients/probe/src/cpu.rs](../clients/probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
 
 Update the `collect` constructor to parse the hyperthreading property:
 
 ```rust
-// probe/src/cpu.rs
+// clients/probe/src/cpu.rs
 use schema::CpuProfile;
 
 pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {

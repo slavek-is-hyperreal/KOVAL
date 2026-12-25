@@ -2,7 +2,7 @@
 //!
 //! The checks run in a fixed order and the report says which passed; a
 //! bundle or signature that cannot be used ends the run early. The first
-//! failure decides the error kind (and the KV-V code in `koval-core`).
+//! failure decides the error kind (and the KV-V code in `koval-client`).
 
 use crate::bundle::{Bundle, Checkpoint, BUNDLE_MEDIA_TYPE};
 use crate::digest::{self, DigestSet};

@@ -62,7 +62,7 @@ Details: [docs/auth-keycloak.md](docs/auth-keycloak.md).
 
 ### CLI: human and agent modes
 
-The `koval` CLI has two renderers over the same typed data (`koval-core`):
+The `koval` CLI has two renderers over the same typed data (`koval-client`):
 
 - **Human mode** is the default on a terminal: tables and short messages.
 - **Agent mode** (`--json` or `KOVAL_OUTPUT=json`, also automatic without a TTY for colour and progress): one JSON document per command, NDJSON for `job wait`; every object has `"schema": 1` and a `"type"`; errors are JSON with a stable code such as `KV-A0002`; the CLI never prompts.
@@ -239,7 +239,7 @@ koval/
 ├── probe/        runs on the target device, collects the hardware profile
 ├── schema/       shared types between probe and server, and the profile JSON Schema
 ├── server/       HTTP API, queue, worker, sandbox, auth, SQLite
-├── core/         koval-core: typed client, token sources, renderers
+├── core/         koval-client: typed client, token sources, renderers
 ├── lang/         texts for people in more than one language
 ├── cli/          the koval command-line tool
 ├── provenance/   statements, post-quantum signatures, transparency log proofs
