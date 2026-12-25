@@ -961,6 +961,7 @@ dependencies = [
  "koval-client",
  "koval-plugin-format",
  "koval-provenance",
+ "koval-source",
  "libc",
  "probe",
  "schema",
@@ -1046,6 +1047,10 @@ dependencies = [
  "sha2",
  "zeroize",
 ]
+
+[[package]]
+name = "koval-source"
+version = "0.1.0"
 
 [[package]]
 name = "koval-swarog-helpers"
@@ -1670,6 +1675,7 @@ dependencies = [
  "koval-log",
  "koval-plugin-format",
  "koval-provenance",
+ "koval-source",
  "lettre",
  "libc",
  "reqwest",

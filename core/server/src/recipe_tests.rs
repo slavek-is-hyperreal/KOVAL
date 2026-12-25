@@ -10,18 +10,18 @@ fn sha384(s: &str) -> String {
     format!("{:x}", Sha384::digest(s))
 }
 
-fn cooked(url: &str, recipe: &str) -> Value {
+pub(super) fn cooked(url: &str, recipe: &str) -> Value {
     with_fields(url, json!({ "recipe": recipe }))
 }
 
 /// The `sources` of one table in the plan's `settings`.
-fn sources(plan: &Value, table: &str) -> Vec<String> {
+pub(super) fn sources(plan: &Value, table: &str) -> Vec<String> {
     let all = plan["settings"].as_array().unwrap_or_else(|| panic!("no settings: {plan}"));
     let one = all.iter().find(|s| s["table"] == table).unwrap_or_else(|| panic!("no {table}: {plan}"));
     serde_json::from_value(one["sources"].clone()).unwrap()
 }
 
-async fn plan_json(s: &Server, body: &Value) -> Value {
+pub(super) async fn plan_json(s: &Server, body: &Value) -> Value {
     let (status, v) = send(s, Some("alice"), body.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     v

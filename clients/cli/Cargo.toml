@@ -24,6 +24,7 @@ probe = { path = "../probe" }
 schema = { path = "../../formats/schema" }
 koval-plugin-format = { path = "../../formats/plugin" }
 koval-provenance = { path = "../../formats/provenance" }
+koval-source = { path = "../../formats/source" }
 # Already in the lock file (server, doctor): decodes x86 for `plugin check`.
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 zeroize = "1"
