@@ -556,7 +556,8 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   approximate on purpose, are listed in `plugins/swarog/README.md`.
 - What was lowered, the scan and the plugin version are in the job's
   `build_metadata` (`docs/api.md`) and, when SWARog was applied, in
-  `koval-swarog.json` inside the artifact.
+  `koval-swarog.json` inside the artifact. A build that returns a file of that
+  name itself fails, with or without SWARog.
 
 Design and details: `plugins/swarog/docs/koval-integration.md`.
 
@@ -732,7 +733,7 @@ on_unredirected = "error"                      # default; "warn" keeps the build
 | `ct-memcmp` | replace | `memcmp`, `bcmp` and `__memcmpeq` whose time does not depend on the data (no early exit), for comparisons of secrets (MACs, tokens). Same results under the C contract (the sign; zero or not). Adds `-fno-builtin-memcmp -fno-builtin-bcmp`. Slower than glibc on long buffers. |
 | `audit-unbounded-copy` | detect | Lists every call of `strcpy`, `strcat`, `sprintf`, `vsprintf` and `gets` as a warning. Changes nothing. |
 
-How a `replace` rule is applied and proven:
+How a `replace` rule is applied and checked:
 
 1. **Before the build**, in the build VM and before any code of the project
    runs, the replacement is compiled with the build's `CC`, and the rule's
@@ -748,9 +749,27 @@ How a `replace` rule is applied and proven:
    small comparisons nor turns `memcmp` into `bcmp` or `__memcmpeq`). A build
    that ignores `LDFLAGS` or `CFLAGS` is not rewritten, and step 3 says so.
 3. **After the build** the server disassembles every returned program and
-   lists the calls that reach Y and the calls that still reach X. It also
-   checks that the Y in the program is byte for byte the code the oracle
-   tested.
+   shared library and lists the calls that reach Y and the calls that still
+   reach X. It also compares the Y in the program, byte for byte, with the Y in
+   the oracle's driver, and fails the job (`KV-B0009`) when they differ. The
+   driver comes back from the build VM, so this finds a build that linked other
+   code by mistake; it does not prove anything against a project that means to
+   deceive.
+
+What step 3 cannot see is named in the record and in a warning:
+
+- A program **without a symbol table** (`strip`): Y cannot be found by its
+  name, so neither its code nor the calls that reach it are checked
+  (`replacement_code` is `not_compared`). Calls of X from the C library are
+  still found.
+- **Static libraries and object files** are not linked, so no calls are looked
+  for in them; nor in 32-bit programs (`not_examined`).
+- A symbol table that **does not name Y** (`not_named`) does not show that Y is
+  absent: a name can be removed.
+- A program that **cannot be read in full** (no section headers, sections that
+  contradict what is loaded): calls may be missing from the list. That fails
+  the job (`KV-B0010`) unless `on_unredirected = "warn"`.
+- Calls through a function pointer are never listed.
 
 The **known limit** of `--wrap`: it redirects only references to an
 undefined X. Calls inside an object file that defines X itself (a project
@@ -767,10 +786,13 @@ unless `on_unredirected = "warn"`; the second by library, as a warning
   provenance statement): per rule the hashes of its files, the flags, each
   oracle check (`pass`, the number of cases and the hash of the inputs),
   and per returned program the redirected and not redirected call sites
-  (address, function, `direct`/`plt`/`got`).
-- The oracle's output and the library list come from the VM that also runs
-  the project's build, so they are claims, like the time-travel results; the
-  call sites and the byte comparison are the server's own analysis.
+  (address, function, `direct`/`plt`/`got`) and what is known of the code of Y
+  (`replacement_code`: `same_as_driver`, `not_named` or `not_compared`).
+- `basis` in the record says whose word each part is. The oracle's output, its
+  driver and the library list come from the VM that also runs the project's
+  build, so they are claims, like the time-travel results. Only the call sites
+  are the server's own analysis. A signature on the statement does not turn a
+  claim into a check.
 - The rules, their files and the policy are part of the cache key. The VM
   gets 300 seconds more for compiling and running the oracles.
 - A rule without an oracle can only detect: the rule format does not allow

@@ -564,8 +564,8 @@ Stages:
    replacement built in the VM, the oracle (driver kind `cmp3`) run in the
    build VM before the project's code and judged by the server against its
    own reference, the server's disassembly of every returned binary
-   (redirected and not redirected sites, the tested code is the shipped
-   code), the record in `build_metadata.swarog_ext` and provenance. Rules:
+   (redirected and not redirected sites, the replacement compared with the
+   oracle's driver, both from the build VM), the record in `build_metadata.swarog_ext` and provenance. Rules:
    `ct-memcmp` (replace) and `audit-unbounded-copy` (detect). Open: signing
    of rule files (with the ir rules), `--defsym` (reserved), project-supplied
    rules (needed for item 6 of "Binary insight"), an oracle run in a VM of its

@@ -54,6 +54,8 @@ pub const OPT_INS: &[&str] = &["rtm-abort", "clflush-nop", "rdtscp-lfence", "rds
 const REPORT_MAX_FILES: usize = 20_000;
 const REPORT_MAX_FILE_BYTES: u64 = 4 << 20;
 const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
+/// Different versions, targets and opt-ins kept of all reports together, of each kind.
+const REPORT_MAX_VALUES: usize = 64;
 /// Largest file the scanner reads.
 pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
@@ -693,7 +695,7 @@ pub fn plan(
 use swarog_doctor::isa;
 
 /// One instruction the target cannot execute.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Violation {
     pub address: String,
     pub instruction: String,
@@ -701,9 +703,9 @@ pub struct Violation {
     /// Nearest preceding function symbol, when the binary has a symbol table.
     pub function: Option<String>,
     /// `unguarded` or `unknown`, and why, once the guard analysis ran.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// For the Rust hint (`swarog_hint`).
     #[serde(skip)]
@@ -714,7 +716,7 @@ pub struct Violation {
 }
 
 /// Result of scanning one file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanResult {
     pub file: String,
     pub instructions: u64,
@@ -746,11 +748,11 @@ pub struct ScanResult {
     /// them is checked on its own.
     pub undecodable_reached: u64,
     /// Addresses of the first of them.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undecodable_reached_at: Vec<String>,
     /// The walk gave up (`swarog_doctor::code::WALK_MAX`): not fully checked,
     /// and `undecodable_reached` may lack places.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub walk_cut: bool,
 }
 
@@ -972,22 +974,53 @@ pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>,
 /// be scanned (file, reason): a build may go on without those (`leftout`).
 pub type Scanned = (Vec<ScanResult>, Vec<(String, String)>);
 
-/// [`scan_dir`] for a build: any other file that cannot be scanned is an error.
-pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, String> {
-    let (mut out, mut unreadable) = (Vec::new(), Vec::new());
+/// [`scan_dir`] for a build: any other file that cannot be scanned is an
+/// error. The files are read in a child process (`isaguard::ask`).
+pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, crate::isaguard::Failure> {
+    let refused = |message: String| crate::isaguard::Failure { message, broken: false };
+    let question = crate::isaguard::Question::Scan { flags: profile_flags.to_vec() };
+    let answer: ScanAnswer = crate::isaguard::ask(dir, &question)?;
+    // An answer about a file that is not there is no answer.
+    let have: BTreeSet<String> = crate::outputs::files(dir).map_err(refused)?.into_iter().collect();
+    let mut named = BTreeSet::new();
+    let all = answer.files.iter().map(|(r, _)| &r.file).chain(answer.unreadable.iter().map(|(f, _)| f));
+    if !all.into_iter().all(|f| have.contains(f) && named.insert(f.clone())) {
+        return Err(crate::isaguard::Failure { message: "the ISA scan named a file the build did not return".to_string(), broken: true });
+    }
+    let files = answer.files.into_iter().map(|(mut r, origins)| {
+        for (v, origin) in r.violations.iter_mut().zip(origins) {
+            (v.origin, v.count) = (origin, 1);
+        }
+        r
+    });
+    Ok((files.collect(), answer.unreadable))
+}
+
+/// What the child answers to `Question::Scan`. The metadata leaves the origin
+/// of a finding out, so it stands beside the result.
+#[derive(Serialize, Deserialize)]
+pub struct ScanAnswer {
+    files: Vec<(ScanResult, Vec<crate::swarog_hint::Origin>)>,
+    unreadable: Vec<(String, String)>,
+}
+
+/// The scan itself (runs in the child process).
+pub fn scan_files(dir: &Path, profile_flags: &[String]) -> Result<ScanAnswer, String> {
+    let mut out = ScanAnswer { files: Vec::new(), unreadable: Vec::new() };
     for name in crate::outputs::files(dir)? {
         match scan_elf(&dir.join(&name), profile_flags) {
             Ok(Some(mut r)) => {
                 r.file = name;
-                out.push(r);
+                let origins = r.violations.iter().map(|v| v.origin).collect();
+                out.files.push((r, origins));
             }
             Ok(None) => {}
             // The message names the file by its host path.
-            Err(e) if name.ends_with(".a") => unreadable.push((name, e.replace(&format!("{}/", dir.display()), ""))),
+            Err(e) if name.ends_with(".a") => out.unreadable.push((name, e.replace(&format!("{}/", dir.display()), ""))),
             Err(e) => return Err(e),
         }
     }
-    Ok((out, unreadable))
+    Ok(out)
 }
 
 /// Whether an exception's glob names this scanned file: by its path in the
@@ -1202,7 +1235,7 @@ struct RawIntrinsic {
 
 /// Aggregated per-module reports. Guest claims: recorded, never trusted for
 /// the verdict.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportSummary {
     pub modules: u64,
     /// (intrinsic, action) -> count over all modules and functions.
@@ -1216,9 +1249,15 @@ pub struct ReportSummary {
     pub reported_allow: Vec<String>,
     /// Report files that were refused (too large, malformed), counted.
     pub rejected_files: u64,
+    /// The reports name more values than are kept: a list above is not whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    /// Why the reports were not read at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_read: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntrinsicCount {
     pub intrinsic: String,
     pub action: String,
@@ -1229,8 +1268,20 @@ fn short(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
-/// Reads `<out>/.koval-swarog/*.json` with size and count limits.
+/// The pass's reports in `<out>/.koval-swarog/`, read in a child process.
 pub fn read_reports(out_dir: &Path) -> ReportSummary {
+    crate::isaguard::ask(out_dir, &crate::isaguard::Question::Reports)
+        .unwrap_or_else(|e| ReportSummary { not_read: Some(e.message), ..Default::default() })
+}
+
+/// Adds a value to a list of at most `REPORT_MAX_VALUES`; `false`: no room.
+fn keep(set: &mut BTreeSet<String>, value: String) -> bool {
+    set.contains(&value) || (set.len() < REPORT_MAX_VALUES && set.insert(value))
+}
+
+/// Reads `<out>/.koval-swarog/*.json` with size and count limits (runs in the
+/// child process).
+pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     let dir = out_dir.join(REPORT_SUBDIR);
     let mut sum = ReportSummary::default();
     let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -1259,19 +1310,23 @@ pub fn read_reports(out_dir: &Path) -> ReportSummary {
             continue;
         }
         sum.modules += 1;
-        sw.insert(format!("{} ({})", short(&r.swarog), short(&r.commit)));
-        ll.insert(short(&r.llvm));
-        tg.insert(format!("{} {}", short(&r.target_cpu), short(&r.target_features)));
+        let mut kept = keep(&mut sw, format!("{} ({})", short(&r.swarog), short(&r.commit)));
+        kept &= keep(&mut ll, short(&r.llvm));
+        kept &= keep(&mut tg, format!("{} {}", short(&r.target_cpu), short(&r.target_features)));
         for a in r.allow {
-            al.insert(short(&a));
+            kept &= keep(&mut al, short(&a));
         }
+        sum.cut |= !kept;
         for f in r.functions {
             if !f.dropped_features.is_empty() {
                 sum.functions_with_dropped_features += 1;
             }
             for i in f.intrinsics {
-                if agg.len() < 10_000 || agg.contains_key(&(i.intrinsic.clone(), i.action.clone())) {
-                    *agg.entry((short(&i.intrinsic), short(&i.action))).or_insert(0) += i.count.min(1 << 32);
+                let key = (short(&i.intrinsic), short(&i.action));
+                if agg.len() < 10_000 || agg.contains_key(&key) {
+                    *agg.entry(key).or_insert(0) += i.count.min(1 << 32);
+                } else {
+                    sum.cut = true;
                 }
             }
         }
@@ -1324,9 +1379,20 @@ pub struct Metadata {
     pub warnings: Vec<String>,
     /// Returned files the scan did not read.
     pub unread: crate::unread::Unread,
+    /// The scan did not finish, which says nothing about the files.
+    #[serde(skip)]
+    pub scan_broken: bool,
     /// Why the scan looked at no instruction; goes to `build_metadata.isa_scan`.
     #[serde(skip)]
     pub not_checked: Option<String>,
+}
+
+impl Metadata {
+    /// Whether a part of the work did not finish for a reason that is not the
+    /// project's: the next attempt may do better, so this one is not cached.
+    pub fn unfinished(&self) -> bool {
+        self.rebuild_failed.is_some() || self.scan_broken || self.guest_report.as_ref().is_some_and(|r| r.not_read.is_some())
+    }
 }
 
 #[cfg(test)]
@@ -1824,6 +1890,29 @@ mod tests {
         assert_eq!(s.reported_llvm, ["19.1.7"]);
         assert_eq!(read_reports(&d.join("none")), ReportSummary::default());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn reports_name_a_bounded_number_of_values() {
+        let d = std::env::temp_dir().join(format!("koval_rep_many_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let allow: Vec<String> = (0..100_000).map(|i| format!("\"value-{i}\"")).collect();
+        let one = |cpu: usize, allow: &str| {
+            format!(r#"{{"schema":1,"swarog":"0.5","commit":"{cpu}","llvm":"{cpu}","source":"k.c","target_cpu":"{cpu}","target_features":"","allow":[{allow}],"functions":[]}}"#)
+        };
+        std::fs::write(r.join("a.json"), one(0, &allow.join(","))).unwrap();
+        for i in 1..200 {
+            std::fs::write(r.join(format!("{i}.json")), one(i, "")).unwrap();
+        }
+        let s = read_reports(&d);
+        std::fs::remove_dir_all(&d).ok();
+        assert_eq!(s.modules, 200);
+        for list in [&s.reported_allow, &s.reported_swarog, &s.reported_llvm, &s.reported_target] {
+            assert_eq!(list.len(), 64);
+        }
+        // Said in the record, not cut in silence.
+        assert_eq!(serde_json::to_value(&s).unwrap()["cut"], true);
     }
 
     // ---- [[swarog.exception]] ----

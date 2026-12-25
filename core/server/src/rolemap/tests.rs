@@ -3,13 +3,28 @@
 //! and hostile claims. All names, numbers and addresses here are made up.
 
 use super::*;
-use crate::oidc::Roles;
 use serde_json::{json, Value};
 
 const KEYCLOAK: &str = include_str!("testdata/role-mapping.example.json");
 const GOOGLE: &str = include_str!("testdata/role-mapping.google.example.json");
 const ISS: &str = "https://id.example.org/realms/koval";
 const TENANT: &str = "11111111-2222-3333-4444-555555555555";
+
+/// What the three names meant before there was a mapping: the measure of the built-in one.
+struct Roles {
+    read: bool,
+    build: bool,
+    admin: bool,
+}
+
+impl Roles {
+    fn from_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Roles {
+        let has = |name| names.clone().any(|n| n == name);
+        let admin = has("koval-admin");
+        let build = admin || has("koval-build");
+        Roles { read: build || has("koval-read"), build, admin }
+    }
+}
 
 fn no_plugins() -> PluginActions {
     PluginActions::new()
@@ -810,9 +825,9 @@ fn row_people_add_to_the_token_and_the_ceiling_cuts() {
 }
 
 #[test]
-fn row_an_admin_line_is_demanded_unless_allowed() {
+fn row_an_admin_line_is_demanded() {
     let none = with_provider(|p| drop(p["map"].as_array_mut().unwrap().pop()));
-    assert!(load(&none).err().unwrap().to_string().contains("--allow-no-admin"));
+    assert!(load(&none).err().unwrap().to_string().contains("koval-admin"));
     assert!(load_with(&none, None, true, &no_plugins()).is_ok());
     // A service with the role does not count: no person can then administer.
     let service = with_provider(|p| {

@@ -11,6 +11,8 @@ Group=koval
 EnvironmentFile=/etc/koval/server.env
 WorkingDirectory=@DATA@
 ExecStart=/usr/local/lib/koval/koval-server
+# reads the role file again (docs/roles.md)
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 UMask=0077

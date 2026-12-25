@@ -9,7 +9,7 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 ## Global API Rules
 
 ### Authentication
-Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is an access token of the server's identity provider (see [auth-keycloak.md](auth-keycloak.md)), or a short-lived break-glass token made on the server host. There are no API tokens.
+Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is an access token of the server's identity provider (see [auth-keycloak.md](auth-keycloak.md); its ID token where `GET /auth/config` says `"token": "id"`), or a short-lived break-glass token made on the server host. There are no API tokens.
 
 ```http
 Authorization: Bearer <token>
@@ -18,19 +18,21 @@ Authorization: Bearer <token>
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
-- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes` and `POST /install-pass` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read.
+- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
-Required permission per endpoint (role, each role includes the one above it):
+Required permission per endpoint (role, each role includes the one above it). A server with a [role file](roles.md) can have other roles as well; `GET /whoami` lists what a request may do:
 
 | Permission | Endpoints |
 |---|---|
 | public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
+| a person signed in at the provider, also without a role | `GET /access/request`, `POST /access/request` |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
+| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore`, `GET /access/invitations`, `DELETE /access/invitations/{id}`, `GET /access/requests`, `DELETE /access/requests/{id}` |
+| `koval-admin`, signed in as a person | `POST /access/invitations` |
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -74,6 +76,7 @@ Public facts a client needs to find the identity provider; no secrets.
 ```
 
 - `mode` is always `oidc` and `issuer` is never `null` (fields kept for older clients).
+- **token**: only there, and then `"id"`, when the server takes the provider's ID token instead of its access token (Google). `audience` is then the client id of the CLI, because an ID token is made for one program.
 - The CLI uses it when no issuer is configured (see [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login) and [auth-keycloak.md](auth-keycloak.md#issuer-discovery)).
 
 #### `GET /whoami`
@@ -81,15 +84,17 @@ Public facts a client needs to find the identity provider; no secrets.
 Returns the identity of the calling token.
 
 ```json
-{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000" }
+{ "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000", "kind": "person", "rights": { "self.read": "own", "job.read": "own", "job.create": "own" } }
 ```
 
 - **name**: the token name; for a principal of the identity provider `oidc:` plus the preferred user name.
 - **is_admin**: whether the caller has administrator rights.
-- **sub**: the subject at the identity provider, or `legacy:<id>` for break-glass.
+- **sub**: the person's number at the identity provider (`sub`, or what the role file names), or `legacy:<id>` for break-glass.
+- **kind**: `person`, `service` or `break_glass`.
+- **rights**: every action this request may do, with its scope: `own` (one's own things), `all` (everybody's) or `global`. Shortened above.
 - **200 OK**: token valid. **401**: missing, invalid or revoked token.
 
-The panel uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
+The panel uses this only to decide what to display. Every admin operation is authorised again by the server.
 
 ---
 
@@ -308,7 +313,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `target_cpu` and `target_features`.
     - `scan`: the host-side ISA scan of each returned binary. Each entry gives the instruction count and how many instructions are outside the target, grouped by mnemonic, with the first offending instructions and their functions. `undecodable` counts places in code sections that are no instruction (mostly tables); `undecodable_reached` those that control flow reaches, so what they need is not checked, with the first addresses in `undecodable_reached_at` (absent when there are none). `walk_cut: true` (absent otherwise) means that the file has too many branches to follow them all (more than 1048576 waiting at once); it counts as not fully checked too. Such a file fails the job under `on_violation = "error"`; otherwise it is named in `warnings`. No path is walked in object files and static libraries, which are not linked: their places are only counted.
     - `scan_without_swarog`: the scan of the plain build when it was rebuilt.
-    - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check.
+    - `guest_report`: the intrinsics the pass reports as lowered or kept native, with counts. These are claims from the build VM; the scan is the check. `cut` is there and true when the reports name more values than are kept, `not_read` says why they could not be read at all.
     - `guarded`: instructions of the scan accepted because they are proven to run only after a CPUID test, per file: `file`, `instructions`, `by_needs` (count per missing feature set) and `tests` (features the tests prove).
     - `unproven`: the rest, per file: `file`, `unguarded` and `unknown` (counts per feature set) and `reasons` (count per reason code, see `swarog-doctor.md`; the server adds `no_guard`: the file has no CPU feature test, `unknown_evidence`: guarded only on evidence the server does not accept, `no_proof`: no proof was made). `scan` keeps counting every instruction outside the target.
     - `exceptions`: findings accepted by `[[swarog.exception]]` (deprecated; file, pattern, features, instructions, `reason`, `until`); each also appears in `warnings`.
@@ -317,7 +322,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
     - `hint` (only for a Rust project that is only scanned and has instructions outside the target): whether SWARog can help. `verdict` is `can_help`, `may_help` or `cannot_help`; `reasons` holds codes: `no_swarog_in_image`, `image_unreadable`, `no_replacement`, `unknown_features`, `opt_in`, `precompiled_std`, `outside_rust_code` (not a Rust function: C, assembly or `#[no_mangle]`), `std_32_bit`, `no_symbols`, `not_all_listed`, `not_fully_checked`. `features_without_replacement` and `opt_ins` (keys of `[swarog] allow`) are lists, `koval_toml` is the text to put in `koval.toml` and `build_option` the flags of `koval build`; the last two are `null` when there is nothing to suggest (`build_option` also for PGO jobs, and when `on_violation` is needed, which a request cannot set). `warnings` says the same in English, in the entry that starts with `SWARog hint: `.
   - A 32-bit C/C++ build (`i686-unknown-linux-gnu`) has `build_metadata.c_target`: `target` and, when the files need one, `glibc_required`, `glibcxx_required` and `cxxabi_required` (the highest symbol version any returned file needs). The install script refuses a system with an older glibc.
   - With `[time_travel]` in `koval.toml`, `build_metadata` also has `time_travel`, for Rust builds too: `run`, `on_failure`, `timeout_secs`, `baseline` and `instants` (each run as `{label, at, exit_status, outcome, signal}`, with `outcome` one of `pass`, `fail`, `timeout`, `signal`; `at` is null for the baseline), `verdict` (`pass`, `clock_dependent_failure`, `baseline_failed` or `not_runnable_here`) and `warnings`. A job that fails the test has no metadata; `error_msg` starts with `KV-B0007` or `KV-B0008` and lists the runs. The statuses are claims from the build VM.
-  - With `[swarog_ext] link` rules (C/C++), `build_metadata` also has `swarog_ext.link`: `policy` (`link`, `on_unredirected`), `rules` (per rule `id`, `action`, `symbols`, `files` (`path`, `sha256`), `cflags`, `ldflags`, `oracle` (per symbol `symbol`, `driver`, `compare`, `cases`, `cases_sha256`, `verdict`), `binaries` (per returned program `file`, `stripped`, `symbols` with `redirected`/`original` counts and sites `{address, function, via}`, `imported`, `defined`, `wrapper_defined`, and `libraries` that call a symbol themselves), `sites`, `sites_not_redirected`) and `warnings`. A job whose oracle fails has no metadata; `error_msg` starts with `KV-B0009`, or `KV-B0010` for calls that were not redirected. Oracle output and library uses are claims from the build VM; the sites come from the server's disassembly. See `koval-toml.md`.
+  - With `[swarog_ext] link` rules (C/C++), `build_metadata` also has `swarog_ext.link`: `policy` (`link`, `on_unredirected`), `rules` (per rule `id`, `action`, `symbols`, `files` (`path`, `sha256`), `cflags`, `ldflags`, `oracle` (per symbol `symbol`, `driver`, `compare`, `cases`, `cases_sha256`, `verdict`), `binaries` (per returned program `file`, `stripped`, `symbols` with `redirected`/`original` counts and sites `{address, function, via}`, `imported`, `defined`, `wrapper_defined` and, for a replaced symbol, `replacement_code` (`same_as_driver`, `not_named`, `not_compared`); `problems` when the file could not be read in full; and `libraries` that call a symbol themselves), `sites`, `sites_not_redirected`), `basis` (who says it: `oracle`, `libraries`, `replacement_code`, `call_sites`), `not_examined` (`file`, `reason`; at most 100) with `not_examined_total`, and `warnings`. A job whose oracle fails has no metadata; `error_msg` starts with `KV-B0009`, or `KV-B0010` for calls that were not redirected. Oracle output, the driver the replacement is compared with and library uses are claims from the build VM; the sites come from the server's disassembly. See `koval-toml.md`.
   - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
 
     See `plugins/swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
@@ -865,6 +870,34 @@ A restored principal can use Koval again. Cancelled jobs stay cancelled and deac
 curl -X POST http://localhost:8080/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
+#### Requests for access
+
+Somebody who can sign in at the provider but has no role here asks for one with an *invitation password* that an administrator gave them. Asking gives no right: roles come only from the provider or from root's [role file](roles.md). Every answer has `Cache-Control: no-store`. Times are seconds since 1970.
+
+**For the person** (an install pass, a service account and break-glass get `403`, a blocked account `401`):
+
+- `GET /access/request`: `{"schema": 1, "issuer", "number", "has_role", "waiting_since"}`. `number` is what an administrator needs to know; `waiting_since` is `null` when no request waits.
+- `POST /access/request` with `{"password": "…"}` (capitals, dashes and blanks do not matter): `201` `{"schema": 1, "id", "number"}`. The password is then used up and the administrators see the request. A refusal is the usual error body with one field more, `reason`:
+
+| Status | `reason` | Meaning |
+|---|---|---|
+| `403` | `wrong_password` | wrong, used, withdrawn or older than 7 days: always the same answer |
+| `403` | `unusual_number` | the provider's number for this person cannot be shown as it is |
+| `409` | `waiting` | a request of this person waits already; the password was not used |
+| `409` | `has_role` | they have a role and need no request |
+| `429` | `too_many_wrong` | five wrong ones from this account within 24 hours; not even a good one is looked at (`Retry-After: 86400`, the longest it can take) |
+| `429` | `address` | five refused tries from this address within a minute (`Retry-After: 60`; behind a proxy see `KOVAL_TRUSTED_PROXY`) |
+
+**For administrators:**
+
+- `POST /access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and with `reason` `role_lost` when a newer sign-in of the administrator came without the role; `409` `too_many_open` with twenty open ones.
+- `GET /access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
+- `DELETE /access/invitations/{id}`: `204`; `404` if there is no open one with this number.
+- `GET /access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
+- `DELETE /access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
+
+Open invitations of an administrator end when the account is blocked, and when the server sees a newer token of theirs without the role.
+
 ---
 
 ### 6. Job Listing
@@ -978,7 +1011,13 @@ All values are validated before rendering and rejected with **400 Bad Request** 
 - **Checksum.** The SHA-256 of the downloaded archive is compared with the one the server states, computed by `sha256sum`, `shasum`, `openssl` or `busybox`. Without any of them the script stops before it measures or builds. It also stops when the server states none. `KOVAL_ALLOW_NO_CHECKSUM=1` accepts such an unchecked download; it never accepts a checksum that differs. An equal checksum finds transfer damage, not who made the file.
 - **Signature.** When `koval` is installed and `trusted-keys.json` is next to its config file (`KOVAL_CONFIG`, else `~/.config/koval/`), the script runs `koval verify` on the archive and the provenance bundle of the job ([provenance.md](provenance.md)). A failed check, or no bundle, installs nothing. Otherwise the script says that the signature was **not** checked, how to check it, and prints `Program:` instead of "Ready, run it". The check does not compare the project or commit named in the statement. The script itself comes from the server and is not signed, so its check cannot protect from a server that sends another script. The hardware probe it runs first is not checked.
 - **Archive.** Only files, directories and links to a file in the same directory are accepted, with relative names of printable ASCII characters (without `\` and `>`); no hard links, devices or set-uid and set-gid files, and no directory that its owner cannot read, write and enter. The archive is unpacked into a new empty directory and nothing is installed unless all of it passes.
-- **Names.** A program whose name a command already has, in the target directory or elsewhere in `PATH` (with `sudo` also in the directories of the system), is installed only when a person agrees: in the terminal, or by naming each one in `KOVAL_INSTALL_REPLACE`, separated by spaces (`curl ... | KOVAL_INSTALL_REPLACE='ls sort' sh`). Names with characters other than `A-Z a-z 0-9 . _ + -` can be accepted only in a terminal. For each program it installs, the script leaves a note with its SHA-256, the server and the project in `~/.local/state/koval/installed/` (with `sudo`: `/var/lib/koval-installer/`); a file that still agrees with its note is updated without a question. Libraries and headers replace files of the same name without a question. An existing link is replaced, not written through.
+- **What is there already.** The script asks one question, with a list, when the archive holds any of these:
+  1. a program whose name a command already has, in the target directory or elsewhere in `PATH` (with `sudo` also in the directories of the system);
+  2. with `sudo`: a library with the name of one that the system has elsewhere. The names of the files count, and with glibc also the names written in the libraries (soname, read by `ldconfig -nNXv`). An archive with a library that has a path in place of that name is refused;
+  3. with `sudo`: a file that something starts or loads by itself: `lib/systemd`, `share/systemd`, any `autostart/`, `share/applications`, `share/dbus-1`, `share/polkit-1`, and in `lib/` the directories `udev`, `tmpfiles.d`, `sysusers.d`, `modules-load.d`, `sysctl.d`, `binfmt.d`, `environment.d`, `confexts` and `userdb`. In a home such files are named, not asked about;
+  4. a file or link that exists and that the script did not put there itself for this project from this server; with `sudo` also a link that `ldconfig` would lead to a new library.
+
+  At most 10 names of each kind are shown, then a number; `l` shows all. Without a terminal nothing is installed, and the script prints the line that accepts: `curl ... | KOVAL_INSTALL_REPLACE='ls files:0123456789abcdef0123456789abcdef' sh`. Up to 10 commands stand there by their names; everything else is one word, made from the SHA-256 of exactly that list, the server and the project, so it accepts no other list. The files the script installs are written down (SHA-256, server, project, path) in `~/.local/state/koval/installed-files`, with `sudo` in `/var/lib/koval-installer/files`. What still agrees with a line there is updated without a question. An existing link is replaced, not written through; a directory in the place of a file, or the reverse, ends the script before anything is installed.
 - **Nothing is run.** While it installs, the script starts no program of the archive.
 - **Addresses.** Everything is asked for at the server's own address. A redirect ends the script. BusyBox `wget` follows redirects by itself, so there the first request holds no secret and must come back without a redirect; a server that redirects only later requests is not noticed before they were sent on. A BusyBox `wget` without the option `-S`, used with `http_proxy`, shows no redirect at all. `~/.curlrc` is not read; proxies are taken from the environment.
 - **An end in the middle.** A script that arrived in part does nothing. When it is stopped (Ctrl+C, a closed terminal, `kill`), it removes its temporary folder and ends with that signal.

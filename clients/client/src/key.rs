@@ -7,6 +7,16 @@
 //! settings written today are its second recommended option (section 4: 3
 //! rounds, 4 lanes, 64 MiB), with a longer salt.
 //!
+//! **The password** is normalised to Unicode's form NFKC before it is counted
+//! and used, as different keyboards and systems write one letter in different
+//! ways: "ó" as one code point or as "o" with an accent, a blank as one of
+//! several widths. After that a file opens on every computer with the password
+//! as a person sees it. (NIST SP 800-63B, revision 3, section 5.1.1.2: NFKC or
+//! NFKD. Revision 4, section 3.1.1.2, names NFC, which would keep blanks of
+//! different width apart.) Characters Unicode does not know yet are refused in a
+//! new password, because a later version might normalise them differently
+//! (Unicode Standard Annex 15, section 12.1).
+//!
 //! # The file, version 1
 //!
 //! | Bytes | What |
@@ -44,11 +54,12 @@ use koval_provenance::proof::{server_is_sound, FactorKey, KeyId, MAX_SERVER, SEE
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use unicode_normalization::{char::is_public_assigned, UnicodeNormalization as _};
 use zeroize::Zeroizing;
 
 /// Shortest password, in characters.
 pub const MIN_PASSWORD: usize = 12;
-/// Longest password, in bytes.
+/// Longest password, in bytes of its normalised form.
 pub const MAX_PASSWORD: usize = 1024;
 
 const MAGIC: &[u8; 8] = b"KOVALKEY";
@@ -96,6 +107,12 @@ pub enum KeyError {
     TooShort,
     /// A new password with more than [`MAX_PASSWORD`] bytes.
     TooLong,
+    /// A new password with a character that Unicode does not know (yet).
+    UnknownCharacter,
+    /// An address over plain `http` that is not this computer itself.
+    PlainHttp(String),
+    /// Not the one spelling of an address, see [`server_is_sound`].
+    Server(String),
     /// There is a key at this place already. It is never overwritten.
     Exists,
     /// Other users of this computer may read or change the file.
@@ -112,6 +129,9 @@ impl KeyError {
             KeyError::Locked => text!("the key of this computer cannot be opened: the password is wrong or the file is damaged"),
             KeyError::TooShort => text!("the password is too short: at least {least} characters", least = MIN_PASSWORD),
             KeyError::TooLong => text!("the password is too long: at most {most} bytes", most = MAX_PASSWORD),
+            KeyError::UnknownCharacter => text!("the password has a character that other computers may read differently"),
+            KeyError::PlainHttp(server) => text!("KOVAL's key does not work over plain http with another computer ({server})", server),
+            KeyError::Server(server) => text!("the server's address cannot be used like this: {server}", server),
             KeyError::Exists => text!("this computer already has a key for this server"),
             KeyError::Open(path) => text!("other users of this computer have access to the key file {path}", path = path.display().to_string()),
             KeyError::Memory => text!("not enough free memory to open the key"),
@@ -131,13 +151,15 @@ impl std::error::Error for KeyError {}
 impl From<KeyError> for KovalError {
     fn from(e: KeyError) -> Self {
         let code = match e {
-            KeyError::TooShort | KeyError::TooLong => ErrorCode::UsageGeneric,
+            KeyError::TooShort | KeyError::TooLong | KeyError::UnknownCharacter | KeyError::PlainHttp(_) | KeyError::Server(_) => ErrorCode::UsageGeneric,
             _ => ErrorCode::LocalIo,
         };
         let err = KovalError::new(code, e.text());
         match e {
             KeyError::Locked => err.with_hint(text!("Try the password again. If it is lost, or the file is damaged, nothing can open this key: add this computer again.")),
-            KeyError::TooShort | KeyError::TooLong => err.with_hint(text!("Choose another password.")),
+            KeyError::TooShort | KeyError::TooLong | KeyError::UnknownCharacter => err.with_hint(text!("Choose another password.")),
+            KeyError::PlainHttp(_) => err.with_hint(text!("There are two ways: give the server https, or reach it through an SSH tunnel and use http://127.0.0.1:PORT as its address.")),
+            KeyError::Server(_) => err.with_hint(text!("Write it as https://NAME or https://NAME:PORT, in lower case and with nothing behind it.")),
             KeyError::Exists => err.with_hint(text!("Change its password, or remove this computer first.")),
             KeyError::Open(_) => err.with_hint(text!("Only you may have access: chmod 600. If others could read the file, add this computer again.")),
             _ => err,
@@ -234,12 +256,10 @@ impl LockedKey {
 
     /// Opens the key. Takes 64 MiB and a moment, on purpose.
     pub fn unlock(&self, password: &str) -> Result<FactorKey, KeyError> {
-        if password.len() > MAX_PASSWORD {
-            return Err(KeyError::Locked);
-        }
+        let password = normalised(password).ok_or(KeyError::Locked)?;
         let (head, sealed) = self.bytes.split_at(self.bytes.len() - SEED_LEN - TAG_LEN);
         let mut sealed = Zeroizing::new(sealed.to_vec());
-        let opened = cipher(password, &self.salt, &self.settings)?
+        let opened = cipher(&password, &self.salt, &self.settings)?
             .open_in_place(Nonce::assume_unique_for_key(self.nonce), Aad::from(head), &mut sealed)
             .map_err(|_| KeyError::Locked)?;
         let mut seed = Zeroizing::new([0u8; SEED_LEN]);
@@ -262,15 +282,51 @@ fn only_for(mode: u32, owner: u32, me: u32) -> bool {
     mode & 0o077 == 0 && owner == me
 }
 
-/// The bytes of a new file for `key`.
-fn lock(key: &FactorKey, server: &str, password: &str, settings: &Settings) -> Result<Vec<u8>, KeyError> {
-    if password.chars().count() < MIN_PASSWORD {
+/// The password in the form NFKC; `None` when that has more than
+/// [`MAX_PASSWORD`] bytes.
+fn normalised(password: &str) -> Option<Zeroizing<String>> {
+    // Room from the start: a string that grows leaves copies behind.
+    let mut out = Zeroizing::new(String::with_capacity(MAX_PASSWORD));
+    for c in password.nfkc() {
+        if out.len() + c.len_utf8() > MAX_PASSWORD {
+            return None;
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
+/// Checks a new password and gives its normalised form.
+fn new_password(password: &str) -> Result<Zeroizing<String>, KeyError> {
+    let out = normalised(password).ok_or(KeyError::TooLong)?;
+    if !password.chars().all(is_public_assigned) {
+        return Err(KeyError::UnknownCharacter);
+    }
+    // The smaller number: normalising joins a letter and its accent, but also
+    // makes several letters of one sign.
+    if out.chars().count().min(password.chars().count()) < MIN_PASSWORD {
         return Err(KeyError::TooShort);
     }
-    if password.len() > MAX_PASSWORD {
-        return Err(KeyError::TooLong);
+    Ok(out)
+}
+
+/// Whether a key can be made for this address, with the reason if not.
+pub fn check_server(server: &str) -> Result<(), KeyError> {
+    if server_is_sound(server) {
+        return Ok(());
     }
-    let server_len = u16::try_from(server.len()).ok().filter(|_| server_is_sound(server)).ok_or_else(|| KeyError::Io(text!("no valid server address")))?;
+    let shown: String = server.chars().take(200).flat_map(char::escape_debug).collect();
+    match server.strip_prefix("http://").map(|rest| server_is_sound(&format!("https://{rest}"))) {
+        Some(true) => Err(KeyError::PlainHttp(shown)),
+        _ => Err(KeyError::Server(shown)),
+    }
+}
+
+/// The bytes of a new file for `key`.
+fn lock(key: &FactorKey, server: &str, password: &str, settings: &Settings) -> Result<Vec<u8>, KeyError> {
+    let password = new_password(password)?;
+    check_server(server)?;
+    let server_len = u16::try_from(server.len()).map_err(|_| KeyError::Server(String::new()))?;
     let (salt, nonce) = (random::<SALT_LEN>()?, random::<NONCE_LEN>()?);
     let mut out = Vec::with_capacity(FIXED_LEN + server.len());
     out.extend_from_slice(MAGIC);
@@ -284,7 +340,7 @@ fn lock(key: &FactorKey, server: &str, password: &str, settings: &Settings) -> R
     out.extend_from_slice(&server_len.to_be_bytes());
     out.extend_from_slice(server.as_bytes());
     let mut seed = key.seed().clone();
-    let tag = cipher(password, &salt, settings)?
+    let tag = cipher(&password, &salt, settings)?
         .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(&out), &mut seed[..])
         .map_err(|_| KeyError::Io(text!("the encryption failed")))?;
     out.extend_from_slice(&seed[..]);
@@ -292,7 +348,7 @@ fn lock(key: &FactorKey, server: &str, password: &str, settings: &Settings) -> R
     Ok(out)
 }
 
-/// AES-256-GCM under Argon2id(password, salt).
+/// AES-256-GCM under Argon2id(normalised password, salt).
 fn cipher(password: &str, salt: &[u8; SALT_LEN], s: &Settings) -> Result<LessSafeKey, KeyError> {
     let params = Params::new(s.memory_kib, s.rounds, s.lanes, Some(32)).map_err(|_| KeyError::Locked)?;
     let blocks = params.block_count();

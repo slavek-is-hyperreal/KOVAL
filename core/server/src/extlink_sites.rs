@@ -4,31 +4,49 @@
 //! that still reach the original: through its PLT entry, through its GOT
 //! slot (`-fno-plt`) or directly, when the file defines `s` itself (`--wrap`
 //! does not redirect references inside the object file that defines the
-//! symbol). Tail calls (`jmp`) count as calls. Runs on the host, on the
-//! returned binaries, so its findings are trusted.
+//! symbol). Tail calls (`jmp`) count as calls. Runs on the host (in the
+//! child process of `isaguard`), on the returned binaries.
 //!
-//! Without a symbol table (a stripped file) the replacement cannot be found
-//! by name: `stripped` is set and only the original's calls are listed.
+//! What it cannot say: without a symbol table (a stripped file) the
+//! replacement cannot be found by name, so `stripped` is set and only the
+//! original's calls are listed; a file with `problems` was not read in full,
+//! so its list may lack calls. Calls through a pointer are never listed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, OpKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use swarog_doctor::{analyze, elf};
 
 /// Sites listed per symbol and kind (all are counted).
 pub const SITES_MAX: usize = 50;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
     pub address: String,
     /// The function that contains the call, when the file names it.
     pub function: Option<String>,
     /// `direct`, `plt` or `got`.
-    pub via: &'static str,
+    pub via: Cow<'static, str>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// What is known about the code of a replacement in one returned file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacementCode {
+    /// Byte for byte the code in the oracle's driver, as the build VM
+    /// returned that driver.
+    SameAsDriver,
+    /// The symbol table names no replacement (its name may have been removed).
+    NotNamed,
+    /// No symbol table, or the file cannot be read in full: nobody knows
+    /// whether the replacement is there.
+    NotCompared,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SymbolSites {
     pub symbol: String,
     /// Calls of `__wrap_<symbol>`.
@@ -43,17 +61,35 @@ pub struct SymbolSites {
     pub defined: bool,
     /// The file defines `__wrap_<symbol>` (in `.symtab`).
     pub wrapper_defined: bool,
+    /// Of a `replace` rule only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_code: Option<ReplacementCode>,
 }
 
-#[derive(Debug, Clone, Default)]
+impl SymbolSites {
+    /// Whether the file has to do with the symbol, as far as is known.
+    pub fn used(&self) -> bool {
+        self.redirected + self.original > 0 || self.imported || self.defined
+    }
+}
+
+/// Machine code of a function: its size and SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Code {
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FileSites {
     /// No `.symtab`.
     pub stripped: bool,
     pub symbols: Vec<SymbolSites>,
-    /// Machine code of each `__wrap_<symbol>` found, by symbol.
-    pub wrapper_code: BTreeMap<String, Vec<u8>>,
-    /// `DT_NEEDED` libraries.
-    pub needed: Vec<String>,
+    /// Code of the functions named `__wrap_<symbol>`, by symbol: one, unless
+    /// the file has two that differ (no more are kept). Size 0: not readable.
+    pub wrapper_code: BTreeMap<String, BTreeSet<Code>>,
+    /// Why the file is not read in full (`swarog_doctor::code::view`).
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -62,15 +98,12 @@ enum Kind {
     Original,
 }
 
-/// `None` when the bytes are not an x86-64 ELF file.
-pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
-    if elf::ident(b)? != (elf::EM_X86_64, true) {
-        return None;
-    }
-    let e = elf::Elf::parse(b)?;
+/// The sites in the x86-64 program or library `e`, parsed from `b`.
+pub fn analyze_elf(e: &elf::Elf, b: &[u8], symbols: &[&str]) -> FileSites {
+    let view = swarog_doctor::code::view(e, b);
     let mut out = FileSites {
         stripped: e.symtab.is_empty(),
-        needed: e.needed.clone(),
+        problems: view.problems.clone(),
         symbols: symbols.iter().map(|s| SymbolSites { symbol: s.to_string(), ..Default::default() }).collect(),
         ..Default::default()
     };
@@ -91,7 +124,11 @@ pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
                 out.symbols[k].wrapper_defined = true;
                 targets.insert(s.value, (k, Kind::Wrapper));
                 let code = e.vaddr_to_off(s.value).and_then(|o| b.get(o..o.checked_add(s.size as usize)?));
-                out.wrapper_code.insert(symbols[k].to_string(), code.unwrap_or_default().to_vec());
+                let code = code.unwrap_or_default();
+                let codes = out.wrapper_code.entry(symbols[k].to_string()).or_default();
+                if codes.len() < 2 {
+                    codes.insert(Code { size: code.len() as u64, sha256: format!("{:x}", Sha256::digest(code)) });
+                }
             }
         }
     }
@@ -131,7 +168,7 @@ pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
         let i = plt_jumps.partition_point(|(ip, _)| *ip < t);
         plt_jumps.get(i).filter(|(ip, _)| ip - t < 16).map(|(_, k)| *k)
     };
-    let funcs = analyze::functions(&e, b, &swarog_doctor::code::view(&e, b).ranges);
+    let funcs = analyze::functions(e, b, &view.ranges);
     let name_at = |a: u64| -> Option<String> {
         let i = funcs.partition_point(|f| f.start <= a);
         (i > 0 && a < funcs[i - 1].end).then(|| funcs[i - 1].names.first().map(|n| analyze::demangle(n))).flatten()
@@ -161,7 +198,7 @@ pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
             if via == "direct" && matches!(fc, FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && name_at(ins.ip()) == name_at(ins.near_branch_target()) {
                 continue;
             }
-            let site = || Site { address: format!("{:#x}", ins.ip()), function: name_at(ins.ip()), via };
+            let site = || Site { address: format!("{:#x}", ins.ip()), function: name_at(ins.ip()), via: via.into() };
             let r = &mut out.symbols[k];
             let (n, list) = match kind {
                 Kind::Wrapper => (&mut r.redirected, &mut r.redirected_sites),
@@ -173,12 +210,16 @@ pub fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
             }
         }
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn analyze_elf(b: &[u8], symbols: &[&str]) -> Option<FileSites> {
+        elf::Elf::parse(b).map(|e| super::analyze_elf(&e, b, symbols))
+    }
 
     /// A program compiled on this machine with cc, when there is one: calls
     /// of memcmp through the PLT, of a local function, and with --wrap.
@@ -230,7 +271,8 @@ mod tests {
         assert!(!m.imported && m.wrapper_defined, "{:?}", m);
         assert_eq!((m.original, m.redirected), (0, 2), "{:?}", m);
         assert!(m.redirected_sites.iter().all(|s| s.via == "direct"));
-        assert!(!w.wrapper_code["memcmp"].is_empty());
+        assert!(w.wrapper_code["memcmp"].iter().all(|c| c.size > 0), "{:?}", w.wrapper_code);
+        assert!(w.problems.is_empty(), "{:?}", w.problems);
         // bcmp is defined in o.c and called there: --wrap cannot reach that call.
         assert!(b.defined && !b.wrapper_defined, "{:?}", b);
         assert_eq!((b.original, b.redirected), (1, 0), "{:?}", b);
@@ -246,7 +288,7 @@ mod tests {
         let st = std::process::Command::new("strip").arg(dir.join("plain")).status();
         if st.is_ok_and(|s| s.success()) {
             let s = analyze_elf(&std::fs::read(dir.join("plain")).unwrap(), &syms).unwrap();
-            assert!(s.stripped);
+            assert!(s.stripped && s.problems.is_empty(), "{:?}", s.problems);
             assert_eq!(s.symbols[0].original, 2, "{:?}", s.symbols[0]);
         }
         std::fs::remove_dir_all(&dir).ok();

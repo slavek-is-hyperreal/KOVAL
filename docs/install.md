@@ -74,10 +74,17 @@ On a computer that is signed in: `koval install-code <project>` (or the panel). 
 prints and type the code. It needs `curl`; with `wget` alone it works, and BusyBox `wget` shows the pass to other
 users of that computer while it runs (`ps`). [api.md](api.md#installing-on-another-computer).
 
-Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`. When a program has the name of a command that the
-computer already has, the installer lists such names and asks; without a terminal it stops, and shows the line that
-accepts exactly those names (`curl ... | KOVAL_INSTALL_REPLACE='name1 name2' sh`). A program that the installer put
-there itself, for the same project and from the same server, is updated without a question.
+Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`; libraries, headers and other files into `lib`,
+`include` and `share` beside it. The installer asks once, with a list, before it
+
+- installs a program with the name of a command that the computer already has,
+- replaces any file that it did not put there itself for the same project and from the same server,
+- with `sudo`: installs a library that programs would load instead of one of the system's, or a file that the desktop
+  or the system starts by itself (systemd, D-Bus, udev, autostart, application entries). In your home it only names
+  the latter.
+
+Without a terminal it stops instead, installs nothing and shows the line that accepts exactly that list
+(`curl ... | KOVAL_INSTALL_REPLACE='...' sh`). Its own files are updated without a question.
 
 ## Signing keys
 
@@ -128,6 +135,13 @@ ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 
 A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
 machine itself or through such a tunnel.
+
+## Roles and mail
+
+`KOVAL_ROLE_MAP` in `/etc/koval/server.env` names a file with the identity provider and the roles of people and programs
+([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
+settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
+The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
 
 ## Restarts and updates
 

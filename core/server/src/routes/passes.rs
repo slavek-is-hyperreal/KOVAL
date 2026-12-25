@@ -58,7 +58,7 @@ fn forwarded(entry: &str) -> Option<IpAddr> {
 
 /// The address a request came from. Behind the proxy named by
 /// `KOVAL_TRUSTED_PROXY` it is the last address that proxy added.
-fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAddr {
+pub(super) fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAddr {
     let peer = peer.map(|c| c.0.ip().to_canonical()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let proxy = trusted_proxy(std::env::var("KOVAL_TRUSTED_PROXY").ok().as_deref()).ok().flatten();
     if proxy != Some(peer) {

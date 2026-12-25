@@ -87,9 +87,10 @@ regexes = ['''-----\\n(Proc-Type: 4\\n\\n)?\{\}''']
 description = "made-up secrets in tests that check that secrets are hidden or found"
 targetRules = ["private-key", "generic-api-key", "jwt"]
 condition = "AND"
-paths = ['''^formats/log/tests/masking\.rs$''', '''^server/src/event_log\.rs$''', '''^clients/cli/src/plugin/inspect\.rs$''']
+paths = ['''^formats/log/tests/masking\.rs$''', '''^server/src/event_log\.rs$''', '''^(clients/)?cli/src/plugin/inspect\.rs$''']
 commits = [
   "bec4b19e2749e46858fe5e86ee2156805eea828d",
   "6bcd09b470280a63834db359fc0e2d2641450060",
   "9bc8d7cc80b49a1e6f0ad22e46bf2b7e5e3d3ba3",
+  "d88e61df926bdbbcea869604209931cb030e764d",
 ]

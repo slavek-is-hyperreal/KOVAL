@@ -25,6 +25,10 @@ msgid "Twenty invitations of yours are open. Withdraw one first."
 msgstr "Masz dwadzieścia otwartych zaproszeń. Najpierw wycofaj któreś."
 
 #: core/server/src/access_request.rs
+msgid "A newer sign-in of yours came without the right to invite. Sign in again."
+msgstr "Twoje nowsze logowanie przyszło bez prawa do zapraszania. Zaloguj się jeszcze raz."
+
+#: core/server/src/access_request.rs
 msgid "The request could not be stored. Try again later."
 msgstr "Nie udało się zapisać prośby. Spróbuj później."
 
@@ -163,6 +167,76 @@ msgstr "Poczta zatrzymała się na wysyłaniu: {why}."
 #: core/server/src/mail.rs
 msgid "The server stopped while it was sending."
 msgstr "Serwer zatrzymał się w trakcie wysyłania."
+
+#: core/server/src/oidc.rs
+msgid "{name} is ignored: the role file says it now"
+msgstr "{name} jest pomijane: teraz mówi o tym plik ról"
+
+#: core/server/src/rolefile.rs
+msgid "{setting} must be a path from the root folder: {path}"
+msgstr "{setting} musi być pełną ścieżką, od katalogu głównego: {path}"
+
+#: core/server/src/rolefile.rs
+msgid "told to read the role file again, but this server was started without one: set {setting} and restart it"
+msgstr "polecenie ponownego przeczytania pliku ról, ale ten serwer wystartował bez niego: ustaw {setting} i uruchom go ponownie"
+
+#: core/server/src/rolefile.rs
+msgid "the role file {path} cannot be used: {why}"
+msgstr "pliku ról {path} nie da się użyć: {why}"
+
+#: core/server/src/rolefile.rs
+msgid "it belongs to user {uid} and must belong to root"
+msgstr "należy do użytkownika {uid}, a musi należeć do roota"
+
+#: core/server/src/rolefile.rs
+msgid "others than root can write it (mode {mode}); 0640 is good"
+msgstr "może go zmienić ktoś poza rootem (prawa {mode}); dobre są 0640"
+
+#: core/server/src/rolefile.rs
+msgid "it is not an ordinary file"
+msgstr "to nie jest zwykły plik"
+
+#: core/server/src/rolefile.rs
+msgid "the role file was NOT taken, the roles of before stay in force: {why}"
+msgstr "plik ról NIE został przyjęty, obowiązują dotychczasowe role: {why}"
+
+#: core/server/src/rolefile.rs
+msgid "the role file was read again and is in force."
+msgstr "plik ról został przeczytany ponownie i obowiązuje."
+
+#: core/server/src/rolefile.rs
+msgid "Compared with the server without a role file."
+msgstr "Porównanie z serwerem bez pliku ról."
+
+#: core/server/src/rolefile.rs
+msgid "Not compared with anything: neither KOVAL_ROLE_MAP nor KOVAL_OIDC_ISSUER is set here. Give this command the settings of the server."
+msgstr "Nie ma z czym porównać: nie ustawiono tu ani KOVAL_ROLE_MAP, ani KOVAL_OIDC_ISSUER. Uruchom to polecenie z ustawieniami serwera."
+
+#: core/server/src/rolefile.rs
+msgid "Not compared with anything: {file} is what the server is set to read ({path}). What it changes stands in the server's log once it was read again."
+msgstr "Nie ma z czym porównać: {file} to właśnie to, co serwer ma czytać ({path}). Co się zmieni, będzie w dzienniku serwera, gdy przeczyta plik ponownie."
+
+#: core/server/src/rolefile.rs
+msgid "Compared with {path}."
+msgstr "Porównanie z {path}."
+
+#: core/server/src/rolefile.rs
+msgid "As it lies here the server would refuse it: {why}."
+msgstr "W tym miejscu serwer by go odrzucił: {why}."
+
+#: core/server/src/rolefile.rs
+msgid ""
+"The file is good. The server reads its role file at its start, or when it is told to:\n"
+"  {command}\n"
+"Then look into its log: it says what changed, or why it kept the roles of before."
+msgstr ""
+"Plik jest dobry. Serwer czyta swój plik ról przy starcie albo na polecenie:\n"
+"  {command}\n"
+"Potem zajrzyj do jego dziennika: jest tam, co się zmieniło albo dlaczego zostały dotychczasowe role."
+
+#: core/server/src/rolefile.rs
+msgid "The file is good. To use it, name it in {setting} in the settings of the server and restart it."
+msgstr "Plik jest dobry. Aby go użyć, wpisz go jako {setting} w ustawieniach serwera i uruchom serwer ponownie."
 
 #: core/server/src/assets/install.sh
 msgid " Starting Koval Smart Installer for %s (%s)"
@@ -433,6 +507,10 @@ msgid "a link does not end at a file in its own directory"
 msgstr "dowiązanie nie kończy się na pliku w swoim katalogu"
 
 #: core/server/src/assets/install.sh
+msgid "a library in it has a path where its name (soname) should be"
+msgstr "biblioteka ma w nim ścieżkę zamiast swojej nazwy (soname)"
+
+#: core/server/src/assets/install.sh
 msgid "it has a directory that its owner cannot read, write and enter"
 msgstr "ma katalog, którego właściciel nie może czytać, zapisywać i do niego wejść"
 
@@ -457,20 +535,40 @@ msgid "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
 msgstr "Zainstalować dla wszystkich użytkowników w /usr/local/bin (wymaga sudo)? [t/N]: "
 
 #: core/server/src/assets/install.sh
-msgid "Error: %s is a directory, a program cannot be put there. Nothing was installed."
-msgstr "Błąd: %s to katalog, nie da się tam umieścić programu. Niczego nie zainstalowano."
+msgid "Error: %s is not a directory, but files belong into it. Nothing was installed."
+msgstr "Błąd: %s nie jest katalogiem, a mają się w nim znaleźć pliki. Niczego nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "Error: %s is a directory, a file cannot be put there. Nothing was installed."
+msgstr "Błąd: %s to katalog, nie da się tam umieścić pliku. Niczego nie zainstalowano."
 
 #: core/server/src/assets/install.sh
 msgid "This computer already has commands with the names of these programs:"
 msgstr "Ten komputer ma już polecenia o nazwach tych programów:"
 
 #: core/server/src/assets/install.sh
+msgid "The system has libraries with these names; all programs of this computer may load the new ones instead:"
+msgstr "System ma już biblioteki o tych nazwach; wszystkie programy na tym komputerze mogą zamiast nich ładować nowe:"
+
+#: core/server/src/assets/install.sh
+msgid "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
+msgstr "Pulpit albo system (systemd, D-Bus, udev) sam uruchamia lub ładuje każdy z tych plików:"
+
+#: core/server/src/assets/install.sh
+msgid "These files are in %s already, and this installer did not put them there for this project. They are replaced:"
+msgstr "Te pliki już są w %s i to nie ten instalator umieścił je tam dla tego projektu. Zostaną zastąpione:"
+
+#: core/server/src/assets/install.sh
+msgid "  ... and %s more"
+msgstr "  ... i jeszcze %s"
+
+#: core/server/src/assets/install.sh
 msgid "In %s the new ones replace them, or can be started instead of them, also by other programs."
 msgstr "W %s nowe programy je zastąpią albo mogą być uruchamiane zamiast nich, także przez inne programy."
 
 #: core/server/src/assets/install.sh
-msgid "Install under all these names? [y/N]: "
-msgstr "Zainstalować pod wszystkimi tymi nazwami? [t/N]: "
+msgid "Install all the same? [y/N, l = the whole list]: "
+msgstr "Zainstalować mimo to? [t/N, l = cała lista]: "
 
 #: core/server/src/assets/install.sh
 msgid "Nothing was installed."
@@ -481,12 +579,12 @@ msgid "Error: there is no terminal to ask at, so nothing was installed."
 msgstr "Błąd: nie ma terminala, na którym można zapytać, więc niczego nie zainstalowano."
 
 #: core/server/src/assets/install.sh
-msgid "Names with other characters than A-Z a-z 0-9 . _ + - can be accepted only in a terminal."
-msgstr "Na nazwy ze znakami innymi niż A-Z a-z 0-9 . _ + - można się zgodzić tylko w terminalu."
+msgid "Without a program that computes SHA-256 this can be accepted only in a terminal."
+msgstr "Bez programu, który liczy SHA-256, można się na to zgodzić tylko w terminalu."
 
 #: core/server/src/assets/install.sh
-msgid "To accept exactly these names, start the installer again like this:"
-msgstr "Aby zgodzić się na dokładnie te nazwy, uruchom instalator jeszcze raz w ten sposób:"
+msgid "To accept exactly this, start the installer again like this:"
+msgstr "Aby zgodzić się dokładnie na to, uruchom instalator jeszcze raz w ten sposób:"
 
 #: core/server/src/assets/install.sh
 msgid "Error: the installer needs the program %s from another directory than %s. Nothing was installed."
@@ -841,12 +939,16 @@ msgid "no provider is listed"
 msgstr "nie wymieniono żadnego dostawcy"
 
 #: core/server/src/rolemap/file.rs
-msgid "no line of \"map\" or \"people\" leads to koval-admin; give --allow-no-admin if this is meant"
-msgstr "żaden wiersz „map” ani „people” nie daje koval-admin; jeśli tak ma być, podaj --allow-no-admin"
+msgid "nobody could administer the server: no line of \"map\" or \"people\" gives koval-admin. Add your own number to \"people\" with \"koval_roles\": [\"koval-admin\"], or the role of your administrators to \"map\" (docs/roles.md)"
+msgstr "nikt nie mógłby zarządzać serwerem: żaden wiersz „map” ani „people” nie daje koval-admin. Dopisz do „people” swój numer z \"koval_roles\": [\"koval-admin\"] albo do „map” rolę swoich administratorów (docs/roles.md)"
 
 #: core/server/src/rolemap/file.rs
 msgid "sign-in tokens are signed with RS256: a weaker signature than ES384"
 msgstr "tokeny logowania są podpisywane RS256: to słabszy podpis niż ES384"
+
+#: core/server/src/rolemap/file.rs
+msgid "koval-cli is not in \"clients\": nobody can sign in with koval login"
+msgstr "w „clients” nie ma koval-cli: nikt nie zaloguje się przez koval login"
 
 #: core/server/src/rolemap/json.rs
 msgid "role file, line {line}, field {field}: {why}"

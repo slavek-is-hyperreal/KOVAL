@@ -88,6 +88,8 @@ pub enum Refused {
     Number,
     /// The administrator has too many open invitations.
     TooManyOpen,
+    /// A newer sign-in of the administrator came without the right to invite.
+    Role,
     Failed(String),
 }
 
@@ -99,6 +101,7 @@ impl Refused {
             Refused::Waiting => text!("Your request is already waiting for the administrators."),
             Refused::Number => text!("Your number from the identity provider has an unusual form. Tell an administrator."),
             Refused::TooManyOpen => text!("Twenty invitations of yours are open. Withdraw one first."),
+            Refused::Role => text!("A newer sign-in of yours came without the right to invite. Sign in again."),
             Refused::Failed(_) => text!("The request could not be stored. Try again later."),
         }
     }
@@ -153,6 +156,10 @@ pub struct Invited {
 pub fn invite(conn: &Connection, maker: i64, label: &str, now: i64) -> Result<Invited, Refused> {
     let tx = begin(conn)?;
     purge(&tx, now)?;
+    // An invitation outlives the token it is made with.
+    if tx.query_row(&format!("SELECT {ROLE_LOST}"), [maker], |r| r.get(0))? {
+        return Err(Refused::Role);
+    }
     let open: i64 = tx.query_row(
         "SELECT COUNT(*) FROM access_invitations WHERE made_by = ?1 AND used_at IS NULL AND ended_at IS NULL AND expires_at > ?2",
         [maker, now],
@@ -188,6 +195,30 @@ pub fn end_all_of(conn: &Connection, maker: i64, now: i64) -> Result<(), rusqlit
         [maker, now],
     )
     .map(drop)
+}
+
+/// The provider's time may be ahead of ours by this much.
+const IAT_AHEAD_S: i64 = DAY_S;
+
+/// True when the newest token seen of a person did not give the right to
+/// invite: as in `passes.rs`, by the provider's own times (`iat`), and in the
+/// same second the token without the right wins.
+const ROLE_LOST: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = ?1 AND IFNULL(t.no_invite_iat, -1) >= IFNULL(t.invite_iat, 0))";
+
+/// Remembers a sign-in of `owner` with or without the right to invite. When the
+/// newest token has none, their open invitations end. A token without a time
+/// never proves the right newer, and takes it away as if issued now.
+pub fn note_invite_role(conn: &Connection, owner: i64, invite: bool, iat: Option<u64>, now: i64) -> Result<(), rusqlite::Error> {
+    let at = iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + IAT_AHEAD_S));
+    if invite {
+        let Some(at) = at else { return Ok(()) };
+        return conn.execute("UPDATE tokens SET invite_iat = ?2 WHERE id = ?1 AND IFNULL(invite_iat, 0) < ?2", [owner, at]).map(drop);
+    }
+    conn.execute("UPDATE tokens SET no_invite_iat = ?2 WHERE id = ?1 AND IFNULL(no_invite_iat, -1) < ?2", [owner, at.unwrap_or(now)])?;
+    if conn.query_row(&format!("SELECT {ROLE_LOST}"), [owner], |r| r.get(0))? {
+        end_all_of(conn, owner, now)?;
+    }
+    Ok(())
 }
 
 /// An invitation in the administrators' list; never with its password.

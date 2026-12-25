@@ -24,13 +24,34 @@ const WINDOW: Duration = Duration::from_secs(60);
 const ADDRESSES: usize = 4096;
 
 /// Shared state of signing in (one per server, held by `AuthSettings`).
-#[derive(Default)]
 pub struct SignIn {
     /// Wrong pairing codes per address (`passes`).
     pub codes: crate::passes::Throttle,
     /// Requests per install pass.
     pub passes: crate::passes::PassRequests,
+    /// Refused requests for access per address (`routes::access`).
+    pub access: crate::passes::Throttle,
+    /// The way to the administrators' mailbox, if a mail server is set.
+    pub mailer: Option<std::sync::Arc<crate::mail::Mailer>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
+}
+
+impl Default for SignIn {
+    fn default() -> Self {
+        SignIn {
+            codes: crate::passes::Throttle::named("install codes"),
+            passes: Default::default(),
+            access: crate::passes::Throttle::named("requests for access"),
+            mailer: None,
+            failures: Default::default(),
+        }
+    }
+}
+
+impl SignIn {
+    pub fn with_mailer(mailer: Option<std::sync::Arc<crate::mail::Mailer>>) -> SignIn {
+        SignIn { mailer, ..Default::default() }
+    }
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

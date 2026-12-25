@@ -199,11 +199,75 @@ fn passwords_and_addresses_that_are_refused() {
     assert!(l("ąąąąąąąąąąąą", SERVER).is_ok());
     assert!(l(&"x".repeat(MAX_PASSWORD), SERVER).is_ok());
     assert!(matches!(l(&"x".repeat(MAX_PASSWORD + 1), SERVER), Err(KeyError::TooLong)));
-    assert!(matches!(l(PASSWORD, ""), Err(KeyError::Io(_))));
-    assert!(matches!(l(PASSWORD, "https://koval.example\n"), Err(KeyError::Io(_))));
-    assert!(matches!(l(PASSWORD, "https://koval.example/"), Err(KeyError::Io(_))));
+    for bad in ["", "https://koval.example\n", "https://koval.example/", "koval.example", "http://192.168.1.20/", "ftp://koval.example"] {
+        assert!(matches!(l(PASSWORD, bad), Err(KeyError::Server(_))), "{bad:?}");
+    }
     let longest = format!("https://{}", "x".repeat(MAX_SERVER - 8));
     assert!(LockedKey::parse(l(PASSWORD, &longest).unwrap(), &TINY_LIMITS).unwrap().unlock(PASSWORD).is_ok());
+}
+
+/// Plain http in the home network: refused, with the two ways, in both languages.
+#[test]
+fn plain_http_names_the_two_ways() {
+    for server in ["http://192.168.1.20:3000", "http://koval.local"] {
+        let e: KovalError = lock(&key(), server, PASSWORD, &TINY).unwrap_err().into();
+        assert_eq!(e.exit(), crate::error::ExitCode::Usage);
+        let polish = crate::lang::Lang::find("pl").unwrap();
+        for hint in [e.effective_hint().to_string(), e.effective_hint_text().show(polish)] {
+            assert!(hint.contains("https") && hint.contains("SSH") && hint.contains("http://127.0.0.1:PORT"), "{hint}");
+        }
+        assert_ne!(e.effective_hint_text().show(polish), e.effective_hint());
+        assert!(e.message.contains(server) && e.message_text().show(polish).contains(server));
+    }
+    assert!(check_server("http://127.0.0.1:3000").is_ok() && check_server("https://192.168.1.20:3000").is_ok());
+}
+
+/// macOS and Linux may write one letter in two ways: one password all the same.
+#[test]
+fn a_password_opens_however_it_was_typed() {
+    let composed = "zażółć gęślą jaźń";
+    let decomposed = "zaz\u{307}o\u{301}\u{142}c\u{301} ge\u{328}s\u{301}la\u{328} jaz\u{301}n\u{301}";
+    assert_ne!(composed, decomposed);
+    let same = [
+        (composed, decomposed),
+        // Accents in another order.
+        ("ǭǭǭǭǭǭǭǭǭǭǭǭ", &*"o\u{304}\u{328}".repeat(12)),
+        // A blank that does not break (Option and space on a Mac), a wide one.
+        ("correct horse battery", "correct\u{a0}horse\u{3000}battery"),
+        ("koval 123456", "ｋｏｖａｌ　１２３４５６"),
+    ];
+    for (a, b) in same {
+        for (made, typed) in [(a, b), (b, a)] {
+            let l = LockedKey::parse(lock(&key(), SERVER, made, &TINY).unwrap(), &TINY_LIMITS).unwrap();
+            assert!(l.unlock(made).is_ok(), "{made}");
+            assert!(l.unlock(typed).is_ok(), "{made} / {typed}");
+        }
+    }
+    // Other passwords stay other passwords.
+    let l = LockedKey::parse(lock(&key(), SERVER, composed, &TINY).unwrap(), &TINY_LIMITS).unwrap();
+    for other in ["zazolc gesla jazn", "zażółćgęśląjaźń", "zażółć  gęślą jaźń", "Zażółć gęślą jaźń", "zażółć gęślą jaźń "] {
+        assert!(matches!(l.unlock(other), Err(KeyError::Locked)), "{other}");
+    }
+}
+
+/// Normalising changes characters; it never leaves one out.
+#[test]
+fn no_character_of_a_password_is_dropped() {
+    assert_eq!(*normalised("①ﬁ™½ſ\u{200b}\u{ad}\u{fe0f}\0").unwrap(), "1fiTM1\u{2044}2s\u{200b}\u{ad}\u{fe0f}\0");
+    for c in char::MIN..=char::MAX {
+        assert!(!normalised(c.encode_utf8(&mut [0; 4])).unwrap().is_empty(), "{c:?}");
+    }
+}
+
+#[test]
+fn a_new_password_is_measured_after_normalising() {
+    let six = "a\u{328}".repeat(6);
+    assert!(matches!(new_password(&six), Err(KeyError::TooShort)));
+    // One sign that becomes eighteen letters is one character.
+    assert!(matches!(new_password("\u{fdfa}"), Err(KeyError::TooShort)));
+    assert!(new_password(&"a\u{328}".repeat(MAX_PASSWORD / 2)).is_ok());
+    assert!(matches!(new_password(&"\u{fdfa}".repeat(MAX_PASSWORD / 4)), Err(KeyError::TooLong)));
+    assert!(matches!(new_password("twelve chars\u{378}"), Err(KeyError::UnknownCharacter)));
 }
 
 #[cfg(unix)]
