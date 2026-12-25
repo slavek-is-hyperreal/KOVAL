@@ -135,12 +135,17 @@ async fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("admin") {
         std::process::exit(admin::run(&args[2..]));
     }
+    // Would this program start with these settings? For installers.
+    if args.get(1).map(|s| s.as_str()) == Some("--check-config") {
+        std::process::exit(admin::check_config());
+    }
     // Who may come in is read before anything is touched: a server that
     // refuses to start leaves the database as it was.
-    let oidc_cfg = oidc::config_from_lookup(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
+    let (oidc_cfg, warnings) = admin::read_settings(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
+    warnings.iter().for_each(|w| eprintln!("{w}"));
     println!("Starting Koval Server...");
     println!("Identity provider: {}", oidc_cfg.issuer);
     match provenance::load_active(&provenance::keys_dir()) {

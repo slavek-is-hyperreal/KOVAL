@@ -248,6 +248,8 @@ fn job(w: &World, owner: i64, status: &str, job_type: &str) -> String {
 
 fn code_of(w: &World, owner: i64) -> (i64, String) {
     let conn = w.state.conn.lock().unwrap();
+    // Also a reader has one here: from when they still had the role to build.
+    conn.execute("UPDATE tokens SET no_build_iat = NULL WHERE id = ?1", [owner]).unwrap();
     let made = crate::passes::make(&conn, owner, PROJECT, "main", "127.0.0.1", crate::clock::unix_now()).unwrap();
     (made.id, made.code)
 }

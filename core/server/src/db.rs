@@ -86,6 +86,13 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
         }
         tx.commit()?;
     }
+    // When the newest token with, and the newest one without the role to build
+    // was issued (`iat`): an older token does not bring a lost role back.
+    for column in ["build_iat", "no_build_iat"] {
+        if !column_exists(conn, "tokens", column)? {
+            conn.execute(&format!("ALTER TABLE tokens ADD COLUMN {column} INTEGER;"), [])?;
+        }
+    }
     // One row per issuer and subject: the same `sub` of another provider is another person.
     conn.execute("DROP INDEX IF EXISTS idx_tokens_subject;", [])?;
     conn.execute(
@@ -529,6 +536,11 @@ pub fn upsert_principal(
         params![issuer, subject],
         |r| Ok(Token { id: r.get(0)?, token_hash: r.get(1)?, name: r.get(2)?, created_at: r.get(3)?, is_active: r.get(4)? }),
     )
+}
+
+/// The row of `subject` at `issuer`, if they ever signed in with a role.
+pub fn principal_row(conn: &Connection, issuer: &str, subject: &str) -> Result<Option<i64>, rusqlite::Error> {
+    conn.query_row("SELECT id FROM tokens WHERE issuer = ?1 AND subject = ?2", params![issuer, subject], |r| r.get(0)).optional()
 }
 
 /// Tests only: a person's row without a sign-in.

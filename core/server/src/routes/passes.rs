@@ -22,6 +22,7 @@ pub fn refusal(e: Refused) -> Response {
     match e {
         Refused::Code => crate::apierr::err(StatusCode::FORBIDDEN, "The code is not valid. Make a new one on the device where you are signed in."),
         Refused::Pass => crate::apierr::err(StatusCode::FORBIDDEN, "The install pass is not valid any more."),
+        Refused::Role => crate::apierr::err(StatusCode::FORBIDDEN, "role koval-build is required: a newer sign-in of yours came without it; sign in again"),
         Refused::TooMany(why) => crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, why, 60),
         Refused::Failed(m) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {m}")),
     }
@@ -36,23 +37,45 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer "))
 }
 
+/// The address in `KOVAL_TRUSTED_PROXY`. The server does not start with a
+/// value that is none: all clients would be counted as one without a word.
+pub fn trusted_proxy(value: Option<&str>) -> Result<Option<IpAddr>, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
+    v.parse::<IpAddr>().map(|ip| Some(ip.to_canonical())).map_err(|_| {
+        format!(
+            "koval-server: KOVAL_TRUSTED_PROXY={v} is not an IP address (one address, without a port or a network).\n\
+             koval-server: KOVAL_TRUSTED_PROXY={v} nie jest adresem IP (jeden adres, bez portu i bez sieci)."
+        )
+    })
+}
+
+/// One entry of `X-Forwarded-For`: an address, also in brackets, also with a port.
+fn forwarded(entry: &str) -> Option<IpAddr> {
+    let e = entry.trim();
+    let bare = e.strip_prefix('[').and_then(|e| e.strip_suffix(']')).unwrap_or(e);
+    bare.parse::<IpAddr>().or_else(|_| e.parse::<SocketAddr>().map(|a| a.ip())).ok().map(|ip| ip.to_canonical())
+}
+
 /// The address a request came from. Behind the proxy named by
 /// `KOVAL_TRUSTED_PROXY` it is the last address that proxy added.
 fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAddr {
     let peer = peer.map(|c| c.0.ip().to_canonical()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    let proxy: Option<IpAddr> = std::env::var("KOVAL_TRUSTED_PROXY").ok().and_then(|p| p.trim().parse().ok());
+    let proxy = trusted_proxy(std::env::var("KOVAL_TRUSTED_PROXY").ok().as_deref()).ok().flatten();
     if proxy != Some(peer) {
         return peer;
     }
-    let forwarded = headers.get_all("x-forwarded-for").iter().next_back().and_then(|h| h.to_str().ok());
-    forwarded.and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
+    let last = headers.get_all("x-forwarded-for").iter().next_back().and_then(|h| h.to_str().ok());
+    last.and_then(|v| v.rsplit(',').next()).and_then(forwarded).unwrap_or(peer)
 }
 
-/// The living pass of this request, counted against its maker like any other
-/// request of theirs.
+/// The living pass of this request. It has the limits of a principal, counted
+/// for itself.
 pub fn pass_of(state: &AppState, conn: &rusqlite::Connection, raw: &str, poll: bool) -> Result<passes::Pass, Response> {
     let pass = passes::find(conn, raw, crate::clock::unix_now()).map_err(refusal)?;
-    auth::rate_limit_check(conn, pass.owner, crate::clock::now(), state.rate_limit_limit, poll).map_err(|e| auth::error_response(&e))?;
+    let limit = if poll { state.rate_limit_limit.saturating_mul(auth::POLL_LIMIT_FACTOR) } else { state.rate_limit_limit };
+    if !state.auth.signin.passes.allowed(pass.id, poll, limit, Instant::now()) {
+        return Err(auth::error_response(&auth::AuthError::RateLimitExceeded));
+    }
     Ok(pass)
 }
 
@@ -190,8 +213,22 @@ struct ExchangeRequest {
     git_ref: String,
 }
 
+/// Whether the body is announced as JSON. A web page can send another type to
+/// any address without asking first, and also none (then a browser names the
+/// page's `Origin`); a program without a type is let through.
+fn announces_json(headers: &HeaderMap) -> bool {
+    match headers.get(header::CONTENT_TYPE) {
+        Some(t) => t.to_str().is_ok_and(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")),
+        None => !headers.contains_key(header::ORIGIN),
+    }
+}
+
 /// `POST /install-pass`: public, the code is the credential.
 pub async fn exchange_handler(State(state): State<AppState>, peer: Option<ConnectInfo<SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
+    // Before anything is counted.
+    if !announces_json(&headers) {
+        return crate::apierr::err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The body must be application/json");
+    }
     let from = address(&headers, peer.as_ref());
     let throttle = &state.auth.signin.codes;
     let now = Instant::now();
@@ -224,6 +261,39 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
                 throttle.wrong(from, now);
             }
             refusal(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_web_page_cannot_pass_for_a_program() {
+        let headers = |list: &[(header::HeaderName, &'static str)]| list.iter().map(|(n, v)| (n.clone(), v.parse().unwrap())).collect::<HeaderMap>();
+        let (kind, origin) = (header::CONTENT_TYPE, header::ORIGIN);
+        for good in [&[][..], &[(kind.clone(), "application/json")], &[(kind.clone(), "Application/JSON; charset=utf-8")], &[(kind.clone(), "application/json"), (origin.clone(), "null")]] {
+            assert!(announces_json(&headers(good)), "{good:?}");
+        }
+        for bad in [&[(kind.clone(), "text/plain")][..], &[(kind.clone(), "")], &[(kind, "text/plain; application/json")], &[(origin, "null")]] {
+            assert!(!announces_json(&headers(bad)), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn addresses_of_a_proxy_are_read_in_every_spelling() {
+        for (entry, ip) in [(" 192.0.2.1", "192.0.2.1"), ("192.0.2.1:4711", "192.0.2.1"), ("::ffff:192.0.2.1", "192.0.2.1"), ("2001:db8::1", "2001:db8::1"), ("[2001:db8::1]", "2001:db8::1"), ("[2001:db8::1]:80", "2001:db8::1")] {
+            assert_eq!(forwarded(entry), Some(ip.parse().unwrap()), "{entry}");
+        }
+        for entry in ["", "unknown", "_hidden", "192.0.2", "192.0.2.1:x", "[192.0.2.1"] {
+            assert_eq!(forwarded(entry), None, "{entry}");
+        }
+        assert_eq!(trusted_proxy(Some("::ffff:127.0.0.1")), trusted_proxy(Some(" 127.0.0.1 ")));
+        assert_eq!(trusted_proxy(Some(" ")), Ok(None));
+        for bad in ["localhost", "10.0.0.0/8", "127.0.0.1:80", "127.0.0.1,10.0.0.1"] {
+            let e = trusted_proxy(Some(bad)).unwrap_err();
+            assert!(e.contains("is not an IP address") && e.contains("nie jest adresem IP"), "{e}");
         }
     }
 }

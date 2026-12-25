@@ -810,3 +810,65 @@ async fn an_installer_script_is_not_kept_by_caches() {
     assert_eq!(a.status, 200);
     assert_eq!(a.headers.get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
 }
+
+/// An access token lives a few minutes; a code made with it would live longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_token_makes_no_code_after_the_roles_are_gone() {
+    let r = rig().await;
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], age: i64| r.key.mint(&with(&with(&with(&r.idp.claims(roles), "sub", json!("alice")), "iat", json!(now - age)), "exp", json!(now + 300 - age)));
+    let old = token(&["koval-build"], 60);
+    r.code(&old).await;
+    for (gone, status) in [(&["koval-read"][..], 200), (&[][..], 403)] {
+        assert_eq!(r.call("GET", "/whoami", Some(&token(gone, 30)), None).await.status, status);
+        let a = r.make(&old, PROJECT, "main").await;
+        assert_eq!(a.status, 403, "{}", a.body);
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE ended_at IS NULL"), 0);
+    }
+    assert_eq!(r.make(&token(&["koval-build"], 0), PROJECT, "main").await.status, 201, "the role was given back");
+    // Somebody KOVAL never let in gets no row.
+    assert_eq!(r.call("GET", "/whoami", Some(&r.person("nobody", &[])), None).await.status, 403);
+    assert_eq!(r.count("SELECT COUNT(*) FROM tokens WHERE subject = 'nobody'"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_limited_for_itself() {
+    let r = rig_with_limit(20).await;
+    let pass = r.pass(&r.builder()).await;
+    let mut answers = Vec::new();
+    for _ in 0..21 {
+        answers.push(r.build(&pass, "not json").await.status);
+    }
+    assert_eq!((answers[19], answers[20]), (422, 429));
+    let polls = r.call("GET", "/build/x/status", Some(&pass), None).await.status;
+    assert_eq!(polls, 404, "status polls are counted apart");
+}
+
+/// Whoever is signed in sends no more than the route can need either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_and_a_profile_have_bodies_of_their_size() {
+    let r = rig().await;
+    let long = |n: usize| json!({"project": PROJECT, "ref": "m".repeat(n)}).to_string();
+    assert_eq!(r.make(&r.builder(), PROJECT, &"m".repeat(200)).await.status, 201);
+    assert_eq!(r.call("POST", "/install-codes", Some(&r.builder()), Some(long(5000))).await.status, 413);
+    let pass = r.pass(&r.builder()).await;
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(1024 * 1024))).await.status, 413);
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(512 * 1024))).await.status, 200);
+}
+
+/// A job that could not be stored does not use the pass up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_is_not_spent_on_a_job_that_was_not_stored() {
+    let r = rig().await;
+    let pass = r.pass(&r.builder()).await;
+    for event in ["INSERT", "UPDATE"] {
+        r.sql(&format!("CREATE TRIGGER broken BEFORE {event} ON jobs BEGIN SELECT RAISE(ABORT, 'disk'); END"));
+        assert_eq!(r.build(&pass, HARDWARE).await.status, 500, "{event}");
+        r.sql("DROP TRIGGER broken");
+        assert_eq!(r.count("SELECT COUNT(*) FROM jobs"), 0, "{event}: half a job was left");
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE job_id IS NOT NULL"), 0, "{event}");
+    }
+    let a = r.build(&pass, HARDWARE).await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    r.done(a.json()["job_id"].as_str().unwrap()).await;
+}

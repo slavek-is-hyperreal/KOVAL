@@ -129,6 +129,16 @@ fn exchange(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, passes::exchange_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
+/// A project and a ref.
+fn small_make(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, passes::make_handler.layer(DefaultBodyLimit::max(4096)))
+}
+
+/// A hardware profile.
+fn profile(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, install::forge_install_handler.layer(DefaultBodyLimit::max(1024 * 1024)))
+}
+
 /// Task 3 adds the `/admin` routes here, with [`Foreign::NeedsScopeAll`].
 #[rustfmt::skip]
 pub static ROUTES: &[Route] = &[
@@ -149,7 +159,7 @@ pub static ROUTES: &[Route] = &[
     // With `pgo_phase` the handler asks for pgo.write as well.
     route(POST, "/build", Needs(&[("job.create", OWN)]), NoObject, h!(build::build_handler)).again(Again::WhenTheJobStarts),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
-    route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, h!(install::forge_install_handler)).with_pass().again(Again::WhenTheJobStarts),
+    route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, profile).with_pass().again(Again::WhenTheJobStarts),
     route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), WithScopeAll, h!(cancel::cancel_handler)),
     // Uploading profiles starts the optimized build.
     route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
@@ -162,7 +172,7 @@ pub static ROUTES: &[Route] = &[
     // Dangerous: as today until acts are approved (task 6a).
     route(POST, "/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
     // A code starts a build later, so both actions.
-    route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, h!(passes::make_handler)).people_only(),
+    route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, small_make).people_only(),
     // Seeing and withdrawing one's own codes needs no more than signing in, as
     // before; the design's `pair.revoke` would take it from readers.
     route(GET, "/install-codes", Needs(&[("self.read", OWN)]), NoObject, h!(passes::list_handler)).people_only(),
