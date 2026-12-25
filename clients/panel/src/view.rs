@@ -276,6 +276,7 @@ mod tests {
     #[test]
     fn untrusted_text_is_one_plain_line() {
         assert_eq!(clean("a\u{1b}[31m\u{202e}b\tc\r\n", 99), "a[31mb c");
+        assert_eq!(clean("a\u{61c}\u{2060}b", 99), "ab");
         assert_eq!(clean("abcdef", 4), "abc~");
         assert_eq!(clean("abcd", 4), "abcd");
     }

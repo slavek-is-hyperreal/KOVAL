@@ -240,8 +240,64 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_a_shell_or_a_reader_takes_for_another_is_quoted_or_refused() {
+        for bad in ["https://example.invalid/\u{61c}x", "a\u{2060}b", "a\u{feff}b", "a\u{9b}b"] {
+            assert!(command(&doc(bad, json!({})), None).is_none(), "{bad:?}");
+        }
+        assert_eq!(command(&doc("=sh", json!({"make_args": ["=sh"]})), None).unwrap(), "koval build '=sh' --ref=v1 --make-arg='=sh'");
+    }
+
+    #[test]
+    fn a_recipe_is_written_only_from_what_a_recipe_may_hold() {
+        let of = |tables: Value, request: Value| {
+            let mut s = doc("https://example.invalid/p", request);
+            s["tables"] = tables;
+            recipe(&s, None, "r.toml").map(|r| r.0)
+        };
+        assert!(of(json!({"c": {"make_args": ["V=1"], "source_dir": "b"}}), json!({})).is_some());
+        for c in [
+            json!({"make_args": ["V=1\u{202e}x"]}), json!({"make_args": ["V=\u{9b}31m"]}), json!({"make_args": ["a\nb"]}), json!({"source_dir": "\u{61c}"}),
+            json!({"unknown": true}), json!({"make_args": "V=1"}), json!({"make_args": [1]}), json!({"source_dir": ["b"]}),
+            json!({"make_args": vec!["A=1"; 65]}), json!({"make_args": ["x".repeat(257)]}),
+        ] {
+            assert!(of(json!({"c": c}), json!({})).is_none(), "{c}");
+        }
+        // The other tables only as far as the request has them.
+        let on = json!({"submodules": true});
+        assert!(of(json!({"source": {"submodules": true, "submodule_depth": 3}}), on.clone()).unwrap().contains("submodule_depth = 3"));
+        assert!(of(json!({"source": {"submodules": true}}), json!({})).is_none());
+        assert!(of(json!({"source": {"submodules": true, "url": "x"}}), on).is_none());
+        let auto = json!({"swarog": {"enable": "auto"}});
+        assert!(of(json!({"swarog": {"enable": "auto", "on_violation": "error"}}), auto.clone()).is_some());
+        assert!(of(json!({"swarog": {"enable": "auto"}}), json!({})).is_none());
+        for swarog in [json!({"enable": false}), json!({"enable": "scan"}), json!({"enable": "auto", "on_violation": "warn"}), json!({"enable": "auto", "exception": []})] {
+            assert!(of(json!({"swarog": swarog}), auto.clone()).is_none(), "{swarog}");
+        }
+        // No larger than a recipe that `koval build` reads.
+        let big = format!("[cache]\nx = \"{}\"\n", "y".repeat(65_500));
+        let mut s = doc("https://example.invalid/p", json!({}));
+        s["tables"] = json!({"c": {"make_args": ["V=1"]}});
+        assert!(recipe(&s, Some(&big), "r.toml").is_none());
+    }
+
+    /// An opt-in can change results: one that the earlier recipe does not have
+    /// stands in the command, where it is seen.
+    #[test]
+    fn an_opt_in_of_the_job_is_in_the_command_and_not_hidden_in_the_recipe() {
+        let mut s = doc("https://example.invalid/p", json!({"swarog": {"enable": "auto", "allow": ["fma-unfused"]}}));
+        s["tables"] = json!({"c": {"make_args": ["V=1"]}, "swarog": {"enable": "auto", "allow": ["fma-unfused"]}});
+        let (text, line) = recipe(&s, None, "r.toml").unwrap();
+        assert!(!text.contains("fma-unfused") && text.contains("enable = \"auto\""), "{text}");
+        assert!(line.ends_with("--recipe=r.toml --swarog-allow=fma-unfused"), "{line}");
+        let (text, line) = recipe(&s, Some("[swarog]\nenable = true\nallow = [\"fma-unfused\"]\n"), "r.toml").unwrap();
+        assert!(text.contains("allow = [\"fma-unfused\"]") && line.ends_with("--recipe=r.toml"), "{text}{line}");
+        s["tables"]["swarog"]["allow"] = json!(["fma-unfused; reboot"]);
+        assert!(recipe(&s, None, "r.toml").is_none());
+    }
+
+    #[test]
     fn a_written_recipe_keeps_the_other_tables_of_the_earlier_one() {
-        let mut s = doc("https://example.invalid/p", json!({"make_args": ["V=1"], "binary": "x", "target": "i686-unknown-linux-gnu", "source_dir": "b"}));
+        let mut s = doc("https://example.invalid/p", json!({"make_args": ["V=1"], "binary": "x", "target": "i686-unknown-linux-gnu", "source_dir": "b", "swarog": {"enable": true}}));
         s["tables"] = json!({"c": {"make_args": ["R=1", "V=1"], "source_dir": "b"}, "swarog": {"enable": true}, "rules": [{"cflags": ["-Dx"]}]});
         s["recipe"] = json!({"sha384": "ab"});
         let earlier = "[c]\nmake_args = [\"R=1\"]\n[[rules]]\ncflags = [\"-O3\"]\nodd = 1\n[cache]\ndefines = true\n";

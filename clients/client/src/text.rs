@@ -37,6 +37,8 @@ mod tests {
         assert_eq!(one_line("a\nb\tc"), "a\u{fffd}b\u{fffd}c");
         assert_eq!(plain("zażółć ✓"), "zażółć ✓");
         // every range of bidirectional and zero-width characters, ends included
+        let more = "a\u{61c}\u{ad}\u{180e}\u{206a}\u{e0041}b";
+        assert_eq!((plain(more), one_line(more)), ("ab".to_string(), "ab".to_string()));
         let hidden = "a\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{feff}b";
         assert_eq!((plain(hidden), one_line(hidden)), ("ab".to_string(), "ab".to_string()));
     }

@@ -263,15 +263,24 @@ fn is_code(path: &str) -> bool {
     [".c", ".h", ".cc", ".cpp", ".hpp", ".cxx"].iter().any(|e| path.ends_with(e))
 }
 
-/// Breadth first, names sorted; `.git` and links are passed by. `true`: a
-/// limit was reached. Build files first, so that a huge source tree cannot
-/// use up the room before they are read.
-fn read_tree(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
-    let start = Instant::now();
+/// The files of a tree that are worth reading.
+struct Walk {
+    /// `(not a build file, path, depth, full path, bytes)`
+    found: Vec<(bool, String, usize, std::path::PathBuf, u64)>,
+    /// A limit was reached.
+    cut: bool,
+    /// Directories that were opened.
+    opened: usize,
+}
+
+/// Breadth first, names sorted; `.git` and links are passed by.
+fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
+    let mut opened = 0;
     let mut queue = VecDeque::from([(root.to_path_buf(), String::new(), 0)]);
     let (mut entries, mut cut) = (0usize, false);
     let mut found: Vec<(bool, String, usize, std::path::PathBuf, u64)> = Vec::new();
     while let Some((dir, prefix, depth)) = queue.pop_front() {
+        opened += 1;
         let Ok(list) = std::fs::read_dir(&dir) else { continue };
         let mut names = Vec::new();
         for e in list.flatten() {
@@ -302,6 +311,14 @@ fn read_tree(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
             }
         }
     }
+    Walk { found, cut, opened }
+}
+
+/// `true`: a limit was reached. Build files first, so that a huge source tree
+/// cannot use up the room before they are read.
+fn read_tree(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
+    let start = Instant::now();
+    let Walk { mut found, mut cut, .. } = walk(root, limits, start);
     found.sort_by_key(|f| (f.0, f.2));
     let mut out = Vec::new();
     let mut total = 0u64;

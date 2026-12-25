@@ -322,6 +322,21 @@ mod tests {
         assert!(tree(&["meson.build"]).unwrap_err().contains("meson is not available"));
     }
 
+    /// The answer is about the checkout: where a link points makes no difference.
+    #[test]
+    fn a_link_named_like_the_manifest_is_judged_by_its_name() {
+        let root = std::env::temp_dir().join(format!("koval_link_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("there"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("there"), root.join("a/Cargo.toml")).unwrap();
+        std::os::unix::fs::symlink(root.join("not-there"), root.join("b/Cargo.toml")).unwrap();
+        let answers = (takes_build_options(&root.join("a")), takes_build_options(&root.join("b")));
+        let without = takes_build_options(&root);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!((answers, without), ((false, false), true));
+    }
+
     /// Whether this is the C/C++ language is asked in `backend/` only.
     #[test]
     fn the_core_does_not_ask_whether_it_is_c() {

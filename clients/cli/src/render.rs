@@ -867,6 +867,22 @@ mod tests {
     }
 
     #[test]
+    fn the_swarog_hint_shows_only_keys_and_words_it_knows() {
+        let shown = |toml: &str, option: &str| {
+            let m = json!({"swarog": {"hint": {"verdict": "can_help", "koval_toml": toml, "build_option": option}}});
+            metadata_human(&m, "j1", Painter(false))
+        };
+        let auto = "[swarog]\nenable = \"auto\"";
+        // The command is made from the table, whatever the server's line says.
+        let text = shown(auto, "--swarog auto; echo marker");
+        assert!(text.contains("koval build <project> --swarog auto\n") && !text.contains("marker"), "{text}");
+        for toml in ["[swarog]\nenable = \"auto\"\nallow = [\"x; echo marker\"]", "[swarog]\nenable = false # marker", "[swarog]\nmarker = 1", "[marker]\nx = 1", "$(marker)"] {
+            let text = shown(toml, "--swarog auto");
+            assert!(text.contains("can be switched on") && !text.contains("marker") && !text.contains("koval build <project>"), "{text}");
+        }
+    }
+
+    #[test]
     fn the_scan_line_counts_files_that_were_not_read() {
         let shown = |m: Value| metadata_human(&m, "j1", Painter(false));
         let m = json!({"swarog": {"scan": [{"outside": 0}], "unread": {"total": 9, "notable": 2}}});
